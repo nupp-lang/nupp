@@ -257,25 +257,6 @@ function M.install(directory)
         end)
     end
 
-    local lower = tryRequire("nupp.compiler.clif.lower")
-    if lower then
-        local function pathsKey(root, paths, options)
-            local parts = {tostring(root), render(options)}
-            local names = {}
-            for _, path in ipairs(paths or {}) do
-                parts[#parts + 1] = path .. "\0" .. (readFile(path) or "?")
-                names[#names + 1] = tostring(path):match("[^/]+$")
-            end
-
-            return digest(table.concat(parts, "\0")), table.concat(names, ",")
-        end
-
-        wrap(lower, "compile", "lower", pathsKey)
-        wrap(lower, "compileRuntime", "lowerRuntime", function(root, layouts)
-            return digest(tostring(root) .. "\0" .. (readFile(layouts) or "?")), "runtime"
-        end)
-    end
-
     local nativegraph = tryRequire("nupp.compiler.vm.nativegraph")
     if nativegraph then
         wrap(nativegraph, "compile", "nativegraph", function(fn, options)

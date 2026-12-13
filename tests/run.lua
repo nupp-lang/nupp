@@ -44,7 +44,7 @@ if modulesRoot and modulesRoot ~= "" then
 end
 
 -- Which engine runs the suites this process loads. Every suite record says so.
-local engine = rawget(_G, "__nupp_load_image") and "vm" or rawget(_G, "jit") and "luajit" or "core"
+local engine = rawget(_G, "jit") and "luajit" or "core"
 
 -- NUPP_TEST_WORKTRACE names a directory each process records the compiler work
 -- its cases do in (`tests/helpers/worktrace.lua`), to find work repeated.
@@ -54,39 +54,6 @@ if (os.getenv("NUPP_TEST_WORKTRACE") or "") ~= "" then
     worktrace.install(os.getenv("NUPP_TEST_WORKTRACE"))
 end
 
--- On the VM a suite's `require` of a project or standard module the runner image
--- does not carry compiles that module from source into an image of its own,
--- which shares every module already loaded rather than lowering copies. LuaJIT
--- finds the compiled copies a build left on `package.path` instead.
-local vmModules = nil
-
-local function installVmModules()
-    local loadImage = rawget(_G, "__nupp_load_image")
-    if not loadImage or vmModules then
-        return
-    end
-    local compile = require("nupp.tools.cli.compile")
-    vmModules = require("nupp.compiler.project.env").new(".")
-    require("nupp.compiler.runtime").install(
-        vmModules,
-        function(modulePath, e, name, source)
-            local strict
-            if source ~= nil then
-                strict = false
-            end
-            local image = compile.image(modulePath, e, name, nil, source, strict)
-
-            return image, image == nil and "type errors" or nil
-        end,
-        nil,
-        nil,
-        function(image)
-            return loadImage(image)
-        end
-    )
-end
-
-installVmModules()
 require("nupp.runtime.standardos")
 
 package.preload.testjson = package.preload.testjson or function()
@@ -781,12 +748,11 @@ end
 
 -- The descriptor the marks go to, for handing to a worker.
 --
--- LuaJIT's FFI, or on the VM the few C calls this runner makes, bound through
--- the VM's foreign calls under the names the FFI gives them. Only what the
+-- LuaJIT's FFI, or on the native core, which has none, the few C calls this
+-- runner makes, handed to it by the command that starts it
+-- (nupp.tools.cli.testhost) under the names the FFI gives them. Only what the
 -- descriptor and process-group code below calls is here; anything else it asks
--- for raises, which the optional parts of that code already guard against. On
--- the native core, which has neither, the command that starts this runner
--- hands it the same calls (nupp.tools.cli.testhost).
+-- for raises, which the optional parts of that code already guard against.
 local function hostFfi()
     local loaded, ffi = pcall(require, "ffi")
     if loaded then
@@ -835,67 +801,8 @@ local function hostFfi()
             cast = unsupported("ffi.cast"),
         }
     end
-    local bound, foreign = false, nil
-    if rawget(_G, "__nupp_load_image") then
-        bound, foreign = pcall(require, "nupp.vm.foreign")
-    end
-    if not bound then
-        return false
-    end
-    local system = systemName()
-    local text = {kind = "pointer", readonly = true}
-    local int = "int32"
-    local signatures = {
-        getpid = {params = {}, result = int},
-        getppid = {params = {}, result = int},
-        kill = {params = {int, int}, result = int},
-        setpgid = {params = {int, int}, result = int},
-        dup = {params = {int}, result = int},
-        dup2 = {params = {int, int}, result = int},
-        open = {params = {text, int, int}, result = int, fixed = 2},
-        close = {params = {int}, result = int},
-        fflush = {params = {"pointer"}, result = int},
-        write = {params = {int, text, "uint64"}, result = "int64"},
-        isatty = {params = {int}, result = int},
-        setenv = {params = {text, text, int}, result = int},
-        unsetenv = {params = {text}, result = int},
-        usleep = {params = {"uint32"}, result = int},
-        _dup = {params = {int}, result = int},
-        _dup2 = {params = {int, int}, result = int},
-        _open = {params = {text, int, int}, result = int, fixed = 2},
-        _close = {params = {int}, result = int},
-        _write = {params = {int, text, "uint32"}, result = int},
-        _isatty = {params = {int}, result = int},
-        _putenv_s = {params = {text, text}, result = int},
-        Sleep = {params = {"uint32"}, result = "void"},
-    }
-    local C = setmetatable({}, {
-        __index = function(functions, name)
-            local signature = signatures[name]
-            if signature == nil then
-                error("the VM runner binds no C function " .. tostring(name), 2)
-            end
-            local library = nil
-            if windows then
-                library = name == "Sleep" and "kernel32" or "msvcrt"
-            end
-            local f = foreign.bind(library, name, signature)
-            rawset(functions, name, f)
 
-            return f
-        end,
-    })
-
-    return true, {
-        os = system,
-        C = C,
-        cdef = function()
-        end,
-        errno = foreign.errno,
-        cast = function()
-            error("the VM runner has no ffi.cast", 2)
-        end,
-    }
+    return false
 end
 
 -- A worker cannot be told "your parent's standard output": `popen` has already
@@ -1292,22 +1199,7 @@ do
             local ok, problem = pcall(run)
             return ok, problem, "", ""
         end
-        -- The VM has no FFI either, but a POSIX shell's noclobber redirect is an
-        -- exclusive create, and the VM's clock can pause.
-        if rawget(_G, "__nupp_load_image") and package.config:sub(1, 1) ~= "\\" then
-            exclusiveCreate = function(path)
-                local stamp = tostring(os.time()) .. (processId and " " .. processId or "")
-                local quoted = "'" .. path:gsub("'", "'\\''") .. "'"
-
-                return os.execute(("set -C; printf '%%s\\n' '%s' > %s 2>/dev/null"):format(stamp, quoted)) == 0
-            end
-            local clocked, clock = pcall(require, "nupp.vm.clock")
-            if clocked then
-                pauseBriefly = function()
-                    clock.sleep(20)
-                end
-            end
-        elseif not rawget(_G, "__nupp_load_image") then
+        do
             -- The native core opens files through its own system calls, and
             -- their exclusive create is O_EXCL on every host it runs on.
             local bound, calls = pcall(require, "nupp.runtime.filecalls")
@@ -1675,9 +1567,9 @@ table.sort(suites, function(a, b)
     return a.name .. "." .. a.extension < b.name .. "." .. b.extension
 end)
 
--- What runs the shared lane: Nupp worker states inside a LuaJIT host, or on
--- the VM, where a worker shares no Lua state with the runner, processes.
-local processes = {vm = "VM processes", core = "core processes", luajit = "LuaJIT processes"}
+-- What runs the shared lane: Nupp worker states inside a LuaJIT host, or
+-- processes, where a worker shares no Lua state with the runner.
+local processes = {core = "core processes", luajit = "LuaJIT processes"}
 local sharedWorkers = workerHost and "Nupp workers" or processes[engine]
 
 -- Audit test code and hooks, excluding capture files and runner bookkeeping.
@@ -1698,46 +1590,12 @@ local coreSuiteEnvironment = nil
 
 local function loadSuite(suite)
     local path = dir .. "/" .. suite.path
-    installVmModules()
     if suite.extension == "lua" then
         local ok, loaded, cleanup = audited(dofile, path)
         if not ok then
             error(loaded, 0)
         end
         return loaded, cleanup
-    end
-
-    -- On the VM a Nupp suite is lowered to an image by the VM's own lowering,
-    -- never to generated Lua, and requires what it needs through the loader
-    -- every VM suite shares.
-    local loadImage = rawget(_G, "__nupp_load_image")
-    if loadImage then
-        installVmModules()
-        local collected = {}
-        -- Internal suites keep their Nupp package scope while reported names
-        -- remain independent of the directory that contains the suite.
-        local moduleName = suite.path:match("^nupp/") and suite.path:gsub("%.nupp$", ""):gsub("/", ".") or suite.name
-        local image = require("nupp.tools.cli.compile").image(path, vmModules, moduleName, collected)
-        if not image then
-            local reasons = {}
-            for _, diagnostic in ipairs(collected) do
-                reasons[
-                    #reasons + 1
-                ] = tostring(diagnostic.code) .. " " .. tostring(diagnostic.msg or diagnostic.message)
-            end
-            error("cannot compile Nupp test suite " .. path .. ": " .. table.concat(reasons, "; "), 0)
-        end
-        local chunk, loadErr = loadImage(image)
-        if not chunk then
-            error("cannot load Nupp test suite " .. path .. ": " .. tostring(loadErr), 0)
-        end
-
-        local ok, loaded = audited(chunk)
-        if not ok then
-            error(loaded, 0)
-        end
-
-        return loaded, nil
     end
 
     -- On the native core there is no image to load. The chunk compiler the
@@ -3156,6 +3014,7 @@ local PROCESS_ISOLATED = {
     -- absolute checkout path on hosts where debug information is relative.
     hotreloadguaranteetest = true,
     projectlinktest = true,
+    -- Unsets a variable of the process's environment for one of its builds.
     targetmanifesttest = true,
     runnertest = true,
     -- These execute generated ownership cleanups. Their providers are registered

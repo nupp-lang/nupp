@@ -70,6 +70,10 @@ end
 -- constant is its base type's, and a pointer that may be NULL (`T*?`) the
 -- pointer's, as nil passes and answers NULL.
 local function code(given: any): string
+    -- A pinned pointer passes as its pointer.
+    while given and given.tag == "pinned" do
+        given = given.inner
+    end
     local aggregate = taggedstructs.aggregate(given)
     if aggregate then
         return aggregate

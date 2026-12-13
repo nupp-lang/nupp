@@ -36,8 +36,9 @@ point the extension at it.
 
 Every checked function carries an **Inspect** code lens, and **Nupp: Inspect
 Compiled Output** in the command palette does the same. Either offers what the
-server can produce for the file: the VM **Bytecode** laid out against the
-source, or the **VM image** text the file lowers to.
+server can produce for the file: the **Bytecode**, the core instructions laid
+out against the source, or the **VM image**, the text of the functions,
+constants and line tables the file lowers to.
 
 Artifacts open beside the source as ordinary read-only editors under the
 `nupp-generated:` scheme, so search, folding, diff and every other editor

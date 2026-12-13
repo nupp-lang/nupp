@@ -31,7 +31,9 @@ local SOURCE = paths.root .. "/src/"
 local env = environment.new(paths.root, {cache = false, config = {include = {"src"}}})
 local CELL = 0xfffc000000004000
 local CELL_BODY = 0x1234
+local TAG_OBJ = 0x7ffd000000000000
 local UNLIMITED = -1
+local BR_X16 = 0xd61f0200
 local CALLEES = {
     ["nupp.runtime.core.guestops.charge"] = true,
     ["nupp.runtime.core.guestops.fail"] = true,
@@ -40,6 +42,11 @@ local CALLEES = {
     -- context carries templates: never here.
     ["nupp.runtime.core.tiering.backEdge"] = true
 }
+-- What a suite adds to the six derived opcodes: `callees`, by name, which
+-- answer zero in both runs, and `opcodes`, each a {name, code} whose handler
+-- graph is in the build's `graphs` and whose generated C the interpreter
+-- runs.
+local EXTRA = {callees = {}, opcodes = {}}
 -- The window's initial words: tagged values of each kind the opcodes test.
 local WORDS = {
     0x7ff9000000000000,
@@ -118,6 +125,7 @@ local function built(handler)
     state = {
         handler = handler,
         build = build,
+        step = m,
         constants = constants,
         templates = templates,
         handles = handles,
@@ -126,7 +134,10 @@ local function built(handler)
         dispatch = context.DISPATCH_TABLE.value,
         serviceScope = context.SERVICE_SCOPE.value,
         scopeError = closure.layout.offsets.error,
-        auxPtr = assert(targetlayout.of(heap, "aarch64-apple-darwin")).offsets.auxPtr
+        auxPtr = assert(targetlayout.of(heap, "aarch64-apple-darwin")).offsets.auxPtr,
+        -- What makes the one cell a cell to the runtime itself.
+        kind = assert(targetlayout.of(heap, "aarch64-apple-darwin")).offsets.kind,
+        kindCell = 6
     }
 
     return state
@@ -144,7 +155,7 @@ local function encode(program)
             ins.op,
             ins.a or 0,
             ins.b or 0,
-            0,
+            ins.c or 0,
             d & 255,
             (d >> 8) & 255,
             (d >> 16) & 255,
@@ -239,10 +250,19 @@ local FIELDS = {
     "quantum"
 }
 
+-- Runs `command`, or stops it and everything it started after
+-- `LIMIT_SECONDS`: generated code that is wrong may never finish.
+local LIMIT_SECONDS = tonumber(os.getenv("NUPP_PE_LIMIT")) or 600
+local LIMITED = "perl -e '$p = fork; if (!$p) { setpgrp(0, 0); exec \"/bin/sh\", \"-c\", $ARGV[1] } "
+    .. "$SIG{ALRM} = sub { kill -9, $p; print \"stopped after $ARGV[0] seconds\\n\"; exit 124 }; "
+    .. "alarm $ARGV[0]; waitpid $p, 0; exit($? >> 8)' "
+
 local function shellRun(command)
+    command = LIMITED .. LIMIT_SECONDS .. " '" .. command:gsub("'", "'\\''") .. "'"
     local pipe = assert(io.popen(command .. " 2>&1; echo __exit__:$?"))
     local output = pipe:read("a")
     pipe:close()
+
     return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
 end
 
@@ -259,6 +279,11 @@ local INTS, CALL_SP, DEPTH = VARS + 48, VARS + 56, VARS + 64
 -- `isb`, and `mrs` of the virtual counter and its frequency, register zero.
 local ISB, MRS_CNTVCT, MRS_CNTFRQ = 0xd5033fdf, 0xd53be040, 0xd53be000
 local SPILL, SCRATCH = 0x10000, 0x100000
+-- An array a suite's handler may read: DATA_WORDS words, word i holding
+-- (i + 1) * DATA_WORD, so that a sum which kept only half of each shows.
+-- Its address is the context's word at DATA_POINTER, past what the runtime
+-- keeps there.
+local DATA, DATA_WORDS, DATA_WORD, DATA_POINTER = 0x8000, 4096, 0x100000001, 240
 local INPUT_WORDS = 13
 -- The statuses guestops.charge leaves (nupp.runtime.core.context).
 local CANCELLED_STATUS, QUANTUM_STATUS = 3, 7
@@ -294,7 +319,12 @@ end
 -- and the output's word after the counter's frequency is how far the exit
 -- handler's stack pointer is below the entry's call: zero when the handler
 -- entered the code without a native frame of its own.
-local function image(s, stitched, code, enter)
+--
+-- With `fallback` ({stitched, entry}), `stitched` is compiled code entered
+-- only at instruction `entry`, on a run that starts there, and every
+-- dispatch goes to `fallback.stitched`, the instructions stitched one by
+-- one: the interpreter compiled code leaves to.
+local function image(s, stitched, code, enter, fallback)
     local w = {}
 
     local function emit(word)
@@ -314,6 +344,17 @@ local function image(s, stitched, code, enter)
     emit(arm.ldr(8, 19, 0, 40))
     emit(arm.ldr(8, 20, 0, 72))
     addOffset(w, 23, 19, SPILL)
+    -- The array, and where the context names it.
+    addOffset(w, 9, 19, DATA)
+    emit(arm.str(8, 9, 19, CTX + DATA_POINTER))
+    constant(w, 11, DATA_WORD)
+    emit(arm.add_imm(64, 12, 11, 0, 0))
+    emit(arm.movz(64, 10, DATA_WORDS, 0))
+    emit(arm.str(8, 12, 9, 0))
+    emit(arm.add_reg(64, 12, 12, 11, 0))
+    emit(arm.add_imm(64, 9, 9, 8, 0))
+    emit(arm.sub_imm(64, 10, 10, 1, 0))
+    emit(arm.cbnz(64, 10, -4 * 4))
     -- Context: budget, cancellation, status, dispatch table, service scope.
     emit(arm.ldr(8, 9, 20, 0))
     emit(arm.str(8, 9, 19, CTX + 0))
@@ -334,11 +375,21 @@ local function image(s, stitched, code, enter)
     emit(arm.str(8, 9, 19, HEADER + s.auxPtr))
     constant(w, 9, CELL_BODY)
     emit(arm.str(8, 9, 19, BODY))
-    constant(w, 9, CELL)
-    emit(arm.str(8, 9, 19, CELLVALUE))
+    emit(arm.movz(64, 9, s.kindCell, 0))
+    addOffset(w, 10, 19, HEADER)
+    emit(arm.str(1, 9, 10, s.kind))
+    -- A program names the cell CELL; what runs holds the tagged address of
+    -- its header, as the runtime would.
+    constant(w, 11, CELL)
+    constant(w, 12, TAG_OBJ)
+    addOffset(w, 9, 19, HEADER)
+    emit(arm.orr_reg(64, 12, 12, 9))
+    emit(arm.str(8, 12, 19, CELLVALUE))
     -- The window.
     for i = 0, 7 do
         emit(arm.ldr(8, 9, 20, (5 + i) * 8))
+        emit(arm.cmp_reg(64, 9, 11))
+        emit(arm.csel(64, 9, 12, 9, 0))
         emit(arm.str(8, 9, 19, FRAME + 32 + i * 8))
     end
     -- The instruction the run enters at, input word 3, and its code.
@@ -347,6 +398,12 @@ local function image(s, stitched, code, enter)
     emit(arm.memory64(false, 11, 10, 9))
     local baseAdr = emit(0)
     emit(arm.add_reg(64, 12, 12, 11, 0))
+    local compiledAdr
+    if fallback then
+        emit(arm.cmp_imm(64, 9, fallback.entry, 0))
+        emit(arm.b_cond(1, 2 * 4))
+        compiledAdr = emit(0)
+    end
     local entryAdr = emit(0)
     emit(arm.add_reg(64, 0, 0, 9, 4))
     addOffset(w, 1, 19, FRAME + 32)
@@ -380,8 +437,12 @@ local function image(s, stitched, code, enter)
         emit(arm.ldr(8, 9, 19, offset))
         emit(arm.str(8, 9, 16, at * 8))
     end
+    constant(w, 11, CELL)
+    emit(arm.ldr(8, 12, 19, CELLVALUE))
     for i = 0, 7 do
         emit(arm.ldr(8, 9, 19, FRAME + 32 + i * 8))
+        emit(arm.cmp_reg(64, 9, 12))
+        emit(arm.csel(64, 9, 11, 9, 0))
         emit(arm.str(8, 9, 16, (8 + i) * 8))
     end
     emit(arm.ldr(8, 9, 19, TICKS))
@@ -451,6 +512,13 @@ local function image(s, stitched, code, enter)
     symbols["nupp.runtime.core.tiering.backEdge"] = #w * 4
     emit(arm.movz(64, 0, 0, 0))
     emit(arm.ret(30))
+    -- A suite's extra callees: zero.
+    local zero = #w * 4
+    emit(arm.movz(64, 0, 0, 0))
+    emit(arm.ret(30))
+    for name in pairs(EXTRA.callees) do
+        symbols[name] = zero
+    end
     -- The exit handler: records one past the instruction it was given.
     local halt = #w * 4
     if enter then
@@ -466,6 +534,20 @@ local function image(s, stitched, code, enter)
     emit(arm.str(8, 9, 19, EXIT))
     emit(arm.movz(64, 0, 7, 0))
     emit(arm.ret(30))
+    -- What the dispatch table holds when compiled code may leave: the code of
+    -- the instruction at the pc in x0, stitched alone, or the exit handler.
+    local resume, resumeBytecodeAdr, resumeTableAdr, resumeBaseAdr
+    if fallback then
+        resume = #w * 4
+        resumeBytecodeAdr = emit(0)
+        emit(arm.sub_reg(64, 16, 0, 16, 0))
+        emit(arm.ubfm(64, 16, 16, 4, 63))
+        resumeTableAdr = emit(0)
+        emit(arm.memory64(false, 16, 17, 16))
+        resumeBaseAdr = emit(0)
+        emit(arm.add_reg(64, 16, 17, 16, 0))
+        emit(BR_X16)
+    end
     if enter then
         w[enterAdr] = arm.adr(12, #w * 4 - (enterAdr - 1) * 4)
         for _, word in ipairs(enter) do
@@ -476,12 +558,22 @@ local function image(s, stitched, code, enter)
         emit(arm.brk(0))
     end
     local codeAt = #w * 4
-    local bytecodeAt = codeAt + #stitched.words * 4
+    local fallbackAt = codeAt + #stitched.words * 4
+    local bytecodeAt = fallbackAt + (fallback and #fallback.stitched.words * 4 or 0)
     while bytecodeAt % 16 ~= 0 do
         bytecodeAt = bytecodeAt + 4
     end
     for _, word in ipairs(stitcher.place(stitched, codeAt, bytecodeAt, symbols)) do
         emit(word)
+    end
+    local dispatched, dispatchedAt = stitched, codeAt
+    if fallback then
+        dispatched, dispatchedAt = fallback.stitched, fallbackAt
+        for _, word in ipairs(stitcher.place(fallback.stitched, fallbackAt, bytecodeAt, symbols)) do
+            emit(word)
+        end
+        local at = codeAt + assert(stitched.entries[fallback.entry], "no compiled entry") * 4
+        w[compiledAdr] = arm.adr(12, at - (compiledAdr - 1) * 4)
     end
     while #w * 4 < bytecodeAt do
         emit(arm.brk(0))
@@ -492,14 +584,19 @@ local function image(s, stitched, code, enter)
     local tableAt = bytecodeAt + #code
     local entries = {}
     for i = 0, count - 1 do
-        local offset = stitched.entries[i] and codeAt + stitched.entries[i] * 4 or halt
+        local offset = dispatched.entries[i] and dispatchedAt + dispatched.entries[i] * 4 or halt
         local b = {}
         for at = 0, 7 do
             b[at + 1] = string.char((offset >> (at * 8)) & 255)
         end
         entries[#entries + 1] = table.concat(b)
     end
-    w[haltAdr] = arm.adr(10, halt - (haltAdr - 1) * 4)
+    w[haltAdr] = arm.adr(10, (resume or halt) - (haltAdr - 1) * 4)
+    if resume then
+        w[resumeBytecodeAdr] = arm.adr(16, bytecodeAt - (resumeBytecodeAdr - 1) * 4)
+        w[resumeTableAdr] = arm.adr(17, tableAt - (resumeTableAdr - 1) * 4)
+        w[resumeBaseAdr] = arm.adr(17, -(resumeBaseAdr - 1) * 4)
+    end
     w[bytecodeAdr] = arm.adr(9, bytecodeAt - (bytecodeAdr - 1) * 4)
     w[tableAdr] = arm.adr(10, tableAt - (tableAdr - 1) * 4)
     w[baseAdr] = arm.adr(12, -(baseAdr - 1) * 4)
@@ -514,9 +611,10 @@ local function image(s, stitched, code, enter)
 end
 
 -- That code as a bundle the bridge's loader runs.
-local function bundle(s, stitched, code, enter)
+local function bundle(s, stitched, code, enter, fallback)
     local outputs = #FIELDS + (enter and 3 or 2)
-    return transport.encode("aarch64", 0, image(s, stitched, code, enter), string.rep("\0", 8), SCRATCH, outputs)
+    local made = image(s, stitched, code, enter, fallback)
+    return transport.encode("aarch64", 0, made, string.rep("\0", 8), SCRATCH, outputs)
 end
 
 local function words(values)
@@ -572,15 +670,21 @@ end
 -- Each program stitched whole and run on the bridge from its first
 -- instruction. A program with a `slice` runs again, from where the charge
 -- parked it with the window it left, on a fresh slice, until it does not
--- park: the answer is one row per run.
-local function runStitched(s, programs, dir)
+-- park: the answer is one row per run. `make`, when given, answers the
+-- stitched code of a program in place of the stitcher.
+local function runStitched(s, programs, dir, make)
     local tool = bridge()
     local results = {}
     for p, program in ipairs(programs) do
         local last = #program.code // 16 - 1
-        local stitched = stitcher.stitch(s.handles, program.code, 0, last, s.dispatch)
+        local stitched = make and make(program) or stitcher.stitch(s.handles, program.code, 0, last, s.dispatch)
+        -- Compiled code leaves to the instructions stitched one by one.
+        local fallback = make
+            and stitched.entries[program.entry or 0]
+            and {stitched = stitcher.stitch(s.handles, program.code, 0, last, s.dispatch), entry = program.entry or 0}
+            or nil
         local path = dir .. "/p" .. p
-        write(path .. ".bundle", bundle(s, stitched, program.code))
+        write(path .. ".bundle", bundle(s, stitched, program.code, nil, fallback))
         local rows, entry, regs, run = {}, program.entry or 0, program.regs, program
         for _ = 1, SLICES do
             write(path .. ".in", words(inputOf(run, entry, regs)))
@@ -613,11 +717,14 @@ DECLARATIONS
 static uint64_t context[32];
 static uint64_t scope[16];
 static uint64_t cellHeaderBytes[4];
+static uint64_t cellValue;
 static uint64_t cellBody[1] = {CELL_BODY};
+static uint64_t dataWords[DATA_WORDS];
 static uint64_t charges, fails, exitAt;
 static const uint8_t *quantum;
 static const uint8_t *codeBase;
 
+STUBS
 uint64_t guestops_charge (void *ctx, void *frame, void *pc, void *s) {
   (void)frame;
   uint64_t *words = ctx;
@@ -644,7 +751,7 @@ void guestops_fail (void *ctx, void *frame, void *pc, uint64_t status, void *s) 
 }
 
 uint64_t guestops_cellHeader (uint64_t value) {
-  return value == CELL ? (uint64_t)(uintptr_t)cellHeaderBytes : 0;
+  return value == cellValue ? (uint64_t)(uintptr_t)cellHeaderBytes : 0;
 }
 
 uint64_t tiering_backEdge (void *ctx, void *frame, void *pc, void *s) {
@@ -675,6 +782,9 @@ PROGRAMS
 int main (void) {
   static nupp_handler table[256];
   static uint64_t frame[4 + 8];
+  for (uint64_t i = 0; i < DATA_WORDS; i++) {
+    dataWords[i] = (i + 1) * DATA_WORD;
+  }
   for (unsigned p = 0; p < sizeof programs / sizeof programs[0]; p++) {
     const Program *g = &programs[p];
     for (int i = 0; i < 256; i++) {
@@ -682,8 +792,12 @@ int main (void) {
     }
     setups[p](table);
     uint64_t *regs = frame + 4;
+    /* A program names the cell CELL; what runs holds the tagged address of
+       its header, as the runtime would. */
+    cellValue = TAG_OBJ | (uint64_t)(uintptr_t)cellHeaderBytes;
+    ((uint8_t *)cellHeaderBytes)[KIND] = KIND_CELL;
     for (int i = 0; i < 8; i++) {
-      regs[i] = g->input[5 + i];
+      regs[i] = g->input[5 + i] == CELL ? cellValue : g->input[5 + i];
     }
     uint64_t entry = g->entry, remaining = g->input[0], cancelled = g->input[1], status = g->input[2];
     codeBase = g->code;
@@ -697,6 +811,7 @@ int main (void) {
       context[0] = remaining;
       context[1] = cancelled;
       context[2] = status;
+      context[DATA_POINTER / 8] = (uint64_t)(uintptr_t)dataWords;
       cellHeaderBytes[AUX_PTR / 8] = (uint64_t)(uintptr_t)cellBody;
       charges = fails = exitAt = 0;
       quantum = 0;
@@ -706,7 +821,7 @@ int main (void) {
       uint64_t elapsed = ticks() - before;
       uint64_t out[19] = {result, context[0], context[1], context[2], scope[SCOPE_ERROR / 8], exitAt, charges, fails};
       for (int i = 0; i < 8; i++) {
-        out[8 + i] = regs[i];
+        out[8 + i] = regs[i] == cellValue ? CELL : regs[i];
       }
       out[16] = quantum ? (uint64_t)((quantum - g->code) / 16) + 1 : 0;
       out[17] = elapsed;
@@ -780,7 +895,11 @@ end
 -- With `perInstruction`, each instruction instead runs its own derived
 -- handler specialized to it, dispatched by the instruction's number in
 -- place of its opcode: generated C for the code the stitcher makes.
+-- With `perInstruction` a function, it answers one handler graph for the
+-- whole program (or nil), which runs as instruction 0's handler: generated C
+-- for a program compiled as one function.
 local function runInterpreted(s, programs, dir, perInstruction)
+    local whole = type(perInstruction) == "function" and perInstruction
     local parts, declarations, setups = {'#include "nuppcore.h"'}, {}, {}
 
     local function declare(name)
@@ -797,6 +916,13 @@ local function runInterpreted(s, programs, dir, perInstruction)
         end
         shippedEntries[#shippedEntries + 1] = ("table[%d] = shipped_%s;"):format(opcode(name), name)
     end
+    for _, extra in ipairs(EXTRA.opcodes) do
+        if not perInstruction then
+            parts[#parts + 1] = handlergraph.emit(s.graphs[extra.code], "derived_" .. extra.name)
+            declare("derived_" .. extra.name)
+        end
+        shippedEntries[#shippedEntries + 1] = ("table[%d] = derived_%s;"):format(extra.code, extra.name)
+    end
     local codes = {}
     for p, program in ipairs(programs) do
         local entries, code = {}, program.code
@@ -805,7 +931,13 @@ local function runInterpreted(s, programs, dir, perInstruction)
             for i = 0, #code // 16 - 1 do
                 local op = code:byte(i * 16 + 1)
                 bytes[#bytes + 1] = string.char(i) .. code:sub(i * 16 + 2, i * 16 + 16)
-                if s.graphs[op] then
+                local composed = whole and i == 0 and whole(program)
+                if composed then
+                    local name = ("whole_%d"):format(p)
+                    parts[#parts + 1] = handlergraph.emit(composed, name)
+                    declare(name)
+                    entries[#entries + 1] = ("table[0] = %s;"):format(name)
+                elseif not whole and s.graphs[op] then
                     local name = ("ins_%d_%d"):format(p, i)
                     parts[#parts + 1] = handlergraph.emit(specialized(s.graphs[op], code, i * 16), name)
                     declare(name)
@@ -855,10 +987,13 @@ local function runInterpreted(s, programs, dir, perInstruction)
             declarations,
             "\n"
         ) .. (
-            "\n#define CELL 0x%xULL\n#define CELL_BODY 0x%xULL\n"
+            "\n#define CELL 0x%xULL\n#define CELL_BODY 0x%xULL\n#define TAG_OBJ 0x%xULL\n#define KIND %d\n#define KIND_CELL %d\n"
         ):format(
             CELL,
-            CELL_BODY
+            CELL_BODY,
+            TAG_OBJ,
+            s.kind,
+            s.kindCell
         ) .. (
             "#define SCOPE_ERROR %d\n#define AUX_PTR %d\n#define DISPATCH %d\n#define SERVICE_SCOPE %d\n"
         ):format(
@@ -868,7 +1003,22 @@ local function runInterpreted(s, programs, dir, perInstruction)
             s.serviceScope
         ) .. (
             "#define CANCELLED_STATUS %d\n#define QUANTUM_STATUS %d\n#define SLICES %d\n"
-        ):format(CANCELLED_STATUS, QUANTUM_STATUS, SLICES)
+        ):format(
+            CANCELLED_STATUS,
+            QUANTUM_STATUS,
+            SLICES
+        ) .. (
+            "#define DATA_WORDS %d\n#define DATA_WORD 0x%xULL\n#define DATA_POINTER %d\n"
+        ):format(DATA_WORDS, DATA_WORD, DATA_POINTER)
+    end):gsub("STUBS", function()
+        local stubs = {}
+        for name in pairs(EXTRA.callees) do
+            local module, fn = name:match("([%w_]+)%.([%w_]+)$")
+            stubs[#stubs + 1] = ("uint64_t %s_%s (void) { return 0; }"):format(module, fn)
+        end
+        table.sort(stubs)
+
+        return table.concat(stubs, "\n")
     end):gsub("PROGRAMS", function()
         return table.concat(rows, "\n")
     end)
@@ -907,10 +1057,12 @@ local function arm64()
     return machine:match("arm64") or machine:match("aarch64")
 end
 
+H.EXTRA = EXTRA
 H.DERIVED, H.CALLEES, H.FIELDS, H.HALT, H.QUANTUM_STATUS = DERIVED, CALLEES, FIELDS, HALT, QUANTUM_STATUS
 H.built, H.opcode, H.encode, H.generate, H.quote = built, opcode, encode, generate, quote
 H.runStitched, H.runInterpreted, H.arm64 = runStitched, runInterpreted, arm64
 H.image, H.bundle, H.inputOf, H.words, H.unwords, H.bridge = image, bundle, inputOf, words, unwords, bridge
 H.shellRun, H.write, H.source, H.SCRATCH = shellRun, write, source, SCRATCH
+H.DATA_WORDS, H.DATA_WORD, H.DATA_POINTER = DATA_WORDS, DATA_WORD, DATA_POINTER
 
 return H

@@ -18,6 +18,7 @@ local bundled = require("nupp.compiler.bundled")
 local program = require("nupp.compiler.vm.programgraph")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local writer = require("nupp.compiler.vm.coreartifact")
 local watchmanifest = require("nupp.compiler.vm.corewatchmanifest")
@@ -225,6 +226,22 @@ export function useEnvironment(env: any): nil
         held.session = nil
     end
     projectEnvironment = env ~= nil
+end
+
+--- Calls `body` with module instance chunks checked in `env`, then puts back
+--- whichever environment and recording session were held before: a caller
+--- that lists one file borrows the checking, where `useEnvironment` would
+--- discard what the process had made, its prelude included.
+---
+--- @return whether `body` returned, then its two results or what it raised
+--- @raises never
+export function inEnvironment(env: any, body: function(): (any, any)): (boolean, any, any)
+    local source, session, project = held.source, held.session, projectEnvironment
+    held.source, held.session, projectEnvironment = env, nil, true
+    local ok, first, second = pcall(body)
+    held.source, held.session, projectEnvironment = source, session, project
+
+    return ok, first, second
 end
 
 --- Whether module instances are checked in a project's environment
@@ -642,6 +659,9 @@ export function describeModule(
     if pinLibraries ~= nil then
         pinLibraries(tree.root)
     end
+    -- A raw `ffi.cdef(...)` is read by the checker, which leaves its argument
+    -- untyped; the call still passes it as a value.
+    eachArguments(tree.root, untyped)
     requiresThroughEnvironment(tree.root, path)
     local catalog = program.describe(
         {{name = name, path = path, chunkname = source or "@" .. display, parsed = tree, diagnostics = diagnostics}},
@@ -658,6 +678,15 @@ export function describeModule(
     )
 
     return catalog, nil
+end
+
+-- The profile a chunk is lowered in: the tagged profile routed
+-- (`nupp.compiler.pe.route`), as a built program's is, so the partial
+-- evaluator builds each owner it supports and `functiongraph` the rest.
+-- tests/compiler/pe/pechunktest.lua lowers chunks both ways, in Lua text
+-- and in module instances, and holds them to the same answers.
+local function profile(): any
+    return route.profile(tagged.forVersion(VERSION))
 end
 
 -- A describer of chunk source: `describe` or `describeModule`.
@@ -691,7 +720,7 @@ local function compiled(
     compilingText = text
     local ok, result, problem = pcall(function(): (any, string?)
         return described(describer, text, display, source, function(catalog: any): any
-            local compiled = program.compile(catalog, tagged.forVersion(VERSION))
+            local compiled = program.compile(catalog, profile())
             local code = executable.fromChecked(compiled, VERSION, true)
             local bytes = writer.chunk(code)
             if watched then
@@ -782,7 +811,7 @@ end
 --- all of it (program.inventory), or nil and a message where it does not parse.
 export function inventory(text: string, display: string): (any, string?)
     return described(describe, text, display, nil, function(catalog: any): any
-        return program.inventory(catalog, tagged.forVersion(VERSION))
+        return program.inventory(catalog, profile())
     end)
 end
 

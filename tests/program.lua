@@ -1,81 +1,7 @@
--- A checked fragment as a running program: lowered by the VM's own lowering
--- (`nupp.compiler.vm.lower`) to an image the running VM loads, which is how
--- `nupp run` and `nupp test` execute Nupp.
-local lower = require("nupp.compiler.vm.lower")
-
+-- A checked fragment as a running program: compiled to a core chunk by the
+-- chunk compiler the core compiler carries, which is how `nupp run` and
+-- `nupp test` execute Nupp.
 local program = {}
-
---- The image a checked parse lowers to. `listing`, when given, receives the
---- bytecode listing the lowering keeps for `nupp bc`.
-function program.image(result, name, path, listing)
-    name = name or "main"
-    local tree = result.root
-    tree.vmModuleExports = result.moduleExports
-
-    -- Structs are laid out for the machine running the fragment, as `nupp run`
-    -- lays them out.
-
-    return lower.emit(
-        name,
-        {},
-        function(candidate)
-            return candidate == name and (path or name .. ".nupp") or nil
-        end,
-        function()
-            return tree
-        end,
-        nil,
-        listing,
-        require("nupp.compiler.targetlayout").hostKey()
-    )
-end
-
--- A fragment's own `require` of a module the running image does not carry
--- compiles that module from source, as `nupp test` does for a suite on the VM.
-local sourceModules = false
-
-local function installSourceModules(loadImage)
-    if sourceModules then
-        return
-    end
-    sourceModules = true
-    local compile = require("nupp.tools.cli.compile")
-    local envMod = require("nupp.compiler.project.env")
-    local env = envMod.new(".")
-    local root = envMod.compilerRoot() or "."
-    table.insert(env.roots, 1, root .. "/vm/lib")
-    table.insert(env.roots, 1, root .. "/vm/decls")
-    require("nupp.compiler.runtime").install(
-        env,
-        function(modulePath, e, name, source)
-            local strict
-            if source ~= nil then
-                strict = false
-            end
-            local image = compile.image(modulePath, e, name, nil, source, strict)
-
-            return image, image == nil and "type errors" or nil
-        end,
-        nil,
-        nil,
-        function(image)
-            return loadImage(image)
-        end
-    )
-end
-
---- Installs that loader on the VM, for a helper that loads modules itself.
-function program.installSourceModules()
-    local loadImage = rawget(_G, "__nupp_load_image")
-    if loadImage then
-        installSourceModules(loadImage)
-    end
-end
-
---- Whether fragments run on the VM.
-function program.onVm()
-    return rawget(_G, "__nupp_load_image") ~= nil
-end
 
 local function hasModuleSyntax(result)
     for _, block in ipairs(result.root.blocks) do
@@ -103,7 +29,10 @@ local function chunkLevel(root)
             returns[#returns + 1] = node
         elseif node.kind == "vararg" then
             varargs = true
-        elseif (node.kind == "pragmaStmt" or node.kind == "annotationApply") and node.name and node.name.text == "aot" then
+        elseif (node.kind == "pragmaStmt" or node.kind == "annotationApply")
+            and node.name
+            and node.name.text == "aot"
+        then
             aot = true
         end
         for _, child in ipairs(node) do
@@ -140,7 +69,9 @@ local function packedReturns(source, returns)
     end
 
     -- On the first line, so every line keeps its number.
-    return "local function " .. PACK .. "(...: any): any return {n = select('#', ...), ...} end " .. source
+    local prelude = "local function " .. PACK .. "(...: any): any return {n = select('#', ...), ...} end "
+
+    return prelude .. source
 end
 
 -- Whether environment `env` is rooted somewhere other than the checkout.
@@ -151,37 +82,43 @@ local function ownProject(env)
     return type(env.rootDir) == "string" and fs.canonical(env.rootDir) ~= checkout
 end
 
--- On the native core there is no image to load. The chunk compiler the core
--- compiler carries compiles the fragment's source as a module instance, as
--- `nupp run` compiles a program there, and loading that chunk runs it.
-local function coreLoad(result, name, path)
-    local carried, corechunk = pcall(require, "nupp.compiler.vm.corechunk")
-    if not carried or type(result.source) ~= "string" then
-        return nil, "fragments run on the VM or the native core"
-    end
+-- The source the chunk compiler is given for a checked fragment: the source,
+-- its display name, how the chunk's value is the fragment's results
+-- ("packed", "body" or "module") and the module it is checked as.
+local function coreSource(result, name, path)
     local display = path or (name or "main") .. ".nupp"
-    local isBody = not hasModuleSyntax(result)
+    local shape = "module"
     local source = result.source
-    local packed = false
-    if isBody then
+    if not hasModuleSyntax(result) then
         local returns, varargs, aot = chunkLevel(result.root)
         local rewritten = aot and not varargs and packedReturns(source, returns)
         if rewritten then
             -- An `@aot` function is refused inside another function, so a
             -- body declaring one stays the module initializer, and each of
             -- its returns publishes every result, nils included, as one table.
-            source, packed = rewritten, true
+            source, shape = rewritten, "packed"
         else
             -- A module initializer publishes one value. A fragment body runs
             -- as a function so the caller receives every result, including
             -- nils.
-            source = "return function(...: any): ...any " .. source .. "\nend\n"
+            source, shape = "return function(...: any): ...any " .. source .. "\nend\n", "body"
         end
     end
+
     -- Checked as the module the fragment was checked as, which is what
-    -- decides the modules it may import, as the VM's lowering of that
-    -- checked tree does.
-    local module = result.moduleName or name or "main"
+    -- decides the modules it may import.
+
+    return source, display, shape, result.moduleName or name or "main"
+end
+
+-- Calls `compile` of the chunk compiler with the fragment's source, display
+-- name, Lua source name and module, in the environment the fragment needs.
+local function compiledOnCore(result, name, path, compile)
+    local carried, corechunk = pcall(require, "nupp.compiler.vm.corechunk")
+    if not carried or type(result.source) ~= "string" then
+        return nil, "fragments run on the native core"
+    end
+    local source, display, shape, module = coreSource(result, name, path)
     -- A fragment checked for a declared layout target is checked again for
     -- it, in the environment that names it, as comptime layout queries need;
     -- so is one checked in a project of its own, whose modules the
@@ -192,14 +129,31 @@ local function coreLoad(result, name, path)
     if switched then
         corechunk.useEnvironment(env)
     end
-    local compiled, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, module)
+    local compiled, made, problem = pcall(corechunk[compile], source, display, "@" .. display, module)
     if switched then
         corechunk.useEnvironment(previous)
     end
     if not compiled then
-        return nil, tostring(bytes)
-    elseif not bytes then
+        return nil, tostring(made)
+    elseif not made then
         return nil, problem
+    end
+
+    return made, display, shape
+end
+
+-- The chunk compiler the core compiler carries compiles the fragment's
+-- source as a module instance, as `nupp run` compiles a program, and loading
+-- that chunk runs it. Answers the chunk's bytes, its display name and how its
+-- value is the fragment's results; or nil and a reason.
+local function coreBytes(result, name, path)
+    return compiledOnCore(result, name, path, "compileProgram")
+end
+
+local function coreLoad(result, name, path)
+    local bytes, display, shape = coreBytes(result, name, path)
+    if not bytes then
+        return nil, display
     end
 
     return function(...)
@@ -207,13 +161,13 @@ local function coreLoad(result, name, path)
         if failure ~= nil then
             error(failure, 0)
         end
-        if packed then
+        if shape == "packed" then
             assert(select("#", ...) == 0, "a fragment declaring an @aot function takes no arguments on the core")
             if value == nil then
                 return
             end
             return (table.unpack or unpack)(value, 1, value.n)
-        elseif isBody then
+        elseif shape == "body" then
             return value(...)
         end
 
@@ -221,15 +175,14 @@ local function coreLoad(result, name, path)
     end
 end
 
-local function checkedCoreImage(result, name, path)
-    local checked = assert(result.fragmentCheck, "checked fragment diagnostics are unavailable")
-    assert(checked.root == result.root and checked.symbols == result.symbols, "fragment was checked again")
-    assert(checked.moduleName == name and result.moduleName == name, "checked fragment module identity differs")
-    assert(result.declaredModuleName == name, "a checked fragment function entry is not yet available on the core")
-    assert(path == checked.path, "checked fragment path differs")
+--- The core chunk the checked tree of `result` lowers to as module `name`,
+--- alone: no source is read and nothing is checked again, so the bytes hold
+--- what the checker left on the tree. Raises where the tree needs a module
+--- it does not carry; `program.image` then compiles the source instead.
+function program.checkedImage(result, name, path, diagnostics)
     local catalog = require(
         "helpers.recordfactory"
-    ).describe({{name = name, path = path, parsed = result, diagnostics = checked.diagnostics,}}, name)
+    ).describe({{name = name, path = path, parsed = result, diagnostics = diagnostics or {},}}, name)
     local version = 8
     local lowered = require(
         "nupp.compiler.vm.programgraph"
@@ -239,11 +192,21 @@ local function checkedCoreImage(result, name, path)
     return require("nupp.compiler.vm.coreartifact").chunk(executable)
 end
 
+local function checkedCoreImage(result, name, path)
+    local checked = assert(result.fragmentCheck, "checked fragment diagnostics are unavailable")
+    assert(checked.root == result.root and checked.symbols == result.symbols, "fragment was checked again")
+    assert(checked.moduleName == name and result.moduleName == name, "checked fragment module identity differs")
+    assert(result.declaredModuleName == name, "a checked fragment function entry is not yet available on the core")
+    assert(path == checked.path, "checked fragment path differs")
+
+    return program.checkedImage(result, name, path, checked.diagnostics)
+end
+
 local function coreModule(result, name, path)
     local bytes = checkedCoreImage(result, name, path)
 
     -- Loading a module chunk starts its initializer. Defer that work until
-    -- the caller runs the fragment, as the VM's image loader does.
+    -- the caller runs the fragment.
     return function(...)
         assert(select("#", ...) == 0, "checked module fragments do not accept arguments on the core")
         local value, problem = load(bytes, "@" .. path, "b")
@@ -255,42 +218,150 @@ local function coreModule(result, name, path)
     end
 end
 
+-- Whether a checked parse lowers alone as the module it declares. One that
+-- reads another module's value (a bare bundled root, `serde`) does not, and
+-- compiles as a module instance, whose requires the running program answers.
+local function unresolved(problem)
+    return tostring(problem):find("unresolved executable reference", 1, true) ~= nil
+end
+
 --- Loads a checked parse as a function that runs the fragment's body and
 --- answers what it returns. Answers nil and a reason when it cannot load.
 function program.load(result, name, path)
-    local loadImage = rawget(_G, "__nupp_load_image")
-    if not loadImage then
-        local checked = result.fragmentCheck
-        local module = name or "main"
-        if checked and result.declaredModuleName == module then
-            local ok, chunk = pcall(coreModule, result, module, path or checked.path)
-            -- The module lowers alone, so one reading another module's value
-            -- (a bare bundled root, `serde`) runs as a module instance, whose
-            -- requires the running program answers.
-            if ok or not tostring(chunk):find("unresolved executable reference", 1, true) then
-                return ok and chunk or nil, not ok and tostring(chunk) or nil
-            end
+    local checked = result.fragmentCheck
+    local module = name or "main"
+    if checked and result.declaredModuleName == module then
+        local ok, chunk = pcall(coreModule, result, module, path or checked.path)
+        if ok or not unresolved(chunk) then
+            return ok and chunk or nil, not ok and tostring(chunk) or nil
         end
-        return coreLoad(result, name, path)
-    end
-    installSourceModules(loadImage)
-    local ok, image = pcall(program.image, result, name, path)
-    if not ok then
-        return nil, tostring(image)
-    end
-    local loaded, chunk, problem = pcall(loadImage, image)
-    if not loaded then
-        return nil, tostring(chunk)
     end
 
-    return chunk, problem
+    return coreLoad(result, name, path)
 end
 
---- Whether an image holds the string constant `s`: a graph image keeps each
---- string once, behind its length, which for a short string is one byte.
+--- The core chunk a checked parse compiles to: the bytes `program.load`
+--- loads. Raises when it does not compile. `listing` is accepted and left
+--- alone; `program.listing` is the core's.
+function program.image(result, name, path, listing)
+    local checked = result.fragmentCheck
+    local module = name or "main"
+    if checked and result.declaredModuleName == module then
+        local ok, bytes = pcall(checkedCoreImage, result, module, path or checked.path)
+        if ok then
+            return bytes
+        elseif not unresolved(bytes) then
+            error(bytes, 0)
+        end
+    end
+    local bytes, problem = coreBytes(result, name, path)
+    if not bytes then
+        error(problem, 0)
+    end
+
+    return bytes
+end
+
+-- The little-endian word at byte offset `at` of `bytes`: its low 48 bits and
+-- its high 16, apart, so neither needs a 64-bit integer.
+local function word(bytes, at)
+    local b1, b2, b3, b4, b5, b6, b7, b8 = bytes:byte(at + 1, at + 8)
+    assert(b8, "a word inside the chunk")
+
+    return b1 + b2 * 2 ^ 8 + b3 * 2 ^ 16 + b4 * 2 ^ 24 + b5 * 2 ^ 32 + b6 * 2 ^ 40, b7 + b8 * 2 ^ 8
+end
+
+-- A chunk is three header words and then its artifact, which opens with its
+-- descriptor: word 2 counts the function records and word 4 is their offset.
+-- A record is fifteen words, of which word 8 is the offset of the function's
+-- constant words and word 9 their count. A string constant's word is this
+-- tag over the offset of its payload: a length word and then the bytes
+-- (nupp.compiler.vm.coreartifact).
+local CHUNK_HEADER = 24
+local RECORD_WORDS = 15
+local STRING_TAG = 0x7ffe
+
+--- The string constants the functions of a core chunk hold, as a set. Chunk
+--- names and the names diagnostics cite are payloads too but no function's
+--- constants, so they are not in it.
+function program.constants(image)
+    local artifact = image:sub(CHUNK_HEADER + 1)
+    local count, records = word(artifact, 2 * 8), word(artifact, 4 * 8)
+    local found = {}
+    for index = 0, count - 1 do
+        local record = records + index * RECORD_WORDS * 8
+        local first, total = word(artifact, record + 8 * 8), word(artifact, record + 9 * 8)
+        for constant = 0, total - 1 do
+            local payload, tag = word(artifact, first + constant * 8)
+            if tag == STRING_TAG then
+                local length = word(artifact, payload)
+                found[artifact:sub(payload + 9, payload + 8 + length)] = true
+            end
+        end
+    end
+
+    return found
+end
+
+--- The core listing of the source `program.load` compiles for a checked
+--- parse (`nupp.compiler.vm.coreinspect`): its functions by name, each with
+--- its instructions and `constants` (`kind` and `text`, as the image writes
+--- them), and `image`, the same code as text. A fragment body is
+--- the function the module's chunk returns. Raises when it does not lower.
+function program.listing(result, name, path)
+    local catalog, display = compiledOnCore(result, name, path, "describeModule")
+    if not catalog then
+        error(display, 0)
+    end
+    local listed, refused = require("nupp.compiler.vm.coreinspect").list(catalog, display)
+    if not listed then
+        error(refused.message, 0)
+    end
+    -- The image writes each function in order: a `function` row, then its
+    -- constants as `const INDEX KIND TEXT`.
+    local byName, constants, at = {}, nil, 0
+    for row in listed.image:gmatch("[^\n]+") do
+        if row:sub(1, 9) == "function " then
+            at = at + 1
+            constants = {}
+            listed.functions[at].constants = constants
+            byName[listed.functions[at].name] = listed.functions[at]
+        else
+            local kind, text = row:match("^  const %d+ (%S+) ?(.*)$")
+            if kind then
+                constants[#constants + 1] = {kind = kind, text = text}
+            end
+        end
+    end
+    assert(at == #listed.functions, "the image has a row for every function")
+
+    return {functions = listed.functions, byName = byName, image = listed.image}
+end
+
+--- Whether listed function `fn` holds a constant of `kind` written `text`.
+function program.holds(fn, kind, text)
+    for _, constant in ipairs(fn.constants) do
+        if constant.kind == kind and constant.text == text then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- How many instructions of listed function `fn` have each opcode.
+function program.opcodes(fn)
+    local counts = {}
+    for _, instruction in ipairs(fn.instructions) do
+        counts[instruction.op] = (counts[instruction.op] or 0) + 1
+    end
+
+    return counts
+end
+
+--- Whether a chunk holds the string constant `s`.
 function program.names(image, s)
-    assert(#s < 127, "a short string")
-    return image:find(string.char(#s + 1) .. s, 1, true) ~= nil
+    return program.constants(image)[s] == true
 end
 
 --- Loads and runs a checked parse, raising when it does not load.

@@ -4,8 +4,6 @@ local checker = require("helpers.fragment")
 local envMod = require("nupp.compiler.project.env")
 local program = require("program")
 local compile = require("nupp.tools.cli.compile")
--- Only the retained-implementation case loads a VM image of its own.
-local loadImage = rawget(_G, "__nupp_load_image")
 local mathRuntime = require("nupp.compiler.runtime.math")
 local HERE = require("helpers.paths").tests
 local ROOT = HERE .. "/.."
@@ -72,13 +70,8 @@ local rows = owner:read()
 return rows[1].x
 ]]
     local parsed = checked(source, env)
-    local image = program.image(parsed, "short-names", "short-names.nupp")
-    -- The columnar form lowers to the VM's layout allocation, not the library
+    -- The columnar form lowers to the layout allocation, not the library
     -- function that only raises without that lowering.
-    assert(
-        program.names(image, "nupp.vm.arraylayout") and program.names(image, "allocate"),
-        "the VM retains the existing private allocation operation"
-    )
     test.eq(program.run(parsed, "short-names", "short-names.nupp"), 17)
 end
 

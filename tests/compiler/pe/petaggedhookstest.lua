@@ -152,11 +152,77 @@ end
 -- and no call continues past a failure, as in functiongraph.
 function M.cleanupHooksNeedAFunctionThatAcquiresCleanups()
     local ev = {g = {}, b = {}, options = {}}
-    local ctx = guest.context(ev, {}, {}, function() end)
+    local ctx = guest.context(ev, {}, {}, function()
+    end)
     test.eq(ctx.trackTemporary({}, 1), nil)
     local ok, problem = pcall(ctx.afterCall, {}, nil, 1)
     test.eq(ok, false)
     assert(problem:find("acquires cleanups", 1, true), problem)
+end
+
+-- `if x = e then` whose `e` the target never answers (`simd.vectors` where
+-- no vector unit is): the evaluator evaluates `e`, with its arguments, and
+-- builds neither the test nor the arm, whose closure and method call have
+-- no checked owner, as functiongraph does.
+function M.aBindingTheTargetNeverAnswersIsNotBuilt()
+    local chunk = require("nupp.compiler.vm.corechunk")
+    local route = require("nupp.compiler.pe.route")
+    local source = [[module scalarcapability
+local array = table.Array
+local simd = require("simd")
+local calls: integer = 0
+local function lanes(): 4
+    calls = calls + 1
+    return 4
+end
+local function guarded(first: boolean): integer
+    if first then
+        return 11
+    elseif species = simd.vectors(array.uint8, lanes()) then
+        local function absent(): integer return 7 end
+        local block = species:splat(123)
+        if (block == 123):any() then return absent() end
+    else
+        local species = 3
+        return calls
+    end
+    return 0
+end
+local function plain(n: integer): integer
+    if species = simd.vectors(array.uint8) then
+        local block = species:splat(n)
+        if (block == 123):any() then return 7 end
+    end
+    return n
+end
+export const result = guarded(false) + plain(2)
+]]
+
+    local function compiled(profile)
+        local catalog = assert(chunk.describeModule(source, "scalar-capability.nupp"))
+        local complete = program.compile(catalog, profile)
+        local graphs = {}
+        for index, owner in ipairs(catalog.owners) do
+            if owner.kind == "function" then
+                graphs[owner.name] = {graph = complete.graphs[index], owner = owner}
+            end
+        end
+
+        return graphs
+    end
+
+    local chosen = route.profile(tagged.forVersion(8))
+    local mine, theirs = compiled(chosen), compiled(tagged.forVersion(8))
+    for _, name in ipairs({"guarded", "plain"}) do
+        local taken = chosen.routes[mine[name].owner]
+        test.eq(taken, true, name .. ": " .. (type(taken) == "table" and table.concat(taken, "; ") or tostring(taken)))
+        for _, op in ipairs({"invoke", "NewClosure", "CallMethod"}) do
+            test.eq(count(mine[name].graph, op), count(theirs[name].graph, op), name .. " " .. op)
+        end
+    end
+    -- `lanes()` is called; the arm's closure is not made.
+    assert(count(mine.guarded.graph, "invoke") >= 1, "the capability call evaluates its argument")
+    test.eq(count(mine.guarded.graph, "NewClosure"), 0)
 end
 
 -- All-known interpretation of the core form answers what the core runs.

@@ -224,9 +224,7 @@ function M.graphChangesKeepFrozenToolchainChecks()
         "src/nupp/compiler/vm/graph.nupp",
         "src/nupp/compiler/vm/graphemit.nupp",
         "src/nupp/compiler/vm/graphimage.nupp",
-        "src/nupp/compiler/vm/functiongraph.nupp",
-        "src/nupp/compiler/vm/kernels.nupp",
-        "src/nupp/compiler/vm/maps.nupp"
+        "src/nupp/compiler/vm/functiongraph.nupp"
     }) do
         selects(path, {"fast-checks", "fixpoint"})
     end

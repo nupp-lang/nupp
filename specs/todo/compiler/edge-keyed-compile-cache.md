@@ -37,15 +37,15 @@ adding parallel ones.
 | Header store (`headers.buf`) | Parsed declaration headers | File bytes, path, module name |
 | Prelude store (`prelude.buf`) | The checked prelude image | Prelude inputs |
 | [Build state](../../../src/nupp/tools/build/cache.nupp) (`.nupp-state.json`, `checks.buf`) | Per-module artifacts and diagnostics | Source hash, dependency interface hashes, `projectDependencies`, `externalInputs` |
-| [VM emit cache](../../../src/nupp/tools/vm/emitcache.nupp) | Interface images and lowering fragments for an image emit | Loads, index reads and interface digests it records itself |
 | [Core chunk cache](../../../src/nupp/runtime/chunkfiles.nupp) (`NUPP_CORE_CHUNK_CACHE`) | Plain Lua chunks | Text digest, one directory per core compiler |
 
 The build state reuses a module's artifact without checking it, but a
 dependent that does need checking checks the reused module again to learn its
-interface. The VM emit cache keeps its own interface images and its own
-tracker: it wraps `check.check` and `env.loaded` instead of reading the edges
-that [`incremental`](../../../src/nupp/compiler/project/incremental.nupp)
-records.
+interface. Nothing restores a checked interface from disk. The VM emit
+cache did, with a tracker of its own that wrapped `check.check` and
+`env.loaded` instead of reading the edges that
+[`incremental`](../../../src/nupp/compiler/project/incremental.nupp) records;
+it was deleted with the legacy image emit, its only caller.
 
 The test-only module cache from nupp-lang/nupp#286 keeps core module chunks
 across one test run's processes. It keys every entry on a digest of all of
@@ -75,7 +75,7 @@ so its reads are recorded the same way.
 
 An interface digest is the content digest of `interfacetext.text` over the
 module's `interfaceimage` encoding, with source positions left out, as
-`checkinputs` and the VM emit cache compute it today. A body edit that keeps
+`checkinputs` computes it today. A body edit that keeps
 the interface keeps the digest, so the module's readers still hit.
 
 ### Validating a record
@@ -83,7 +83,7 @@ the interface keeps the digest, so the module's readers still hit.
 A record holds when every edge's current value equals the recorded one.
 Asking an import's current interface digest must not check the import when
 the import's own record holds, or validation would cost what it saves. So
-validation recurses, as the VM emit cache's `isClean` does:
+validation recurses, as the deleted VM emit cache's `isClean` did:
 
 1. A module is fresh when its text, path, project index reads, external
    inputs and settings match its record.
@@ -129,7 +129,15 @@ Lowering reads things the checker does not. Each is recorded as an edge:
   edits an imported constant and expects a miss.
 - Dependency bodies used for inlining or constant specialization. The core
   chunk compiler does not inline across modules today. A producer that
-  starts to records the body's content digest as an edge.
+  starts to records the body's content digest as an edge. The
+  [partial-evaluation compiler](partial-evaluation-compiler.md#design)'s
+  evaluator is such a producer when it inlines or folds across modules. Its
+  specialization cache keys on body and same-module callee identity, which
+  is not a record edge, so a body it reads from another module is recorded
+  as one.
+- Compiled code kept with a chunk (that spec's `guest-aot`). It is derived
+  from the chunk's graph by the graph stage and the owned backend, which are
+  compiler code, so the compiler edge covers it.
 - Compile-time code and generators. Their inputs are external inputs, and
   the generator's code is covered by the compiler edge.
 - The tagged profile version and the bundled declarations. Both are covered
@@ -199,7 +207,7 @@ variables. `nupp fixpoint` checks both.
 
 Records come first, because the chunk key reads them. Chunks follow; they
 replace #286's whole-source key. The compiler bundle carrying
-`nupp.compiler.clif.*` removes the largest chunk cost on its own, so the
+`nupp.compiler.clif.graph` removes the largest chunk cost on its own, so the
 chunk cache matters most for modules the bundle still leaves out and for
 edits under `src/`, which no longer miss every module. Measuring the chunk
 cache and the interface check time comes next.

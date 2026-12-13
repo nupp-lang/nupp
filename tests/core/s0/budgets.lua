@@ -11,7 +11,7 @@ return {
     {name = "K", budget = {43, 18}, clang = {57, 26}},
     {name = "GetUpval", budget = {37, 16}, clang = {36, 15}},
     {name = "GetCell", budget = {34, 15}},
-    {name = "Eq", budget = {54, 28}},
+    {name = "Eq", budget = {52, 28}},
     {name = "GetIdx", budget = {85, 36}},
     {name = "CallK", budget = {94, 44}},
     {name = "Ret", budget = {53, 27}},

@@ -141,6 +141,16 @@ block0(v0: i64, v1: i64, v2: i64):
     result = run(pair, {123, 1, 2}, memory(), h, 10)
     assert(result.status == oracle.OK and result.word == 22 and result.word2 == 11)
     assert(not oracle.equivalent(0, x, ir.F64))
+    local vectors = [[
+function %vectors(i64) -> i64 tail {
+block0(v0: i64):
+    v1 = vload.i64x2 v0
+    v2 = vreduce.i64x2 add v1
+    return v2
+}
+]]
+    result = run(vectors, {0}, memory(), hooks(), 10)
+    assert(result.status == oracle.UNSUPPORTED and result.word == ir.OP_VLOAD)
 
     return "memory, stack alignment, select, branches, fuel, traps and injected call cases passed"
 end

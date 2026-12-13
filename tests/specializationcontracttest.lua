@@ -1,6 +1,5 @@
 local contract = require("nupp.compiler.vm.specializationcontract")
 local specialization = require("nupp.runtime.vm.specialization")
-local lower = require("nupp.compiler.clif.lower")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
@@ -101,22 +100,6 @@ assert(result)
     end
     local call = parsed.root.blocks[1].stats[2].exprs[1]
     assert(contract.read(call.obj.name.definition, "inInterpreter") == "inInterpreter")
-end
-
-function M.directLoweringUsesOrdinaryMeaningsAndTheConfiguredVariantBudget()
-    local paths = {ROOT .. "/tests/fixtures/native/nupp/test/native/specialization.nupp"}
-    local clif = lower.compile(ROOT, paths, {include = {"src", "tests/fixtures/native"}, specializationVariantCap = 3})
-    for _, name in ipairs({"identity", "bounded", "context", "interpreter"}) do
-        assert(clif:find("function %" .. name, 1, true), name)
-    end
-    for _, name in ipairs({"assertConstant", "specializeValue", "pushContext", "popContext", "inInterpreter"}) do
-        assert(not clif:find("%" .. name, 1, true), "ordinary intrinsic emitted a foreign call: " .. name)
-    end
-    local ok, problem = pcall(lower.compile, ROOT, paths, {include = {"src", "tests/fixtures/native"}, specializationVariantCap = 2})
-    assert(not ok and tostring(problem):find("exceeds variant cap", 1, true), tostring(problem))
-    for _, cap in ipairs({0, 1.5, 4097, false}) do
-        assert(not pcall(lower.compile, ROOT, paths, {include = {"src", "tests/fixtures/native"}, specializationVariantCap = cap}))
-    end
 end
 
 return M

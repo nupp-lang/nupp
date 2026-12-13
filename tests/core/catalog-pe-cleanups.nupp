@@ -346,6 +346,28 @@ local function refilled(id: integer): integer
     return n * 100 + m * 10 + f.id
 end
 
+-- A do expression returned: each yield returns its value, read before the
+-- file closes, and a file the do expression opens closes first.
+local function picked(id: integer): integer
+    local f = files.open(id)
+    return do
+        if id > 1 then
+            yield f.id * 10
+        end
+        local g = files.open(id + 1)
+        yield f.id * 10 + g.id
+    end
+end
+
+-- A switch returned: each arm returns its value the same way.
+local function selected(id: integer): integer
+    local f = files.open(id)
+    return switch id do
+        case 1 -> f.id * 10
+        else -> f.id
+    end
+end
+
 -- A file refilled in an assignment among several closes as its new value.
 local function several(id: integer): integer
     local f = files.open(id)
@@ -512,6 +534,161 @@ local function reboxed(id: integer): integer
     b.inner = files.open(id + 2)
 
     return n * 100 + b.id * 10 + files.closed()
+end
+
+-- A file a do expression yields is the local's it binds, fresh or one the
+-- do expression declared; its other files close as it ends.
+local function yielded(id: integer): integer
+    local f = do
+        yield files.open(id)
+    end
+    files.mark(f)
+
+    return f.id
+end
+
+local function chosen(id: integer): integer
+    local f = do
+        local g = files.open(id)
+        local h = files.open(id + 2)
+        if id > 1 then
+            yield h
+        end
+        yield g
+    end
+    files.mark(f)
+
+    return f.id
+end
+
+-- A file a returned do expression yields, or a returned switch gives, is
+-- the caller's.
+local function giving(id: integer): files.File
+    local n = id + 1
+    return do
+        local g = files.open(id)
+        yield files.open(n)
+    end
+end
+
+local function choosing(id: integer): files.File
+    local f = files.open(id + 4)
+    return switch id do
+        case 1 -> files.open(1)
+        case 2 -> f
+        else -> files.open(3)
+    end
+end
+
+local function received(id: integer): integer
+    local f = giving(id)
+    local g = choosing(id)
+    files.mark(g)
+
+    return f.id * 10 + g.id
+end
+
+-- A file a switch gives is the local's it binds, an arm's fresh file, a
+-- `do` arm's or a local moved.
+local function switched(id: integer): integer
+    local spare = files.open(7)
+    local f = switch id do
+        case 1 -> files.open(1)
+        case 2 -> do
+            local g = files.open(2)
+            files.mark(g)
+            yield g
+        end
+        else -> spare
+    end
+    files.mark(f)
+
+    return f.id
+end
+
+-- A moved file refilled from a switch and from a do expression closes as
+-- its new value.
+local function rechosen(id: integer): integer
+    local f = files.open(id)
+    local n = files.consume(f)
+    f = switch id do
+        case 1 -> files.open(4)
+        else -> files.open(5)
+    end
+    local m = files.consume(f)
+    f = do
+        yield files.open(id + 5)
+    end
+
+    return n * 100 + m * 10 + f.id
+end
+
+-- The box's file taken out and the box given the file a do expression
+-- yields, which it closes.
+local function reboxing(id: integer): integer
+    local b = Box(inner = files.open(id), id = id + 1)
+    if b.inner == nil then
+        return 0
+    end
+    local n = files.consume(b.inner)
+    b.inner = do
+        yield files.open(id + 2)
+    end
+
+    return n * 100 + b.id * 10 + files.closed()
+end
+
+-- A file a numeric for's bound makes closes after the loop, one a
+-- `repeat`'s test makes as each test ends, and one a generic for's list
+-- makes after the loop.
+local function bounded(id: integer): integer
+    local n: integer = 0
+    for i = 1, files.idOf(files.open(id)) do
+        n = n + files.closed() + i
+    end
+
+    return n
+end
+
+local function tested(id: integer): integer
+    local n: integer = 0
+    repeat
+        n = n + 1
+    until files.idOf(files.open(n)) >= id
+
+    return n
+end
+
+local function upto(n: integer): (function(any, integer): integer?, any, integer)
+    return function(_: any, i: integer): integer?
+        if i >= n then
+            return nil
+        end
+
+        return i + 1
+    end, nil, 0
+end
+
+local function listed(id: integer): integer
+    local n: integer = 0
+    for i in upto(files.idOf(files.open(id))) do
+        n = n + files.closed() + i
+    end
+
+    return n
+end
+
+-- A moved file assigned nil among several values, the last of which is
+-- only evaluated.
+local function emptied(id: integer): integer
+    local f: files.File? = files.open(id)
+    local n: integer = 0
+    if f ~= nil then
+        n = files.consume(f)
+    end
+    f, n = nil, n + 1, files.check(id)
+
+    return n
 end
 
 -- A file a protected call answers is owned only where the call succeeded,
@@ -748,7 +925,47 @@ files.reset()
 local bundles = bundled(1) == 12 and spent == 0
 ok, problem = pcall(bundling, 3)
 bundles = bundles and not ok and problem == "too big" and spent == 3
-if respreads and looped and spread and bundles then
+files.reset()
+local returned = picked(2) == 20 and files.closed() == 2
+files.reset()
+returned = returned and picked(1) == 12 and files.closed() == 21
+files.reset()
+returned = returned and selected(1) == 10 and selected(3) == 3 and files.closed() == 13
+files.reset()
+local passed = yielded(3) == 3 and files.closed() == 33
+files.reset()
+passed = passed and chosen(1) == 1 and files.closed() == 311
+files.reset()
+passed = passed and chosen(2) == 4 and files.closed() == 244
+files.reset()
+passed = passed and received(1) == 21 and files.closed() == 15112
+files.reset()
+passed = passed and received(2) == 36 and files.closed() == 2663
+files.reset()
+passed = passed and received(3) == 43 and files.closed() == 37334
+files.reset()
+passed = passed and switched(1) == 1 and files.closed() == 117
+files.reset()
+passed = passed and switched(2) == 2 and files.closed() == 2227
+files.reset()
+passed = passed and switched(3) == 7 and files.closed() == 77
+files.reset()
+passed = passed and rechosen(1) == 146 and files.closed() == 146
+files.reset()
+passed = passed and rechosen(2) == 257 and files.closed() == 257
+files.reset()
+passed = passed and reboxing(1) == 121 and files.closed() == 132
+files.reset()
+passed = passed and bounded(2) == 3 and files.closed() == 2
+files.reset()
+passed = passed and tested(3) == 3 and files.closed() == 123
+files.reset()
+passed = passed and listed(2) == 3 and files.closed() == 2
+files.reset()
+passed = passed and emptied(2) == 3 and files.closed() == 2
+ok, problem = pcall(emptied, 3)
+passed = passed and not ok and problem == "too big"
+if respreads and looped and spread and bundles and returned and passed then
     score = score + 549755813888
 end
 seen = 5

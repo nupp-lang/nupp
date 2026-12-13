@@ -127,6 +127,79 @@ block0(v0: f64, v1: f64, v2: f64, v3: i64):
 ]]
     local fp = compile(floating, true)
     assert(fp.opWords[ir.opcode("fma")] > 1 and fp.opWords[ir.opcode("select")] > 1)
+    -- Two selects of one comparison read its flags, across the add of a
+    -- literal: one compare, a conditional select each, and no value made
+    -- of the comparison.
+    local both = compile(
+        [[
+function %both(i64, i64, i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64, v2: i64, v3: i64):
+    v4 = icmp ult v0, v1
+    v5 = select v4, v2, v3
+    v6 = iconst.i64 100
+    v7 = iadd v5, v6
+    v8 = select v4, v3, v2
+    v9 = iadd v7, v8
+    return v9
+}
+]],
+        false
+    )
+    local compares: integer = 0
+    local chosen: integer = 0
+    for _, word in ipairs(both.words) do
+        -- cmp xn, xm or cmp wn, #0; csel xd, xn, xm, lo; cset.
+        if word & 0xffe0fc1f == arm.cmp_reg(64, 0, 0) or word & 0xfffffc1f == arm.cmp_imm(32, 0, 0, 0) then
+            compares = compares + 1
+        end
+        if word & 0xffe0fc00 == arm.csel(64, 0, 0, 0, 3) then
+            chosen = chosen + 1
+        end
+        assert(word & 0x7fff0fe0 ~= 0x1a9f07e0, "S0 select: a comparison only selects read is made a value")
+    end
+    assert(compares == 1 and chosen == 2, "S0 select: two selects of one comparison")
+    -- A word at a literal index, scaled by a shift or by a multiplication,
+    -- is stored and loaded at that offset from its base.
+    local indexed = compile(
+        [[
+function %indexed(i64, i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64, v2: i64):
+    v3 = iconst.i64 5
+    v4 = iconst.i64 3
+    v5 = ishl v3, v4
+    v6 = iadd v0, v5
+    store v1, v6
+    v7 = iconst.i64 2
+    v8 = iconst.i64 8
+    v9 = imul v7, v8
+    v10 = iadd v0, v9
+    store v2, v10
+    v11 = iconst.i64 6
+    v12 = ishl v11, v4
+    v13 = iadd v0, v12
+    v14 = load.i64 v13
+    v15 = iconst.i64 3
+    v16 = imul v15, v8
+    v17 = iadd v0, v16
+    v18 = load.i64 v17
+    v19 = iadd v14, v18
+    return v19
+}
+]],
+        false
+    )
+    local offsets: {integer} = {}
+    for _, word in ipairs(indexed.words) do
+        local form = word & ~((0xfff << 10) | 0x3ff)
+        if form == arm.str(8, 0, 0, 0) or form == arm.ldr(8, 0, 0, 0) then
+            offsets[#offsets + 1] = ((word >> 10) & 0xfff) * 8 * (form == arm.str(8, 0, 0, 0) and -1 or 1)
+        end
+    end
+    assert(
+        #offsets == 4 and offsets[1] == -40 and offsets[2] == -16 and offsets[3] == 48 and offsets[4] == 24,
+        "S0 select: a literal index is an offset"
+    )
+    assert(#indexed.words == 6, "S0 select: a literal index is made or added")
     local masks: {integer} = {255, 0xffff0000, 0x5555555555555555, 0xffffffffffff}
     local n: {integer} = {1, 1, 0, 1}
     local r: {integer} = {0, 48, 0, 0}
@@ -152,6 +225,139 @@ block0(v0: i64):
         end
         assert(found, "S0 select: logical immediate mask selection")
     end
+    -- The words for the registers a function preserves lie past its stack
+    -- slots. In a frame larger than a store's offset reaches, each is stored
+    -- and loaded through an address made in a scratch register.
+    local deep = [[
+function %deep(i64, i64) -> i64 tail {
+    ss0 = explicit_slot 40000, align = 16
+    sig0 = (i64) -> i64 tail
+    fn0 = %callee sig0
+block0(v0: i64, v1: i64):
+    v2 = iconst.i64 0
+    jump block1(v2, v2)
+block1(v3: i64, v4: i64):
+    v5 = icmp ult v3, v1
+    brif v5, block2(), block3()
+block2():
+    v6 = call fn0(v0)
+    v7 = iadd v4, v6
+    v8 = iconst.i64 1
+    v9 = iadd v3, v8
+    jump block1(v9, v7)
+block3():
+    return v4
+}
+]]
+    local framed = compile(deep, false)
+    assert(framed.frameBytes > 32768, "S0 select: the frame is in a store's reach")
+    -- The preserved words follow the stack slot, eight scratch words and
+    -- seventeen staging words: x24's first. Each access keeps x16, makes
+    -- the word's page address in it, reaches the word from there and
+    -- reloads x16.
+    local base: integer = (framed.stackOffsets[1] + 40000 + 7) // 8 * 8 + 64 + 17 * 8
+    assert(base > 32760 and base + 5 * 8 <= framed.frameBytes, "S0 select: the preserved words' place")
+    local stores: integer = 0
+    for reg = 24, 28 do
+        local offset: integer = base + (reg - 24) * 8
+        local stored: integer = 0
+        local loaded: integer = 0
+        for at, word in ipairs(framed.words) do
+            local form = word & ~(0xfff << 10)
+            local store = form == arm.str(8, reg, 16, 0)
+            if store or form == arm.ldr(8, reg, 16, 0) then
+                local expected = store and arm.str(8, reg, 16, offset & 4095) or arm.ldr(8, reg, 16, offset & 4095)
+                assert(word == expected, "S0 select: a preserved register's word in a large frame")
+                assert(
+                    framed.words[at - 2] == arm.str(8, 16, 23, 8)
+                    and framed.words[at - 1] == arm.add_imm(64, 16, 23, offset >> 12, 1)
+                    and framed.words[at + 1] == arm.ldr(8, 16, 23, 8),
+                    "S0 select: the address of a preserved register's word"
+                )
+                stored = stored + (store and 1 or 0)
+                loaded = loaded + (store and 0 or 1)
+            end
+        end
+        -- The function returns at one place.
+        assert(stored <= 1 and loaded == stored, "S0 select: preserved registers in a large frame")
+        stores = stores + stored
+    end
+    assert(stores > 0, "S0 select: no preserved register kept in a large frame")
 
-    return "selector entry, spill, cycle, indirect-call and derived-stack refusal cases passed"
+    local vectors = [[
+function %vector(i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64):
+    v2 = vsplat.i64x2 0
+    v3 = iconst.i64 0
+    jump block1(v3, v2)
+block1(v4: i64, v5: v128):
+    v6 = vload.i64x2 v0, v4
+    v7 = vbin.i64x2 add v5, v6
+    v8 = iconst.i64 16
+    v9 = iadd v4, v8
+    v10 = icmp ult v9, v1
+    brif v10, block1(v9, v7), block2(v7)
+block2(v11: v128):
+    v12 = vload.i64x2 v0+32
+    v13 = vbin.i64x2 add v11, v12
+    v14 = vreduce.i64x2 add v13
+    return v14
+}
+]]
+    local wide = compile(vectors, false)
+
+    local function count(mask: integer, form: integer): integer
+        local found: integer = 0
+        for _, selected in ipairs(wide.words) do
+            if selected & mask == form then
+                found = found + 1
+            end
+        end
+
+        return found
+    end
+
+    assert(count(0xffe0fc00, arm.add_2d(0, 0, 0)) == 2, "S0 select: add.2d for each vbin")
+    assert(count(0xffe0fc00, arm.ldr_q_reg(0, 0, 0)) == 1, "S0 select: a vector load at a register offset")
+    assert(count(0xffc00000, arm.ldr_q(0, 0, 0)) == 1, "S0 select: a vector load at an immediate offset")
+    assert(count(0xffffffe0, arm.movi_zero(0)) == 1, "S0 select: a zero vector")
+    assert(count(0xfffffc1f, arm.addp_d(31, 0)) == 1, "S0 select: the lanes summed in the float scratch")
+    assert(count(0xffffffe0, arm.fmov_to_int(64, 0, 31)) == 1, "S0 select: the sum moved to its integer register")
+    assert(count(0xfffffc00, arm.fmov(64, 0, 0)) == 0, "S0 select: a scalar move of a vector")
+    for op = ir.OP_VLOAD, ir.OP_VREDUCE do
+        assert(wide.opCounts[op] > 0 and wide.opWords[op] > 0)
+    end
+    -- Two vectors a loop passes back crossed over: three whole-register
+    -- moves through the float scratch.
+    wide = compile(
+        [[
+function %swap(i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64):
+    v2 = vload.i64x2 v0
+    v3 = vload.i64x2 v0+16
+    jump block1(v1, v2, v3)
+block1(v4: i64, v5: v128, v6: v128):
+    v7 = iconst.i64 1
+    v8 = isub v4, v7
+    brif v8, block1(v8, v6, v5), block2(v5)
+block2(v9: v128):
+    v10 = vreduce.i64x2 add v9
+    return v10
+}
+]],
+        false
+    )
+    assert(count(0xffe0fc00, arm.mov_16b(0, 0)) == 3, "S0 select: a vector swap")
+    assert(count(0xfffffc00, arm.fmov(64, 0, 0)) == 0, "S0 select: a scalar move of a vector")
+    -- No register for a vector, a vector no vector operation made, and a
+    -- splat with no form are refused.
+    assert(not pcall(compile, vectors, true))
+    assert(not pcall(compile, (vectors:gsub("vsplat.i64x2 0", "vsplat.i64x2 1")), false))
+    local smuggled = reader.read(vectors)[1]
+    local target = selector.target()
+    local allocation = allocate.run(smuggled, target)
+    smuggled.op[5] = ir.opcode("fadd")
+    assert(not pcall(selector.run, smuggled, allocation))
+
+    return "selector entry, spill, cycle, indirect-call, derived-stack refusal, large-frame and vector cases passed"
 end

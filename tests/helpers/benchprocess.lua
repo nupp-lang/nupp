@@ -166,28 +166,17 @@ local function benchmarkProgram(name)
         local fs = require("nupp.compiler.fs")
         local path = directory .. "/src/" .. name .. ".nupp"
         local env = require("nupp.compiler.project.env").new(directory)
-        local bytes, execute
-        if rawget(_G, "__nupp_load_image") == nil then
-            local compiler = require("nupp.compiler.vm.corechunk")
-            local previous = compiler.environmentInUse()
-            compiler.useEnvironment(env)
-            local ok, chunk, problem = pcall(compiler.compileProgram, source, path, "@" .. path, "main", true)
-            compiler.useEnvironment(previous)
-            assert(ok, chunk)
-            bytes = assert(chunk, problem)
-            execute = [[
+        local compiler = require("nupp.compiler.vm.corechunk")
+        local previous = compiler.environmentInUse()
+        compiler.useEnvironment(env)
+        local ok, chunk, problem = pcall(compiler.compileProgram, source, path, "@" .. path, "main", true)
+        compiler.useEnvironment(previous)
+        assert(ok, chunk)
+        local bytes = assert(chunk, problem)
+        local execute = [[
 local _, problem = load(bytes, "@" .. path, "b")
 assert(problem == nil, problem)
 ]]
-        else
-            local diagnostics = {}
-            local image = require("nupp.tools.cli.compile").image(path, env, name, diagnostics)
-            for _, diagnostic in ipairs(diagnostics) do
-                assert(not require("nupp.compiler.diagnostics").isFatal(diagnostic), tostring(diagnostic.msg))
-            end
-            bytes = assert(image, "shared benchmark image was not emitted")
-            execute = "assert(__nupp_load_image(bytes))()\n"
-        end
 
         assert(fs.writeFile(directory .. "/out/benchmark.bin", bytes))
         assert(

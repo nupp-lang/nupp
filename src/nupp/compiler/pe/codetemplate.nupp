@@ -390,7 +390,9 @@ export function build(g: any, opcode: integer, name: string, phases: {[string]: 
     local literals: {[integer]: string} = {}
     for bi, b in ipairs(g.blocks) do
         if b.term.kind == "dispatch" then
-            local f = linear(g, defs, preds, holes, b.term.args[1], 0)
+            -- A speculation's exit (`leaves`) is for the interpreter: a
+            -- branch to the code of its instruction would come back here.
+            local f = not b.term.leaves and linear(g, defs, preds, holes, b.term.args[1], 0) or nil
             assert(f == nil or f.base == 1, "codetemplate: a continuation not relative to the pc")
             local j = #continuations + 1
             assert(j <= HOLES, "codetemplate: too many continuations")
