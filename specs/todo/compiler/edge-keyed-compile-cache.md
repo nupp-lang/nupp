@@ -276,8 +276,8 @@ graph TD
   - [x] `edge-cache-interfaces` Decide whether to restore checked interfaces from records
     - Measure what a fresh process spends checking modules whose records hold, across `buildtest`, the bundle and builtin suites and `nupp check` of the compiler, and decide to restore when it saves more than a second a process.
     - The `## Interfaces` section of `bench/compile-cache/results.md` records the measured check time per process and the restore or close decision.
-- [ ] `edge-cache-restore` Restore checked interfaces from records (**PHASE**)
-  - [ ] `edge-cache-interface-restore` Install interfaces from records that hold
+- [x] `edge-cache-restore` Restore checked interfaces from records (**PHASE**)
+  - [x] `edge-cache-interface-restore` Install interfaces from records that hold
     - Records carry the module's interface image and its interface digest. A project check session writes records when it persists, as the core chunk session does.
     - A session installs the interface of an import whose record holds through `importedModule` rather than checking it. `edges.holds` cuts off at an import whose interface digest is unchanged.
     - After a private body edit with the compiler unchanged, `nupp check` redoes the edited module and its readers and checks no reused module again. `bench/compile-cache/results.md` records the time against the numbers above.

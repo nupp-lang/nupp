@@ -159,6 +159,25 @@ sessions, which write no records today, so
 makes them write records with interface images and installs clean ones
 through `importedModule`.
 
+### After restore
+
+The same cases in a fresh worktree at the restore commit (`b02182341`), on a
+busy host (load about 13), so the cold and edit rows are slower than above
+for reasons other than this change.
+
+| Case | Wall s | Check total s | Modules redone | Serial check s | Persist s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| cold | 149.0 | 142.0 | 1022 | 1.7 (parallel 103.5) | 19.9 |
+| body edit in `nupp.compiler.fs` | 334.7 | 112.7 | 1022 | 1.5 (parallel 73.0) | 25.1 |
+| that edit reverted | 22.6 | 17.7 | 1 | 0.4 | 10.9 |
+
+- With the compiler unchanged, the serial check fell from 65.5 s to 0.4 s and
+  the check from 74.1 s to 17.7 s: the reverted module is redone, and every
+  reused module it reads is installed from its record rather than checked.
+- Persist, which now also writes each checked module's record and interface
+  image, took 10.9-25.1 s. The runs above did not report persist, so how much
+  of that the records add is not measured here.
+
 ## Reproduce
 
 ```sh
