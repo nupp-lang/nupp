@@ -228,11 +228,11 @@ What the rows say:
   the coordinator only writes them (its share of persist fell from 10.7 s to
   2.4 s in one cold run); and a carried declaration's header is parsed once a
   session, and not at all while the restore hook is itself running.
-- What is checked: with the session's counts printed by a local patch, warm
-  checks 5 modules and installs 30 at `0fc9a16b0`; at `049ac6ece`, whose
-  checking this branch has not changed since, the `nupp.compiler.fs` revert
-  checks 6 (1 redone) and the `nupp.serde.internal.document` revert 19
-  (14 redone). Beyond the modules redone, each checks only the 5 plain Lua
+- What is checked, at `0fc9a16b0` with the session's counts printed by a
+  local patch: warm checks 5 modules and installs 30, the
+  `nupp.compiler.fs` revert checks 6 (1 redone) and installs 56, and the
+  `nupp.serde.internal.document` revert checks 19 (14 redone) and installs
+  67. Beyond the modules redone, each checks only the 5 plain Lua
   modules the source set links (`nupp.array.internal.storage`,
   `nupp.io.internal.nativebuffer`, the two `lunajson` modules and
   `nupp.serde.internal.identity`), which have no image, and no reused `.nupp`
