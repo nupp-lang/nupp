@@ -13,17 +13,21 @@ and [window design](../../../design/graphics/graphics-surface/window-design.md) 
 ```mermaid
 graph TD
   subgraph phase_graphics_transport_viability["graphics-transport-viability Measure viability of native graphics command transport"]
-    graphics_transport_control["graphics-transport-control Keep a representative Tecs frame as a fixture"]
-    graphics_direct_prototype["graphics-direct-prototype Build the checked direct builder ABI prototype"]
-    graphics_packet_prototype["graphics-packet-prototype Build the checked packet replay prototype"]
-    graphics_browser_packet["graphics-browser-packet Decode the packet in a browser"]
+    graphics_transport_control["graphics-transport-control Pin the Tecs frame fixture and a vertex-buffer fixture"]
+    graphics_render_bindings["graphics-render-bindings Declare the render-side wgpu-native bindings the fixtures use"]
+    graphics_packet_prototype["graphics-packet-prototype Build the versioned packet encoder and its native replayer"]
+    graphics_direct_prototype["graphics-direct-prototype Build the checked direct-call prototype"]
+    graphics_transport_harness["graphics-transport-harness Run the control and both candidates in one harness"]
+    graphics_browser_packet["graphics-browser-packet Decode the captured packet in JavaScript"]
     graphics_transport_decision["graphics-transport-decision Record the GG-1 measurements and decision"]
   end
   spec_landing_stage_2[["spec landing-stage-2"]]
-  graphics_transport_control --> graphics_direct_prototype
-  graphics_transport_control --> graphics_packet_prototype
-  graphics_direct_prototype --> graphics_browser_packet
+  graphics_transport_control --> graphics_render_bindings
+  graphics_render_bindings --> graphics_packet_prototype
+  graphics_packet_prototype --> graphics_direct_prototype
+  graphics_direct_prototype --> graphics_transport_harness
   graphics_packet_prototype --> graphics_browser_packet
+  graphics_transport_harness --> graphics_transport_decision
   graphics_browser_packet --> graphics_transport_decision
   spec_landing_stage_2 --> graphics_transport_control
 ```
@@ -31,17 +35,44 @@ graph TD
 
 ## Tasks
 
+This list schedules GG-1 only. The later milestones of the GPU design,
+GG-2 to GG-8, are deliberately unscheduled until `graphics-transport-decision`
+lands, because that decision fixes what they build. The packet encoder and
+its native replayer are built in every case, since the browser needs the
+packet. Direct calls on native are the optional second lowering that the
+measurements must justify.
+
 - [ ] `graphics-transport-viability` Measure viability of native graphics command transport (**PHASE**)
-  - [ ] `graphics-transport-control` Keep a representative Tecs frame as a fixture
+  - [ ] `graphics-transport-control` Pin the Tecs frame fixture and a vertex-buffer fixture
     - Depends on spec: `landing-stage-2`
-    - A fixture in this repository holds a representative Tecs frame with its per-frame encoder command count and resource-creation call count, counted separately.
-  - [ ] `graphics-transport-prototypes` Build the checked transport prototypes (**PARALLEL**)
-    - [ ] `graphics-direct-prototype` Build the checked direct builder ABI prototype
-      - A throwaway harness file of its own replays the fixture frame on one offscreen target through an internal direct native builder ABI with validation and handle lookup, and a test shows it refuses a stale handle.
-    - [ ] `graphics-packet-prototype` Build the checked packet replay prototype
-      - A throwaway harness file of its own replays the fixture frame on the same offscreen target from an internal binary packet with bounds and alignment checks, schema/build identity, generation-checked handles and resource pinning, and a test shows a malformed record fails with a decode error that names it.
-  - [ ] `graphics-browser-packet` Decode the packet in a browser
-    - A browser JavaScript decoder replays the same packet, and a test shows it decodes the fixture frame and rejects a malformed record with a decode error that names it.
+    - A fixture in this repository holds one named Tecs scene, the Tecs commit it was captured at, and the stored command stream of one representative frame, with its per-frame encoder command count and resource-creation call count recorded separately.
+    - The fixture records which Nupp release and runtime the Tecs control runs on at that commit.
+    - A second, small fixture written directly against the proposed API draws from a vertex buffer through a vertex buffer layout and `setVertexBuffer`, and stores its command stream and counts in the same form.
+  - [ ] `graphics-render-bindings` Declare the render-side wgpu-native bindings the fixtures use
+    - `src/nupp/runtime/provider/wgpu.nupp` declares a checked `cdef` function for every wgpu-native command the two fixtures use, and `src/nupp/runtime/provider/wgpumemory.nupp` declares the struct layouts those commands take.
+    - The header ABI probe (`tests/fixtures/wgpu/abi.c`) prints every added layout, and the conformance check holds each to the pinned headers.
+    - A compute-only program loads no declaration added here until it asks for one, and the existing provider tests pass unchanged.
+  - [ ] `graphics-packet-prototype` Build the versioned packet encoder and its native replayer
+    - A Nupp encoder writes the fixture frames as a versioned binary packet that can be written to a file with its WGSL source and required adapter features.
+    - A native replayer written in Nupp replays the packet on one offscreen target through the checked `cdef` declarations, with bounds and alignment checks, generation-checked handles and resource pinning, and records the readback hash.
+    - A test shows a malformed record fails with a decode error that names it, and a test shows a stale handle is refused.
+    - A byte-comparison test encodes each fixture's command stream and compares it with the stored packet bytes, and it runs with no GPU.
+  - [ ] `graphics-transport-prototypes` Build the direct candidate and the browser decoder (**PARALLEL**)
+    - [ ] `graphics-native-measurement` Build the direct candidate and measure both
+      - [ ] `graphics-direct-prototype` Build the checked direct-call prototype
+        - Each encoder and pass method of the prototype is a checked `cdef` call to wgpu-native with its generation check written in Nupp, and the prototype adds no C shim.
+        - It replays both fixtures on the same offscreen target, and its readback hash equals the packet replayer's for each fixture.
+        - A test shows it refuses a stale handle.
+      - [ ] `graphics-transport-harness` Run the control and both candidates in one harness
+        - One harness under `bench/graphics-transport/` runs the packet replay and the direct calls over the same fixture command stream and records, per frame, C crossings, packet bytes, allocations and queue submissions.
+        - It records raw timing samples, and each sample names the execution tier of the Nupp side and the call mechanism of its C calls.
+        - Its README names where the Tecs control run lives (the Tecs repository, commit and command) and the record format the control writes, and the harness reads a control record in that format.
+    - [ ] `graphics-browser-packet` Decode the captured packet in JavaScript
+      - A JavaScript decoder is fed the packet file that `graphics-packet-prototype` captured, and a test shows it decodes every record of the fixture frame.
+      - A test shows it rejects a malformed record and an unknown format version with a decode error that names the record.
+      - The result is recorded as format conformance, not as browser viability.
   - [ ] `graphics-transport-decision` Record the GG-1 measurements and decision
-    - `specs/design/graphics/graphics-surface/gpu-graphics-surface.md` records, for the current renderer, the checked direct builder ABI and the checked packet replay on one offscreen target, the raw samples, declared equivalence margin, verdict under its "Native performance contract" section, allocations, bytes, ABI crossings, command counts and queue submissions.
-    - The same file records the browser packet decoder result and a go or stop decision for native transport.
+    - `specs/design/graphics/graphics-surface/gpu-graphics-surface.md` records, for the control, the direct calls and the packet replay on one offscreen target, the deterministic counters (C crossings, packet bytes, allocations, command counts and queue submissions per frame) and the counter verdict under its "Native performance contract" section.
+    - It records the raw timing samples with their execution tier and call mechanism, and states that the timing verdict against the control is deferred until guest code compiles natively and guest `cdef` calls are direct calls, and is rerun at GG-7.
+    - It records what each transport requires of the frame pump, whether direct calls are worth a second lowering beside the packet, and a go or stop decision for native transport.
+    - It records the JavaScript decoder result as format conformance.
