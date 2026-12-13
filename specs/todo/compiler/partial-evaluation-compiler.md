@@ -539,11 +539,6 @@ graph TD
     derived_aot_syntax_start["derived-aot-syntax-start Confirm the evaluator routes may go on"]
     derived_aot_syntax["derived-aot-syntax Compile the remaining statements and expressions through the evaluator"]
     derived_aot_units["derived-aot-units Route the runtime's native units through the evaluator"]
-    derived_aot_units_pointers["derived-aot-units-pointers Build units that hold typed pointers through the evaluator"]
-    derived_aot_units_proofs["derived-aot-units-proofs Build the units whose proofs record the lowering through the evaluator"]
-    derived_aot_delete["derived-aot-delete Lower every function through the evaluator and delete functiongraph"]
-    derived_aot_cold_load["derived-aot-cold-load Derive authoritative bytecode in the loader"]
-    pe_comptime["pe-comptime Replace compile-time evaluation with all-known evaluation"]
     residual_loader["residual-loader Validate residual template loading"]
     residual_step["residual-step Derive the first handlers from the bytecode step function"]
     residual_graphs["residual-graphs Replace the shipped handlers with derived ones"]
@@ -558,6 +553,21 @@ graph TD
     baseline_enter_seed["baseline-enter-seed Publish a core seed whose builder lowers native.enter"]
     baseline_tier["baseline-tier Tier up hot functions in the running runtime"]
     pe_region_merges["pe-region-merges Accept selections whose arms all leave in the region tree"]
+  end
+  subgraph phase_derived_aot_units_pointers["derived-aot-units-pointers Build units that hold typed pointers through the evaluator"]
+    derived_aot_units_pointers["derived-aot-units-pointers Build units that hold typed pointers through the evaluator"]
+  end
+  subgraph phase_derived_aot_units_proofs["derived-aot-units-proofs Build the units whose proofs record the lowering through the evaluator"]
+    derived_aot_units_proofs["derived-aot-units-proofs Build the units whose proofs record the lowering through the evaluator"]
+  end
+  subgraph phase_derived_aot_delete["derived-aot-delete Lower every function through the evaluator and delete functiongraph"]
+    derived_aot_delete["derived-aot-delete Lower every function through the evaluator and delete functiongraph"]
+  end
+  subgraph phase_derived_aot_cold_load["derived-aot-cold-load Derive authoritative bytecode in the loader"]
+    derived_aot_cold_load["derived-aot-cold-load Derive authoritative bytecode in the loader"]
+  end
+  subgraph phase_pe_comptime["pe-comptime Replace compile-time evaluation with all-known evaluation"]
+    pe_comptime["pe-comptime Replace compile-time evaluation with all-known evaluation"]
   end
   subgraph phase_graph_stage["graph-stage Compile a guest function through the graph stage and the owned backend"]
     pe_tier_experiments_start["pe-tier-experiments-start Confirm the tier experiments may start"]
@@ -631,11 +641,6 @@ graph TD
   derived_aot_tagged_hooks --> derived_aot_syntax_start
   derived_aot_syntax_start --> derived_aot_syntax
   derived_aot_syntax --> derived_aot_units
-  derived_aot_units --> derived_aot_units_pointers
-  derived_aot_units_pointers --> derived_aot_units_proofs
-  derived_aot_units_proofs --> derived_aot_delete
-  derived_aot_delete --> derived_aot_cold_load
-  derived_aot_cold_load --> pe_comptime
   pe_program_generator --> residual_loader
   residual_loader --> residual_step
   residual_step --> residual_graphs
@@ -650,10 +655,15 @@ graph TD
   baseline_runtime_templates --> baseline_enter_seed
   baseline_enter_seed --> baseline_tier
   pe_program_generator --> pe_region_merges
+  derived_aot_units --> derived_aot_units_pointers
+  residual_shipped_handlers --> derived_aot_units_pointers
+  baseline_tier --> derived_aot_units_pointers
+  pe_region_merges --> derived_aot_units_pointers
+  derived_aot_units_pointers --> derived_aot_units_proofs
+  derived_aot_units_proofs --> derived_aot_delete
+  derived_aot_delete --> derived_aot_cold_load
+  derived_aot_cold_load --> pe_comptime
   pe_comptime --> pe_tier_experiments_start
-  residual_shipped_handlers --> pe_tier_experiments_start
-  baseline_tier --> pe_tier_experiments_start
-  pe_region_merges --> pe_tier_experiments_start
   pe_tier_experiments_start --> graph_specializer
   graph_specializer --> graph_function_compile
   graph_function_compile --> graph_retire_stitching
@@ -705,14 +715,13 @@ graph TD
 ### Tiers
 
 The compiler, the stitched baseline and the derived interpreter need only
-the evaluator foundation, so they run side by side. The graph-stage phases
-and the Specialized JIT tasks follow all of `pe-tiers`, since phases land
-in order, so they also wait on the hold `derived-aot-syntax-start`
-carries.
-
-`derived-aot-syntax-start` is the owner's hold. The remaining evaluator
-routes and `derived-aot-delete` land on the graph specializer branch, and
-a person ticks the start task on that branch's PR.
+the evaluator foundation, so they run side by side. The compiler's last
+steps are one phase each after `pe-tiers`, since each is one PR: the unit
+routes (`derived-aot-units-pointers`, `derived-aot-units-proofs`), the
+deletion of `functiongraph` (`derived-aot-delete`), the loader
+(`derived-aot-cold-load`) and compile-time evaluation (`pe-comptime`). The
+graph-stage phases and the Specialized JIT tasks follow them, since phases
+land in order.
 
 The stitched baseline (`pe-baseline-track`) is built and closed. Compiled
 code is the graph stage's (Decision 10), and `graph-retire-stitching`
@@ -780,28 +789,6 @@ A group is ticked once every task under it is.
         - `units.graph` (`pe/units.nupp`) builds each native unit of the runtime through the evaluator where it supports the unit, as a handler is derived: the unit's core function evaluated into the graph the native profile issues for its owner, with every call lowered by the native profile's own rule. `functiongraph` builds the rest, and the unit runner, the x64 runtime emitter and the final frame producers all lower through it.
         - A scoped service leaf that holds no owner is built with its return staged under the service's return-tail proof, and a `cdef function` is called as the profile calls it.
         - The build records the path each unit took and why (`build/reports/evaluator/runtime-units.json`) and says the count on the progress log; `peunitstest` holds the count to a floor, and every unit the evaluator builds verifies and selects under the owned backend.
-      - [ ] `derived-aot-units-pointers` Build units that hold typed pointers through the evaluator
-        - A typed pointer, a struct and an owner have the native kind the physical profile gives them, and the builder carries a value's physical descriptor to the parameter that carries the value and through its renumbering, so a physical graph is built with its sidecar whole.
-        - Parameter and local bindings, reads that refine a pointer's checked type, pointer casts, field reads and stores, local constructions and physical returns lower through the native profile's own hooks (`initializeBinding`, `writeBinding`, `readBinding`, `cast`, `construction`, `fieldRead`, `assignTarget`, `returnStatement`), given the evaluator's operands, as `guest` lowers a tagged construct.
-        - A scoped leaf that holds owners releases them through the cleanup profile's plan, in `functiongraph`'s order, on return and on failure.
-        - The unit route summary records no `without a native kind`, `physical pointer value`, `cast from` or `function-body binding` refusal.
-        - The evaluator refuses what `functiongraph` refuses in a unit: a pointer used as a truth value, a nil written to a `uint64?` local (refused with its source position, not raised from the builder), and a cast of an un-narrowed `voidptr?`. `peunitstest` holds a fixture for each.
-        - `peunitstest` holds a fixture for a scoped unit that makes an owner through a call result, and one that fails its staged-return proof when `builder.finish` copies an operand list; today only `pepublishtest` catches the second.
-      - [ ] `derived-aot-units-proofs` Build the units whose proofs record the lowering through the evaluator
-        - The final frame producers (`nativeframecontract`) and the services that keep their operations by block and place (`recordArena`) record what the evaluator emits, so their owners no longer refuse.
-        - The step function's own handler unit is built by the evaluator with its opcode unknown, and the remaining scalar refusals (a word compared with an integer, a store statement, a `takes` parameter) are closed.
-        - The unit route summary records no unit through `functiongraph`.
-      - [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph`
-        - Every user function and every native unit of the runtime lowers through the evaluator and no route refuses.
-        - A watched chunk reports the top level changed when the value of a top-level local nothing reads is edited, as the `functiongraph` build did, and reports no change for a rename of one.
-        - `vm/functiongraph.nupp`, `vm/lower.nupp`, `programgraph`'s fallback to `functiongraph.compile` and `nativegraph.compile` are deleted.
-        - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
-      - [ ] `derived-aot-cold-load` Derive authoritative bytecode in the loader
-        - The loader derives authoritative bytecode with the same evaluator and policy.
-        - A cold load with source and checker state absent derives bytecode, slot maps and PC maps from the persisted graph and catalog that match the compiler's byte for byte.
-    - [ ] `pe-comptime` Replace compile-time evaluation with all-known evaluation
-      - `comptime/` evaluation runs through the evaluator with the current refusals and diagnostics unchanged, including `NUPP2412` for an endless loop and for exceeded helper call depth, and module initializers never run at build time.
-      - The same `pairs` loop iterates in sorted order inside a `comptime` block and in insertion order when ordinary runtime code is folded.
   - [x] `pe-runtime-track` Derive the handlers and the baseline JIT
     - [x] `residual-loader` Validate residual template loading
       - Check template operands, provenance, layouts and recovery descriptors before publishing executable code.
@@ -845,6 +832,29 @@ A group is ticked once every task under it is.
             - The counter's instructions in the derived `Jmp`, `JmpIf` and `JmpIfNot` handlers are measured and reported, and may exceed `residual-graphs`' one-instruction gate as Decision 13 allows; every other handler keeps the gate.
   - [x] `pe-region-merges` Accept selections whose arms all leave in the region tree
     - `graph.regions` and the GPU region walk accept a selection with no merge block because every arm returns or jumps out, and the builder test walks the region tree for that shape instead of asserting the missing merge.
+
+- [ ] `derived-aot-units-pointers` Build units that hold typed pointers through the evaluator (**PHASE**)
+  - A typed pointer, a struct and an owner have the native kind the physical profile gives them, and the builder carries a value's physical descriptor to the parameter that carries the value and through its renumbering, so a physical graph is built with its sidecar whole.
+  - Parameter and local bindings, reads that refine a pointer's checked type, pointer casts, field reads and stores, local constructions and physical returns lower through the native profile's own hooks (`initializeBinding`, `writeBinding`, `readBinding`, `cast`, `construction`, `fieldRead`, `assignTarget`, `returnStatement`), given the evaluator's operands, as `guest` lowers a tagged construct.
+  - A scoped leaf that holds owners releases them through the cleanup profile's plan, in `functiongraph`'s order, on return and on failure.
+  - The unit route summary records no `without a native kind`, `physical pointer value`, `cast from` or `function-body binding` refusal.
+  - The evaluator refuses what `functiongraph` refuses in a unit: a pointer used as a truth value, a nil written to a `uint64?` local (refused with its source position, not raised from the builder), and a cast of an un-narrowed `voidptr?`. `peunitstest` holds a fixture for each.
+  - `peunitstest` holds a fixture for a scoped unit that makes an owner through a call result, and one that fails its staged-return proof when `builder.finish` copies an operand list; today only `pepublishtest` catches the second.
+- [ ] `derived-aot-units-proofs` Build the units whose proofs record the lowering through the evaluator (**PHASE**)
+  - The final frame producers (`nativeframecontract`) and the services that keep their operations by block and place (`recordArena`) record what the evaluator emits, so their owners no longer refuse.
+  - The step function's own handler unit is built by the evaluator with its opcode unknown, and the remaining scalar refusals (a word compared with an integer, a store statement, a `takes` parameter) are closed.
+  - The unit route summary records no unit through `functiongraph`.
+- [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph` (**PHASE**)
+  - Every user function and every native unit of the runtime lowers through the evaluator and no route refuses.
+  - A watched chunk reports the top level changed when the value of a top-level local nothing reads is edited, as the `functiongraph` build did, and reports no change for a rename of one.
+  - `vm/functiongraph.nupp`, `vm/lower.nupp`, `programgraph`'s fallback to `functiongraph.compile` and `nativegraph.compile` are deleted.
+  - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
+- [ ] `derived-aot-cold-load` Derive authoritative bytecode in the loader (**PHASE**)
+  - The loader derives authoritative bytecode with the same evaluator and policy.
+  - A cold load with source and checker state absent derives bytecode, slot maps and PC maps from the persisted graph and catalog that match the compiler's byte for byte.
+- [ ] `pe-comptime` Replace compile-time evaluation with all-known evaluation (**PHASE**)
+  - `comptime/` evaluation runs through the evaluator with the current refusals and diagnostics unchanged, including `NUPP2412` for an endless loop and for exceeded helper call depth, and module initializers never run at build time.
+  - The same `pairs` loop iterates in sorted order inside a `comptime` block and in insertion order when ordinary runtime code is folded.
 
 ### Graph stage and one compile path
 
