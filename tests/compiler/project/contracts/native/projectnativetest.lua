@@ -95,6 +95,66 @@ export function add(a: int32, b: int32): int32 return physics_add(a, b) end
     testAssert.eq(result, "7\n", "the moved binary loads its fresh sidecar with no project left")
 end
 
+-- Stages the named logical libraries of `files` the way a build does, and
+-- answers the refusal.
+local function stagingProblem(files, bindings, options)
+    local dir = tempProject(files)
+    local resolved = {}
+    for name, binding in pairs(bindings) do
+        resolved[
+            name
+        ] = {name = name, reference = "@lib/" .. binding.file, path = dir .. "/" .. binding.from, dependencies = {}}
+    end
+    local names = {}
+    for name in pairs(bindings) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    local staged, _, problem = require("nupp.tools.build.libraries").stage(
+        dir,
+        "out",
+        resolved,
+        names,
+        {},
+        require("nupp.compiler.project.fingerprint").contentDigest(true),
+        options and options.standalone,
+        options and options.target
+    )
+    remove(dir)
+    testAssert.eq(staged, nil, "the staging is refused")
+
+    return tostring(problem)
+end
+
+function M.logicalLibraryDestinationCollisionsAreRefused()
+    local filename = fixture.libraryName("tiny")
+    local problem = stagingProblem({
+        ["one/" .. filename] = "first library",
+        ["two/" .. filename] = "second library",
+        ["out/lib/.keep"] = "",
+    }, {first = {file = filename, from = "one/" .. filename}, second = {file = filename, from = "two/" .. filename}})
+    assert(problem:find("different contents", 1, true), problem)
+end
+
+function M.logicalLibraryCollisionsFollowTheTargetFileSystem()
+    local problem = stagingProblem(
+        {["one/Tiny.dll"] = "upper library", ["two/tiny.dll"] = "lower library", ["out/lib/.keep"] = ""},
+        {upper = {file = "Tiny.dll", from = "one/Tiny.dll"}, lower = {file = "tiny.dll", from = "two/tiny.dll"}},
+        {target = "x86_64-pc-windows-msvc"}
+    )
+    assert(problem:find("different contents", 1, true), problem)
+end
+
+function M.standaloneLogicalLibrariesRefuseSharedSidecars()
+    local filename = fixture.libraryName("tiny")
+    local problem = stagingProblem(
+        {["vendor/" .. filename] = "shared library"},
+        {physics = {file = filename, from = "vendor/" .. filename}},
+        {standalone = true}
+    )
+    assert(problem:find("standalone", 1, true), problem)
+end
+
 function M.missingLogicalFilesAllowCheckingButRefuseNativeEmission()
     local dir = tempProject({
         [
