@@ -35,6 +35,9 @@ scope ends, on every return that does not answer it and on the failure edge
 of each call, and the scope's status asked after. A unit that receives an
 owner is `functiongraph`'s.
 
+The native profile has no numeric `for`, so `functiongraph` builds no unit
+that writes one, and neither does the evaluator.
+
 The evaluator refuses a unit by raising "evaluate: unsupported ..." (or the
 core form's "core form: unsupported ..."), and `graph` gives only a refused
 unit to `functiongraph`. Anything else the evaluator raises is a fault of
@@ -48,6 +51,7 @@ module nupp.compiler.pe.units
 const {type Module} = require("nupp.compiler.pe.coreform")
 local cleanups = require("nupp.compiler.pe.cleanups")
 local constructions = require("nupp.compiler.vm.construction")
+local cst = require("nupp.compiler.syntax.cst")
 local coreform = require("nupp.compiler.pe.coreform")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
@@ -100,6 +104,25 @@ local function carried(d: any, rules: any): nil
     if why ~= nil then
         rules.refuse(why)
     end
+end
+
+-- The first numeric `for` checked `node` writes, or nil.
+local function numericFor(node: any, seen: {[any]: boolean}): any
+    if type(node) ~= "table" or cst.isToken(node) or seen[node] then
+        return nil
+    end
+    seen[node] = true
+    if node.kind == "fornumStmt" then
+        return node
+    end
+    for _, child in ipairs(node.kind == "block" and node.stats or node) do
+        local found = numericFor(child, seen)
+        if found ~= nil then
+            return found
+        end
+    end
+
+    return nil
 end
 
 --- A primitive of the ABI an evaluation is bound to: `apply(rules, args,
@@ -552,7 +575,9 @@ local function holding(d: any, rules: any, owner: any): any
         return profile.cleanupStatus(here(), node)
     end
     made.beforeFailure = function(_: any, node: any): nil
-        profile.beforeFailure(here(), node or owner.node)
+        -- The profile asks for a checked occurrence of the unit: where the
+        -- protocol names none, its body.
+        profile.beforeFailure(here(), node or owner.body)
     end
     made.failure = function(_: any, node: any): nil
         local _, failure = here()
@@ -690,6 +715,14 @@ export function evaluated(owner: any, options: any, profile: any): any
     local abi = options.abi or owner.nativeABI
     need(abi == "leaf", "unsupported " .. tostring(abi) .. " ABI unit")
     need(not finalframe.issues(owner), "unsupported final frame construction")
+    -- The native profile lowers no numeric `for`, so `functiongraph` builds
+    -- no unit that writes one.
+    local counted = numericFor(owner.body, {})
+    if counted ~= nil then
+        local token = cst.firstToken(counted)
+        local at = token and string.format(" at %d:%d", token.line, token.col) or ""
+        error("evaluate: unsupported numeric for in a native unit" .. at .. " in " .. tostring(owner.name), 0)
+    end
     local signature = service.signature(owner, options)
     local scoped = signature ~= nil and service.needsCleanup(signature)
     need(scoped == (profile ~= nativegraph), "unsupported profile of a scoped service unit")
