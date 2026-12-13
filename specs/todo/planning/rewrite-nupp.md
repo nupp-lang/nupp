@@ -238,10 +238,11 @@ graph TD
   - Each change main made to logical native libraries in `src/nupp/compiler/project/` and `tests/compiler/project/` (resolving them from project manifests, staging them with target artifacts, loading checked libraries through their resolved paths, and keeping their identity through reload and cleanup) since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
   - Required core-dev CI passes on the phase PR's head.
 - [ ] `core-main-port-project` Port main's other compiler project changes to core-dev (**PHASE**)
-  - Each change main made to `src/nupp/compiler/project/` and `tests/compiler/project/` outside logical native libraries since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - Each change main made to `src/nupp/compiler/project/` and `tests/compiler/project/` outside logical native libraries and outside `core-main-port-check`'s commits since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
   - Required core-dev CI passes on the phase PR's head.
 - [ ] `core-main-port-check` Port main's compiler check changes to core-dev (**PHASE**)
   - Each change main made to `src/nupp/compiler/check/` and `tests/compiler/check/` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - A commit whose check change the rest of its change needs, such as `d3aa6fb1b` (self-contained inputs), is ported whole in this phase, including its type, project, library and test parts.
   - Required core-dev CI passes on the phase PR's head.
 - [ ] `core-main-port-compiler` Port main's remaining compiler and library changes to core-dev (**PHASE**)
   - Each change main made to the rest of `src/` and `tests/compiler/` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
