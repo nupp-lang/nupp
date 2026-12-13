@@ -235,6 +235,16 @@ end
 
 local VARIANTS, POLICIES = 8, 4
 
+-- The callee policies past those under which a call fails: under policy
+-- `POLICIES + n` the unit's call number n leaves an error in its scope, as
+-- a callee that fails does, and every call answers an address. A scoped
+-- unit is run under each over the memory of zeros, where its backing reads
+-- as not retained, so the failure edge of the call releases what the unit
+-- holds; its scope is its last parameter, which the arguments of
+-- `FAILING_VARIANTS` give an address.
+local FAILING = 4
+local FAILING_VARIANTS = {1, 5}
+
 -- The steps a run is given, and the steps both lowerings are given again
 -- where only one of them ended within those, or where no run of a unit
 -- did: a loop over the whole image ends at its bounds.
@@ -261,11 +271,15 @@ end
 -- answering by `policy` (zero, one, an address that moves on with each call, or a word
 -- of all ones), over the memory `base`: its status and result, the calls it made with
 -- their arguments, in order, and the memory below the stack it left. A stack address
--- reads as "stack", since two lowerings lay their slots out apart.
-local function behaviour(machine, variant, policy, base, fuel)
+-- reads as "stack", since two lowerings lay their slots out apart. Under a policy past
+-- `POLICIES`, `status` is the offset of the status in the unit's scope, and the third
+-- answer is whether the call that fails was made.
+local function behaviour(machine, variant, policy, base, fuel, status)
     -- The bytes a run writes, over those of `base` it only reads.
     local memory = {bytes = setmetatable({}, base.over), stackBase = STACK}
     local trace = {}
+    local given = arguments(machine.nparams[1], variant)
+    local fails, failed = policy > POLICIES and policy - POLICIES or nil, false
     local hooks = {
         call = function(import, address, passed)
             local words = {}
@@ -274,6 +288,10 @@ local function behaviour(machine, variant, policy, base, fuel)
             end
             local callee = import ~= 0 and machine.importNames[import] or "indirect " .. address
             trace[#trace + 1] = callee .. "(" .. table.concat(words, ",") .. ")"
+            if fails == #trace then
+                failed = true
+                memory.bytes[given[#given] + status + 1] = 1
+            end
             if policy == 1 then
                 return oracle.OK, 0, 0
             elseif policy == 2 then
@@ -285,9 +303,9 @@ local function behaviour(machine, variant, policy, base, fuel)
             return oracle.OK, (#trace * 72) % STACK, 0
         end
     }
-    local result = oracle.run(machine, arguments(machine.nparams[1], variant), memory, hooks, fuel or FUEL)
+    local result = oracle.run(machine, given, memory, hooks, fuel or FUEL)
     if result.status == oracle.FUEL or result.status == oracle.UNSUPPORTED then
-        return nil, result
+        return nil, result, failed
     end
     local word = result.word >= STACK and result.word < BYTES and "stack" or tostring(result.word)
 
@@ -299,7 +317,7 @@ local function behaviour(machine, variant, policy, base, fuel)
             written(memory.bytes, base.bytes)
         },
         "\n"
-    ), result
+    ), result, failed
 end
 
 local function selected(r, name, g)
@@ -372,6 +390,8 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
     -- Runs that answered, runs that made a call, runs that made more than
     -- one, and runs that left memory changed.
     local answered, calling, several, storing = 0, 0, 0, 0
+    -- Runs in which a call failed while the scope's backing was not retained.
+    local failing = 0
     for _, owner in ipairs(r.owners) do
         local name = owner.scope.name .. "." .. owner.name
         if units.taken(owner) == true then
@@ -379,54 +399,64 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
             local ok, theirs = pcall(reference, r, name)
             assert(ok, name .. ": functiongraph does not build it: " .. tostring(theirs))
             local ran, ended = 0, nil
+            -- Each run: its memory, arguments and callee policy.
+            local each = {}
             for _, memory in ipairs(IMAGES) do
                 for variant = 1, VARIANTS do
                     for policy = 1, POLICIES do
-                        local a, result = behaviour(mine, variant, policy, memory)
-                        local b = behaviour(theirs, variant, policy, memory)
-                        if (a == nil) ~= (b == nil) then
-                            a, result = behaviour(mine, variant, policy, memory, LONG_FUEL)
-                            b = behaviour(theirs, variant, policy, memory, LONG_FUEL)
-                        end
-                        ended = ended or a == nil and result.status or nil
-                        if a == nil and b == nil then
-                            unended = unended + 1
-                            if unendedUnits[#unendedUnits] ~= name then
-                                unendedUnits[#unendedUnits + 1] = name
-                            end
-                        elseif (a == nil) ~= (b == nil) then
-                            ran = ran + 1
-                            if not differs[name] then
-                                differs[name] = true
-                                differing[
-                                    #differing + 1
-                                ] = (
-                                    "%s (arguments %d, callees %d, memory of %s): only %s runs to an end"
-                                ):format(
-                                    name,
-                                    variant,
-                                    policy,
-                                    memory.name,
-                                    a and "the evaluator's" or "functiongraph's"
-                                )
-                            end
-                        elseif a ~= nil then
-                            ran = ran + 1
-                            answered = answered + (result.status == oracle.OK and 1 or 0)
-                            calling = calling + (a:find("^[^\n]*\n[^\n]*\n[^\n]") and 1 or 0)
-                            local made = select(2, a:match("^[^\n]*\n[^\n]*\n([^\n]*)"):gsub("%(", ""))
-                            several = several + (made > 1 and 1 or 0)
-                            storing = storing + (a:find("\n[^\n]+$") and 1 or 0)
-                            if a ~= b and not differs[name] then
-                                -- The first run of a unit that differs says how.
-                                differs[name] = true
-                                differing[
-                                    #differing + 1
-                                ] = (
-                                    "%s (arguments %d, callees %d, memory of %s): evaluator [%s], functiongraph [%s]"
-                                ):format(name, variant, policy, memory.name, describe(a, b), describe(b, a))
-                            end
-                        end
+                        each[#each + 1] = {memory, variant, policy}
+                    end
+                end
+            end
+            local status = nil
+            if r.resolved[name].profile ~= basegraph then
+                status = service.layout({g = r.resolved[name].graph}).offsets.error
+                for _, variant in ipairs(FAILING_VARIANTS) do
+                    for policy = POLICIES + 1, POLICIES + FAILING do
+                        each[#each + 1] = {IMAGES[2], variant, policy}
+                    end
+                end
+            end
+            for _, run in ipairs(each) do
+                local memory, variant, policy = run[1], run[2], run[3]
+                local a, result, failed = behaviour(mine, variant, policy, memory, nil, status)
+                local b = behaviour(theirs, variant, policy, memory, nil, status)
+                if (a == nil) ~= (b == nil) then
+                    a, result, failed = behaviour(mine, variant, policy, memory, LONG_FUEL, status)
+                    b = behaviour(theirs, variant, policy, memory, LONG_FUEL, status)
+                end
+                failing = failing + (a ~= nil and failed and 1 or 0)
+                ended = ended or a == nil and result.status or nil
+                if a == nil and b == nil then
+                    unended = unended + 1
+                    if unendedUnits[#unendedUnits] ~= name then
+                        unendedUnits[#unendedUnits + 1] = name
+                    end
+                elseif (a == nil) ~= (b == nil) then
+                    ran = ran + 1
+                    if not differs[name] then
+                        differs[name] = true
+                        differing[
+                            #differing + 1
+                        ] = (
+                            "%s (arguments %d, callees %d, memory of %s): only %s runs to an end"
+                        ):format(name, variant, policy, memory.name, a and "the evaluator's" or "functiongraph's")
+                    end
+                elseif a ~= nil then
+                    ran = ran + 1
+                    answered = answered + (result.status == oracle.OK and 1 or 0)
+                    calling = calling + (a:find("^[^\n]*\n[^\n]*\n[^\n]") and 1 or 0)
+                    local made = select(2, a:match("^[^\n]*\n[^\n]*\n([^\n]*)"):gsub("%(", ""))
+                    several = several + (made > 1 and 1 or 0)
+                    storing = storing + (a:find("\n[^\n]+$") and 1 or 0)
+                    if a ~= b and not differs[name] then
+                        -- The first run of a unit that differs says how.
+                        differs[name] = true
+                        differing[
+                            #differing + 1
+                        ] = (
+                            "%s (arguments %d, callees %d, memory of %s): evaluator [%s], functiongraph [%s]"
+                        ):format(name, variant, policy, memory.name, describe(a, b), describe(b, a))
                     end
                 end
             end
@@ -474,6 +504,8 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
                     "%d runs answered, %d made a call, %d made more than one and %d changed memory; the rest ended at a failed load or a trap."
                 ):format(answered, calling, several, storing),
                 "",
+                failing .. " runs of scoped units had a call fail while the scope's backing was not retained.",
+                "",
                 (
                     "%d runs of %d units ended in neither lowering within %d steps and compare nothing:"
                 ):format(unended, #unendedUnits, FUEL),
@@ -508,6 +540,7 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
     -- A scoped unit is run past its first status check: a run that makes a
     -- call often makes another.
     assert(storing > 0, "no run changed memory, so none was compared")
+    assert(failing > 0, "no run had a call fail, so no release on a failure was compared")
     assert(several * 3 > calling, "only " .. several .. " of " .. calling .. " calling runs made a second call")
     assert(compared == r.summary.evaluator, #skipped .. " units ran to no end: " .. table.concat(skipped, ", "))
 end
