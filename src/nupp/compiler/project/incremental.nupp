@@ -1650,7 +1650,22 @@ export function new(rootDir: string, opts: table?): Inc
         if named ~= nil
             and (name == "moduleCallGuarantees" or name == "moduleCallGuarantee" or name == "moduleCallableFact")
         then
-            entering(modulePath(q, named as string), true)
+            local target = modulePath(q, named as string)
+            if target ~= nil then
+                entering(target, true)
+            elseif checkHook ~= nil and #q.stack == 0 then
+                -- A carried declaration answers it, and loading one checks the
+                -- project modules it requires, so those are offered instead.
+                -- shortcut: its requires are read off the carried text by pattern,
+                -- which a computed name escapes (that module is then checked); use
+                -- the declaration's header when one is kept for carried text.
+                local text = require(
+                    "nupp.compiler.bundled"
+                ).source("/" .. (named as string):gsub("%.", "/") .. ".d.nupp")
+                for required in (text or ""):gmatch("require%(%s*[\"']([^\"']+)[\"']%s*%)") do
+                    entering(modulePath(q, required as string), true)
+                end
+            end
         end
 
         return projectFingerprint(name, key)

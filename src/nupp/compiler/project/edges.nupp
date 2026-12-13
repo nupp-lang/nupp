@@ -527,6 +527,9 @@ local function decider(
                 why[member] = reason or member .. " changed"
             end
         end
+        if tracing and not answer then
+            io.stderr:write("compile cache: ", path, " does not hold: ", tostring(why[path]), "\n")
+        end
     end
 
     local function decide(path: string): (boolean, string?)
