@@ -771,7 +771,7 @@ A group is ticked once every task under it is.
         - [x] `derived-aot-tagged-hooks` Lower the remaining tagged profile hooks through the evaluator
           - The tagged `loop`, `select`, `write`, `when`, `trackTemporary` and `afterCall` hooks lower through the evaluator and agree with `functiongraph` and interpretation.
           - The route summary records no `tagged lowering through` refusal.
-        - [ ] `derived-aot-syntax-start` Confirm the evaluator routes may go on (**MANUAL**)
+        - [x] `derived-aot-syntax-start` Confirm the evaluator routes may go on (**MANUAL**)
           - A person ticks this task on the phase PR once the graph specializer work has landed or the owner lifts the hold.
         - [ ] `derived-aot-syntax` Compile the remaining statements and expressions through the evaluator
           - Module expressions, or-exits (including those that release owners), binops outside their checked binop, pragmas, switch expressions, binding conditions, assignment to globals, `goto`, local type aliases, local function statements, `~>>` and unsigned 64-bit literals lower through the evaluator and agree with `functiongraph` and interpretation.
