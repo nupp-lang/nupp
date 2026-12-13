@@ -30,7 +30,15 @@ local UNBUILT = {
     nilWord = "^evaluate: unsupported nil in a variable of kind uint64 at %d+:%d+ ",
     unnarrowedCast = "^evaluate: unsupported cast the native profile refuses %(pointer cast requires nonnullable source%) at %d+:%d+ "
 }
-local FIXTURE_ROOTS = {"nullLoad", "presentLoad", "nullSlot", "nullResult", "nullBinding", "stagedAcrossBlocks"}
+local FIXTURE_ROOTS = {
+    "nullLoad",
+    "presentLoad",
+    "nullSlot",
+    "nullResult",
+    "nullBinding",
+    "stagedAcrossBlocks",
+    "ownerFromCall"
+}
 
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
@@ -446,6 +454,45 @@ function M.aScopedUnitReturnsAnEarlierBlocksValue()
     local item = assert(r.resolved[FIXTURE .. ".stagedAcrossBlocks"])
     assert(item.profile ~= basegraph, "the unit is not scoped")
     fixture(r, "stagedAcrossBlocks")
+end
+
+-- A unit of the runtime's own that does the same, a fixture this suite
+-- holds by name: the service proves a return's staging only for the
+-- runtime's modules, never for a test unit's, and knows the instruction a
+-- return is staged after by its operand list. So this unit is built only
+-- while `builder.finish` renames that list in place; were it copied,
+-- `units.graph` would raise the failed proof as this suite lowers the
+-- runtime.
+local PROVEN = "nupp.runtime.vm.weakindex.weakIntegerLookup"
+
+function M.aProvenScopedUnitReturnsAnEarlierBlocksValue()
+    local r = runtime()
+    local item = assert(r.resolved[PROVEN], "no unit " .. PROVEN)
+    assert(item.profile ~= basegraph, "the unit is not scoped")
+    assert(not service.isUnitModule(item.owner.scope.name), "the unit's return is not proven")
+    assert(units.taken(item.owner) == true, PROVEN .. " is not the evaluator's: " .. tostring(units.taken(item.owner)))
+    -- Its return is staged in a block after the call whose result it is.
+    local calls, staged = nil, nil
+    for id, block in ipairs(item.graph.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "NativeLeafCall" and block.args[at][1].name == "lookup" then
+                calls = id
+            elseif op == "NativeSelect" then
+                staged = id
+            end
+        end
+    end
+    assert(calls ~= nil and staged ~= nil and staged ~= calls, "the return is staged where its value is made")
+end
+
+-- A scoped unit that makes an owner through a call result is refused for
+-- the owner, as one that receives an owner is: `functiongraph` builds it.
+function M.aScopedUnitThatMakesAnOwnerIsRefused()
+    local r = runtime()
+    local item = assert(r.resolved[FIXTURE .. ".ownerFromCall"])
+    assert(item.profile ~= basegraph, "the unit is not scoped")
+    local route = units.taken(item.owner)
+    assert(tostring(route):find("evaluate: unsupported owner in a scoped unit", 1, true), tostring(route))
 end
 
 -- Only a refusal sends a unit to `functiongraph`: what else the evaluator

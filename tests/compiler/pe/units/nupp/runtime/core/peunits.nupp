@@ -6,6 +6,8 @@ module nupp.runtime.core.peunits
 -- test of the word and never a constant; scoped units whose returns are
 -- staged; and units neither lowering builds, `foreignValue` among them.
 const native = require("nupp.runtime.vm.intrinsics")
+const strings = require("nupp.runtime.core.corestrings")
+const guestvalues = require("nupp.runtime.core.guestvalues")
 
 cdef function nupp_pe_units_probe(word: uint64): uint64
 
@@ -113,5 +115,21 @@ export function unnarrowedCast(p: voidptr?): uint64
         local probe = p as Probe*
 
         return probe.word
+    end
+end
+
+-- A scoped unit that makes an owner through a call result: the builder
+-- `open` answers, which the unit's return and its failure release.
+export function ownerFromCall(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local guard = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
+        if strings.appendString(h, builder, text) ~= 0ULL then
+            error("peunits: no memory")
+        end
+
+        return strings.finish(h, builder)
     end
 end
