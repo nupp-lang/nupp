@@ -417,18 +417,26 @@ function M.shortReaderChunksUseTheWholeByteBoundedUploadWindow()
         end,
     }
     local started = os.monotonic()
+    -- A timeout, in the send or in reading the echo, reports where the time
+    -- went: the wall time and how many reader calls the upload made (#737).
+    local function failed(reason)
+        error(string.format(
+            "%s after %.0f ms, %d reader calls, %d of %d bytes read",
+            tostring(reason), os.monotonic() - started, calls, at - 1, #payload
+        ), 2)
+    end
     local response, reason = client:send({
         url = endpoint("/echo"),
         method = "POST",
         body = http.reader(reader, #payload),
     })
-    -- A timeout here reports where the time went: the upload's wall time and
-    -- how many reader calls it made (#737).
-    assert(response, string.format(
-        "%s after %.0f ms, %d reader calls, %d of %d bytes read",
-        tostring(reason), os.monotonic() - started, calls, at - 1, #payload
-    ))
-    local echoed = readAll(response.body, 32768)
+    if not response then
+        failed(reason)
+    end
+    local read, echoed = pcall(readAll, response.body, 32768)
+    if not read then
+        failed(echoed)
+    end
     test.eq(echoed:tostring(), payload)
     echoed:close()
     response:close()
