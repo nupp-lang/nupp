@@ -1,7 +1,8 @@
 -- The runtime's native units routed between the partial evaluator and
 -- `functiongraph` (nupp.compiler.pe.units): every unit of the runtime's
 -- service closure is lowered through `units.graph`, a unit the evaluator
--- builds verifies and selects under the owned backend, and the route
+-- builds verifies and selects under the owned backend and answers as the
+-- unit `functiongraph` builds of the same function does, and the route
 -- summary records which lowering built each unit and why the evaluator
 -- refused the rest.
 local test = require("assert")
@@ -14,7 +15,15 @@ local basegraph = require("nupp.compiler.vm.nativegraph")
 local cleanup = require("nupp.compiler.vm.nativecleanup")
 local sink = require("nupp.compiler.s0.nativegraph")
 local fs = require("nupp.compiler.fs")
+local lower = require("nupp.compiler.vm.lower")
+local oracle = require("nupp.compiler.s0.oracle")
 local M = {}
+
+-- Units of this suite's own, built in the runtime's session.
+local FIXTURE = "nupp.runtime.core.peunits"
+-- A unit neither lowering builds: it reads a foreign function as a value.
+local UNBUILT = "foreignValue"
+local FIXTURE_ROOTS = {"nullLoad", "presentLoad", "nullSlot", "nullResult", "nullBinding", "stagedAcrossBlocks"}
 
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
@@ -29,18 +38,40 @@ local function runtime()
         return routed
     end
     local fixtures, roots, handlers = guestbuild.runtimeUnits(paths.root, false)
+    fixtures[
+        #fixtures + 1
+    ] = {
+        moduleName = FIXTURE,
+        path = paths.root .. "/tests/compiler/pe/units/nupp/runtime/core/peunits.nupp",
+        include = "tests/compiler/pe/units"
+    }
+    for _, name in ipairs(FIXTURE_ROOTS) do
+        roots[#roots + 1] = {FIXTURE, name}
+    end
+    roots[#roots + 1] = {FIXTURE, UNBUILT}
     local built = service.buildUnits(fixtures, roots, handlers)
     local scoped = cleanup.profile(basegraph)
     local owners = service.owners(built.catalog)
     local resolved = {}
+    local routedOwners = {}
+    local unbuilt
     for _, owner in ipairs(owners) do
         local name = owner.scope.name .. "." .. owner.name
         owner.nativeABI = handlers[name] and "handler" or "leaf"
         local options = service.options(built.catalog, owner)
         local profile = service.needsCleanup(service.signature(owner, options)) and scoped or basegraph
-        resolved[name] = {graph = units.graph(owner, options, profile), owner = owner}
+        if name == FIXTURE .. "." .. UNBUILT then
+            unbuilt = {owner = owner, options = options, profile = profile}
+            goto continue
+        end
+        routedOwners[#routedOwners + 1] = owner
+        resolved[name] = {graph = units.graph(owner, options, profile), owner = owner, options = options}
+        resolved[name].profile = profile
+        ::continue::
     end
+    owners = routedOwners
     routed = {built = built, owners = owners, resolved = resolved, summary = units.summary(owners)}
+    routed.unbuilt = unbuilt
 
     return routed
 end
@@ -93,6 +124,311 @@ function M.evaluatedUnitsVerifyAndSelect()
                 owner.nativeABI == "handler" and context or nil
             )
             assert(selected, name .. ": " .. tostring(why))
+        end
+    end
+end
+
+-- The memory a unit runs over: every word of it an address of a word of
+-- its lower half, so a pointer a unit loads can be followed. A unit's stack
+-- slots are above `STACK`.
+local BYTES, STACK = 8192, 4096
+local image = {}
+for word = 0, BYTES // 8 - 1 do
+    local address = (word * 40 + 64) % STACK
+    for byte = 0, 7 do
+        image[word * 8 + byte + 1] = (address >> (byte * 8)) & 255
+    end
+end
+
+-- The arguments of run `variant` of a unit of `count` parameters: addresses
+-- of words, zeros (null pointers), and small odd numbers.
+local function arguments(count, variant)
+    local out = {}
+    for index = 1, count do
+        if variant == 1 then
+            out[index] = 64 * index
+        elseif variant == 2 then
+            out[index] = 0
+        elseif variant == 3 then
+            out[index] = index % 2 == 0 and 0 or 512 + 8 * index
+        else
+            out[index] = 2 * index + 1
+        end
+    end
+
+    return out
+end
+
+local VARIANTS, POLICIES = 4, 3
+
+-- What `machine` does given the arguments of `variant`, with every call it
+-- makes answering by `policy` (zero, one, or an address that moves on with
+-- each call): its status and result, the calls it made with their
+-- arguments, in order, and the memory below the stack it left. A stack
+-- address reads as "stack", since two lowerings lay their slots out apart.
+local function behaviour(machine, variant, policy)
+    local memory = {bytes = table.move(image, 1, BYTES, 1, {}), stackBase = STACK}
+    local trace = {}
+    local hooks = {
+        call = function(import, address, passed)
+            local words = {}
+            for index, word in ipairs(passed) do
+                words[index] = word >= STACK and word < BYTES and "stack" or tostring(word)
+            end
+            local callee = import ~= 0 and machine.importNames[import] or "indirect " .. address
+            trace[#trace + 1] = callee .. "(" .. table.concat(words, ",") .. ")"
+            if policy == 1 then
+                return oracle.OK, 0, 0
+            elseif policy == 2 then
+                return oracle.OK, 1, 0
+            end
+
+            return oracle.OK, (#trace * 72) % STACK, 0
+        end
+    }
+    local result = oracle.run(machine, arguments(machine.nparams[1], variant), memory, hooks, 20000)
+    if result.status == oracle.FUEL or result.status == oracle.UNSUPPORTED then
+        return nil
+    end
+    local word = result.word >= STACK and result.word < BYTES and "stack" or tostring(result.word)
+
+    return table.concat(
+        {
+            "status " .. result.status,
+            "result " .. word .. " " .. result.word2,
+            table.concat(trace, " "),
+            string.char(table.unpack(memory.bytes, 1, STACK))
+        },
+        "\n"
+    ), result
+end
+
+local function selected(r, name, g)
+    local owner = r.resolved[name].owner
+    local context = r.built.session.module("nupp.runtime.core.context")
+
+    return sink.compilerGraph(g, owner.name, owner, r.resolved, owner.nativeABI == "handler" and context or nil).machine
+end
+
+-- The unit `functiongraph` builds of the function the evaluator built as
+-- `name`, selected.
+local function reference(r, name)
+    local item = r.resolved[name]
+
+    return selected(r, name, lower.functionGraph(item.owner, item.options, item.profile))
+end
+
+local function describe(text)
+    return (text:match("^(.-\n.-\n.-)\n") or text):gsub("\n", "; ")
+end
+
+-- Every unit the evaluator builds answers as `functiongraph`'s unit of the
+-- same function does: the same result, the same calls with the same
+-- arguments in the same order, and the same memory, for each set of
+-- arguments and each way its callees answer. A unit is compared wherever
+-- both run to an end, which a failed load or a trap is.
+function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
+    local r = runtime()
+    local compared, runs, skipped, differing = 0, 0, {}, {}
+    -- Runs that answered, and runs that made a call.
+    local answered, calling = 0, 0
+    for _, owner in ipairs(r.owners) do
+        local name = owner.scope.name .. "." .. owner.name
+        if units.taken(owner) == true then
+            local mine = selected(r, name, r.resolved[name].graph)
+            local ok, theirs = pcall(reference, r, name)
+            assert(ok, name .. ": functiongraph does not build it: " .. tostring(theirs))
+            local ran = 0
+            for variant = 1, VARIANTS do
+                for policy = 1, POLICIES do
+                    local a, result = behaviour(mine, variant, policy)
+                    local b = behaviour(theirs, variant, policy)
+                    if a ~= nil and b ~= nil then
+                        ran = ran + 1
+                        answered = answered + (result.status == oracle.OK and 1 or 0)
+                        calling = calling + (a:find("^[^\n]*\n[^\n]*\n[^\n]") and 1 or 0)
+                        if a ~= b and #differing < 20 then
+                            differing[
+                                #differing + 1
+                            ] = (
+                                "%s (arguments %d, callees %d): evaluator [%s], functiongraph [%s]"
+                            ):format(name, variant, policy, describe(a), describe(b))
+                        end
+                    end
+                end
+            end
+            if ran > 0 then
+                compared, runs = compared + 1, runs + ran
+            else
+                skipped[#skipped + 1] = name
+            end
+        end
+    end
+    fs.mkdir(paths.root .. "/build")
+    fs.writeFile(
+        paths.root .. "/build/pe-units-differential.md",
+        table.concat(
+            {
+                "# Evaluator-built units compared with functiongraph's",
+                "",
+                (
+                    "%d of %d evaluator-built units compared, over %d runs; %d not run to an end."
+                ):format(compared, r.summary.evaluator, runs, #skipped),
+                "",
+                (
+                    "%d runs answered and %d made a call; the rest ended at a failed load or a trap."
+                ):format(answered, calling),
+                "",
+                table.concat(skipped, "\n")
+            },
+            "\n"
+        ) .. "\n"
+    )
+    print(
+        (
+            "peunitstest: %d of %d evaluator-built units compared with functiongraph over %d runs"
+        ):format(compared, r.summary.evaluator, runs)
+    )
+    assert(#differing == 0, "units differ from functiongraph's:\n" .. table.concat(differing, "\n"))
+    assert(compared == r.summary.evaluator, #skipped .. " units ran to no end: " .. table.concat(skipped, ", "))
+end
+
+local function fixture(r, name)
+    local item = assert(r.resolved[FIXTURE .. "." .. name], "no fixture unit " .. name)
+    assert(units.taken(item.owner) == true, name .. " is not the evaluator's: " .. tostring(units.taken(item.owner)))
+
+    return selected(r, FIXTURE .. "." .. name, item.graph)
+end
+
+local function answer(machine, argument, bytes)
+    local memory = {bytes = table.move(image, 1, BYTES, 1, {}), stackBase = STACK}
+    for index, byte in pairs(bytes or {}) do
+        memory.bytes[index] = byte
+    end
+    local result = oracle.run(machine, {argument}, memory, {}, 1000)
+    test.eq(oracle.OK, result.status)
+
+    return result.word
+end
+
+-- A native pointer compared with nil is a test of its word, for a loaded
+-- pointer, a call's result and a binding of one: nil is the null pointer,
+-- which only running the unit tells. (A parameter compared with nil has no
+-- native kind, so the evaluator builds no such unit.)
+function M.aNativePointerComparedWithNilIsTested()
+    local r = runtime()
+    local zeros = {}
+    for index = 1, 16 do
+        zeros[256 + index] = 0
+    end
+    test.eq(2, answer(fixture(r, "presentLoad"), 256, zeros), "a loaded null is nil")
+    test.eq(1, answer(fixture(r, "presentLoad"), 64), "a loaded pointer that is not null")
+    test.eq(1, answer(fixture(r, "nullLoad"), 256, zeros), "a loaded null is nil")
+    test.eq(2, answer(fixture(r, "nullLoad"), 64), "a loaded pointer that is not null")
+    test.eq(1, answer(fixture(r, "nullSlot"), 256, zeros), "a null in a binding that may be nil")
+    test.eq(384, answer(fixture(r, "nullSlot"), 0), "a pointer in a binding that may be nil")
+    for _, name in ipairs({"nullResult", "nullBinding"}) do
+        local machine = fixture(r, name)
+        local calls = 0
+
+        local function run(result)
+            local memory = {bytes = table.move(image, 1, BYTES, 1, {}), stackBase = STACK}
+            local hooks = {
+                call = function()
+                    calls = calls + 1
+                    return oracle.OK, result, 0
+                end
+            }
+            local out = oracle.run(machine, {64}, memory, hooks, 1000)
+            test.eq(oracle.OK, out.status)
+
+            return out.word
+        end
+
+        test.eq(1, run(0), name .. ": a null result is nil")
+        assert(run(128) ~= 1, name .. ": a result that is not null")
+        -- The callee is called or inlined; either way the answer is the word's.
+        assert(calls == 0 or calls == 2, name .. ": one call a run")
+    end
+end
+
+-- A scoped unit that receives an owner is refused for that, whatever else
+-- the evaluator makes of it: its calls transfer no owner and its return
+-- releases none.
+function M.aScopedUnitThatReceivesAnOwnerIsRefused()
+    local r = runtime()
+    local receiving, refused = 0, 0
+    for _, owner in ipairs(r.owners) do
+        local name = owner.scope.name .. "." .. owner.name
+        local item = r.resolved[name]
+        local physical = item.graph.nativePhysical
+        local owns = false
+        for _, descriptor in pairs(physical and physical.signature and physical.signature.params or {}) do
+            owns = owns or type(descriptor) == "table" and descriptor.checkedType.tag == "affine"
+        end
+        if owns and item.profile ~= basegraph and owner.nativeABI == "leaf" then
+            receiving = receiving + 1
+            local route = units.taken(owner)
+            assert(route ~= true, name .. " receives an owner and the evaluator built it")
+            if tostring(route):find("evaluate: unsupported owner in a scoped unit", 1, true) then
+                refused = refused + 1
+            end
+        end
+    end
+    assert(receiving > 0, "no scoped unit of the runtime receives an owner")
+    test.eq(receiving, refused, "scoped units that receive an owner, refused for it")
+end
+
+-- A foreign function is a callee and nothing else: read as a value it has
+-- none the evaluator knows, so the unit is refused, as `functiongraph`
+-- refuses it, and not built on a guess at what the value is.
+function M.aForeignFunctionReadAsAValueIsRefused()
+    local item = assert(runtime().unbuilt, "no fixture unit " .. UNBUILT)
+    local ok, why = pcall(units.evaluated, item.owner, item.options, item.profile)
+    assert(not ok, "the evaluator built a unit that reads a foreign function as a value")
+    assert(tostring(why):find("evaluate: unsupported module binding nupp_pe_units_probe", 1, true), tostring(why))
+    assert(not pcall(lower.functionGraph, item.owner, item.options, item.profile), "functiongraph builds it")
+end
+
+-- A scoped unit returns what a call in an earlier block answered: the
+-- evaluator builds it, with the return staged as the service proves it.
+function M.aScopedUnitReturnsAnEarlierBlocksValue()
+    local r = runtime()
+    local item = assert(r.resolved[FIXTURE .. ".stagedAcrossBlocks"])
+    assert(item.profile ~= basegraph, "the unit is not scoped")
+    fixture(r, "stagedAcrossBlocks")
+end
+
+-- Only a refusal sends a unit to `functiongraph`: what else the evaluator
+-- raises is raised, not hidden behind a unit `functiongraph` builds.
+function M.onlyARefusalFallsBackToFunctiongraph()
+    local r = runtime()
+    local item = r.resolved[FIXTURE .. ".nullLoad"]
+    test.eq(units.taken(item.owner), true)
+    -- A session with no checked tree of the unit's module: no refusal.
+    local broken = setmetatable(
+        {
+            nativeUnit = {
+                tree = function()
+                    error("no tree")
+                end,
+                module = function()
+                    return nil
+                end
+            }
+        },
+        {__index = item.options}
+    )
+    local ok, why = pcall(units.graph, item.owner, broken, item.profile)
+    assert(not ok, "a fault of the evaluator's was hidden")
+    assert(tostring(why):find("core form: the module was not checked", 1, true), tostring(why))
+    test.eq(units.taken(item.owner), true, "a fault leaves the unit's route as it was")
+    for _, unit in ipairs(r.summary.list) do
+        if unit.path == units.FUNCTIONGRAPH then
+            assert(
+                unit.reason:find("^evaluate: unsupported ") or unit.reason:find("^core form: unsupported "),
+                unit.name .. " fell back on what is no refusal: " .. unit.reason
+            )
         end
     end
 end

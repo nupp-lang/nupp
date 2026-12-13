@@ -17,6 +17,11 @@ evaluator computed. So a unit's loads, stores, service calls and failure
 exits are what `functiongraph` makes of the same calls, and the evaluator
 adds what it knows: folded constants and decided branches.
 
+The evaluator refuses a unit by raising "evaluate: unsupported ..." (or the
+core form's "core form: unsupported ..."), and `graph` gives only a refused
+unit to `functiongraph`. Anything else the evaluator raises is a fault of
+its own, which `graph` raises as it is.
+
 `graph` remembers the path each unit took, which a build reads back per unit
 (`taken`) and summarizes (`summary`).
 ]]
@@ -29,6 +34,7 @@ local finalframe = require("nupp.compiler.vm.nativeframecontract")
 local lower = require("nupp.compiler.vm.lower")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
 local service = require("nupp.compiler.vm.nativeservice")
+local unit = require("nupp.compiler.vm.nativeunit")
 
 --- The path a unit the evaluator built took.
 export const EVALUATOR = "evaluator"
@@ -44,6 +50,35 @@ local function need(ok: any, message: string): any
         error("evaluate: " .. message, 0)
     end
     return ok
+end
+
+-- What the evaluator refuses of a unit's physical sidecar, the descriptors
+-- its graph keeps by value: nil when it holds none. A scoped unit holds no
+-- owner, since its calls transfer none and its return releases none; and
+-- the builder renumbers values, so it carries no descriptor at all.
+local function sidecar(d: any): string?
+    local held = d.g.nativePhysical
+    if held == nil or next(held.values) == nil then
+        return nil
+    end
+    if d.profile ~= nil then
+        for _, descriptor in pairs(held.values) do
+            if descriptor.checkedType ~= nil and descriptor.checkedType.tag == "affine" then
+                return "owner in a scoped unit"
+            end
+        end
+    end
+
+    return "physical pointer value in a built graph"
+end
+
+-- Refuses, through `rules`, a unit whose graph now holds what `sidecar`
+-- names: as soon as a lowering rule makes it, not once the unit is built.
+local function carried(d: any, rules: any): nil
+    local why = sidecar(d)
+    if why ~= nil then
+        rules.refuse(why)
+    end
 end
 
 --- A primitive of the ABI an evaluation is bound to: `apply(rules, args,
@@ -107,7 +142,17 @@ local function context(d: any, rules: any, owner: any, operand: any): (any, any)
     end
     ctx.expression = operand
     ctx.callee = function(call: any): any
-        local handled, target = nativegraph.resolveCallee(ctx, call)
+        local ok, handled, target = pcall(nativegraph.resolveCallee, ctx, call)
+        if not ok then
+            local why = tostring(handled)
+            if why:sub(-#unit.UNBOUND) == unit.UNBOUND then
+                -- A member of a unit module that names no function body,
+                -- which `functiongraph` lowers without resolving a callee.
+                rules.refuse("callee with no exact function-body binding")
+            end
+            error(handled, 0)
+        end
+
         return handled and target or nil
     end
     ctx.checkedCallee = function(call: any, target: any): any
@@ -116,7 +161,13 @@ local function context(d: any, rules: any, owner: any, operand: any): (any, any)
     ctx.storage = function(_: any): integer
         return need(d.scope, "service scope used before entry")
     end
-    ctx.beforeCall = function(_: any): nil
+    ctx.beforeCall = function(node: any): nil
+        -- `functiongraph` transfers here the owners a call takes. The
+        -- evaluator builds no unit that holds one (`sidecar`), so a call
+        -- that moves one is refused rather than left without its transfer.
+        if #(node.automaticOwnerMoves or {}) > 0 or node.kind == "methodCall" and node.takesReceiver then
+            rules.refuse("call that takes an owner")
+        end
     end
     ctx.hasContinuation = function(): boolean
         return true
@@ -177,9 +228,11 @@ export function lowered(d: any, rules: any, args: any, e: any): any
     end)
     if rules.statement then
         nativegraph.statementCall(ctx, n)
+        carried(d, rules)
         return pack()
     end
     local value = nativegraph.call(ctx, n, nil)
+    carried(d, rules)
     if value == nil then
         return pack()
     end
@@ -190,9 +243,10 @@ end
 -- The return of a scoped leaf, as the cleanup profile stages and publishes
 -- it (nupp.compiler.vm.nativecleanup): the result staged under the
 -- service's return-tail proof, the scope's status checked, then the
--- return. The evaluator builds a scoped leaf only where it holds no owner,
--- so nothing is released between the two and one status check stands for
--- the checks `functiongraph` makes around its releases.
+-- return. The evaluator builds a scoped leaf only where it holds no owner
+-- (`sidecar` refuses one that receives or makes an owner), so nothing is
+-- released between the two and one status check stands for the checks
+-- `functiongraph` makes around its releases.
 local function scopedReturn(d: any, rules: any, owner: any, value: integer?, node: any, falling: boolean): nil
     local profile = d.profile
     local ctx, failure = context(d, rules, owner, function(_: any, _: string?): integer
@@ -225,7 +279,7 @@ local function moduleOf(session: any, name: string): any
     if held ~= nil then
         return held
     end
-    local made: any = {refused = {}}
+    local made: any = {refused = {}, foreign = {}}
     local ok, tree = pcall(session.tree, name)
     local scope = ok and session.module(name) or nil
     if not ok or tree == nil or tree.root == nil then
@@ -234,6 +288,14 @@ local function moduleOf(session: any, name: string): any
         local done, m = pcall(coreform.desugar, tree.root, scope.path, made.refused)
         if done then
             made.m, made.constants = m, constants(session, m)
+            for _, part in ipairs(tree.root.blocks) do
+                for _, item in ipairs(part.stats) do
+                    local stat = item.kind == "exportStmt" and item.stat or item
+                    if stat and stat.kind == "cdefFunc" and stat.name then
+                        made.foreign[stat.name.text] = true
+                    end
+                end
+            end
             local owners: {[string]: any} = {}
             for fname, fn in pairs(scope.functions or {}) do
                 owners[fname] = fn
@@ -254,9 +316,10 @@ local function moduleOf(session: any, name: string): any
 end
 
 -- The evaluator's `externals` for a unit: a member of another module as a
--- known constant, or a call the native lowering makes.
+-- known constant, or, where `callee` says the unit calls it, a call the
+-- native lowering makes. Anything else has no value the evaluator knows.
 local function externals(d: any): any
-    return function(e: any): any
+    return function(e: any, callee: boolean?): any
         if e.global then
             -- `error(message)`: the raise the native lowering makes of it.
             if e.name ~= "error" then
@@ -270,9 +333,12 @@ local function externals(d: any): any
         if found then
             return {known = true, value = found.value, kind = found.kind ~= "int64" and found.kind or nil}
         end
-
         -- A function of another module, or one this module declares
-        -- without a body (a `cdef function`): the call the lowering makes.
+        -- without a body (a `cdef function`), where it is called: the call
+        -- the lowering makes.
+        if not callee or e.binding and not d.foreign[e.name] then
+            return nil
+        end
 
         return primitive(function(rules: any, args: any, call: any): any
             return lowered(d, rules, args, call)
@@ -311,13 +377,15 @@ export function evaluated(owner: any, options: any, profile: any): any
     local scoped = signature ~= nil and service.needsCleanup(signature)
     need(scoped == (profile ~= nativegraph), "unsupported profile of a scoped service unit")
     local held = moduleOf(session, owner.scope.name)
-    need(held.problem == nil, tostring(held.problem))
+    if held.problem ~= nil then
+        error(held.problem, 0)
+    end
     local why = held.refused[owner.body]
     if why ~= nil then
         error(why[1], 0)
     end
     local fn = held.m.byName[owner.name]
-    need(fn ~= nil and fn.node == owner.body, "no core function " .. tostring(owner.name))
+    need(fn ~= nil and fn.node == owner.body, "unsupported unit with no core function")
     local g = profile.initialize(owner, options)
     need(not service.recordsOperations(g), "unsupported service that records its operations")
     g.source = {path = owner.scope.path, module = owner.scope.name, name = owner.name}
@@ -326,8 +394,12 @@ export function evaluated(owner: any, options: any, profile: any): any
         options = options,
         owners = held.owners,
         constants = held.constants,
+        foreign = held.foreign,
         profile = scoped and profile or nil
     }
+    -- What the unit receives, before anything is evaluated.
+    local received = sidecar(d)
+    need(received == nil, "unsupported " .. tostring(received))
     local out = evaluate.specialize(held.m, owner.name, {}, {
         profile = "build",
         abi = "leaf",
@@ -352,6 +424,7 @@ export function evaluated(owner: any, options: any, profile: any): any
                 d.scope = value
             end
             service.entryBindings(ctx, owner.node)
+            carried(d, rules)
         end,
         finish = function(done: any): nil
             -- A terminator's inlined frame is the evaluator's metadata.
@@ -368,16 +441,27 @@ end
 -- By owner, true for the evaluator's or why `functiongraph` built it.
 local routes: any = setmetatable({}, {__mode = "k"})
 
+-- Whether `why`, raised by `evaluated`, refuses the unit: the evaluator
+-- does not support it, which is for `functiongraph` to build. Anything else
+-- is a fault in the evaluator's own path.
+local function refusal(why: any): boolean
+    return type(why) == "string"
+        and (why:find("^evaluate: unsupported ") ~= nil or why:find("^core form: unsupported ") ~= nil)
+end
+
 --- The graph of unit `owner` under `options` and native `profile`: the
---- evaluator's where it builds the unit, `functiongraph`'s otherwise,
---- which raises what it refuses.
+--- evaluator's where it builds the unit, and `functiongraph`'s, which raises
+--- what it refuses, where the evaluator refuses it. What the evaluator
+--- raises that is no refusal is raised.
 export function graph(owner: any, options: any, profile: any): any
     local ok, g = pcall(evaluated, owner, options, profile)
     if ok then
         routes[owner] = true
         return g
+    elseif not refusal(g) then
+        error(g, 0)
     end
-    routes[owner] = tostring(g)
+    routes[owner] = g
 
     return lower.functionGraph(owner, options, profile)
 end
