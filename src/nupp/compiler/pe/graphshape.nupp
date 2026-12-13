@@ -1,0 +1,885 @@
+--[[
+The graph stage's shaping passes (nupp.compiler.pe.graphstage): the ones
+that lay a simplified graph out as the backend wants it, and `bits`, which
+settles what the reshaped graph then decides.
+]]
+module nupp.compiler.pe.graphshape
+
+local graph = require("nupp.compiler.vm.graph")
+local graphcommon = require("nupp.compiler.pe.graphcommon")
+
+local PARAMS: integer = graphcommon.PARAMS
+local LITERAL_KINDS: {[string]: boolean} = graphcommon.LITERAL_KINDS
+local ult = graphcommon.ult
+local append = graphcommon.append
+local constantText = graphcommon.constantText
+local mapped = graphcommon.mapped
+local mappedList = graphcommon.mappedList
+local termValues = graphcommon.termValues
+
+--- Takes apart an `or` or an `and` of two truths that only a branch or a
+--- select reads, for the backend: a branch on it becomes two branches, the
+--- second in a block of its own with the comparison it tests, which the
+--- backend chains into one conditional compare; a select on it becomes a
+--- select within a select, each on one comparison.
+export function disjoin(g: any): integer
+    local uses: {[integer]: integer} = {}
+
+    local function count(v: integer): integer
+        uses[v] = (uses[v] or 0) + 1
+
+        return v
+    end
+
+    for _, b in ipairs(g.blocks) do
+        for at, op in ipairs(b.op) do
+            mapped(op, b.args[at], count)
+        end
+        for _, v in ipairs(termValues(b.term)) do
+            count(v)
+        end
+        for _, e in ipairs(b.term.edges or {}) do
+            for _, v in ipairs(e.args) do
+                count(v)
+            end
+        end
+    end
+    local changes: integer = 0
+    for bi = 1, #g.blocks do
+        local b = g.blocks[bi]
+        local made: {[integer]: integer} = {}
+        for at, v in ipairs(b.dst) do
+            if v ~= 0 then
+                made[v] = at
+            end
+        end
+
+        -- The `or` or `and` of two truths that makes `v` here, read once.
+        local function joined(v: integer): integer?
+            local at = made[v]
+            local op = at ~= nil and b.op[at] or ""
+            if (op == "IOr" or op == "IAnd") and uses[v] == 1 and g.exactTypes[v] == "boolean" then
+                return at
+            end
+
+            return nil
+        end
+
+        local term = b.term
+        local at = term.kind == "branch" and joined(term.value) or nil
+        if at ~= nil then
+            local either = b.op[at as integer] == "IOr"
+            local first, second = b.args[at as integer][1], b.args[at as integer][2]
+            local yes, no = term.edges[1], term.edges[2]
+            local nb = graph.block(g)
+            local next = #g.blocks
+            -- The second comparison goes with its branch when nothing else
+            -- reads it: the last thing this block does but for the join.
+            local from = made[second]
+            local movable = from ~= nil
+                and uses[second] == 1
+                and b.op[from] == "NativeICmp"
+                and (from == #b.op or from == #b.op - 1 and at == #b.op)
+            -- A block reads only its own values: what the new one needs of
+            -- this one's it takes as parameters, but for a literal, which
+            -- it makes again.
+            local sent: {integer} = {}
+            local ids: {[integer]: integer} = {}
+
+            local function map(v: integer): integer
+                if v <= PARAMS then
+                    return v
+                end
+                local id = ids[v]
+                if id == nil then
+                    local fresh: integer = graph.nativeValue(g, g.exactTypes[v])
+                    local literal = made[v]
+                    if literal ~= nil and b.op[literal] == "NativeConstant" then
+                        append(nb, "NativeConstant", fresh, b.args[literal])
+                    else
+                        nb.params[#nb.params + 1] = fresh
+                        sent[#sent + 1] = v
+                    end
+                    ids[v] = fresh
+                    id = fresh
+                end
+
+                return id as integer
+            end
+
+            local tested: integer
+            if movable then
+                local operands = mapped("NativeICmp", b.args[from], map)
+                tested = graph.nativeValue(g, "boolean")
+                append(nb, "NativeICmp", tested, operands)
+            else
+                tested = map(second)
+            end
+            nb.term = {
+                kind = "branch",
+                value = tested,
+                edges = {
+                    {target = yes.target, args = mappedList(yes.args, map)},
+                    {target = no.target, args = mappedList(no.args, map)}
+                },
+                pos = 0
+            }
+            term.value = first
+            if either then
+                term.edges = {yes, {target = next, args = sent}}
+            else
+                term.edges = {{target = next, args = sent}, no}
+            end
+            -- The join, and the comparison that moved, leave this block.
+            local gone: {[integer]: boolean} = {[at as integer] = true}
+            if movable then
+                gone[from as integer] = true
+            end
+            local op, dst, args, pos, cert = {}, {}, {}, {}, {}
+            for i = 1, #b.op do
+                if not gone[i] then
+                    local n = #op + 1
+                    op[n], dst[n], args[n], pos[n], cert[n] = b.op[i], b.dst[i], b.args[i], b.pos[i], b.cert[i]
+                end
+            end
+            b.op, b.dst, b.args, b.pos, b.cert = op, dst, args, pos, cert
+            changes = changes + 1
+        else
+            for i, op in ipairs(b.op) do
+                local j = op == "NativeSelect" and joined(b.args[i][1]) or nil
+                if j ~= nil and (j as integer) < i then
+                    local either = b.op[j as integer] == "IOr"
+                    local first, second = b.args[j as integer][1], b.args[j as integer][2]
+                    local yes, no = b.args[i][2], b.args[i][3]
+                    -- The join's place takes the inner select.
+                    local inner = graph.nativeValue(g, g.exactTypes[b.dst[i]])
+                    b.op[j as integer], b.dst[j as integer] = "NativeSelect", inner
+                    b.args[j as integer] = {second, yes, no}
+                    b.args[i] = either and {first, yes, inner} or {first, inner, no}
+                    -- Its operands are where the select is, not where it was.
+                    local moved = {b.op[j as integer], b.dst[j as integer], b.args[j as integer]}
+                    for k = j as integer, i - 2 do
+                        b.op[k], b.dst[k], b.args[k] = b.op[k + 1], b.dst[k + 1], b.args[k + 1]
+                    end
+                    b.op[i - 1], b.dst[i - 1], b.args[i - 1] = moved[1], moved[2], moved[3]
+                    -- The outer select's comparison goes right before it,
+                    -- where the backend makes one compare of the two.
+                    local fi: integer = 0
+                    for k = 1, i - 2 do
+                        if b.dst[k] == first and b.op[k] == "NativeICmp" and uses[first] == 1 then
+                            fi = k
+                        end
+                    end
+                    if fi ~= 0 then
+                        local held = {b.op[fi], b.dst[fi], b.args[fi]}
+                        for k = fi, i - 2 do
+                            b.op[k], b.dst[k], b.args[k] = b.op[k + 1], b.dst[k + 1], b.args[k + 1]
+                        end
+                        b.op[i - 1], b.dst[i - 1], b.args[i - 1] = held[1], held[2], held[3]
+                    end
+                    changes = changes + 1
+                    break
+                end
+            end
+        end
+    end
+
+    return changes
+end
+
+-- Moves a test to the block that branches on it. A comparison, or the mask
+-- it compares, that a block makes only to pass along one edge, to a block
+-- nothing else enters, is made there instead: the other edge does not pay
+-- for it, and the backend makes one compare and branch of the two. The
+-- block takes the operands as parameters in the result's place and makes a
+-- literal again.
+const SINKS: {[string]: boolean} = {NativeICmp = true, IAnd = true}
+
+export function sink(g: any): integer
+    local uses: {[integer]: integer} = {}
+    local entries: {[integer]: integer} = {}
+
+    local function count(v: integer): integer
+        uses[v] = (uses[v] or 0) + 1
+
+        return v
+    end
+
+    for _, b in ipairs(g.blocks) do
+        for at, op in ipairs(b.op) do
+            mapped(op, b.args[at], count)
+        end
+        for _, v in ipairs(termValues(b.term)) do
+            count(v)
+        end
+        for _, e in ipairs(b.term.edges or {}) do
+            entries[e.target] = (entries[e.target] or 0) + 1
+            for _, v in ipairs(e.args) do
+                count(v)
+            end
+        end
+    end
+    local changes: integer = 0
+    -- The comparison a block branches on, read by nothing else, is the
+    -- last thing the block does: the backend branches on its flags.
+    for _, b in ipairs(g.blocks) do
+        local last = #b.op
+        for at = 1, last - 1 do
+            if b.term.kind == "branch"
+                and b.dst[at] == b.term.value
+                and b.op[at] == "NativeICmp"
+                and uses[b.term.value] == 1
+            then
+                local held = {b.op[at], b.dst[at], b.args[at], b.pos[at], b.cert[at]}
+                for k = at, last - 1 do
+                    b.op[
+                        k
+                    ], b.dst[
+                        k
+                    ], b.args[
+                        k
+                    ], b.pos[k], b.cert[k] = b.op[k + 1], b.dst[k + 1], b.args[k + 1], b.pos[k + 1], b.cert[k + 1]
+                end
+                b.op[
+                    last
+                ], b.dst[last], b.args[last], b.pos[last], b.cert[last] = held[1], held[2], held[3], held[4], held[5]
+
+                return changes + 1
+            end
+        end
+    end
+    for bi, b in ipairs(g.blocks) do
+        for _, e in ipairs(b.term.edges or {}) do
+            local t = g.blocks[e.target]
+            local moved: integer = 0
+            local from: integer = 0
+            if entries[e.target] == 1 and e.target ~= bi and e.target ~= 1 then
+                for i, v in ipairs(e.args) do
+                    for at, d in ipairs(b.dst) do
+                        if moved == 0 and d == v and v > PARAMS and uses[v] == 1 and SINKS[b.op[at]] then
+                            moved, from = i, at
+                        end
+                    end
+                end
+            end
+            if moved ~= 0 then
+                local made: {[integer]: integer} = {}
+                for at, v in ipairs(b.dst) do
+                    if v ~= 0 then
+                        made[v] = at
+                    end
+                end
+                local head: any = {op = {}, dst = {}, args = {}}
+                local params: {integer} = {}
+                local sent: {integer} = {}
+                for i, p in ipairs(t.params) do
+                    if i ~= moved then
+                        params[#params + 1] = p
+                        sent[#sent + 1] = e.args[i]
+                    end
+                end
+                local ids: {[integer]: integer} = {}
+
+                local function map(v: integer): integer
+                    if v <= PARAMS then
+                        return v
+                    end
+                    local id = ids[v]
+                    if id == nil then
+                        local fresh: integer = graph.nativeValue(g, g.exactTypes[v])
+                        local literal = made[v]
+                        if literal ~= nil and b.op[literal] == "NativeConstant" then
+                            local n = #head.op + 1
+                            head.op[n], head.dst[n], head.args[n] = "NativeConstant", fresh, b.args[literal]
+                        else
+                            params[#params + 1] = fresh
+                            sent[#sent + 1] = v
+                        end
+                        ids[v] = fresh
+                        id = fresh
+                    end
+
+                    return id as integer
+                end
+
+                local operands = mapped(b.op[from], b.args[from], map)
+                local n = #head.op + 1
+                head.op[n], head.dst[n], head.args[n] = b.op[from], t.params[moved], operands
+                local op, dst, args, pos, cert = {}, {}, {}, {}, {}
+                for i = 1, #head.op do
+                    op[i], dst[i], args[i], pos[i], cert[i] = head.op[i], head.dst[i], head.args[i], 0, 0
+                end
+                for i = 1, #t.op do
+                    local k = #op + 1
+                    op[k], dst[k], args[k], pos[k], cert[k] = t.op[i], t.dst[i], t.args[i], t.pos[i], t.cert[i]
+                end
+                t.op, t.dst, t.args, t.pos, t.cert = op, dst, args, pos, cert
+                t.params, e.args = params, sent
+                op, dst, args, pos, cert = {}, {}, {}, {}, {}
+                for i = 1, #b.op do
+                    if i ~= from then
+                        local k = #op + 1
+                        op[k], dst[k], args[k], pos[k], cert[k] = b.op[i], b.dst[i], b.args[i], b.pos[i], b.cert[i]
+                    end
+                end
+                b.op, b.dst, b.args, b.pos, b.cert = op, dst, args, pos, cert
+
+                return changes + 1
+            end
+        end
+    end
+
+    return changes
+end
+
+-- How a value holds an immediate integer: its low 48 bits, of which the
+-- highest is the sign, under a tag in the 16 above.
+const PAYLOAD = 0x0000ffffffffffff
+const SIGN48 = 0x0000800000000000
+const HIGH16 = ~PAYLOAD
+
+--- Decides a branch on a comparison for equality that the bits known of its
+--- operands settle: a value tagged as an integer is never nil. What is known
+--- of a value is the bits every way of making it sets and the bits every way
+--- clears, through the literals, `and`, `or` and select that make it and the
+--- block parameters that carry it.
+export function bits(g: any): integer
+    local ones: {[integer]: integer} = {}
+    local zeros: {[integer]: integer} = {}
+    -- Nothing is known of the handler's own parameters. A value no edge
+    -- has brought yet says nothing against what the other edges bring,
+    -- which is what lets a fact a loop keeps hold around the loop.
+    for v = 1, PARAMS do
+        ones[v], zeros[v] = 0, 0
+    end
+    local changed = true
+    local rounds: integer = 0
+    while changed and rounds < 64 do
+        changed = false
+        rounds = rounds + 1
+
+        local function set(v: integer, one: integer, zero: integer): nil
+            if ones[v] ~= one or zeros[v] ~= zero then
+                ones[v], zeros[v] = one, zero
+                changed = true
+            end
+        end
+
+        for _, b in ipairs(g.blocks) do
+            for at, v in ipairs(b.dst) do
+                local op, args = b.op[at], b.args[at]
+                local copies = op == "NativeWordCast" or op == "NativeAsWord"
+                local x: integer = (op == "IAnd" or op == "IOr" or copies) and args[1]
+                    or op == "NativeSelect" and args[2]
+                    or 0
+                local y: integer = (op == "IAnd" or op == "IOr") and args[2]
+                    or op == "NativeSelect" and args[3]
+                    or copies and args[1]
+                    or 0
+                local xo, xz, yo, yz = ones[x], zeros[x], ones[y], zeros[y]
+                if v == 0 then
+                    -- Nothing made.
+                elseif op == "NativeConstant" then
+                    local k = math.tointeger(tonumber(args[1]))
+                    if k ~= nil then
+                        set(v, k as integer, ~(k as integer))
+                    end
+                elseif op == "NativeBoolean" then
+                    set(v, args[1] and 1 or 0, args[1] and -2 or -1)
+                elseif op == "NativeICmp" or op == "NativeFCmp" then
+                    -- A truth is zero or one.
+                    set(v, 0, -2)
+                elseif xo ~= nil and xz ~= nil and yo ~= nil and yz ~= nil then
+                    if op == "IAnd" then
+                        set(v, xo & yo, xz | yz)
+                    elseif op == "IOr" then
+                        set(v, xo | yo, xz & yz)
+                    else
+                        set(v, xo & yo, xz & yz)
+                    end
+                elseif x == 0 and ones[v] == nil then
+                    set(v, 0, 0)
+                end
+            end
+            -- What the branch's test says of a value on the edge taken
+            -- when `value & mask == literal` holds: those bits of it.
+            local subject, holds, setBits, clearBits = 0, 0, 0, 0
+            if b.term.kind == "branch" then
+                for at, v in ipairs(b.dst) do
+                    local args = b.args[at]
+                    if v == b.term.value and b.op[at] == "NativeICmp" and (args[3] == "==" or args[3] == "~=") then
+                        local literal = ones[args[2]]
+                        local exact = literal ~= nil and zeros[args[2]] == ~literal
+                        local value, mask = args[1], -1
+                        for k, w in ipairs(b.dst) do
+                            if w == args[1] and b.op[k] == "IAnd" then
+                                local m = ones[b.args[k][2]]
+                                if m ~= nil and zeros[b.args[k][2]] == ~m then
+                                    value, mask = b.args[k][1], m
+                                end
+                            end
+                        end
+                        if exact and literal ~= nil then
+                            subject, holds = value, args[3] == "==" and 1 or 2
+                            setBits, clearBits = literal & mask, ~literal & mask
+                        end
+                    end
+                end
+            end
+            for ei, e in ipairs(b.term.edges or {}) do
+                for i, p in ipairs(g.blocks[e.target].params) do
+                    local fo, fz, po, pz = ones[e.args[i]], zeros[e.args[i]], ones[p], zeros[p]
+                    if fo ~= nil and fz ~= nil and ei == holds and e.args[i] == subject then
+                        fo, fz = fo | setBits, fz | clearBits
+                    end
+                    if fo ~= nil and fz ~= nil and (po == nil or pz == nil) then
+                        set(p, fo, fz)
+                    elseif fo ~= nil and fz ~= nil and po ~= nil and pz ~= nil then
+                        set(p, po & fo, pz & fz)
+                    end
+                end
+            end
+        end
+    end
+    if changed then
+        return 0
+    end
+
+    -- The literal `v` is known to be, or nil.
+    local function exactly(v: integer): integer?
+        local k = ones[v]
+        if k ~= nil and zeros[v] == ~(k as integer) then
+            return k
+        end
+
+        return nil
+    end
+
+    -- Where block `b` makes `v` by `op` before instruction `before`, or 0.
+    local function makes(b: any, v: integer, op: string, before: integer): integer
+        for k = 1, before - 1 do
+            if b.dst[k] == v and b.op[k] == op then
+                return k
+            end
+        end
+
+        return 0
+    end
+
+    -- The operand of the two-operand instruction `k` of `b` that is not
+    -- the literal `literal`, or 0.
+    local function beside(b: any, k: integer, literal: integer): integer
+        if k == 0 then
+            return 0
+        end
+        local args = b.args[k]
+        if exactly(args[2]) == literal then
+            return args[1]
+        elseif exactly(args[1]) == literal then
+            return args[2]
+        end
+
+        return 0
+    end
+
+    -- Values that fit a signed integer of 48 bits: on the edge a block
+    -- takes when `(value + 2^47) & 0xffff000000000000 == 0`, and a
+    -- parameter every edge brings one. What a loop itself keeps fitting
+    -- is not found: this starts from nothing fitting.
+    local fits: {[integer]: boolean} = {}
+    local settled = false
+    while not settled do
+        settled = true
+        local proven: any = {}
+        for _, b in ipairs(g.blocks) do
+            local subject, holds = 0, 0
+            local last = #b.op
+            if b.term.kind == "branch" and last > 0 and b.dst[last] == b.term.value and b.op[last] == "NativeICmp" then
+                local args = b.args[last]
+                if exactly(args[2]) == 0 and (args[3] == "==" or args[3] == "~=") then
+                    local sum = beside(b, makes(b, args[1], "IAnd", last), HIGH16)
+                    local value = beside(b, makes(b, sum, "IAdd", last), SIGN48)
+                    if value ~= 0 then
+                        subject, holds = value, args[3] == "==" and 1 or 2
+                    end
+                end
+            end
+            for ei, e in ipairs(b.term.edges or {}) do
+                for i, param in ipairs(g.blocks[e.target].params) do
+                    local v: integer = e.args[i]
+                    local fit = fits[v] == true or ei == holds and v == subject
+                    if proven[param] == nil then
+                        proven[param] = fit
+                    else
+                        proven[param] = proven[param] and fit
+                    end
+                end
+            end
+        end
+        for param, fit in pairs(proven) do
+            if fit and not fits[param] then
+                fits[param] = true
+                settled = false
+            end
+        end
+    end
+
+    -- Whether `a == b` is settled by what is known of both: true, false,
+    -- or nil where it is not.
+    local function equal(a: integer, b: integer): boolean?
+        local xo, xz, yo, yz = ones[a], zeros[a], ones[b], zeros[b]
+        if xo == nil or xz == nil or yo == nil or yz == nil then
+            return nil
+        elseif (xo & yz | xz & yo) ~= 0 then
+            return false
+        elseif xz == ~xo and yz == ~yo and xo == yo then
+            return true
+        end
+
+        return nil
+    end
+
+    -- Whether comparison `args` is settled: by equality, or for an
+    -- unsigned order by the least and the most each side can be.
+    local function decided(args: any): boolean?
+        local relation = args[3]
+        if relation == "==" or relation == "~=" then
+            local same = equal(args[1], args[2])
+            if same == nil then
+                return nil
+            end
+
+            return same == (relation == "==")
+        end
+        local xo, xz, yo, yz = ones[args[1]], zeros[args[1]], ones[args[2]], zeros[args[2]]
+        if xo == nil
+            or xz == nil
+            or yo == nil
+            or yz == nil
+            or g.exactTypes[args[1]] ~= "uint64"
+            or g.exactTypes[args[2]] ~= "uint64"
+        then
+            return nil
+        end
+        if relation == "<" or relation == "<=" then
+            xo, xz, yo, yz = yo, yz, xo, xz
+            relation = relation == "<" and ">" or ">="
+        end
+        -- Now whether x > y, or x >= y.
+        local strict = relation == ">"
+        if relation ~= ">" and relation ~= ">=" then
+            return nil
+        elseif strict and not ult(yo, ~xz) or not strict and ult(~xz, yo) then
+            -- The most x can be is no more than, or less than, the
+            -- least y can be.
+            return false
+        elseif strict and ult(~yz, xo) or not strict and not ult(xo, ~yz) then
+            return true
+        end
+
+        return nil
+    end
+
+    -- Whether every bit of `v` outside `kept` is known to be `bit`.
+    local function covered(v: integer, kept: integer, known: {[integer]: integer}): boolean
+        local have = known[v]
+
+        return have ~= nil and (have | kept) == -1
+    end
+
+    -- The value that fits 48 bits which select `args`, instruction `at` of
+    -- `b`, sign extends from its low 48: `p & sign ~= 0 ? p | high : p`
+    -- where `p` is that value's low 48 bits. 0 where it is not that.
+    local function signExtended(b: any, at: integer, args: any): integer
+        local p: integer = args[3]
+        local value = beside(b, makes(b, p, "IAnd", at), PAYLOAD)
+        local test = makes(b, args[1], "NativeICmp", at)
+        if value == 0
+            or not fits[value]
+            or test == 0
+            or b.args[test][3] ~= "~="
+            or exactly(b.args[test][2]) ~= 0
+            or g.exactTypes[value] ~= g.exactTypes[b.dst[at]]
+        then
+            return 0
+        end
+        if beside(b, makes(b, b.args[test][1], "IAnd", at), SIGN48) ~= p
+            or beside(b, makes(b, args[2], "IOr", at), ~PAYLOAD) ~= p
+        then
+            return 0
+        end
+
+        return value
+    end
+
+    -- Makes the mask `args`, instruction `at` of `b`, read past an `or`
+    -- that sets only bits the mask clears: `(a | k) & m` is `a & m`.
+    local function unmasked(b: any, at: integer, args: any): boolean
+        for side = 1, 2 do
+            local m = exactly(args[3 - side])
+            local k = makes(b, args[side], "IOr", at)
+            if m ~= nil and k ~= 0 then
+                for inner = 1, 2 do
+                    local set = exactly(b.args[k][3 - inner])
+                    if set ~= nil and (set as integer) & (m as integer) == 0 then
+                        args[side] = b.args[k][inner]
+
+                        return true
+                    end
+                end
+            end
+        end
+
+        return false
+    end
+
+    local changes: integer = 0
+    -- A value its operands' bits settle is the operand it equals: a mask
+    -- that clears nothing, an `or` that sets nothing, a select whose test
+    -- is decided.
+    for bi, b in ipairs(g.blocks) do
+        local alias: any = {}
+        local truth: {[integer]: boolean} = {}
+        -- A parameter every edge brings one literal is read as that
+        -- literal, which the block then passes on as one.
+        local settled: any = {}
+        local literals: {integer} = {}
+        for _, p in ipairs(bi ~= 1 and b.params or {}) do
+            if exactly(p) ~= nil and LITERAL_KINDS[g.exactTypes[p]] then
+                settled[p] = true
+            end
+        end
+
+        local function map(v: integer): integer
+            if settled[v] and alias[v] == nil then
+                local id = graph.nativeValue(g, g.exactTypes[v])
+                ones[id], zeros[id] = ones[v] as integer, zeros[v] as integer
+                alias[v] = id
+                literals[#literals + 1] = v
+                changes = changes + 1
+            end
+
+            return alias[v] or v
+        end
+
+        for at, op in ipairs(b.op) do
+            local args = mapped(op, b.args[at], map)
+            b.args[at] = args
+            local dst = b.dst[at]
+            if dst == 0 then
+                -- Nothing made.
+            elseif op == "NativeICmp" then
+                local holds = decided(args)
+                if holds ~= nil then
+                    truth[dst] = holds as boolean
+                end
+                -- A truth as a word, compared for being one or for not
+                -- being zero, is the truth.
+                local one = ones[args[2]] ~= nil and zeros[args[2]] == ~(ones[args[2]] as integer) and ones[args[2]]
+                local wanted = args[3] == "==" and 1 or args[3] == "~=" and 0 or -1
+                for k = 1, at - 1 do
+                    if b.dst[k] == args[1] and b.op[k] == "NativeAsWord" and one == wanted then
+                        alias[dst] = b.args[k][1]
+                        changes = changes + 1
+                    end
+                end
+            elseif op == "NativeSelect" and truth[args[1]] ~= nil then
+                alias[dst] = truth[args[1]] and args[2] or args[3]
+                changes = changes + 1
+            elseif op == "NativeSelect" and signExtended(b, at, args) ~= 0 then
+                -- The low 48 bits of a value that fits them, sign
+                -- extended, are the value.
+                alias[dst] = signExtended(b, at, args)
+                changes = changes + 1
+            elseif op == "IAnd" and unmasked(b, at, args) then
+                changes = changes + 1
+            elseif op == "IAnd" or op == "IOr" then
+                local known = op == "IAnd" and zeros or ones
+                local other = op == "IAnd" and ones or zeros
+                for side = 1, 2 do
+                    local x, m = args[side], args[3 - side]
+                    local kept = other[m]
+                    if alias[dst] == nil
+                        and kept ~= nil
+                        and ones[m] ~= nil
+                        and zeros[m] == ~(ones[m] as integer)
+                        and g.exactTypes[x] == g.exactTypes[dst]
+                        and covered(x, kept, known)
+                    then
+                        alias[dst] = x
+                        changes = changes + 1
+                    end
+                end
+            end
+        end
+        local term = b.term
+        if term.value then
+            term.value = map(term.value)
+        end
+        if term.args then
+            term.args = mappedList(term.args, map)
+        end
+        for _, e in ipairs(term.edges or {}) do
+            e.args = mappedList(e.args, map)
+        end
+        for _, p in ipairs(literals) do
+            local kind = g.exactTypes[p]
+            local value = ones[p] as integer
+            table.insert(b.op, 1, kind == "boolean" and "NativeBoolean" or "NativeConstant")
+            table.insert(b.dst, 1, alias[p])
+            local literal: any = constantText(value, kind)
+            if kind == "boolean" then
+                literal = value ~= 0
+            end
+            table.insert(b.args, 1, {literal})
+            table.insert(b.pos, 1, 0)
+            table.insert(b.cert, 1, 0)
+        end
+    end
+    -- A choice between two literals one bit apart, on whether a value
+    -- that is one of two words that bit apart equals one of them, flips
+    -- that bit of the value: `not` of a boolean, with no test.
+    for _, b in ipairs(g.blocks) do
+        local at: integer = 1
+        while at <= #b.op do
+            local args = b.args[at]
+            local test = b.op[at] == "NativeSelect" and makes(b, args[1], "NativeICmp", at) or 0
+            local relation = test ~= 0 and b.args[test][3] or ""
+            if relation == "==" or relation == "~=" then
+                local x: integer = b.args[test][1]
+                local k = exactly(b.args[test][2])
+                local yes, no = exactly(args[2]), exactly(args[3])
+                if relation == "~=" then
+                    yes, no = no, yes
+                end
+                local xo, xz = ones[x], zeros[x]
+                local kind = g.exactTypes[b.dst[at]]
+                if k ~= nil
+                    and yes ~= nil
+                    and no ~= nil
+                    and xo ~= nil
+                    and xz ~= nil
+                    and kind ~= nil
+                    and kind ~= "boolean"
+                    and g.exactTypes[x] == kind
+                then
+                    local open: integer = ~((xo as integer) | (xz as integer))
+                    local literal: integer = k as integer
+                    local single = open ~= 0 and open & (open - 1) == 0
+                    -- The literal is a word the value can be, so the value
+                    -- is it or it with the open bit flipped.
+                    local possible = literal & (xz as integer) == 0 and ~literal & (xo as integer) == 0
+                    if single and possible and (yes as integer) ~ (no as integer) == open then
+                        local flip = graph.nativeValue(g, kind as string)
+                        table.insert(b.op, at, "NativeConstant")
+                        table.insert(b.dst, at, flip)
+                        table.insert(b.args, at, {constantText((yes as integer) ~ literal, kind as string)})
+                        table.insert(b.pos, at, 0)
+                        table.insert(b.cert, at, 0)
+                        at = at + 1
+                        b.op[at], b.args[at] = "IXor", {x, flip}
+                        changes = changes + 1
+                    end
+                end
+            end
+            at = at + 1
+        end
+    end
+    -- A choice on the truth its block branches on is, along each edge,
+    -- the arm that edge chooses.
+    for _, b in ipairs(g.blocks) do
+        local term = b.term
+        if term.kind == "branch" and term.edges[1].target ~= term.edges[2].target then
+            for at, op in ipairs(b.op) do
+                if op == "NativeSelect" and b.args[at][1] == term.value then
+                    for which = 1, 2 do
+                        local passed = term.edges[which].args
+                        for i, v in ipairs(passed) do
+                            if v == b.dst[at] then
+                                passed[i] = b.args[at][which + 1]
+                                changes = changes + 1
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for _, b in ipairs(g.blocks) do
+        local term = b.term
+        if term.kind == "branch" then
+            for at, v in ipairs(b.dst) do
+                local args = b.args[at]
+                if v == term.value and b.op[at] == "NativeICmp" then
+                    local holds = decided(args)
+                    -- A choice between two literals, compared with one of
+                    -- them, is the choice's own test.
+                    local chosen: integer = 0
+                    for k, w in ipairs(b.dst) do
+                        if w == args[1] and b.op[k] == "NativeSelect" then
+                            chosen = k
+                        end
+                    end
+                    if holds ~= nil then
+                        local which: integer = holds and 1 or 2
+                        term.kind, term.value, term.edges = "jump", nil, {term.edges[which]}
+                        changes = changes + 1
+                        break
+                    elseif chosen ~= 0 and (args[3] == "==" or args[3] == "~=") then
+                        local picks = b.args[chosen]
+                        local first, second = equal(picks[2], args[2]), equal(picks[3], args[2])
+                        if first ~= nil and second ~= nil and first ~= second then
+                            -- Equal to the first arm exactly when the test
+                            -- holds, or exactly when it does not.
+                            if first ~= (args[3] == "==") then
+                                term.edges = {term.edges[2], term.edges[1]}
+                            end
+                            term.value = picks[1]
+                            changes = changes + 1
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return changes
+end
+
+--- A branch on a value not being all ones goes first, and so falls
+--- through, where it is not: a count that is not the mark for no count,
+--- which is the way a loop that counts takes.
+export function orient(g: any): integer
+    local changes: integer = 0
+    for _, b in ipairs(g.blocks) do
+        local term = b.term
+        local last = #b.op
+        if term.kind == "branch"
+            and last > 0
+            and b.dst[last] == term.value
+            and b.op[last] == "NativeICmp"
+            and b.args[last][3] == "~="
+        then
+            local args = b.args[last]
+            local mark = false
+            for at, dst in ipairs(b.dst) do
+                if dst == args[2] and b.op[at] == "NativeConstant" then
+                    mark = math.tointeger(tonumber(b.args[at][1])) == -1
+                end
+            end
+            for _, e in ipairs(term.edges) do
+                for _, v in ipairs(e.args) do
+                    mark = mark and v ~= term.value
+                end
+            end
+            if mark then
+                b.args[last] = {args[1], args[2], "=="}
+                term.edges[1], term.edges[2] = term.edges[2], term.edges[1]
+                changes = changes + 1
+            end
+        end
+    end
+
+    return changes
+end

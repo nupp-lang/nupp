@@ -1,0 +1,836 @@
+--[[
+The graph stage's loop passes (nupp.compiler.pe.graphstage): each reshapes
+the first loop of a graph, so that what an iteration finds again and again
+is found once, before the loop or at the end of the iteration before.
+]]
+module nupp.compiler.pe.graphloops
+
+local graph = require("nupp.compiler.vm.graph")
+local graphcommon = require("nupp.compiler.pe.graphcommon")
+
+local PARAMS: integer = graphcommon.PARAMS
+local PURE: {[string]: boolean} = graphcommon.PURE
+local READS: {[string]: boolean} = graphcommon.READS
+local shallow = graphcommon.shallow
+local append = graphcommon.append
+local constant = graphcommon.constant
+local mapped = graphcommon.mapped
+local mappedList = graphcommon.mappedList
+local flow = graphcommon.flow
+
+-- The first loop of a graph in reverse postorder: its header and the set
+-- of its blocks, or nil where the graph has none. A loop is the blocks
+-- that reach an edge back to a block that dominates them.
+local function firstLoop(cfg: any): (integer?, {[integer]: boolean})
+    local function dominates(h: integer, bi: integer): boolean
+        while bi ~= h and bi ~= 1 do
+            bi = cfg.idom[bi]
+        end
+
+        return bi == h
+    end
+
+    local header: integer? = nil
+    local body: {[integer]: boolean} = {}
+    for _, bi in ipairs(cfg.rpo) do
+        if header == nil and bi ~= 1 then
+            local work: {integer} = {}
+            for _, from in ipairs(cfg.incoming[bi] or {}) do
+                if dominates(bi, from.from) then
+                    work[#work + 1] = from.from
+                end
+            end
+            if #work > 0 then
+                header = bi
+                body[bi] = true
+                while #work > 0 do
+                    local at = table.remove(work) as integer
+                    if not body[at] then
+                        body[at] = true
+                        for _, from in ipairs(cfg.incoming[at] or {}) do
+                            work[#work + 1] = from.from
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return header, body
+end
+
+-- The most instructions of a loop `peel` copies.
+const PEEL_LIMIT = 600
+
+--- Copies the first loop of `g` once before itself, so that the loop is
+--- entered from its own first iteration: what that iteration tested of a
+--- value the loop does not change, `decide` then finds decided in the loop.
+--- A block reads only its own values and parameters, so a copy of a block
+--- needs new names for those and nothing else.
+export function peel(g: any, analyses: any): integer
+    local cfg = analyses.get("flow")
+
+    local header, body = firstLoop(cfg)
+    if header == nil then
+        return 0
+    end
+    local size = 0
+    local list: {integer} = {}
+    for bi in ipairs(g.blocks) do
+        if body[bi] then
+            list[#list + 1] = bi
+            size = size + #g.blocks[bi].op + 1
+        end
+    end
+    if size > PEEL_LIMIT then
+        return 0
+    end
+    local ids: any = {}
+
+    local function map(v: integer): integer
+        return ids[v] or v
+    end
+
+    local copy: {[integer]: integer} = {}
+    for _, bi in ipairs(list) do
+        local b = g.blocks[bi]
+        local nb = graph.block(g)
+        copy[bi] = #g.blocks
+        for _, p in ipairs(b.params) do
+            ids[p] = graph.nativeValue(g, g.exactTypes[p])
+            nb.params[#nb.params + 1] = ids[p]
+        end
+        for _, dst in ipairs(b.dst) do
+            if dst ~= 0 then
+                ids[dst] = graph.nativeValue(g, g.exactTypes[dst])
+            end
+        end
+    end
+    for _, bi in ipairs(list) do
+        local b = g.blocks[bi]
+        local nb = g.blocks[copy[bi]]
+        for at, op in ipairs(b.op) do
+            append(nb, op, b.dst[at] ~= 0 and ids[b.dst[at]] or 0, mapped(op, b.args[at], map))
+        end
+        local term = shallow(b.term)
+        term.pos = 0
+        if term.value then
+            term.value = map(term.value)
+        end
+        if term.args then
+            term.args = mappedList(term.args, map)
+        end
+        if term.edges then
+            local edges: {any} = {}
+            for i, e in ipairs(term.edges) do
+                -- The copy's way round is into the loop itself.
+                local to: integer = e.target
+                if body[to] and to ~= header then
+                    to = copy[to] as integer
+                end
+                edges[i] = {target = to, args = mappedList(e.args, map)}
+            end
+            term.edges = edges
+        end
+        nb.term = term
+    end
+    -- What entered the loop enters the copy.
+    for bi, b in ipairs(g.blocks) do
+        if not body[bi] and bi <= #g.blocks - #list then
+            for _, e in ipairs(b.term.edges or {}) do
+                if e.target == header then
+                    e.target = copy[header as integer]
+                end
+            end
+        end
+    end
+
+    return #list
+end
+
+-- What the loop of `header` keeps: which header parameter each parameter
+-- in the loop is, where every way into its block brings that one; which
+-- header parameters every back edge passes round unchanged; and each
+-- header parameter's place among them.
+local function loopKept(
+    g: any,
+    cfg: any,
+    header: integer,
+    body: {[integer]: boolean}
+): ({[integer]: integer}, {[integer]: boolean}, {[integer]: integer})
+    local top = g.blocks[header]
+    -- Which header parameter a parameter in the loop is, where every way
+    -- into its block brings that one.
+    local carried: {[integer]: integer} = {}
+    local mixed: {[integer]: boolean} = {}
+    local parameter: {[integer]: boolean} = {}
+    local slot: {[integer]: integer} = {}
+    for i, p in ipairs(top.params) do
+        carried[p], slot[p] = p, i
+    end
+    for bi in pairs(body) do
+        for _, p in ipairs(g.blocks[bi].params) do
+            parameter[p] = true
+        end
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for bi in pairs(body) do
+            if bi ~= header then
+                for i, p in ipairs(g.blocks[bi].params) do
+                    for _, from in ipairs(cfg.incoming[bi] or {}) do
+                        local v: integer = from.edge.args[i]
+                        local is = carried[v]
+                        if not mixed[p]
+                            and (not parameter[v] or mixed[v] or is ~= nil and (carried[p] or is) ~= is)
+                        then
+                            mixed[p], carried[p] = true, nil
+                            changed = true
+                        elseif not mixed[p] and is ~= nil and carried[p] == nil then
+                            carried[p] = is
+                            changed = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local kept: {[integer]: boolean} = {}
+    for _, p in ipairs(top.params) do
+        kept[p] = true
+    end
+    for _, from in ipairs(cfg.incoming[header] or {}) do
+        if body[from.from] then
+            for i, p in ipairs(top.params) do
+                kept[p] = kept[p] == true and carried[from.edge.args[i]] == p
+            end
+        end
+    end
+
+    return carried, kept, slot
+end
+
+-- The most parameters a loop's header has for `hoist` to add another: fewer
+-- where the loop calls, since a call preserves few registers.
+const HOIST_CARRIED = 16
+const HOIST_CARRIED_CALLS = 8
+
+--- Makes before a loop what the loop makes of values it does not change.
+--- A pure operation in the first loop whose operands are literals and
+--- header parameters every back edge passes round unchanged is made once
+--- by each block that enters the loop, and carried round as a parameter of
+--- its own. One operation a run: what read it may be next.
+export function hoist(g: any, analyses: any): integer
+    local cfg = analyses.get("flow")
+    local header, body = firstLoop(cfg)
+    if header == nil then
+        return 0
+    end
+    local top = g.blocks[header as integer]
+    -- What a loop carries round lives in a register through it, and past
+    -- the registers a call preserves it is stored and read back around
+    -- each call. A loop that carries this much already gains nothing.
+    local calls = false
+    for bi in pairs(body) do
+        for _, op in ipairs(g.blocks[bi].op) do
+            calls = calls or op == "NativeLeafCall" or op == "NativeHelperCall"
+        end
+    end
+    if #top.params >= (calls and HOIST_CARRIED_CALLS or HOIST_CARRIED) then
+        return 0
+    end
+    local carried, kept, slot = loopKept(g, cfg, header as integer, body)
+    for bi in pairs(body) do
+        local b = g.blocks[bi]
+        local made: {[integer]: integer} = {}
+        for at, v in ipairs(b.dst) do
+            if v ~= 0 then
+                made[v] = at
+            end
+        end
+        for at, op in ipairs(b.op) do
+            local fixed, varies = false, false
+
+            local function look(v: integer): integer
+                local literal = made[v]
+                if literal ~= nil and (b.op[literal] == "NativeConstant" or b.op[literal] == "NativeBoolean") then
+                    return v
+                elseif v <= PARAMS then
+                    return v
+                elseif carried[v] ~= nil and kept[carried[v] as integer] then
+                    fixed = true
+                else
+                    varies = true
+                end
+
+                return v
+            end
+
+            local movable = b.dst[at] ~= 0
+                and PURE[op]
+                and not READS[op]
+                and op ~= "NativeConstant"
+                and op ~= "NativeBoolean"
+            if movable then
+                mapped(op, b.args[at], look)
+            end
+            if movable and fixed and not varies then
+                local dst: integer = b.dst[at]
+                local kind = g.exactTypes[dst]
+                local name: {[integer]: integer} = {}
+                for inside in pairs(body) do
+                    local id: integer = graph.nativeValue(g, kind)
+                    name[inside] = id
+                    local params = g.blocks[inside].params
+                    params[#params + 1] = id
+                end
+                for fi, fb in ipairs(g.blocks) do
+                    for _, e in ipairs(fb.term.edges or {}) do
+                        if body[e.target] and body[fi] then
+                            e.args[#e.args + 1] = name[fi]
+                        elseif body[e.target] then
+                            -- A way in: this block makes the value, of
+                            -- what it passes for each parameter read.
+                            local literals: {[integer]: integer} = {}
+
+                            local function outside(v: integer): integer
+                                local literal = made[v]
+                                if literal ~= nil and carried[v] == nil then
+                                    local id = literals[v]
+                                    if id == nil then
+                                        id = graph.nativeValue(g, g.exactTypes[v])
+                                        append(fb, b.op[literal], id as integer, b.args[literal])
+                                        literals[v] = id as integer
+                                    end
+
+                                    return id as integer
+                                elseif v <= PARAMS then
+                                    return v
+                                end
+
+                                return e.args[slot[carried[v] as integer]]
+                            end
+
+                            local operands = mapped(op, b.args[at], outside)
+                            local id: integer = graph.nativeValue(g, kind)
+                            append(fb, op, id, operands)
+                            e.args[#e.args + 1] = id
+                        end
+                    end
+                end
+                -- Here it is the parameter that carries it.
+                local own = name[bi] as integer
+
+                local function renamed(v: integer): integer
+                    return v == dst and own or v
+                end
+
+                local ops, dsts, args, pos, cert = {}, {}, {}, {}, {}
+                for i = 1, #b.op do
+                    if i ~= at then
+                        local k = #ops + 1
+                        ops[k], dsts[k], pos[k], cert[k] = b.op[i], b.dst[i], b.pos[i], b.cert[i]
+                        args[k] = mapped(b.op[i], b.args[i], renamed)
+                    end
+                end
+                b.op, b.dst, b.args, b.pos, b.cert = ops, dsts, args, pos, cert
+                local term = b.term
+                if term.value then
+                    term.value = renamed(term.value)
+                end
+                if term.args then
+                    term.args = mappedList(term.args, renamed)
+                end
+                for _, e in ipairs(term.edges or {}) do
+                    e.args = mappedList(e.args, renamed)
+                end
+
+                return 1
+            end
+        end
+    end
+
+    return 0
+end
+
+-- The most operations `rotate` moves in one run, and the most parameters a
+-- loop's header has for it to add another.
+const ROTATE_LIMIT = 200
+const ROTATE_CARRIED = 24
+
+--- Makes at the end of an iteration what the next one makes first. A mask the loop's
+--- header makes of a parameter the loop passes back packed under bits the mask clears,
+--- and then what the header makes of that, becomes a parameter of the header: each
+--- block that enters the header makes it of what it passes instead. Around the back
+--- edge that puts the operation beside whatever made the value it reads, where `number`
+--- and `bits` see the two together: a value packed at the end of an iteration and
+--- unpacked at the start of the next is then the value before it was packed. An
+--- operation so moved climbs to the blocks before its own while it reads only their
+--- parameters.
+export function rotate(g: any): integer
+    local changes: integer = 0
+    g.rotated = g.rotated or {}
+    local rotated: {[integer]: boolean} = g.rotated
+
+    -- Operation `at` of block `bi`, which reads only literals the block
+    -- makes, handler parameters and the block's own parameters, made by
+    -- every block that enters `bi` and taken as a parameter.
+    local function raise(cfg: any, bi: integer, at: integer, mark: any): nil
+        local b = g.blocks[bi]
+        local op, dst = b.op[at], b.dst[at] as integer
+        local made: {[integer]: integer} = {}
+        for k, v in ipairs(b.dst) do
+            if v ~= 0 then
+                made[v] = k
+            end
+        end
+        local place: {[integer]: integer} = {}
+        for i, param in ipairs(b.params) do
+            place[param] = i
+        end
+        local own: integer = graph.nativeValue(g, g.exactTypes[dst])
+        for _, from in ipairs(cfg.incoming[bi] or {}) do
+            local fb = g.blocks[from.from]
+            local e = from.edge
+            local literals: {[integer]: integer} = {}
+
+            local function outside(v: integer): integer
+                if v <= PARAMS then
+                    return v
+                elseif place[v] ~= nil then
+                    return e.args[place[v] as integer]
+                end
+                local id = literals[v]
+                if id == nil then
+                    id = graph.nativeValue(g, g.exactTypes[v])
+                    append(fb, b.op[made[v] as integer], id as integer, b.args[made[v] as integer])
+                    literals[v] = id as integer
+                end
+
+                return id as integer
+            end
+
+            local id: integer = graph.nativeValue(g, g.exactTypes[dst])
+            append(fb, op, id, mapped(op, b.args[at], outside))
+            if mark(from.from) then
+                rotated[id] = true
+            end
+            e.args[#e.args + 1] = id
+        end
+        b.params[#b.params + 1] = own
+
+        local function renamed(v: integer): integer
+            return v == dst and own or v
+        end
+
+        local ops, dsts, args, pos, cert = {}, {}, {}, {}, {}
+        for i = 1, #b.op do
+            if i ~= at then
+                local k = #ops + 1
+                ops[k], dsts[k], pos[k], cert[k] = b.op[i], b.dst[i], b.pos[i], b.cert[i]
+                args[k] = mapped(b.op[i], b.args[i], renamed)
+            end
+        end
+        b.op, b.dst, b.args, b.pos, b.cert = ops, dsts, args, pos, cert
+        local term = b.term
+        if term.value then
+            term.value = renamed(term.value)
+        end
+        if term.args then
+            term.args = mappedList(term.args, renamed)
+        end
+        for _, e in ipairs(term.edges or {}) do
+            e.args = mappedList(e.args, renamed)
+        end
+    end
+
+    -- The first operation of block `bi` that may move: pure, reading no
+    -- memory, of literals, handler parameters and the block's parameters,
+    -- at least one of them a parameter `varies` allows.
+    local function movable(bi: integer, wanted: any, varies: any): integer
+        local b = g.blocks[bi]
+        local made: {[integer]: integer} = {}
+        for k, v in ipairs(b.dst) do
+            if v ~= 0 then
+                made[v] = k
+            end
+        end
+        local parameter: {[integer]: boolean} = {}
+        for _, param in ipairs(b.params) do
+            parameter[param] = true
+        end
+        for at, op in ipairs(b.op) do
+            local dst: integer = b.dst[at]
+            if dst ~= 0
+                and wanted(dst)
+                and PURE[op]
+                and not READS[op]
+                and op ~= "NativeConstant"
+                and op ~= "NativeBoolean"
+            then
+                local fine, moving = true, false
+
+                local function look(v: integer): integer
+                    local k = made[v]
+                    if parameter[v] then
+                        moving = moving or varies(v, at)
+                    elseif v > PARAMS
+                        and not (k ~= nil and (b.op[k] == "NativeConstant" or b.op[k] == "NativeBoolean"))
+                    then
+                        fine = false
+                    end
+
+                    return v
+                end
+
+                mapped(op, b.args[at], look)
+                if fine and moving then
+                    return at
+                end
+            end
+        end
+
+        return 0
+    end
+
+    -- The literal block `b` makes `v`, or nil.
+    local function literal(b: any, v: integer): integer?
+        for k, dst in ipairs(b.dst) do
+            if dst == v and b.op[k] == "NativeConstant" then
+                return math.tointeger(tonumber(b.args[k][1]))
+            end
+        end
+
+        return nil
+    end
+
+    -- Whether every back edge of the loop passes header parameter `v` a
+    -- value made by setting bits that `mask` clears: one the mask reads
+    -- straight past, so that masking it at the loop's end costs nothing.
+    local function packed(cfg: any, h: integer, body: {[integer]: boolean}, v: integer, mask: integer): boolean
+        local slot: integer = 0
+        for i, param in ipairs(g.blocks[h].params) do
+            if param == v then
+                slot = i
+            end
+        end
+        local found = false
+        for _, from in ipairs(cfg.incoming[h] or {}) do
+            if body[from.from] then
+                local bi: integer = from.from
+                local value: integer = from.edge.args[slot]
+                local made = false
+                for _ = 1, 32 do
+                    local b = g.blocks[bi]
+                    local place: integer = 0
+                    for i, param in ipairs(b.params) do
+                        if param == value then
+                            place = i
+                        end
+                    end
+                    local into = cfg.incoming[bi] or {}
+                    if place == 0 then
+                        for k, dst in ipairs(b.dst) do
+                            if dst == value and b.op[k] == "IOr" then
+                                local set = literal(b, b.args[k][1]) or literal(b, b.args[k][2])
+                                made = set ~= nil and (set as integer) & mask == 0
+                            end
+                        end
+
+                        break
+                    elseif #into ~= 1 or bi == h then
+                        break
+                    end
+                    value, bi = into[1].edge.args[place], into[1].from
+                end
+                if not made then
+                    return false
+                end
+                found = true
+            end
+        end
+
+        return found
+    end
+
+    -- The header parameters this made: what reads one moves too.
+    g.carriers = g.carriers or {}
+    local carriers: {[integer]: boolean} = g.carriers
+    for _ = 1, ROTATE_LIMIT do
+        local cfg = flow(g)
+        local header, body = firstLoop(cfg)
+        if header == nil then
+            return changes
+        end
+        local h = header as integer
+        local moved = false
+        -- Climb first: what an earlier turn moved to the loop's end.
+        for bi in pairs(body) do
+            local below = false
+            for _, from in ipairs(cfg.incoming[bi] or {}) do
+                below = below or from.from == h
+            end
+            -- Not into the header: that is where it came from.
+            if not moved and bi ~= h and bi ~= 1 and not below then
+                local at = movable(
+                    bi,
+                    function(dst: integer): boolean
+                        return rotated[dst] == true
+                    end,
+                    function(_: integer, _: integer): boolean
+                        return true
+                    end
+                )
+                if at ~= 0 then
+                    raise(cfg, bi, at, function(_: integer): boolean
+                        return true
+                    end)
+                    moved = true
+                end
+            end
+        end
+        if not moved and #g.blocks[h].params < ROTATE_CARRIED then
+            local top = g.blocks[h]
+            local at = movable(
+                h,
+                function(_: integer): boolean
+                    return true
+                end,
+                function(v: integer, k: integer): boolean
+                    if carriers[v] then
+                        return true
+                    elseif top.op[k] ~= "IAnd" then
+                        return false
+                    end
+                    local args = top.args[k]
+                    local mask = literal(top, args[1] == v and args[2] or args[1])
+
+                    return mask ~= nil and packed(cfg, h, body, v, mask as integer)
+                end
+            )
+            if at ~= 0 then
+                raise(cfg, h, at, function(from: integer): boolean
+                    return body[from] == true and from ~= h
+                end)
+                carriers[top.params[#top.params]] = true
+                moved = true
+            end
+        end
+        if not moved then
+            return changes
+        end
+        changes = changes + 1
+    end
+
+    return changes
+end
+
+-- The most parameters a loop's header has for `carry` to add another.
+const CARRY_LIMIT = 16
+-- The bytes of a word: a store of as many writes its whole value.
+const WORD_BYTES = 8
+
+--- Passes round a loop a word its header loads. A word the header loads
+--- from a handler parameter at a literal offset, before it writes anything,
+--- becomes a parameter of the header where some way back to the header
+--- still holds the word: a block that stored the word passes what it
+--- stored, one that loaded it passes that, and one that neither wrote
+--- memory nor called takes it from the blocks before it. A way in that
+--- holds nothing loads the word as it leaves. The header is such a block
+--- too: its own way back passes what it stored after loading the word.
+--- A load is the word only where it reads the same bytes the same way, and
+--- a store only where it writes all eight bytes of its value: fewer leave
+--- memory holding part of what was stored.
+export function carry(g: any, analyses: any): integer
+    local cfg = analyses.get("flow")
+    local header, body = firstLoop(cfg)
+    if header == nil then
+        return 0
+    end
+    local h = header as integer
+    local top = g.blocks[h]
+    if #top.params >= CARRY_LIMIT then
+        return 0
+    end
+
+    -- The literal value `v` is in block `b`, or nil.
+    local function literal(b: any, v: integer): integer?
+        for k, dst in ipairs(b.dst) do
+            if dst == v then
+                if b.op[k] ~= "NativeConstant" then
+                    return nil
+                end
+
+                return math.tointeger(tonumber(b.args[k][1]))
+            end
+        end
+
+        return nil
+    end
+
+    for at, op in ipairs(top.op) do
+        if not PURE[op] then
+            return 0
+        end
+        local offset = op == "NativeLoad" and top.args[at][1] <= PARAMS and literal(top, top.args[at][2]) or nil
+        if offset ~= nil then
+            local base: integer = top.args[at][1]
+            local contract: any = top.args[at][3]
+            local width: integer = contract.width
+            local kind: string = contract.kind
+            local signed: boolean = contract.signed == true
+
+            -- What block `bi` holds of the word as it ends: 2 and the
+            -- value, 1 where it left memory as it found it, or 0.
+            local function holds(bi: integer): (integer, integer)
+                local b = g.blocks[bi]
+                for k = #b.op, 1, -1 do
+                    local o, args = b.op[k], b.args[k]
+                    if o == "NativeLoad" then
+                        if args[1] == base
+                            and literal(b, args[2]) == offset
+                            and args[3].width == width
+                            and args[3].kind == kind
+                            and (args[3].signed == true) == signed
+                        then
+                            return 2, b.dst[k]
+                        end
+                    elseif o == "NativeStore" then
+                        local found = args[1] == base and literal(b, args[2]) or nil
+                        if found == nil then
+                            return 0, 0
+                        end
+                        local to: integer = found as integer
+                        local low: integer = offset as integer
+                        local wide: integer = args[4].width
+                        if to == low and wide == width and wide == WORD_BYTES and g.exactTypes[args[3]] == kind then
+                            return 2, args[3]
+                        elseif (to < low + width) and (low < to + wide) then
+                            return 0, 0
+                        end
+                    elseif not PURE[o] then
+                        return 0, 0
+                    end
+                end
+
+                return 1, 0
+            end
+
+            -- The loop's blocks that start with the word unwritten since
+            -- a block that holds it.
+            local starts: {[integer]: boolean} = {}
+            for bi in pairs(body) do
+                starts[bi] = bi ~= h
+            end
+
+            local function leaves(bi: integer): boolean
+                local how = holds(bi)
+
+                return how == 2 or how == 1 and starts[bi] == true
+            end
+
+            local settled = false
+            while not settled do
+                settled = true
+                for bi in pairs(body) do
+                    if starts[bi] then
+                        for _, from in ipairs(cfg.incoming[bi] or {}) do
+                            if starts[bi] and not leaves(from.from) then
+                                starts[bi] = false
+                                settled = false
+                            end
+                        end
+                    end
+                end
+            end
+            local worth = false
+            for _, from in ipairs(cfg.incoming[h] or {}) do
+                worth = worth or body[from.from] == true and from.from ~= h and leaves(from.from)
+            end
+            if worth then
+                local taken: {[integer]: integer} = {}
+                local loaded: {[integer]: integer} = {}
+                local ends: any = nil
+
+                -- The parameter block `bi` of the loop takes the word in.
+                local function start(bi: integer): integer
+                    local id = taken[bi]
+                    if id == nil then
+                        local b = g.blocks[bi]
+                        id = graph.nativeValue(g, kind)
+                        taken[bi] = id as integer
+                        local place = #b.params + 1
+                        b.params[place] = id
+                        for _, from in ipairs(cfg.incoming[bi] or {}) do
+                            from.edge.args[place] = ends(from.from)
+                        end
+                    end
+
+                    return id as integer
+                end
+
+                -- The word as block `bi` ends, loaded there where the
+                -- block does not hold it.
+                ends = function(bi: integer): integer
+                    local how, value = holds(bi)
+                    if how == 2 then
+                        return value
+                    elseif how == 1 and starts[bi] then
+                        return start(bi)
+                    end
+                    local id = loaded[bi]
+                    if id == nil then
+                        local b = g.blocks[bi]
+                        local to = constant(g, b, offset as integer, "int64")
+                        id = graph.nativeValue(g, kind)
+                        append(b, "NativeLoad", id as integer, {base, to, contract})
+                        loaded[bi] = id as integer
+                    end
+
+                    return id as integer
+                end
+
+                local own = graph.nativeValue(g, kind)
+                local place = #top.params + 1
+                local dst: integer = top.dst[at]
+                local args: {[any]: integer} = {}
+                for _, from in ipairs(cfg.incoming[h] or {}) do
+                    args[from.edge] = ends(from.from)
+                end
+                top.params[place] = own
+                for edge, value in pairs(args) do
+                    edge.args[place] = value
+                end
+
+                local function renamed(v: integer): integer
+                    return v == dst and own or v
+                end
+
+                local ops, dsts, list, pos, cert = {}, {}, {}, {}, {}
+                for i = 1, #top.op do
+                    if i ~= at then
+                        local k = #ops + 1
+                        ops[k], dsts[k], pos[k], cert[k] = top.op[i], top.dst[i], top.pos[i], top.cert[i]
+                        list[k] = mapped(top.op[i], top.args[i], renamed)
+                    end
+                end
+                top.op, top.dst, top.args, top.pos, top.cert = ops, dsts, list, pos, cert
+                local term = top.term
+                if term.value then
+                    term.value = renamed(term.value)
+                end
+                if term.args then
+                    term.args = mappedList(term.args, renamed)
+                end
+                for _, e in ipairs(term.edges or {}) do
+                    e.args = mappedList(e.args, renamed)
+                end
+
+                return 1
+            end
+        end
+    end
+
+    return 0
+end

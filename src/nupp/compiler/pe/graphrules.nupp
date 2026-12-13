@@ -1,0 +1,450 @@
+--[[
+What the graph stage knows of a handler graph before it copies it
+(nupp.compiler.pe.graphstage): the rule of each native operation, a handler
+evaluated with its instruction known, what a call can do to memory, and
+the edges a specialized handler leaves by.
+]]
+module nupp.compiler.pe.graphrules
+
+local graphcommon = require("nupp.compiler.pe.graphcommon")
+
+local PC: integer = graphcommon.PC
+local ult = graphcommon.ult
+
+-- The handler's context parameter.
+const CONTEXT = 5
+
+--- A value no rule knows.
+export const UNKNOWN: any = {unknown = true}
+
+local function sameLattice(a: any, b: any): boolean
+    if a == b then
+        return true
+    elseif a == nil or b == nil or a == UNKNOWN or b == UNKNOWN then
+        return false
+    end
+
+    return a.k == b.k and a.pc == b.pc
+end
+
+-- What two edges into one parameter leave known.
+local function meet(a: any, b: any): any
+    if a == nil then
+        return b
+    elseif b == nil or sameLattice(a, b) then
+        return a
+    end
+
+    return UNKNOWN
+end
+
+export function known(l: any): integer?
+    if l ~= nil and l ~= UNKNOWN then
+        return l.k
+    end
+
+    return nil
+end
+
+export function pcOf(l: any): integer?
+    if l ~= nil and l ~= UNKNOWN then
+        return l.pc
+    end
+
+    return nil
+end
+
+local function compare(relation: string, a: integer, b: integer, unsigned: boolean): boolean
+    local less = unsigned and ult(a, b) or not unsigned and a < b
+    local greater = unsigned and ult(b, a) or not unsigned and b < a
+    if relation == "==" then
+        return a == b
+    elseif relation == "~=" then
+        return a ~= b
+    elseif relation == "<" then
+        return less
+    elseif relation == "<=" then
+        return a == b or less
+    elseif relation == ">" then
+        return greater
+    elseif relation == ">=" then
+        return a == b or greater
+    end
+    error("graphstage: comparison " .. relation, 0)
+end
+
+-- The instruction bytes a `ProgramLoad` reads, as its contract types them.
+local function programLoad(code: string, at: integer, access: any): integer
+    local width = access.width as integer
+    assert(at >= 0 and at + width <= #code, "graphstage: an instruction read outside the code")
+    local value: integer = 0
+    for i = width - 1, 0, -1 do
+        value = (value << 8) | (string.byte(code, at + i + 1) as integer)
+    end
+    local bits = width * 8
+    if (access.kind == "int32" or access.signed == true) and bits < 64 and value >= 1 << (bits - 1) then
+        value = value - (1 << bits)
+    end
+
+    return value
+end
+
+--- The rule of one native operation: what its result is known to be, given
+--- what its operands are. `base` is the byte of `code` the entry pc names.
+export function rule(h: any, op: string, args: any, lat: any, code: string, base: integer, fixed: any?): any
+    if op == "NativeLoad" then
+        -- A word of the context the caller knows (`options.context`).
+        local offset = fixed ~= nil and args[1] == CONTEXT and known(lat[args[2]]) or nil
+        local value = offset ~= nil and fixed[offset] or nil
+
+        return value ~= nil and {k = value} or UNKNOWN
+    elseif op == "NativeConstant" then
+        return {k = math.tointeger(tonumber(args[1]))}
+    elseif op == "NativeBoolean" then
+        return {k = args[1] and 1 or 0}
+    elseif op == "NativeAddress" or op == "NativePointer" or op == "NativeWordCast" or op == "NativeAsWord" then
+        return lat[args[1]] or UNKNOWN
+    elseif op == "ProgramLoad" then
+        local pc, offset = pcOf(lat[args[1]]), known(lat[args[2]])
+        assert(pc ~= nil and offset ~= nil, "graphstage: an instruction read away from a known pc")
+        return {k = programLoad(code, base + (pc as integer) + (offset as integer), args[3])}
+    elseif op == "IAdd" or op == "ISub" then
+        local a, b = lat[args[1]], lat[args[2]]
+        local sign = op == "IAdd" and 1 or -1
+        local x, y = known(a), known(b)
+        if x ~= nil and y ~= nil then
+            return {k = (x as integer) + sign * (y as integer)}
+        elseif pcOf(a) ~= nil and y ~= nil then
+            return {pc = (pcOf(a) as integer) + sign * (y as integer)}
+        elseif x ~= nil and pcOf(b) ~= nil and sign == 1 then
+            return {pc = (pcOf(b) as integer) + (x as integer)}
+        end
+
+        return UNKNOWN
+    elseif op == "PointerOffset" then
+        local pc, y = pcOf(lat[args[1]]), known(lat[args[2]])
+        if pc ~= nil and y ~= nil then
+            return {pc = (pc as integer) + (y as integer)}
+        end
+
+        return UNKNOWN
+    elseif op == "IAnd" or op == "IOr" or op == "IXor" or op == "IShl" or op == "IShrU" or op == "NativeIMul" then
+        local x, y = known(lat[args[1]]), known(lat[args[2]])
+        if x == nil or y == nil then
+            return UNKNOWN
+        end
+        local a, b = x as integer, y as integer
+        if op == "IAnd" then
+            return {k = a & b}
+        elseif op == "IOr" then
+            return {k = a | b}
+        elseif op == "IXor" then
+            return {k = a ~ b}
+        elseif op == "IShl" then
+            return {k = ult(b, 64) and a << b or 0}
+        elseif op == "IShrU" then
+            return {k = ult(b, 64) and a >> b or 0}
+        else
+            return {k = a * b}
+        end
+    elseif op == "INot" then
+        local x = known(lat[args[1]])
+        return x ~= nil and {k = ~(x as integer)} or UNKNOWN
+    elseif op == "NativeICmp" then
+        local a, b = lat[args[1]], lat[args[2]]
+        local x, y = known(a), known(b)
+        if x ~= nil and y ~= nil then
+            local unsigned = h.exactTypes[args[1]] ~= "int64"
+            return {k = compare(args[3], x as integer, y as integer, unsigned) and 1 or 0}
+        elseif pcOf(a) ~= nil and pcOf(b) ~= nil then
+            return {k = compare(args[3], pcOf(a) as integer, pcOf(b) as integer, false) and 1 or 0}
+        end
+
+        return UNKNOWN
+    elseif op == "NativeSelect" then
+        local c = known(lat[args[1]])
+        if c == nil then
+            return UNKNOWN
+        end
+
+        return lat[args[c ~= 0 and 2 or 3]] or UNKNOWN
+    end
+
+    return UNKNOWN
+end
+
+--- Handler graph `h` evaluated with its instruction known: what each value is
+--- known to be, the blocks that run and the edge each known branch takes.
+--- `pc` is the instruction's byte offset from the entry pc.
+export function evaluate(h: any, code: string, base: integer, pc: integer, fixed: any?): (any, any, any)
+    local lat: any = {[PC] = {pc = pc}}
+    for v = 2, h.nparams do
+        lat[v] = UNKNOWN
+    end
+    local runs: any = {[1] = true}
+    local taken: any = {}
+    local work: {integer} = {1}
+    while #work > 0 do
+        local bi = table.remove(work) as integer
+        local b = h.blocks[bi]
+        for at, op in ipairs(b.op) do
+            local dst = b.dst[at]
+            if dst ~= 0 then
+                lat[dst] = rule(h, op, b.args[at], lat, code, base, fixed)
+            end
+        end
+        local term = b.term
+        local edges: {any} = {}
+        if term.kind == "branch" then
+            local c = known(lat[term.value])
+            if c == nil then
+                edges = term.edges
+                taken[bi] = nil
+            else
+                taken[bi] = c ~= 0 and 1 or 2
+                edges = {term.edges[taken[bi]]}
+            end
+        elseif term.kind == "jump" then
+            edges = term.edges
+        end
+        for _, e in ipairs(edges) do
+            local target = h.blocks[e.target]
+            local changed = not runs[e.target]
+            runs[e.target] = true
+            for i, p in ipairs(target.params) do
+                local met = meet(lat[p], lat[e.args[i]] or UNKNOWN)
+                if not sameLattice(met, lat[p]) then
+                    lat[p] = met
+                    changed = true
+                end
+            end
+            if changed then
+                work[#work + 1] = e.target
+            end
+        end
+    end
+
+    return lat, runs, taken
+end
+
+-- Operations that change what the interpreter would find.
+const EFFECTS: {
+    [string]: boolean
+} = {FrameSlotWrite = true, NativeStore = true, NativeLeafCall = true, NativeHelperCall = true}
+
+--- What calling leaf graph `callee` can do to memory: "reads" when it has
+--- no store, no frame write and no call of its own, nil when it may write.
+--- A call that only reads leaves the frame and everything known of it as
+--- it was.
+export function summarize(callee: any): string?
+    for _, b in ipairs(callee.blocks) do
+        for _, op in ipairs(b.op) do
+            if EFFECTS[op] then
+                return nil
+            end
+        end
+        local kind = b.term.kind
+        if kind ~= "jump" and kind ~= "branch" and kind ~= "return" then
+            return nil
+        end
+    end
+
+    return "reads"
+end
+
+--- Whether instruction `at` of block `b` is a call that may write memory,
+--- given `effects`, the summary of each callee by its qualified name.
+export function writingCall(op: string, args: any, effects: any?): boolean
+    if op ~= "NativeLeafCall" and op ~= "NativeHelperCall" then
+        return false
+    end
+    local d = args[1]
+
+    return effects == nil or effects[tostring(d.moduleName) .. "." .. tostring(d.name)] ~= "reads"
+end
+
+--- The edge of each branch of `h` that a value which is not an integer
+--- takes, by block: the branch tests an operand's tag against the integer's
+--- or an object's, in its own block or in one that passes the answer on.
+export function integerTests(h: any): {[integer]: integer}
+    local MASK: integer = math.tointeger(tonumber("0xffff000000000000")) as integer
+    local INTEGER: integer = 0x7fff000000000000
+    local TAGS: integer = 0x7fff000000000000
+    local OBJECT: integer = 0x7ffd000000000000
+    local defs: any = {}
+    for _, b in ipairs(h.blocks) do
+        for at, dst in ipairs(b.dst) do
+            if dst ~= 0 then
+                defs[dst] = {op = b.op[at], args = b.args[at]}
+            end
+        end
+    end
+    -- What each block parameter is, where every edge into it passes the same.
+    local passed: any = {}
+    for _, b in ipairs(h.blocks) do
+        for _, e in ipairs(b.term.edges or {}) do
+            local target = h.blocks[e.target]
+            for i, p in ipairs(target.params) do
+                local v = e.args[i]
+                if passed[p] == nil then
+                    passed[p] = v
+                elseif passed[p] ~= v then
+                    passed[p] = false
+                end
+            end
+        end
+    end
+
+    local function literal(v: integer): integer?
+        local d = defs[v]
+
+        return d and d.op == "NativeConstant" and math.tointeger(tonumber(d.args[1])) or nil
+    end
+
+    local out: {[integer]: integer} = {}
+    -- The tests for an object, which say nothing of an integer in a handler
+    -- that tests for none: GetCell's operand is an object.
+    local objects: {[integer]: integer} = {}
+    local integers = false
+    for bi, b in ipairs(h.blocks) do
+        if b.term.kind == "branch" then
+            local v = b.term.value
+            local steps: integer = 0
+            while defs[v] == nil and passed[v] and steps < 8 do
+                v = passed[v]
+                steps = steps + 1
+            end
+            local d = defs[v]
+            if d and d.op == "NativeICmp" and (d.args[3] == "==" or d.args[3] == "~=") then
+                local masked, tag = defs[d.args[1]], literal(d.args[2])
+                if masked == nil or masked.op ~= "IAnd" then
+                    masked, tag = defs[d.args[2]], literal(d.args[1])
+                end
+                local mask = masked ~= nil
+                    and masked.op == "IAnd"
+                    and (literal(masked.args[1]) or literal(masked.args[2]))
+                    or nil
+                if mask == MASK and tag == INTEGER then
+                    out[bi] = d.args[3] == "==" and 2 or 1
+                    integers = true
+                elseif mask == TAGS and tag == OBJECT then
+                    -- An integer is no object: the way an object takes.
+                    objects[bi] = d.args[3] == "==" and 1 or 2
+                end
+            end
+        end
+    end
+    if integers then
+        for bi, edge in pairs(objects) do
+            out[bi] = edge
+        end
+    end
+
+    return out
+end
+
+-- The branch edges of handler graph `h`, evaluated to `runs` and `taken`,
+-- to leave by: `[block][edge]` is true where the edge leads only to code
+-- that calls the runtime or fails, the branch's other edge does not, and
+-- nothing on the way to the branch has had an effect, so the interpreter
+-- can run the instruction from its start instead. A call is the mark of a
+-- path the handler's author kept out of line; a profile would say it of
+-- the paths a program does not take.
+
+--- `assumed`, when given, is the edge of a block's branch taken to be cold
+--- whatever follows it (`integerTests`).
+export function coldEdges(h: any, runs: any, taken: any, assumed: {[integer]: integer}?): any
+    local function successors(bi: integer): {any}
+        local term = h.blocks[bi].term
+        if term.kind ~= "jump" and term.kind ~= "branch" then
+            return {}
+        elseif taken[bi] ~= nil then
+            return {term.edges[taken[bi]]}
+        end
+
+        return term.edges
+    end
+
+    local effect: any = {}
+    local hot: any = {}
+    for bi, b in ipairs(h.blocks) do
+        if runs[bi] then
+            local calls = false
+            for _, op in ipairs(b.op) do
+                effect[bi] = effect[bi] or EFFECTS[op] == true
+                -- Any call, one that only reads included: it marks where
+                -- the path was kept out of line, not what it writes.
+                calls = calls or op == "NativeLeafCall" or op == "NativeHelperCall"
+            end
+            local kind = b.term.kind
+            if calls or kind ~= "dispatch" and kind ~= "enter" and kind ~= "jump" and kind ~= "branch" then
+                hot[bi] = false
+            elseif kind == "dispatch" or kind == "enter" then
+                hot[bi] = true
+            end
+        end
+    end
+    -- A block is hot when some way from it reaches the next instruction
+    -- with no call.
+    local changed = true
+    while changed do
+        changed = false
+        for bi in ipairs(h.blocks) do
+            if runs[bi] and hot[bi] == nil then
+                for _, e in ipairs(successors(bi)) do
+                    if hot[e.target] == true then
+                        hot[bi] = true
+                        changed = true
+                    end
+                end
+            end
+        end
+    end
+    -- Whether an effect may have happened by a block's end, not counting
+    -- the ways that leave: each edge found cold can clear the blocks after
+    -- it, so this repeats until it finds none.
+    local cold: any = {}
+    local found = true
+    while found do
+        found = false
+        local reached: any = {[1] = true}
+        local dirty: any = {}
+        changed = true
+        while changed do
+            changed = false
+            for bi in ipairs(h.blocks) do
+                if reached[bi] then
+                    local now = dirty[bi] or effect[bi]
+                    for ei, e in ipairs(successors(bi)) do
+                        local leaves = cold[bi] and cold[bi][taken[bi] == nil and ei or taken[bi]]
+                        if not leaves then
+                            if not reached[e.target] then
+                                reached[e.target] = true
+                                changed = true
+                            end
+                            if now and not dirty[e.target] then
+                                dirty[e.target] = true
+                                changed = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        for bi, b in ipairs(h.blocks) do
+            local open = reached[bi] and cold[bi] == nil and not dirty[bi] and not effect[bi]
+            if open and b.term.kind == "branch" and taken[bi] == nil then
+                local first, second = hot[b.term.edges[1].target] == true, hot[b.term.edges[2].target] == true
+                if assumed ~= nil and assumed[bi] ~= nil then
+                    first, second = assumed[bi] ~= 1, assumed[bi] ~= 2
+                end
+                if first ~= second then
+                    cold[bi] = {[1] = not first, [2] = not second}
+                    found = true
+                end
+            end
+        end
+    end
+
+    return cold
+end

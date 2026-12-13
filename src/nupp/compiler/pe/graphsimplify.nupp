@@ -1,0 +1,902 @@
+--[[
+The graph stage's simplifications (nupp.compiler.pe.graphstage): the passes
+that feed each other to a fixed point. Each makes a graph that computes
+what it did with fewer blocks, parameters, instructions or branches.
+]]
+module nupp.compiler.pe.graphsimplify
+
+local graph = require("nupp.compiler.vm.graph")
+local graphsignatures = require("nupp.compiler.vm.graphsignatures")
+local graphcommon = require("nupp.compiler.pe.graphcommon")
+local graphrules = require("nupp.compiler.pe.graphrules")
+
+local PARAMS: integer = graphcommon.PARAMS
+local PURE: {[string]: boolean} = graphcommon.PURE
+local READS: {[string]: boolean} = graphcommon.READS
+local LITERAL_KINDS: {[string]: boolean} = graphcommon.LITERAL_KINDS
+local valueOperand = graphcommon.valueOperand
+local shallow = graphcommon.shallow
+local append = graphcommon.append
+local constant = graphcommon.constant
+local mapped = graphcommon.mapped
+local mappedList = graphcommon.mappedList
+local definitions = graphcommon.definitions
+local termValues = graphcommon.termValues
+local UNKNOWN: any = graphrules.UNKNOWN
+local known = graphrules.known
+local rule = graphrules.rule
+
+local parsed = graphsignatures.parsed
+
+--- Joins each block of `g` to the block it jumps to when nothing else goes
+--- there, whose parameters are then the jump's arguments, and drops the
+--- blocks nothing reaches. Block 1 stays the entry.
+export function merge(g: any): integer
+    local incoming: {[integer]: integer} = {}
+    local reached: {[integer]: boolean} = {[1] = true}
+    local work: {integer} = {1}
+    while #work > 0 do
+        local bi = table.remove(work) as integer
+        for _, e in ipairs(g.blocks[bi].term.edges or {}) do
+            incoming[e.target] = (incoming[e.target] or 0) + 1
+            if not reached[e.target] then
+                reached[e.target] = true
+                work[#work + 1] = e.target
+            end
+        end
+    end
+    local gone: {[integer]: boolean} = {}
+    for bi, a in ipairs(g.blocks) do
+        while reached[bi] and not gone[bi] and a.term.kind == "jump" do
+            local e = a.term.edges[1]
+            local b = g.blocks[e.target]
+            if e.target == bi or e.target == 1 or incoming[e.target] ~= 1 then
+                break
+            end
+            local alias: any = {}
+            for i, p in ipairs(b.params) do
+                alias[p] = e.args[i]
+            end
+
+            local function map(v: integer): integer
+                return alias[v] or v
+            end
+
+            for at, op in ipairs(b.op) do
+                append(a, op, b.dst[at], mapped(op, b.args[at], map))
+            end
+            local term = shallow(b.term)
+            if term.value then
+                term.value = map(term.value)
+            end
+            if term.args then
+                term.args = mappedList(term.args, map)
+            end
+            if term.edges then
+                local edges: {any} = {}
+                for i, each in ipairs(term.edges) do
+                    edges[i] = {target = each.target, args = mappedList(each.args, map)}
+                end
+                term.edges = edges
+            end
+            a.term = term
+            gone[e.target] = true
+        end
+    end
+    local kept: {any} = {}
+    local renumbered: {[integer]: integer} = {}
+    for bi, b in ipairs(g.blocks) do
+        if reached[bi] and not gone[bi] then
+            kept[#kept + 1] = b
+            renumbered[bi] = #kept
+            b.id = #kept
+        end
+    end
+    for _, b in ipairs(kept) do
+        for _, e in ipairs(b.term.edges or {}) do
+            e.target = renumbered[e.target]
+        end
+    end
+    local dropped = #g.blocks - #kept
+    g.blocks = kept
+
+    return dropped
+end
+
+--- Makes each pure operation of a block that repeats an earlier one of the
+--- same block, operands and all, read the earlier one's result.
+export function number(g: any): integer
+    local changes: integer = 0
+    for _, b in ipairs(g.blocks) do
+        local alias: any = {}
+        local seen: {[string]: integer} = {}
+
+        local function map(v: integer): integer
+            return alias[v] or v
+        end
+
+        for at, op in ipairs(b.op) do
+            local args = mapped(op, b.args[at], map)
+            b.args[at] = args
+            local dst = b.dst[at]
+            if dst ~= 0 and PURE[op] and not READS[op] then
+                local parts: {string} = {op, g.exactTypes[dst]}
+                local plain = true
+                for _, a in ipairs(args) do
+                    plain = plain and type(a) ~= "table"
+                    parts[#parts + 1] = tostring(a)
+                end
+                local key = table.concat(parts, " ")
+                if plain and seen[key] ~= nil then
+                    alias[dst] = seen[key]
+                    changes = changes + 1
+                elseif plain then
+                    seen[key] = dst
+                end
+            end
+        end
+        local term = b.term
+        if term.value then
+            term.value = map(term.value)
+        end
+        if term.args then
+            term.args = mappedList(term.args, map)
+        end
+        for _, e in ipairs(term.edges or {}) do
+            e.args = mappedList(e.args, map)
+        end
+    end
+
+    return changes
+end
+
+--- A branch on whether a boolean is false is a branch on the boolean, its
+--- edges exchanged.
+export function unnegate(g: any): integer
+    local changes: integer = 0
+    for _, b in ipairs(g.blocks) do
+        local term = b.term
+        local at: integer? = nil
+        for i, v in ipairs(b.dst) do
+            if term.kind == "branch" and v == term.value and b.op[i] == "NativeICmp" then
+                at = i
+            end
+        end
+        if at ~= nil then
+            local args = b.args[at as integer]
+            local falsehood = false
+            for i, v in ipairs(b.dst) do
+                falsehood = falsehood or v == args[2] and b.op[i] == "NativeBoolean" and b.args[i][1] == false
+            end
+            if falsehood and g.exactTypes[args[1]] == "boolean" and (args[3] == "==" or args[3] == "~=") then
+                term.value = args[1]
+                changes = changes + 1
+                if args[3] == "==" then
+                    term.edges[1], term.edges[2] = term.edges[2], term.edges[1]
+                end
+            end
+        end
+    end
+
+    return changes
+end
+
+-- The most copies one run of `thread` makes, and the most instructions
+-- of a block it copies.
+const THREAD_COPIES = 8
+const THREAD_SIZE = 8
+
+--- Sends each edge into a block that only computes and branches, where
+--- what the edge passes decides the branch, to where the branch would go.
+--- A branch's own condition is known along each of its edges.
+export function thread(g: any, analyses: any): integer
+    local defs = analyses.get("definitions")
+    local changes: integer = 0
+    local copies: integer = 0
+
+    local function knownIn(bi: integer, v: integer): integer?
+        local d = defs[v]
+        if d == nil or d.at == nil or d.block ~= bi then
+            return nil
+        end
+        local b = g.blocks[bi]
+        if b.op[d.at] == "NativeBoolean" then
+            return b.args[d.at][1] and 1 or 0
+        elseif b.op[d.at] == "NativeConstant" then
+            return math.tointeger(tonumber(b.args[d.at][1]))
+        end
+
+        return nil
+    end
+
+    for bi, b in ipairs(g.blocks) do
+        for ei, e in ipairs(b.term.edges or {}) do
+            local implied: integer? = nil
+            if b.term.kind == "branch" then
+                implied = ei == 1 and 1 or 0
+            end
+            -- A few hops: one threaded edge may reach another such block.
+            for _ = 1, 4 do
+                local target = g.blocks[e.target]
+                local term = target.term
+                if e.target == bi or term.kind ~= "branch" then
+                    break
+                end
+                local lat: any = {}
+                local passed: any = {}
+                for i, p in ipairs(target.params) do
+                    local v = e.args[i]
+                    local k = knownIn(bi, v)
+                    if k == nil and implied ~= nil and v == b.term.value then
+                        k = implied
+                    end
+                    lat[p] = k ~= nil and {k = k} or UNKNOWN
+                    passed[p] = v
+                end
+                local pure = true
+                for at, op in ipairs(target.op) do
+                    pure = pure and PURE[op] and not READS[op]
+                    if pure then
+                        lat[target.dst[at]] = rule(g, op, target.args[at], lat, "", 0)
+                    end
+                end
+                local k = pure and known(lat[term.value]) or nil
+                if k == nil then
+                    break
+                end
+                local to = term.edges[k ~= 0 and 1 or 2]
+                -- What the edge then passes: what it passed, or a value the
+                -- target computed that is known.
+                local wanted: {any} = {}
+                local can = true
+                for i, v in ipairs(to.args) do
+                    if passed[v] ~= nil or v <= PARAMS then
+                        wanted[i] = {value = passed[v] or v}
+                    elseif known(lat[v]) ~= nil then
+                        wanted[i] = {k = known(lat[v]), kind = g.exactTypes[v]}
+                    else
+                        can = false
+                    end
+                end
+                if not can then
+                    -- The edge needs what the target computes: it gets a
+                    -- copy of the target that goes the one way, and holds
+                    -- as literals the parameters the edge decides.
+                    if copies < THREAD_COPIES and #target.op <= THREAD_SIZE then
+                        local nb = graph.block(g)
+                        local ids: any = {}
+
+                        local function copied(v: integer): integer
+                            return ids[v] or v
+                        end
+
+                        for i, p in ipairs(target.params) do
+                            nb.params[i] = graph.nativeValue(g, g.exactTypes[p])
+                            ids[p] = nb.params[i]
+                        end
+                        for _, p in ipairs(target.params) do
+                            local literal = known(lat[p])
+                            if literal ~= nil and LITERAL_KINDS[g.exactTypes[p]] then
+                                ids[p] = constant(g, nb, literal as integer, g.exactTypes[p])
+                            end
+                        end
+                        for at, op in ipairs(target.op) do
+                            local dst: integer = target.dst[at]
+                            local id: integer = dst ~= 0 and graph.nativeValue(g, g.exactTypes[dst]) or 0
+                            append(nb, op, id, mapped(op, target.args[at], copied))
+                            if dst ~= 0 then
+                                ids[dst] = id
+                            end
+                        end
+                        nb.term = {
+                            kind = "jump",
+                            edges = {{target = to.target, args = mappedList(to.args, copied)}},
+                            pos = 0
+                        }
+                        e.target = #g.blocks
+                        copies = copies + 1
+                        changes = changes + 1
+                    end
+                    break
+                end
+                local args: {integer} = {}
+                for i, w in ipairs(wanted) do
+                    if w.value ~= nil then
+                        args[i] = w.value
+                    else
+                        args[i] = constant(g, b, w.k, w.kind)
+                        defs[args[i]] = {block = bi, at = #b.op}
+                    end
+                end
+                e.target, e.args = to.target, args
+                changes = changes + 1
+                -- The condition says nothing of the new target's.
+                implied = nil
+            end
+        end
+    end
+
+    return changes
+end
+
+--- Removes from `g` every block parameter all of whose incoming values are
+--- one value: it is that value. The entry block is block 1 and has no
+--- parameters.
+export function parameters(g: any): integer
+    local changes: integer = 0
+    local alias: any = {}
+
+    local function resolve(v: integer): integer
+        while alias[v] ~= nil do
+            v = alias[v]
+        end
+
+        return v
+    end
+
+    local changed = true
+    while changed do
+        changed = false
+        local incoming: any = {}
+        for _, b in ipairs(g.blocks) do
+            for _, e in ipairs(b.term.edges or {}) do
+                local list = incoming[e.target] or {}
+                list[#list + 1] = e
+                incoming[e.target] = list
+            end
+        end
+        for bi, b in ipairs(g.blocks) do
+            local p = 1
+            -- The first parameter kept for each list of incoming values.
+            local twins: {[string]: integer} = {}
+            while p <= #b.params do
+                local param = b.params[p]
+                local only: integer? = nil
+                local trivial = incoming[bi] ~= nil
+                for _, e in ipairs(incoming[bi] or {}) do
+                    local v = resolve(e.args[p])
+                    if v ~= param then
+                        if only ~= nil and only ~= v then
+                            trivial = false
+                            break
+                        end
+                        only = v
+                    end
+                end
+                -- A parameter every edge gives the value it gives an earlier
+                -- parameter is that parameter.
+                local parts: {string} = {}
+                for i, e in ipairs(incoming[bi] or {}) do
+                    parts[i] = tostring(resolve(e.args[p]))
+                end
+                local key = table.concat(parts, ",")
+                local twin: integer? = incoming[bi] ~= nil and twins[key] or nil
+                if twin ~= nil and not (trivial and only ~= nil and (only as integer) <= PARAMS) then
+                    trivial, only = true, twin
+                end
+                -- A block reads another's value only as a parameter, so only
+                -- a parameter of the function, or of the block, stands in
+                -- for one.
+                if trivial and only ~= nil and ((only as integer) <= PARAMS or only == twin) then
+                    alias[param] = only
+                    table.remove(b.params, p)
+                    for _, e in ipairs(incoming[bi]) do
+                        table.remove(e.args, p)
+                    end
+                    changed = true
+                    changes = changes + 1
+                else
+                    twins[key] = twins[key] or param
+                    p = p + 1
+                end
+            end
+        end
+    end
+    for _, b in ipairs(g.blocks) do
+        for at, op in ipairs(b.op) do
+            b.args[at] = mapped(op, b.args[at], resolve)
+        end
+        local term = b.term
+        if term.value then
+            term.value = resolve(term.value)
+        end
+        if term.args then
+            term.args = mappedList(term.args, resolve)
+        end
+        for _, e in ipairs(term.edges or {}) do
+            e.args = mappedList(e.args, resolve)
+        end
+    end
+
+    return changes
+end
+
+--- A block parameter every edge gives the same literal is that literal: the
+--- block makes it, and no edge carries it. Each block makes its own
+--- literals, so `parameters` sees a different value on every edge.
+export function literals(g: any): integer
+    local changes: integer = 0
+    local incoming: any = {}
+    for fi, b in ipairs(g.blocks) do
+        for _, e in ipairs(b.term.edges or {}) do
+            local list = incoming[e.target] or {}
+            list[#list + 1] = {from = fi, edge = e}
+            incoming[e.target] = list
+        end
+    end
+    local texts: any = {}
+
+    -- The literal that makes `v` in block `bi`, as text, or nil.
+    local function text(bi: integer, v: integer): string?
+        local known = texts[bi]
+        if known == nil then
+            known = {}
+            local b = g.blocks[bi]
+            for at, dst in ipairs(b.dst) do
+                if dst ~= 0 and (b.op[at] == "NativeConstant" or b.op[at] == "NativeBoolean") then
+                    known[
+                        dst
+                    ] = {
+                        text = b.op[at] .. " " .. tostring(b.args[at][1]) .. " " .. tostring(g.exactTypes[dst]),
+                        at = at
+                    }
+                end
+            end
+            texts[bi] = known
+        end
+
+        return known[v] and known[v].text or nil
+    end
+
+    for bi, b in ipairs(g.blocks) do
+        local p = 1
+        while p <= #b.params do
+            local param = b.params[p]
+            local only: string? = nil
+            local source: any = nil
+            local same = incoming[bi] ~= nil
+            for _, from in ipairs(incoming[bi] or {}) do
+                local v: integer = from.edge.args[p]
+                if v ~= param then
+                    local made = text(from.from, v)
+                    if made == nil or only ~= nil and only ~= made then
+                        same = false
+                    elseif only == nil then
+                        only = made
+                        local fb = g.blocks[from.from]
+                        local at = texts[from.from][v].at
+                        source = {op = fb.op[at], args = fb.args[at]}
+                    end
+                end
+            end
+            if same and source ~= nil and g.exactTypes[param] ~= nil then
+                table.remove(b.params, p)
+                for _, from in ipairs(incoming[bi]) do
+                    table.remove(from.edge.args, p)
+                end
+                table.insert(b.op, 1, source.op)
+                table.insert(b.dst, 1, param)
+                table.insert(b.args, 1, source.args)
+                table.insert(b.pos, 1, 0)
+                table.insert(b.cert, 1, 0)
+                texts[bi] = nil
+                changes = changes + 1
+            else
+                p = p + 1
+            end
+        end
+    end
+
+    return changes
+end
+
+--- Removes from `g` every pure instruction nothing reads and every block
+--- parameter nothing reads. What is read: by an instruction with an effect,
+--- by a terminator, or by something that is.
+export function prune(g: any, analyses: any): integer
+    local changes: integer = 0
+    local defs = analyses.get("definitions")
+    local live: any = {}
+    local work: {integer} = {}
+
+    local function use(v: integer): nil
+        if not live[v] then
+            live[v] = true
+            work[#work + 1] = v
+        end
+    end
+
+    local incoming: any = {}
+    for bi, b in ipairs(g.blocks) do
+        for at, op in ipairs(b.op) do
+            if not PURE[op] then
+                local sig = parsed[op]
+                for i, a in ipairs(b.args[at]) do
+                    if type(a) == "number" and valueOperand(sig, i) then
+                        use(a)
+                    end
+                end
+            end
+        end
+        for _, v in ipairs(termValues(b.term)) do
+            use(v)
+        end
+        for _, e in ipairs(b.term.edges or {}) do
+            local list = incoming[e.target] or {}
+            list[#list + 1] = e
+            incoming[e.target] = list
+        end
+        local _ = bi
+    end
+    while #work > 0 do
+        local v = table.remove(work) as integer
+        local d = defs[v]
+        if d ~= nil and d.param then
+            for _, e in ipairs(incoming[d.block] or {}) do
+                use(e.args[d.param])
+            end
+        elseif d ~= nil then
+            local b = g.blocks[d.block]
+            local sig = parsed[b.op[d.at]]
+            for i, a in ipairs(b.args[d.at]) do
+                if type(a) == "number" and valueOperand(sig, i) then
+                    use(a)
+                end
+            end
+        end
+    end
+    for bi, b in ipairs(g.blocks) do
+        local keep: {boolean} = {}
+        local params: {integer} = {}
+        for p, v in ipairs(b.params) do
+            keep[p] = live[v] == true
+            if keep[p] then
+                params[#params + 1] = v
+            end
+        end
+        changes = changes + #b.params - #params
+        b.params = params
+        for _, e in ipairs(incoming[bi] or {}) do
+            local args: {integer} = {}
+            for p, v in ipairs(e.args) do
+                if keep[p] then
+                    args[#args + 1] = v
+                end
+            end
+            e.args = args
+        end
+        local ops, dsts, argss, poss, certs = {}, {}, {}, {}, {}
+        for at, op in ipairs(b.op) do
+            if not PURE[op] or live[b.dst[at]] then
+                local n = #ops + 1
+                ops[n], dsts[n], argss[n], poss[n], certs[n] = op, b.dst[at], b.args[at], 0, 0
+            end
+        end
+        changes = changes + #b.op - #ops
+        b.op, b.dst, b.args, b.pos, b.cert = ops, dsts, argss, poss, certs
+    end
+
+    return changes
+end
+
+-- The value each block parameter of `g` is, where every edge gives it one
+-- value: a parameter a loop only passes round is the value that entered
+-- the loop. Found optimistically, a parameter taken for whatever reaches it
+-- until two values do; each parameter falls at most to itself, so it ends.
+local function origins(g: any, cfg: any): any
+    local defs = definitions(g)
+    local origin: any = {}
+    local changed = true
+    local rounds = 0
+    while changed do
+        changed = false
+        rounds = rounds + 1
+        if rounds > 64 then
+            return {}
+        end
+        for _, bi in ipairs(cfg.rpo) do
+            for p, param in ipairs(g.blocks[bi].params) do
+                if origin[param] ~= param then
+                    local only: integer? = nil
+                    local several = false
+                    for _, from in ipairs(cfg.incoming[bi] or {}) do
+                        local v: integer = from.edge.args[p]
+                        local d = defs[v]
+                        local o: integer? = v
+                        if v > PARAMS and d ~= nil and d.param ~= nil then
+                            o = origin[v]
+                        end
+                        if o ~= nil and o ~= param then
+                            several = several or only ~= nil and only ~= o
+                            only = o
+                        end
+                    end
+                    local now: integer? = several and param or only
+                    if now ~= origin[param] then
+                        origin[param] = now
+                        changed = true
+                    end
+                end
+            end
+        end
+    end
+
+    return origin
+end
+
+-- A number for every value of `g`, the same for two values that are equal
+-- whenever both exist: a block parameter has the number of the value it is
+-- (`origins`), and a pure operation that reads no memory has the number of
+-- the first with its operands' numbers, in reverse postorder.
+local function numbering(g: any, cfg: any): any
+    local origin = origins(g, cfg)
+    local vn: any = {}
+    local exprs: {[string]: integer} = {}
+    for _, bi in ipairs(cfg.rpo) do
+        local b = g.blocks[bi]
+        for _, param in ipairs(b.params) do
+            local o: integer? = origin[param]
+            if o == nil or o == param then
+                vn[param] = param
+            else
+                vn[param] = (o as integer) <= PARAMS and o or vn[o] or param
+            end
+        end
+        for at, op in ipairs(b.op) do
+            local dst = b.dst[at]
+            if dst ~= 0 then
+                local n = dst
+                if PURE[op] and not READS[op] then
+                    local sig = parsed[op]
+                    local parts: {string} = {op, g.exactTypes[dst]}
+                    local plain = true
+                    for i, a in ipairs(b.args[at]) do
+                        plain = plain and type(a) ~= "table"
+                        if type(a) == "number" and valueOperand(sig, i) then
+                            parts[#parts + 1] = "v" .. tostring(a <= PARAMS and a or vn[a] or a)
+                        else
+                            parts[#parts + 1] = tostring(a)
+                        end
+                    end
+                    if plain then
+                        local key = table.concat(parts, " ")
+                        exprs[key] = exprs[key] or dst
+                        n = exprs[key]
+                    end
+                end
+                vn[dst] = n
+            end
+        end
+    end
+
+    return vn
+end
+
+-- The most copies one run of `split` makes.
+const SPLIT_LIMIT = 48
+
+--- Gives each edge into a block that does nothing but branch on one of its
+--- parameters its own copy of the block. Paths that met there to branch on
+--- a value each carried then branch apart, each on its own value, which
+--- `thread` and `decide` can know where they could not know the parameter.
+export function split(g: any, analyses: any): integer
+    local cfg = analyses.get("flow")
+    local changes: integer = 0
+    for bi = 1, #g.blocks do
+        local b = g.blocks[bi]
+        local into = cfg.incoming[bi]
+        local term = b.term
+        local carried = false
+        for _, p in ipairs(b.params) do
+            carried = carried or term.kind == "branch" and p == term.value
+        end
+        local looped = false
+        for _, e in ipairs(term.edges or {}) do
+            looped = looped or e.target == bi
+        end
+        if bi ~= 1 and carried and #b.op == 0 and not looped and into ~= nil and #into > 1 then
+            for i = 2, #into do
+                if changes < SPLIT_LIMIT then
+                    local nb = graph.block(g)
+                    local ids: any = {}
+
+                    local function map(v: integer): integer
+                        return ids[v] or v
+                    end
+
+                    for _, p in ipairs(b.params) do
+                        ids[p] = graph.nativeValue(g, g.exactTypes[p])
+                        nb.params[#nb.params + 1] = ids[p]
+                    end
+                    local edges: {any} = {}
+                    for at, e in ipairs(term.edges) do
+                        edges[at] = {target = e.target, args = mappedList(e.args, map)}
+                    end
+                    nb.term = {kind = "branch", value = map(term.value), edges = edges, pos = 0}
+                    into[i].edge.target = #g.blocks
+                    changes = changes + 1
+                end
+            end
+        end
+    end
+
+    return changes
+end
+
+--- Sends each edge into a block that only jumps on to where that jump goes,
+--- and makes a jump of a branch whose two edges then go one way.
+export function forward(g: any): integer
+    local changes: integer = 0
+    for bi, b in ipairs(g.blocks) do
+        local edges = b.term.edges or {}
+        for _, e in ipairs(edges) do
+            for _ = 1, 4 do
+                local target = g.blocks[e.target]
+                if e.target == bi or e.target == 1 or #target.op > 0 or target.term.kind ~= "jump" then
+                    break
+                end
+                local on = target.term.edges[1]
+                if on.target == e.target then
+                    break
+                end
+                local passed: {[integer]: integer} = {}
+                for i, p in ipairs(target.params) do
+                    passed[p] = e.args[i]
+                end
+                local args: {integer} = {}
+                for i, v in ipairs(on.args) do
+                    args[i] = passed[v] or v
+                end
+                e.target, e.args = on.target, args
+                changes = changes + 1
+            end
+        end
+        if b.term.kind == "branch" and edges[1].target == edges[2].target then
+            local same = true
+            for i, v in ipairs(edges[1].args) do
+                same = same and edges[2].args[i] == v
+            end
+            if same then
+                b.term.kind, b.term.value, b.term.edges = "jump", nil, {edges[1]}
+                changes = changes + 1
+            end
+        end
+    end
+
+    return changes
+end
+
+-- The most operations `choose` runs ahead of a branch, literals aside.
+const CHOOSE_LIMIT = 3
+
+--- Makes a choice of values out of a branch one of whose edges goes to a
+--- block that only computes, with no other way in, and jumps to where the
+--- other edge goes: the block's operations run before the branch, which
+--- becomes a jump passing a select of what each way passed.
+export function choose(g: any): integer
+    local into: {[integer]: integer} = {}
+    for _, b in ipairs(g.blocks) do
+        for _, e in ipairs(b.term.edges or {}) do
+            into[e.target] = (into[e.target] or 0) + 1
+        end
+    end
+    local changes: integer = 0
+    for bi, b in ipairs(g.blocks) do
+        local term = b.term
+        local through: integer = 0
+        if term.kind == "branch" then
+            for which = 1, 2 do
+                local via, direct = term.edges[which], term.edges[3 - which]
+                local k = g.blocks[via.target]
+                local simple = via.target ~= bi
+                    and via.target ~= 1
+                    and into[via.target] == 1
+                    and k.term.kind == "jump"
+                    and k.term.edges[1].target == direct.target
+                    and direct.target ~= via.target
+                local cost: integer = 0
+                for at, op in ipairs(k.op) do
+                    simple = simple and PURE[op] == true and not READS[op] and k.dst[at] ~= 0
+                    if op ~= "NativeConstant" and op ~= "NativeBoolean" then
+                        cost = cost + 1
+                    end
+                end
+                if simple and cost <= CHOOSE_LIMIT and through == 0 then
+                    through = which
+                end
+            end
+        end
+        if through ~= 0 then
+            local via, direct = term.edges[through], term.edges[3 - through]
+            local k = g.blocks[via.target]
+            local passed: {[integer]: integer} = {}
+            for i, p in ipairs(k.params) do
+                passed[p] = via.args[i]
+            end
+
+            local function map(v: integer): integer
+                return passed[v] or v
+            end
+
+            for at, op in ipairs(k.op) do
+                append(b, op, k.dst[at], mapped(op, k.args[at], map))
+            end
+            local condition: integer = term.value
+            local args: {integer} = {}
+            for i, straight in ipairs(direct.args) do
+                local computed = map(k.term.edges[1].args[i])
+                -- What the taken edge (the first) passes, then the other's.
+                local yes: integer = through == 1 and computed or straight
+                local no: integer = through == 1 and straight or computed
+                if yes == no then
+                    args[i] = yes
+                else
+                    local kind = g.exactTypes[straight]
+                    local id = graph.nativeValue(g, kind)
+                    if kind == "boolean" and yes == condition then
+                        append(b, "IOr", id, {condition, no})
+                    elseif kind == "boolean" and no == condition then
+                        append(b, "IAnd", id, {condition, yes})
+                    else
+                        append(b, "NativeSelect", id, {condition, yes, no})
+                    end
+                    args[i] = id
+                end
+            end
+            term.kind, term.value, term.edges = "jump", nil, {{target = direct.target, args = args}}
+            into[via.target] = 0
+            changes = changes + 1
+        end
+    end
+
+    return changes
+end
+
+-- Makes a jump of each branch on a value an earlier branch decided: one
+-- whose block is reached only by way of one edge of a branch on an equal
+-- value (`numbering`).
+
+export function decide(g: any, analyses: any): integer
+    local cfg = analyses.get("flow")
+    local vn = numbering(g, cfg)
+    -- What each block knows on entry: `[number] = edge` of a branch on it,
+    -- for a block only that edge enters.
+    local facts: any = {}
+    for bi, b in ipairs(g.blocks) do
+        local term = b.term
+        if term.kind == "branch" and term.edges[1].target ~= term.edges[2].target then
+            local n = vn[term.value] or term.value
+            for which, e in ipairs(term.edges) do
+                local into = cfg.incoming[e.target]
+                if into ~= nil and #into == 1 and e.target ~= bi then
+                    facts[e.target] = {number = n, which = which}
+                end
+            end
+        end
+    end
+    local changes: integer = 0
+    for _, bi in ipairs(cfg.rpo) do
+        local term = g.blocks[bi].term
+        if term.kind == "branch" then
+            local n = vn[term.value] or term.value
+            local at = bi
+            local which: integer? = nil
+            while which == nil do
+                local fact = facts[at]
+                if fact ~= nil and fact.number == n then
+                    which = fact.which
+                end
+                if at == 1 then
+                    break
+                end
+                at = cfg.idom[at]
+            end
+            if which ~= nil then
+                term.kind, term.value, term.edges = "jump", nil, {term.edges[which as integer]}
+                changes = changes + 1
+            end
+        end
+    end
+
+    return changes
+end
