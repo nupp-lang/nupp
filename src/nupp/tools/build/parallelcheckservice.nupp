@@ -1011,6 +1011,24 @@ local function emitColdCore(context: any, request: any): any
     return {ok = true, pieces = pieces, durations = durations}
 end
 
+-- The piece-key facts of each module `request.names` names, as this lane's
+-- session checked or imported it: its interface's digest and image key, and
+-- the modules its check read.
+local function readFacts(request: any): any
+    local context = assert(workerContext)
+    local inc = context.session.inc
+    if context.checkedFacts == nil then
+        context.checkedFacts = require("nupp.core.piecestore").checkedFacts(inc)
+    end
+    local facts: {[string]: any} = {}
+    for _, name in ipairs(request.names) do
+        local found = context.checkedFacts(name, inc.modulePath(name))
+        facts[name] = {interface = found.interface, interfaceKey = found.interfaceKey, reads = found.reads}
+    end
+
+    return {ok = true, facts = facts}
+end
+
 --- Answers a request in a worker process. The first request names the lane's
 --- type-identity namespace, before any session that would mint an identity opens.
 local function serve(request: any): any
@@ -1024,6 +1042,8 @@ local function serve(request: any): any
     end
     if request.kind == "records" then
         return describeRecords()
+    elseif request.kind == "read-facts" then
+        return readFacts(request)
     elseif request.kind == "lower" then
         return lowerPendingCore()
     elseif request.kind == "lower-late" then

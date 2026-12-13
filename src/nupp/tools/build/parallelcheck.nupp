@@ -144,6 +144,101 @@ function parallelcheck.balanceLowering(modules: {any}, lanes: integer): {[string
     return place
 end
 
+-- Equal lists of names.
+local function sameNames(left: {string}?, right: {string}?): boolean
+    if left == nil or right == nil then
+        return left == right
+    end
+    if #left ~= #right then
+        return false
+    end
+    for index, name in ipairs(left) do
+        if right[index] ~= name then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- The piece-key facts (`piecestore.checkedFacts`) of what the checks of
+--- `modules` read that `modules` does not carry, by name, so the coordinator
+--- keys their pieces without checking those modules itself. `records` holds
+--- each carried module's record, `owners` the lane that checked it, and
+--- `request` sends `read-facts` requests by lane. A name a lane checked is
+--- asked of that lane, and any other of the lane that read it, so its digest
+--- is the one its checking session made. A name two lanes answer differently
+--- is left out, for the coordinator to check.
+function parallelcheck.readFacts(
+    modules: {any},
+    records: {[string]: any},
+    owners: {[string]: integer},
+    request: function(requests: {[integer]: any}): {[integer]: any}
+): {[string]: any}
+    local carried: {[string]: boolean} = {}
+    for _, module in ipairs(modules) do
+        carried[module.name] = true
+    end
+    local asked: {[string]: boolean} = {}
+    local pending: {[integer]: {string}} = {}
+
+    local function want(name: string, reader: integer): nil
+        if carried[name] then
+            return
+        end
+        local lane = owners[name] or reader
+        local key = tostring(lane) .. "\0" .. name
+        if not asked[key] then
+            asked[key] = true
+            local names = pending[lane] or {}
+            names[#names + 1] = name
+            pending[lane] = names
+        end
+    end
+
+    for _, module in ipairs(modules) do
+        local record = records[module.name]
+        local facts = record and record.keyFacts
+        local lane = owners[module.name]
+        if facts ~= nil and lane ~= nil then
+            for _, name in ipairs(facts.reads or {}) do
+                want(name, lane)
+            end
+        end
+    end
+    local found: {[string]: any} = {}
+    local refused: {[string]: boolean} = {}
+    while next(pending) ~= nil do
+        local requests: {[integer]: any} = {}
+        for lane, names in pairs(pending) do
+            table.sort(names)
+            requests[lane] = {kind = "read-facts", names = names}
+        end
+        pending = {}
+        for lane, answer in pairs(request(requests)) do
+            for name, facts in pairs(answer.facts) do
+                local seen = found[name]
+                if seen == nil then
+                    found[name] = facts
+                elseif seen.interface ~= facts.interface
+                    or seen.interfaceKey ~= facts.interfaceKey
+                    or not sameNames(seen.reads, facts.reads)
+                then
+                    refused[name] = true
+                end
+                for _, read in ipairs(facts.reads or {}) do
+                    want(read, lane)
+                end
+            end
+        end
+    end
+    for name in pairs(refused) do
+        found[name] = nil
+    end
+
+    return found
+end
+
 -- The backend uses the checked trees on their own lanes. It shares only
 -- the ordered module summaries and the kinds their initializers answer.
 -- A module with a kept piece (`kept`, by name) is neither prepared nor
@@ -1708,7 +1803,18 @@ function parallelcheck.run(input: any): (any?, string?)
     if discovering and input.assembleCoreProgram ~= nil then
         local worked, program = pcall(function(): any
             local ordered = input.assembleCoreProgram(coreRecords)
-            local kept = input.keptCorePieces and input.keptCorePieces(ordered) or {}
+            local kept: {[string]: string} = {}
+            if input.keptCorePieces ~= nil then
+                -- Without them the coordinator checks what they cover.
+                local asked, read = pcall(
+                    parallelcheck.readFacts,
+                    ordered.modules,
+                    coreRecords,
+                    coreOwners,
+                    requestLanes
+                )
+                kept = input.keptCorePieces(ordered, asked and read or {})
+            end
             -- A one-module component may be lowered on a lane that holds the
             -- interfaces of all it reads, so checking it again there checks
             -- nothing else. Source bytes approximate the lowering work.
