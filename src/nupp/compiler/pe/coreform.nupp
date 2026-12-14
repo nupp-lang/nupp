@@ -884,6 +884,11 @@ local function assignment(st: any, out: {any}, stat: any): nil
     push(out, {kind = "bind", vars = temps, values = values, node = stat})
     for i = #targets, 1, -1 do
         write(out, targets[i], var(temps[i], targets[i].type))
+        if targets[i].kind == "var" then
+            -- The checked assignment a unit binds the name by, which is no
+            -- statement of this write's own: the temporaries hold its values.
+            out[#out].assigned = stat
+        end
     end
 end
 
