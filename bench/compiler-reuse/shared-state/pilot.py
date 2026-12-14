@@ -2,8 +2,9 @@
 
 usage: pilot.py CONFIG.json OUT_DIR [--summarize]
 
-CONFIG names, for each workload, the project root, the file the loop edits, the position it asks references at, and the two
-body variants (`from` is replaced by `to`). Each session pair runs the same
+CONFIG names, for each workload, the project root, the file the loop edits,
+the position it asks references at, and the two body variants (`from` is
+replaced by `to`). Each session pair runs the same
 cycles through both routes, in alternating order, once with the file
 unchanged and once with a body edit every cycle. The compiler is the Nupp
 checkout this harness sits in, and a relative root is read from that checkout,
