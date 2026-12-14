@@ -411,8 +411,9 @@ current speeds.
     `Jmp` request compilation and the frame driver enters compiled code.
     A compiled function uses the handler ABI, reads its operands from the
     frame windows, and exits by writing live slots and returning the exit pc
-    to the handler. The code entered is stitched templates until
-    `graph-retire-stitching` and graph-stage code from then on. The counter
+    to the handler. Tier-up compiles nothing until
+    `graph-retire-stitching`: the counters count and a hot header goes on
+    interpreting. From then on the code entered is graph-stage code. The counter
     may take the derived `Jmp`, `JmpIf` and `JmpIfNot` handlers past `residual-graphs`' gate of one instruction over
     the shipped handler. Only the counter's own instructions are exempt, and
     they are measured and reported. Every other handler, and every other
@@ -728,9 +729,20 @@ code is the graph stage's (Decision 10), and `graph-retire-stitching`
 deletes the templates and the stitcher. The phase and group titles keep
 "baseline JIT" because the slugs and their issues do.
 
-The tree has no residual template loader, the one `residual-loader` built:
-`pe/templateloader.nupp` checks per-opcode code templates only, and nothing
-checks recovery descriptors.
+Of what the closed track built, the tree holds this:
+
+- No runtime carries templates or stitches at run time, which is what
+  `baseline-runtime-templates` and `baseline-tier` built. A hot loop stays
+  in the interpreter, with or without `NUPP_CORE_JIT=1`: the back edges of
+  `Jmp`, `JmpIf` and `JmpIfNot` keep their counter
+  (`runtime/core/tiering.nupp`), and tier-up compiles nothing until
+  `graph-retire-stitching`.
+- The stitcher that runs in the compiler process (`pe/stitch.nupp`) and its
+  code templates remain, for the suites that run stitched code and for the
+  graph stage's own route to code.
+- No residual template loader exists, the one `residual-loader` built:
+  `pe/templateloader.nupp` checks per-opcode code templates only, and
+  nothing checks recovery descriptors.
 
 A group is ticked once every task under it is.
 
@@ -899,7 +911,7 @@ phase builds on stitched code.
     - On `bench/vm/workloads.bench.nupp` the compiled code is faster than the interpreter, by the paired `--against` protocol, and `bench/jit/results.md` records compile time per instruction by pass.
 - [ ] `graph-retire-stitching` Tier up through the graph stage and delete copy-and-patch (**PHASE**)
   - A hot loop tiers up into graph-stage code behind `NUPP_CORE_JIT=1`, agrees with the interpreter, and nothing compiles without the variable.
-  - `pe/codetemplate.nupp`, `pe/stitch.nupp` and `runtime/core/stitcher.nupp` are deleted, with the template modules that only they used.
+  - `pe/codetemplate.nupp` and `pe/stitch.nupp` are deleted, with the template modules that only they used.
 - [ ] `graph-vectorize` Vectorize integer reduction loops (**PHASE**)
   - The graph stage has native-only vector operations (load, splat, lane-wise binary and reduction) that `graph.verify` checks, and the owned backend selects them with NEON on ARM64. The pass runs only for a target whose backend selects them.
   - A `vectorize` pass after `rotate` rewrites an innermost counted loop that reduces a contiguous integer array with a wrapping sum into a vector loop and a scalar remainder, and leaves every other loop as it was.

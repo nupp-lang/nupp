@@ -167,12 +167,7 @@ local function resolve(
         end
     end
 
-    local named: {[string]: integer} = {}
-    for _, name in ipairs(names) do
-        named[name] = locations[functions[name]] as integer
-    end
-
-    return {words = words, offsets = offsets, frames = frames, callBytes = maximum, named = named}
+    return {words = words, offsets = offsets, frames = frames, callBytes = maximum}
 end
 
 -- Trusted build-time linking for the core's own code (runtime plan,

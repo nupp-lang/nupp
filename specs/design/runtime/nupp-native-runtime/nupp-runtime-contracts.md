@@ -24,8 +24,8 @@ specializes native graphs, and the
 emits the code. Three older parts are still in the tree until their
 partial-evaluation-compiler tasks land: `functiongraph`, for the runtime's
 native units and functions the evaluator refuses (`derived-aot-delete`);
-copy-and-patch stitching, which is what tier-up enters today
-(`graph-retire-stitching`); and generated C, which builds the runtime
+copy-and-patch stitching in the compiler process, which no running
+program enters (`graph-retire-stitching`); and generated C, which builds the runtime
 (`delete-cemit`). No guest code is compiled ahead of time until
 `guest-aot`.
 
@@ -594,8 +594,8 @@ the interpreter resumes. There is one compiled tier: a
 function's handler graphs specialized on its bytecode by the graph stage and
 lowered by the owned backend, at build time into the bundle or at run time
 after a counter trips. Both are entered the same way and leave through the
-same exits. Until `graph-retire-stitching` lands, tier-up enters
-copy-and-patch stitched templates instead.
+same exits. Until `graph-retire-stitching` lands, tier-up compiles
+nothing: the counter counts and a hot loop goes on interpreting.
 
 5.4 Typed registers in compiled code are machine registers and spill slots;
 their values enter the interpreter's frame record only at a park (5.6) or a

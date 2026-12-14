@@ -401,7 +401,7 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             end
             -- The back edge counts toward compiling its loop, and enters the
             -- code compiled at its header (tiering): only where the context
-            -- carries templates.
+            -- has TEMPLATES set.
             if native.load64(ctx, context.TEMPLATES) ~= 0ULL then
                 local header = target(pc, displacement)
                 local code = tiering.backEdge(ctx, frame, header)

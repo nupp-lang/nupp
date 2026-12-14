@@ -40,6 +40,15 @@ local COUNTED = {Jmp = true, JmpIf = true, JmpIfNot = true}
 local COUNTER = "nupp.runtime.core.tiering.backEdge"
 local REPORT = paths.root .. "/build/pe-tierup-measure.md"
 
+-- A uint64 constant `name` of runtime module `module`, from its source.
+local function constant(module, name)
+    local file = assert(io.open(SOURCE .. module:gsub("%.", "/") .. ".nupp", "rb"))
+    local text = file:read("a")
+    file:close()
+
+    return tonumber((assert(text:match("export const " .. name .. ": uint64 = (%d+)ULL"), name)))
+end
+
 -- A value's text with tables by sorted key, functions and cycles left out:
 -- how shippedhandlers.lua records a call's service declaration.
 local function serialize(value, seen)
@@ -668,8 +677,14 @@ function M.theBaselineArmsDerive()
     end
 end
 
+-- The states tier-up spells out are the service scope's.
+function M.tieringsStatesAreTheServiceScopes()
+    test.eq(constant("nupp.runtime.core.tiering", "UNASKED"), constant("nupp.runtime.core.guestscope", "JIT_UNASKED"))
+    test.eq(constant("nupp.runtime.core.tiering", "OFF"), constant("nupp.runtime.core.guestscope", "JIT_OFF"))
+end
+
 -- The step function's lines that guard tier-up's counter: the `if` that
--- counts a back edge only where the context carries templates.
+-- counts a back edge only where the context's TEMPLATES is not 0.
 local function counterLines()
     local lines, n = {}, 0
     for line in (source(modulePath(handlers.STEP_MODULE)) .. "\n"):gmatch("([^\n]*)\n") do

@@ -19,10 +19,8 @@ do, so an exit has no register to write back: the window is already the
 interpreter's. Calls stay relocations until `place` puts the code at an
 address. Stitching is linear in the instructions stitched.
 
-D11 makes run-time stitching typed runtime code: nupp.runtime.core.stitcher
-does what `stitch` and `place` do together, from the templates the bundle
-runtime carries, and is held to making the same words as this one, which
-runs in the compiler process.
+It runs in the compiler process. No runtime carries templates or stitches:
+the graph stage compiles what tiers up (`graph-retire-stitching`).
 ]]
 module nupp.compiler.pe.stitch
 

@@ -32,8 +32,9 @@ export const MODULE_ORDINAL: int64 = 112
 -- The entry's guestscope.Services, shared by every module: its first field is
 -- the service scope handlers make scoped calls with, and it holds the heap.
 export const SERVICE_SCOPE: int64 = 120
--- The per-opcode code templates the bundle runtime carries for the baseline
--- stitcher (nupp.runtime.core.stitcher), or 0 where none are carried or
--- tier-up found the JIT off (nupp.runtime.core.tiering): back edges count
--- toward compiling only while it is not 0.
+-- Not 0 where back edges count toward tier-up (nupp.runtime.core.tiering),
+-- which clears it once it finds the JIT off. No build from these sources
+-- sets it. The pinned seed stores its template table's address here in the
+-- runtime of a build's first stage, so the slot keeps this meaning until
+-- the pin moves.
 export const TEMPLATES: int64 = 128

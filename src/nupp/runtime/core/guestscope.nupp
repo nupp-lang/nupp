@@ -267,16 +267,11 @@ export const CODE_SLOTS: uint64 = 256ULL
 
 --- What tier-up keeps (nupp.runtime.core.tiering): how many functions it
 --- compiled and how many back edges entered compiled code, then where its
---- stitch request, headers, functions and entries are in its mapping, and
---- how many entry words are used.
+--- header counters are in its mapping.
 export struct Tiering
     compiled: uint64
     entered: uint64
-    request: uint64
     headers: uint64
-    functions: uint64
-    entries: uint64
-    entriesUsed: uint64
 end
 
 export const FAULT_ARITH: uint64 = 1ULL
