@@ -374,4 +374,58 @@ function M.test_bits_decides_a_test_the_bits_of_a_word_settle()
     same(bare, testing(true), contexts, "bare")
 end
 
+-- A block that writes value-window slot 1, calls `callee` with the context
+-- and answers what it then reads from the slot: the graph, the block, the
+-- value written and the call's place in the block.
+local function calling(effects)
+    local make = builder()
+    local read = {class = "v", kind = "uint64", width = 8, write = false}
+    local write = {class = "v", kind = "uint64", width = 8, write = true}
+    local callee = {abi = "leaf", moduleName = "m", name = "f", params = {"voidptr"}, result = "uint64"}
+    local entry = make.block(0)
+    local slot = make.literal(entry, 1)
+    local written = make.literal(entry, 7)
+    make.emit(entry, "FrameSlotWrite", {6, 2, slot, written, write})
+    make.emit(entry, "NativeLeafCall", {callee, 5}, "uint64")
+    make.answer(entry, make.emit(entry, "FrameSlotRead", {6, 2, slot, read}, "uint64"))
+    make.g.effects = effects
+
+    return make.g, entry, written
+end
+
+-- Where `op` is first in `b`, or nil.
+local function first(b, op)
+    for at, each in ipairs(b.op) do
+        if each == op then
+            return at
+        end
+    end
+
+    return nil
+end
+
+-- A call that finds the window in memory may write a slot, or park the
+-- task for another to: the slot's value is read again after it, and what
+-- was written before is not carried past.
+function M.test_promote_reads_a_slot_again_after_a_call_that_may_write_it()
+    local g, entry = calling(nil)
+    graphstage.promote(g)
+    local call = assert(first(entry, "NativeLeafCall"))
+    test(first(entry, "FrameSlotWrite") < call, "the slot is written back before the call")
+    local read
+    for at = call + 1, #entry.op do
+        if entry.op[at] == "FrameSlotRead" then
+            read = entry.dst[at]
+        end
+    end
+    test(read ~= nil, "the slot is read after the call")
+    test.eq(entry.term.value, read, "the block answers what it read")
+
+    -- A call that only reads, and is not handed the frame, leaves the
+    -- window as it was: the value written is the slot's.
+    local kept, keptEntry, keptWritten = calling({["m.f"] = "reads"})
+    graphstage.promote(kept)
+    test.eq(keptEntry.term.value, keptWritten, "a reading call carries the value past")
+end
+
 return M

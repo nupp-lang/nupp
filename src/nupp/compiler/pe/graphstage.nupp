@@ -22,11 +22,16 @@ operation, and what an instruction means is its handler graph.
 from a composed graph to code that runs: a compile ahead of time and one at
 run time both call them.
 
+The value window is the whole of a function's recoverable state: it is in
+memory before every call that could park the task, collect or write a slot,
+and before every exit, and it is read again after such a call. So a
+safepoint and an exit need no record beyond the pc the handlers already
+pass: the interpreter resumes there on the window as it is.
+
 What the prototype leaves out: one entry only, at the first instruction, so
-no resumption at a later one; no safepoint or recovery records beyond the
-written-back window; no builder, policy or cache; and a call is assumed to
-leave the value window as it found it, which holds for the handlers'
-`charge`, `fail`, `cellHeader` and `backEdge`.
+no resumption at a later one; no builder, policy or cache; and no value is
+kept out of the window across a safepoint, which a recovery record would
+allow.
 ]]
 module nupp.compiler.pe.graphstage
 
@@ -87,9 +92,12 @@ const WINDOW = 2
 --- each read at a known slot becomes the value the slot holds, each write a
 --- new value for it, and the window is written back before every call and
 --- every exit, only the slots that may have been written since the last.
---- A read or write of a slot that is not known is left as it is, with the
---- window written back before it and read again after a write. The entry
---- block is block 1, has no parameters and no edge reaches it.
+--- A call that finds the window in memory may write it, so every slot is
+--- read again after one: no value is carried across a call that could
+--- change its slot, or across a collection. A read or write of a slot that
+--- is not known is left as it is, with the window written back before it
+--- and read again after a write. The entry block is block 1, has no
+--- parameters and no edge reaches it.
 export function promote(g: any): boolean
     local defs = definitions(g)
 
@@ -268,11 +276,12 @@ export function promote(g: any): boolean
                 current[slot] = resolve(argss[at][4])
                 dirty[slot] = true
             else
-                if flushes(op, argss[at]) or unknownAt[bi][at] then
+                local flushed = flushes(op, argss[at])
+                if flushed or unknownAt[bi][at] then
                     writeBack()
                 end
                 append(b, op, dsts[at], mapped(op, argss[at], resolve))
-                if unknownAt[bi][at] and op == "FrameSlotWrite" then
+                if flushed or unknownAt[bi][at] and op == "FrameSlotWrite" then
                     -- Any slot may have been written: read them again.
                     for _, each in ipairs(slots) do
                         local index = constant(g, b, each, "int64")
