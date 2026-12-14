@@ -111,6 +111,10 @@ The device-track spec is in no stage either. It needs only `cdef` FFI,
 which the wgpu-native provider already uses, so its first task names no
 gate and its phases start in any stage.
 
+The author-checks spec is in no stage either. It changes only the checks
+that run before review, nothing a stage builds on, so its phases start in
+any stage and no gate waits on it.
+
 Each stage's first tasks name the stage before it with
 `- Depends on spec:`, through the two gate specs
 [landing-stage-1](landing-stage-1.md) and
