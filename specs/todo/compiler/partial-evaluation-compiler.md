@@ -163,14 +163,60 @@ derived handler graph with the instruction known, and:
 
 No rule names a guest opcode. It has no recovery records beyond the
 written-back window, and takes "calls the runtime" and `options.integers`
-as its only profiles. `graphstage.emit` lowers the graph through the owned
+as its only profiles. A call is taken to leave the value window as it
+found it, which holds for the calls of the handlers measured below;
+`options.reread` reads every promoted slot again after a call that could
+write one, for a compile of opcodes whose calls nobody has held to that. `graphstage.emit` lowers the graph through the owned
 backend unchanged, straight to machine code: a dispatch goes through the
 context's table, and a call of a runtime function is bound by name where
 `graphstage.place` puts the code. `pegraphemittest` pins that entry, and
 `pegraphstagetest` holds its code to the interpreter's derived handlers on
-generated programs. Only tests and the background compile service
-(`nupp.compiler.pe.background`) call it: nothing yet publishes its code
-into a running program.
+generated programs. Tests, the background compile service
+(`nupp.compiler.pe.background`) and tier-up's compiler
+(`nupp.compiler.pe.tierup`) call it.
+
+#### In a running program
+
+`nupp.compiler.pe.tierup` is the same route as guest code: a program that
+requires it carries the graph stage and the owned backend, and compiles
+its own hot loops behind `NUPP_CORE_JIT=1` (Decision 13). It works from a
+kit the runtime's build makes: the derived handler graphs of the opcodes
+it compiles, with their helpers inlined, and where the link put each
+function their code calls. `petieruptest` makes a kit for `K`, `Move`,
+`Nil`, `Not`, `Add`, `Sub`, `Mul`, `Mod`, `Lt`, `Le`, `Eq`, `Jmp`,
+`JmpIf`, `JmpIfNot` and `GetCell`, builds a program of twelve loops with
+the compiler in it, and runs it on the bridge with and without the
+variable. The two runs give one answer. At least eight loops are
+compiled, published and entered from their back edges; a loop that
+calls, indexes a table or leaves through a library call on every turn is
+refused and stays interpreted; and without the variable nothing is asked
+for.
+
+Nanoseconds per iteration of six source loops in such a program, the
+least of 3 runs of 3,000,000 iterations, Apple M5 Pro, with other work
+on the machine. The interpreter is the derived handlers through the owned
+backend, as the bundle runtime has them. "Integers" is `options.integers`.
+Compile time is one loop's, the compiler running as bytecode.
+
+| loop | interpreted | tiered up | tiered up, integers | interpreted / tiered up | compile ms |
+| --- | --- | --- | --- | --- | --- |
+| toggle | 10.09 | 3.04 | 2.21 | 3.31 | 428 |
+| moves | 10.44 | 3.37 | 2.22 | 3.10 | 555 |
+| branchy | 12.84 | 4.64 | 3.07 | 2.77 | 367 |
+| sum | 12.62 | 3.91 | 2.54 | 3.23 | 341 |
+| sums | 71.05 | 65.43 | 75.66 | 1.09 | 490 |
+| floats | 18.73 | 7.12 | 16.70 | 2.63 | 463 |
+
+These loops are Nupp source, so they are longer than the bytecode loops
+of the same names below and their times do not compare with those. `sums`
+spends its time in the helper that boxes an integer past 48 bits, on both
+sides. `floats` under `options.integers` leaves to the interpreter at
+each float operand.
+
+What tier-up does not do yet: the compiler runs on the task that polls it
+and not on a worker; a request is answered on the lane that made it; a
+loop holding a call, a table access or a library call exits at it; no
+profile picks `options.integers`; and only ARM64 has a backend.
 
 #### Against clang
 
@@ -407,15 +453,31 @@ current speeds.
     interpreter (`baseline-measure`).
 12. **The bridge publishes code.** One bridge export maps, write-protects,
     flushes and frees compiled code, amending the owned backend's
-    Decision 7. The JIT is opt-in; the no-JIT gate stays the default, and
-    compiled code has an arena owner the collector traces.
+    Decision 7. The same export carries the requests for code: it queues
+    the record a hot header asks with, hands the oldest to the program's
+    compiler, forgets those of a scope that closes, and loads and stores
+    the words that compiler reads a request and fills its pages with. The
+    JIT is opt-in; the no-JIT gate stays the default and refuses every
+    operation of the export, and compiled code has an arena owner the
+    collector traces.
 13. **Tier-up follows contracts 5.3.** Per-loop-header back-edge counters in
     `Jmp` request compilation and the frame driver enters compiled code.
     A compiled function uses the handler ABI, reads its operands from the
     frame windows, and exits by writing live slots and returning the exit pc
-    to the handler. Tier-up compiles nothing until
-    `graph-retire-stitching`: the counters count and a hot header goes on
-    interpreting. From then on the code entered is graph-stage code. The counter
+    to the handler. A hot header queues a request that names its function's
+    bytecode, and holds the function's closure. The compiler the program
+    carries (`pe/tierup.nupp`: the graph stage and the owned backend as
+    guest code) answers it with code for the loop, which is the
+    instructions from the header to its last back edge, and the header's
+    next back edge publishes the code and enters it. An instruction whose
+    opcode that compiler has no handler graph for is an exit to the
+    interpreter. A loop is refused, and stays interpreted, when its header
+    is such an instruction, when it leaves on every turn, when it calls a
+    function the runtime's link does not place, and when its frame does not
+    fit the handlers'. A program that carries no compiler leaves its hot
+    headers waiting, and they go on interpreting. The compiler runs on the
+    task that polls it, between two runs of a loop; the worker that polls
+    is `graph-retire-stitching`'s. The counter
     may take the derived `Jmp`, `JmpIf` and `JmpIfNot` handlers past `residual-graphs`' gate of one instruction over
     the shipped handler. Only the counter's own instructions are exempt, and
     they are measured and reported. Every other handler, and every other
@@ -734,11 +796,12 @@ slugs and their issues do.
 Of what the closed track built, the tree holds this:
 
 - No runtime carries templates or stitches at run time, which is what
-  `baseline-runtime-templates` and `baseline-tier` built. A hot loop stays
-  in the interpreter, with or without `NUPP_CORE_JIT=1`: the back edges of
-  `Jmp`, `JmpIf` and `JmpIfNot` keep their counter
-  (`runtime/core/tiering.nupp`), and tier-up compiles nothing until
-  `graph-retire-stitching`.
+  `baseline-runtime-templates` and `baseline-tier` built. The back edges
+  of `Jmp`, `JmpIf` and `JmpIfNot` keep their counter
+  (`runtime/core/tiering.nupp`), and behind `NUPP_CORE_JIT=1` a hot header
+  asks the program's own compiler for graph-stage code (Decision 13). A
+  program that carries no compiler stays in the interpreter, as every
+  program does without the variable.
 - No stitcher and no code templates exist, in the compiler process or in a
   runtime, which is what `baseline-stitch` built. `baseline-measure`'s
   measurements of them cannot be run again.

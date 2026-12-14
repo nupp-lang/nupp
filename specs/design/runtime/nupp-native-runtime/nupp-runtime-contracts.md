@@ -593,8 +593,9 @@ the interpreter resumes. There is one compiled tier: a
 function's handler graphs specialized on its bytecode by the graph stage and
 lowered by the owned backend, at build time into the bundle or at run time
 after a counter trips. Both are entered the same way and leave through the
-same exits. Until `graph-retire-stitching` lands, tier-up compiles
-nothing: the counter counts and a hot loop goes on interpreting.
+same exits. At run time the code is a loop's, from its hot header to its
+last back edge, made by the compiler the program carries; a program that
+carries none, and a loop that compiler refuses, goes on interpreting.
 
 5.4 Typed registers in compiled code are machine registers and spill slots;
 their values enter the interpreter's frame record only at a park (5.6) or a
