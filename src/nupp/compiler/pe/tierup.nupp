@@ -1,0 +1,310 @@
+--[[
+Tier-up's compiler, in the program it compiles for
+(specs/todo/compiler/partial-evaluation-compiler.md, Decision 13). A running
+program whose loop header is hot queues a request on the bridge's channel
+(nupp.runtime.core.tiering); `poll` takes each one, reads the function's
+bytecode where the request names it, compiles the loop through the graph
+stage and the owned backend (`graphstage.compose`, `emit` and `place`: the
+route a compile ahead of time takes), fills pages the bridge mapped with the
+code and leaves their address in the request. The runtime publishes them and
+enters them at the header's next back edge.
+
+The loop is the instructions from the header to its last back edge. What it
+reaches outside them, and every instruction whose opcode the kit has no
+handler graph for, is an exit to the interpreter, which resumes on the value
+window as the code left it. A request is refused, and its loop stays
+interpreted, when its header's opcode has no graph, when no back edge to the
+header is found, when the code would call a function the kit does not
+place, when no loop is left in the code, and when its frame with the frames
+of what it calls does not fit the handlers' own.
+
+`poll` runs on the task that calls it, so a loop is compiled between two
+runs of it and not while it runs: a worker that polls is what a later phase
+adds. The compiler is bytecode too, so its own loops get hot and ask;
+`refuse` answers what is queued with a refusal.
+
+The kit is plain data the build of the runtime makes
+(`nupp.compiler.pe.background` writes and reads it):
+
+- `graphs`, the derived handler graph of each opcode compiled, by opcode,
+  with the helpers it calls inlined, and `effects`, `compose`'s;
+- `units`, the modules those graphs are of. The runtime's build lowers
+  them as its units, whose graphs are tested and not proven
+  (`nativeservice.isUnitModule`), and `open` says so of them here too;
+- `branches`, the opcodes whose second word is a branch displacement;
+- `dispatch` and `templates`, the bytes of the context that hold the
+  dispatch table and the word the back-edge counter tests;
+- `record`, the bytes of a request's fields (`pc`, `code`, `count`,
+  `context`, `answer`, `answerBytes`), and `refused`, the answer that
+  refuses;
+- `anchor`, `{opcode, offset}`: a handler and its byte in the runtime's
+  code, from which the code's address is found in the dispatch table;
+- `symbols`, each callable function's byte in the runtime's code by
+  qualified name, `heights`, the arena bytes its call chain spills, and
+  `extent`, the arena bytes a handler's chain may spill;
+- `options`, `compose`'s.
+]]
+module nupp.compiler.pe.tierup
+
+local graphstage = require("nupp.compiler.pe.graphstage")
+local service = require("nupp.compiler.vm.nativeservice")
+
+-- The bridge's code-publication export (native/corebridge/main.c), its
+-- addresses as the words they are.
+cdef function nupp_core_code(operation: uint64, code: uint64, bytes: uint64): uint64
+
+-- nupp_core_code's operations (`enum codeoperation` in main.c).
+const MAP = 0
+const FREE = 3
+const TAKE = 5
+const LOAD = 7
+const STORE32 = 8
+const STORE64 = 9
+
+const INSTRUCTION_BYTES = graphstage.INSTRUCTION_BYTES
+
+-- The words a far call's veneer takes (`graphstage.place`).
+const VENEER_WORDS = 5
+
+local function load(at: integer): integer
+    return nupp_core_code(LOAD, at, 8) as integer
+end
+
+-- The `count` words at `at` as a string of bytes.
+local function bytes(at: integer, count: integer): string
+    local parts: {string} = {}
+    for i = 0, count - 1 do
+        local word = load(at + i * 8)
+        parts[
+            i + 1
+        ] = string.char(
+            word & 255,
+            (word >> 8) & 255,
+            (word >> 16) & 255,
+            (word >> 24) & 255,
+            (word >> 32) & 255,
+            (word >> 40) & 255,
+            (word >> 48) & 255,
+            (word >> 56) & 255
+        )
+    end
+
+    return table.concat(parts)
+end
+
+-- The signed displacement in the second word of instruction `i` of `code`.
+local function displacement(code: string, i: integer): integer
+    local at = i * INSTRUCTION_BYTES + 5
+    local b1, b2, b3, b4 = string.byte(code, at, at + 3)
+    local value = (b1 as integer) | ((b2 as integer) << 8) | ((b3 as integer) << 16) | ((b4 as integer) << 24)
+    if value >= 0x80000000 then
+        value = value - 0x100000000
+    end
+
+    return value
+end
+
+--- The last instruction of `code`, of `count` instructions numbered from 0,
+--- that branches back to instruction `header`, or nil when none does:
+--- `header` to it is the loop. `branches` holds the opcodes that branch.
+export function lastBackEdge(code: string, count: integer, header: integer, branches: {[integer]: boolean}): integer?
+    local last: integer? = nil
+    for i = header, count - 1 do
+        local opcode = string.byte(code, i * INSTRUCTION_BYTES + 1) as integer
+        if branches[opcode] and i + 1 + displacement(code, i) == header then
+            last = i
+        end
+    end
+
+    return last
+end
+
+--- Whether native graph `g` holds a loop: a block that reaches itself.
+export function loops(g: any): boolean
+    -- 1 while a block is on the path being walked, 2 once it is left.
+    local mark: {[integer]: integer} = {}
+    local path: {integer} = {1}
+    local edge: {integer} = {0}
+    mark[1] = 1
+    while #path > 0 do
+        local bi = path[#path]
+        local edges = g.blocks[bi].term.edges or {}
+        local at = edge[#path] + 1
+        edge[#path] = at
+        if at > #edges then
+            mark[bi] = 2
+            path[#path] = nil
+            edge[#edge] = nil
+        else
+            local target = edges[at].target as integer
+            if mark[target] == 1 then
+                return true
+            elseif mark[target] == nil then
+                mark[target] = 1
+                path[#path + 1] = target
+                edge[#edge + 1] = 0
+            end
+        end
+    end
+
+    return false
+end
+
+--- What `kit` makes of the loop at instruction `header` of `code`, which
+--- has `count` instructions: `{code, last}`, what `graphstage.emit`
+--- answered for the loop and its last instruction, or nil and why the loop
+--- is refused. Nothing here reads memory or maps any: `poll` places the
+--- code.
+export function compile(kit: any, code: string, count: integer, header: integer): (any, string?)
+    if header < 0 or header >= count or #code ~= count * INSTRUCTION_BYTES then
+        return nil, "the header is outside the function"
+    end
+    if kit.graphs[string.byte(code, header * INSTRUCTION_BYTES + 1)] == nil then
+        return nil, "the header's opcode has no handler graph"
+    end
+    local last = lastBackEdge(code, count, header, kit.branches)
+    if last == nil then
+        return nil, "no back edge to the header"
+    end
+    local options: any = {}
+    for k, v in pairs(kit.options or {}) do
+        options[k] = v
+    end
+    options.entry = header
+    options.effects = kit.effects
+    -- Compiled code counts no back edges: its loop is compiled already.
+    options.context = {[kit.templates as integer] = 0}
+    local g = graphstage.compose(kit.graphs, code, header, last as integer, options)
+    if not loops(g) then
+        return nil, "no loop is left in the code"
+    end
+    local emitted = graphstage.emit(g, {machine = graphstage.MACHINE, dispatch = kit.dispatch})
+    local deepest = 0
+    for _, call in ipairs(emitted.calls) do
+        local name = call.name as string
+        if kit.symbols[name] == nil or kit.heights[name] == nil then
+            return nil, "a call of " .. name .. ", which the kit does not place"
+        end
+        deepest = math.max(deepest, kit.heights[name] as integer)
+    end
+    local need = (emitted.frameBytes as integer) + deepest
+    if need > (kit.extent as integer) then
+        return nil, ("a frame of %d bytes, past the handlers' %d"):format(need, kit.extent as integer)
+    end
+
+    return {code = emitted, last = last}, nil
+end
+
+--- A compiler for the requests of the program it is in, with `kit`.
+--- `compiled` counts the loops it has answered with code, and `refusals`
+--- holds why each other request was refused.
+export function open(kit: any): any
+    for _, name in ipairs(kit.units or {}) do
+        service.unitModule(name as string)
+    end
+
+    return {kit = kit, compiled = 0, refusals = {}}
+end
+
+--- Whether the bridge publishes code at all: false under the no-JIT gate.
+export function allowed(): boolean
+    local base = nupp_core_code(MAP, 0, 1) as integer
+    if base == 0 then
+        return false
+    end
+    nupp_core_code(FREE, base, 1)
+
+    return true
+end
+
+-- Answers request `record`: the address of the pages its loop's code is in
+-- and their bytes, or nil and why it is refused.
+local function answer(kit: any, record: integer): (integer?, any)
+    local fields = kit.record
+    local pc = load(record + (fields.pc as integer))
+    local code = load(record + (fields.code as integer))
+    local count = load(record + (fields.count as integer))
+    local context = load(record + (fields.context as integer))
+    if pc < code or (pc - code) % INSTRUCTION_BYTES ~= 0 or count <= 0 then
+        return nil, "the request names no instruction"
+    end
+    local made, why = compile(kit, bytes(code, count * 2), count, (pc - code) // INSTRUCTION_BYTES)
+    if made == nil then
+        return nil, why
+    end
+    local emitted = made.code
+    -- The runtime's code is where its handlers are: the dispatch table holds
+    -- the anchor's address.
+    local table = load(context + (kit.dispatch as integer))
+    local base = load(table + (kit.anchor.opcode as integer) * 8) - (kit.anchor.offset as integer)
+    local symbols: {[string]: integer} = {}
+    local callees = 0
+    for _, call in ipairs(emitted.calls) do
+        local name = call.name as string
+        if symbols[name] == nil then
+            symbols[name] = base + (kit.symbols[name] as integer)
+            callees = callees + 1
+        end
+    end
+    local size = (#emitted.words + callees * VENEER_WORDS) * 4
+    local at = nupp_core_code(MAP, 0, size) as integer
+    if at == 0 then
+        return nil, "the bridge mapped no pages"
+    end
+    local words = graphstage.place(emitted, at, symbols)
+    assert(#words * 4 <= size, "tierup: the code outgrew its pages")
+    for i, word in ipairs(words) do
+        nupp_core_code(STORE32, at + (i - 1) * 4, word)
+    end
+
+    return at, size
+end
+
+-- Every request queued for this program now, oldest first.
+local function queued(): {integer}
+    local records: {integer} = {}
+    while true do
+        local record = nupp_core_code(TAKE, 0, 1) as integer
+        if record == 0 then
+            break
+        end
+        records[#records + 1] = record
+    end
+
+    return records
+end
+
+--- Answers every request queued for this program when it is called, with
+--- `state`, which `open` made: code for the loops it compiles, a refusal
+--- for the others. A request made while it compiles, by the compiler's own
+--- loops for one, waits for the next call. Answers how many requests it
+--- took.
+export function poll(state: any): integer
+    local kit = state.kit
+    local records = queued()
+    for _, record in ipairs(records) do
+        local ok, at, size = pcall(answer, kit, record)
+        if ok and at ~= nil then
+            nupp_core_code(STORE64, record + (kit.record.answerBytes as integer), size)
+            nupp_core_code(STORE64, record + (kit.record.answer as integer), at)
+            state.compiled = state.compiled + 1
+        else
+            -- `at` is the error when `answer` raised, `size` why it refused.
+            state.refusals[#state.refusals + 1] = tostring(ok and size or at)
+            nupp_core_code(STORE64, record + (kit.record.answer as integer), kit.refused)
+        end
+    end
+
+    return #records
+end
+
+--- Refuses every request queued for this program when it is called, so
+--- their loops stay interpreted. Answers how many it refused.
+export function refuse(state: any): integer
+    local records = queued()
+    for _, record in ipairs(records) do
+        nupp_core_code(STORE64, record + (state.kit.record.answer as integer), state.kit.refused)
+    end
+
+    return #records
+end

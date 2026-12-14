@@ -1,0 +1,147 @@
+module nupp.core.petierupmeasure
+
+-- The loops petieruptest.lua times under NUPP_PE_MEASURE=1: each runs
+-- interpreted, then the program's own compiler (nupp.compiler.pe.tierup)
+-- answers the request its hot header queued, and it runs again with its
+-- back edges entering the code. A line per loop says how long an iteration
+-- took each way, in nanoseconds, and how long the compile took, in
+-- milliseconds, with the compiler running as bytecode.
+local background = require("nupp.compiler.pe.background")
+local tierup = require("nupp.compiler.pe.tierup")
+
+-- Flips a flag: `Not` and a branch.
+local function toggle(n: integer): number
+    local flag = true
+    local count: integer = 0
+    while count < n do
+        flag = not flag
+        count = count + 1
+    end
+
+    return flag and count or -count
+end
+
+-- Moves values between locals.
+local function moves(n: integer): number
+    local a: integer = 1
+    local b: integer = 2
+    local c: integer = 3
+    local count: integer = 0
+    while count < n do
+        a, b, c = b, c, a
+        count = count + 1
+    end
+
+    return a * 100 + b * 10 + c
+end
+
+-- Branches on a value each turn.
+local function branchy(n: integer): number
+    local odd = false
+    local hits: integer = 0
+    local count: integer = 0
+    while count < n do
+        if odd then
+            hits = hits + 1
+        end
+        odd = not odd
+        count = count + 1
+    end
+
+    return hits
+end
+
+-- Sums the integers to n.
+local function sum(n: integer): number
+    local s: integer = 0
+    local i: integer = 1
+    while i <= n do
+        s = s + i
+        i = i + 1
+    end
+
+    return s
+end
+
+-- Two running sums.
+local function sums(n: integer): number
+    local s: integer = 0
+    local t: integer = 0
+    local i: integer = 1
+    while i <= n do
+        s = s + i
+        t = t + s
+        i = i + 1
+    end
+
+    return t % 1000003
+end
+
+-- A float accumulation.
+local function floats(n: integer): number
+    local s: number = 0.5
+    local i: integer = 1
+    while i <= n do
+        s = s + i * 0.25
+        i = i + 1
+    end
+
+    return s
+end
+
+local LOOPS: {
+    {any}
+} = {{"toggle", toggle}, {"moves", moves}, {"branchy", branchy}, {"sum", sum}, {"sums", sums}, {"floats", floats}}
+local ITERATIONS: integer = 3000000
+
+local path = os.getenv("NUPP_TIERUP_KIT")
+local state: any = nil
+if path ~= nil and tierup.allowed() then
+    local file = assert(io.open(path as string, "rb"))
+    local text = file:read("a") as string
+    file:close()
+    state = tierup.open(background.decode(text))
+end
+
+local agreed: integer = 0
+for _, loop in ipairs(LOOPS) do
+    local run = loop[2] as function(integer): number
+    if state ~= nil then
+        tierup.refuse(state)
+    end
+    local began = os.clock()
+    local cold = run(ITERATIONS)
+    local interpreted = os.clock() - began
+    began = os.clock()
+    if state ~= nil then
+        tierup.poll(state)
+    end
+    local compile = os.clock() - began
+    -- The first back edge publishes the code.
+    run(100)
+    began = os.clock()
+    local hot = run(ITERATIONS)
+    local tiered = os.clock() - began
+    if cold == hot then
+        agreed = agreed + 1
+    end
+    io.stderr:write(
+        (
+            "measure %s %d %.3f %.3f %.1f\n"
+        ):format(
+            loop[1] as string,
+            ITERATIONS,
+            interpreted * 1e9 / ITERATIONS,
+            tiered * 1e9 / ITERATIONS,
+            compile * 1000
+        )
+    )
+end
+if state ~= nil then
+    io.stderr:write("tierup compiled ", tostring(state.compiled), "\n")
+    for _, why in ipairs(state.refusals) do
+        io.stderr:write("tierup refused: ", why as string, "\n")
+    end
+end
+
+export = agreed

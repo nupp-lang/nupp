@@ -1,0 +1,232 @@
+module nupp.core.petieruphot
+
+-- A program that tiers its own hot loops up (petieruptest.lua): it carries
+-- tier-up's compiler (nupp.compiler.pe.tierup) and the kit the test made for
+-- the runtime it runs on, named by NUPP_TIERUP_KIT. Each loop below runs
+-- once interpreted, which makes its header hot and queues its request;
+-- then the compiler answers the requests; then the loop runs twice more,
+-- its back edges entering the code where it has some. Without
+-- NUPP_CORE_JIT=1 every run is the interpreter's. The answer folds every
+-- result, so the two ways agree when their answers do, and each run after
+-- the first must repeat the first.
+local background = require("nupp.compiler.pe.background")
+local tierup = require("nupp.compiler.pe.tierup")
+
+local function integers(n: integer): number
+    local s: integer = 0
+    local i: integer = 1
+    while i <= n do
+        s = s + i
+        i = i + 1
+    end
+
+    return s
+end
+
+local function floats(n: integer): number
+    local s: number = 0.5
+    for i = 1, n do
+        s = s + i * 0.25
+    end
+
+    return s
+end
+
+local function branches(n: integer): number
+    local a: integer = 0
+    local b: integer = 1
+    for i = 1, n do
+        if i % 3 == 0 then
+            a = a + b
+        elseif i % 5 == 0 then
+            b = b - a % 7
+        else
+            b = b + 1
+        end
+    end
+
+    return a * 3 - b
+end
+
+local function nested(n: integer): number
+    local s: integer = 0
+    for i = 1, n do
+        local j: integer = 0
+        while j < i % 9 + 70 do
+            s = s + j * i
+            j = j + 1
+        end
+    end
+
+    return s
+end
+
+local function wraps(n: integer): number
+    local s: integer = 1
+    for i = 1, n do
+        s = s * 3 + i
+    end
+
+    return s % 1000003
+end
+
+local function mixed(n: integer): number
+    local s: number = 0
+    for i = 1, n do
+        if i < n // 2 then
+            s = s + i
+        else
+            s = s + 0.5
+        end
+    end
+
+    return s
+end
+
+local function early(n: integer): number
+    local i: integer = 0
+    while true do
+        i = i + 3
+        if i * i > n then
+            return i
+        end
+    end
+end
+
+local function double(x: integer): integer
+    return x + x
+end
+
+local function calls(n: integer): number
+    local s: integer = 0
+    for i = 1, n do
+        s = s + double(i)
+    end
+
+    return s
+end
+
+local function tables(n: integer): number
+    local t: {integer} = {}
+    for i = 1, n do
+        t[i] = i * 2
+    end
+    local s: integer = 0
+    for i = 1, n do
+        s = s + t[i]
+    end
+
+    return s
+end
+
+local function texts(n: integer): number
+    local s = ""
+    for i = 1, n do
+        if i % 50 == 0 then
+            s = s .. "x"
+        end
+    end
+
+    return #s
+end
+
+local function counted(n: integer): number
+    local count: integer = 0
+
+    local function bump(): nil
+        count = count + 1
+    end
+
+    for i = 1, n do
+        if i % 2 == 0 then
+            count = count + i
+        end
+    end
+    bump()
+
+    return count
+end
+
+-- A loop whose header reads a table: no handler graph, so it is refused.
+local function refused(n: integer): number
+    local t: {integer} = {}
+    for i = 1, n do
+        t[i] = i
+    end
+    local i: integer = 1
+    local s: integer = 0
+    while t[i] do
+        s = s + t[i]
+        i = i + 1
+    end
+
+    return s
+end
+
+local PROGRAMS: {
+    {any}
+} = {
+    {integers, 1000, 37},
+    {floats, 1000, 91},
+    {branches, 3000, 200},
+    {nested, 300, 150},
+    {wraps, 500, 77},
+    {mixed, 800, 300},
+    {early, 1000000, 90000},
+    {calls, 500, 120},
+    {tables, 400, 150},
+    {texts, 1000, 400},
+    {counted, 600, 250},
+    {refused, 300, 100}
+}
+
+local function kit(): any
+    local path = os.getenv("NUPP_TIERUP_KIT")
+    if path == nil or not tierup.allowed() then
+        return nil
+    end
+    local file = assert(io.open(path as string, "rb"))
+    local text = file:read("a") as string
+    file:close()
+
+    return tierup.open(background.decode(text))
+end
+
+local function fold(sum: integer, value: number): integer
+    local whole: integer = math.tointeger(value) or math.tointeger(math.floor(value * 4096)) or 0
+
+    return (sum * 31 + whole) % 2147483647
+end
+
+local state = kit()
+local sum: integer = 7
+local repeated: integer = 0
+for index, program in ipairs(PROGRAMS) do
+    local run = program[1] as function(integer): number
+    if state ~= nil then
+        -- What got hot before this program, the compiler's own loops
+        -- among it, stays interpreted.
+        tierup.refuse(state)
+    end
+    local first = run(program[2] as integer)
+    if state ~= nil then
+        tierup.poll(state)
+    end
+    local second = run(program[2] as integer)
+    local third = run(program[2] as integer)
+    local other = run(program[3] as integer)
+    if first == second and first == third then
+        repeated = repeated + 1
+    else
+        io.stderr:write("tierup program ", tostring(index), " changed its answer\n")
+    end
+    sum = fold(fold(sum, first), other)
+end
+if state ~= nil then
+    io.stderr:write("tierup compiled ", tostring(state.compiled), "\n")
+    for _, why in ipairs(state.refusals) do
+        io.stderr:write("tierup refused: ", why as string, "\n")
+    end
+end
+
+export = sum * 16 + repeated
