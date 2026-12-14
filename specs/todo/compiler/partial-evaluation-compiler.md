@@ -667,6 +667,9 @@ graph TD
   subgraph phase_derived_aot_units_proofs["derived-aot-units-proofs Build the units whose proofs record the lowering through the evaluator"]
     derived_aot_units_proofs["derived-aot-units-proofs Build the units whose proofs record the lowering through the evaluator"]
   end
+  subgraph phase_graph_regalloc_speed["graph-regalloc-speed Make register allocation grow linearly with code size"]
+    graph_regalloc_speed_allocator["graph-regalloc-speed-allocator Allocate registers in time about linear in code size"]
+  end
   subgraph phase_derived_aot_delete["derived-aot-delete Lower every function through the evaluator and delete functiongraph"]
     derived_aot_delete["derived-aot-delete Lower every function through the evaluator and delete functiongraph"]
   end
@@ -775,7 +778,8 @@ graph TD
   baseline_tier --> derived_aot_units_pointers
   pe_region_merges --> derived_aot_units_pointers
   derived_aot_units_pointers --> derived_aot_units_proofs
-  derived_aot_units_proofs --> derived_aot_delete
+  derived_aot_units_proofs --> graph_regalloc_speed_allocator
+  graph_regalloc_speed_allocator --> derived_aot_delete
   derived_aot_delete --> cfg_consumer_contracts
   cfg_consumer_contracts --> cfg_retire_legacy_lowering
   cfg_retire_legacy_lowering --> derived_aot_cold_load
@@ -837,6 +841,7 @@ The compiler, the stitched baseline and the derived interpreter need only
 the evaluator foundation, so they run side by side. The compiler's last
 steps are one phase each after `pe-tiers`, since each is one PR: the unit
 routes (`derived-aot-units-pointers`, `derived-aot-units-proofs`), the
+register allocator's compile time (`graph-regalloc-speed`), the
 deletion of `functiongraph` (`derived-aot-delete`), the loader
 (`derived-aot-cold-load`) and compile-time evaluation (`pe-comptime`). The
 graph-stage phases and the Specialized JIT tasks follow them, since phases
@@ -981,6 +986,12 @@ A group is ticked once every task under it is.
   - The final frame producers (`nativeframecontract`) and the services that keep their operations by block and place (`recordArena`) record what the evaluator emits, so their owners no longer refuse.
   - The step function's own handler unit is built by the evaluator with its opcode unknown, and the remaining scalar refusals (a word compared with an integer, a store statement, a `takes` parameter) are closed.
   - The unit route summary records no unit through `functiongraph`.
+- [ ] `graph-regalloc-speed` Make register allocation grow linearly with code size (**PHASE**)
+  - [ ] `graph-regalloc-speed-allocator` Allocate registers in time about linear in code size
+    - `bench/jit/results.md` records the compile time of each pass for each loop `petieruptest` compiles at run time, measured on one host with the compiler running as bytecode, before and after the change.
+    - Register allocation (`nupp.compiler.s0.allocate`) takes time about linear in the size of the code it allocates, and on the arithmetic loops it is no longer the pass that takes the longest.
+    - Each loop's compiled code runs no slower than before the change, and `nupp fixpoint` stays byte-identical.
+    - Tests of the allocator are direct in-process calls.
 - [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph` (**PHASE**)
   - Every user function and every native unit of the runtime lowers through the evaluator and no route refuses.
   - A watched chunk reports the top level changed when the value of a top-level local nothing reads is edited, as the `functiongraph` build did, and reports no change for a rename of one.
