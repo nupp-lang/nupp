@@ -32,6 +32,7 @@ const context = require("nupp.runtime.core.context")
 const guestscope = require("nupp.runtime.core.guestscope")
 const frames = require("nupp.runtime.core.frames")
 const compiled = require("nupp.runtime.core.compiledcode")
+const catalog = require("nupp.runtime.core.guestcatalog")
 
 --- The back edges a header takes before it is hot.
 export const THRESHOLD: uint64 = 64ULL
@@ -127,12 +128,20 @@ end
 
 -- Asks for the code of the loop whose header `record` is, in the function
 -- `frame` runs: holds the function's closure and queues the record. Answers
--- the record's state, WAITING, or DONE where nothing can be asked.
+-- the record's state, WAITING, or DONE where nothing can be asked. Nothing
+-- is asked for a function a loaded chunk made, whose bytecode stays
+-- interpreted (partial-evaluation compiler, Decision 16).
 local function ask(ctx: voidptr, frame: voidptr, services: voidptr, record: uint64): uint64
     local codes = native.load64(services, native.fieldOffset<guestscope.Services>("codes"))
     local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
     local count = native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount"))
     if codes == 0ULL or code == 0ULL or count == 0ULL then
+        return DONE
+    end
+    if native.load64(
+        frame,
+        native.fieldOffset<frames.Frame>("functionId")
+    ) >= catalog.initialOwners(native.loadPointer(ctx, context.CATALOG)) then
         return DONE
     end
     local number = compiled.hold(codes, native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot")))

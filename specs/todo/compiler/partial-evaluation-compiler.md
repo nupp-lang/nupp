@@ -233,7 +233,7 @@ variable. The two runs give one answer. At least eight loops are
 compiled, published and entered from their back edges; a loop that
 calls, indexes a table or leaves through a library call on every turn is
 refused and stays interpreted; and without the variable nothing is asked
-for.
+for. A function a loaded chunk made never asks (Decision 16).
 
 Nanoseconds per iteration of seven source loops in such a program, the
 least of 3 runs of 3,000,000 iterations, Apple M5 Pro, with other work
