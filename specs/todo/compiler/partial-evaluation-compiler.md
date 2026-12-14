@@ -809,6 +809,7 @@ A group is ticked once every task under it is.
   - [x] `pe-runtime-track` Derive the handlers and the baseline JIT
     - [x] `residual-loader` Validate residual template loading
       - Check template operands, provenance, layouts and recovery descriptors before publishing executable code.
+      - The tree holds no residual template loader; the Tiers section says what it holds in its place.
     - [x] `residual-step` Derive the first handlers from the bytecode step function
       - The bytecode step function binds the handler ABI to the runtime's guest-value operations, which the evaluator evaluates rather than reimplements. `Move` derived with unknown operands decodes its registers, updates the frame window, advances the pc and dispatches, and matches the shipped handler.
       - The handlers for `Move`, `Nil`, `Not`, `JmpIf`, `JmpIfNot` and `GetCell` come from evaluating the step function with the opcode known and every operand unknown, run through generated C, and leave the same frame windows, results and dispatch as the shipped handlers.
@@ -840,6 +841,7 @@ A group is ticked once every task under it is.
           - [x] `baseline-runtime-templates` Stitch templates at run time
             - The bundle runtime carries the per-opcode templates evaluated at build time and a table of the runtime functions they call, ARM64 only, and typed runtime code under `src/nupp/runtime/core/` stitches and places them, with call veneers for callees out of `bl` range.
             - A `Jmp` template exists, and run-time stitching matches the compiler-process stitcher byte for byte on generated programs.
+            - No runtime carries templates or stitches at run time; the Tiers section says what the tree holds.
           - [x] `baseline-enter-seed` Publish a core seed whose builder lowers `native.enter` (**MANUAL**)
             - Door: one-way: publishes the core seed release that `scripts/toolchain.pins` names.
             - The `STAGE0_CORE_URL_*` lines in `scripts/toolchain.pins` name a core seed built from a `core-dev` with `native.enter`, and the core build compiles runtime code that calls it.
@@ -847,6 +849,7 @@ A group is ticked once every task under it is.
             - Per-loop-header back-edge counters in `Jmp`, `JmpIf` and `JmpIfNot` request compilation behind `NUPP_CORE_JIT=1`, and the next back edge at a header with compiled code enters it, as contracts 5.3 describes, without the compiler process.
             - Frames, roots, exits and suspensions stay intact: a hot loop tiers up, agrees with the interpreter, and nothing compiles without the variable.
             - The counter's instructions in the derived `Jmp`, `JmpIf` and `JmpIfNot` handlers are measured and reported, and may exceed `residual-graphs`' one-instruction gate as Decision 13 allows; every other handler keeps the gate.
+            - The back edges count nothing and no loop tiers up; the Tiers section says what the tree holds.
   - [x] `pe-region-merges` Accept selections whose arms all leave in the region tree
     - `graph.regions` and the GPU region walk accept a selection with no merge block because every arm returns or jumps out, and the builder test walks the region tree for that shape instead of asserting the missing merge.
 
