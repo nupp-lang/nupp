@@ -1069,6 +1069,8 @@ graph stage.
     - The scalar corpus and generated programs agree with the interpreter, with an exit forced at every instruction boundary in turn.
     - On `bench/vm/workloads.bench.nupp` the compiled code is faster than the interpreter, by the paired `--against` protocol, and `bench/jit/results.md` records compile time per instruction by pass.
 - [ ] `graph-retire-stitching` Tier up through the graph stage and delete copy-and-patch (**PHASE**)
+  - Door: one-way: the tier-up kit that `NUPP_TIERUP_KIT` names has a data shape a program reads at run time, which kits built elsewhere will rely on.
+  - Door: one-way: `CODE_MAP` answers 0 when its page list cannot grow, and callers will rely on that answer.
   - A hot loop tiers up into graph-stage code behind `NUPP_CORE_JIT=1`, agrees with the interpreter, and nothing compiles without the variable.
   - `pe/codetemplate.nupp` and `pe/stitch.nupp` are deleted, with the template modules that only they used.
 - [ ] `graph-vectorize` Vectorize integer reduction loops (**PHASE**)
