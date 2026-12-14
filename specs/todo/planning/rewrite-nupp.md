@@ -75,6 +75,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [parallel-game-storage](../runtime/parallel-game-storage.md#design) | 3 | Checked partitions and VM-free jobs on the core's worker lanes. |
 | [copy-reduction](../performance/copy-reduction.md#design) | 3 | Fewer copies on the native byte paths. |
 | [graphics-surface](../graphics/graphics-surface/graphics-surface.md) | 3 | Native graphics command transport. |
+| [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, and the minimal `io.window`. It has no gate. |
 | [simd-and-wasm-packs](../testing/simd-and-wasm-packs.md#design) | 3 | SIMD and Wasm conformance packs, once the owned backend selects SIMD and a Wasm emitter exists. |
 | [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | 3 | Project dependencies and workspace manifests. |
 
@@ -107,6 +108,10 @@ tooling work. Specs in one stage run side by side.
 The rollout tasks below are release work, so they start now in any stage.
 `rewrite-nupp-runtime` waits on `nupp-native-runtime`.
 
+The device-track spec is in no stage either. It needs only `cdef` FFI,
+which the wgpu-native provider already uses, so its first task names no
+gate and its phases start in any stage.
+
 Each stage's first tasks name the stage before it with
 `- Depends on spec:`, through the two gate specs
 [landing-stage-1](landing-stage-1.md) and
@@ -115,7 +120,7 @@ no other task of its spec, and every later task of the spec waits on one. A
 gate lets each first task name one spec.
 
 `native-scheduled-task-capture` in nupp-allocation-elimination is the one
-first task with no gate. Its work was already in review when the order was
+first task of a staged spec with no gate. Its work was already in review when the order was
 set, so it and `scoped-storage-task-stacks`, the task that waits on it, go
 on alongside stage 1.
 
@@ -147,6 +152,9 @@ These waits come from the specs themselves, and the stages keep them:
 graph TD
   subgraph release["Release track, starts now"]
     rewrite_nupp["rewrite-nupp rollout"]
+  end
+  subgraph device["Device track, starts now"]
+    device_track["device-track"]
   end
   subgraph stage1["Stage 1: compiler, build and CI speed"]
     partial_evaluation_compiler["partial-evaluation-compiler"]
