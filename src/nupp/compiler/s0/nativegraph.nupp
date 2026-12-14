@@ -13,6 +13,9 @@ local issuedResults: any = setmetatable({}, {__mode = "k"})
 -- What `sink.template` asked of each bound input it made: only that entry
 -- lowers a graph as a code template.
 local templateRequests: any = setmetatable({}, {__mode = "k"})
+-- Where the context holds the dispatch table, for each bound input
+-- `sink.derivedHandler` made: only that entry lowers a derived handler.
+local derivedRequests: any = setmetatable({}, {__mode = "k"})
 local integerOps: {[string]: string} = recipes.integerOps
 local comparisons: {
     [string]: string
@@ -230,7 +233,12 @@ local function lower(
     -- fills, so it reads no dispatch table.
     local template = templateRequests[bound]
     assert(template == nil or unbound and handler, "S0 graph: templates are unbound handlers")
-    local layout = unbound and handler and template == nil and contextLayout(context) or nil
+    -- A derived handler (sink.derivedHandler) names its dispatch table's
+    -- place itself and calls by name.
+    local derived = derivedRequests[bound]
+    assert(derived == nil or unbound and handler and template == nil, "S0 graph: derived graphs are unbound handlers")
+    local named = template ~= nil or derived ~= nil
+    local layout = derived or unbound and handler and template == nil and contextLayout(context) or nil
     assert((unbound or #g.blocks == 1) and #g.blocks[1].params == 0, "S0 graph: closed entry block required")
     assert(
         #g.certificates == 0 and g.recovery == nil and g.recoveries == nil,
@@ -411,9 +419,10 @@ local function lower(
             local args = block.args[index]
             local destination: integer = block.dst[index]
             local result = destination ~= 0 and destination + 1 or nil
-            -- A template's leaf call is a relocation by name (sink.template).
-            local _ = switch template and op == "NativeLeafCall" and "TemplateCall" or op do
-                case "TemplateCall" -> do
+            -- A derived handler's leaf call, and a template's, is an import
+            -- by the callee's name (sink.derivedHandler, sink.template).
+            local _ = switch named and op == "NativeLeafCall" and "NamedLeafCall" or op do
+                case "NamedLeafCall" -> do
                     local declaration = args[1]
                     local kinds: {integer} = {}
                     for at, kind in ipairs(declaration.params) do
@@ -1051,7 +1060,7 @@ local function lower(
                         local tested = require(
                             "nupp.compiler.vm.nativeservice"
                         ).isUnitModule(g.source and g.source.module)
-                        if not guestSlotsChecked and not tested and template == nil then
+                        if not guestSlotsChecked and not tested and not named then
                             finalframe.requireGuestSlots(g)
                             guestSlotsChecked = true
                         end
@@ -1284,6 +1293,20 @@ end
 function sink.template(g: any, name: string, continuations: {[integer]: string}): sink.Result
     local bound = {graph = g, body = continuations, pc = 0, count = 1}
     templateRequests[bound] = continuations
+
+    return lower(bound, name, true, nil, nil, nil)
+end
+
+--- Handler graph `g` lowered for the graph stage
+--- (nupp.compiler.pe.graphstage.emit): each `dispatch` goes through the
+--- dispatch table the context holds at byte `dispatchOffset`, and each leaf
+--- call is an import by the callee's qualified name, which whoever places
+--- the code binds to an address. `g` is a graph the graph stage derived,
+--- which no catalog issued, so nothing here authenticates it or its callees.
+function sink.derivedHandler(g: any, name: string, dispatchOffset: integer): sink.Result
+    assert(dispatchOffset >= 0 and dispatchOffset % 8 == 0, "S0 graph: context dispatch bounds")
+    local bound = {graph = g, body = g, pc = 0, count = 1}
+    derivedRequests[bound] = {dispatchOffset = dispatchOffset}
 
     return lower(bound, name, true, nil, nil, nil)
 end

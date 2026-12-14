@@ -1,0 +1,153 @@
+-- The graph stage's route to machine code (nupp.compiler.pe.graphstage):
+-- `emit` lowers a handler-ABI graph through the owned backend straight to
+-- ARM64 words, and `place` binds the calls of that code where it is put.
+-- The graph here is built by hand, so nothing is derived or run:
+-- pegraphstagetest runs emitted code against the interpreter.
+local test = require("assert")
+local graph = require("nupp.compiler.vm.graph")
+local graphstage = require("nupp.compiler.pe.graphstage")
+local arm = require("nupp.compiler.s0.arm64")
+local M = {}
+
+local CHARGE = "nupp.runtime.core.guestops.charge"
+local DISPATCH = 64
+local TARGET = {machine = graphstage.MACHINE, dispatch = DISPATCH}
+-- `bl` with no displacement, and `br xN`, `blr xN` and `ret xN` with the
+-- register cleared.
+local BL, BR, BLR, RET = 0x94000000, 0xd61f0000, 0xd63f0000, 0xd65f0000
+local REGISTER = 0xfffffc1f
+
+-- A handler that calls `charge` with its context and frame. Where the call
+-- answers a word that is not zero it dispatches at the instruction after
+-- its own; otherwise it calls again and enters the code at the address in
+-- its third argument. Answers the graph and the callee's declaration.
+local function handler()
+    local g = graph.newNative({"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"}, "uint64", "handler")
+    local declaration = {
+        moduleName = "nupp.runtime.core.guestops",
+        name = "charge",
+        params = {"voidptr", "voidptr"},
+        result = "uint64",
+        abi = "leaf",
+        source = {path = "src/nupp/runtime/core/guestops.nupp", module = "nupp.runtime.core.guestops", name = "charge"}
+    }
+
+    local function emit(b, op, args, kind)
+        return graph.emitNative(g, b, op, args, kind)
+    end
+
+    local entry, continues, enters = graph.block(g), graph.block(g), graph.block(g)
+    local charged = emit(entry, "NativeLeafCall", {declaration, 5, 6}, "uint64")
+    local zero = emit(entry, "NativeConstant", {"0"}, "uint64")
+    entry.term = {
+        kind = "branch",
+        value = emit(entry, "NativeICmp", {charged, zero, "~="}, "boolean"),
+        edges = {{target = continues.id, args = {}}, {target = enters.id, args = {}}},
+        pos = 0
+    }
+    local address = emit(continues, "NativeAddress", {1}, "uint64")
+    local step = emit(continues, "NativeConstant", {"16"}, "uint64")
+    local following = emit(continues, "NativePointer", {emit(continues, "IAdd", {address, step}, "uint64")}, "voidptr")
+    continues.term = {kind = "dispatch", args = {following, 2, 3, 4, 5, 6}, edges = {}, pos = 0}
+    emit(enters, "NativeLeafCall", {declaration, 5, 6}, "uint64")
+    enters.term = {kind = "enter", args = {3, 1, 2, 3, 4, 5, 6}, edges = {}, pos = 0}
+    graph.verify(g)
+
+    return g, declaration
+end
+
+local function count(words, pattern)
+    local found = 0
+    for _, word in ipairs(words) do
+        found = found + (word & REGISTER == pattern and 1 or 0)
+    end
+
+    return found
+end
+
+function M.aHandlerGraphIsEmittedAsCodeWithItsCallsByName()
+    local g, declaration = handler()
+    local code = graphstage.emit(g, TARGET)
+    test(#code.words > 0, "code")
+    for at, word in ipairs(code.words) do
+        test(math.type(word) == "integer" and word >= 0 and word <= 0xffffffff, "word " .. at .. " is a word")
+    end
+    test(code.frameBytes >= 0 and code.frameBytes % 16 == 0, "an aligned arena frame")
+    test.eq(#code.calls, 2, "one relocation for each call")
+    for _, call in ipairs(code.calls) do
+        test.eq(call.name, CHARGE)
+        test.eq(code.words[call.word], BL, "a call is a bl with no displacement")
+    end
+    -- The handler leaves by its dispatch and its entry, each a tail branch
+    -- through a register; it returns to nothing and calls only by name.
+    test.eq(count(code.words, BR), 2, "the dispatch and the entry")
+    test.eq(count(code.words, RET), 0, "a handler does not return")
+    test.eq(count(code.words, BLR), 0, "no call through a register")
+    -- The graph is the caller's still.
+    test(g.blocks[1].args[1][1] == declaration, "the graph keeps its declaration")
+    graph.verify(g)
+end
+
+function M.theSameGraphAndTargetEmitTheSameCode()
+    local g = handler()
+    local first, second = graphstage.emit(g, TARGET), graphstage.emit(g, TARGET)
+    test.eq(#first.words, #second.words)
+    for at, word in ipairs(first.words) do
+        test.eq(second.words[at], word, "word " .. at)
+    end
+    -- The dispatch reads the table where the target's context holds it.
+    local moved = graphstage.emit(g, {machine = graphstage.MACHINE, dispatch = DISPATCH + 8})
+    local differing = 0
+    for at, word in ipairs(first.words) do
+        differing = differing + (moved.words[at] ~= word and 1 or 0)
+    end
+    test.eq(#moved.words, #first.words)
+    test.eq(differing, 1, "one word holds where the dispatch table is")
+end
+
+function M.emitTimesItsPassesAndRefusesAnotherMachine()
+    local g = handler()
+    local phases = {}
+    graphstage.emit(g, TARGET, phases)
+    for _, pass in ipairs({"lower", "allocate", "select"}) do
+        test(type(phases[pass]) == "number" and phases[pass] >= 0, pass .. " is timed")
+    end
+    local ok, err = pcall(graphstage.emit, g, {machine = "x86_64", dispatch = DISPATCH})
+    test(not ok and tostring(err):find("no code for machine x86_64", 1, true), tostring(err))
+end
+
+function M.placedCodeCallsItsCalleesWhereTheyAre()
+    local code = graphstage.emit(handler(), TARGET)
+    local codeAt, callee = 0x10000, 0x24000
+    local placed = graphstage.place(code, codeAt, {[CHARGE] = callee})
+    test.eq(#placed, #code.words, "a callee in reach needs no veneer")
+    local bound = {}
+    for _, call in ipairs(code.calls) do
+        bound[call.word] = true
+        test.eq(placed[call.word], arm.bl(callee - (codeAt + (call.word - 1) * 4)), "a call reaches its callee")
+    end
+    for at, word in ipairs(code.words) do
+        test(bound[at] or placed[at] == word, "word " .. at .. " is as emitted")
+    end
+    test.eq(code.words[code.calls[1].word], BL, "placing leaves the emitted code as it was")
+    local ok, err = pcall(graphstage.place, code, codeAt, {})
+    test(not ok and tostring(err):find("an unbound callee " .. CHARGE, 1, true), tostring(err))
+end
+
+function M.aCalleeOutOfReachIsCalledThroughOneVeneer()
+    local code = graphstage.emit(handler(), TARGET)
+    local codeAt, callee = 0x10000, 0x7ffe12345678
+    local placed = graphstage.place(code, codeAt, {[CHARGE] = callee})
+    local veneer = #code.words
+    test.eq(#placed, veneer + 5, "one veneer for the two calls")
+    for _, call in ipairs(code.calls) do
+        test.eq(placed[call.word], arm.bl((veneer - (call.word - 1)) * 4), "a far call goes to the veneer")
+    end
+    test.eq(placed[veneer + 1], arm.movz(64, 16, callee & 0xffff, 0))
+    for half = 1, 3 do
+        test.eq(placed[veneer + 1 + half], arm.movk(64, 16, (callee >> (half * 16)) & 0xffff, half))
+    end
+    test.eq(placed[veneer + 5], BR | 16 << 5, "the veneer branches through x16")
+end
+
+return M

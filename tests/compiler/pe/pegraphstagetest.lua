@@ -69,8 +69,9 @@ local function composed(s, program, options, timed)
     return g, report
 end
 
--- That graph through the owned backend, as stitched code of one
--- instruction: the first. `phases` takes the backend's seconds by pass.
+-- That graph through the owned backend (`graphstage.emit`): code entered
+-- at the program's entry instruction. `phases` takes the backend's seconds
+-- by pass.
 local function compiled(s, program, options, phases)
     local started = os.clock()
     local g, report = composed(s, program, options, phases ~= nil)
@@ -80,14 +81,13 @@ local function compiled(s, program, options, phases)
     if phases then
         phases.compose = (phases.compose or 0) + os.clock() - started
     end
-    local at = program.entry or 0
-    local op = program.code:byte(at * 16 + 1)
-    local template = codetemplate.build(g, op, "whole", phases)
-    local handle = loader.loadCode(template, {opcode = op, callees = s.callees or harness.CALLEES})
-    local stitched = stitcher.stitch({[op] = handle}, program.code, at, at, s.dispatch)
-    stitched.graph, stitched.report = g, report
+    local code = graphstage.emit(g, {machine = graphstage.MACHINE, dispatch = s.dispatch, name = "whole"}, phases)
+    for _, call in ipairs(code.calls) do
+        test((s.callees or harness.CALLEES)[call.name], "a call of " .. call.name .. ", which nothing binds")
+    end
+    code.graph, code.report = g, report
 
-    return stitched
+    return code
 end
 
 local function agree(s, programs, options, label)
@@ -721,9 +721,9 @@ function M.test_disassemble()
         if w.name == (os.getenv("NUPP_PE_LOOP") or "sum") then
             local p = program(w)
             local g = composed(s, p, os.getenv("NUPP_PE_PLAIN") and {promote = true} or {speculate = true})
-            local template = codetemplate.build(g, p.code:byte(1), "whole")
+            local code = graphstage.emit(g, {machine = graphstage.MACHINE, dispatch = s.dispatch, name = "whole"})
             local lines = {".text", ".globl _whole", "_whole:"}
-            for _, word in ipairs(template.words) do
+            for _, word in ipairs(code.words) do
                 lines[#lines + 1] = ("  .long 0x%08x"):format(word)
             end
             harness.write(paths.root .. "/build/pe-" .. w.name .. "-owned.s", table.concat(lines, "\n") .. "\n")
@@ -823,7 +823,7 @@ function M.test_measure()
     out[#out + 1] = "\n## Compile time\n"
     out[#out + 1] = "Milliseconds of processor time per loop by pass, the compiler running as bytecode."
     out[#out + 1] = "Compose is the graph stage, speculating; the rest is the owned backend.\n"
-    local PASSES = {"compose", "holes", "verify", "lower", "allocate", "select", "locate"}
+    local PASSES = {"compose", "lower", "allocate", "select"}
     out[#out + 1] = "| loop | words | stitched words | " .. table.concat(PASSES, " | ") .. " | us per word |"
     out[#out + 1] = "|" .. string.rep(" --- |", #PASSES + 4)
     for i, w in ipairs(ws) do

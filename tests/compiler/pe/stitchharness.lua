@@ -23,6 +23,7 @@ local handlergraph = require("nupp.compiler.cemit.handlergraph")
 local codetemplate = require("nupp.compiler.pe.codetemplate")
 local loader = require("nupp.compiler.pe.templateloader")
 local stitcher = require("nupp.compiler.pe.stitch")
+local graphstage = require("nupp.compiler.pe.graphstage")
 local H = {}
 
 local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
@@ -323,7 +324,9 @@ end
 -- With `fallback` ({stitched, entry}), `stitched` is compiled code entered
 -- only at instruction `entry`, on a run that starts there, and every
 -- dispatch goes to `fallback.stitched`, the instructions stitched one by
--- one: the interpreter compiled code leaves to.
+-- one: the interpreter compiled code leaves to. Compiled code is the
+-- stitcher's or what `graphstage.emit` answered, which is entered at its
+-- first word and has no exits to place.
 local function image(s, stitched, code, enter, fallback)
     local w = {}
 
@@ -563,7 +566,10 @@ local function image(s, stitched, code, enter, fallback)
     while bytecodeAt % 16 ~= 0 do
         bytecodeAt = bytecodeAt + 4
     end
-    for _, word in ipairs(stitcher.place(stitched, codeAt, bytecodeAt, symbols)) do
+    local placed = stitched.exits and stitcher.place(stitched, codeAt, bytecodeAt, symbols)
+        or graphstage.place(stitched, codeAt, symbols)
+    assert(#placed == #stitched.words, "a callee out of reach inside one image")
+    for _, word in ipairs(placed) do
         emit(word)
     end
     local dispatched, dispatchedAt = stitched, codeAt
@@ -572,7 +578,8 @@ local function image(s, stitched, code, enter, fallback)
         for _, word in ipairs(stitcher.place(fallback.stitched, fallbackAt, bytecodeAt, symbols)) do
             emit(word)
         end
-        local at = codeAt + assert(stitched.entries[fallback.entry], "no compiled entry") * 4
+        local entered = stitched.exits and stitched.entries[fallback.entry] or 0
+        local at = codeAt + assert(entered, "no compiled entry") * 4
         w[compiledAdr] = arm.adr(12, at - (compiledAdr - 1) * 4)
     end
     while #w * 4 < bytecodeAt do
@@ -680,7 +687,7 @@ local function runStitched(s, programs, dir, make)
         local stitched = make and make(program) or stitcher.stitch(s.handles, program.code, 0, last, s.dispatch)
         -- Compiled code leaves to the instructions stitched one by one.
         local fallback = make
-            and stitched.entries[program.entry or 0]
+            and (stitched.exits == nil or stitched.entries[program.entry or 0])
             and {stitched = stitcher.stitch(s.handles, program.code, 0, last, s.dispatch), entry = program.entry or 0}
             or nil
         local path = dir .. "/p" .. p
