@@ -987,11 +987,11 @@ A group is ticked once every task under it is.
   - `vm/functiongraph.nupp`, `vm/lower.nupp`, `programgraph`'s fallback to `functiongraph.compile` and `nativegraph.compile` are deleted.
   - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
 - [ ] `cfg-consumer-contracts` Reconcile remaining graph consumer contracts (**PHASE**)
-  - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer's contract belongs to `gpu-map-kernels`, which builds it over the evaluator's graph.
+  - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer's contract belongs to the partial-evaluation compiler's `gpu-map-kernels`, which builds it over the evaluator's graph.
   - `docs/evidence/graph-consumer-contracts/` lists each resume/recovery and retained cache consumer difference and its resolution, and a test per consumer covers each resolved difference.
 - [ ] `cfg-retire-legacy-lowering` Remove the opcodes and handlers only the legacy emitter used (**PHASE**)
   - Door: one-way: removing legacy-only opcode handlers and admission entries makes the runtime reject images that use those instructions.
-  - Following [Retiring legacy opcodes](#retiring-legacy-opcodes), remove the unused definitions in `vm/opcodes.nupp`, their handler cases, admission entries and graph signatures across their consumers, and regenerate derived tables from their source.
+  - Use the [opcode retirement design](#retiring-legacy-opcodes) to remove unused definitions in `vm/opcodes.nupp`, handler cases, admission entries, and graph signatures across their consumers. Regenerate derived tables from their source.
   - Keep supported archived image decoding and dedicated rejection coverage. Exercise retained fixtures, prove cold self-build and core fixpoint, and verify that the shipped opcode IDs stay fixed.
 - [ ] `derived-aot-cold-load` Derive authoritative bytecode in the loader (**PHASE**)
   - The loader derives authoritative bytecode with the same evaluator and policy.

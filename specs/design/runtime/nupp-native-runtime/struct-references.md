@@ -9,7 +9,7 @@ category: Language
 
 The reference, assignment, identity and checked foreign-lifetime rules
 below are the native core's struct design. They start from LuaJIT's struct
-semantics, which Nupp inherited, but LuaJIT is no longer in the toolchain:
+semantics, which Nupp inherited. The core, not LuaJIT, runs Nupp programs:
 check core behavior against this contract and the current fixtures.
 
 Status: adopted design; implementation and migration remain open in the
@@ -242,7 +242,7 @@ release retention; only the declared release operation does. Retention
 must cover every foreign use. It does not make a managed struct's layout
 C-compatible: the exposed storage must independently satisfy the ABI.
 
-Keep pointer-field ephemeron rooting. Test it with the target reachable only
+Root a pointer field's target through its holder. Test it with the target reachable only
 through the holder, separately from testing that a retained handle outlives
 its holder.
 
@@ -288,7 +288,7 @@ stage zero can lower and run them correctly.
 ### Landing order
 
 1. **Escaping address-of:** focused checker fix and tests, preserving
-   valid call borrows, retained handles and pointer-field rooting.
+   valid call borrows and retained handles, with pointer fields rooting their targets.
 2. **Named construction:** the lowering, defaults and zero-fill,
    evaluation-order tests, positional lint and quick fix. Independent of
    managed-field implementation.

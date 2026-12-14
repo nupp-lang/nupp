@@ -7,7 +7,7 @@ projected: true
 
 ## Design
 
-Status: proposed. The native core implements these operations, on the storage the [table and object design](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) describes. The public fill, reserve and capacity proposals still need their own measurements and coverage.
+Status: proposed. The native core will implement these operations on the storage the [table and object design](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) describes. The public fill, reserve and capacity proposals still need their own measurements and coverage.
 
 Improve table allocation, copying, and reuse through constant range filling,
 explicit reservation, and capacity inspection. Preserve Lua 5.5 APIs and reuse
@@ -161,7 +161,7 @@ capacity unless measurements justify an explicit policy.
 
 The public contract follows the
 [main admission rule](nupp-api-on-main.md#admission-rule). The core
-implements it on its Nupp-owned array/hash descriptors and their
+will implement it on its Nupp-owned array/hash descriptors and their
 transactional growth, tracing, weak-table and type-enforcement machinery.
 General tables remain tagged mappings; these APIs do not promise packed
 numeric storage.
