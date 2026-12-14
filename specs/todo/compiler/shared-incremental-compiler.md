@@ -395,7 +395,7 @@ graph TD
   - Isolate any known baseline defects, including the warm standalone check that accepts an invalid field rename, and use the same compiler algorithms in both routes. Measure direct calls against retained state and record whether the upper bound warrants testing transport.
   - `bench/compiler-reuse/shared-state.md` records the direct-call and retained-state measurements and whether the upper bound warrants testing transport. When it does not, the same PR records the stop verdict there, and the stop comment on the phase PR proposes deleting the sharing pilot phase.
 - [ ] `shared-compiler-sharing-pilot` Run the sharing pilot and publish the go/stop verdict (**PHASE**)
-  - [ ] `sharing-transport` Serve the retained compiler to concurrent clients
+  - [x] `sharing-transport` Serve the retained compiler to concurrent clients
     - Measure disposable transport with concurrent clients.
     - A test runs CLI, LSP and MCP clients at once against the disposable local server, with connection, framing, dispatch, serialization and cancellation, and each gets the same replies as a one-shot run.
   - [ ] `sharing-correctness` Pass the correctness gate on shared state

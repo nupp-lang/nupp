@@ -218,7 +218,7 @@ serdecontracttest benchprojectstest benchrunnertest bctest absoluteentrytest
 clitest duplicateclitest coveragereporttest coveragetest clidoctest
 diagnosticgoldentest doctest examplestest explaintest
 referencetest fmtclitest fmtcorpustest inlinepathtest fmttreetest
-associatedtoolingtest lspclitest lsptest repositoryscriptstest
+associatedtoolingtest lspclitest lsptest sharedservertest repositoryscriptstest
 runnertest testtimingstest buildprogresstest buildtest
 ]]
 ):gmatch("%S+") do
