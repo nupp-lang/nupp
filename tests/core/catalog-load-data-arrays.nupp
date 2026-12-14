@@ -1,13 +1,14 @@
 module nupp.core.catalogloaddataarrays
 
--- A loaded chunk's data stack arrays are bounded by their own length, not
--- by the chunk's operands. The chunk the runner compiled beside this program
+-- A loaded chunk's data stack instructions cannot reach the task's data
+-- stack. The chunk the runner compiled beside this program
 -- (catalog-load-data-arrays-chunk) runs as written; then its entry's code
--- is replaced with two one-element reservations and a store and a read of
--- element 2 of the first, which is the second's leading word, its header to
--- any handler given it. Admission cannot tell which reservation a store
--- names, so the chunk loads, and its store ends the program as invalid
--- (STATUS) before anything is written past the first reservation.
+-- is replaced with two one-element arrays and a store to element 2 of the
+-- first, which on the stack would be the second's leading word, its header
+-- to any handler given it. Admission cannot tell which array a store names,
+-- so the chunk loads; its DataNew makes tables, because a loaded chunk's
+-- arrays are never reserved, so the store is an ordinary table store and
+-- the second array is an empty table, not one the chunk forged.
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-load-data-arrays-chunk.chunk"
 
 -- The chunk's header of three words, its artifact's words (guestcatalog):
@@ -27,13 +28,14 @@ const RECORD: {
     values: integer
 } = {words = 15, kind = 2, code = 5, instructions = 6, values = 7}
 const FUNCTION_KIND = 1
--- The opcodes the replacement is made of (corebytecode).
+-- The opcodes the replacements are made of (corebytecode).
 const OPCODE: {
     ret: integer,
+    getIdx: integer,
     dataGet: integer,
     dataPut: integer,
     dataNew: integer
-} = {ret = 56, dataGet = 244, dataPut = 245, dataNew = 246}
+} = {ret = 56, getIdx = 59, dataGet = 244, dataPut = 245, dataNew = 246}
 
 local file = assert(io.open(path, "rb"))
 local chunk: string = file:read("a") or ""
@@ -77,19 +79,6 @@ local function recordAt(id: integer, field: integer): integer
     return HEADER + word(HEADER + DESCRIPTOR.records * WORD) + (id * RECORD.words + field) * WORD
 end
 
--- In a coroutine, which has data stacks: the chunk as written answers its
--- array's element 20.
-local function run(text: string): (boolean, any)
-    local made: any = assert(load(text, "=arrays", "b"))
-
-    return coroutine.resume(coroutine.create(made), 20, 3, 4)
-end
-
-local ran, answer = run(chunk)
-assert(ran and answer == 4, tostring(answer))
-
--- The entry, its key in register 0: r3 and r4 one element each, element 2
--- of r3 stored from the key and read back into r5.
 local entry: integer = -1
 for id = 0, word(HEADER + DESCRIPTOR.owners * WORD) - 1 do
     if word(recordAt(id, RECORD.kind)) == FUNCTION_KIND then
@@ -97,12 +86,36 @@ for id = 0, word(HEADER + DESCRIPTOR.owners * WORD) - 1 do
     end
 end
 assert(entry >= 0 and word(recordAt(entry, RECORD.instructions)) >= 5)
-local forged = put(
-    chunk,
-    recordAt(entry, RECORD.values),
-    bytes(math.max(word(recordAt(entry, RECORD.values)), 6), WORD)
-)
-local code: {string} = {
+
+-- The chunk with its entry's code starting with `code`, the key in register
+-- 1 and a window of six registers at least.
+local function replaced(code: {string}): string
+    local wide = put(
+        chunk,
+        recordAt(entry, RECORD.values),
+        bytes(math.max(word(recordAt(entry, RECORD.values)), 6), WORD)
+    )
+
+    return put(wide, HEADER + word(recordAt(entry, RECORD.code)), table.concat(code))
+end
+
+-- In a coroutine, which has data stacks: what the chunk's entry answers.
+local function run(text: string, key: any): (boolean, any)
+    local made: any = assert(load(text, "=arrays", "b"))
+
+    return coroutine.resume(coroutine.create(made), key, 3, 4)
+end
+
+local score = 0
+
+-- The chunk as written answers its array's element 20.
+local ran, answer = run(chunk, 20)
+if ran and answer == 4 then
+    score += 1
+end
+
+-- Element 2 of a one-element array, stored and read back: a table's.
+const forging = replaced({
     instruction(OPCODE.dataNew, {
         3,
         1
@@ -111,12 +124,32 @@ local code: {string} = {
         4,
         1
     }),
-    instruction(OPCODE.dataPut, {3, 0, 2}),
-    instruction(OPCODE.dataGet, {5, 3, 0, 2, 0}),
+    instruction(OPCODE.dataPut, {3, 1, 2}),
+    instruction(OPCODE.dataGet, {5, 3, 1, 2, 0}),
     instruction(OPCODE.ret, {5})
-}
-forged = put(forged, HEADER + word(recordAt(entry, RECORD.code)), table.concat(code))
-local _, value = run(forged)
+})
+local stored, value = run(forging, 2)
+if stored and value == 2 then
+    score += 2
+end
 
--- Reached only when the store went past the first reservation.
-export const result = value
+-- The second array after that store is an empty table, its key unset.
+const second = replaced({
+    instruction(OPCODE.dataNew, {
+        3,
+        1
+    }),
+    instruction(OPCODE.dataNew, {
+        4,
+        1
+    }),
+    instruction(OPCODE.dataPut, {3, 1, 2}),
+    instruction(OPCODE.getIdx, {5, 4, 1}),
+    instruction(OPCODE.ret, {5})
+})
+local read, missing = run(second, 2)
+if read and missing == nil then
+    score += 4
+end
+
+export const result = score

@@ -2778,7 +2778,16 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         end
         local dst = program.readByte(pc, 1)
         local length = native.word(program.readByte(pc, 2))
-        local array = dataarrays.reserve(native.pointer(ops.state(ctx)), length)
+        -- A loaded chunk's own code, or a body it replaced one with, gets a
+        -- table: only the compiler proves an array never outlives its frame,
+        -- and a chunk is untrusted (chunkadmission).
+        local array: uint64 = 0ULL
+        if native.load64(
+            frame,
+            native.fieldOffset<frames.Frame>("functionId")
+        ) < catalog.initialOwners(native.loadPointer(ctx, context.CATALOG)) then
+            array = dataarrays.reserve(native.pointer(ops.state(ctx)), length)
+        end
         if array == 0ULL then
             array = values.TAG_OBJ | guestscope.newTable(ctx)
         end
