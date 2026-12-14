@@ -93,20 +93,30 @@ On the files the change touches:
 
 ### The differential
 
-Three oracles exist today, and the differential runs each case they
-hold, with no skip list:
+Two tests hold three oracles today, and the differential runs each case
+they hold, with no skip list:
 
 - each `pechunktest` chunk, run through `functiongraph` and again routed
   through the evaluator;
 - each `pechunktest` module instance, as `nupp run` runs it, through
   `functiongraph`, and as the routed build runs it;
-- each `pegraphstagetest` generated program, compiled by the graph stage
-  and run on the interpreter, on arm64, the one host that runs the graph
-  stage today.
+- each of the 60 programs `pegraphstagetest` generates from its seed,
+  under each option set of its first case, compiled by the graph stage
+  and run on the interpreter. This runs on arm64 alone, the one host
+  that runs the graph stage today.
 
-The case lists move into a file both tests and the differential read, so
-a case is never in one and not the other. `pechunktest` and
-`pegraphstagetest` keep running every case when CI selects them.
+`pechunktest`'s chunk and module lists, and `pegraphstagetest`'s seed,
+program count and option sets, move into a file both tests and the
+differential read, so a case is never in one and not the other. Both
+tests keep running every case when CI selects them.
+`pedifferentialtest` stays out: it already runs its 300 seeded programs
+through every evaluator route, with no skip, each time CI selects it.
+
+Each kind of case names the source folders it exercises. Chunks and
+module instances exercise `src/nupp/compiler/pe/` and
+`src/nupp/compiler/vm/`. Graph-stage programs exercise
+`src/nupp/compiler/pe/` and `src/nupp/compiler/s0/`. A change touching
+one of those folders touches that kind's area.
 
 A skip names a case and a written reason, in
 `tests/compiler/pe/differentialskips.lua`. A skipped case still runs:
@@ -128,27 +138,34 @@ for the reviewer.
 
 ### Doors
 
-A change that touches a public surface Nupp ships names it under the
-exact heading `## One-way doors` in the PR body, or in a `Door:` bullet
-of a spec task. The check finds these:
+A change that touches a public surface Nupp ships names it. The check
+finds these, each with the name it goes by:
 
 - an opcode id in `src/nupp/compiler/vm/corebytecode.nupp` or a call id
-  in `src/nupp/compiler/vm/corelibrary.nupp`, added, changed or removed;
+  in `src/nupp/compiler/vm/corelibrary.nupp`, added, changed or
+  removed, by its opcode or call name;
 - an environment variable the code reads (`getenv`) outside `tests/`,
-  added or removed;
+  added or removed, by its name;
 - a name added to or removed from the exports of a standard library
-  module, under `src/` but not `src/nupp/`;
-- a published schema: a line inside a `SCHEMA` table of a CLI command
-  under `src/nupp/tools/cli/`, or a `*.schema.json` file;
-- a script removed from `scripts/` or `bin/`.
+  module, under `src/` but not `src/nupp/`, as `module.name`;
+- a published schema: a line inside a table named `*_SCHEMA` of a CLI
+  command under `src/nupp/tools/cli/`, by the command's file name;
+- a file removed from `bin/`, or from `scripts/` when `docs/` or
+  `README.md` names it, by its path. A script only this repository's
+  hook, CI and agents run is internal.
+
+A flagged change passes when the PR body has the exact heading
+`## One-way doors`, or when a `Door:` bullet of a spec at the head,
+which the spec PR approved or this PR adds, holds its name. A phase PR,
+whose body has no doors section, passes on its spec's bullet.
 
 It only flags that something public changed. Whether the change is a
 one-way door stays with the author and the review. On
 [#796](https://github.com/nupp-lang/nupp/pull/796) the data stack opcode
 ids 244 to 246 shipped with no door named. The hook has no PR body, so
-there the row is a `warn` unless a `Door:` bullet names it. CI holds it
-to the body, and a merge group run, which has no body, leaves the row
-`not run`.
+there a change no `Door:` bullet names is a `warn`. CI holds it to the
+body too, and a merge group run, which has no body, checks only the
+bullets.
 
 ### Test strength
 
@@ -173,10 +190,13 @@ tests passed there.
 ### Review
 
 Lens-review reads `.github/review.md` at the base as the repository's
-own review rules. It says where to read each check's row and how to use
-it: an area a passing check owns needs no second look, and an area whose
-check failed, is missing or did not run is reviewed as before. Capped
-and skipped differential cases stay review's to weigh.
+own review rules, and applies its own brief where the two conflict. The
+file says where to read each check's row and how to use it: a passing
+row is evidence the review cites instead of redoing its work, and an
+area whose check failed, is missing or did not run is reviewed as
+before. Capped and skipped differential cases stay review's to weigh.
+The file can add rules, not drop one the brief requires, so it gives
+the brief's own checks, such as `graph` on a spec PR, no exemption.
 
 ### Doors this spec opens
 
@@ -233,19 +253,20 @@ graph TD
     - The PR body gives each row's measured seconds in the hook on this repository's Mac and in the PR's own `Author checks` job.
 - [ ] `author-checks-behavior` Check wrong results, doors and test strength before review (**PHASE**)
   - [ ] `author-checks-differential` Run the chunk, module and graph-stage differential with no skip list
-    - The case lists of `pechunktest` and `pegraphstagetest` live in one file that both tests and the differential read.
+    - `pechunktest`'s chunk and module lists and `pegraphstagetest`'s seed, program count and option sets live in one file that both tests and the differential read.
+    - A case's area is the source folders its kind names in the design, and a change touching one runs that kind first.
     - A skip in `tests/compiler/pe/differentialskips.lua` needs a reason, every skip is listed in the summary, and a skipped case that passes fails the run.
     - A PR or merge group run spends at most 60 s on cases, runs touched areas first and then an order seeded by the head commit, and lists every case it did not reach; the nightly run and a dispatch run every case.
     - It runs in its own job after `build-linux`, beside the integration legs, and `required-ci` requires it.
     - A test covers the order, the cap, the listing of cases not run and each skip rule, in process.
   - [ ] `author-checks-doors` Flag a public change with no door named
-    - The runner flags each public change the design lists and fails, on a PR, when the body has no `## One-way doors` heading and no added `Door:` bullet names it.
-    - A test covers each kind of change, a body that names it, and a merge group run.
+    - The runner flags each public change the design lists, by its name, and fails it on a PR when the body has no `## One-way doors` heading and no `Door:` bullet of a spec at the head holds its name.
+    - A test covers each kind of change, a body with the heading, a phase PR whose spec's bullet names the change, and a merge group run.
   - [ ] `author-checks-test-strength` Make each new test fail on the base
     - A CI job beside the builds runs each new case on the base commit with the change's test files, and a case that passes there fails the row unless marked `-- base-passes: REASON`.
     - The job stops at 15 minutes and lists what it did not reach, and its summary has a diff coverage row that is `not run` and says why.
     - A test covers how new cases are found, the marker, and a change to test files only.
   - [ ] `author-checks-review-rules` Tell review what the checks own
-    - `.github/review.md` names where each check's row is read, says an area a passing check owns needs no second look, and says an area whose check failed, is missing or did not run is reviewed as before.
+    - `.github/review.md` names where each check's row is read, says a passing row is evidence the review cites instead of redoing its work, and says an area whose check failed, is missing or did not run is reviewed as before.
   - [ ] `author-checks-behavior-measure` Measure the checks this phase adds
     - The PR body gives the measured time of the differential, door and test strength rows in the PR's own CI run.

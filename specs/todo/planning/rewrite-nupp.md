@@ -77,6 +77,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, and the minimal `io.window`. It has no gate. |
 | [simd-and-wasm-packs](../testing/simd-and-wasm-packs.md#design) | 3 | SIMD and Wasm conformance packs, once the owned backend selects SIMD and a Wasm emitter exists. |
 | [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | 3 | Project dependencies and workspace manifests. |
+| [author-checks](../testing/author-checks.md#design) | Any | Checks that run before review. It has no gate. |
 
 These design records have no tasks of their own. The spec that owns their
 work lands them.
@@ -158,6 +159,9 @@ graph TD
   end
   subgraph device["Device track, starts now"]
     device_track["device-track"]
+  end
+  subgraph checks["Author checks, start now"]
+    author_checks["author-checks"]
   end
   subgraph stage1["Stage 1: compiler, build and CI speed"]
     partial_evaluation_compiler["partial-evaluation-compiler"]
