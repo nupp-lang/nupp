@@ -79,7 +79,7 @@ local CONSTRUCTS = {"nupp.runtime.core.cellservice.construct", "nupp.runtime.cor
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
 -- The fewest units the evaluator builds: the count only goes up.
-local FLOOR = 1544
+local FLOOR = 1600
 
 local routed
 
