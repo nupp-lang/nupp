@@ -234,7 +234,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `author-checks-text` Run the existing checks and a spec and doc lint before review (**PHASE**)
+- [x] `author-checks-text` Run the existing checks and a spec and doc lint before review (**PHASE**)
   - [x] `author-checks-runner` Add `scripts/author-checks`, which runs each check under a time bound and prints one table
     - `scripts/author-checks` runs under LuaJIT and under `./bin/nupp run`, and prints one row per check with its result, its measured seconds and what it skipped.
     - A check past its bound stops, its row is `not run` and names what it did not reach, and the runner exits 1 only on a `fail`.
@@ -249,7 +249,7 @@ graph TD
     - The runner runs `graph` on each changed spec under `specs/todo/`, and on a PR checks the body's task graph section or phase checklist, as the design says.
     - It checks relative links and anchors, backticked paths, removed export names in docs, history notes in specs and ticked tasks, and fails only on the change's own problems.
     - A test covers each check with a fixture that passes, one that fails and one whose problem is already on the base.
-  - [ ] `author-checks-text-measure` Measure the text checks
+  - [x] `author-checks-text-measure` Measure the text checks
     - The PR body gives each row's measured seconds in the hook on this repository's Mac and in the PR's own `Author checks` job.
 - [ ] `author-checks-behavior` Check wrong results, doors and test strength before review (**PHASE**)
   - [ ] `author-checks-differential` Run the chunk, module and graph-stage differential with no skip list
