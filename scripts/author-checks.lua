@@ -1,5 +1,5 @@
 -- The author checks: the checks a change can pass before review, each under
--- a hard time bound, as one table. specs/todo/testing/author-checks.md is
+-- a hard time bound, as one table. specs/done/testing/author-checks.md is
 -- the design; `scripts/author-checks` is how it is run.
 --
 --   scripts/author-checks [BASE] [--head COMMIT] [--body FILE] [--summary FILE]

@@ -1,4 +1,4 @@
--- The differential (specs/todo/testing/author-checks.md, "The
+-- The differential (specs/done/testing/author-checks.md, "The
 -- differential"): every case of the shared lists (differentialcases.lua),
 -- each run through two lowerings that must answer the same, with no skip
 -- list. A skip names a case and a written reason in differentialskips.lua;
