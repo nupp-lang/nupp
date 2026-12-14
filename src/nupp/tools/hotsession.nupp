@@ -340,8 +340,8 @@ end
 
 -- The build's own interface digest, so a change the build would recompile a
 -- reader for is one the session restarts for, and nothing less.
-local function interfaceFingerprint(moduleType, exports)
-    return buildModules.interfaceHash(moduleType, exports, nil)
+local function interfaceFingerprint(moduleType, exports, moduleName: string)
+    return buildModules.interfaceHash(moduleType, exports, nil, nil, moduleName)
 end
 
 --- The C declarations a module's code refers to, keyed the way `cDeclarations`
@@ -783,7 +783,7 @@ function Session:semanticSnapshot(path, checked, module)
         snapshot.modules[
             currentModule
         ] = {
-            fingerprint = interfaceFingerprint(result.moduleType, result.exports),
+            fingerprint = interfaceFingerprint(result.moduleType, result.exports, currentModule),
             label = currentModule,
             path = currentPath,
             cFingerprint = cFingerprint,
@@ -876,7 +876,10 @@ function Session:semanticSnapshot(path, checked, module)
                 if bundled then
                     snapshot.modules[
                         dependency
-                    ] = {fingerprint = interfaceFingerprint(bundled.type, bundled.exports), label = dependency,}
+                    ] = {
+                        fingerprint = interfaceFingerprint(bundled.type, bundled.exports, dependency),
+                        label = dependency,
+                    }
                 end
             end
         end

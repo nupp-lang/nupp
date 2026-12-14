@@ -482,9 +482,12 @@ local function slotOf(state: voidptr, word: uint64): uint64
 end
 
 -- The checkpoint tests' way to put data on the stacks of the coroutine
--- `state` runs (hostcalls.snapshotdatastack), until placement does
--- (`scoped-storage-task-stack-first-kind`). shortcut: a test probe, not a
--- language feature; delete it once placement puts data there. PROBE_PUSH
+-- `state` runs (hostcalls.snapshotdatastack), raw bytes included, which
+-- placement (`scoped-storage-task-stack-first-kind`) never reserves.
+-- shortcut: a test probe, not a
+-- language feature, which only compiler-built code reaches (gueststep
+-- refuses a loaded chunk's call); delete it once the language puts data on
+-- the raw stack, so a placed value can stand in for each raw check. PROBE_PUSH
 -- reserves a 16-byte slot on each stack, puts `value` in the values slot and
 -- its integer bits (0 for any other value) in the raw one, and answers a
 -- reference to the values slot, which only PROBE_VALUE and PROBE_RAW read:

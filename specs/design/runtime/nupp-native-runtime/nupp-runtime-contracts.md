@@ -21,12 +21,11 @@ core form, the partial evaluator turns it into the shared graph, the
 [graph stage](../../../todo/compiler/partial-evaluation-compiler.md#graph-stage)
 specializes native graphs, and the
 [owned backend](../../compiler/partial-evaluation-compiler/nupp-owned-backend.md#design)
-emits the code. Three older parts are still in the tree until their
+emits the code. Two older parts are still in the tree until their
 partial-evaluation-compiler tasks land: `functiongraph`, for the runtime's
 native units and functions the evaluator refuses (`derived-aot-delete`);
-copy-and-patch stitching, which is what tier-up enters today
-(`graph-retire-stitching`); and generated C, which builds the runtime
-(`delete-cemit`). No guest code is compiled ahead of time until
+and generated C, which builds the runtime (`delete-cemit`). No running
+program enters compiled code until `graph-retire-stitching`. No guest code is compiled ahead of time until
 `guest-aot`.
 
 How to read the older terms in the sections below:
@@ -598,8 +597,9 @@ the interpreter resumes. There is one compiled tier: a
 function's handler graphs specialized on its bytecode by the graph stage and
 lowered by the owned backend, at build time into the bundle or at run time
 after a counter trips. Both are entered the same way and leave through the
-same exits. Until `graph-retire-stitching` lands, tier-up enters
-copy-and-patch stitched templates instead. Compiled code speculates on call
+same exits. Until `graph-retire-stitching` lands, tier-up compiles
+nothing: the counter counts nothing and a hot loop goes on interpreting.
+Compiled code speculates on call
 targets and hot paths in typed code, never on the tag, shape or metamethods
 of an `any` value. Loading code that breaks a call target compiled code
 assumed invalidates that code, and frames running it leave through its

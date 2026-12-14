@@ -1,0 +1,178 @@
+module nupp.core.catalogloaddataescape
+
+-- A loaded chunk's data stack array that outlives its frame. The chunk the
+-- runner compiled beside this program (catalog-load-data-arrays-chunk) has
+-- its entry's code replaced twice: once to return a one-element DataNew
+-- array, once to return a table holding one. The compiler proves its own
+-- arrays never leave their block; a chunk proves nothing, so its arrays are
+-- tables, and reading them after their frame returned, after the stack
+-- below them was reserved again, after a collection and after their task
+-- ended, answers what was stored.
+const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-load-data-arrays-chunk.chunk"
+
+-- The chunk's header of three words, its artifact's words (guestcatalog):
+-- the descriptor's and a function record's, by field.
+const HEADER = 24
+const WORD = 8
+const INSTRUCTION = 16
+const DESCRIPTOR: {
+    owners: integer,
+    records: integer
+} = {owners = 2, records = 4}
+const RECORD: {
+    words: integer,
+    kind: integer,
+    code: integer,
+    instructions: integer,
+    values: integer
+} = {words = 15, kind = 2, code = 5, instructions = 6, values = 7}
+const FUNCTION_KIND = 1
+-- The opcodes the replacements are made of (corebytecode).
+const OPCODE: {
+    ret: integer,
+    newTable: integer,
+    setIdx: integer,
+    dataPut: integer,
+    dataNew: integer
+} = {ret = 56, newTable = 58, setIdx = 60, dataPut = 245, dataNew = 246}
+
+local file = assert(io.open(path, "rb"))
+local chunk: string = file:read("a") or ""
+file:close()
+
+-- The little-endian word at byte `at` (from zero) of `chunk`.
+local function word(at: integer): integer
+    local value: integer = 0
+    for index = WORD, 1, -1 do
+        value = (value << 8) | chunk:byte(at + index)
+    end
+
+    return value
+end
+
+local function bytes(value: integer, count: integer): string
+    local out: {string} = {}
+    for index = 1, count do
+        out[index] = string.char((value >> ((index - 1) * 8)) & 255)
+    end
+
+    return table.concat(out)
+end
+
+-- `s` with `replacement` over its bytes from `at` on.
+local function put(s: string, at: integer, replacement: string): string
+    return s:sub(1, at) .. replacement .. s:sub(at + #replacement + 1)
+end
+
+-- An instruction of opcode `op` and operand bytes `operands`.
+local function instruction(op: integer, operands: {integer}): string
+    local out: {string} = {string.char(op)}
+    for _, operand in ipairs(operands) do
+        out[#out + 1] = string.char(operand)
+    end
+
+    return table.concat(out) .. string.rep("\0", INSTRUCTION - 1 - #operands)
+end
+
+local function recordAt(id: integer, field: integer): integer
+    return HEADER + word(HEADER + DESCRIPTOR.records * WORD) + (id * RECORD.words + field) * WORD
+end
+
+local entry: integer = -1
+for id = 0, word(HEADER + DESCRIPTOR.owners * WORD) - 1 do
+    if word(recordAt(id, RECORD.kind)) == FUNCTION_KIND then
+        entry = id
+    end
+end
+assert(entry >= 0 and word(recordAt(entry, RECORD.instructions)) >= 5)
+
+-- The chunk's entry, with its code starting with `code`: the key in
+-- register 1, the item in register 2, a window of six registers at least.
+local function replaced(code: {string}): any
+    local wide = put(
+        chunk,
+        recordAt(entry, RECORD.values),
+        bytes(math.max(word(recordAt(entry, RECORD.values)), 6), WORD)
+    )
+
+    local made: any = assert(
+        load(put(wide, HEADER + word(recordAt(entry, RECORD.code)), table.concat(code)), "=escape", "b")
+    )
+
+    return made
+end
+
+-- An array of the item, returned.
+const returns: any = replaced({
+    instruction(OPCODE.dataNew, {
+        3,
+        1
+    }),
+    instruction(OPCODE.dataPut, {
+        3,
+        2,
+        1
+    }),
+    instruction(OPCODE.ret, {3})
+})
+-- A table holding an array of the item at the key, returned.
+const keeps: any = replaced({
+    instruction(OPCODE.newTable, {
+        4
+    }),
+    instruction(OPCODE.dataNew, {
+        3,
+        1
+    }),
+    instruction(OPCODE.dataPut, {3, 2, 1}),
+    instruction(OPCODE.setIdx, {4, 1, 3}),
+    instruction(OPCODE.ret, {4})
+})
+
+-- A compiled block's own array, twenty elements: on a task's data stack,
+-- where the chunk's returned frames were.
+local function pick(key: any, a: any, b: any): any
+    local items: {any} = {a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b}
+    return items[key]
+end
+
+local function holds(array: any, item: string): boolean
+    return type(array) == "table" and array[1] == item
+end
+
+local item = string.rep("left", 40)
+local other = string.rep("right", 40)
+local score = 0
+local returned: any = nil
+local held: any = nil
+local thread = coroutine.create(function(): boolean
+    returned = returns(1, item .. "!")
+    held = keeps(1, other .. "!")
+    local fresh = holds(returned, item .. "!") and holds(held[1], other .. "!")
+    -- The stack the chunk's frames used, reserved again and overwritten.
+    local reused = true
+    for turn = 1, 100 do
+        reused = reused and pick(turn % 20 + 1, turn, turn) == turn
+    end
+    coroutine.yield(fresh and reused)
+    collectgarbage("collect")
+
+    return holds(returned, item .. "!") and holds(held[1], other .. "!")
+end)
+local ok, fresh = coroutine.resume(thread)
+if ok and fresh == true then
+    score += 1
+end
+local finished, later = coroutine.resume(thread)
+if finished and later == true and coroutine.status(thread) == "dead" then
+    score += 2
+end
+-- After the task that made them is gone and its stacks given back.
+thread = nil
+collectgarbage("collect")
+collectgarbage("collect")
+if holds(returned, item .. "!") and holds(held[1], other .. "!") then
+    score += 4
+end
+
+export const result = score

@@ -271,7 +271,11 @@ end
 --- keeps renaming one from reading as a changed interface.
 local type Binders = {
     order: {[any]: integer},
-    count: integer
+    count: integer,
+
+    --- Every nominal the fingerprint named, in the order it named them, when the
+    --- caller wants their members as well.
+    nominals: {any}?
 }
 
 local function binderFingerprint(binder: any, binders: Binders, prefix: string): string
@@ -300,6 +304,17 @@ local function constFingerprint(term: ConstTerm?, binders: Binders): string
     end
 
     return "constop(" .. term.operation .. ":" .. table.concat(operands, ",") .. ")"
+end
+
+--- A nominal's declaration as a fingerprint names it: its kind, the module that
+--- declares it and its name. Two modules can each declare a record of one name with
+--- different members, so the name alone leaves a reader replayed when an interface
+--- swaps one for the other. A nominal no module claims is the checked module's own.
+local function nominalDeclaration(nominal: any): string
+    local declared = nominal.origin or nominal
+    local owner = declared.moduleName or declared.hoistedModule
+
+    return tostring(declared.declKind) .. ":" .. (owner and tostring(owner) .. "." or "") .. tostring(declared.name)
 end
 
 local typeFingerprint: function(Type?, {[Type]: boolean}?, Binders?): string
@@ -334,7 +349,7 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
         return "nil"
     end
     active = active or {}
-    binders = binders or {order = {}, count = 0}
+    binders = binders or ({order = {}, count = 0} as Binders)
     if active[t] then
         -- Only some tags carry a name. One that does not is identified by its tag,
         -- which every type has, and asking is what the cast is for.
@@ -345,17 +360,14 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
     local tag, value = t.tag, nil
     if tag == "nominal" then
         -- A nominal is its declaration: one identity per declaration, never shared with
-        -- another of the same shape. So naming the declaration identifies it
-        -- completely, and its members are deliberately not expanded here.
+        -- another of the same shape. So naming the declaration identifies it, and its
+        -- members are deliberately not expanded here.
         --
-        -- Expanding them is not merely redundant, it does not terminate usefully: a
-        -- member's type reaches other nominals, whose members reach further, and
-        -- fingerprinting this compiler that way runs out of memory. A changed record
-        -- is caught by the keyed project-index dependency of each module that read it.
-        --
-        -- This loop used to read `t.fields`, which nominals stopped having when the
-        -- member map was renamed to `byname`, so it had been contributing nothing for
-        -- some time. Saying so is the fix; putting the members back in is not.
+        -- Expanding them in place does not terminate usefully: a member's type
+        -- reaches other nominals, whose members reach further, and fingerprinting
+        -- this compiler that way runs out of memory. Yet a reader depends on them, so
+        -- the nominal is recorded here when the caller collects them, and
+        -- `nominalMembersFingerprint` lists each declaration's members once.
         local arguments = {}
         for _, argument in ipairs(t.typeArgs or {}) do
             arguments[#arguments + 1] = typeFingerprint(argument, active, binders)
@@ -366,9 +378,13 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
         for _, argument in ipairs(t.constArgs or {}) do
             arguments[#arguments + 1] = constFingerprint(argument, binders)
         end
-        value = "nominal(" .. tostring(
-            t.declKind
-        ) .. ":" .. tostring(t.name) .. (#arguments > 0 and "<" .. table.concat(arguments, ",") .. ">" or "") .. ")"
+        value = "nominal(" .. nominalDeclaration(
+            t
+        ) .. (#arguments > 0 and "<" .. table.concat(arguments, ",") .. ">" or "") .. ")"
+        local named = binders.nominals
+        if named then
+            named[#named + 1] = t
+        end
     elseif tag == "shape" then
         local fields = {}
         for _, field in ipairs(t.fields or {}) do
@@ -577,38 +593,131 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
     return value
 end
 
---- What a module's readers depend on, as a digest: its type, the definition
+--- The members of each nominal an interface reaches that its own module declares, at
+--- any depth, and the modules that declare the rest.
+---
+--- A fingerprint names a nominal by its declaration and leaves its members out, so
+--- renaming a record's field left the interface unchanged, and a warm check replayed
+--- a module that reads the old field through a function's return type, or through a
+--- field of a record that type holds. A declaration of this module is listed once,
+--- with the nominals its members name queued rather than expanded in place, which is
+--- what keeps this bounded, a cycle of declarations included. A declaration of
+--- another module is only named, and its module returned: that module's own
+--- interface lists its members, and a reader is rechecked when it changes
+--- (`interfaceReaches`). Listing every declaration an interface reaches in every
+--- module that reaches it is what made this cost a third of a cold check.
+local function nominalMembersFingerprint(nominals: {any}, moduleName: string?): (string, {string})
+    local items, seen, foreign, declaring = {}, {}, {}, {}
+    local at: integer = 1
+    while at <= #nominals do
+        -- An instantiation lists its declaration's members, so a generic one is
+        -- listed once however many ways it is applied.
+        local nominal = nominals[at].origin or nominals[at]
+        at = at + 1
+        local owner = nominal.moduleName or nominal.hoistedModule
+        if seen[nominal] then
+            -- Already listed or already named.
+        elseif owner ~= nil and owner ~= moduleName then
+            seen[nominal] = true
+            if not foreign[owner] then
+                foreign[owner] = true
+                declaring[#declaring + 1] = owner
+            end
+        else
+            seen[nominal] = true
+            local members = {}
+
+            local function add(label: string, member: any)
+                local binders: Binders = {order = {}, count = 0, nominals = nominals}
+                members[#members + 1] = label .. ":" .. typeFingerprint(member, nil, binders)
+            end
+
+            for _, field in ipairs({"byname", "writeByname", "staticByname", "staticWriteByname", "metamethods"}) do
+                for name, member in pairs(nominal[field] or {}) do
+                    add(field .. "." .. name, member)
+                end
+            end
+            for _, field in ipairs({"indexReadKey", "indexReadValue", "indexWriteKey", "indexWriteValue"}) do
+                if nominal[field] then
+                    add(field, nominal[field])
+                end
+            end
+            for j, supertype in ipairs(nominal.supertypes or {}) do
+                add("is." .. j, supertype)
+            end
+            table.sort(members)
+            items[#items + 1] = nominalDeclaration(nominal) .. "{" .. table.concat(members, ",") .. "}"
+        end
+    end
+    table.sort(items)
+    table.sort(declaring)
+
+    return table.concat(items, "\0"), declaring
+end
+
+--- What a module's readers depend on: `hash`, a digest of its type, the members of
+--- every nominal of its own that type or an exported type reaches, the definition
 --- metadata that changes how an export may be used (deprecations, comptime-only
 --- aliases), the nominal, derive and comptime-function fingerprints the checker
---- publishes beside it. An external
---- module adds its source hash, since nothing else of a declaration file is
---- recorded.
+--- publishes beside it. An external module adds its source hash, since nothing else
+--- of a declaration file is recorded. `modules` names, sorted, each other module
+--- whose nominals the interface reaches, whose own interface covers their members.
 ---
 --- The one function for it, so the build's records and the hot session's
 --- snapshots cannot disagree about what an interface change is.
+function modules.interface(
+    moduleType: Type?,
+    exports: any,
+    externalSourceHash: string?,
+    digest: (function(string): string)?,
+    moduleName: string?
+): {
+    hash: string,
+    modules: {string}
+}
+    exports = exports or {}
+    local binders: Binders = {order = {}, count = 0, nominals = {}}
+    local surface = {typeFingerprint(moduleType, nil, binders)}
+    local typeNames = {}
+    for name in pairs(exports.types or {}) do
+        typeNames[#typeNames + 1] = name
+    end
+    table.sort(typeNames)
+    for _, name in ipairs(typeNames) do
+        surface[#surface + 1] = name .. "=" .. typeFingerprint(exports.types[name], nil, binders)
+    end
+    local members, declaring = nominalMembersFingerprint(binders.nominals or {}, moduleName)
+
+    return {
+        hash = (
+            digest or hash.digest
+        )(
+            table.concat(
+                surface,
+                "\0"
+            ) .. "\0members\0" .. members .. "\0definitions\0" .. exportDefinitionFingerprint(
+                exports
+            ) .. "\0nominal-callables:" .. (
+                exports.nominalEffectFingerprint or ""
+            ) .. "\0derives:" .. (
+                exports.deriveInterfaceFingerprint or ""
+            ) .. "\0comptime-functions:" .. (
+                exports.comptimeFunctionFingerprint or ""
+            ) .. (externalSourceHash and ("\0" .. externalSourceHash) or "")
+        ),
+        modules = declaring,
+    }
+end
+
+--- `modules.interface`'s digest alone.
 function modules.interfaceHash(
     moduleType: Type?,
     exports: any,
     externalSourceHash: string?,
-    digest: (function(string): string)?
+    digest: (function(string): string)?,
+    moduleName: string?
 ): string
-    exports = exports or {}
-
-    return (
-        digest or hash.digest
-    )(
-        typeFingerprint(
-            moduleType
-        ) .. "\0definitions\0" .. exportDefinitionFingerprint(
-            exports
-        ) .. "\0nominal-callables:" .. (
-            exports.nominalEffectFingerprint or ""
-        ) .. "\0derives:" .. (
-            exports.deriveInterfaceFingerprint or ""
-        ) .. "\0comptime-functions:" .. (
-            exports.comptimeFunctionFingerprint or ""
-        ) .. (externalSourceHash and ("\0" .. externalSourceHash) or "")
-    )
+    return modules.interface(moduleType, exports, externalSourceHash, digest, moduleName).hash
 end
 
 --- A path as a progress line should say it: relative to the project root, so a
@@ -659,6 +768,10 @@ local function copyModuleRecord(record)
     for _, name in ipairs(record.runtimeModules or {}) do
         runtimeModules[#runtimeModules + 1] = name
     end
+    local interfaceModules = jsonArray({} as {string})
+    for _, name in ipairs(record.interfaceModules or {}) do
+        interfaceModules[#interfaceModules + 1] = name
+    end
     local externalInputs = jsonArray({} as {any})
     for _, input in ipairs(record.externalInputs or {}) do
         externalInputs[#externalInputs + 1] = {path = input.path, fingerprint = input.fingerprint}
@@ -685,6 +798,7 @@ local function copyModuleRecord(record)
         sourcePath = record.sourcePath,
         sourceHash = record.sourceHash,
         interfaceHash = record.interfaceHash,
+        interfaceModules = interfaceModules,
         checkInterfaces = record.checkInterfaces,
         artifactHash = record.artifactHash,
         dependencies = dependencies,
@@ -1059,15 +1173,18 @@ function modules.compileChecked(job: modules.CompileJob): modules.Compiled
         end
     end
     local checkedExports = result.exports or {}
+    local surface = modules.interface(
+        result.moduleType,
+        checkedExports,
+        external and job.sourceHash or nil,
+        job.contentDigest,
+        name
+    )
     local record = {
         sourcePath = path,
         sourceHash = job.sourceHash,
-        interfaceHash = modules.interfaceHash(
-            result.moduleType,
-            checkedExports,
-            external and job.sourceHash or nil,
-            job.contentDigest
-        ),
+        interfaceHash = surface.hash,
+        interfaceModules = jsonArray(surface.modules),
         artifactHash = artifactHash,
         dependencies = jsonArray(depNames),
         runtimeModules = runtimeModules,
@@ -1921,7 +2038,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                 stable({
                     path,
                     sourceContentHash(path),
-                    modules.interfaceHash(checked.moduleType, checked.exports, nil, contentDigest),
+                    modules.interfaceHash(checked.moduleType, checked.exports, nil, contentDigest, name),
                     checked.diags,
                 })
             )
@@ -1931,9 +2048,48 @@ local function buildModules(root: string, outDir: string, config: Config, target
         return saved
     end
 
+    --- The modules whose interface reaches, through the nominals it names, a module
+    --- whose interface changed in this run, that module included. A reader can read
+    --- a field of a record declared two modules away, through a value of a record
+    --- the module it requires declares, so a changed interface rechecks the readers
+    --- of every module that reaches it, not only of itself. A module with no record
+    --- here was not checked by this run, so it cannot have changed under one.
+    local function interfaceReaches(): {[string]: boolean}
+        local readers: {[string]: {string}} = {}
+        local reached: {[string]: boolean} = {}
+        local pending: {string} = {}
+        for _, name in ipairs(order) do
+            local record = records[name]
+            if record then
+                for _, declaring in ipairs(record.interfaceModules or {}) do
+                    local those = readers[declaring] or {}
+                    readers[declaring] = those
+                    those[#those + 1] = name
+                end
+                local previous = oldState.modules[name]
+                if not previous or record.interfaceHash ~= previous.interfaceHash then
+                    reached[name] = true
+                    pending[#pending + 1] = name
+                end
+            end
+        end
+        while #pending > 0 do
+            local name = table.remove(pending) as string
+            for _, reader in ipairs(readers[name] or {}) do
+                if not reached[reader] then
+                    reached[reader] = true
+                    pending[#pending + 1] = reader
+                end
+            end
+        end
+
+        return reached
+    end
+
     local invalidated = true
     while invalidated do
         invalidated = false
+        local reaches = interfaceReaches()
         for _, name in ipairs(order) do
             local record = records[name]
             if reused[name] and record and not carriedRuntime[name] then
@@ -1951,7 +2107,11 @@ local function buildModules(root: string, outDir: string, config: Config, target
                                 dependencyChanged = true
                                 break
                             end
-                        elseif not current or not previous or current.interfaceHash ~= previous.interfaceHash then
+                        elseif not current
+                            or not previous
+                            or current.interfaceHash ~= previous.interfaceHash
+                            or reaches[depName]
+                        then
                             dependencyChanged = true
                             break
                         end

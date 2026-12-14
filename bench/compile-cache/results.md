@@ -171,7 +171,7 @@ edit under `src/`), so they come from a later base than the table above:
 ## Reproduce
 
 ```sh
-SUITES="serdetest jsonfuseddifferentialtest jsonfacadedefaulttest jsonpolicytest eventstest eventschecktest nettest tlstest uritest coregraphcodectest neutralpolicytest pestitchtest"
+SUITES="serdetest jsonfuseddifferentialtest jsonfacadedefaulttest jsonpolicytest eventstest eventschecktest nettest tlstest uritest coregraphcodectest neutralpolicytest"
 NUPP_TEST_MODULE_CACHE=0 ./bin/nupp test --fresh --jobs=6 --json $SUITES
 dir=$(mktemp -d)
 NUPP_CORE_MODULE_CACHE=$dir ./bin/nupp test --fresh --jobs=6 --json $SUITES   # cold
@@ -179,3 +179,7 @@ NUPP_CORE_MODULE_CACHE=$dir ./bin/nupp test --fresh --jobs=6 --json $SUITES   # 
 ```
 
 Add `NUPP_COMPILE_CACHE_VERIFY=1` and a fresh directory for the verify pair.
+
+The tables above also ran `pestitchtest`, which was deleted with the
+stitcher (`nupp.compiler.pe.stitch`), so its rows and the run totals that
+include it cannot be measured again.

@@ -1,0 +1,9 @@
+module nupp.core.catalogloaddataarrayschunk
+
+-- The binary chunk catalog-load-data-arrays alters, compiled as a program of
+-- its own: its entry reads an array it proves its own, twenty elements long,
+-- which a coroutine keeps on its data stack (NUPP_TASK_STACKS).
+export const result = function(key: any, a: any, b: any): any
+    local items: {any} = {a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b}
+    return items[key]
+end

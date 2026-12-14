@@ -269,7 +269,8 @@ export function narrowAgainstLiteral(p: Mixed*): uint64
 end
 
 -- A narrow variable written a literal and then a narrow field: the
--- evaluator refuses it, and `functiongraph` builds it.
+-- literal is a constant of the variable's kind, as `functiongraph` lowers
+-- it, so both writes are of the one kind.
 export function narrowWrittenTwice(p: Mixed*): uint64
     @unsafe do
         local n: uint32 = 0
@@ -421,5 +422,329 @@ export function negatedAbsentParameter(p: Link*?): uint64
         end
 
         return 7ULL
+    end
+end
+
+local struct Held
+    word: uint64
+    count: uint64
+end
+
+-- A struct this module declares, made in the unit's frame from a value
+-- only a run knows and read back through its address.
+export function localStruct(word: uint64): uint64
+    local storage = Held(word, 3ULL)
+    @unsafe do
+        local held = storage as Held*
+
+        return held.word + held.count
+    end
+end
+
+cdef function nupp_pe_units_flag(word: int64, flag: int32): uint64
+
+-- A literal passed where a foreign function takes 32 bits.
+export function narrowLiteral(p: Mixed*): uint64
+    @unsafe do
+        return nupp_pe_units_flag(p.wide, 1)
+    end
+end
+
+cdef function nupp_pe_units_narrow(word: int64): uint32
+cdef function nupp_pe_units_count(count: uint32): uint64
+
+-- A foreign function's 32-bit result widened by a cast, held by a name
+-- and passed on at that width, and assigned to a name a literal began.
+export function narrowResult(p: Mixed*): uint64
+    @unsafe do
+        return nupp_pe_units_narrow(p.wide) as uint64
+    end
+end
+
+export function narrowBinding(p: Mixed*): uint64
+    @unsafe do
+        local kept = nupp_pe_units_narrow(p.wide)
+
+        return nupp_pe_units_count(kept)
+    end
+end
+
+export function narrowAssigned(p: Mixed*): uint64
+    @unsafe do
+        local kept: uint32 = 0
+        if p.wide ~= 0 then
+            kept = nupp_pe_units_narrow(p.wide)
+        end
+
+        return nupp_pe_units_count(kept)
+    end
+end
+
+export struct Pair
+    first: Link*
+    second: Link*
+end
+
+-- A typed pointer two paths merge, read in the blocks after the one that
+-- merges it, and one a loop merges, read in the loop's blocks.
+export function mergedPointer(pair: Pair*, word: uint64): uint64
+    @unsafe do
+        local chosen = pair.first
+        if word == 7ULL then
+            chosen = pair.second
+        end
+        if chosen.value == 1ULL then
+            return 2ULL
+        end
+
+        return chosen.value
+    end
+end
+
+export function mergedInLoop(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local at = pair.first
+        local left = count
+        local sum = 0ULL
+        while left ~= 0ULL do
+            if left == 2ULL then
+                at = pair.second
+            end
+            sum = sum + at.value
+            left = left - 1ULL
+        end
+
+        return sum
+    end
+end
+
+-- A merged pointer a loop that leaves it alone reads, and that is read
+-- after the loop; one merged under nested tests in a loop and stored
+-- through after it; two a loop swaps; and one merged again in an inner
+-- loop.
+export function mergedBeforeLoop(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local chosen = pair.first
+        if count == 3ULL then
+            chosen = pair.second
+        end
+        local left = count
+        local sum = 0ULL
+        while left ~= 0ULL do
+            sum = sum + chosen.value
+            left = left - 1ULL
+        end
+
+        return sum + chosen.value
+    end
+end
+
+export function mergedStoredAfterLoop(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local at = pair.first
+        local left = count
+        while left ~= 0ULL do
+            if left ~= 1ULL then
+                if left == 3ULL then
+                    at = pair.second
+                end
+            end
+            left = left - 1ULL
+        end
+        at.value = count + 1ULL
+
+        return pair.first.value + pair.second.value
+    end
+end
+
+export function swappedInLoop(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local a = pair.first
+        local b = pair.second
+        local left = count
+        local sum = 0ULL
+        while left ~= 0ULL do
+            a, b = b, a
+            sum = sum + a.value
+            left = left - 1ULL
+        end
+
+        return sum + b.value
+    end
+end
+
+export function mergedInNestedLoops(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local at = pair.first
+        local outer = count
+        local sum = 0ULL
+        while outer ~= 0ULL do
+            local inner = outer
+            while inner ~= 0ULL do
+                if inner == 2ULL then
+                    at = pair.second
+                end
+                sum = sum + at.value
+                inner = inner - 1ULL
+            end
+            if outer == 3ULL then
+                at = pair.first
+            end
+            outer = outer - 1ULL
+        end
+
+        return sum + at.value
+    end
+end
+
+-- A typed pointer assigned beside another value in one statement.
+export function pairAssigned(pair: Pair*, word: uint64): uint64
+    @unsafe do
+        local at = pair.first
+        local seen = 0ULL
+        if word == 7ULL then
+            at, seen = pair.second, word
+        end
+
+        return at.value + seen
+    end
+end
+
+cdef function nupp_pe_units_signed(word: int64): int32
+
+-- Literals of 32 bits past the half both kinds share: a negated one given
+-- where a foreign function takes an int32, and one above the half given
+-- where one takes a uint32.
+export function negativeLiteral(p: Mixed*): uint64
+    @unsafe do
+        return nupp_pe_units_flag(p.wide, -1) + nupp_pe_units_flag(p.wide, (-2147483648))
+    end
+end
+
+export function highLiteral(p: Mixed*): uint64
+    @unsafe do
+        return nupp_pe_units_count(4294967295) + nupp_pe_units_count(0x80000000)
+    end
+end
+
+-- A name of 32 bits such a literal begins and another is assigned to,
+-- beside a foreign function's result, widened where its sign shows.
+export function negativeBinding(p: Mixed*): uint64
+    @unsafe do
+        local kept: int32 = -1
+        if p.wide == 5 then
+            kept = -2
+        elseif p.wide ~= 0 then
+            kept = nupp_pe_units_signed(p.wide)
+        end
+
+        return nupp_pe_units_flag(p.wide, kept) + (kept as uint64)
+    end
+end
+
+export function highAssigned(p: Mixed*): uint64
+    @unsafe do
+        local kept: uint32 = 7
+        if p.wide == 0 then
+            kept = 4000000000
+        end
+
+        return nupp_pe_units_count(kept) + (kept as uint64)
+    end
+end
+
+-- A value of 32 bits compared with such a literal.
+export function narrowAgainstNegative(p: Mixed*): uint64
+    @unsafe do
+        local kept = nupp_pe_units_signed(p.wide)
+        if kept == -1 then
+            return 1ULL
+        end
+        if kept < -5 then
+            return 3ULL
+        end
+        if p.narrow == 4294967295 then
+            return 4ULL
+        end
+        if p.narrow > 0x80000000 then
+            return 5ULL
+        end
+
+        return 2ULL
+    end
+end
+
+-- What neither lowering builds of 32 bits: a negation that is no literal
+-- written to an int32, and arithmetic on a foreign function's result.
+export function parenNegative(p: Mixed*): uint64
+    @unsafe do
+        local kept: int32 = 0
+        if p.wide == 0 then
+            kept = -(1)
+        end
+
+        return nupp_pe_units_flag(p.wide, kept)
+    end
+end
+
+export function narrowArithmetic(p: Mixed*): uint64
+    @unsafe do
+        return (nupp_pe_units_narrow(p.wide) + 1) as uint64
+    end
+end
+
+-- A value joined with the answer of its own test, which is a Boolean: a
+-- temporary of two kinds, neither of 32 bits. Neither lowering builds it.
+export function joinedKinds(p: Mixed*): uint64
+    @unsafe do
+        local n = p.wide ~= 0 and p.wide or 7
+
+        return nupp_pe_units_flag(n, 1)
+    end
+end
+
+-- A pointer to one struct of the unit's frame assigned the address of
+-- another, alone and beside another value: neither lowering builds it.
+export function structRebound(word: uint64): uint64
+    local first = Held(word, 3ULL)
+    local second = Held(word, 4ULL)
+    @unsafe do
+        local held = first as Held*
+        if word == 7ULL then
+            held = second as Held*
+        end
+
+        return held.word + held.count
+    end
+end
+
+export function pairRebound(word: uint64): uint64
+    local first = Held(word, 3ULL)
+    local second = Held(word, 4ULL)
+    @unsafe do
+        local held = first as Held*
+        local seen = 0ULL
+        if word == 7ULL then
+            held, seen = second as Held*, word
+        end
+
+        return held.word + held.count + seen
+    end
+end
+
+-- A merged pointer read past its block, behind a nil test written with
+-- `not`: neither lowering builds it.
+export function mergedNegated(pair: Pair*, word: uint64): uint64
+    @unsafe do
+        local chosen = pair.first
+        if word == 7ULL then
+            chosen = pair.second
+        end
+        local n = chosen.next
+        if not (n == nil) then
+            return n.value
+        end
+
+        return chosen.value
     end
 end

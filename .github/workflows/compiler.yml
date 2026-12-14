@@ -1052,7 +1052,7 @@ jobs:
             cp -R .nupp-cache/leg-caches/modules/. build/test-runner/.nupp-test-cache/modules/
           fi
           # Where the runner keeps compiled modules off the native core: the
-          # checkout's own store. A Windows leg loading `petemplatetest` spent
+          # checkout's own store. A Windows leg loading one partial-evaluation suite spent
           # 309 s compiling into it cold and 40 s warm on one runner (run 48345226829).
           mkdir -p build/cache/modules
           if [ -d .nupp-cache/leg-caches/checkout-modules ]; then

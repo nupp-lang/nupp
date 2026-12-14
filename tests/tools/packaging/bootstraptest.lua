@@ -410,6 +410,10 @@ function M.coreCompilerGenerationsAreSharedBySources()
             'out=$4; mkdir -p "$out"',
             ("count=$(cat '%s/builds' 2>/dev/null || echo 0); echo $((count + 1)) > '%s/builds'"):format(dir, dir),
             ('printf "%%s\\n" "$3" >> %q'):format(dir .. "/builders"),
+            -- The builder `lacks` holds bundles a source that is gone.
+            ('if [ "$(cat "$3")" = "$(cat \'%s/lacks\' 2>/dev/null)" ]; then'):format(dir),
+            '    echo "guest build: missing source src/gone.nupp" >&2; exit 1',
+            "fi",
             'printf "NUPPCORE%s" "$(cat "$(dirname "$0")/../src/a.nupp")" > "$out/compiler.bundle"',
             ("cp '%s/%s' \"$out/%s\""):format(dir, RUNTIME_FILE, RUNTIME_FILE),
             "",
@@ -520,6 +524,32 @@ function M.coreCompilerGenerationsAreSharedBySources()
         assert(os.remove(dir .. "/b/src/a.nupp"))
         cli("b", "run version")
         assert(builds() == 8, "removing a source also rebuilds")
+        -- A builder that bundles a source these sources deleted cannot build
+        -- them: the seed builds a new builder, and that builder the compiler.
+        plant("lacks", "NUPPCOREfour")
+        os.execute("sleep 1")
+        plant("b/src/a.nupp", "six\n")
+        local recovered = cli("b", "run version")
+        assert(recovered:find("building with the pinned core seed", 1, true), recovered)
+        assert(not recovered:find("running the last one that did", 1, true), recovered)
+        assert(builds() == 11, ("the builder fails, the seed builds and its builder builds, got %d"):format(builds()))
+        local failed, fromSeed, replaced = assert(readFile(dir .. "/builders")):match("([^\n]+)\n([^\n]+)\n([^\n]+)\n$")
+        assert(failed == afterPin, "the kept builder is tried first")
+        assert(fromShell(fromSeed) == dir .. "/seed/compiler.bundle", "the seed builds where it cannot")
+        assert(readFile(replaced) == "NUPPCOREsix", "the builder is the generation the seed built")
+        os.execute("sleep 1")
+        plant("b/src/a.nupp", "seven\n")
+        cli("b", "run version")
+        assert(builds() == 12, "an edit builds once, with the new builder")
+        assert(assert(readFile(dir .. "/builders")):match("([^\n]+)\n$") == replaced, "which edits keep")
+        -- A build that fails for another reason does not go to the seed.
+        plant("lacks", "NUPPCOREsix")
+        plant("b/scripts/core-self-build", (selfBuild:gsub("guest build: missing source", "syntax error in")), "755")
+        os.execute("sleep 1")
+        plant("b/src/a.nupp", "eight\n")
+        local broken = cli("b", "run version")
+        assert(broken:find("running the last one that did", 1, true), broken)
+        assert(builds() == 13, "only the builder tried")
     end)
     os.execute("rm -rf '" .. dir .. "'")
     assert(ok, problem)

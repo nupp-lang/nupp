@@ -1,21 +1,16 @@
 # Cross-module facts
 
-The harness compares direct code, a local helper, and an imported helper. It
-writes generated Lua and raw measurements for four scalar kernels and a
+The harness compared direct code, a local helper, and an imported helper. It
+wrote generated Lua and raw measurements for four scalar kernels and a
 borrowed byte-span reduction.
 
-Build the compiler first, create an output directory, then run from the
-repository root:
+The harness script is not in the tree: it drove the Lua-emitting compiler
+(`nupp.compiler.lua`), which no longer exists. `evidence/` keeps what it
+recorded. It took an output directory and a label that separates each
+checkout's files.
 
-```sh
-./bin/nupp build
-mkdir -p /tmp/nupp-cross-module-results
-bench/cross-module-facts/run.sh /tmp/nupp-cross-module-results candidate
-```
-
-Run the same harness against the comparison checkout's built compiler. The
-output label separates its files. The harness checks scalar results against
-an independent reference and checks the view reduction's expected sum.
+The harness checked scalar results against an independent reference and
+checked the view reduction's expected sum.
 
 The scalar kernels exercise numerical arithmetic, a rolling hash, a serialized
 byte calculation, and a component-position update. They are microbenchmarks,

@@ -42,6 +42,7 @@ const landing = require("nupp.runtime.core.guestlanding")
 const modules = require("nupp.runtime.core.modules")
 const guestreplay = require("nupp.runtime.core.guestreplay")
 const framearrays = require("nupp.runtime.core.framearrayaccess")
+const dataarrays = require("nupp.runtime.core.dataarrayaccess")
 const guestlib = require("nupp.runtime.core.guestlib")
 const strings = require("nupp.runtime.core.corestrings")
 const tables = require("nupp.runtime.core.coretables")
@@ -102,6 +103,9 @@ export const RET_V = 254
 export const PCALL = 255
 export const XP_HANDLE = 249
 export const DESTROY = 248
+export const DATA_GET = 244
+export const DATA_PUT = 245
+export const DATA_NEW = 246
 export const FRAME_GET = 247
 
 -- The largest argument position and level a library call admits, as the
@@ -399,9 +403,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                     return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
                 end
             end
-            -- The back edge counts toward compiling its loop, and enters the
-            -- code compiled at its header (tiering): only where the context
-            -- carries templates.
+            -- The back edge asks for code compiled at its header and enters
+            -- it (tiering, which has none yet): only where the context has
+            -- TEMPLATES set.
             if native.load64(ctx, context.TEMPLATES) ~= 0ULL then
                 local header = target(pc, displacement)
                 local code = tiering.backEdge(ctx, frame, header)
@@ -562,8 +566,8 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
         end
         local displacement = program.readSigned32(pc, 4)
-        -- A backward branch is a loop's back edge, which charges, counts and
-        -- enters compiled code as Jmp's does.
+        -- A backward branch is a loop's back edge, which charges and asks
+        -- for compiled code as Jmp's does.
         if displacement < 0 and pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
             return native.fail()
         end
@@ -1609,6 +1613,18 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                 return native.fail()
             end
             return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
+        end
+        -- The data stack probe (datasnapshot.probe) is a test hook for
+        -- compiler-built programs: a loaded chunk is untrusted
+        -- (chunkadmission), and a reference it made could forge an object.
+        if libraryId == snapshotlibrary.SNAPSHOT_DATA_STACK
+            and native.load64(
+                frame,
+                native.fieldOffset<frames.Frame>("functionId")
+            ) >= catalog.initialOwners(native.loadPointer(ctx, context.CATALOG))
+        then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
         end
         if libraryId == librarycalls.HOST_FILES
             and wide.isInteger(a)
@@ -2768,6 +2784,85 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         access.refresh(s, current, ctx)
 
         return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    elseif opcode == DATA_NEW then
+        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
+        end
+        local dst = program.readByte(pc, 1)
+        local length = native.word(program.readByte(pc, 2))
+        -- A loaded chunk's own code, or a body it replaced one with, gets a
+        -- table: only the compiler proves an array never outlives its frame,
+        -- and a chunk is untrusted (chunkadmission).
+        local array: uint64 = 0ULL
+        if native.load64(
+            frame,
+            native.fieldOffset<frames.Frame>("functionId")
+        ) < catalog.initialOwners(native.loadPointer(ctx, context.CATALOG)) then
+            array = dataarrays.reserve(native.pointer(ops.state(ctx)), length)
+        end
+        if array == 0ULL then
+            array = values.TAG_OBJ | guestscope.newTable(ctx)
+        end
+        slots.writeValue(frame, regs, dst, array)
+
+        return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
+    elseif opcode == DATA_PUT then
+        local array = slots.readValue(frame, regs, program.readByte(pc, 1))
+        local item = slots.readValue(frame, regs, program.readByte(pc, 2))
+        local position = native.word(program.readByte(pc, 3))
+        local at = dataarrays.element(native.pointer(ops.state(ctx)), array, position)
+        if at ~= 0ULL then
+            -- The values stack is a root marking rescans: no barrier.
+            native.store64(native.pointer(at), 0, item)
+        else
+            local header = tableHeader(array)
+            if header == 0ULL then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            -- A fresh table without a metatable: only memory can refuse.
+            if guestmeta.tableSet(ctx, header, values.TAG_INTEGER | position, item) ~= tables.OK then
+                ops.fail(ctx, frame, pc, ops.RESOURCE)
+                return native.fail()
+            end
+        end
+
+        return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
+    elseif opcode == DATA_GET then
+        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
+        end
+        local dst = program.readByte(pc, 1)
+        local source = program.readByte(pc, 2)
+        local length = native.word(program.readByte(pc, 4))
+        local clear = native.word(program.readByte(pc, 5))
+        local s = native.pointer(ops.state(ctx))
+        local array = slots.readValue(frame, regs, source)
+        local stacked = dataarrays.element(s, array, 1ULL) ~= 0ULL
+        local header = tableHeader(array)
+        if not stacked and header == 0ULL then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local index = framearrays.position(slots.readValue(frame, regs, program.readByte(pc, 3)))
+        local result = values.NIL
+        if index > 0ULL and index <= length then
+            local at = dataarrays.element(s, array, index)
+            if at ~= 0ULL then
+                result = native.load64(native.pointer(at), 0)
+            elseif not stacked then
+                result = tables.get(header, values.TAG_INTEGER | index)
+            end
+        end
+        if clear ~= 0ULL then
+            -- The block's last read: nothing reads the array after it, and
+            -- no frame word may name storage past the stack's cursor.
+            dataarrays.pop(s, array)
+            slots.writeValue(frame, regs, source, values.NIL)
+        end
+        slots.writeValue(frame, regs, dst, result)
+
+        return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
     elseif opcode == FRAME_GET then
         if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
             return native.fail()

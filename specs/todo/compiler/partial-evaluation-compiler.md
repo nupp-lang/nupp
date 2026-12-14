@@ -218,9 +218,12 @@ derived handler graph with the instruction known, and:
 
 No rule names a guest opcode. It has no recovery records beyond the
 written-back window, and takes "calls the runtime" and `options.integers`
-as its only profiles. The owned backend lowers the graph unchanged, as one
-template. `pegraphstagetest` holds it to the interpreter's derived handlers
-on generated programs. Only tests and the background compile service
+as its only profiles. `graphstage.emit` lowers the graph through the owned
+backend unchanged, straight to machine code: a dispatch goes through the
+context's table, and a call of a runtime function is bound by name where
+`graphstage.place` puts the code. `pegraphemittest` pins that entry, and
+`pegraphstagetest` holds its code to the interpreter's derived handlers on
+generated programs. Only tests and the background compile service
 (`nupp.compiler.pe.background`) call it: nothing yet publishes its code
 into a running program.
 
@@ -230,8 +233,8 @@ Nanoseconds per iteration, owned backend and `clang -O2` in the same run,
 Apple M5 Pro. "clang" is the same composed graph through
 `cemit.handlergraph`; `clang-comparison` moves that C rendering out of
 `compiler/cemit/` into a test tool, so the comparison stays when
-`delete-cemit` lands. The first three loops and `cells` are
-`pemeasuretest`'s; `sum` and `sums` are integer `Add`, `Lt` and `JmpIf`;
+`delete-cemit` lands. The first three loops and `cells` move, negate and
+branch on window slots; `sum` and `sums` are integer `Add`, `Lt` and `JmpIf`;
 `wsum` sums an array of 64-bit words and is timed per word. "Speculating"
 is `options.integers`, which takes an operand's integer test to pass and
 leaves to the interpreter where it does not.
@@ -445,9 +448,8 @@ current speeds.
     so it reuses the one definition of the language (D1) and no hand-written
     map from bytecode to constructs exists. The interpreter is the baseline.
     Build-time compilation, run-time compilation and speculation differ only
-    in their policy profile and in what is known. Per-opcode baseline
-    templates, which `baseline-stitch` built, go with
-    `graph-retire-stitching`.
+    in their policy profile and in what is known. The tree holds no
+    per-opcode baseline templates, which `baseline-stitch` built.
 11. **Ahead-of-time code is a prefilled code cache.** A guest function
     compiled at build time is stored in its bundle, keyed by graph identity
     and backend version, checked at load, entered through `native.enter` and
@@ -465,8 +467,10 @@ current speeds.
     `Jmp` request compilation and the frame driver enters compiled code.
     A compiled function uses the handler ABI, reads its operands from the
     frame windows, and exits by writing live slots and returning the exit pc
-    to the handler. The code entered is stitched templates until
-    `graph-retire-stitching` and graph-stage code from then on. The counter
+    to the handler. Tier-up compiles nothing until
+    `graph-retire-stitching`: the handlers keep the call that will count
+    (`tiering.backEdge`), which counts nothing yet, and a hot header goes on
+    interpreting. From then on the code entered is graph-stage code. The counter
     may take the derived `Jmp`, `JmpIf` and `JmpIfNot` handlers past `residual-graphs`' gate of one instruction over
     the shipped handler. Only the counter's own instructions are exempt, and
     they are measured and reported. Every other handler, and every other
@@ -839,9 +843,27 @@ graph-stage phases and the Specialized JIT tasks follow them, since phases
 land in order.
 
 The stitched baseline (`pe-baseline-track`) is built and closed. Compiled
-code is the graph stage's (Decision 10), and `graph-retire-stitching`
-deletes the templates and the stitcher. The phase and group titles keep
-"baseline JIT" because the slugs and their issues do.
+code is the graph stage's (Decision 10), and the tree holds no templates
+and no stitcher. The phase and group titles keep "baseline JIT" because the
+slugs and their issues do.
+
+Of what the closed track built, the tree holds this:
+
+- No runtime carries templates or stitches at run time, which is what
+  `baseline-runtime-templates` and `baseline-tier` built. A hot loop stays
+  in the interpreter, with or without `NUPP_CORE_JIT=1`: the back edges of
+  `Jmp`, `JmpIf` and `JmpIfNot` keep the call to their counter
+  (`runtime/core/tiering.nupp`), which counts nothing and holds no state,
+  and tier-up compiles nothing until `graph-retire-stitching`.
+- No stitcher and no code templates exist, in the compiler process or in a
+  runtime, which is what `baseline-stitch` built. `baseline-measure`'s
+  measurements of them cannot be run again.
+- The suites of `baseline-safepoints`, `baseline-publish` and
+  `baseline-enter` (`pesafepointtest`, `pepublishtest`, `peentertest`) run
+  graph-stage code, which leaves to the derived handlers lowered by the
+  owned backend.
+- No template loader exists, the residual one `residual-loader` built or a
+  per-opcode one, and nothing checks recovery descriptors.
 
 A group is ticked once every task under it is.
 
@@ -1039,7 +1061,7 @@ graph stage.
     - On `bench/vm/workloads.bench.nupp` the compiled code is faster than the interpreter, by the paired `--against` protocol, and `bench/jit/results.md` records compile time per instruction by pass.
 - [ ] `graph-retire-stitching` Tier up through the graph stage and delete copy-and-patch (**PHASE**)
   - A hot loop tiers up into graph-stage code behind `NUPP_CORE_JIT=1`, agrees with the interpreter, and nothing compiles without the variable.
-  - `pe/codetemplate.nupp`, `pe/stitch.nupp` and `runtime/core/stitcher.nupp` are deleted, with the template modules that only they used.
+  - `pe/codetemplate.nupp` and `pe/stitch.nupp` are deleted, with the template modules that only they used.
 - [ ] `graph-vectorize` Vectorize integer reduction loops (**PHASE**)
   - The graph stage has native-only vector operations (load, splat, lane-wise binary and reduction) that `graph.verify` checks, and the owned backend selects them with NEON on ARM64. The pass runs only for a target whose backend selects them.
   - A `vectorize` pass after `rotate` rewrites an innermost counted loop that reduces a contiguous integer array with a wrapping sum into a vector loop and a scalar remainder, and leaves every other loop as it was.

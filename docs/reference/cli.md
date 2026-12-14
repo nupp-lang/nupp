@@ -879,6 +879,19 @@ manifest target's output directory:
 nupp build --target app --output dist
 ```
 
+#### Task data stacks
+
+When the compiler proves that an array is never used outside its block, and
+the array is too long for the function's own frame slots, it is placed on the
+running task's data stack instead of the heap. Its last read in the block frees it. On
+the main thread, which has no data stack, the array is an ordinary table.
+`NUPP_TASK_STACKS=0` keeps every such array on the heap, which helps when
+comparing the two placements:
+
+```bash
+NUPP_TASK_STACKS=0 nupp build --target app
+```
+
 #### Progress and timing
 
 To a terminal, a build says which module it is on, on one line it rewrites in
