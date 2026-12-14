@@ -4021,7 +4021,8 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
         materialize = function(_: any, x: any): integer
             return materialize(ev, x)
         end,
-        merged = ev.unit ~= nil and ev.unit.merged or nil
+        merged = ev.unit ~= nil and ev.unit.merged or nil,
+        bound = ev.unit ~= nil and ev.unit.bound or nil
     })
     ev.b = b
     if fn.line then

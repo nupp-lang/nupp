@@ -84,7 +84,10 @@ local FIXTURE_ROOTS = {
     "highLiteral",
     "negativeBinding",
     "highAssigned",
-    "narrowAgainstNegative"
+    "narrowAgainstNegative",
+    "fieldPastTest",
+    "fieldPastTwoTests",
+    "fieldInLoop"
 }
 
 -- The units of the runtime whose failure the native profile prepares, by
@@ -96,7 +99,7 @@ local CONSTRUCTS = {"nupp.runtime.core.cellservice.construct", "nupp.runtime.cor
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
 -- The fewest units the evaluator builds: the count only goes up.
-local FLOOR = 1612
+local FLOOR = 1618
 
 local routed
 
@@ -898,6 +901,29 @@ function M.aMergedPointerIsReadPastTheBlockThatMergesIt()
             test.eq(answers(mine, {64, count}), answers(theirs, {64, count}), name .. " of " .. count)
         end
     end
+end
+
+-- A pointer a field holds, bound to a name and given to a call in a later
+-- block: the later block reads the binding through a parameter of its own,
+-- which no longer names the field, as `functiongraph` hands every binding
+-- on. Each such unit makes the calls `functiongraph`'s does, run by run,
+-- and the runtime's two that do this are the evaluator's.
+function M.aPointerAFieldHoldsIsReadPastTheBlockThatLoadsIt()
+    local r = runtime()
+    for _, name in ipairs({"fieldPastTest", "fieldPastTwoTests", "fieldInLoop"}) do
+        local mine, theirs = fixture(r, name), reference(r, FIXTURE .. "." .. name)
+        local calling = 0
+        for variant = 1, VARIANTS do
+            for policy = 1, POLICIES do
+                local a = behaviour(mine, variant, policy, IMAGES[1])
+                test.eq(a, behaviour(theirs, variant, policy, IMAGES[1]), name .. " of " .. variant .. ", " .. policy)
+                calling = calling + (a ~= nil and a:find("within%(") and 1 or 0)
+            end
+        end
+        assert(calling > 0, name .. " called nothing in any run")
+    end
+    evaluated(r, "nupp.runtime.vm.heap.retire")
+    evaluated(r, "nupp.runtime.vm.heap.recycle")
 end
 
 -- A typed pointer assigned beside another value in one statement is bound

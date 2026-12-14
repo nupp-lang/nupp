@@ -748,3 +748,65 @@ export function mergedNegated(pair: Pair*, word: uint64): uint64
         return chosen.value
     end
 end
+
+export struct Holder
+    link: Link*?
+    count: uint64
+end
+
+local function within(borrows link: Link*, word: uint64): Link* borrows (link)
+    @unsafe do
+        local address = native.address(link as voidptr)
+        return borrowFrom(native.pointer(address + word) as Link*, link)
+    end
+end
+
+-- A pointer a field holds, bound to a name, tested against nil and given
+-- in a later block to a call whose result borrows from it: the later block
+-- reads the binding, not the field. The same read two tests on and stored
+-- through, and read in each turn of a loop.
+export function fieldPastTest(holder: Holder*, word: uint64): uint64
+    @unsafe do
+        holder.count = holder.count + 1ULL
+        local link = holder.link
+        if link ~= nil then
+            local row = within(link, word & 8ULL)
+            row.value = row.value + 1ULL
+        end
+
+        return holder.count
+    end
+end
+
+export function fieldPastTwoTests(holder: Holder*, word: uint64): uint64
+    @unsafe do
+        local link = holder.link
+        local sum = holder.count
+        if link ~= nil then
+            if word == 5ULL then
+                sum = sum + within(link, 0ULL).value
+            end
+            link.value = sum
+            if word == 128ULL then
+                local row = within(link, 16ULL)
+                row.value = row.value + sum
+            end
+        end
+
+        return sum
+    end
+end
+
+export function fieldInLoop(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local link = pair.first
+        local left = count
+        local sum = 0ULL
+        while left ~= 0ULL do
+            sum = sum + within(link, (left & 1ULL) * 8ULL).value
+            left = left - 1ULL
+        end
+
+        return sum + within(link, 8ULL).value
+    end
+end
