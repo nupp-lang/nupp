@@ -1,11 +1,17 @@
 module nupp.test.refusal
 
 -- Handlers for tests/nativerefusaltest.lua, which lowers them with their
--- callees' annotations removed. They are in the interpreter's handler shape.
+-- callees' annotations removed and with their own and their callee's checked
+-- facts changed. They are in the interpreter's handler shape, and `noteSlow`
+-- in the shape of the support function a handler transfers to.
 const native = require("nupp.runtime.vm.intrinsics")
 const program = require("nupp.runtime.vm.program")
 const slots = require("nupp.runtime.vm.slots")
 const helpers = require("nupp.runtime.vm.refusalhelpers")
+
+local function noteSlow(pc: voidptr, context: voidptr, slot: uint64): uint64
+    return native.fail()
+end
 
 export function Load(
     pc: voidptr,
@@ -31,4 +37,15 @@ export function Note(
     local a = program.readByte(pc, 1)
     helpers.note(context, a)
     return native.dispatch(native.offset(pc, 16), regs, ints, floats, context, frame)
+end
+
+export function Transfer(
+    pc: voidptr,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    context: voidptr,
+    frame: voidptr
+): uint64
+    return noteSlow(pc, context, program.readWord(pc, 8))
 end
