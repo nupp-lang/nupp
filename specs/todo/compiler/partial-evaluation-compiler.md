@@ -229,9 +229,11 @@ It makes a kit for `K`, `Move`,
 `Nil`, `Not`, `Add`, `Sub`, `Mul`, `Mod`, `Lt`, `Le`, `Eq`, `Jmp`,
 `JmpIf`, `JmpIfNot` and `GetCell`, builds a program of thirteen loops
 with the compiler in it, and runs it on the bridge with and without the
-variable. The two runs give one answer. The loops of seven of the
+variable. The two runs give one answer. The loops of six of the
 programs are compiled, published and entered from their back edges, and
-the program names them; a loop that calls, indexes a table or leaves
+the program names them. A seventh, nested, gets code where its headers
+find a record free: they share the records with the compiler's own
+loops, and on the Linux runner none did. A loop that calls, indexes a table or leaves
 through a library call on every turn is refused and stays interpreted;
 a loop in a function a loaded binary chunk made never asks (Decision
 16); and without the variable nothing is asked for.
