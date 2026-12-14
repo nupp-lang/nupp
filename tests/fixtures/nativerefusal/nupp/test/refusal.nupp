@@ -1,0 +1,34 @@
+module nupp.test.refusal
+
+-- Handlers for tests/nativerefusaltest.lua, which lowers them with their
+-- callees' annotations removed. They are in the interpreter's handler shape.
+const native = require("nupp.runtime.vm.intrinsics")
+const program = require("nupp.runtime.vm.program")
+const slots = require("nupp.runtime.vm.slots")
+const helpers = require("nupp.runtime.vm.refusalhelpers")
+
+export function Load(
+    pc: voidptr,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    context: voidptr,
+    frame: voidptr
+): uint64
+    local a = program.readByte(pc, 1)
+    slots.writeIntegerBits(frame, ints, a, program.readWord(pc, 8))
+    return native.dispatch(native.offset(pc, 16), regs, ints, floats, context, frame)
+end
+
+export function Note(
+    pc: voidptr,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    context: voidptr,
+    frame: voidptr
+): uint64
+    local a = program.readByte(pc, 1)
+    helpers.note(context, a)
+    return native.dispatch(native.offset(pc, 16), regs, ints, floats, context, frame)
+end
