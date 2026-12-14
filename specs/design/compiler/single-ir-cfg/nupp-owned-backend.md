@@ -415,7 +415,8 @@ Report, per workload:
   `cemit.handlergraph` until that task lands. Owned code should sit well
   clear of the interpreter and be no slower than clang's.
 - Total time including compilation, which decides whether a tier pays.
-- Comparison with LuaJIT where the runtime plan names a workload.
+- Comparison with the JIT's [performance goals](../../../todo/compiler/partial-evaluation-compiler.md#performance-goals)
+  where the runtime plan names a workload.
 
 Use paired, interleaved runs with serialized builds and the runtime plan's
 practical margins.

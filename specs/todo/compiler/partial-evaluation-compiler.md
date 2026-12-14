@@ -19,7 +19,7 @@ when the evaluator runs.
 | The program, at build time | A graph of each function: the compiler | The hand-written lowering in `vm/`, starting with `functiongraph` |
 | Only the opcode | One graph per handler: the interpreter | Hand-maintained handler semantics |
 | The handlers and a function's bytecode | A native graph of the function: compiled code, ahead of time or at run time | Generated C, copy-and-patch stitching and a hand-written guest lowering |
-| The same, and a profile | Speculative native graphs with exits: the JIT | Separate metamethod, shape and OSR tiers |
+| The same, a profile and the loaded plugins | Native graphs that speculate on call targets and hot paths, with exits: the JIT | Separate metamethod, shape and OSR tiers |
 
 The first three rows evaluate the core form and need source. The last two
 evaluate graphs and need none: they are the [graph stage](#graph-stage).
@@ -37,6 +37,41 @@ Below it there is one route to machine code: graph passes, then the
 [owned backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design), for code built
 ahead of time and code built while a program runs. Generated C is retired
 once that backend builds the runtime (`owned-runtime`).
+
+### Performance goals
+
+- **Ahead-of-time Nupp matches `clang -O2`.** Code built ahead of time is no
+  slower than optimized C on the same program, which is the owned backend's
+  [parity goal](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design).
+- **JIT-compiled Nupp is as fast as the best production JITs, or faster.**
+  That holds against the leading JITs for statically typed managed languages
+  and for dynamic languages alike, and JIT-compiled Nupp approaches
+  optimized C.
+- **Lua that arrives at run time is not a performance goal.** It runs
+  correctly in the interpreter and is never compiled (D16).
+
+### What the JIT speculates on
+
+Nupp is an open world: a running program loads plugins, which declare a
+typed ABI ([runtime contracts 3.1a](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design)).
+The JIT speculates on what typed code does, not on what type its values
+have (D15).
+
+- **Typed Nupp.** The checker's types are facts, so typed code needs no
+  tag, shape or metamethod guards. The JIT speculates on call targets, hot
+  paths and inlining, as profiles show them, behind guards whose failure
+  exits to the interpreter. A typed plugin's code tiers up the same way.
+- **Loading code invalidates.** A compiled function records the call
+  targets it assumed. Loading code that adds a target at one of them, a
+  plugin or a hot reload, invalidates the function, and frames running it
+  leave through its exits.
+- **`any` is an opaque boundary.** Values typed `any`, and plain Lua known
+  at build time, compile like the rest of the program, but on their generic
+  paths: neither the JIT nor the compiler speculates on their tags, shapes
+  or metamethods.
+- **Lua loaded at run time is interpreted.** Chunks from `load`,
+  `loadstring`, `loadfile`, `dofile` and Lua plugins run in the
+  interpreter, never request compilation and never tier up.
 
 ### Prior evidence
 
@@ -134,8 +169,10 @@ running program.
   written back only at a safepoint, an exit and a call that reads the frame.
 - **Facts.** A value is known, unknown, or unknown with a known fact: its
   tag, its shape or its callee. A fact comes from an operation that
-  establishes it, from a fact the bytecode verifier re-derives, or from a
-  guard. A profile only chooses which guards to emit (D5).
+  establishes it, from a fact the bytecode verifier re-derives, which is how
+  the checker's types arrive, or from a guard. A profile only chooses which
+  guards to emit (D5): call-target and branch guards in typed code, never a
+  guess at a value's tag or shape (D15).
 - **Output.** A native graph with a safepoint at every point the interpreter
   would charge and an exit map at every guard, lowered by the owned backend.
 
@@ -302,9 +339,9 @@ current speeds.
   drops modulo.
 - Speculating on calls alone removes every runtime call from an `Add` (20
   exits become 6) and nearly halves the code without changing its speed.
-  What remains is tag tests on values of unknown type, and a type fact,
-  from the checker or a profile, is what removes them: integer speculation
-  is worth 4 times on `sum` and `sums` in the table above.
+  What remains is tag tests on values of unknown type, and a type fact is
+  what removes them: integer speculation, which stands in for the checker's
+  integer types, is worth 4 times on `sum` and `sums` in the table above.
 - Promotion is most of the gain where a loop moves values. It was a loss on
   `cells` while a call wrote the window back every iteration, which effect
   summaries and inlining the cell check removed.
@@ -426,6 +463,20 @@ current speeds.
     every handler is derived and the shipped ones are deleted
     (`residual-shipped-handlers`). `__core-c` itself goes with `delete-cemit`,
     when the owned backend lowers the handler graphs.
+15. **Speculate on code, not on value types.** In typed code the checker's
+    types are facts, and the JIT guards only call targets and branches,
+    which loading code invalidates ([What the JIT speculates
+    on](#what-the-jit-speculates-on)). Values typed `any` and Lua compile on
+    their generic paths, with no tag, shape or metamethod speculation, so
+    no metamethod-specialization or shape-probe tier exists. Specializing an
+    interface site on the shapes it observes
+    ([runtime contracts 2.7](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design))
+    is call-target speculation and stays.
+16. **Lua loaded at run time is interpreted.** `load` and its relatives keep
+    compiling text with the compiler a program carries when it names it
+    (`nupp.compiler.vm.corechunk`, through `@requires-dynamically`), into
+    bytecode the interpreter runs. That bytecode never tiers up. Lua known
+    at build time is ordinary build input and is compiled with the program.
 
 ### Contracts the evaluator inherits
 
@@ -610,14 +661,16 @@ graph TD
   subgraph phase_simd_native_route["simd-native-route Compile explicit nupp.simd values to the vector operations"]
     simd_native_route["simd-native-route Compile explicit nupp.simd values to the vector operations"]
   end
-  subgraph phase_pe_specialization["pe-specialization Specialize metamethods, verify shape probes and fuse generators"]
-    metamethod_specialization["metamethod-specialization Specialize metamethod and contract sites"]
-    shape_probes["shape-probes Verify compiled shape probes"]
+  subgraph phase_pe_specialization["pe-specialization Speculate on call targets, keep run-time Lua interpreted and fuse generators"]
+    call_target_speculation["call-target-speculation Speculate on call targets in typed code"]
+    plugin_invalidation["plugin-invalidation Invalidate compiled code when loaded code breaks its assumptions"]
+    runtime_lua_interpreted["runtime-lua-interpreted Keep Lua loaded at run time in the interpreter"]
     generator_fusion["generator-fusion Fuse generators through inlining and escape analysis"]
   end
   subgraph phase_osr_background_jit["osr-background-jit Evaluate guarded inlining and background JIT"]
     osr_entry["osr-entry Enter compiled code on the stack"]
     background_jit["background-jit Compile hot functions in the background"]
+    jit_goals["jit-goals Measure the JIT and ahead-of-time code against the performance goals"]
   end
   pe_core_form --> pe_builder
   pe_builder --> pe_scalar_semantics
@@ -680,11 +733,13 @@ graph TD
   gpu_map_kernels --> vector_x86_64
   vector_x86_64 --> vector_loop_shapes
   vector_loop_shapes --> simd_native_route
-  simd_native_route --> metamethod_specialization
-  metamethod_specialization --> shape_probes
-  shape_probes --> generator_fusion
+  simd_native_route --> call_target_speculation
+  call_target_speculation --> plugin_invalidation
+  plugin_invalidation --> runtime_lua_interpreted
+  runtime_lua_interpreted --> generator_fusion
   generator_fusion --> osr_entry
   osr_entry --> background_jit
+  background_jit --> jit_goals
 ```
 <!-- /task-graph -->
 
@@ -949,11 +1004,15 @@ phase builds on stitched code.
 
 ### Specialized JIT
 
-- [ ] `pe-specialization` Specialize metamethods, verify shape probes and fuse generators (**PHASE**)
-  - [ ] `metamethod-specialization` Specialize metamethod and contract sites
-    - Guard on observed identity and invalidate when assumptions change. Cover dynamic fallback.
-  - [ ] `shape-probes` Verify compiled shape probes
-    - Keep probes valid across mutation, replacement and collection.
+- [ ] `pe-specialization` Speculate on call targets, keep run-time Lua interpreted and fuse generators (**PHASE**)
+  - [ ] `call-target-speculation` Speculate on call targets in typed code
+    - A typed call site, interface site or method call whose profile shows one or a few targets compiles to guarded direct calls that the graph stage inlines, and a failed guard takes the dynamic call or exits to the interpreter.
+    - Values typed `any` and Lua compiled at build time get no tag, shape or metamethod guards, and `bench/jit/results.md` records guard counts by kind on a typed corpus and a Lua corpus.
+  - [ ] `plugin-invalidation` Invalidate compiled code when loaded code breaks its assumptions
+    - A compiled function records the call targets it assumed. Loading a plugin or a hot reload that adds a target at one of them invalidates it, frames running it exit to the interpreter at the same pc with the same values, and the function compiles again once it is hot.
+    - Loading a plugin that breaks no recorded assumption invalidates nothing.
+  - [ ] `runtime-lua-interpreted` Keep Lua loaded at run time in the interpreter
+    - Chunks from `load`, `loadstring`, `loadfile`, `dofile` and Lua plugins run interpreted under `NUPP_CORE_JIT=1`, their hot loops request no compilation, and their results match the no-JIT run.
   - [ ] `generator-fusion` Fuse generators through inlining and escape analysis
     - Compare yielded values, cleanup and suspension under fused and unfused execution.
 - [ ] `osr-background-jit` Evaluate guarded inlining and background JIT (**PHASE**)
@@ -964,3 +1023,5 @@ phase builds on stitched code.
     - Validate publication. Measure scheduling cost and generated code separately.
     - A test compiles hot functions off the running task, publishes them while the program runs, and the program's results match the no-JIT run.
     - `bench/jit/results.md` records scheduling cost and generated code size as separate tables.
+  - [ ] `jit-goals` Measure the JIT and ahead-of-time code against the performance goals
+    - `bench/jit/results.md` records warmed typed workloads, JIT-compiled and built ahead of time, beside `clang -O2` builds of the same algorithms and the JIT runtimes the [performance goals](#performance-goals) compare with, and names the cause of each gap.
