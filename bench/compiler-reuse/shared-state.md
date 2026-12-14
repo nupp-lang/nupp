@@ -62,16 +62,19 @@ held a record further down, for a field of a record held by a record the
 required module returns. In `src/nupp/tools/build/modules.nupp` a module's
 interface hash now includes the members of every nominal of its own that the
 interface reaches, at any depth, and its record lists the other modules whose
-nominals it reaches. A changed interface then rechecks the readers of every
-module whose interface reaches it, not only of itself. Three tests in
+nominals it reaches. Every nominal is named with the module that declares it,
+so swapping one module's record for another's of the same name changes the
+interface too. A changed interface then rechecks the readers of every
+module whose interface reaches it, not only of itself. Five tests in
 `projectchecktest` cover a record the required module returns, one it holds
-from another module, and one of its own it does not export. After the fix the
+from another module, one of its own it does not export, and a returned and a
+held record swapped for another module's of the same name. After the fix the
 warm check reports `NUPP2004` in each, as a fresh check does.
 
 Listing every reached nominal's members in each interface instead, whichever
 module declares it, also gives the right answer, but over the 898 modules of
 Nupp's compiler project it spent 34.7 s hashing against 108.1 s checking. The
-version above spent 1.35 s, and the one-level version these runs measured 1.14 s.
+version above spent 1.48 s, and the one-level version these runs measured 1.14 s.
 
 The results below were measured with the one-level version (`507465258`). The
 fix since changes only which modules a warm check rechecks after an interface

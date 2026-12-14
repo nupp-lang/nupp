@@ -306,6 +306,17 @@ local function constFingerprint(term: ConstTerm?, binders: Binders): string
     return "constop(" .. term.operation .. ":" .. table.concat(operands, ",") .. ")"
 end
 
+--- A nominal's declaration as a fingerprint names it: its kind, the module that
+--- declares it and its name. Two modules can each declare a record of one name with
+--- different members, so the name alone leaves a reader replayed when an interface
+--- swaps one for the other. A nominal no module claims is the checked module's own.
+local function nominalDeclaration(nominal: any): string
+    local declared = nominal.origin or nominal
+    local owner = declared.moduleName or declared.hoistedModule
+
+    return tostring(declared.declKind) .. ":" .. (owner and tostring(owner) .. "." or "") .. tostring(declared.name)
+end
+
 local typeFingerprint: function(Type?, {[Type]: boolean}?, Binders?): string
 
 local function packFingerprint(pack: Pack, active: {[Type]: boolean}, binders: Binders): string
@@ -367,9 +378,9 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
         for _, argument in ipairs(t.constArgs or {}) do
             arguments[#arguments + 1] = constFingerprint(argument, binders)
         end
-        value = "nominal(" .. tostring(
-            t.declKind
-        ) .. ":" .. tostring(t.name) .. (#arguments > 0 and "<" .. table.concat(arguments, ",") .. ">" or "") .. ")"
+        value = "nominal(" .. nominalDeclaration(
+            t
+        ) .. (#arguments > 0 and "<" .. table.concat(arguments, ",") .. ">" or "") .. ")"
         local named = binders.nominals
         if named then
             named[#named + 1] = t
@@ -603,7 +614,7 @@ local function nominalMembersFingerprint(nominals: {any}, moduleName: string?): 
         -- listed once however many ways it is applied.
         local nominal = nominals[at].origin or nominals[at]
         at = at + 1
-        local owner = nominal.moduleName
+        local owner = nominal.moduleName or nominal.hoistedModule
         if seen[nominal] then
             -- Already listed or already named.
         elseif owner ~= nil and owner ~= moduleName then
@@ -635,9 +646,7 @@ local function nominalMembersFingerprint(nominals: {any}, moduleName: string?): 
                 add("is." .. j, supertype)
             end
             table.sort(members)
-            items[
-                #items + 1
-            ] = tostring(nominal.declKind) .. ":" .. tostring(nominal.name) .. "{" .. table.concat(members, ",") .. "}"
+            items[#items + 1] = nominalDeclaration(nominal) .. "{" .. table.concat(members, ",") .. "}"
         end
     end
     table.sort(items)

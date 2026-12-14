@@ -542,11 +542,11 @@ return {
     remove(dir)
 end
 
--- `reader` requires only `provider` and reads `provider.holder().p.x`, a field of
--- a record held by the record `holder` returns. `inner` is the file that declares
--- that record. Renaming the field has to recheck `reader` warm, with the error a
--- fresh check reports.
-local function nestedFieldRenameIsCaught(inner, files)
+-- `reader` requires only `provider` and returns `read`, an expression on
+-- `provider` that reaches a field `x` of a record. `edit` rewrites the project's
+-- files, as a path and its new text, so that the record has no `x`. The warm check
+-- has to recheck `reader`, with the error a fresh check reports.
+local function aChangedRecordRechecksTheReader(files, read, edit)
     files["nupp.lua"] = [[
 return {
    include = {"src"},
@@ -563,7 +563,7 @@ return {
             "local provider = require('provider')",
             "",
             "export function value(): integer",
-            "    return provider.holder().p.x",
+            "    return " .. read,
             "end",
             "",
         },
@@ -586,12 +586,22 @@ return {
     testAssert.eq(project.check(dir, {diagnostics = first}), 0)
     testAssert.eq(errors(first), "", "the project checks before the rename")
 
-    write(dir .. "/" .. inner, (files[inner]:gsub("x: integer", "z: integer"):gsub("x = 3", "z = 3")))
+    local path, text = edit(files)
+    write(dir .. "/" .. path, text)
     local warm = {}
     assert(project.check(dir, {diagnostics = warm}) ~= 0, "the warm check rejects the stale field")
     testAssert.eq(errors(warm), "NUPP2004", "the reader no longer has its field")
 
     remove(dir)
+end
+
+-- `reader` reads `provider.holder().p.x`, a field of a record held by the record
+-- `holder` returns. `inner` is the file that declares that record, and the edit
+-- renames the field.
+local function nestedFieldRenameIsCaught(inner, files)
+    aChangedRecordRechecksTheReader(files, "provider.holder().p.x", function(given)
+        return inner, (given[inner]:gsub("x: integer", "z: integer"):gsub("x = 3", "z = 3"))
+    end)
 end
 
 function M.aFieldRenameTwoRecordsDownRechecksTheModuleThatReadsIt()
@@ -661,6 +671,80 @@ function M.aFieldRenameOfARecordTheProviderKeepsRechecksTheModuleThatReadsIt()
             "\n"
         ),
     })
+end
+
+-- Two modules each export a record named `Point`, and `other`'s has no `x`. A
+-- record is its declaration, so `provider` naming `other.Point` where it named
+-- `shapes.Point` changes its interface, though the name it spells does not.
+local function twoPoints(files)
+    files[
+        "src/shapes.nupp"
+    ] = table.concat({"module shapes", "", "export record Point", "    x: integer", "    y: integer", "end", ""}, "\n")
+    files[
+        "src/other.nupp"
+    ] = table.concat({"module other", "", "export record Point", "    z: integer", "    y: integer", "end", ""}, "\n")
+
+    return files
+end
+
+function M.aReturnOfAnotherModulesSameNamedRecordRechecksTheReader()
+    local function provider(from, fields)
+        return table.concat(
+            {
+                "module provider",
+                "",
+                "local " .. from .. " = require('" .. from .. "')",
+                "",
+                "export function point(): " .. from .. ".Point",
+                "    return " .. from .. ".Point(" .. fields .. ")",
+                "end",
+                "",
+            },
+            "\n"
+        )
+    end
+
+    aChangedRecordRechecksTheReader(
+        twoPoints({
+            ["src/provider.nupp"] = provider("shapes", "x = 3, y = 9")
+        }),
+        "provider.point().x",
+        function()
+            return "src/provider.nupp", provider("other", "z = 3, y = 9")
+        end
+    )
+end
+
+function M.aHeldRecordOfAnotherModulesSameNamedRecordRechecksTheReader()
+    local function provider(from, fields)
+        return table.concat(
+            {
+                "module provider",
+                "",
+                "local " .. from .. " = require('" .. from .. "')",
+                "",
+                "export record Holder",
+                "    p: " .. from .. ".Point",
+                "end",
+                "",
+                "export function holder(): Holder",
+                "    return Holder(p = " .. from .. ".Point(" .. fields .. "))",
+                "end",
+                "",
+            },
+            "\n"
+        )
+    end
+
+    aChangedRecordRechecksTheReader(
+        twoPoints({
+            ["src/provider.nupp"] = provider("shapes", "x = 3, y = 9")
+        }),
+        "provider.holder().p.x",
+        function()
+            return "src/provider.nupp", provider("other", "z = 3, y = 9")
+        end
+    )
 end
 
 return M
