@@ -176,11 +176,10 @@ return compute(1, 17, 31)
         end
     end
     assert(not counts.FrameGet)
-    local supported = true
-    for _, name in ipairs({"DataNew", "DataPut", "DataGet"}) do
-        supported = supported and target.supports(name, bytecode.coreOnly()[name])
-    end
-    if framearrays.taskStacks and supported then
+    if os.getenv("NUPP_TASK_STACKS") ~= "0" then
+        for _, name in ipairs({"DataNew", "DataPut", "DataGet"}) do
+            assert(target.supports(name, assert(bytecode.coreOnly()[name])), name)
+        end
         assert(reserve and read and not counts.NewTable and not counts.SetIdx)
         test.eq(reserve[3], 20)
         test.eq(counts.DataPut, 20)
@@ -193,6 +192,8 @@ return compute(1, 17, 31)
     end
 end
 
+-- The same array passed to a call may escape, so it stays a table, while
+-- one that cannot escape beside it goes on the task's data stack.
 function M.keepsALongArrayThatMayEscapeOnTheHeap()
     local elements = {}
     for index = 1, 20 do
@@ -205,20 +206,33 @@ local function compute(key: any, item: any, observe: function({any}): nil): any
     observe(items)
     return items[key]
 end
-return compute(1, 17, function(_: {any}): nil end)
-]]):format(table.concat(elements, ", ")),
+local function kept(key: any, item: any): any
+    local items: {any} = {%s}
+    return items[key]
+end
+return compute(1, 17, function(_: {any}): nil end), kept(1, 17)
+]]):format(table.concat(elements, ", "), table.concat(elements, ", ")),
         tagged.forVersion(8, true)
     )
-    local owner = program.select(input.catalog, "core_executable", "compute")
-    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
-    local allocations = 0
-    for _, instruction in ipairs(output.instructions) do
-        assert(instruction[1] ~= "DataNew" and instruction[1] ~= "DataGet")
-        if instruction[1] == "NewTable" then
-            allocations = allocations + 1
+    local functions = executable.fromChecked(input, 8).functions
+    local function counts(name)
+        local owner = program.select(input.catalog, "core_executable", name)
+        local found = {}
+        for _, instruction in ipairs(functions[owner.id + 1].instructions) do
+            found[instruction[1]] = (found[instruction[1]] or 0) + 1
         end
+        return found
     end
-    test.eq(allocations, 1)
+    local escaping = counts("compute")
+    assert(not escaping.DataNew and not escaping.DataGet)
+    test.eq(escaping.NewTable, 1)
+    local stacked = counts("kept")
+    if os.getenv("NUPP_TASK_STACKS") ~= "0" then
+        test.eq(stacked.DataNew, 1)
+        assert(not stacked.NewTable)
+    else
+        test.eq(stacked.NewTable, 1)
+    end
 end
 
 function M.localRecordScalarsRemoveStorageAndCaptureEachReadAtItsUse()

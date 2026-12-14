@@ -4,8 +4,8 @@ module nupp.core.catalogtaskstackarrays
 -- private slots hold. A task's go on its data stack (NUPP_TASK_STACKS) and
 -- are popped at their last read; the main thread has no data stacks, and
 -- its arrays stay tables. Each check adds a bit, and the result is the same
--- with the setting on and off. With it set to 1 or 0, the checkpoint shows
--- where the parked array lives.
+-- with the setting on and off. The checkpoint shows where the parked array
+-- lives: on the data stack unless the setting is 0, its default on.
 const hostcalls = require("nupp.runtime.hostcalls")
 const coresnapshot = require("nupp.runtime.provider.coresnapshot")
 
@@ -102,10 +102,10 @@ do
     assert(ok and yielded == 7 and coroutine.status(original) == "suspended")
     collectgarbage("collect")
     saved = hostcalls.snapshotthreadstate(original)
-    if setting == "1" then
-        assert(type(saved[0]) == "table", "the parked array is on the data stack")
-    elseif setting == "0" then
+    if setting == "0" then
         assert(saved[0] == nil, "the parked array is a table")
+    else
+        assert(type(saved[0]) == "table", "the parked array is on the data stack")
     end
     bytes = coresnapshot.saveThread(original)
     -- Restored while the original's stack is still mapped.
