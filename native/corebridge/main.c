@@ -832,7 +832,103 @@ static int sealcode (unsigned char *code, size_t bytes) {
 }
 
 /* What nupp_core_code does. */
-enum codeoperation { CODE_MAP, CODE_PROTECT, CODE_FLUSH, CODE_FREE };
+enum codeoperation {
+  CODE_MAP,
+  CODE_PROTECT,
+  CODE_FLUSH,
+  CODE_FREE,
+  CODE_REQUEST,
+  CODE_TAKE,
+  CODE_FORGET,
+  CODE_LOAD,
+  CODE_STORE32,
+  CODE_STORE64
+};
+
+/* The compile requests a thread's running program has made and its compiler
+ * has not taken: each the address of a record Nupp owns
+ * (nupp.runtime.core.tiering). A thread's compiler takes only what that
+ * thread's program asked for. */
+enum { CODE_REQUESTS = 64 };
+
+static _Thread_local void *coderequests[CODE_REQUESTS];
+static _Thread_local size_t coderequested;
+
+/* The tier-up channel's half of nupp_core_code: nothing here maps, protects
+ * or frees. */
+static uint64_t codechannel (uint64_t operation, void *code, uint64_t bytes) {
+  switch (operation) {
+    case CODE_REQUEST:
+      if (!code || coderequested == CODE_REQUESTS) {
+        return 0;
+      }
+
+      coderequests[coderequested++] = code;
+
+      return 1;
+    case CODE_TAKE: {
+      if (!coderequested) {
+        return 0;
+      }
+
+      void *first = coderequests[0];
+
+      coderequested--;
+      memmove(coderequests, coderequests + 1,
+              coderequested * sizeof(coderequests[0]));
+
+      return (uint64_t)(uintptr_t)first;
+    }
+    case CODE_FORGET: {
+      size_t kept = 0;
+      uintptr_t low = (uintptr_t)code;
+
+      for (size_t at = 0; at < coderequested; at++) {
+        uintptr_t record = (uintptr_t)coderequests[at];
+
+        if (record < low || record - low >= bytes) {
+          coderequests[kept++] = coderequests[at];
+        }
+      }
+
+      coderequested = kept;
+
+      return 1;
+    }
+    case CODE_LOAD: {
+      uint64_t word;
+
+      if (!code) {
+        return 0;
+      }
+
+      memcpy(&word, code, sizeof(word));
+
+      return word;
+    }
+    case CODE_STORE32: {
+      uint32_t word = (uint32_t)bytes;
+
+      if (!code) {
+        return 0;
+      }
+
+      memcpy(code, &word, sizeof(word));
+
+      return 1;
+    }
+    case CODE_STORE64:
+      if (!code) {
+        return 0;
+      }
+
+      memcpy(code, &bytes, sizeof(bytes));
+
+      return 1;
+    default:
+      return 0;
+  }
+}
 
 /* Code is published only in a process started with NUPP_CORE_JIT=1: the
  * no-JIT gate, under which nothing past the bundle becomes executable, is
@@ -852,14 +948,31 @@ static int jitallowed (void) {
  * or for code that is not at a page boundary. The extent is rounded up to
  * whole pages the same way for every operation on one mapping. Nupp owns
  * what goes in the pages and who holds them (nupp.runtime.core.compiledcode).
- */
+ *
+ * The rest are the channel between a running program and the compiler it
+ * carries, refused under the no-JIT gate like the others. CODE_REQUEST
+ * queues the request record at `code` for this thread and answers 1, or 0
+ * when the queue is full; CODE_TAKE answers the oldest queued record, or 0
+ * for none; CODE_FORGET drops every queued record in the `bytes` at `code`,
+ * which are about to be unmapped. CODE_LOAD answers the word at `code`, and
+ * CODE_STORE32 and CODE_STORE64 store `bytes` there as a word of that
+ * width and answer 1: how a compiler, which is guest code, reads a request
+ * and the bytecode it names and fills the pages it mapped. */
 #ifdef _WIN32
 __declspec(dllexport)
 #endif
 uint64_t nupp_core_code (uint64_t operation, void *code, uint64_t bytes) {
   size_t page;
 
-  if (!jitallowed() || !bytes || bytes > REGION || pagesize(&page)) {
+  if (!jitallowed()) {
+    return 0;
+  }
+
+  if (operation >= CODE_REQUEST) {
+    return codechannel(operation, code, bytes);
+  }
+
+  if (!bytes || bytes > REGION || pagesize(&page)) {
     return 0;
   }
 

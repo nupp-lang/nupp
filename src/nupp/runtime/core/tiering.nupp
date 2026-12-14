@@ -4,24 +4,33 @@ module nupp.runtime.core.tiering
 Tier-up (partial-evaluation compiler, Decision 13; runtime contracts 5.3).
 The back edges of `Jmp`, `JmpIf` and `JmpIfNot` count per loop header, the
 instruction they branch to, and a header whose count reaches THRESHOLD is
-hot. Nothing compiles a hot header's function yet: the graph stage will
-(`graph-retire-stitching`), and until then a hot header stops counting and
-goes on interpreting, so `backEdge` never answers code to enter.
+hot. A hot header asks for its loop's code: its record, which names the
+function's bytecode and the context, is queued on the bridge's channel
+(compiledcode.request) for the compiler the program carries
+(nupp.compiler.pe.tierup), and the function's closure is held so the
+collector traces it meanwhile. The loop goes on interpreting. That compiler
+maps pages, fills them with graph-stage code for the loop and leaves their
+address in the record, or REFUSED; the next back edge at the header adopts
+the pages for the held closure, publishes them and enters them, and every
+later one enters them. A program that carries no compiler leaves its hot
+headers waiting.
 
-The handlers count only in a context whose context.TEMPLATES is not 0. No
-runtime built from these sources sets it; the first stage of a build does,
-since the pinned seed still writes its template table there. Nothing counts
-without NUPP_CORE_JIT=1: the first back edge asks the bridge, and where it
-refuses, each context's TEMPLATES is cleared so its back edges stop asking.
+The handlers count only in a context whose context.TEMPLATES is not 0: the
+bundle's entry sets it (nupp.core.guestshim), and the generated-C runtime,
+which this code is not for, leaves it 0. Nothing counts without
+NUPP_CORE_JIT=1: the first back edge asks the bridge, and where it refuses,
+each context's TEMPLATES is cleared so its back edges stop asking.
 
-The counters live in one mapping made when the JIT is first found on
-(guestscope.Tiering), which the service scope's close unmaps.
+The records live in one mapping made when the JIT is first found on
+(guestscope.Tiering), which the service scope's close unmaps, after it has
+the bridge forget the requests still queued there.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const context = require("nupp.runtime.core.context")
 const guestscope = require("nupp.runtime.core.guestscope")
+const frames = require("nupp.runtime.core.frames")
 const compiled = require("nupp.runtime.core.compiledcode")
 
 --- The back edges a header takes before it is hot.
@@ -35,16 +44,37 @@ export const UNASKED: uint64 = 0ULL
 
 export const OFF: uint64 = 1ULL
 
--- The headers, two words each: the header's address, and its count below
--- THRESHOLD, or DONE (THRESHOLD) once it is hot. A power of two, probed
--- linearly up to PROBES slots.
+--- A header's record, RECORD_BYTES long: the header's address; its state,
+--- which is its count below THRESHOLD, DONE once it is hot and has no code
+--- to come, WAITING while its request is out, or the address of its code;
+--- then what the request names, which are the first instruction of the
+--- function's bytecode, how many instructions it has and the context; then
+--- the compiler's answer, which is 0 until it has one, REFUSED, or the
+--- address of the pages it filled, with their bytes; and the number of the
+--- record that holds the function's closure (compiledcode.hold).
+export const RECORD_BYTES: uint64 = 64ULL
+
+export const RECORD_PC: int64 = 0
+export const RECORD_STATE: int64 = 8
+export const RECORD_CODE: int64 = 16
+export const RECORD_COUNT: int64 = 24
+export const RECORD_CONTEXT: int64 = 32
+export const RECORD_ANSWER: int64 = 40
+export const RECORD_ANSWER_BYTES: int64 = 48
+export const RECORD_HELD: int64 = 56
+
+--- The answer of a compiler that will not compile the loop.
+export const REFUSED: uint64 = 1ULL
+
+-- The records: a power of two, probed linearly up to PROBES of them.
 const HEADERS: uint64 = 1024ULL
 const PROBES: uint64 = 16ULL
 const DONE: uint64 = 64ULL
+const WAITING: uint64 = 65ULL
 const INSTRUCTION_SHIFT: uint64 = 4ULL
 
 local function mappedBytes(): uint64
-    return native.sizeOf<guestscope.Tiering>() + HEADERS * 16ULL
+    return native.sizeOf<guestscope.Tiering>() + HEADERS * RECORD_BYTES
 end
 
 local function field(s: voidptr, name: int64): uint64
@@ -73,21 +103,21 @@ local function start(services: voidptr): uint64
     return state
 end
 
--- The slot of header `pc`, claimed if it has none, or 0 when its probes are
--- all taken.
-local function headerSlot(s: voidptr, pc: uint64): uint64
+-- The record of header `pc`, claimed if it has none, or 0 when its probes
+-- are all taken.
+local function headerRecord(s: voidptr, pc: uint64): uint64
     local headers = field(s, native.fieldOffset<guestscope.Tiering>("headers"))
     local at = (pc >> INSTRUCTION_SHIFT) & (HEADERS - 1ULL)
     local probe: uint64 = 0ULL
     while probe < PROBES do
-        local slot = headers + ((at + probe) & (HEADERS - 1ULL)) * 16ULL
-        local key = native.load64(native.pointer(slot), 0)
+        local record = headers + ((at + probe) & (HEADERS - 1ULL)) * RECORD_BYTES
+        local key = native.load64(native.pointer(record), RECORD_PC)
         if key == pc then
-            return slot
+            return record
         end
         if key == 0ULL then
-            native.store64(native.pointer(slot), 0, pc)
-            return slot
+            native.store64(native.pointer(record), RECORD_PC, pc)
+            return record
         end
         probe = probe + 1ULL
     end
@@ -95,10 +125,72 @@ local function headerSlot(s: voidptr, pc: uint64): uint64
     return 0ULL
 end
 
+-- Asks for the code of the loop whose header `record` is, in the function
+-- `frame` runs: holds the function's closure and queues the record. Answers
+-- the record's state, WAITING, or DONE where nothing can be asked.
+local function ask(ctx: voidptr, frame: voidptr, services: voidptr, record: uint64): uint64
+    local codes = native.load64(services, native.fieldOffset<guestscope.Services>("codes"))
+    local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
+    local count = native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount"))
+    if codes == 0ULL or code == 0ULL or count == 0ULL then
+        return DONE
+    end
+    local number = compiled.hold(codes, native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot")))
+    if number == 0ULL then
+        return DONE
+    end
+    local r = native.pointer(record)
+    native.store64(r, RECORD_CODE, code)
+    native.store64(r, RECORD_COUNT, count)
+    native.store64(r, RECORD_CONTEXT, native.address(ctx))
+    native.store64(r, RECORD_ANSWER, 0ULL)
+    native.store64(r, RECORD_ANSWER_BYTES, 0ULL)
+    native.store64(r, RECORD_HELD, number)
+    if compiled.request(record) ~= 1ULL then
+        local _ = compiled.release(codes, number)
+        return DONE
+    end
+
+    return WAITING
+end
+
+-- What a waiting `record` has been answered: its state, which is WAITING
+-- while the compiler has not answered, DONE when it refused or the pages
+-- would not publish, or the address of the code, adopted for the closure
+-- the record holds.
+local function answered(services: voidptr, s: voidptr, record: uint64): uint64
+    local r = native.pointer(record)
+    local answer = native.load64(r, RECORD_ANSWER)
+    if answer == 0ULL then
+        return WAITING
+    end
+    local codes = native.load64(services, native.fieldOffset<guestscope.Services>("codes"))
+    local number = native.load64(r, RECORD_HELD)
+    native.store64(r, RECORD_HELD, 0ULL)
+    if codes == 0ULL then
+        return DONE
+    end
+    if answer <= WAITING then
+        local _ = compiled.release(codes, number)
+        return DONE
+    end
+    if compiled.adopt(codes, number, answer, native.load64(r, RECORD_ANSWER_BYTES)) ~= 1ULL then
+        return DONE
+    end
+    native.store64(
+        s,
+        native.fieldOffset<guestscope.Tiering>("compiled"),
+        field(s, native.fieldOffset<guestscope.Tiering>("compiled")) + 1ULL
+    )
+
+    return answer
+end
+
 --- A back edge of `frame` to the loop header at `pc`, taken in a context
 --- whose TEMPLATES is not 0: answers the address of compiled code to enter
---- there, or 0 to go on interpreting. It counts the edge and always answers
---- 0, since nothing compiles a hot header's function yet.
+--- there, or 0 to go on interpreting. The edge that makes the header hot
+--- asks for its code, and the first edge after the compiler answered enters
+--- it.
 export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     local state = native.load64(services, native.fieldOffset<guestscope.Services>("jit"))
@@ -109,14 +201,35 @@ export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
         native.store64(ctx, context.TEMPLATES, 0ULL)
         return 0ULL
     end
-    local slot = headerSlot(native.pointer(state), native.address(pc))
-    if slot == 0ULL then
+    local s = native.pointer(state)
+    local record = headerRecord(s, native.address(pc))
+    if record == 0ULL then
         return 0ULL
     end
-    local held = native.load64(native.pointer(slot), 8)
-    if held < DONE then
-        native.store64(native.pointer(slot), 8, held + 1ULL)
+    local held = native.load64(native.pointer(record), RECORD_STATE)
+    if held == DONE then
+        return 0ULL
     end
+    if held == WAITING then
+        held = answered(services, s, record)
+        native.store64(native.pointer(record), RECORD_STATE, held)
+    elseif held < DONE then
+        held = held + 1ULL
+        if held == THRESHOLD then
+            held = ask(ctx, frame, services, record)
+        end
+        native.store64(native.pointer(record), RECORD_STATE, held)
 
-    return 0ULL
+        return 0ULL
+    end
+    if held <= WAITING then
+        return 0ULL
+    end
+    native.store64(
+        s,
+        native.fieldOffset<guestscope.Tiering>("entered"),
+        field(s, native.fieldOffset<guestscope.Tiering>("entered")) + 1ULL
+    )
+
+    return held
 end

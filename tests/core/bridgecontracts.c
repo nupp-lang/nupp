@@ -171,6 +171,43 @@ static void guardgap (void) {
   assert(nupp_core_release_pages(pages, page * 2) == 0);
 }
 
+/* The tier-up channel, with the JIT on: requests come back oldest first,
+ * the ones in an extent about to be unmapped are forgotten, a full queue
+ * refuses, and a word is read and written at an address. */
+static void codechannelcontract (void) {
+  uint64_t records[4] = {0, 0, 0, 0};
+
+  assert(!nupp_core_code(CODE_TAKE, NULL, 1));
+  assert(!nupp_core_code(CODE_REQUEST, NULL, 1));
+
+  for (size_t at = 0; at < 4; at++) {
+    assert(nupp_core_code(CODE_REQUEST, &records[at], 1) == 1);
+  }
+
+  assert(nupp_core_code(CODE_FORGET, &records[1], 2 * sizeof(records[0])) ==
+         1);
+  assert(nupp_core_code(CODE_TAKE, NULL, 1) == (uint64_t)(uintptr_t)&records[0]);
+  assert(nupp_core_code(CODE_TAKE, NULL, 1) == (uint64_t)(uintptr_t)&records[3]);
+  assert(!nupp_core_code(CODE_TAKE, NULL, 1));
+
+  size_t queued = 0;
+
+  while (nupp_core_code(CODE_REQUEST, &records[0], 1)) {
+    queued++;
+  }
+
+  assert(queued == 64);
+  assert(nupp_core_code(CODE_FORGET, &records[0], sizeof(records[0])) == 1);
+  assert(!nupp_core_code(CODE_TAKE, NULL, 1));
+  assert(nupp_core_code(CODE_STORE64, &records[2], 0x1122334455667788) == 1);
+  assert(nupp_core_code(CODE_LOAD, &records[2], 8) == 0x1122334455667788);
+  assert(nupp_core_code(CODE_STORE32, &records[2], 0xaabbccdd) == 1);
+  assert(nupp_core_code(CODE_LOAD, &records[2], 8) == 0x11223344aabbccdd);
+  assert(!nupp_core_code(CODE_LOAD, NULL, 8));
+  assert(!nupp_core_code(CODE_STORE32, NULL, 1));
+  assert(!nupp_core_code(CODE_STORE64, NULL, 1));
+}
+
 /* Code published at run time: refused under the default no-JIT gate; with
  * NUPP_CORE_JIT=1 mapped writable, then executable, not writable and run,
  * then freed. */
@@ -187,7 +224,7 @@ static void codepublication (void) {
   assert(code);
   assert(!nupp_core_code(CODE_PROTECT, code + 1, sizeof(samplecode)));
   assert(!nupp_core_code(CODE_PROTECT, NULL, sizeof(samplecode)));
-  assert(!nupp_core_code(CODE_MAP + 4, code, sizeof(samplecode)));
+  assert(!nupp_core_code(CODE_STORE64 + 1, code, sizeof(samplecode)));
   memcpy(code, samplecode, sizeof(samplecode));
   assert(nupp_core_code(CODE_PROTECT, code, sizeof(samplecode)) == 1);
   assert(nupp_core_code(CODE_FLUSH, code, sizeof(samplecode)) == 1);
@@ -207,8 +244,10 @@ static void codepublication (void) {
   assert(WIFSIGNALED(status) &&
          (WTERMSIG(status) == SIGSEGV || WTERMSIG(status) == SIGBUS));
   assert(nupp_core_code(CODE_FREE, code, sizeof(samplecode)) == 1);
+  codechannelcontract();
   assert(!unsetenv("NUPP_CORE_JIT"));
   assert(!nupp_core_code(CODE_FREE, code, sizeof(samplecode)));
+  assert(!nupp_core_code(CODE_TAKE, NULL, 1));
 }
 
 static void abiprobe (void) {

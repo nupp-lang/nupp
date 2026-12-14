@@ -265,9 +265,9 @@ export const JIT_OFF: uint64 = 1ULL
 --- The pieces of code tier-up may publish at once.
 export const CODE_SLOTS: uint64 = 256ULL
 
---- What tier-up keeps (nupp.runtime.core.tiering): how many functions it
---- compiled and how many back edges entered compiled code, then where its
---- header counters are in its mapping.
+--- What tier-up keeps (nupp.runtime.core.tiering): how many loops it has
+--- code for and how many back edges entered compiled code, then where its
+--- header records are in its mapping.
 export struct Tiering
     compiled: uint64
     entered: uint64
@@ -652,6 +652,11 @@ export function close(services: voidptr): nil
     native.store64(services, native.fieldOffset<Services>("arena"), 0ULL)
     releaseStacks(services)
     if native.load64(services, native.fieldOffset<Services>("jit")) > JIT_OFF then
+        -- No request still queued names a record of the mapping.
+        compiled.forget(
+            native.load64(services, native.fieldOffset<Services>("jit")),
+            native.load64(services, native.fieldOffset<Services>("jitbytes"))
+        )
         unmapEntry(services, native.fieldOffset<Services>("jit"))
     end
     native.store64(services, native.fieldOffset<Services>("jit"), JIT_UNASKED)
