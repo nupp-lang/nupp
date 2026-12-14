@@ -927,17 +927,36 @@ local function compareNot(ev: any, node: any, op: string, a: any, b: any): any
     return negate(ev, t)
 end
 
--- The most a literal a unit compares a 32-bit value with may be, so that it
--- reads alike as either 32-bit kind.
-const NARROW_MOST = 0x7fffffff
+-- Whether checked expression `written`, whose value is integer `value`, is
+-- a literal the native profile lowers as a constant of 32-bit `kind` in a
+-- physical graph, which the graph's verifier then takes: an integer
+-- literal the kind holds (`nativegraph.literal`), or for int32 the
+-- negation of an unsuffixed one (`nativegraph.unary`). A negated literal
+-- is no uint32, and nothing else written is a constant of 32 bits.
+local function narrowLiteral(written: any, kind: string, value: integer): boolean
+    while written ~= nil and written.kind == "paren" do
+        written = written.expr
+    end
+    if written == nil then
+        return false
+    elseif written.kind == "number" then
+        return value >= 0 and value <= (kind == "int32" and 0x7fffffff or 0xffffffff)
+    elseif kind ~= "int32" or written.kind ~= "unop" or written.op.text ~= "-" or written.operand.kind ~= "number" then
+        return false
+    end
+    local text = written.operand.token.text
+
+    return (text:match("^%d+$") ~= nil or text:match("^0[xX]%x+$") ~= nil) and value <= 0 and value >= -0x80000000
+end
 
 -- `b`, the right operand of core comparison `e` whose left operand is `a`,
 -- as a unit compares it: a known integer compared with an unknown value of
 -- another integer kind is a constant of that value's kind, where the native
 -- profile compares the two at that kind (`unit.compared`). It does for a
 -- constant on the right of a value of an exact kind, which `functiongraph`
--- lowers as a constant of the left operand's kind. A constant too large to
--- read alike as either kind is left as it is, and refused.
+-- lowers as a constant of the left operand's kind. A constant a 32-bit
+-- kind does not hold, or one not written as a literal of it, is left as it
+-- is, and refused.
 local function unitCompared(ev: any, e: any, a: any, b: any): any
     if ev.unit == nil
         or e.node == nil
@@ -949,11 +968,16 @@ local function unitCompared(ev: any, e: any, a: any, b: any): any
         return b
     end
     local kind = kindOf(ev, a)
-    local narrow = kind == "int32" or kind == "uint32"
-    if kindOf(ev, b) == kind or b.value < 0 or narrow and b.value > NARROW_MOST then
+    if kindOf(ev, b) == kind then
+        return b
+    elseif NARROW_KINDS[kind] then
+        if not narrowLiteral(e.node.rhs, kind, b.value) then
+            return b
+        end
+    elseif b.value < 0 or kind ~= "int64" and kind ~= "uint64" then
         return b
     end
-    if not narrow and kind ~= "int64" and kind ~= "uint64" or not ev.unit.compared(e.node, kind) then
+    if not ev.unit.compared(e.node, kind) then
         return b
     end
 
@@ -963,8 +987,8 @@ end
 -- `x`, the value of checked expression `written`, where a unit's source
 -- gives it to what holds `kind`: an integer literal is a constant of a
 -- 32-bit kind where that is the kind, as the native profile lowers the
--- literal in a physical graph (`nativegraph.literal`), and anything else is
--- as it was.
+-- literal in a physical graph (`narrowLiteral`), and anything else is as
+-- it was.
 local function unitLiteral(ev: any, written: any, x: any, kind: string?): any
     if ev.unit == nil
         or kind == nil
@@ -973,15 +997,8 @@ local function unitLiteral(ev: any, written: any, x: any, kind: string?): any
         or not isKnown(x)
         or x.kind ~= nil
         or math.type(x.value) ~= "integer"
-        or x.value < 0
-        or x.value > NARROW_MOST
+        or not narrowLiteral(written, kind as string, x.value)
     then
-        return x
-    end
-    while written ~= nil and written.kind == "paren" do
-        written = written.expr
-    end
-    if written == nil or written.kind ~= "number" then
         return x
     end
 

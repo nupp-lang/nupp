@@ -77,7 +77,12 @@ local FIXTURE_ROOTS = {
     "mergedBeforeLoop",
     "mergedStoredAfterLoop",
     "swappedInLoop",
-    "mergedInNestedLoops"
+    "mergedInNestedLoops",
+    "negativeLiteral",
+    "highLiteral",
+    "negativeBinding",
+    "highAssigned",
+    "narrowAgainstNegative"
 }
 
 -- The units of the runtime whose failure the native profile prepares, by
@@ -754,6 +759,53 @@ function M.aLiteralIsAConstantOfTheThirtyTwoBitsItIsGivenTo()
     local mine = called(fixture(r, "narrowLiteral"), 64, 9)
     test.eq(mine, called(reference(r, FIXTURE .. ".narrowLiteral"), 64, 9))
     assert(mine:find("," .. wordAt(64) .. ",1%)"), mine)
+end
+
+-- A literal past the half the two kinds of 32 bits share is a constant of
+-- the kind it is given to, as `functiongraph` lowers it: a negated one of
+-- int32 and one above the half of uint32, given to a foreign function,
+-- bound to a name, assigned to one and compared with a value. Each unit
+-- answers as `functiongraph`'s does where its callees answer a small word
+-- and where they answer a word of all ones, which a signed kind reads as
+-- negative.
+function M.aLiteralOfThirtyTwoBitsKeepsItsSign()
+    local r = runtime()
+    local wants = {
+        negativeLiteral = " NativeConstant:int32 ",
+        highLiteral = " NativeConstant:uint32 ",
+        negativeBinding = " NativeConstant:int32 ",
+        highAssigned = " NativeConstant:uint32 ",
+        narrowAgainstNegative = " NativeHelperCall:int32 NativeConstant:int32 NativeICmp:boolean "
+    }
+    local zero = NULL_WORD
+    for name, wanted in pairs(wants) do
+        local made = operations(r, name)
+        assert(made:find(wanted, 1, true), name .. ": " .. made)
+        local mine, theirs = fixture(r, name), reference(r, FIXTURE .. "." .. name)
+        for _, argument in ipairs({64, zero}) do
+            for _, word in ipairs({9, -1, -6}) do
+                test.eq(called(mine, argument, word), called(theirs, argument, word), name)
+            end
+        end
+    end
+
+    -- What each call was passed after the callee's address, and the answer.
+    local function passed(name, argument, word)
+        return (called(fixture(r, name), argument, word):gsub("%(%) ", ""):gsub("%(%-?%d+,", "("))
+    end
+
+    local wide = wordAt(64)
+    test.eq(passed("negativeLiteral", 64, 0), "(" .. wide .. ",-1) (" .. wide .. ",-2147483648) -> 0")
+    test.eq(passed("highLiteral", 64, 0), "(4294967295) (2147483648) -> 0")
+    -- The name's literal where the field is zero, and the callee's answer
+    -- where it is not, each widened with its sign.
+    test.eq(passed("negativeBinding", zero, 0), "(0,-1) -> -1")
+    test.eq(passed("negativeBinding", 64, -1), "(" .. wide .. ") (" .. wide .. ",-1) -> -2")
+    test.eq(passed("highAssigned", zero, 0), "(4000000000) -> 4000000000")
+    test.eq(passed("highAssigned", 64, 0), "(7) -> 7")
+    test.eq(passed("narrowAgainstNegative", 64, -1), "(" .. wide .. ") -> 1")
+    test.eq(passed("narrowAgainstNegative", 64, -6), "(" .. wide .. ") -> 3")
+    test.eq(passed("narrowAgainstNegative", 64, 9), "(" .. wide .. ") -> 2")
 end
 
 -- A foreign function's result of 32 bits is read at that kind where a

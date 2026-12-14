@@ -596,6 +596,70 @@ export function pairAssigned(pair: Pair*, word: uint64): uint64
     end
 end
 
+cdef function nupp_pe_units_signed(word: int64): int32
+
+-- Literals of 32 bits past the half both kinds share: a negated one given
+-- where a foreign function takes an int32, and one above the half given
+-- where one takes a uint32.
+export function negativeLiteral(p: Mixed*): uint64
+    @unsafe do
+        return nupp_pe_units_flag(p.wide, -1) + nupp_pe_units_flag(p.wide, (-2147483648))
+    end
+end
+
+export function highLiteral(p: Mixed*): uint64
+    @unsafe do
+        return nupp_pe_units_count(4294967295) + nupp_pe_units_count(0x80000000)
+    end
+end
+
+-- A name of 32 bits such a literal begins and another is assigned to,
+-- beside a foreign function's result, widened where its sign shows.
+export function negativeBinding(p: Mixed*): uint64
+    @unsafe do
+        local kept: int32 = -1
+        if p.wide == 5 then
+            kept = -2
+        elseif p.wide ~= 0 then
+            kept = nupp_pe_units_signed(p.wide)
+        end
+
+        return nupp_pe_units_flag(p.wide, kept) + (kept as uint64)
+    end
+end
+
+export function highAssigned(p: Mixed*): uint64
+    @unsafe do
+        local kept: uint32 = 7
+        if p.wide == 0 then
+            kept = 4000000000
+        end
+
+        return nupp_pe_units_count(kept) + (kept as uint64)
+    end
+end
+
+-- A value of 32 bits compared with such a literal.
+export function narrowAgainstNegative(p: Mixed*): uint64
+    @unsafe do
+        local kept = nupp_pe_units_signed(p.wide)
+        if kept == -1 then
+            return 1ULL
+        end
+        if kept < -5 then
+            return 3ULL
+        end
+        if p.narrow == 4294967295 then
+            return 4ULL
+        end
+        if p.narrow > 0x80000000 then
+            return 5ULL
+        end
+
+        return 2ULL
+    end
+end
+
 -- What neither lowering builds of 32 bits: a negation that is no literal
 -- written to an int32, and arithmetic on a foreign function's result.
 export function parenNegative(p: Mixed*): uint64
