@@ -3,9 +3,11 @@ module nupp.runtime.core.peunits
 -- Units peunitstest.lua builds beside the runtime's, each through the
 -- evaluator and through `functiongraph`, and runs on the owned backend's
 -- reference interpreter: a native pointer compared with nil, which is a
--- test of the word and never a constant; and `foreignValue`, which neither
--- lowering builds.
+-- test of the word and never a constant; scoped units whose returns are
+-- staged; and units neither lowering builds, `foreignValue` among them.
 const native = require("nupp.runtime.vm.intrinsics")
+const strings = require("nupp.runtime.core.corestrings")
+const guestvalues = require("nupp.runtime.core.guestvalues")
 
 cdef function nupp_pe_units_probe(word: uint64): uint64
 
@@ -78,4 +80,346 @@ end
 -- status is checked before the return is staged.
 export function stagedAcrossBlocks(word: uint64): uint64
     return checked(word)
+end
+
+export struct Probe
+    word: uint64
+end
+
+-- What neither lowering builds, each for one reason: a pointer used as a
+-- truth value, nil written to a word that may be nil, and a cast of a
+-- pointer that may be nil before anything tests it.
+export function pointerTruth(p: voidptr): uint64
+    local q = native.loadPointer(p, 0)
+    if q then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
+export function nilWord(word: uint64): uint64
+    local kept: uint64? = nil
+    if word == 7ULL then
+        kept = word
+    end
+    if kept ~= nil then
+        return kept
+    end
+
+    return 0ULL
+end
+
+export function unnarrowedCast(p: voidptr?): uint64
+    @unsafe do
+        local probe = p as Probe*
+
+        return probe.word
+    end
+end
+
+-- Scoped units that make an owner through a call result: the builder
+-- `open` answers, which each releases where `functiongraph` does. This one
+-- holds it across a call that may fail and a raise of its own, and
+-- releases it on the failure edge of each and as it returns.
+export function ownerFromCall(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local guard = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
+        if strings.appendString(h, builder, text) ~= 0ULL then
+            error("peunits: no memory")
+        end
+
+        return strings.finish(h, builder)
+    end
+end
+
+-- The same with no statement call after the owner is made, as
+-- `hostfiles.openFile` is written: each return releases it.
+export function ownerHeldToReturn(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local guard = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
+        if strings.appendString(h, builder, text) ~= 0ULL then
+            return 0ULL
+        end
+
+        return strings.finish(h, builder)
+    end
+end
+
+-- An owner of a block that ends before the unit does: released where the
+-- block ends, before the call after it.
+export function ownerReleasedAtScopeEnd(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        do
+            local guard = strings.open(h, state as strings.Builder*)
+            local _ = strings.appendString(h, state as strings.Builder*, text)
+        end
+
+        return checked(text)
+    end
+end
+
+-- Two owners, released last made first.
+export function twoOwners(ctx: voidptr, text: uint64): uint64
+    local left = strings.Builder(0ULL, 0ULL)
+    local right = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local first = strings.open(h, left as strings.Builder*)
+        local last = strings.open(h, right as strings.Builder*)
+
+        return strings.appendString(h, right as strings.Builder*, text)
+    end
+end
+
+-- An owner and a call that may fail bound by one statement: the owner is
+-- its statement's until the names are bound, so the failure edge of the
+-- call after it releases it.
+export function ownerBesideFailingCall(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local guard, n = strings.open(h, state as strings.Builder*), checked(text)
+
+        return n
+    end
+end
+
+-- What neither lowering builds of a unit that holds an owner: a call that
+-- takes it, since the native profile passes a pointer only as lent.
+export function ownerTakenByCall(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local guard = strings.open(h, state as strings.Builder*)
+        if text == 7ULL then
+            strings.close(guard)
+        end
+
+        return checked(text)
+    end
+end
+
+-- A fresh owner lent to a call with no name to hold it: the native profile
+-- lends an owner by its name.
+export function ownerLentUnnamed(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+
+        return strings.appendString(h, strings.open(h, state as strings.Builder*), text)
+    end
+end
+
+-- A numeric `for`, which the native profile does not lower, here around an
+-- owner of each iteration.
+export function forOwner(ctx: voidptr, text: uint64): uint64
+    local a = strings.Builder(0ULL, 0ULL)
+    local b = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local outer = strings.open(h, a as strings.Builder*)
+        for i = 1, 3 do
+            local guard = strings.open(h, b as strings.Builder*)
+            if strings.appendString(h, b as strings.Builder*, text) == 1ULL then
+                return 4ULL
+            end
+        end
+
+        return checked(text)
+    end
+end
+
+export struct Mixed
+    wide: int64
+    narrow: uint32
+end
+
+const WORD_ONE: uint64 = 1ULL
+const HIGH: uint64 = 0xfffffffffffffff0ULL
+
+-- A value compared with a constant of another integer kind, on its right:
+-- compared at the value's kind, as `functiongraph` lowers the constant.
+export function signedAgainstWord(p: Mixed*): uint64
+    @unsafe do
+        if p.wide == WORD_ONE then
+            return 1ULL
+        end
+
+        return 2ULL
+    end
+end
+
+export function narrowAgainstLiteral(p: Mixed*): uint64
+    @unsafe do
+        if p.narrow ~= 0 then
+            return 1ULL
+        end
+
+        return 2ULL
+    end
+end
+
+-- A narrow variable written a literal and then a narrow field: the
+-- evaluator refuses it, and `functiongraph` builds it.
+export function narrowWrittenTwice(p: Mixed*): uint64
+    @unsafe do
+        local n: uint32 = 0
+        if p.narrow ~= 0 then
+            n = p.narrow
+        end
+
+        return n as uint64
+    end
+end
+
+-- A division of two `uint64` constants, which folds unsigned: half of
+-- `HIGH`, where a signed division would answer a word above every other.
+export function aboveHalf(word: uint64): uint64
+    if word > HIGH // 2ULL then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
+export struct Link
+    next: Link*?
+    value: uint64
+end
+
+-- A typed pointer that may be nil, read after `== nil` has returned: a
+-- loaded one and a parameter.
+export function guardedNext(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if n == nil then
+            return 7ULL
+        end
+
+        return n.value
+    end
+end
+
+-- The same two links deep, each link loaded and tested before it is read,
+-- and with a store through the tested link before the read.
+export function guardedSecond(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if n == nil then
+            return 1ULL
+        end
+        local m = n.next
+        if m == nil then
+            return 2ULL
+        end
+
+        return m.value
+    end
+end
+
+export function guardedStore(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if n == nil then
+            return 7ULL
+        end
+        n.value = 9ULL
+
+        return n.value + 1ULL
+    end
+end
+
+export function guardedParameter(p: Link*?): uint64
+    @unsafe do
+        if p == nil then
+            return 7ULL
+        end
+
+        return p.value
+    end
+end
+
+-- A typed pointer read where the test that guards it is written with
+-- `not`: `functiongraph` compares the test with false, which the physical
+-- verifier reads no null guard off, so neither lowering builds these.
+export function negatedAbsentNext(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if not (n == nil) then
+            return n.value
+        end
+
+        return 7ULL
+    end
+end
+
+export function negatedPresentNext(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if not (n ~= nil) then
+            return 7ULL
+        end
+
+        return n.value
+    end
+end
+
+export function twiceNegatedNext(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if not not (n == nil) then
+            return 7ULL
+        end
+
+        return n.value
+    end
+end
+
+export function negatedAbsentThird(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if n == nil then
+            return 1ULL
+        end
+        local m = n.next
+        if m ~= nil then
+            local o = m.next
+            if not (o == nil) then
+                return o.value + m.value + n.value
+            end
+
+            return m.value
+        end
+
+        return n.value
+    end
+end
+
+export function negatedPresentParameter(p: Link*?): uint64
+    @unsafe do
+        if not (p ~= nil) then
+            return 7ULL
+        end
+
+        return p.value
+    end
+end
+
+export function negatedAbsentParameter(p: Link*?): uint64
+    @unsafe do
+        if not (p == nil) then
+            return p.value
+        end
+
+        return 7ULL
+    end
 end

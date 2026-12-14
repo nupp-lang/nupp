@@ -143,6 +143,9 @@ local function tryRemoveTrivial(s: any, phi: any): any
     end
     phi.removed = true
     s.forward[phi.id] = only
+    if s.described ~= nil then
+        s.described[phi.id] = nil
+    end
     s.removed = s.removed + 1
     local replacement = not known(only) and s.phiOf[only] or nil
     if replacement then
@@ -191,6 +194,11 @@ local function newPhi(s: any, at: integer, var: integer): any
         building = false
     }
     s.phiOf[phi.id] = phi
+    -- A variable that holds a described value merges into a described one.
+    local held = s.described ~= nil and s.descriptors[var] or nil
+    if held ~= nil then
+        s.described[phi.id] = s.options.merged(s.g, held)
+    end
     local phis = s.phis[at]
     phis[#phis + 1] = phi
 
@@ -253,13 +261,25 @@ end
 --- known values need: `kindOf(known)`, `same(a, b)` (rawequal by default) and
 --- `materialize(builder, known)`, which emits the value through `emit` and
 --- answers its id.
+---
+--- A physical graph keeps a descriptor beside each pointer value, by id
+--- (`g.nativePhysical.values`), which whoever emits the value sets. The
+--- builder carries it: a parameter that carries a described value into a
+--- later block has the value's own descriptor, so what was issued against
+--- it still names it, and a parameter that merges a variable's values has
+--- `options.merged(g, descriptor)` of the first described value written to
+--- the variable. `graph.prune` renumbers the descriptors with the values.
+--- Without `options.merged` the builder builds no graph that holds one.
 export function new(g: any, options: any?): any
     assert(#g.blocks == 0, "the builder makes every block")
     assert(g.map == nil, "map graphs are outside the builder")
-    -- A physical graph's sidecar names values by id, and the builder numbers
-    -- them anew, so it builds one only while no value has a descriptor.
-    if g.nativePhysical ~= nil and next(g.nativePhysical.values) ~= nil then
-        error("evaluate: unsupported physical pointer value in a built graph", 0)
+    local described: any = nil
+    if g.nativePhysical ~= nil then
+        if options ~= nil and options.merged ~= nil then
+            described = g.nativePhysical.values
+        elseif next(g.nativePhysical.values) ~= nil then
+            error("evaluate: unsupported physical pointer value in a built graph", 0)
+        end
     end
     g.frames = {}
     local s = {
@@ -275,6 +295,8 @@ export function new(g: any, options: any?): any
         phiOf = {},
         forward = {},
         kinds = {},
+        described = described,
+        descriptors = {},
         loopOf = {},
         loops = {},
         safepoints = {},
@@ -401,6 +423,11 @@ export function temp(s: any): integer
     return s.temps as integer
 end
 
+--- The kind variable `var` took at its first write, or nil before one.
+export function variableKind(s: any, var: integer): string?
+    return s.kinds[var]
+end
+
 --- Binds variable `var` to a value id or a known value here. A variable keeps
 --- the kind of its first write.
 export function write(s: any, var: integer, binding: any): nil
@@ -416,6 +443,9 @@ export function write(s: any, var: integer, binding: any): nil
         s.kinds[var] = kind
     elseif was ~= kind then
         error("variable " .. tostring(var) .. " changes kind from " .. was .. " to " .. kind, 0)
+    end
+    if s.described ~= nil and not known(binding) and s.descriptors[var] == nil then
+        s.descriptors[var] = s.described[binding]
     end
     s.defs[open(s)][var] = binding
 end
@@ -801,6 +831,12 @@ local function carryIn(s: any, at: integer, v: integer): integer
         return have
     end
     local kind = kindOf(s, v)
+    local descriptor = s.described ~= nil and s.described[v] or nil
+    if descriptor ~= nil and s.phiOf[v] ~= nil then
+        -- A merge's descriptor names the one parameter that merges, and
+        -- what was issued against it names that descriptor.
+        error("evaluate: unsupported merged physical pointer used past its block", 0)
+    end
     local stack, created = {at}, {}
     while #stack > 0 do
         local x = table.remove(stack) as integer
@@ -809,6 +845,9 @@ local function carryIn(s: any, at: integer, v: integer): integer
                 error("value " .. v .. " is used where its definition does not reach", 0)
             end
             local p = newValue(s, kind, x)
+            if descriptor ~= nil then
+                s.described[p] = descriptor
+            end
             carry[x][v] = p
             local list = s.carried[x]
             list[#list + 1] = p
@@ -869,7 +908,7 @@ end
 export function finish(s: any): any
     assert(s.current == nil, "the last block has no terminator")
     local g = s.g
-    if g.nativePhysical ~= nil and next(g.nativePhysical.values) ~= nil then
+    if s.described == nil and g.nativePhysical ~= nil and next(g.nativePhysical.values) ~= nil then
         error("evaluate: unsupported physical pointer value in a built graph", 0)
     end
     local blocks = g.blocks
