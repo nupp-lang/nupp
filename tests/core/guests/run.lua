@@ -440,6 +440,9 @@ local CASES = {
     -- install answers starts as its module: a carried module's initializer
     -- ends the program as invalid (STATUS).
     {"loadentry", false},
+    -- A chunk's store past its data stack array's own length ends the
+    -- program as invalid (STATUS), whatever its operands say.
+    {"loaddataarrays", false},
     -- Array parts beside named fields: records with an array part and
     -- without, and table constructors mixing named and positional items.
     {"recordsarray", 0x7FFF00000001FFFF},
@@ -944,7 +947,7 @@ local REFUSED = {}
 local STRESS_ENV = {threadsstacks = "NUPP_GUEST_COROUTINES=4000 ", tasksscopes = "NUPP_GUEST_TASKS=300 "}
 -- These refuse at run time and must publish nothing: Lua 5.5 raises for the
 -- first; the second's result is a boxed integer, which cannot be published.
-local STATUS = {numericModZero = 6, numericOverflow = 5, loadentry = 4}
+local STATUS = {numericModZero = 6, numericOverflow = 5, loadentry = 4, loaddataarrays = 4}
 -- The cases reference Lua 5.5 also runs, as plain Lua or through a sibling
 -- .lua twin; Nupp-only cases (records, ownership, Nupp modules) are not here.
 local NUMERIC = {

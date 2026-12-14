@@ -2836,7 +2836,7 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         if clear ~= 0ULL then
             -- The block's last read: nothing reads the array after it, and
             -- no frame word may name storage past the stack's cursor.
-            dataarrays.pop(s, array, length)
+            dataarrays.pop(s, array)
             slots.writeValue(frame, regs, source, values.NIL)
         end
         slots.writeValue(frame, regs, dst, result)
