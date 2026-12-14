@@ -399,9 +399,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                     return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
                 end
             end
-            -- The back edge counts toward compiling its loop, and enters the
-            -- code compiled at its header (tiering): only where the context
-            -- has TEMPLATES set.
+            -- The back edge asks for code compiled at its header and enters
+            -- it (tiering, which has none yet): only where the context has
+            -- TEMPLATES set.
             if native.load64(ctx, context.TEMPLATES) ~= 0ULL then
                 local header = target(pc, displacement)
                 local code = tiering.backEdge(ctx, frame, header)
@@ -562,8 +562,8 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
         end
         local displacement = program.readSigned32(pc, 4)
-        -- A backward branch is a loop's back edge, which charges, counts and
-        -- enters compiled code as Jmp's does.
+        -- A backward branch is a loop's back edge, which charges and asks
+        -- for compiled code as Jmp's does.
         if displacement < 0 and pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
             return native.fail()
         end

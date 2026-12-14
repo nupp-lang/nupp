@@ -412,7 +412,8 @@ current speeds.
     A compiled function uses the handler ABI, reads its operands from the
     frame windows, and exits by writing live slots and returning the exit pc
     to the handler. Tier-up compiles nothing until
-    `graph-retire-stitching`: the counters count and a hot header goes on
+    `graph-retire-stitching`: the handlers keep the call that will count
+    (`tiering.backEdge`), which counts nothing yet, and a hot header goes on
     interpreting. From then on the code entered is graph-stage code. The counter
     may take the derived `Jmp`, `JmpIf` and `JmpIfNot` handlers past `residual-graphs`' gate of one instruction over
     the shipped handler. Only the counter's own instructions are exempt, and
@@ -734,9 +735,9 @@ Of what the closed track built, the tree holds this:
 - No runtime carries templates or stitches at run time, which is what
   `baseline-runtime-templates` and `baseline-tier` built. A hot loop stays
   in the interpreter, with or without `NUPP_CORE_JIT=1`: the back edges of
-  `Jmp`, `JmpIf` and `JmpIfNot` keep their counter
-  (`runtime/core/tiering.nupp`), and tier-up compiles nothing until
-  `graph-retire-stitching`.
+  `Jmp`, `JmpIf` and `JmpIfNot` keep the call to their counter
+  (`runtime/core/tiering.nupp`), which counts nothing and holds no state,
+  and tier-up compiles nothing until `graph-retire-stitching`.
 - The stitcher that runs in the compiler process (`pe/stitch.nupp`) and its
   code templates remain, for the suites that run stitched code and for the
   graph stage's own route to code.
