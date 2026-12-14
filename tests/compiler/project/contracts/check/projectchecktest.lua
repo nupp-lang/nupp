@@ -410,13 +410,17 @@ function M.checkOfACycleAnswersAlikeInEveryOrderAndFromTheCache()
             [
                 "src/calls.nupp"
             ] = "module calls\nconst native = require('native')\nexport const MAX: integer = "
-                .. limit
-                .. "\nexport function omits(given: integer): boolean\n"
-                .. "    return given > MAX and native.ready()\nend\n",
-            ["src/native.nupp"] = "module native\nconst graph = require('graph')\n"
-                .. "export function ready(): boolean\n    return graph.limit() > 0\nend\n",
-            ["src/graph.nupp"] = "module graph\nconst calls = require('calls')\nexport const MAX = calls.MAX\n"
-                .. "export function limit(): integer\n    return MAX\nend\n",
+            .. limit
+            .. "\nexport function omits(given: integer): boolean\n"
+            .. "    return given > MAX and native.ready()\nend\n",
+            [
+                "src/native.nupp"
+            ] = "module native\nconst graph = require('graph')\n"
+            .. "export function ready(): boolean\n    return graph.limit() > 0\nend\n",
+            [
+                "src/graph.nupp"
+            ] = "module graph\nconst calls = require('calls')\nexport const MAX = calls.MAX\n"
+            .. "export function limit(): integer\n    return MAX\nend\n",
         }
     end
 
@@ -477,6 +481,270 @@ return {
     testAssert.eq(unchecked[1], dir .. "/src/surface.d.nupp", "and it is named back")
 
     remove(dir)
+end
+
+-- A record's fields are part of what a module that reads them depends on, even
+-- when that module never names the record and reaches it through a function's
+-- return type. A warm check that replayed the reader passed a field it no longer has.
+function M.aFieldRenameRechecksTheModuleThatReadsIt()
+    local provider = table.concat(
+        {
+            "module provider",
+            "",
+            "export record Point",
+            "    x: integer",
+            "    y: integer",
+            "end",
+            "",
+            "export function point(): Point",
+            "    return Point(x = 3, y = 9)",
+            "end",
+            "",
+        },
+        "\n"
+    )
+    local dir = tempProject({
+        ["nupp.lua"] = [[
+return {
+   include = {"src"},
+   build = {outDir = "out", entries = {"main"}},
+}
+]],
+        ["src/main.nupp"] = "local reader = require('reader')\nreturn reader.value()\n",
+        [
+            "src/reader.nupp"
+        ] = table.concat(
+            {
+                "module reader",
+                "",
+                "local provider = require('provider')",
+                "",
+                "export function value(): integer",
+                "    return provider.point().x",
+                "end",
+                "",
+            },
+            "\n"
+        ),
+        ["src/provider.nupp"] = provider,
+    })
+    testAssert.eq(project.check(dir, {diagnostics = {}}), 0)
+
+    write(dir .. "/src/provider.nupp", (provider:gsub("x: integer", "z: integer"):gsub("x = 3", "z = 3")))
+    local diags = {}
+    assert(project.check(dir, {diagnostics = diags}) ~= 0, "the warm check rejects the stale field")
+    local codes = {}
+    for _, d in ipairs(diags) do
+        codes[#codes + 1] = d.code
+    end
+    testAssert.eq(table.concat(codes, ","), "NUPP2004", "the reader no longer has its field")
+
+    remove(dir)
+end
+
+-- `reader` requires only `provider` and returns `read`, an expression on
+-- `provider` that reaches a field `x` of a record. `edit` rewrites the project's
+-- files, as a path and its new text, so that the record has no `x`. The warm check
+-- has to recheck `reader`, with the error a fresh check reports.
+local function aChangedRecordRechecksTheReader(files, read, edit)
+    files["nupp.lua"] = [[
+return {
+   include = {"src"},
+   build = {outDir = "out", entries = {"main"}},
+}
+]]
+    files["src/main.nupp"] = "local reader = require('reader')\nreturn reader.value()\n"
+    files[
+        "src/reader.nupp"
+    ] = table.concat(
+        {
+            "module reader",
+            "",
+            "local provider = require('provider')",
+            "",
+            "export function value(): integer",
+            "    return " .. read,
+            "end",
+            "",
+        },
+        "\n"
+    )
+    local dir = tempProject(files)
+
+    local function errors(diags)
+        local codes = {}
+        for _, d in ipairs(diags) do
+            if d.severity == "error" then
+                codes[#codes + 1] = d.code
+            end
+        end
+
+        return table.concat(codes, ",")
+    end
+
+    local first = {}
+    testAssert.eq(project.check(dir, {diagnostics = first}), 0)
+    testAssert.eq(errors(first), "", "the project checks before the rename")
+
+    local path, text = edit(files)
+    write(dir .. "/" .. path, text)
+    local warm = {}
+    assert(project.check(dir, {diagnostics = warm}) ~= 0, "the warm check rejects the stale field")
+    testAssert.eq(errors(warm), "NUPP2004", "the reader no longer has its field")
+
+    remove(dir)
+end
+
+-- `reader` reads `provider.holder().p.x`, a field of a record held by the record
+-- `holder` returns. `inner` is the file that declares that record, and the edit
+-- renames the field.
+local function nestedFieldRenameIsCaught(inner, files)
+    aChangedRecordRechecksTheReader(files, "provider.holder().p.x", function(given)
+        return inner, (given[inner]:gsub("x: integer", "z: integer"):gsub("x = 3", "z = 3"))
+    end)
+end
+
+function M.aFieldRenameTwoRecordsDownRechecksTheModuleThatReadsIt()
+    nestedFieldRenameIsCaught("src/shapes.nupp", {
+        [
+            "src/shapes.nupp"
+        ] = table.concat(
+            {
+                "module shapes",
+                "",
+                "export record Point",
+                "    x: integer",
+                "    y: integer",
+                "end",
+                "",
+                "export function origin(): Point",
+                "    return Point(x = 3, y = 9)",
+                "end",
+                "",
+            },
+            "\n"
+        ),
+        [
+            "src/provider.nupp"
+        ] = table.concat(
+            {
+                "module provider",
+                "",
+                "local shapes = require('shapes')",
+                "",
+                "export record Holder",
+                "    p: shapes.Point",
+                "end",
+                "",
+                "export function holder(): Holder",
+                "    return Holder(p = shapes.origin())",
+                "end",
+                "",
+            },
+            "\n"
+        ),
+    })
+end
+
+function M.aFieldRenameOfARecordTheProviderKeepsRechecksTheModuleThatReadsIt()
+    nestedFieldRenameIsCaught("src/provider.nupp", {
+        [
+            "src/provider.nupp"
+        ] = table.concat(
+            {
+                "module provider",
+                "",
+                "local record Point",
+                "    x: integer",
+                "    y: integer",
+                "end",
+                "",
+                "export record Holder",
+                "    p: Point",
+                "end",
+                "",
+                "export function holder(): Holder",
+                "    return Holder(p = Point(x = 3, y = 9))",
+                "end",
+                "",
+            },
+            "\n"
+        ),
+    })
+end
+
+-- Two modules each export a record named `Point`, and `other`'s has no `x`. A
+-- record is its declaration, so `provider` naming `other.Point` where it named
+-- `shapes.Point` changes its interface, though the name it spells does not.
+local function twoPoints(files)
+    files[
+        "src/shapes.nupp"
+    ] = table.concat({"module shapes", "", "export record Point", "    x: integer", "    y: integer", "end", ""}, "\n")
+    files[
+        "src/other.nupp"
+    ] = table.concat({"module other", "", "export record Point", "    z: integer", "    y: integer", "end", ""}, "\n")
+
+    return files
+end
+
+function M.aReturnOfAnotherModulesSameNamedRecordRechecksTheReader()
+    local function provider(from, fields)
+        return table.concat(
+            {
+                "module provider",
+                "",
+                "local " .. from .. " = require('" .. from .. "')",
+                "",
+                "export function point(): " .. from .. ".Point",
+                "    return " .. from .. ".Point(" .. fields .. ")",
+                "end",
+                "",
+            },
+            "\n"
+        )
+    end
+
+    aChangedRecordRechecksTheReader(
+        twoPoints({
+            ["src/provider.nupp"] = provider("shapes", "x = 3, y = 9")
+        }),
+        "provider.point().x",
+        function()
+            return "src/provider.nupp", provider("other", "z = 3, y = 9")
+        end
+    )
+end
+
+function M.aHeldRecordOfAnotherModulesSameNamedRecordRechecksTheReader()
+    local function provider(from, fields)
+        return table.concat(
+            {
+                "module provider",
+                "",
+                "local " .. from .. " = require('" .. from .. "')",
+                "",
+                "export record Holder",
+                "    p: " .. from .. ".Point",
+                "end",
+                "",
+                "export function holder(): Holder",
+                "    return Holder(p = " .. from .. ".Point(" .. fields .. "))",
+                "end",
+                "",
+            },
+            "\n"
+        )
+    end
+
+    aChangedRecordRechecksTheReader(
+        twoPoints({
+            ["src/provider.nupp"] = provider("shapes", "x = 3, y = 9")
+        }),
+        "provider.holder().p.x",
+        function()
+            return "src/provider.nupp", provider("other", "z = 3, y = 9")
+        end
+    )
 end
 
 return M

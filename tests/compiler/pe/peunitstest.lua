@@ -102,9 +102,6 @@ local CONSTRUCTS = {"nupp.runtime.core.cellservice.construct", "nupp.runtime.cor
 
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
--- The fewest units the evaluator builds: the count only goes up.
-local FLOOR = 1624
-
 local routed
 
 -- Every unit of the runtime lowered once, as the unit runner lowers it.
@@ -113,6 +110,10 @@ local function runtime()
         return routed
     end
     local fixtures, roots, handlers = guestbuild.runtimeUnits(paths.root, false)
+    local entered = {}
+    for _, root in ipairs(roots) do
+        entered[#entered + 1] = root[1] .. "." .. root[2]
+    end
     fixtures[#fixtures + 1] = {moduleName = FIXTURE, path = FIXTURE_PATH, include = "tests/compiler/pe/units"}
     for _, name in ipairs(FIXTURE_ROOTS) do
         roots[#roots + 1] = {FIXTURE, name}
@@ -149,6 +150,7 @@ local function runtime()
     owners = routedOwners
     routed = {built = built, owners = owners, resolved = resolved, summary = units.summary(owners)}
     routed.unbuilt = unbuilt
+    routed.roots = entered
 
     return routed
 end
@@ -159,11 +161,11 @@ function M.everyUnitTakesOnePathAndTheSummaryCountsThem()
     test.eq(made.format, units.FORMAT)
     test.eq(made.units, #r.owners, "every unit is routed")
     test.eq(made.evaluator + made.functiongraph, made.units)
-    local refused = 0
+    local reasoned = 0
     for _, reason in ipairs(made.reasons) do
-        refused = refused + reason.count
+        reasoned = reasoned + reason.count
     end
-    test.eq(refused, made.functiongraph, "every unit functiongraph built has one reason")
+    test.eq(reasoned, made.functiongraph, "every unit functiongraph built has one reason")
     local lines = {
         "# Runtime units by lowering",
         "",
@@ -180,7 +182,26 @@ function M.everyUnitTakesOnePathAndTheSummaryCountsThem()
     fs.mkdir(paths.root .. "/build")
     fs.writeFile(REPORT, table.concat(lines, "\n") .. "\n")
     fs.writeFile(paths.root .. "/build/pe-units-measure.json", require("serde.json").encodevalue(made))
-    assert(made.evaluator >= FLOOR, "the evaluator builds " .. made.evaluator .. " units, fewer than " .. FLOOR)
+    -- The evaluator builds every unit of the runtime. A count of built
+    -- units would move with every unit the runtime gains or loses, so the
+    -- test names each unit the evaluator refuses instead, and there is none.
+    local problems = {}
+    local seen = {}
+    for _, unit in ipairs(made.list) do
+        seen[unit.name] = true
+        if unit.path ~= "evaluator" then
+            problems[#problems + 1] = unit.name .. ": the evaluator refuses it: " .. tostring(unit.reason)
+        end
+    end
+    table.sort(problems)
+    assert(#problems == 0, "the evaluator does not build every unit:\n  " .. table.concat(problems, "\n  "))
+    test.eq(made.functiongraph, 0, "no unit is functiongraph's")
+    test.eq(made.evaluator, made.units, "the evaluator builds every unit")
+    -- The closure is the runtime's own: every function it is entered at is
+    -- one of the units counted.
+    for _, root in ipairs(r.roots) do
+        assert(seen[root], root .. " is not among the routed units")
+    end
 end
 
 function M.evaluatedUnitsVerifyAndSelect()
