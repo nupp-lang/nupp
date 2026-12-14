@@ -234,39 +234,39 @@ graph TD
 
 ## Tasks
 
-- [ ] `author-checks-text` Run the existing checks and a spec and doc lint before review (**PHASE**)
-  - [ ] `author-checks-runner` Add `scripts/author-checks`, which runs each check under a time bound and prints one table
+- [x] `author-checks-text` Run the existing checks and a spec and doc lint before review (**PHASE**)
+  - [x] `author-checks-runner` Add `scripts/author-checks`, which runs each check under a time bound and prints one table
     - `scripts/author-checks` runs under LuaJIT and under `./bin/nupp run`, and prints one row per check with its result, its measured seconds and what it skipped.
     - A check past its bound stops, its row is `not run` and names what it did not reach, and the runner exits 1 only on a `fail`.
     - The pre-push hook runs it over what a push carries, and an `Author checks` job in `compiler.yml` runs it beside the builds, writes the table to its job summary, and is one of the jobs `required-ci` requires.
     - `cichangeclassifiertest` and `.github/ci-coverage.json` cover the new job.
     - `tests/tools/repository/authorcheckstest.lua` runs the runner's checks in process on fixture trees.
-  - [ ] `author-checks-existing` Run `nupp duplicates` and a file-size limit on what a change adds or grows
+  - [x] `author-checks-existing` Run `nupp duplicates` and a file-size limit on what a change adds or grows
     - A non-test source file the change adds or grows past 1,000 lines is a `warn`, and one it takes or adds past 2,000 lines is a `fail`, as the design says.
     - `nupp duplicates` runs on the changed `.nupp` files under its work budget in the hook and in the `Fast checks` job, and each group with an occurrence on an added line is a `warn` row entry.
     - A test covers a file grown past each bar, a file already past 2,000 on the base, and an excluded test file.
-  - [ ] `author-checks-spec-lint` Lint specs and docs before review
+  - [x] `author-checks-spec-lint` Lint specs and docs before review
     - The runner runs `graph` on each changed spec under `specs/todo/`, and on a PR checks the body's task graph section or phase checklist, as the design says.
     - It checks relative links and anchors, backticked paths, removed export names in docs, history notes in specs and ticked tasks, and fails only on the change's own problems.
     - A test covers each check with a fixture that passes, one that fails and one whose problem is already on the base.
-  - [ ] `author-checks-text-measure` Measure the text checks
+  - [x] `author-checks-text-measure` Measure the text checks
     - The PR body gives each row's measured seconds in the hook on this repository's Mac and in the PR's own `Author checks` job.
-- [ ] `author-checks-behavior` Check wrong results, doors and test strength before review (**PHASE**)
-  - [ ] `author-checks-differential` Run the chunk, module and graph-stage differential with no skip list
+- [x] `author-checks-behavior` Check wrong results, doors and test strength before review (**PHASE**)
+  - [x] `author-checks-differential` Run the chunk, module and graph-stage differential with no skip list
     - `pechunktest`'s chunk and module lists and `pegraphstagetest`'s seed, program count and option sets live in one file that both tests and the differential read.
     - A case's area is the source folders its kind names in the design, and a change touching one runs that kind first.
     - A skip in `tests/compiler/pe/differentialskips.lua` needs a reason, every skip is listed in the summary, and a skipped case that passes fails the run.
     - A PR or merge group run spends at most 60 s on cases, runs touched areas first and then an order seeded by the head commit, and lists every case it did not reach; the nightly run and a dispatch run every case.
     - It runs in its own job after `build-linux`, beside the integration legs, and `required-ci` requires it.
     - A test covers the order, the cap, the listing of cases not run and each skip rule, in process.
-  - [ ] `author-checks-doors` Flag a public change with no door named
+  - [x] `author-checks-doors` Flag a public change with no door named
     - The runner flags each public change the design lists, by its name, and fails it on a PR when the body has no `## One-way doors` heading and no `Door:` bullet of a spec at the head holds its name.
     - A test covers each kind of change, a body with the heading, a phase PR whose spec's bullet names the change, and a merge group run.
-  - [ ] `author-checks-test-strength` Make each new test fail on the base
+  - [x] `author-checks-test-strength` Make each new test fail on the base
     - A CI job beside the builds runs each new case on the base commit with the change's test files, and a case that passes there fails the row unless marked `-- base-passes: REASON`.
     - The job stops at 15 minutes and lists what it did not reach, and its summary has a diff coverage row that is `not run` and says why.
     - A test covers how new cases are found, the marker, and a change to test files only.
-  - [ ] `author-checks-review-rules` Tell review what the checks own
+  - [x] `author-checks-review-rules` Tell review what the checks own
     - `.github/review.md` names where each check's row is read, says a passing row is evidence the review cites instead of redoing its work, and says an area whose check failed, is missing or did not run is reviewed as before.
-  - [ ] `author-checks-behavior-measure` Measure the checks this phase adds
+  - [x] `author-checks-behavior-measure` Measure the checks this phase adds
     - The PR body gives the measured time of the differential, door and test strength rows in the PR's own CI run.
