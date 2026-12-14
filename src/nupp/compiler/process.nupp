@@ -307,6 +307,59 @@ function process.capture(argv: {string}, opts: process.Options?): integer, strin
     return code, output
 end
 
+--- Runs each of `commands` as `capture` does, all at once, and answers each
+--- one's status and output in the same order. `cmd` has no background jobs,
+--- so Windows runs them one after another.
+function process.captureAll(commands: {{string}}, opts: process.Options?): {{
+    code: integer,
+    output: string
+}}
+    local answers: {{
+        code: integer,
+        output: string
+    }} = {}
+    if windows or #commands < 2 then
+        for index, argv in ipairs(commands) do
+            local code, output = process.capture(argv, opts)
+            answers[index] = {code = code, output = output}
+        end
+
+        return answers
+    end
+    local outputs: {string} = {}
+    local jobs: {string} = {}
+    for index, argv in ipairs(commands) do
+        local tmp = nativePath(os.tmpname())
+        outputs[index] = tmp
+        jobs[
+            index
+        ] = "(" .. process.command(
+            argv,
+            opts
+        ) .. " >" .. quote(tmp) .. " 2>&1; echo $? >" .. quote(tmp .. ".status") .. ") &"
+    end
+    jobs[#jobs + 1] = "wait"
+    os.execute(table.concat(jobs, " "))
+    for index, tmp in ipairs(outputs) do
+        local output, status = "", nil
+        local f = io.open(tmp, "rb")
+        if f then
+            output = f:read("*a")
+            f:close()
+        end
+        local statusFile = io.open(tmp .. ".status", "rb")
+        if statusFile then
+            status = tonumber((statusFile:read("*a") or ""):match("%d+"))
+            statusFile:close()
+        end
+        os.remove(tmp)
+        os.remove(tmp .. ".status")
+        answers[index] = {code = status or 1, output = output}
+    end
+
+    return answers
+end
+
 -- The argv an isolated child is started with: the worker itself, or a shell that
 -- lowers its address-space ceiling first where the platform has one.
 local function boundedArgs(argv: {string}, opts: process.Options): {string}
