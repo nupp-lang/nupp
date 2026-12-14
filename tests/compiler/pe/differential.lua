@@ -111,15 +111,17 @@ function M.run(cases, options)
     end
     local started = clock()
     -- A case that cannot finish inside the cap does not start: the longest
-    -- case so far stands for the next one.
-    local longest = 0
+    -- case of its kind so far stands for it. Kinds differ by tens of times,
+    -- so one slow module instance does not keep the quick cases out.
+    local longest = {}
     for _, case in ipairs(M.order(cases, options.touched or {}, options.seed or "0")) do
-        if options.budget and clock() - started + longest > options.budget then
+        local spent = clock() - started
+        if options.budget and (spent >= options.budget or spent + (longest[case.kind] or 0) > options.budget) then
             report.notReached[#report.notReached + 1] = case.id
         else
             local before = clock()
             local ok, problem = pcall(case.run)
-            longest = math.max(longest, clock() - before)
+            longest[case.kind] = math.max(longest[case.kind] or 0, clock() - before)
             if not ok then
                 problem = "raised: " .. tostring(problem)
             end
