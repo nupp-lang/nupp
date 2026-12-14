@@ -1348,6 +1348,19 @@ function M.managedCellsRejectCapabilitiesTheyCannotDischarge()
     )
 end
 
+function M.managedCellsRejectBorrowedWriters()
+    for _, expression in ipairs({"buffer:writer()", "debug.log.writersink(buffer:writer())",}) do
+        local source = "local function install(): nil\n"
+            .. "    local buffer = bytes.Buffer.create()\n"
+            .. "    local cell = own.manage("
+            .. expression
+            .. ")\n"
+            .. "    cell:close()\n"
+            .. "end"
+        testAssert.eq(codes(source), "NUPP2612", expression)
+    end
+end
+
 -- The borrow escape is borrowedValuesCannotEscape.
 function M.dynamicErasureHasADedicatedDiagnostic()
     testAssert.eq(codes(table.concat({RESOURCE, "local value: any = resource_new()",}, "\n")), "NUPP2611")
@@ -8447,6 +8460,29 @@ append(writer:writebytes(":"))
 writer:writebytes(":"):writeuint8(33)
 ]]
     )
+end
+
+function M.longScalarWriterChainsKeepTheirImmediateHolder()
+    assertClean(
+        [[
+local buffer = bytes.Buffer.create()
+local writer = buffer:writer():scalar()
+writer:writeuint32(1):writeuint32(2):writeuint32(3):writeuint32(4):writebytes(":")
+own.drop(writer)
+]]
+    )
+end
+
+function M.longScalarWriterChainsStillConflictWithAnotherWriter()
+    local got = codes(
+        [[
+local buffer = bytes.Buffer.create()
+local scalar = buffer:writer():scalar()
+local overlapping = buffer:writer()
+scalar:writeuint8(1):writeuint8(2):writeuint8(3)
+]]
+    )
+    assert(got:find("NUPP2607", 1, true), got)
 end
 
 function M.readintoConsumesTheLeaseAndReleasesTheBuffer()

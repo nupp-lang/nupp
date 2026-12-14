@@ -214,6 +214,69 @@ resolve nothing there of their own.
   and check changes, so `core-main-port-self-contained` ports the whole
   commit.
 
+#### Compiler check changes
+
+These are main's commits in `src/nupp/compiler/check/` and
+`tests/compiler/check/`. Main's merges `872c73c2e`, `9cc0d1d47`,
+`94a189096` and `066abea37` resolve nothing there of their own.
+[`7519e4f0d`](https://github.com/nupp-lang/nupp/commit/7519e4f0d4a990e30b9e2dc22af8e9f9b9050d80)
+and
+[`9f234f819`](https://github.com/nupp-lang/nupp/commit/9f234f819b983672b43a495afbe5060a77cdae06)
+are recorded under logical native libraries, and
+[`d3aa6fb1b`](https://github.com/nupp-lang/nupp/commit/d3aa6fb1b2ddca72a0c70d5e000b5fc08951042b)
+under other compiler project changes.
+
+- [`de7b67679`](https://github.com/nupp-lang/nupp/commit/de7b67679159b676e17acf0319100a539b4bc663)
+  Keep intermediate holders through long fluent reborrow chains. Ported
+  as written in `src/nupp/compiler/check/calls.nupp`, with its two
+  `ownershiptest` cases.
+- [`193e1835e`](https://github.com/nupp-lang/nupp/commit/193e1835e0861760a036b0953a57a14c8c95c29d)
+  Refuse own.manage of a value that borrows its root. Ported as written
+  in `src/nupp/compiler/check/callexpr.nupp`, with
+  `ownershiptest/managedCellsRejectBorrowedWriters`.
+- [`064e5970d`](https://github.com/nupp-lang/nupp/commit/064e5970d764671d1416e948a2595eca99a0f2a7)
+  Lower builtin-rooted cleanup terminals in registrations. Not needed.
+  - Its check part records a builtin terminal's module projection
+    beside its registration, for the Lua generator's
+    `pluck.emitRegistrations`, which wrote the terminal's written path
+    at each registration. Core-dev has no Lua generator. Its VM sets a
+    registry entry only where a declaration binds its function: the
+    `cleanupRegistrations` profile in
+    `src/nupp/compiler/vm/taggedprofile.nupp`, `registerCleanups` in
+    `src/nupp/compiler/pe/evaluate.nupp` and the cdef binding in
+    `src/nupp/compiler/vm/taggedforeign.nupp`. A destroy reads the
+    terminal by its key (`plan.keys` in
+    `src/nupp/compiler/vm/taggedstatements.nupp`), so no written path is
+    lowered.
+  - Its reinitialization fix keeps a call's other results in
+    `owner, count = f()`. Core-dev's assignment lowering spreads a call
+    over its targets and refills the owner from its own result
+    (`src/nupp/compiler/vm/functiongraph.nupp`).
+    `automaticdestructiontest/anOwnerMovedIntoAReinitializedOwnerClosesOnce`
+    covers it with `held, size = pair('cc')`.
+  - Its `builtinextensions.nupp` part only serves the check part. Its
+    `bundleschedulertest` case belongs to `core-main-port-tools`.
+- [`465fce8f2`](https://github.com/nupp-lang/nupp/commit/465fce8f2e639acdbdb31747f9c110b7077295a6)
+  Clear a moved source's flag when it reinitializes an owner. Its
+  `automaticdestructiontest` case is ported as written and passes on
+  core-dev unchanged. Its Lua generator fix is not needed: core-dev's
+  `reinitialize` in `src/nupp/compiler/vm/functiongraph.nupp` passes the
+  moved owner's obligation to the target through `transferExpression`,
+  which clears the source's live flag.
+- [`3c40f1d6b`](https://github.com/nupp-lang/nupp/commit/3c40f1d6b20fe07403be232a1e181445210afc82)
+  Let a @nosuspend call keep suspension known in effect summaries.
+  Ported with its `src/nupp/compiler/analysis.nupp` part, which sets
+  `topYields` at each widening main sets it, and with its six
+  `nosuspendtest` cases. Core-dev's unknown summary also carries a
+  conservative escape summary, which stays.
+- [`519555066`](https://github.com/nupp-lang/nupp/commit/519555066717aa224a428f6b7645cfb690e494ae)
+  Use suspension summaries for exports and cleanup. Ported with its
+  `src/nupp/compiler/annotations.nupp` part and its
+  `effecttransporttest` and `nosuspendtest` cases.
+  `noSuspendBuiltinCallsStillPublishNoSuspend` returns `number`, because
+  core-dev's `math.floor` returns `number`
+  (`src/nupp/compiler/decls/lua.d.nupp`).
+
 ## Tasks
 
 - [x] `combined-acceptance` Whole-core acceptance (**MANUAL**)

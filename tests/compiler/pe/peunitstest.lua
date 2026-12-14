@@ -65,6 +65,7 @@ local FIXTURE_ROOTS = {
     "ownerBesideFailingCall",
     "signedAgainstWord",
     "narrowAgainstLiteral",
+    "narrowWrittenTwice",
     "aboveHalf",
     "localStruct",
     "narrowLiteral",
@@ -730,6 +731,30 @@ function M.aStructOfTheUnitsModuleIsMadeInItsFrame()
     local r = runtime()
     assert(operations(r, "localStruct"):find(" NativeLocal:voidptr ", 1, true), operations(r, "localStruct"))
     test.eq(8, answer(fixture(r, "localStruct"), 5), "the two fields of the struct")
+end
+
+-- A narrow variable written a literal and then a narrow field holds one
+-- kind, the literal being a constant of it: the evaluator builds the unit,
+-- which answers as the field says and as `functiongraph`'s does.
+function M.aVariableWrittenALiteralAndAFieldKeepsItsKind()
+    local r = runtime()
+    local mine = fixture(r, "narrowWrittenTwice")
+    local theirs = reference(r, FIXTURE .. ".narrowWrittenTwice")
+    local made = operations(r, "narrowWrittenTwice")
+    assert(made:find(" NativeConstant:uint32 ", 1, true), made)
+    local field = {}
+    for index = 1, 16 do
+        field[256 + index] = 0
+    end
+    test.eq(0, answer(mine, 256, field), "a narrow field of zero")
+    test.eq(0, answer(theirs, 256, field), "a narrow field of zero")
+    field[265] = 7
+    test.eq(7, answer(mine, 256, field), "a narrow field of seven")
+    test.eq(7, answer(theirs, 256, field), "a narrow field of seven")
+    -- The four bytes after the field are not the field's.
+    field[269] = 1
+    test.eq(7, answer(mine, 256, field), "a narrow field before other bytes")
+    test.eq(answer(theirs, 256, field), answer(mine, 256, field), "as functiongraph's")
 end
 
 -- What `machine` answers given `argument` and the calls it makes, each
