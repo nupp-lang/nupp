@@ -637,7 +637,9 @@ jobs:
       (github.event_name == 'pull_request' && !github.event.pull_request.draft)
       || github.event_name == 'merge_group'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    # The job's own bound is 15 minutes, from naming the cases to the last
+    # case; this one only catches a step that hangs outside it.
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -662,12 +664,13 @@ jobs:
           echo "$interpreter/bin" >> "$GITHUB_PATH"
 
       # The change's test files and the runner go aside, since the base has
-      # neither.
+      # neither. The 15-minute bound starts here.
       - name: Name the new cases
         id: cases
         run: |
           set -euo pipefail
-          scripts/author-checks HEAD^1 --only "Test strength" \
+          echo "deadline=$(( $(date +%s) + 900 ))" >> "$GITHUB_OUTPUT"
+          scripts/author-checks HEAD^1 --only "Test strength,Diff coverage" \
             --list-cases "$RUNNER_TEMP/cases.txt" --summary "$GITHUB_STEP_SUMMARY"
           if [ -s "$RUNNER_TEMP/cases.txt" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
@@ -679,12 +682,12 @@ jobs:
         if: steps.cases.outputs.run == 'true'
         run: git checkout --quiet --detach HEAD^1
 
-      # A base compiler the trunk did not save is built here, within a bound,
-      # so a cold cache costs this row its answer and not the run.
+      # A base compiler the trunk did not save is built here, inside the
+      # bound, so a cold cache costs this row its answer and not the run.
       - name: Prepare the base's compiler
         id: prepare
         if: steps.cases.outputs.run == 'true'
-        timeout-minutes: 15
+        timeout-minutes: 12
         continue-on-error: true
         uses: ./.github/actions/prepare
 
@@ -692,14 +695,21 @@ jobs:
         if: steps.cases.outputs.run == 'true'
         env:
           PREPARED: ${{ steps.prepare.outcome }}
+          DEADLINE: ${{ steps.cases.outputs.deadline }}
         run: |
           set -euo pipefail
-          if [ "$PREPARED" != success ]; then
-            printf '## Test strength\n\nNot run: the base compiler was not ready within 15 minutes.\n' >> "$GITHUB_STEP_SUMMARY"
+          left=$(( DEADLINE - $(date +%s) ))
+          if [ "$PREPARED" != success ] || [ "$left" -le 0 ]; then
+            {
+              printf '## Test strength\n\nNot run: the base compiler was not ready inside the 15-minute bound.\n'
+              printf 'Not reached:'
+              while IFS= read -r case; do printf ' `%s`' "$case"; done < "$RUNNER_TEMP/cases.txt"
+              printf '\n'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           tar -xf "$RUNNER_TEMP/tests.tar"
-          sh "$RUNNER_TEMP/test-strength" "$RUNNER_TEMP/cases.txt" 900 | tee -a "$GITHUB_STEP_SUMMARY"
+          sh "$RUNNER_TEMP/test-strength" "$RUNNER_TEMP/cases.txt" "$left" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The compiler for these sources, once per platform. Every job below runs
   # it, and each used to rebuild it for itself: on a compiler change that was

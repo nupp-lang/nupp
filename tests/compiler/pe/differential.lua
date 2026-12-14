@@ -87,9 +87,10 @@ function M.run(cases, options)
     local clock = options.clock or os.time
     local skips = options.skips or {}
     local report = {passed = {}, failures = {}, skippedFailing = {}, notReached = {}, skips = {}, ran = 0}
-    local known = {}
+    local known, kinds = {}, {}
     for _, case in ipairs(cases) do
         known[case.id] = true
+        kinds[case.kind] = true
     end
     local ids = {}
     for id in pairs(skips) do
@@ -102,16 +103,23 @@ function M.run(cases, options)
         if type(reason) ~= "string" or not reason:match("%S") then
             report.failures[#report.failures + 1] = id .. ": a skip needs a written reason"
         end
-        if not known[id] then
+        -- A skip of a kind this run did not build, such as graph-stage
+        -- cases off arm64, is checked where they run.
+        if not known[id] and kinds[id:match("^(%a+):") or ""] then
             report.failures[#report.failures + 1] = id .. ": the skip names no case"
         end
     end
     local started = clock()
+    -- A case that cannot finish inside the cap does not start: the longest
+    -- case so far stands for the next one.
+    local longest = 0
     for _, case in ipairs(M.order(cases, options.touched or {}, options.seed or "0")) do
-        if options.budget and clock() - started >= options.budget then
+        if options.budget and clock() - started + longest > options.budget then
             report.notReached[#report.notReached + 1] = case.id
         else
+            local before = clock()
             local ok, problem = pcall(case.run)
+            longest = math.max(longest, clock() - before)
             if not ok then
                 problem = "raised: " .. tostring(problem)
             end

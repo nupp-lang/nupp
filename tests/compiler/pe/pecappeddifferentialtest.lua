@@ -76,14 +76,14 @@ local function moduleCase(case)
 end
 
 -- The graph-stage cases: one per program of each option set. The harness,
--- the programs and each set's interpreted answers are made once, by the
--- first case of the set that runs.
+-- the bridge and each set's interpreted answers are made once, by `setup`,
+-- before the cap starts.
 local function graphStageCases(out)
     local harness = dofile(HERE .. "codeharness.lua")
     if not harness.arm64() then
         return false
     end
-    local shared = {}
+    local shared, expected = {}, {}
     local listed
 
     local function setup()
@@ -91,6 +91,10 @@ local function graphStageCases(out)
             shared.s = harness.built()
             -- No programs: this only builds the bridge, once.
             harness.runCompiled(shared.s, {}, scratchdir.make())
+            -- Each set's interpreted answers, the oracle its cases compare.
+            for _, set in ipairs(cases.GRAPH_STAGE.sets) do
+                expected[set] = harness.runInterpreted(shared.s, cases.programsOf(set, listed), scratchdir.make())
+            end
         end
 
         return shared.s, listed
@@ -98,7 +102,6 @@ local function graphStageCases(out)
 
     out.setup = setup
 
-    local expected = {}
     listed = harness.generate(cases.GRAPH_STAGE.seed, cases.GRAPH_STAGE.count)
     for _, set in ipairs(cases.GRAPH_STAGE.sets) do
         local count = #cases.programsOf(set, listed)
@@ -109,9 +112,6 @@ local function graphStageCases(out)
                 run = function()
                     local s, generated = setup()
                     local programs = cases.programsOf(set, generated)
-                    if not expected[set] then
-                        expected[set] = harness.runInterpreted(s, programs, scratchdir.make())
-                    end
                     local options = {effects = s.effects}
                     for k, v in pairs(set.options or {}) do
                         options[k] = v
@@ -273,6 +273,10 @@ function M.aSkipNeedsAReasonAndFailsOnceItsCasePasses()
     test.eq(#report.failures, 2, table.concat(report.failures, "\n"))
     test(table.concat(report.failures, "\n"):find("chunk:bad: a skip needs a written reason", 1, true))
     test(table.concat(report.failures, "\n"):find("chunk:gone: the skip names no case", 1, true))
+    -- A skip of a kind this run did not build is left to the run that builds it.
+    report = differential.run(all, {skips = {["graphstage:promoted:1"] = "loses a carry"}})
+    test.eq(#report.failures, 1, table.concat(report.failures, "\n"))
+    test.eq(report.failures[1], "chunk:bad: differs")
     report = differential.run(fakes({"chunk:bad"}), {})
     test.eq(report.failures[1], "chunk:bad: differs")
     test(differential.render(report, {}):find("### Failures", 1, true))

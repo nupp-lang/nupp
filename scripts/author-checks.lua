@@ -10,7 +10,7 @@
 -- each commit it pushes, or to the working tree without --head. --body is
 -- the PR body, which only CI has. --summary appends the table to FILE as
 -- well, as CI's job summary. --compiler adds the rows that need ./bin/nupp,
--- and --only CHECK runs the one row of that name. --list-cases writes the
+-- and --only CHECK[,CHECK] runs the rows of those names. --list-cases writes the
 -- change's new test cases to FILE, one a line, for CI's Test strength job.
 -- The exit status is 1 when a row fails, 2 on a usage error or a base with
 -- no merge base, and 0 otherwise: `warn` and `not run` rows inform.
@@ -63,7 +63,7 @@ local checks = runner.checks(options)
 if options.only then
     local kept = {}
     for _, entry in ipairs(checks) do
-        if entry.name:lower() == options.only:lower() then
+        if ("," .. options.only:lower() .. ","):find("," .. entry.name:lower() .. ",", 1, true) then
             kept[#kept + 1] = entry
         end
     end

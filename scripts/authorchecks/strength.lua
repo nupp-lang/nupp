@@ -7,7 +7,9 @@ local change = dofile("scripts/authorchecks/change.lua")
 local M = {}
 
 local function suiteOf(path)
-    return path:match("^tests/.*/([%w_]+test)%.lua$") or path:match("^tests/.*/([%w_]+test)%.nupp$")
+    -- The runner finds a suite by its file name anywhere under tests/,
+    -- top level included.
+    return path:match("^tests/.-([%w_]+test)%.lua$") or path:match("^tests/.-([%w_]+test)%.nupp$")
 end
 
 local IGNORED_TOP = {docs = true, specs = true}

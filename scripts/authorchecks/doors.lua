@@ -232,11 +232,17 @@ function M.check(c, ctx)
         ctx.skip("the specs' Door: bullets")
         return {}
     end
+    -- Each whole token of the bullets: a name passes only when a bullet
+    -- holds it as a word of its own, so `Get` is not `DataGet`.
+    local tokens = {}
+    for token in bullets:gmatch("[%w_%.%-/]+") do
+        tokens[(token:gsub("%.+$", ""))] = true
+    end
     local heading = M.bodyNames(c.body)
     local problems, warnings, notes = {}, {}, {}
     for _, entry in ipairs(found) do
         local said = ("%s `%s` (%s)"):format(entry.kind, entry.name, entry.where)
-        if bullets:find(entry.name, 1, true) then
+        if tokens[entry.name] then
             notes[#notes + 1] = said .. ": a spec's Door: bullet names it"
         elseif heading then
             notes[#notes + 1] = said .. ": the PR body has ## One-way doors"

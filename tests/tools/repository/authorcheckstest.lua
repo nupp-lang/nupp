@@ -631,7 +631,7 @@ function M.eachPublicSurfaceAChangeTouchesIsFlaggedByName()
         },
         {
             ["src/nupp/compiler/vm/corebytecode.nupp"] = "    DataGet = 244,\n    DataSet = 245,\n",
-            ["src/nupp/compiler/vm/corelibrary.nupp"] = '{name = "SNAP", id = 9, call = "x"},\n',
+            ["src/nupp/compiler/vm/corelibrary.nupp"] = '{name = "SNAP", id = 10, call = "x"},\n',
             ["src/nupp/tools/run.nupp"] = 'local a = os.getenv("NUPP_NEW")\n',
             ["src/nupp/tools/other.nupp"] = 'local c = os.getenv("NUPP_MOVED")\n',
             ["src/os/path.nupp"] = "export function join(): string return '' end\nexport function split(): nil end\n",
@@ -657,6 +657,7 @@ function M.eachPublicSurfaceAChangeTouchesIsFlaggedByName()
         table.concat(said, "\n"),
         table.concat(
             {
+                "call id SNAP",
                 "environment variable NUPP_NEW",
                 "environment variable NUPP_OLD",
                 "export os.path.split",
@@ -685,6 +686,11 @@ function M.aFlaggedChangePassesOnTheHeadingOrASpecBullet()
     local found = doors.check(c, bullet)
     test.eq(#found.problems, 0)
     test(found.notes[1]:find("a spec's Door: bullet names it", 1, true))
+    -- A bullet holds a name only as a word of its own.
+    local inside = context({{"Door:", "  - Door: one-way: opcode `DataSetter` ships.\n"}})
+    c.body = "Adds an opcode."
+    test.eq(#doors.check(c, inside).problems, 1)
+    c.body = "<!-- spec-phase:specs/todo/t/s.md phase:p -->"
     -- No body, as in the hook or a merge group: a warning.
     c.body = nil
     found = doors.check(c, none)
@@ -714,6 +720,12 @@ function M.newCasesAreFoundAndAMarkedOneIsNoted()
     })
     local cases, marked = strength.newCases(c)
     test.eq(table.concat(cases, " "), "thingtest/fresh")
+    -- A suite at the top of tests/ is a suite too.
+    local top = fixture({["tests/toptest.lua"] = suite, ["src/a.nupp"] = "x\n"}, {
+        ["tests/toptest.lua"] = grown,
+        ["src/a.nupp"] = "y\n",
+    })
+    test.eq(table.concat((strength.newCases(top)), " "), "toptest/fresh")
     test.eq(marked[1].case, "thingtest/pinned")
     test.eq(marked[1].reason, "it pins today's answer before the rewrite")
     local found = strength.check(c, context())
