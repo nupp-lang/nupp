@@ -690,7 +690,7 @@ graph TD
     graph_specializer["graph-specializer Specialize native graphs"]
     graph_function_compile["graph-function-compile Compile a guest function from its bytecode"]
   end
-  subgraph phase_graph_background_jit["graph-background-jit Compile hot loops in the background"]
+  subgraph phase_graph_background_jit["graph-background-jit Compile hot functions in the background"]
     background_jit["background-jit Compile hot functions in the background"]
   end
   subgraph phase_graph_retire_stitching["graph-retire-stitching Tier up through the graph stage and delete copy-and-patch"]
@@ -991,7 +991,7 @@ A group is ticked once every task under it is.
 - [ ] `graph-regalloc-speed` Make register allocation grow linearly with code size (**PHASE**)
   - [ ] `graph-regalloc-speed-allocator` Allocate registers in time about linear in code size
     - `bench/jit/results.md` records the compile time of each pass for each loop `petieruptest` compiles at run time, measured on one host with the compiler running as bytecode, before and after the change.
-    - Register allocation (`nupp.compiler.s0.allocate`) takes time about linear in the size of the code it allocates, and on the arithmetic loops it is no longer the pass that takes the longest.
+    - Register allocation (`nupp.compiler.s0.allocate`) takes time about linear in the size of the code it allocates, which a table of allocation time against instruction count in `bench/jit/results.md` shows, and on the `toggle`, `moves`, `branchy`, `sum`, `narrow` and `floats` loops it is no longer the pass that takes the longest.
     - Each loop's compiled code runs no slower than before the change, and `nupp fixpoint` stays byte-identical.
     - Tests of the allocator are direct in-process calls.
 - [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph` (**PHASE**)
@@ -1072,7 +1072,7 @@ graph stage.
     - A function's handler graphs are specialized on its instructions and composed into one native graph with a safepoint wherever the interpreter charges and the frame window written back at each exit.
     - The scalar corpus and generated programs agree with the interpreter, with an exit forced at every instruction boundary in turn.
     - On `bench/vm/workloads.bench.nupp` the compiled code is faster than the interpreter, by the paired `--against` protocol, and `bench/jit/results.md` records compile time per instruction by pass.
-- [ ] `graph-background-jit` Compile hot loops in the background (**PHASE**)
+- [ ] `graph-background-jit` Compile hot functions in the background (**PHASE**)
   - [ ] `background-jit` Compile hot functions in the background
     - Validate publication. Measure scheduling cost and generated code separately.
     - A test compiles hot functions off the running task, publishes them while the program runs, and the program's results match the no-JIT run.
