@@ -197,6 +197,14 @@ local rules = {
     {"^tests/tools/bench/process/", {"tests", "measurement"}},
     {"^tests/helpers/benchprocess%.lua$", {"tests", "measurement"}},
     {"^tests/fixtures/bench_", {"tests", "measurement"}},
+    -- `petieruptest` is in the measurement group: its program carries the
+    -- compiler and takes twenty minutes on the Linux runner. These are the
+    -- files only tier-up reads.
+    {"^src/nupp/compiler/pe/tierup%.nupp$", {"measurement"}},
+    {"^src/nupp/runtime/core/tiering%.nupp$", {"measurement"}},
+    {"^src/nupp/runtime/core/compiledcode%.nupp$", {"measurement"}},
+    {"^tests/compiler/pe/petieruptest%.lua$", {"measurement"}},
+    {"^tests/compiler/pe/tierup/", {"measurement"}},
     {"^tests/stdlib/serde/json/jsonfuseddifferentialtest%.lua$", {"tests", "aot"}},
     {"^tests/integration/simd/", {"tests", "aot"}},
     {"^tests/integration/acceptance/", {"tests"}},
