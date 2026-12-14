@@ -908,7 +908,7 @@ A group is ticked once every task under it is.
   - [x] `pe-region-merges` Accept selections whose arms all leave in the region tree
     - `graph.regions` and the GPU region walk accept a selection with no merge block because every arm returns or jumps out, and the builder test walks the region tree for that shape instead of asserting the missing merge.
 
-- [ ] `derived-aot-units-pointers` Build units that hold typed pointers through the evaluator (**PHASE**)
+- [x] `derived-aot-units-pointers` Build units that hold typed pointers through the evaluator (**PHASE**)
   - A typed pointer, a struct and an owner have the native kind the physical profile gives them, and the builder carries a value's physical descriptor to the parameter that carries the value and through its renumbering, so a physical graph is built with its sidecar whole.
   - Parameter and local bindings, reads that refine a pointer's checked type, pointer casts, field reads and stores, local constructions and physical returns lower through the native profile's own hooks (`initializeBinding`, `writeBinding`, `readBinding`, `cast`, `construction`, `fieldRead`, `assignTarget`, `returnStatement`), given the evaluator's operands, as `guest` lowers a tagged construct.
   - A scoped leaf that holds owners releases them through the cleanup profile's plan, in `functiongraph`'s order, on return and on failure.

@@ -102,15 +102,12 @@ local REPORT = paths.root .. "/build/pe-units-measure.md"
 -- evaluator stops building is not here, and one it starts building, or one
 -- the runtime no longer has, is taken out.
 local RECORDS = "evaluate: unsupported service that records its operations"
-local DEPENDENT = "evaluate: unsupported physical graph the verifier refuses (native physical: dependent call field source differs)"
 local REFUSED = {
     ["nupp.runtime.core.gueststep.step"] = "evaluate: unsupported handler ABI unit",
     ["nupp.runtime.vm.collector.allocate"] = RECORDS,
     ["nupp.runtime.vm.arena.open"] = RECORDS,
     ["nupp.runtime.vm.arena.openWith"] = RECORDS,
-    ["nupp.runtime.vm.heap.allocRaw"] = RECORDS,
-    ["nupp.runtime.vm.heap.recycle"] = DEPENDENT,
-    ["nupp.runtime.vm.heap.retire"] = DEPENDENT
+    ["nupp.runtime.vm.heap.allocRaw"] = RECORDS
 }
 
 local routed
