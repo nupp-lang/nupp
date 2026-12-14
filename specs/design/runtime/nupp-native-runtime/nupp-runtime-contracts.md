@@ -600,6 +600,9 @@ after a counter trips. Both are entered the same way and leave through the
 same exits. At run time the code is a loop's, from its hot header to its
 last back edge, made by the compiler the program carries; a program that
 carries none, and a loop that compiler refuses, goes on interpreting.
+That compiler writes through the bridge's code export, which takes a
+store only into pages it mapped and has not yet write-protected or freed,
+and into the request records the compiler took.
 Compiled code speculates on call
 targets and hot paths in typed code, never on the tag, shape or metamethods
 of an `any` value. Loading code that breaks a call target compiled code

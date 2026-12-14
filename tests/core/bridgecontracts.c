@@ -173,21 +173,24 @@ static void guardgap (void) {
 
 /* The tier-up channel, with the JIT on: requests come back oldest first,
  * the ones in an extent about to be unmapped are forgotten, a full queue
- * refuses, and a word is read and written at an address. */
+ * refuses, and a word is read at an address. */
 static void codechannelcontract (void) {
   uint64_t records[4] = {0, 0, 0, 0};
 
   assert(!nupp_core_code(CODE_TAKE, NULL, 1));
   assert(!nupp_core_code(CODE_REQUEST, NULL, 1));
+  assert(!nupp_core_code(CODE_REQUEST, &records[0], 0));
+  assert(!nupp_core_code(CODE_REQUEST, &records[0], CODE_RECORD_BYTES + 1));
 
   for (size_t at = 0; at < 4; at++) {
     assert(nupp_core_code(CODE_REQUEST, &records[at], 1) == 1);
   }
 
-  assert(nupp_core_code(CODE_FORGET, &records[1], 2 * sizeof(records[0])) ==
-         1);
-  assert(nupp_core_code(CODE_TAKE, NULL, 1) == (uint64_t)(uintptr_t)&records[0]);
-  assert(nupp_core_code(CODE_TAKE, NULL, 1) == (uint64_t)(uintptr_t)&records[3]);
+  assert(nupp_core_code(CODE_FORGET, &records[1], 2 * sizeof(records[0])) == 1);
+  assert(nupp_core_code(CODE_TAKE, NULL, 1) ==
+         (uint64_t)(uintptr_t)&records[0]);
+  assert(nupp_core_code(CODE_TAKE, NULL, 1) ==
+         (uint64_t)(uintptr_t)&records[3]);
   assert(!nupp_core_code(CODE_TAKE, NULL, 1));
 
   size_t queued = 0;
@@ -199,13 +202,71 @@ static void codechannelcontract (void) {
   assert(queued == 64);
   assert(nupp_core_code(CODE_FORGET, &records[0], sizeof(records[0])) == 1);
   assert(!nupp_core_code(CODE_TAKE, NULL, 1));
-  assert(nupp_core_code(CODE_STORE64, &records[2], 0x1122334455667788) == 1);
+  records[2] = 0x1122334455667788;
   assert(nupp_core_code(CODE_LOAD, &records[2], 8) == 0x1122334455667788);
-  assert(nupp_core_code(CODE_STORE32, &records[2], 0xaabbccdd) == 1);
-  assert(nupp_core_code(CODE_LOAD, &records[2], 8) == 0x11223344aabbccdd);
   assert(!nupp_core_code(CODE_LOAD, NULL, 8));
+  assert(nupp_core_code(CODE_FORGET, records, sizeof(records)) == 1);
+}
+
+/* With the JIT on, a store reaches only pages CODE_MAP answered that
+ * neither CODE_PROTECT nor CODE_FREE has reached since, and a record this
+ * thread's compiler took until it is forgotten: one anywhere else, past the
+ * end of either, or at null is refused and writes nothing. */
+static void codestorecontract (void) {
+  size_t page = (size_t)nupp_core_page_size();
+  uint64_t records[4] = {0, 0, 0, 0};
+  unsigned char *code =
+      (unsigned char *)(uintptr_t)nupp_core_code(CODE_MAP, NULL, 16);
+
+  assert(code);
+
+  /* Before the second mapping, which may sit just below the first. */
+  assert(!nupp_core_code(CODE_STORE64, code - 8, 7));
+
+  unsigned char *other =
+      (unsigned char *)(uintptr_t)nupp_core_code(CODE_MAP, NULL, 16);
+
+  assert(other);
+  assert(nupp_core_code(CODE_STORE64, code, 0x1122334455667788) == 1);
+  assert(nupp_core_code(CODE_LOAD, code, 8) == 0x1122334455667788);
+  assert(nupp_core_code(CODE_STORE32, code, 0xaabbccdd) == 1);
+  assert(nupp_core_code(CODE_LOAD, code, 8) == 0x11223344aabbccdd);
+
+  /* The pages run to the end of the page, past the bytes asked for. */
+  assert(nupp_core_code(CODE_STORE64, code + page - 8, 7) == 1);
+  assert(nupp_core_code(CODE_STORE32, code + page - 4, 7) == 1);
+  assert(!nupp_core_code(CODE_STORE64, code + page - 4, 7));
   assert(!nupp_core_code(CODE_STORE32, NULL, 1));
   assert(!nupp_core_code(CODE_STORE64, NULL, 1));
+  assert(!nupp_core_code(CODE_STORE64, &records[0], 7));
+  assert(!nupp_core_code(CODE_STORE32, &records[0], 7));
+  assert(records[0] == 0);
+
+  /* A queued record is not yet taken; a taken one is, to its end. */
+  assert(nupp_core_code(CODE_REQUEST, &records[1], 2 * sizeof(records[0])) ==
+         1);
+  assert(!nupp_core_code(CODE_STORE64, &records[1], 7));
+  assert(nupp_core_code(CODE_TAKE, NULL, 1) ==
+         (uint64_t)(uintptr_t)&records[1]);
+  assert(nupp_core_code(CODE_STORE64, &records[1], 7) == 1);
+  assert(nupp_core_code(CODE_STORE32, &records[2], 9) == 1);
+  assert(records[1] == 7 && records[2] == 9);
+  assert(!nupp_core_code(CODE_STORE64, &records[3], 7));
+  assert(!nupp_core_code(CODE_STORE64, (unsigned char *)&records[2] + 4, 7));
+  assert(nupp_core_code(CODE_FORGET, &records[1], sizeof(records[1])) == 1);
+  assert(!nupp_core_code(CODE_STORE64, &records[1], 8));
+  assert(records[1] == 7 && records[3] == 0);
+
+  /* Sealed pages take no store, and freed ones none either; the other
+   * mapping still does. */
+  assert(nupp_core_code(CODE_PROTECT, code, 16) == 1);
+  assert(!nupp_core_code(CODE_STORE64, code, 7));
+  assert(nupp_core_code(CODE_LOAD, code, 8) == 0x11223344aabbccdd);
+  assert(nupp_core_code(CODE_FREE, code, 16) == 1);
+  assert(!nupp_core_code(CODE_STORE64, code, 7));
+  assert(nupp_core_code(CODE_STORE64, other, 5) == 1);
+  assert(nupp_core_code(CODE_FREE, other, 16) == 1);
+  assert(!nupp_core_code(CODE_STORE64, other, 5));
 }
 
 /* Code published at run time: refused under the default no-JIT gate; with
@@ -245,6 +306,7 @@ static void codepublication (void) {
          (WTERMSIG(status) == SIGSEGV || WTERMSIG(status) == SIGBUS));
   assert(nupp_core_code(CODE_FREE, code, sizeof(samplecode)) == 1);
   codechannelcontract();
+  codestorecontract();
   assert(!unsetenv("NUPP_CORE_JIT"));
   assert(!nupp_core_code(CODE_FREE, code, sizeof(samplecode)));
   assert(!nupp_core_code(CODE_TAKE, NULL, 1));

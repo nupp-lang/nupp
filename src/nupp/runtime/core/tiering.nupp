@@ -146,7 +146,7 @@ local function ask(ctx: voidptr, frame: voidptr, services: voidptr, record: uint
     native.store64(r, RECORD_ANSWER, 0ULL)
     native.store64(r, RECORD_ANSWER_BYTES, 0ULL)
     native.store64(r, RECORD_HELD, number)
-    if compiled.request(record) ~= 1ULL then
+    if compiled.request(record, RECORD_BYTES) ~= 1ULL then
         local _ = compiled.release(codes, number)
         return DONE
     end

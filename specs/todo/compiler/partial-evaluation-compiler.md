@@ -514,9 +514,10 @@ current speeds.
     the record a hot header asks with, hands the oldest to the program's
     compiler, forgets those of a scope that closes, and loads and stores
     the words that compiler reads a request and fills its pages with. A
-    load or a store takes any address but null: the export is reached by
-    `cdef`, which reaches `memcpy` the same way, so a bound there would
-    guard nothing. The JIT is opt-in; the no-JIT gate stays the default and refuses every
+    load takes any address but null. A store reaches only pages the
+    export mapped that it has not yet write-protected or freed, and the
+    request records the compiler took, and is refused anywhere else. The
+    JIT is opt-in; the no-JIT gate stays the default and refuses every
     operation of the export, and compiled code has an arena owner the
     collector traces.
 13. **Tier-up follows contracts 5.3.** Per-loop-header back-edge counters in

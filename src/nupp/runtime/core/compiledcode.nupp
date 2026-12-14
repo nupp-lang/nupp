@@ -260,11 +260,12 @@ export function adopt(table: uint64, number: uint64, base: uint64, bytes: uint64
     return 1ULL
 end
 
---- Queues the request record at `at` for the compiler this thread's
---- program carries: 1, or 0 when the bridge's queue is full or it refused
---- (the no-JIT gate).
-export function request(at: uint64): uint64
-    return nupp_core_code(REQUEST, native.pointer(at), 1ULL)
+--- Queues the request record of `bytes` at `at` for the compiler this
+--- thread's program carries, which may store into the record once it has
+--- taken it: 1, or 0 when the bridge's queue is full or it refused (the
+--- no-JIT gate).
+export function request(at: uint64, bytes: uint64): uint64
+    return nupp_core_code(REQUEST, native.pointer(at), bytes)
 end
 
 --- Drops the queued requests whose records are in the `bytes` at `base`,
