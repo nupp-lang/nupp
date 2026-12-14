@@ -417,6 +417,148 @@ function M.coldLoweringMovesModulesOffTheBusiestLane()
     testAssert.deepeq(parallelcheck.balanceLowering(pinned, 2), {p = 1, q = 1})
 end
 
+-- A checked session over `sources` ({name: {path, reads}}), counting the
+-- interfaces it has to make.
+local function keyedSession(sources)
+    local types = require("nupp.compiler.types")
+    local session = {made = {}}
+    session.project = {
+        projectIndex = function()
+            return {modules = {}}
+        end,
+        moduleSemantic = function(name)
+            session.made[#session.made + 1] = name
+            return {interface = {type = name == "pieces.declared" and types.boolean or types.number}}
+        end,
+        modulePath = function(name)
+            return sources[name] and sources[name].path
+        end,
+        moduleReads = function(path)
+            for _, source in pairs(sources) do
+                if source.path == path then
+                    return source.reads
+                end
+            end
+            error("no module at " .. tostring(path))
+        end,
+        fileText = function(path)
+            return path
+        end,
+        projectDependencies = function()
+            return {}
+        end,
+        externalInputs = function()
+            return {}
+        end,
+    }
+
+    return session
+end
+
+-- What the coordinator keys cold pieces by is the same whether it checks
+-- what the workers' checks read itself or takes the workers' facts for it,
+-- and it then checks none of it.
+function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers()
+    local piecestore = require("nupp.core.piecestore")
+    local digest = fingerprint.contentDigest(true)
+    local sources = {
+        ["pieces.alpha"] = {path = "=alpha.nupp", reads = {}},
+        ["pieces.beta"] = {path = "=beta.nupp", reads = {"pieces.alpha", "pieces.declared", "T"}},
+        ["pieces.main"] = {path = "=main.nupp", reads = {"pieces.beta", "pieces.declared"}},
+        ["pieces.declared"] = {path = "=declared.d.nupp", reads = {"pieces.inner"}},
+        ["pieces.inner"] = {path = "=inner.d.nupp", reads = {}},
+    }
+    local plan = {}
+    for _, name in ipairs({"pieces.alpha", "pieces.beta", "pieces.main"}) do
+        plan[#plan + 1] = {name = name, path = sources[name].path, source = sources[name].path}
+    end
+    -- Beta and main are checked on different lanes; both read the declaration.
+    local owners = {["pieces.alpha"] = 1, ["pieces.beta"] = 1, ["pieces.main"] = 2}
+    local lanes = {keyedSession(sources), keyedSession(sources)}
+    local records, checked = {}, {}
+    for _, module in ipairs(plan) do
+        local facts = piecestore.checkedFacts(lanes[owners[module.name]].project)(module.name, module.path)
+        facts.source = digest(module.path)
+        records[module.name], checked[module.name] = {keyFacts = facts}, facts
+    end
+    local asked = {}
+    local function request(requests)
+        local answers = {}
+        for lane, work in pairs(requests) do
+            testAssert.eq(work.kind, "read-facts")
+            local facts = {}
+            local of = piecestore.checkedFacts(lanes[lane].project)
+            for _, name in ipairs(work.names) do
+                asked[#asked + 1] = lane .. " " .. name
+                local found = of(name, lanes[lane].project.modulePath(name))
+                facts[name] = {interface = found.interface, interfaceKey = found.interfaceKey, reads = found.reads}
+            end
+            answers[lane] = {ok = true, facts = facts}
+        end
+        return answers
+    end
+    local read = parallelcheck.readFacts(plan, records, owners, request)
+    table.sort(asked)
+    testAssert.deepeq(
+        asked,
+        {"1 T", "1 pieces.declared", "1 pieces.inner", "2 pieces.declared", "2 pieces.inner"},
+        "each lane is asked what its checks read and the carried modules do not hold"
+    )
+    testAssert.deepeq(read["pieces.inner"].reads, {})
+    testAssert.eq(read["T"].reads, nil, "a name that resolves to no module has only an interface")
+
+    -- A test runtime need not be an installed compiler, which names the
+    -- producer pieces are kept under.
+    local identity = fingerprint.coreCompilerIdentity
+    fingerprint.coreCompilerIdentity = function()
+        return identity() or "core\0test"
+    end
+    local function keys(read)
+        local coordinator = keyedSession(sources)
+        local observed = assert(
+            piecestore.observe(ROOT, coordinator.project, plan, true, checked, read),
+            "this host keeps pieces"
+        )
+        local catalog = {modules = plan, entry = #plan - 1, cyclic = {}}
+        local store = assert(piecestore.open(ROOT, catalog, observed))
+        local made = {}
+        for index = 1, #plan do
+            made[index] = assert(store.key(index))
+        end
+        local images = {}
+        for _, name in ipairs({"pieces.declared", "pieces.inner", "T"}) do
+            images[name] = store.interfaceKey(name) or false
+        end
+
+        return made, images, coordinator.made
+    end
+    local oldKeys, oldImages, oldMade = keys(nil)
+    local newKeys, newImages, newMade = keys(read)
+    fingerprint.coreCompilerIdentity = identity
+    testAssert.gt(#oldMade, 0, "without the workers' facts the coordinator makes interfaces")
+    testAssert.deepeq(newKeys, oldKeys, "the piece keys are the same bytes")
+    -- An image carries the type identities its session minted, so its key
+    -- can differ; the digest the piece key reads cannot.
+    for name, key in pairs(oldImages) do
+        testAssert.eq(newImages[name] ~= false, key ~= false, "an image is kept for " .. name)
+    end
+    testAssert.deepeq(newMade, {}, "the coordinator makes no interface")
+
+    -- A name two lanes answer differently is left for the coordinator.
+    local differing = request
+    request = function(requests)
+        local answers = differing(requests)
+        if answers[2] and answers[2].facts["pieces.declared"] then
+            answers[2].facts["pieces.declared"].interface = "other"
+        end
+        return answers
+    end
+    asked = {}
+    local split = parallelcheck.readFacts(plan, records, owners, request)
+    testAssert.eq(split["pieces.declared"], nil)
+    testAssert.deepeq(split["pieces.inner"].reads, {})
+end
+
 function M.parallelChecksMatchSerialRecordsAndDiagnosticsAcrossSchedules()
     local directory = tempProject(true)
     local serialCode, serialReport, serialState = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})

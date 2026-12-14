@@ -45,15 +45,9 @@ const FAILURE_STATUS = 1
 -- which the compiler's documentation host binds.
 const MARKDOWN_DIRECTORY = "build/core-guests/lib"
 
--- Stages the pinned Markdown library where the guest project finds it, unless
--- NUPP_MARKDOWN_LIBRARY names one, building it on first use
--- (`scripts/toolchain cmark`).
-local function stageMarkdown(root: string): nil
-    local named = os.getenv("NUPP_MARKDOWN_LIBRARY")
-    if named ~= nil and named ~= "" then
-        return
-    end
-    local status, built = process.capture({"sh", fs.join(root, "scripts/toolchain"), "cmark"}, {cwd = root})
+-- Stages the pinned Markdown library where the guest project finds it, from
+-- what `scripts/toolchain cmark` answered.
+local function stageMarkdown(root: string, status: integer, built: string): nil
     assert(status == 0, "the Markdown library did not build: " .. built)
     local named = assert(built:match("([^\r\n]+)\r?\n?$"), "scripts/toolchain cmark named no library")
     local prefix = fs.fromShell(named)
@@ -90,9 +84,8 @@ local function stage(output: string, relative: string, source: string): nil
 end
 
 -- Stages the pinned libffi beside the bundles in `output`, where they load it
--- from (`scripts/native-libraries libffi`).
-local function stageFfi(root: string, output: string): nil
-    local status, built = process.capture({"sh", fs.join(root, "scripts/native-libraries"), "libffi"}, {cwd = root})
+-- from, from what `scripts/native-libraries libffi` answered.
+local function stageFfi(output: string, status: integer, built: string): nil
     assert(status == 0, "libffi did not build: " .. built)
     local named = assert(built:match("([^\r\n]+)\r?\n?$"), "scripts/native-libraries libffi named no library")
     local prefix = fs.fromShell(named)
@@ -122,7 +115,17 @@ export function main(argv: {string}): integer
         local guestbuild = require("nupp.core.guestbuild")
         local producer = require("nupp.core.guestprogramproducer")
         local caseName, name = COMPILER_CASE, COMPILER_BUNDLE
-        stageMarkdown(root as string)
+        -- Each lookup takes a second or more even when its library is built.
+        -- Ask for both at once; libffi is staged once the bundle is written.
+        local lookups = {{"sh", fs.join(root, "scripts/native-libraries"), "libffi"}}
+        local named = os.getenv("NUPP_MARKDOWN_LIBRARY")
+        if named == nil or named == "" then
+            lookups[2] = {"sh", fs.join(root, "scripts/toolchain"), "cmark"}
+        end
+        local found = process.captureAll(lookups, {cwd = root})
+        if found[2] ~= nil then
+            stageMarkdown(root as string, found[2].code, found[2].output)
+        end
         -- What the bundle binds, it loads from beside itself: no path of
         -- this machine is part of it.
         guestbuild.packageLibraries()
@@ -138,7 +141,7 @@ export function main(argv: {string}): integer
         local path = fs.join(output, name)
         local written, why = fs.writeFile(path, bytes)
         assert(written, "cannot write " .. path .. ": " .. tostring(why))
-        stageFfi(root as string, output as string)
+        stageFfi(output as string, found[1].code, found[1].output)
         for relative, source in pairs(guestbuild.packagedLibraryFiles(bytes)) do
             stage(output as string, relative, source)
         end
