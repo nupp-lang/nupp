@@ -504,6 +504,85 @@ export function mergedInLoop(pair: Pair*, count: uint64): uint64
     end
 end
 
+-- A merged pointer a loop that leaves it alone reads, and that is read
+-- after the loop; one merged under nested tests in a loop and stored
+-- through after it; two a loop swaps; and one merged again in an inner
+-- loop.
+export function mergedBeforeLoop(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local chosen = pair.first
+        if count == 3ULL then
+            chosen = pair.second
+        end
+        local left = count
+        local sum = 0ULL
+        while left ~= 0ULL do
+            sum = sum + chosen.value
+            left = left - 1ULL
+        end
+
+        return sum + chosen.value
+    end
+end
+
+export function mergedStoredAfterLoop(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local at = pair.first
+        local left = count
+        while left ~= 0ULL do
+            if left ~= 1ULL then
+                if left == 3ULL then
+                    at = pair.second
+                end
+            end
+            left = left - 1ULL
+        end
+        at.value = count + 1ULL
+
+        return pair.first.value + pair.second.value
+    end
+end
+
+export function swappedInLoop(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local a = pair.first
+        local b = pair.second
+        local left = count
+        local sum = 0ULL
+        while left ~= 0ULL do
+            a, b = b, a
+            sum = sum + a.value
+            left = left - 1ULL
+        end
+
+        return sum + b.value
+    end
+end
+
+export function mergedInNestedLoops(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local at = pair.first
+        local outer = count
+        local sum = 0ULL
+        while outer ~= 0ULL do
+            local inner = outer
+            while inner ~= 0ULL do
+                if inner == 2ULL then
+                    at = pair.second
+                end
+                sum = sum + at.value
+                inner = inner - 1ULL
+            end
+            if outer == 3ULL then
+                at = pair.first
+            end
+            outer = outer - 1ULL
+        end
+
+        return sum + at.value
+    end
+end
+
 -- A typed pointer assigned beside another value in one statement.
 export function pairAssigned(pair: Pair*, word: uint64): uint64
     @unsafe do
@@ -514,5 +593,70 @@ export function pairAssigned(pair: Pair*, word: uint64): uint64
         end
 
         return at.value + seen
+    end
+end
+
+-- What neither lowering builds of 32 bits: a negation that is no literal
+-- written to an int32, and arithmetic on a foreign function's result.
+export function parenNegative(p: Mixed*): uint64
+    @unsafe do
+        local kept: int32 = 0
+        if p.wide == 0 then
+            kept = -(1)
+        end
+
+        return nupp_pe_units_flag(p.wide, kept)
+    end
+end
+
+export function narrowArithmetic(p: Mixed*): uint64
+    @unsafe do
+        return (nupp_pe_units_narrow(p.wide) + 1) as uint64
+    end
+end
+
+-- A pointer to one struct of the unit's frame assigned the address of
+-- another, alone and beside another value: neither lowering builds it.
+export function structRebound(word: uint64): uint64
+    local first = Held(word, 3ULL)
+    local second = Held(word, 4ULL)
+    @unsafe do
+        local held = first as Held*
+        if word == 7ULL then
+            held = second as Held*
+        end
+
+        return held.word + held.count
+    end
+end
+
+export function pairRebound(word: uint64): uint64
+    local first = Held(word, 3ULL)
+    local second = Held(word, 4ULL)
+    @unsafe do
+        local held = first as Held*
+        local seen = 0ULL
+        if word == 7ULL then
+            held, seen = second as Held*, word
+        end
+
+        return held.word + held.count + seen
+    end
+end
+
+-- A merged pointer read past its block, behind a nil test written with
+-- `not`: neither lowering builds it.
+export function mergedNegated(pair: Pair*, word: uint64): uint64
+    @unsafe do
+        local chosen = pair.first
+        if word == 7ULL then
+            chosen = pair.second
+        end
+        local n = chosen.next
+        if not (n == nil) then
+            return n.value
+        end
+
+        return chosen.value
     end
 end

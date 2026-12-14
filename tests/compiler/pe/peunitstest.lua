@@ -26,6 +26,7 @@ local FIXTURE_PATH = paths.root .. "/tests/compiler/pe/units/nupp/runtime/core/p
 -- and where, as a pattern: one reads a foreign function as a value, and the
 -- rest do what `functiongraph` refuses of a unit.
 local UNGUARDED = "^evaluate: unsupported physical graph the verifier refuses %(native physical: nonnull occurrence lacks graph null guard%)"
+local REBOUND = "^evaluate: unsupported assignment the native profile refuses %(physical assignment changes checked type, roots or local origin%) in "
 local UNBUILT = {
     negatedAbsentNext = UNGUARDED,
     negatedPresentNext = UNGUARDED,
@@ -39,7 +40,12 @@ local UNBUILT = {
     unnarrowedCast = "^evaluate: unsupported cast the native profile refuses %(pointer cast requires nonnullable source%) at %d+:%d+ ",
     ownerTakenByCall = "^evaluate: unsupported function that acquires cleanups: call that takes an owner in a scoped unit at %d+:%d+ ",
     ownerLentUnnamed = "^evaluate: unsupported function that acquires cleanups: owner lent to a call before a name holds it in a scoped unit at %d+:%d+ ",
-    forOwner = "^evaluate: unsupported numeric for in a native unit at %d+:%d+ "
+    forOwner = "^evaluate: unsupported numeric for in a native unit at %d+:%d+ ",
+    parenNegative = "^evaluate: unsupported int64 in a variable of kind int32 in parenNegative$",
+    narrowArithmetic = "^evaluate: unsupported uint64 where uint32 is wanted at %d+:%d+ ",
+    structRebound = REBOUND,
+    pairRebound = REBOUND,
+    mergedNegated = UNGUARDED
 }
 local FIXTURE_ROOTS = {
     "nullLoad",
@@ -67,7 +73,11 @@ local FIXTURE_ROOTS = {
     "narrowAssigned",
     "mergedPointer",
     "mergedInLoop",
-    "pairAssigned"
+    "pairAssigned",
+    "mergedBeforeLoop",
+    "mergedStoredAfterLoop",
+    "swappedInLoop",
+    "mergedInNestedLoops"
 }
 
 -- The units of the runtime whose failure the native profile prepares, by
@@ -802,6 +812,14 @@ function M.aMergedPointerIsReadPastTheBlockThatMergesIt()
         }),
         "the second link from the second turn on"
     )
+    -- More shapes of the same, each compared with `functiongraph`'s unit
+    -- run by run (`evaluatedUnitsAnswerAsFunctiongraphsDo`).
+    for _, name in ipairs({"mergedBeforeLoop", "mergedStoredAfterLoop", "swappedInLoop", "mergedInNestedLoops"}) do
+        local mine, theirs = fixture(r, name), reference(r, FIXTURE .. "." .. name)
+        for count = 0, 4 do
+            test.eq(answers(mine, {64, count}), answers(theirs, {64, count}), name .. " of " .. count)
+        end
+    end
 end
 
 -- A typed pointer assigned beside another value in one statement is bound
@@ -855,8 +873,12 @@ end
 -- where the word is read; a cast of a pointer that may be nil; and a
 -- pointer read behind a nil test written with `not`, whose graph holds no
 -- null guard the physical verifier reads; of a unit that holds an owner, a
--- call that takes it and a call lent one no name holds; and a numeric
--- `for`. Every unit that is not refused so is named.
+-- call that takes it and a call lent one no name holds; a numeric `for`;
+-- an int32 name written a negation that is no literal, and arithmetic on a
+-- foreign function's result of 32 bits; a pointer to a struct of the
+-- frame assigned another's address, alone and beside another value; and a
+-- merged pointer read behind a nil test written with `not`. Every unit
+-- that is not refused so is named.
 function M.whatFunctiongraphRefusesOfAUnitIsRefused()
     local r = runtime()
     local problems = {}
