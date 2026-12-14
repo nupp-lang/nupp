@@ -329,7 +329,7 @@ end
 --- The most locals a module's top level may declare.
 ---
 --- This is the limit the Lua generator needed, and the VM lowering does not share
---- it: past `nupp.compiler.vm.lowerstate.SPILL_AT` a value local lives in a table
+--- it: past its spill threshold a value local lives in a table
 --- the frame keeps. A numeric local takes a typed register instead, and a function
 --- has about 250 of those per class.
 local MODULE_LOCAL_LIMIT = 200
