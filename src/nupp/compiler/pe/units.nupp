@@ -28,10 +28,6 @@ it computed; the builder carries each descriptor with its value. What a
 hook refuses the evaluator refuses, and a built graph the verifier refuses
 is refused too: a unit whose descriptors the builder's layout of values
 would part from what was issued against them.
-A pointer loaded from a field carries the field as its origin, which holds
-where it was loaded: a variable that holds one is read in a later block
-through a parameter of that block, described as a merge, as `functiongraph`
-hands every binding from block to block.
 
 A scoped unit that makes an owner holds it by the evaluator's cleanup
 protocol (nupp.compiler.pe.cleanups), which the native profile's cleanup
@@ -495,12 +491,6 @@ local function hooks(d: any): any
         return (written.kind == "name" or written.kind == "dotIndex") and (kind == "int64" or kind == "uint64")
     end
     made.merged = physical.copyValue
-    -- Whether `descriptor` names a pointer by the field it was loaded
-    -- from: that says where the load is, so a later block reads the
-    -- binding that holds it, a merge of the one value.
-    made.bound = function(descriptor: any): boolean
-        return physical.fieldOrigin(descriptor) ~= nil
-    end
     if d.records then
         made.emitted = function(block: any, op: string, args: any, site: any): nil
             recorded(d, block, op, args, site)

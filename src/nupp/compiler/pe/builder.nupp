@@ -118,18 +118,16 @@ end
 
 local readIn: any
 
--- Whether `value` is a described value block `at` reads through a
--- parameter of its own, with a descriptor of its own, as `functiongraph`
--- hands a pointer from block to block: a parameter that merges in another
--- block, whose descriptor names that one parameter, or a value another
--- block defines whose descriptor holds only there (`options.bound`).
+-- Whether `value` is a described parameter that merges in a block other
+-- than `at`. Its descriptor names that one parameter, so a later block
+-- reads the variable through a parameter of its own, with a descriptor of
+-- its own, as `functiongraph` hands a pointer from block to block.
 local function mergedElsewhere(s: any, at: integer, value: any): boolean
-    if s.described == nil or known(value) or s.described[value] == nil or s.defBlock[value] == at then
-        return false
-    end
-
-    return s.phiOf[value] ~= nil
-        or value > s.g.nparams and s.options.bound ~= nil and s.options.bound(s.described[value]) == true
+    return s.described ~= nil
+        and not known(value)
+        and s.described[value] ~= nil
+        and s.phiOf[value] ~= nil
+        and s.defBlock[value] ~= at
 end
 
 -- The value `v` stands for where it is a parameter kept only to pass a
@@ -332,10 +330,6 @@ end
 --- described value written to the variable. A merge's descriptor names that one
 --- parameter, so a block that reads the variable after the merge's has a parameter of
 --- its own for it, a merge of the one value, with a descriptor of its own.
---- So has a block that reads a variable whose value another block defined
---- under a descriptor `options.bound(descriptor)` says holds only where the
---- value is defined, such as one that names the field a pointer was loaded
---- from.
 --- `graph.prune` renumbers the descriptors with the values. Without `options.merged`
 --- the builder builds no graph that holds one.
 export function new(g: any, options: any?): any

@@ -932,10 +932,10 @@ function M.aMergedPointerIsReadPastTheBlockThatMergesIt()
 end
 
 -- A pointer a field holds, bound to a name and given to a call in a later
--- block: the later block reads the binding through a parameter of its own,
--- which no longer names the field, as `functiongraph` hands every binding
--- on. Each such unit makes the calls `functiongraph`'s does, run by run,
--- and the runtime's two that do this are the evaluator's.
+-- block: the call's input lends no roots there, as none passes
+-- `functiongraph`'s merge of the binding. Each such unit makes the calls
+-- `functiongraph`'s does, run by run, and the runtime's two that do this
+-- are the evaluator's.
 function M.aPointerAFieldHoldsIsReadPastTheBlockThatLoadsIt()
     local r = runtime()
     for _, name in ipairs({"fieldPastTest", "fieldPastTwoTests", "fieldInLoop"}) do

@@ -4033,7 +4033,6 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
             return materialize(ev, x)
         end,
         merged = ev.unit ~= nil and ev.unit.merged or nil,
-        bound = ev.unit ~= nil and ev.unit.bound or nil,
         -- A unit is told of each operation and the expression it is for.
         emitted = ev.unit ~= nil and ev.unit.emitted and function(block: any, op: string, args: any): nil
             ev.unit.emitted(block, op, args, ev.site)
