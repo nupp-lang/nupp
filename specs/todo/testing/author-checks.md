@@ -252,7 +252,7 @@ graph TD
   - [x] `author-checks-text-measure` Measure the text checks
     - The PR body gives each row's measured seconds in the hook on this repository's Mac and in the PR's own `Author checks` job.
 - [ ] `author-checks-behavior` Check wrong results, doors and test strength before review (**PHASE**)
-  - [ ] `author-checks-differential` Run the chunk, module and graph-stage differential with no skip list
+  - [x] `author-checks-differential` Run the chunk, module and graph-stage differential with no skip list
     - `pechunktest`'s chunk and module lists and `pegraphstagetest`'s seed, program count and option sets live in one file that both tests and the differential read.
     - A case's area is the source folders its kind names in the design, and a change touching one runs that kind first.
     - A skip in `tests/compiler/pe/differentialskips.lua` needs a reason, every skip is listed in the summary, and a skipped case that passes fails the run.
