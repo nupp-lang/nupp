@@ -536,7 +536,17 @@ anchored_build() {
     build_with "$stage/runtime" "$stage/compiler.bundle"
 }
 
-# Keep an immutable builder so the code that owns a piece key stays the same
+# Builds with the pinned seed PIN names, keeps what it built as the builder
+# and has that build the compiler, so these sources' lowering lowers the
+# modules bundled into it.
+seed_build() {
+    anchor_seed=$(sh "$ROOT/scripts/toolchain" core-seed) || return 1
+    build_with "$anchor_seed/runtime" "$anchor_seed/compiler.bundle" seed || return 1
+    remember_builder "$1" "${repair_builder:-$(selected)}"
+    [ "$repaired_contract" = no ] || return 0
+    anchored_build "$(selected)" "$1"
+}
+
 # over multiple edits. A new seed pin bootstraps a new builder on its first edit,
 # and a lowering change a new one (anchored_build).
 rebuild() {
@@ -554,11 +564,7 @@ rebuild() {
         read -r previous_pin anchor_generation < "$CLI/builder" || anchor_generation=
     fi
     if [ -n "$previous_pin" ] && [ "$previous_pin" != "$anchor_pin" ]; then
-        anchor_seed=$(sh "$ROOT/scripts/toolchain" core-seed) || return 1
-        build_with "$anchor_seed/runtime" "$anchor_seed/compiler.bundle" seed || return 1
-        remember_builder "$anchor_pin" "${repair_builder:-$(selected)}"
-        [ "$repaired_contract" = no ] || return 0
-        anchored_build "$(selected)" "$anchor_pin"
+        seed_build "$anchor_pin"
         return
     fi
     case "$anchor_generation" in "" | *[!0-9a-f]*) anchor_generation= ;; esac
@@ -569,7 +575,14 @@ rebuild() {
         anchor_package=$1
     fi
     remember_builder "$anchor_pin" "$anchor_package"
-    anchored_build "$anchor_package" "$anchor_pin" "$1"
+    anchored_build "$anchor_package" "$anchor_pin" "$1" && return 0
+    # A builder carries the list of sources it bundles into a compiler, so
+    # one built before a bundled source was deleted cannot build these
+    # sources, whatever they say. The seed's list is older still, and these
+    # sources must build from it, so it builds the next builder.
+    grep -q 'guest build: missing source' "$CLI/build.log" 2> /dev/null || return 1
+    note "the builder bundles a source these sources no longer have; building with the pinned core seed"
+    seed_build "$anchor_pin"
 }
 
 # One build at a time per checkout, under a lock directory its builder claims

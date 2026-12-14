@@ -137,15 +137,12 @@ local function buildextras(): {string}
 end
 
 -- What the compiler the core runs carries beside what `nupp build` needs:
--- the CLIF graph emitter and the code template modules, which nothing in
--- the compiler requires but the native lowering and stitcher suites do.
--- Carried, no test process compiles them from source (about 70 s each on
--- the core, nupp.runtime.luaload).
+-- the CLIF graph emitter, which nothing in the compiler requires but the
+-- native lowering suites do. Carried, no test process compiles it from
+-- source (about 70 s on the core, nupp.runtime.luaload).
 local function compilerextras(): {string}
     local list = buildextras()
     list[#list + 1] = "src/nupp/compiler/clif/graph"
-    list[#list + 1] = "src/nupp/compiler/pe/codetemplate"
-    list[#list + 1] = "src/nupp/compiler/pe/templateloader"
 
     return list
 end
@@ -383,6 +380,7 @@ local CASES: {[string]: {
     recordsteps = {fixture = "catalog-record-steps", version = 8, follow = true},
     framearrays = {fixture = "catalog-frame-arrays", version = 8, follow = true},
     taskdatastacks = {fixture = "catalog-task-data-stacks", version = 8, follow = true},
+    taskstackarrays = {fixture = "catalog-task-stack-arrays", version = 8, follow = true},
     qualifiedrecordcapture = {fixture = "catalog-qualified-record-capture", version = 8},
     assertvalue = {fixture = "catalog-assert-value", version = 8, follow = true},
     threadscalls = {fixture = "catalog-threads-calls", version = 8},
@@ -565,6 +563,12 @@ local CASES: {[string]: {
     loadhostile = {fixture = "catalog-load-hostile", version = 8, chunks = {"catalog-load-chunk"}},
     -- A chunk published only at its exact size and started only by its entry.
     loadentry = {fixture = "catalog-load-entry", version = 8, chunks = {"catalog-load-entry-chunk"}},
+    -- A chunk's data stack arrays: a store past an array's own length, and
+    -- arrays that outlive their frame.
+    loaddataarrays = {fixture = "catalog-load-data-arrays", version = 8, chunks = {"catalog-load-data-arrays-chunk"}},
+    loaddataescape = {fixture = "catalog-load-data-escape", version = 8, chunks = {"catalog-load-data-arrays-chunk"}},
+    -- A chunk's call of the data stack probe, refused.
+    loaddataprobe = {fixture = "catalog-load-data-probe", version = 8, chunks = {"catalog-load-data-arrays-chunk"}},
     recordsarray = {fixture = "catalog-records-array", version = 8},
     forwardfunctions = {fixture = "catalog-forward-functions", version = 8},
     closurecaptures = {fixture = "catalog-closure-captures", version = 8},
@@ -730,6 +734,9 @@ local function handlerNames(caseName: string, version: integer): {string}
     end
     if version >= 8 then
         names[#names + 1] = "FrameGet"
+        names[#names + 1] = "DataNew"
+        names[#names + 1] = "DataPut"
+        names[#names + 1] = "DataGet"
     end
 
     return names
@@ -750,6 +757,7 @@ local RUNTIME = {
     "context",
     "frameaccess",
     "framearrayaccess",
+    "dataarrayaccess",
     "instances",
     "guestcatalog",
     "guestentry",

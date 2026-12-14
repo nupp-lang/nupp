@@ -4,19 +4,17 @@
 -- run on the bridge. Generated programs must leave what the shipped
 -- interpreter's handlers leave.
 --
--- `NUPP_PE_MEASURE=1 ./bin/nupp test pegraphstagetest` also measures the loops
--- pemeasuretest measures, two of integer arithmetic and one that sums an array, eight
--- ways, and writes build/pe-graphstage-measure.md. Run it alone on a quiet machine.
+-- `NUPP_PE_MEASURE=1 ./bin/nupp test pegraphstagetest` also measures four
+-- loops of moves and branches, two of integer arithmetic and one that sums
+-- an array, eight ways, and writes build/pe-graphstage-measure.md. Run it
+-- alone on a quiet machine.
 -- `NUPP_PE_SURVEY=1` writes what the arithmetic handlers hold to
 -- build/pe-graphstage-survey.txt.
 local test = require("assert")
 local paths = require("helpers.paths")
 local scratchdir = require("helpers.scratchdir")
-local codetemplate = require("nupp.compiler.pe.codetemplate")
-local loader = require("nupp.compiler.pe.templateloader")
-local stitcher = require("nupp.compiler.pe.stitch")
 local graphstage = require("nupp.compiler.pe.graphstage")
-local harness = dofile(paths.tests .. "/compiler/pe/stitchharness.lua")
+local harness = dofile(paths.tests .. "/compiler/pe/codeharness.lua")
 local M = {}
 
 local FIELDS, HALT = harness.FIELDS, harness.HALT
@@ -69,31 +67,32 @@ local function composed(s, program, options, timed)
     return g, report
 end
 
--- That graph through the owned backend, as stitched code of one
--- instruction: the first. `phases` takes the backend's seconds by pass.
+-- That graph through the owned backend (`graphstage.emit`): code entered
+-- at the program's entry instruction, or nil where that instruction has no
+-- handler graph: the interpreter runs the program. `phases` takes the
+-- backend's seconds by pass.
 local function compiled(s, program, options, phases)
     local started = os.clock()
     local g, report = composed(s, program, options, phases ~= nil)
     if not g then
-        return stitcher.stitch(s.handles, program.code, 0, #program.code // 16 - 1, s.dispatch)
+        return nil
     end
     if phases then
         phases.compose = (phases.compose or 0) + os.clock() - started
     end
-    local at = program.entry or 0
-    local op = program.code:byte(at * 16 + 1)
-    local template = codetemplate.build(g, op, "whole", phases)
-    local handle = loader.loadCode(template, {opcode = op, callees = s.callees or harness.CALLEES})
-    local stitched = stitcher.stitch({[op] = handle}, program.code, at, at, s.dispatch)
-    stitched.graph, stitched.report = g, report
+    local code = graphstage.emit(g, harness.target(s, "whole"), phases)
+    for _, call in ipairs(code.calls) do
+        test((s.callees or harness.CALLEES)[call.name], "a call of " .. call.name .. ", which nothing binds")
+    end
+    code.graph, code.report = g, report
 
-    return stitched
+    return code
 end
 
 local function agree(s, programs, options, label)
     local dir = scratch()
     local expected = harness.runInterpreted(s, programs, dir)
-    local actual = harness.runStitched(s, programs, dir, function(program)
+    local actual = harness.runCompiled(s, programs, dir, function(program)
         return compiled(s, program, options)
     end)
     for p in ipairs(programs) do
@@ -145,6 +144,28 @@ function M.test_generated_programs_agree_with_the_interpreter()
     agree(s, few, {speculate = true, pipeline = "quick"}, "quick")
     agree(s, few, {speculate = true, budget = {work = 0}}, "no budget")
     agree(s, few, {speculate = true, budget = {rounds = 1}, disabled = {thread = true}}, "one round, unthreaded")
+end
+
+-- No compiled code at all: every instruction runs its derived handler as the
+-- owned backend lowered it, dispatched through the table. Compiled code
+-- leaves to these handlers, so they are checked by themselves too.
+function M.test_the_emitted_interpreter_agrees_with_the_shipped_handlers()
+    if not harness.arm64() then
+        return
+    end
+    local s = harness.built()
+    local programs = harness.generate(7, 120)
+    local dir = scratch()
+    local expected = harness.runInterpreted(s, programs, dir)
+    local actual = harness.runCompiled(s, programs, dir)
+    test.eq(#expected, #programs)
+    for p in ipairs(programs) do
+        test.eq(#actual[p], 1, "program " .. p .. " runs once")
+        test.eq(#expected[p], 1, "program " .. p .. " is interpreted once")
+        for i, field in ipairs(FIELDS) do
+            test.eq(actual[p][1][i], expected[p][1][i], ("program %d %s"):format(p, field))
+        end
+    end
 end
 
 local function workloads()
@@ -523,16 +544,6 @@ local function extended()
     harness.EXTRA.opcodes[#harness.EXTRA.opcodes + 1] = {name = "WSum", code = WSUM}
     s.callees = callees
     s.effects = effects(s)
-    for _, added in ipairs({
-        {"Add", opcode("Add")},
-        {"Lt", opcode("Lt")},
-        {"GetCell", opcode("GetCell")},
-        {"WSum", WSUM}
-    }) do
-        local name, code = added[1], added[2]
-        s.templates[code] = codetemplate.build(s.graphs[code], code, "template_" .. name)
-        s.handles[code] = loader.loadCode(s.templates[code], {opcode = code, callees = callees})
-    end
 
     return s
 end
@@ -546,7 +557,7 @@ function M.test_survey()
     local graphs = s.graphs
     for _, name in ipairs(ARITHMETIC) do
         out[#out + 1] = name .. " inlined: " .. summary(graphs[opcode(name)])
-        out[#out + 1] = "  template: " .. #s.templates[opcode(name)].words .. " words"
+        out[#out + 1] = "  handler: " .. #graphstage.emit(graphs[opcode(name)], harness.target(s)).words .. " words"
     end
     -- Which of the core interpreter's opcodes (nupp.runtime.core.gueststep)
     -- have a handler the step function yields.
@@ -695,7 +706,7 @@ function M.test_sums_of_an_array_are_vectorized()
     -- The sums are the array's, not only the interpreter's: slot 1 of what
     -- the compiled code leaves.
     local slot = 10
-    local runs = harness.runStitched(s, programs, scratch(), function(p)
+    local runs = harness.runCompiled(s, programs, scratch(), function(p)
         return compiled(s, p, {speculate = true})
     end)
     for i, count in ipairs(counts) do
@@ -721,9 +732,9 @@ function M.test_disassemble()
         if w.name == (os.getenv("NUPP_PE_LOOP") or "sum") then
             local p = program(w)
             local g = composed(s, p, os.getenv("NUPP_PE_PLAIN") and {promote = true} or {speculate = true})
-            local template = codetemplate.build(g, p.code:byte(1), "whole")
+            local code = graphstage.emit(g, harness.target(s, "whole"))
             local lines = {".text", ".globl _whole", "_whole:"}
-            for _, word in ipairs(template.words) do
+            for _, word in ipairs(code.words) do
                 lines[#lines + 1] = ("  .long 0x%08x"):format(word)
             end
             harness.write(paths.root .. "/build/pe-" .. w.name .. "-owned.s", table.concat(lines, "\n") .. "\n")
@@ -773,7 +784,7 @@ function M.test_measure()
         #out + 1
     ] = "| loop | bytecode | graph | instructions | slot reads | slot writes | instruction reads | calls | exits |"
     out[#out + 1] = "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"
-    local phases, words, stitchedWords = {}, {}, {}
+    local phases, words = {}, {}
     for i, w in ipairs(ws) do
         local sum = {instructions = 0, slotReads = 0, slotWrites = 0, programLoads = 0, calls = 0, exits = 0}
         for _, ins in ipairs(w.body) do
@@ -818,16 +829,15 @@ function M.test_measure()
             made = compiled(s, programs[i], {speculate = true}, phases[i])
         end
         words[i] = #made.words
-        stitchedWords[i] = #stitcher.stitch(s.handles, programs[i].code, 0, #w.body, s.dispatch).words
     end
     out[#out + 1] = "\n## Compile time\n"
     out[#out + 1] = "Milliseconds of processor time per loop by pass, the compiler running as bytecode."
     out[#out + 1] = "Compose is the graph stage, speculating; the rest is the owned backend.\n"
-    local PASSES = {"compose", "holes", "verify", "lower", "allocate", "select", "locate"}
-    out[#out + 1] = "| loop | words | stitched words | " .. table.concat(PASSES, " | ") .. " | us per word |"
-    out[#out + 1] = "|" .. string.rep(" --- |", #PASSES + 4)
+    local PASSES = {"compose", "lower", "allocate", "select"}
+    out[#out + 1] = "| loop | words | " .. table.concat(PASSES, " | ") .. " | us per word |"
+    out[#out + 1] = "|" .. string.rep(" --- |", #PASSES + 3)
     for i, w in ipairs(ws) do
-        local row, total = {w.name, tostring(words[i]), tostring(stitchedWords[i])}, 0
+        local row, total = {w.name, tostring(words[i])}, 0
         for _, pass in ipairs(PASSES) do
             local seconds = (phases[i][pass] or 0) / COMPILES
             total = total + seconds
@@ -869,7 +879,7 @@ function M.test_measure()
         end
         out[#out + 1] = "| " .. table.concat(row, " | ") .. " |"
     end
-    -- Run time, five ways.
+    -- Run time, eight ways.
     local kinds = {
         {
             "interpreter",
@@ -878,9 +888,9 @@ function M.test_measure()
             end
         },
         {
-            "stitched",
+            "interpreter, owned backend",
             function(dir)
-                return harness.runStitched(s, programs, dir)
+                return harness.runCompiled(s, programs, dir)
             end
         },
         {
@@ -892,7 +902,7 @@ function M.test_measure()
         {
             "graph stage, owned backend",
             function(dir)
-                return harness.runStitched(s, programs, dir, function(p)
+                return harness.runCompiled(s, programs, dir, function(p)
                     return compiled(s, p)
                 end)
             end
@@ -900,7 +910,7 @@ function M.test_measure()
         {
             "graph stage, in memory, owned backend",
             function(dir)
-                return harness.runStitched(s, programs, dir, function(p)
+                return harness.runCompiled(s, programs, dir, function(p)
                     return compiled(s, p, {promote = false})
                 end)
             end
@@ -916,7 +926,7 @@ function M.test_measure()
         {
             "graph stage, speculating, owned backend",
             function(dir)
-                return harness.runStitched(s, programs, dir, function(p)
+                return harness.runCompiled(s, programs, dir, function(p)
                     return compiled(s, p, {speculate = true})
                 end)
             end
@@ -957,7 +967,8 @@ function M.test_measure()
         .. ITERATIONS
         .. " iterations, by the virtual counter around the run."
     out[#out + 1] = "`wsum` is per word summed: an iteration sums " .. harness.DATA_WORDS .. " of them."
-    out[#out + 1] = "The interpreter is the shipped handlers as generated C (`clang -O2`).\n"
+    out[#out + 1] = "The interpreter is the shipped handlers as generated C (`clang -O2`), and through the"
+    out[#out + 1] = "owned backend the derived handlers, dispatched through the table.\n"
     local header = {"loop", "instructions"}
     for _, kind in ipairs(kinds) do
         header[#header + 1] = kind[1]
@@ -1056,7 +1067,7 @@ function M.test_background()
     -- The service's code runs as the interpreter does.
     local dir = scratch()
     local expected = harness.runInterpreted(s, programs, dir)
-    local actual = harness.runStitched(s, programs, dir, function(p)
+    local actual = harness.runCompiled(s, programs, dir, function(p)
         return made[p]
     end)
     for p in ipairs(programs) do

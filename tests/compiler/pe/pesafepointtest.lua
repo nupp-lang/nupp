@@ -1,8 +1,11 @@
--- Safepoints in stitched code: it charges the budget and polls where the
--- interpreter's handlers do, because each instruction's code is its handler,
--- and it resumes at any instruction through per-instruction entries. Run in
--- short slices, a task parks at the same pc with the same window and remaining
--- budget as the shipped interpreter at every slice, and resumes from there.
+-- Safepoints in compiled code: graph-stage code charges the budget and polls
+-- where the interpreter's handlers do, because it is their graphs composed,
+-- and it has written the frame window back before each charge. Run in short
+-- slices, a task parks at the same pc with the same window and remaining
+-- budget as the shipped interpreter at every slice, and resumes from there:
+-- in the code compiled for that instruction, since a function has one graph
+-- for each instruction it is entered at, or in the interpreter where the
+-- instruction has no handler graph.
 local test = require("assert")
 local paths = require("helpers.paths")
 local M = {}
@@ -20,11 +23,8 @@ local function lazy(load)
     })
 end
 
-local stitcher = lazy(function()
-    return require("nupp.compiler.pe.stitch")
-end)
 local harness = lazy(function()
-    return dofile(paths.tests .. "/compiler/pe/stitchharness.lua")
+    return dofile(paths.tests .. "/compiler/pe/codeharness.lua")
 end)
 
 local function opcode(...)
@@ -53,14 +53,14 @@ local function scratch()
 end
 
 -- Every run of every program agrees, field by field, slice by slice.
-local function agree(stitched, interpreted, label)
-    test.eq(#stitched, #interpreted, label .. ": programs")
+local function agree(compiled, interpreted, label)
+    test.eq(#compiled, #interpreted, label .. ": programs")
     for p = 1, #interpreted do
-        test.eq(#stitched[p], #interpreted[p], ("%s program %d: slices"):format(label, p))
+        test.eq(#compiled[p], #interpreted[p], ("%s program %d: slices"):format(label, p))
         for r = 1, #interpreted[p] do
             for f, field in ipairs(harness.FIELDS) do
                 test.eq(
-                    stitched[p][r][f],
+                    compiled[p][r][f],
                     interpreted[p][r][f],
                     ("%s program %d slice %d %s"):format(label, p, r, field)
                 )
@@ -69,41 +69,31 @@ local function agree(stitched, interpreted, label)
     end
 end
 
-local function both(programs, label)
+-- `programs` as the shipped interpreter runs them and as compiled code
+-- does, each run starting in the code compiled for the instruction it
+-- starts at. Answers the compiled runs, and how many of them started in
+-- compiled code.
+local function both(programs, label, options)
     local s = harness.built()
     local dir = scratch()
     local interpreted = harness.runInterpreted(s, programs, dir)
-    local stitched = harness.runStitched(s, programs, dir)
-    agree(stitched, interpreted, label)
+    local started = 0
+    local compiled = harness.runCompiled(s, programs, dir, function(program, entry)
+        local code = harness.compiled(s, {code = program.code, entry = entry}, options)
+        started = started + (code and 1 or 0)
+        return code
+    end)
+    agree(compiled, interpreted, label)
     os.execute("rm -rf " .. quote(dir))
 
-    return stitched
-end
-
-function M.everyStitchedInstructionIsAnEntry()
-    -- Stitched code is ARM64. On Windows this built the runtime's units for
-    -- 414 s to check entries the ARM64 legs already check.
-    if not supported() then
-        return
-    end
-    local s = harness.built()
-    local code = encode({
-        {op = opcode("Not"), a = 1, b = 0},
-        {op = harness.HALT},
-        {op = opcode("JmpIfNot"), a = 1, d = -3},
-        {op = opcode("Move"), a = 2, b = 1},
-        {op = harness.HALT}
-    })
-    local stitched = stitcher.stitch(s.handles, code, 0, 4, s.dispatch)
-    test.eq(stitched.entries[0], stitched.entry)
-    test(stitched.entries[2] ~= nil and stitched.entries[3] ~= nil, "each stitched instruction")
-    test.eq(stitched.entries[1], nil, "an instruction no template covers")
-    test.eq(stitched.entries[4], nil, "an instruction no template covers")
+    return compiled, started
 end
 
 -- Entered at each of its instructions in turn, a program runs as the
 -- interpreter dispatched there runs it.
-function M.stitchedCodeResumesAtAnyInstruction()
+function M.compiledCodeIsEnteredAtAnyInstruction()
+    -- Compiled code is ARM64. On Windows this built the runtime's units for
+    -- 414 s to check entries the ARM64 legs already check.
     if not supported() then
         return
     end
@@ -122,7 +112,8 @@ function M.stitchedCodeResumesAtAnyInstruction()
             }
         end
     end
-    both(programs, "entry")
+    local _, started = both(programs, "entry")
+    test(started > #programs // 2, "most entries have compiled code, not " .. started .. " of " .. #programs)
 end
 
 -- A loop that never ends on its own, run one charge at a time: every slice
@@ -145,14 +136,17 @@ function M.aLoopParksAtItsBackEdgeEverySlice()
         regs = regs,
         slice = 1
     }
-    local stitched = both({program}, "loop")[1]
-    test(#stitched > 4, "the loop ran in several slices")
-    for r, row in ipairs(stitched) do
-        test.eq(row[4], harness.QUANTUM_STATUS, "slice " .. r .. " parked")
-        test.eq(row[17], 3, "slice " .. r .. " parked at the back edge")
-        test.eq(row[2], 0, "slice " .. r .. " spent its budget")
+    for _, options in ipairs({false, {speculate = true}}) do
+        local label = options and "speculating loop" or "loop"
+        local compiled = both({program}, label, options or nil)[1]
+        test(#compiled > 4, label .. ": the loop ran in several slices")
+        for r, row in ipairs(compiled) do
+            test.eq(row[4], harness.QUANTUM_STATUS, label .. ": slice " .. r .. " parked")
+            test.eq(row[17], 3, label .. ": slice " .. r .. " parked at the back edge")
+            test.eq(row[2], 0, label .. ": slice " .. r .. " spent its budget")
+        end
+        test(compiled[1][10] ~= compiled[2][10], label .. ": consecutive iterations left different windows")
     end
-    test(stitched[1][10] ~= stitched[2][10], "consecutive iterations left different windows")
 end
 
 -- Generated programs whose loops run in short slices of one to three charges.
@@ -166,14 +160,15 @@ function M.generatedProgramsParkAsTheInterpreterDoes()
         program.remaining = program.slice
         program.status, program.cancelled = 0, 0
     end
-    local stitched = both(programs, "slices")
+    local compiled = both(programs, "slices")
     local parked = 0
-    for _, rows in ipairs(stitched) do
+    for _, rows in ipairs(compiled) do
         if #rows > 1 then
             parked = parked + 1
         end
     end
     test(parked >= 5, "several programs parked and resumed, not " .. parked)
+    both(programs, "speculating slices", {speculate = true})
 end
 
 return M

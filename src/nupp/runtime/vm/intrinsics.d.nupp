@@ -64,7 +64,7 @@ local record Native
     -- the six handler arguments as a dispatch passes them: no native frame
     -- is left behind. The code follows the convention of the runtime that
     -- enters it. The owned backend branches to it with them in x0-x5, the
-    -- convention stitched code is built for; generated C tail-calls it as a
+    -- convention compiled code is built for; generated C tail-calls it as a
     -- `nupp_handler`, `preserve_none` where the C compiler has it.
     enter: function(
         address: voidptr,

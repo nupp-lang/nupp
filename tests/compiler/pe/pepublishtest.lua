@@ -1,16 +1,16 @@
 -- Publishing compiled code at run time (partial-evaluation compiler, Decision
 -- 12): a running program, built as a runtime unit
--- (publish/nupp/core/publishunits.nupp), installs stitched code through the
+-- (publish/nupp/core/publishunits.nupp), installs compiled code through the
 -- bridge's code-publication export, runs it, and frees it, while the
--- collector traces the code's owner. The code agrees with the shipped
+-- collector traces the code's owner. The code is a program the graph stage
+-- compiled, with the interpreter it leaves to. It agrees with the shipped
 -- interpreter's handlers, and without NUPP_CORE_JIT=1 the bridge's no-JIT
 -- gate refuses to publish it.
 local test = require("assert")
 local paths = require("helpers.paths")
 local runner = require("nupp.core.unitrunner")
 local sharedcache = require("nupp.core.sharedcache")
-local stitcher = require("nupp.compiler.pe.stitch")
-local harness = dofile(paths.tests .. "/compiler/pe/stitchharness.lua")
+local harness = dofile(paths.tests .. "/compiler/pe/codeharness.lua")
 local M = {}
 
 local FIELDS, quote = harness.FIELDS, harness.quote
@@ -42,11 +42,12 @@ local function unit(dir)
     return path
 end
 
--- The unit's input for `program`: the stitched code, what it runs on, and
--- the interpreter's answer for it.
+-- The unit's input for `program`: its compiled code, what it runs on, and
+-- the interpreter's answer for it. Answers whether the program has
+-- compiled code as its second result.
 local function inputFor(s, program, expected)
-    local stitched = stitcher.stitch(s.handles, program.code, 0, #program.code // 16 - 1, s.dispatch)
-    local code = harness.image(s, stitched, program.code)
+    local compiled = harness.compiled(s, program)
+    local code = harness.image(s, compiled and {code = compiled, entry = 0}, program.code)
     code = code .. string.rep("\0", -#code % 8)
     local head = {0, #code, harness.SCRATCH}
     for _, value in ipairs(harness.inputOf(program)) do
@@ -56,7 +57,7 @@ local function inputFor(s, program, expected)
         head[#head + 1] = expected[f]
     end
 
-    return harness.words(head) .. code
+    return harness.words(head) .. code, compiled ~= nil
 end
 
 local function answer(tool, bundle, input, jit)
@@ -79,7 +80,7 @@ local function answer(tool, bundle, input, jit)
     return out[1]
 end
 
-function M.aRunningProgramInstallsRunsAndFreesStitchedCode()
+function M.aRunningProgramInstallsRunsAndFreesCompiledCode()
     if not harness.arm64() or package.config:sub(1, 1) == "\\" then
         return
     end
@@ -90,8 +91,10 @@ function M.aRunningProgramInstallsRunsAndFreesStitchedCode()
     local programs = harness.generate(11, 24)
     local interpreted = harness.runInterpreted(s, programs, dir)
     local bundle, tool = unit(dir), harness.bridge()
+    local compiled = 0
     for p, program in ipairs(programs) do
-        local input = inputFor(s, program, interpreted[p][1])
+        local input, has = inputFor(s, program, interpreted[p][1])
+        compiled = compiled + (has and 1 or 0)
         test.eq(answer(tool, bundle, input, true), 0, ("program %d"):format(p))
         if p == 1 then
             test.eq(answer(tool, bundle, input, false), REFUSED, "the no-JIT gate is the default")
@@ -100,6 +103,7 @@ function M.aRunningProgramInstallsRunsAndFreesStitchedCode()
             test.eq(answer(tool, bundle, inputFor(s, program, wrong), true), 1, "the unit compares what the code left")
         end
     end
+    test(compiled > #programs // 2, "most programs start in compiled code, not " .. compiled)
     os.execute("rm -rf " .. quote(dir))
 end
 

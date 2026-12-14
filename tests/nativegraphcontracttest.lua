@@ -1428,8 +1428,9 @@ end
 
 -- A handler that chooses `x | high` where `x & sign` is set and `x`
 -- otherwise, with `x` its first argument (masked to `mask` first, when
--- given), lowered by the owned backend as a code template and run by its
--- reference interpreter: the word it continues with.
+-- given), and enters the code at its second with that word in the first's
+-- place, lowered by the owned backend as a derived handler and run by its
+-- reference interpreter: the word the entered code is given.
 local function chosenWord(sign, high, mask, argument)
     local sink = require("nupp.compiler.s0.nativegraph")
     local oracle = require("nupp.compiler.s0.oracle")
@@ -1444,9 +1445,9 @@ local function chosenWord(sign, high, mask, argument)
     local raised = G.emitNative(g, b, "IOr", {x, constant(g, b, high, "uint64")}, "uint64")
     local chosen = G.emitNative(g, b, "NativeSelect", {set, raised, x}, "uint64")
     local continued = G.emitNative(g, b, "NativeWordCast", {chosen}, "voidptr")
-    b.term = {kind = "dispatch", args = {continued, 2, 3, 4, 5, 6}, edges = {}, pos = 0}
+    b.term = {kind = "enter", args = {2, continued, 2, 3, 4, 5, 6}, edges = {}, pos = 0}
     G.verify(g)
-    local machine = sink.template(g, "chosen", {"0x1000"}).machine
+    local machine = sink.derivedHandler(g, "chosen", 0).machine
     local word
     local hooks = {
         call = function(_, _, passed)
@@ -1455,7 +1456,7 @@ local function chosenWord(sign, high, mask, argument)
         end
     }
     local result = oracle.run(machine, {argument, 0, 0, 0, 0, 0}, {bytes = {}, stackBase = 0}, hooks, 1000)
-    assert(result.status == oracle.OK and word ~= nil, "the template did not continue")
+    assert(result.status == oracle.OK and word ~= nil, "the handler entered nothing")
     local shifts = 0
     for _, op in ipairs(machine.op) do
         shifts = shifts + (op == ir.opcode("sshr") and 1 or 0)

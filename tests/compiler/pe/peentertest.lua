@@ -4,9 +4,10 @@
 -- six handler arguments, so no native frame is nested per entry (runtime
 -- contracts 5.1, 6.1). The handler is derived as the step function's are, from
 -- a fixture beside it in the runtime's unit session (enter/nupp/core/
--- peenter.nupp), and enters through the owned backend, where stitched code
--- runs and exits to the interpreter at a pc, and through generated C, where
--- the code at the address follows the generated runtime's handler convention.
+-- peenter.nupp), and enters through the owned backend, where code the graph
+-- stage compiled runs and exits to the interpreter at a pc, and through
+-- generated C, where the code at the address follows the generated runtime's
+-- handler convention.
 local test = require("assert")
 local paths = require("helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
@@ -22,8 +23,7 @@ local selector = require("nupp.compiler.s0.select")
 local ir = require("nupp.compiler.s0.ir")
 local cclosure = require("nupp.compiler.cemit.closure")
 local cmodules = require("nupp.compiler.cemit.modules")
-local stitcher = require("nupp.compiler.pe.stitch")
-local harness = dofile(paths.tests .. "/compiler/pe/stitchharness.lua")
+local harness = dofile(paths.tests .. "/compiler/pe/codeharness.lua")
 local M = {}
 
 local FIXTURE = "nupp.core.peenter"
@@ -133,11 +133,11 @@ local function run(tool, bundle, input)
     return row
 end
 
--- Each program's stitched code entered through the handler and called
+-- Each program's compiled code entered through the handler and called
 -- directly leaves the same frame window, context and exit: the exit
 -- dispatches to the interpreter's handler at a pc, from the entry's stack.
--- pestitchtest.lua holds the code called directly to the interpreter.
-function M.aHandlerEntersStitchedCodeThatExitsToTheInterpreterAtAPc()
+-- pegraphstagetest.lua holds the code called directly to the interpreter.
+function M.aHandlerEntersCompiledCodeThatExitsToTheInterpreterAtAPc()
     if not harness.arm64() or package.config:sub(1, 1) == "\\" then
         return
     end
@@ -151,12 +151,14 @@ function M.aHandlerEntersStitchedCodeThatExitsToTheInterpreterAtAPc()
     test.eq(branches, 1, "the entry branches to the code")
     local s = entering().s
     local tool = harness.bridge()
-    local exits = 0
+    local exits, compiled = 0, 0
     for p, program in ipairs(harness.generate(5, 8)) do
-        local stitched = stitcher.stitch(s.handles, program.code, 0, #program.code // 16 - 1, s.dispatch)
+        local made = harness.compiled(s, program)
+        local starting = made and {code = made, entry = 0}
+        compiled = compiled + (made and 1 or 0)
         local input = harness.words(harness.inputOf(program))
-        local called = run(tool, harness.bundle(s, stitched, program.code), input)
-        local entered = run(tool, harness.bundle(s, stitched, program.code, code.words), input)
+        local called = run(tool, harness.bundle(s, starting, program.code), input)
+        local entered = run(tool, harness.bundle(s, starting, program.code, code.words), input)
         for f, field in ipairs(FIELDS) do
             test.eq(entered[f], called[f], ("program %d %s"):format(p, field))
         end
@@ -166,6 +168,7 @@ function M.aHandlerEntersStitchedCodeThatExitsToTheInterpreterAtAPc()
         end
     end
     test(exits > 0, "some program exits to the interpreter")
+    test(compiled > 0, "some program starts in compiled code")
 end
 
 -- The C runtime emitter (nupp.compiler.cemit) writes the fixture's checked

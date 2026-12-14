@@ -395,8 +395,8 @@ Full keyframes plus forward deltas:
   Interpreted and compiled execution must agree. The core's design has one
   compiled tier, built ahead of time or at run time by specializing the
   interpreter handlers on a function's bytecode; until
-  `graph-retire-stitching` and `guest-aot` land, compiled code is stitched
-  templates at run time only. The randomized incremental-versus-full test
+  `graph-retire-stitching` and `guest-aot` land, no running program holds
+  compiled code. The randomized incremental-versus-full test
   below is the check on each.
 - Immutable snapshot segments, so branches share history without sharing a
   mutable heap.

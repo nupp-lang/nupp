@@ -1,10 +1,10 @@
 module nupp.core.publishunits
 
--- A running program that installs stitched code, runs it and frees it, with
+-- A running program that installs compiled code, runs it and frees it, with
 -- the code's owner traced by the collector (nupp.runtime.core.compiledcode).
 -- pepublishtest.lua builds it as a runtime unit and lends it its input:
 --
---   0          the bytes of stitched code to install
+--   0          the bytes of compiled code to install
 --   1          the scratch bytes the code runs in
 --   2-14       the code's input words
 --   15-31      the words the interpreter left for the same program

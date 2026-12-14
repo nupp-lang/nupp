@@ -39,6 +39,9 @@ local SHIPPED = {
     {"GetCell", "GET_CELL", 102},
     {"SetCell", "SET_CELL", 103},
     {"GetUpval", "GET_UPVAL", 104},
+    {"DataGet", "DATA_GET", 244},
+    {"DataPut", "DATA_PUT", 245},
+    {"DataNew", "DATA_NEW", 246},
     {"FrameGet", "FRAME_GET", 247},
     {"Destroy", "DESTROY", 248},
     {"XPHandle", "XP_HANDLE", 249},
@@ -85,7 +88,7 @@ function M.theRecipesKeepTheShippedIds()
     end
     local core = bytecode.coreOnly()
     for _, row in ipairs(SHIPPED) do
-        test.eq(core[row[1]], row[3] >= 247 and row[3] or nil, row[1])
+        test.eq(core[row[1]], row[3] >= 244 and row[3] or nil, row[1])
     end
 end
 
@@ -171,6 +174,9 @@ local ENCODED = {
     {{"GetCell", 1, 2}, "66010200000000000000000000000000"},
     {{"SetCell", 1, 2}, "67010200000000000000000000000000"},
     {{"GetUpval", 1, 3}, "68010000030000000000000000000000"},
+    {{"DataGet", 1, 2, 3, 4, 1}, "f4010203040100000000000000000000"},
+    {{"DataPut", 1, 2, 3}, "f5010203000000000000000000000000"},
+    {{"DataNew", 1, 20}, "f6011400000000000000000000000000"},
     {{"FrameGet", 1, 2, 3, 4, 5}, "f7010203040500000000000000000000"},
     {{"Destroy", 1, 2}, "f8010200000000000000000000000000"},
     {{"XPHandle", 1, 2, 3}, "f9010203000000000000000000000000"},

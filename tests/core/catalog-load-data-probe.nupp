@@ -1,0 +1,123 @@
+module nupp.core.catalogloaddataprobe
+
+-- A loaded chunk's call of the data stack probe (hostcalls.snapshotdatastack,
+-- LibCall 255), a test hook for compiler-built programs. The chunk the
+-- runner compiled beside this program (catalog-load-data-arrays-chunk) has
+-- its entry's code replaced with a PROBE_PUSH of the integer 2, whose low
+-- byte would read as a table's kind in the slot's header, and a GetIdx on
+-- the reference it answers. The chunk loads, and its call ends the program
+-- as invalid (STATUS) before the probe reserves anything.
+const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-load-data-arrays-chunk.chunk"
+
+-- The chunk's header of three words, its artifact's words (guestcatalog):
+-- the descriptor's and a function record's, by field.
+const HEADER = 24
+const WORD = 8
+const INSTRUCTION = 16
+const DESCRIPTOR: {
+    owners: integer,
+    records: integer
+} = {owners = 2, records = 4}
+const RECORD: {
+    words: integer,
+    kind: integer,
+    code: integer,
+    instructions: integer,
+    values: integer
+} = {words = 15, kind = 2, code = 5, instructions = 6, values = 7}
+const FUNCTION_KIND = 1
+-- The opcodes the replacements are made of (corebytecode).
+const OPCODE: {
+    ret: integer,
+    getIdx: integer,
+    libCall: integer
+} = {ret = 56, getIdx = 59, libCall = 251}
+-- The probe's LibCall id (corelibrary) and its push operation (datasnapshot).
+const PROBE = 255
+const PUSH = 0
+
+local file = assert(io.open(path, "rb"))
+local chunk: string = file:read("a") or ""
+file:close()
+
+-- The little-endian word at byte `at` (from zero) of `chunk`.
+local function word(at: integer): integer
+    local value: integer = 0
+    for index = WORD, 1, -1 do
+        value = (value << 8) | chunk:byte(at + index)
+    end
+
+    return value
+end
+
+local function bytes(value: integer, count: integer): string
+    local out: {string} = {}
+    for index = 1, count do
+        out[index] = string.char((value >> ((index - 1) * 8)) & 255)
+    end
+
+    return table.concat(out)
+end
+
+-- `s` with `replacement` over its bytes from `at` on.
+local function put(s: string, at: integer, replacement: string): string
+    return s:sub(1, at) .. replacement .. s:sub(at + #replacement + 1)
+end
+
+-- An instruction of opcode `op` and operand bytes `operands`.
+local function instruction(op: integer, operands: {integer}): string
+    local out: {string} = {string.char(op)}
+    for _, operand in ipairs(operands) do
+        out[#out + 1] = string.char(operand)
+    end
+
+    return table.concat(out) .. string.rep("\0", INSTRUCTION - 1 - #operands)
+end
+
+local function recordAt(id: integer, field: integer): integer
+    return HEADER + word(HEADER + DESCRIPTOR.records * WORD) + (id * RECORD.words + field) * WORD
+end
+
+local entry: integer = -1
+for id = 0, word(HEADER + DESCRIPTOR.owners * WORD) - 1 do
+    if word(recordAt(id, RECORD.kind)) == FUNCTION_KIND then
+        entry = id
+    end
+end
+assert(entry >= 0 and word(recordAt(entry, RECORD.instructions)) >= 5)
+
+-- The chunk's entry, with its code starting with `code`: the key in
+-- register 1, the item in register 2, a window of six registers at least.
+local function replaced(code: {string}): any
+    local wide = put(
+        chunk,
+        recordAt(entry, RECORD.values),
+        bytes(math.max(word(recordAt(entry, RECORD.values)), 6), WORD)
+    )
+
+    local made: any = assert(
+        load(put(wide, HEADER + word(recordAt(entry, RECORD.code)), table.concat(code)), "=probe", "b")
+    )
+
+    return made
+end
+
+-- The probe pushes register 2 (op 0 in register 1) and the slot it
+-- answers is read at register 1's key.
+const forging: any = replaced({
+    instruction(OPCODE.libCall, {
+        5,
+        1,
+        2,
+        PROBE & 255,
+        (PROBE >> 8) & 255,
+        0,
+        0
+    }),
+    instruction(OPCODE.getIdx, {6, 5, 1}),
+    instruction(OPCODE.ret, {6})
+})
+local _, value = coroutine.resume(coroutine.create(forging), PUSH, 2)
+
+-- Reached only when the probe answered a loaded chunk.
+export const result = value
