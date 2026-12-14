@@ -323,6 +323,10 @@ local function run(tool, dir, jit, options)
     for why in text:gmatch("tierup refused: ([^\n]*)") do
         refusals[#refusals + 1] = why
     end
+    local loops = {}
+    for name, count in text:gmatch("tierup loops of (%S+) (%d+)") do
+        loops[name] = tonumber(count)
+    end
 
     return {
         status = status,
@@ -331,7 +335,8 @@ local function run(tool, dir, jit, options)
         compiled = tonumber(text:match("gc jitcode (%d+)")),
         entered = tonumber(text:match("gc jitenter (%d+)")),
         answered = tonumber(text:match("tierup compiled (%d+)")),
-        refusals = refusals
+        refusals = refusals,
+        loops = loops
     }
 end
 
@@ -485,7 +490,39 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
     test.eq(tiered.result & 15, 12, "every tiered loop repeats itself: " .. tiered.text)
     test.eq(interpreted.compiled, nil, "nothing counts without NUPP_CORE_JIT=1")
     test.eq(interpreted.answered, nil, "nothing is asked for without NUPP_CORE_JIT=1")
-    -- Eight of the fixture's loops are of opcodes the kit has graphs for.
+    -- The programs whose loops are of opcodes the kit has graphs for get
+    -- code; the others leave the kit on every turn or at the header.
+    local compiles = {
+        integers = true,
+        floats = true,
+        branches = true,
+        nested = true,
+        early = true,
+        texts = true,
+        counted = true
+    }
+    for _, name in ipairs({
+        "integers",
+        "floats",
+        "branches",
+        "nested",
+        "wraps",
+        "mixed",
+        "early",
+        "calls",
+        "tables",
+        "texts",
+        "counted",
+        "refused"
+    }) do
+        local count = tiered.loops[name]
+        test(count ~= nil, name .. " says how many of its loops got code: " .. tiered.text)
+        test.eq(
+            (count or 0) > 0,
+            compiles[name] == true,
+            name .. " gets code only where the kit holds its loop: " .. tiered.text
+        )
+    end
     test((tiered.answered or 0) >= 8, "the compiler answers the hot loops with code: " .. tiered.text)
     test.eq(tiered.compiled, tiered.answered, "the runtime publishes what the compiler answered: " .. tiered.text)
     test((tiered.entered or 0) > 1000, "later back edges enter the code: " .. tiered.text)

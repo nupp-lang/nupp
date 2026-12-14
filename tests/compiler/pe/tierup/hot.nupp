@@ -4,8 +4,9 @@ module nupp.core.petieruphot
 -- tier-up's compiler (nupp.compiler.pe.tierup) and the kit the test made for
 -- the runtime it runs on, named by NUPP_TIERUP_KIT. Each loop below runs
 -- once interpreted, which makes its header hot and queues its request;
--- then the compiler answers the requests; then the loop runs twice more,
--- its back edges entering the code where it has some. Without
+-- then the compiler answers the requests, and the program says how many of
+-- its loops got code; then the loop runs twice more, its back edges
+-- entering the code where it has some. Without
 -- NUPP_CORE_JIT=1 every run is the interpreter's. The answer folds every
 -- result, so the two ways agree when their answers do, and each run after
 -- the first must repeat the first.
@@ -166,18 +167,18 @@ end
 local PROGRAMS: {
     {any}
 } = {
-    {integers, 1000, 37},
-    {floats, 1000, 91},
-    {branches, 3000, 200},
-    {nested, 300, 150},
-    {wraps, 500, 77},
-    {mixed, 800, 300},
-    {early, 1000000, 90000},
-    {calls, 500, 120},
-    {tables, 400, 150},
-    {texts, 1000, 400},
-    {counted, 600, 250},
-    {refused, 300, 100}
+    {"integers", integers, 1000, 37},
+    {"floats", floats, 1000, 91},
+    {"branches", branches, 3000, 200},
+    {"nested", nested, 300, 150},
+    {"wraps", wraps, 500, 77},
+    {"mixed", mixed, 800, 300},
+    {"early", early, 1000000, 90000},
+    {"calls", calls, 500, 120},
+    {"tables", tables, 400, 150},
+    {"texts", texts, 1000, 400},
+    {"counted", counted, 600, 250},
+    {"refused", refused, 300, 100}
 }
 
 local function kit(): any
@@ -202,19 +203,21 @@ local state = kit()
 local sum: integer = 7
 local repeated: integer = 0
 for index, program in ipairs(PROGRAMS) do
-    local run = program[1] as function(integer): number
+    local run = program[2] as function(integer): number
     if state ~= nil then
         -- What got hot before this program, the compiler's own loops
         -- among it, stays interpreted.
         tierup.refuse(state)
     end
-    local first = run(program[2] as integer)
+    local first = run(program[3] as integer)
     if state ~= nil then
+        local before = state.compiled as integer
         tierup.poll(state)
+        io.stderr:write("tierup loops of ", program[1] as string, " ", tostring(state.compiled - before), "\n")
     end
-    local second = run(program[2] as integer)
-    local third = run(program[2] as integer)
-    local other = run(program[3] as integer)
+    local second = run(program[3] as integer)
+    local third = run(program[3] as integer)
+    local other = run(program[4] as integer)
     if first == second and first == third then
         repeated = repeated + 1
     else

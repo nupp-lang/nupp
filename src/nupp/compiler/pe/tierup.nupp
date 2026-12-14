@@ -224,7 +224,7 @@ end
 
 -- Places `emitted` at `at` and stores its words into the `size` bytes of
 -- pages mapped there.
-local function fill(emitted: any, at: integer, size: integer, symbols: {[string]: integer}): nil
+local function fill(emitted: any, at: integer, size: number, symbols: {[string]: integer}): nil
     local words = graphstage.place(emitted, at, symbols)
     assert(#words * 4 <= size, "tierup: the code outgrew its pages")
     for i, word in ipairs(words) do
