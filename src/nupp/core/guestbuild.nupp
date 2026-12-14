@@ -1187,7 +1187,14 @@ end
 -- VM hosts and the versioned native loader make a provider nonportable, even
 -- when its loader has source. Mandatory checked dependencies bypass this
 -- filter.
-local function portable(root: string, library: string, seen: {[string]: boolean}?): boolean
+--
+-- `known` holds the answers already found under `root`, by library, and is
+-- given each one this finds. A library that cannot be carried is known at
+-- once, whatever asked. One that can is known only when the library first
+-- asked about can: until then its answer may lean on a library still being
+-- read (`seen`), which answers true to end a cycle. Without it every
+-- library a module may load reads and parses all it reaches again.
+local function portable(root: string, library: string, seen: {[string]: boolean}?, known: {[string]: boolean}?): boolean
     local graph: any = require("nupp.compiler.vm.graph")
     if library == "src/" .. NATIVE_HOST_LOADER:gsub("%.", "/")
         and graph.coremodule(NATIVE_HOST_LOADER) == NATIVE_HOST_LOADER
@@ -1195,41 +1202,64 @@ local function portable(root: string, library: string, seen: {[string]: boolean}
     then
         return false
     end
+    local held: boolean? = nil
+    if known ~= nil then
+        held = known[library]
+    end
+    if held ~= nil then
+        return held as boolean
+    end
     local visited = seen or {}
     if visited[library] then
         return true
     end
     visited[library] = true
-    local source = read(root .. "/" .. library .. (library:sub(-4) == ".lua" and "" or ".nupp"))
-    local parsed = parser.parse(source, root .. "/" .. library)
-    if #parsed.errors > 0 then
-        return false
-    end
-    local declared = cst.declaredModule(parsed.root)
-    local backend = declared and require("nupp.compiler.native").backend(declared)
-    if backend then
-        local implementation = librarypath(root, backend)
-        if implementation then
-            if not portable(root, implementation, visited) then
+
+    local function carried(): boolean
+        local source = read(root .. "/" .. library .. (library:sub(-4) == ".lua" and "" or ".nupp"))
+        local parsed = parser.parse(source, root .. "/" .. library)
+        if #parsed.errors > 0 then
+            return false
+        end
+        local declared = cst.declaredModule(parsed.root)
+        local backend = declared and require("nupp.compiler.native").backend(declared)
+        if backend then
+            local implementation = librarypath(root, backend)
+            if implementation then
+                if not portable(root, implementation, visited, known) then
+                    return false
+                end
+            elseif not graph.corecallmodule(backend) then
                 return false
             end
-        elseif not graph.corecallmodule(backend) then
-            return false
+        end
+
+        for name in source:gmatch("require%(%s*[\"']([%w%._]+)[\"']%s*%)") do
+            local found = librarypath(root, name)
+            if found ~= nil then
+                if not portable(root, found, visited, known) then
+                    return false
+                end
+            elseif unansweredhost(name) then
+                return false
+            end
+        end
+
+        return true
+    end
+
+    local answer = carried()
+    if known ~= nil then
+        if not answer then
+            known[library] = false
+        elseif seen == nil then
+            for reached in pairs(visited) do
+                known[reached] = true
+            end
         end
     end
 
-    for name in source:gmatch("require%(%s*[\"']([%w%._]+)[\"']%s*%)") do
-        local found = librarypath(root, name)
-        if found ~= nil then
-            if not portable(root, found, visited) then
-                return false
-            end
-        elseif unansweredhost(name) then
-            return false
-        end
-    end
-
-    return true
+    return answer
 end
 
 -- Whether `path` names a file from the root of a file system, Windows' drive
@@ -1586,7 +1616,7 @@ local function moduleRequests(
                 else
                     local available = portableLibraries[library]
                     if available == nil then
-                        available = portable(root, library)
+                        available = portable(root, library, nil, portableLibraries)
                         portableLibraries[library] = available
                     end
                     if available then

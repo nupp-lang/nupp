@@ -568,6 +568,10 @@ export record Checker
     --- Names a call in the statement currently checked may assign outright.
     callMutatedNames: {[string]: boolean}?
 
+    --- What calls in the statement currently checked write through an argument
+    --- whose callee holds too many paths to spell out (`mutation.WriteSet`).
+    callMutationSets: {any}?
+
     --- Branch-local ownership state used by both statement and expression joins.
     ownershipSnapshot: function(): {any}
 

@@ -233,6 +233,143 @@ local function covered(paths: Paths, suffix: string): boolean
     end
 end
 
+--- The paths a call writes beneath one of its arguments, as the callee's own
+--- set joined onto the argument's path and read by lookup. A function that
+--- walks a recursive value writes a path for every way down it, thousands of
+--- them, and a call site that spelled each one out to ask what it forgets
+--- would spend its time building paths nothing was ever known about.
+export record WriteIndex
+    --- The paths written, relative to the binding.
+    whole: {[string]: boolean}
+
+    --- The paths written beneath, without their star: the empty path says
+    --- anything beneath the binding itself.
+    below: {[string]: boolean}
+
+    --- Every path that leads on to a written one, and every path that leads on
+    --- to one written beneath: the proper, non-empty prefixes.
+    wholeAbove: {[string]: boolean}
+
+    belowAbove: {[string]: boolean}
+
+    --- Whether some path written beneath names a field.
+    belowNamed: boolean
+
+    --- How many paths the callee's set holds.
+    count: integer
+end
+
+--- What one argument of a call hands to the callee to write through.
+export record WriteSet
+    --- The binding at the call site the paths are beneath.
+    root: string
+
+    index: WriteIndex
+end
+
+--- A callee's set with fewer paths than this is spelled out at the call site.
+export const INDEXED_FROM = 32
+
+--- The index of each set already asked about, by the set and then by the
+--- path it was joined onto. Only sets a finished scan holds are asked about.
+local indexes: {[any]: {[string]: WriteIndex}} = setmetatable({}, {__mode = "k"}) as {[any]: {[string]: WriteIndex}}
+
+local function noteAbove(above: {[string]: boolean}, path: string): nil
+    local position = path:find(".", 2, true)
+    while position do
+        above[path:sub(1, position - 1)] = true
+        position = path:find(".", position + 1, true)
+    end
+end
+
+--- The index of `paths` written beneath `prefix`.
+local function indexOf(paths: Paths, prefix: string): WriteIndex
+    local byPrefix = indexes[paths]
+    if byPrefix == nil then
+        byPrefix = {}
+        indexes[paths] = byPrefix
+    end
+    local found = byPrefix[prefix]
+    if found ~= nil then
+        return found
+    end
+    local whole: {[string]: boolean}, below: {[string]: boolean} = {}, {}
+    local wholeAbove: {[string]: boolean}, belowAbove: {[string]: boolean} = {}, {}
+    local count: integer = 0
+    local belowNamed = false
+    for suffix in pairs(paths) do
+        count = count + 1
+        local full = joinPaths(prefix, suffix)
+        if full:byte(-1) == STAR then
+            local path = full:sub(1, -2)
+            if not below[path] then
+                below[path] = true
+                belowNamed = belowNamed or path ~= ""
+                noteAbove(belowAbove, path)
+            end
+        elseif not whole[full] then
+            whole[full] = true
+            noteAbove(wholeAbove, full)
+        end
+    end
+    local index = WriteIndex(
+        whole = whole,
+        below = below,
+        wholeAbove = wholeAbove,
+        belowAbove = belowAbove,
+        belowNamed = belowNamed,
+        count = count
+    )
+    byPrefix[prefix] = index
+
+    return index
+end
+
+--- Whether a write `index` holds touches what is known at the path `rest`,
+--- read from where `lead` ends beneath the binding the index is of: a written
+--- path that is `lead` and then all of `rest`, or a part of it that ends
+--- where a field does; or a path written beneath that is `lead` and then such
+--- a part, short of all of `rest`. `whole` and `below` say which of the two
+--- kinds count. The part may be empty, which is a write beneath the binding
+--- itself, unless there is a `lead` or `named` asks for a field.
+export function touches(
+    index: WriteIndex,
+    lead: string,
+    rest: string,
+    whole: boolean,
+    below: boolean,
+    named: boolean?
+): boolean
+    if rest == "" then
+        return false
+    end
+    local wholes, belows = index.whole, index.below
+    if below and lead == "" and not named and belows[""] then
+        return true
+    end
+    local position = rest:find(".", 2, true)
+    while position do
+        local part = lead .. rest:sub(1, position - 1)
+        if below and belows[part] or whole and wholes[part] then
+            return true
+        end
+        position = rest:find(".", position + 1, true)
+    end
+
+    return whole and wholes[lead .. rest] == true
+end
+
+--- Tells `note` every path `index` holds beneath `root`, spelled out, and
+--- whether only what lies beneath it changes.
+export function spell(root: string, index: WriteIndex, note: function(key: string, below: boolean)): nil
+    for path in pairs(index.whole) do
+        note(root .. path, false)
+    end
+    for path in pairs(index.below) do
+        note(root .. path, true)
+    end
+end
+
 --- The path a call uses for its callee: a name or a dotted path, or nil when
 --- the callee is computed.
 ---
@@ -871,7 +1008,11 @@ export function prescan(root: any): Summaries
         end
     end
 
-    -- Fold callees into callers until the answers settle.
+    -- Fold callees into callers until the answers settle. A summary only
+    -- grows, so folding a callee that has learnt nothing since this call last
+    -- folded it teaches the caller nothing: each call remembers how often its
+    -- callee had grown by then, and waits for it to grow again.
+    local grown: {[any]: integer} = {}
     local changed = true
     while changed do
         changed = false
@@ -882,13 +1023,19 @@ export function prescan(root: any): Summaries
                     callee = byMethod[call.method]
                 end
                 if callee then
-                    if callee ~= ctx.summary and fold(ctx, call, callee) then
-                        changed = true
+                    local size = grown[callee] or 0
+                    if callee ~= ctx.summary and call.folded ~= size then
+                        call.folded = size
+                        if fold(ctx, call, callee) then
+                            grown[ctx.summary] = (grown[ctx.summary] or 0) + 1
+                            changed = true
+                        end
                     end
                 elseif call.key and ctx.locals[call.key] and not call.handed then
                     -- A local holding a function value nothing here declared.
                     if not ctx.summary.unknown then
                         ctx.summary.unknown = true
+                        grown[ctx.summary] = (grown[ctx.summary] or 0) + 1
                         changed = true
                     end
                 end
@@ -1059,15 +1206,29 @@ end
 --- @param node the call
 --- @param note told each written path
 --- @return whether the pass had anything to say about the call
-export function eachWrite(summaries: Summaries, node: any, note: function(key: string, below: boolean)): boolean
+export function eachWrite(
+    summaries: Summaries,
+    node: any,
+    note: function(key: string, below: boolean),
+    indexed: (function(root: string, index: WriteIndex): nil)?
+): boolean
     local callee = callEffects(summaries, node)
     if not callee then
         return false
     end
 
-    local function each(root: string?, prefix: string, paths: Paths)
+    local function each(root: string?, prefix: string, paths: Paths, settled: boolean?)
         if not root then
             return
+        end
+        -- What a parameter or the receiver is written through is settled once
+        -- the scan ends, so its index holds for every call that asks.
+        if indexed ~= nil and settled then
+            local index = indexOf(paths, prefix)
+            if index.count >= INDEXED_FROM then
+                indexed(root, index)
+                return
+            end
         end
         for suffix in pairs(paths) do
             local full = joinPaths(prefix, suffix)
@@ -1088,7 +1249,7 @@ export function eachWrite(summaries: Summaries, node: any, note: function(key: s
     local isMethod = node.kind == "methodCall"
     if callee.self and isMethod then
         local root, prefix = splitPath(node.obj)
-        each(root, prefix, callee.selfPaths)
+        each(root, prefix, callee.selfPaths, true)
     end
     local called = node.obj
     local viaOwner = not isMethod and called and not cst.isToken(called) and called.kind == "dotIndex"
@@ -1111,13 +1272,13 @@ export function eachWrite(summaries: Summaries, node: any, note: function(key: s
             local root, prefix = splitPath(value)
             if viaOwner and callee.self then
                 if at == 1 then
-                    each(root, prefix, callee.selfPaths)
+                    each(root, prefix, callee.selfPaths, true)
                 end
                 at = at - 1
             end
             local paths = callee.params[at]
             if paths then
-                each(root, prefix, paths)
+                each(root, prefix, paths, true)
             end
         end
     end
@@ -1131,9 +1292,29 @@ end
 --- @param summaries what the pass built for the file
 --- @param block the loop body, or the statements a backward jump repeats
 --- @return the paths written, and the paths written beneath
-export function writtenRoots(summaries: Summaries, block: any): {[string]: boolean}, {[string]: boolean}
+export function writtenRoots(
+    summaries: Summaries,
+    block: any,
+    sets: {WriteSet}?
+): {[string]: boolean}, {[string]: boolean}
     local whole: {[string]: boolean} = {}
     local below: {[string]: boolean} = {}
+    -- The sets already in `sets`, by index and then by root.
+    local held: {[any]: {[string]: boolean}} = {}
+    local indexed: (function(root: string, index: WriteIndex): nil)? = nil
+    if sets ~= nil then
+        indexed = function(root: string, index: WriteIndex): nil
+            local roots = held[index]
+            if roots == nil then
+                roots = {}
+                held[index] = roots
+            end
+            if not roots[root] then
+                roots[root] = true
+                sets[#sets + 1] = WriteSet(root = root, index = index)
+            end
+        end
+    end
 
     local function note(key: string, under: boolean)
         if under then
@@ -1179,7 +1360,7 @@ export function writtenRoots(summaries: Summaries, block: any): {[string]: boole
         elseif kind == "compoundAssign" then
             direct(node.target)
         elseif kind == "call" or kind == "methodCall" or kind == "safeCall" then
-            eachWrite(summaries, node, note)
+            eachWrite(summaries, node, note, indexed)
         end
         for _, child in ipairs(node) do
             if not cst.isToken(child) then
