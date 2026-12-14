@@ -51,7 +51,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers, with one route to machine code through the graph stage and the owned backend. |
 | [single-ir-cfg](../compiler/single-ir-cfg/single-ir-cfg.md#design) | 1 | The one semantic graph every function lowers to, and the removal of the opcodes only the legacy emitter used. |
 | [shared-incremental-compiler](../compiler/shared-incremental-compiler.md#design) | 1 | Self-build baseline, faster cold and incremental builds, and the shared compiler pilots. |
-| [edge-keyed-compile-cache](../compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
+| [edge-keyed-compile-cache](../../done/compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
 | [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
 | [cheap-to-change](../../done/testing/cheap-to-change.md#design) | 1 | Test cost budgets and shared test infrastructure. |
 | [landing-stage-1](landing-stage-1.md#design) | 1 | One task that waits on all of stage 1. Stage 2's first tasks wait on it. |

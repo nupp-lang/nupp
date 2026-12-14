@@ -33,8 +33,9 @@ local STRAIGHT = {"Move", "Nil", "Not"}
 -- The shipped handlers of DERIVED, as the native build lowered them before
 -- the derived ones replaced them.
 local SHIPPED = dofile(paths.tests .. "/compiler/pe/shippedhandlers.lua")
--- The handlers whose back edges count toward tier-up, and what they call to
--- count (nupp.runtime.core.tiering). Their counter is exempt from the size
+-- The handlers whose back edges will count toward tier-up, and what they
+-- call there (nupp.runtime.core.tiering), which counts nothing until the
+-- graph stage compiles. Their counter is exempt from the size
 -- gate the shipped handlers set (Decision 13), and is measured instead.
 local COUNTED = {Jmp = true, JmpIf = true, JmpIfNot = true}
 local COUNTER = "nupp.runtime.core.tiering.backEdge"
@@ -669,7 +670,7 @@ function M.theBaselineArmsDerive()
 end
 
 -- The step function's lines that guard tier-up's counter: the `if` that
--- counts a back edge only where the context carries templates.
+-- counts a back edge only where the context's TEMPLATES is not 0.
 local function counterLines()
     local lines, n = {}, 0
     for line in (source(modulePath(handlers.STEP_MODULE)) .. "\n"):gmatch("([^\n]*)\n") do

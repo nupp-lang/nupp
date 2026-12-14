@@ -14,7 +14,7 @@ from source by every process that requires it:
 keeps each compiled module chunk on disk, keyed by what its compile actually
 read, so a new process reuses it when those reads are unchanged. It is part
 of the disk half of the retained state that
-[shared incremental compilation](shared-incremental-compiler.md#design)
+[shared incremental compilation](../../todo/compiler/shared-incremental-compiler.md#design)
 measures; that plan's daemon experiment starts with these caches warm.
 
 Checking is not the cost it looked like. A guest build's first library setup
@@ -130,7 +130,7 @@ Lowering reads things the checker does not. Each is recorded as an edge:
 - Dependency bodies used for inlining or constant specialization. The core
   chunk compiler does not inline across modules today. A producer that
   starts to records the body's content digest as an edge. The
-  [partial-evaluation compiler](partial-evaluation-compiler.md#design)'s
+  [partial-evaluation compiler](../../todo/compiler/partial-evaluation-compiler.md#design)'s
   evaluator is such a producer when it inlines or folds across modules. Its
   specialization cache keys on body and same-module callee identity, which
   is not a record edge, so a body it reads from another module is recorded
@@ -237,7 +237,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `edge-cache-foundations` Record reads, keep chunks by edge and prune them (**PHASE**)
+- [x] `edge-cache-foundations` Record reads, keep chunks by edge and prune them (**PHASE**)
   - [x] `edge-cache-records` Record what each check read
     - Add `nupp.compiler.project.edges`: a record from an incremental session's query edges (own source, imports' interface digests, project index reads, external inputs, settings), kept under `<outDir>/cache/edges/` when the session persists.
     - Validation recurses through imports by strongly connected group and checks an import only when its own record does not hold.
