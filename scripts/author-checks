@@ -1,0 +1,12 @@
+#!/bin/sh
+# Run the author checks, each under a hard time bound, and print their
+# table (scripts/author-checks.lua says how). The checks are plain Lua:
+# LuaJIT runs them in milliseconds where it is on PATH, as in CI, and
+# ./bin/nupp run otherwise.
+set -eu
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+cd "$root"
+if command -v luajit >/dev/null 2>&1; then
+    exec luajit scripts/author-checks.lua "$@"
+fi
+exec ./bin/nupp run scripts/author-checks.lua "$@"

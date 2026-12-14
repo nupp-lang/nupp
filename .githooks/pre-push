@@ -51,6 +51,19 @@ while read -r _local localSha _remote remoteSha; do
         "$range" -- '*.c' '*.h' 'CMakeLists.txt' '*/CMakeLists.txt' '*.cmake' \
         2>/dev/null || true)
     cChanged=$(printf '%s\n%s' "${cChanged-}" "$cFound")
+    pushed="${pushed-} $localSha"
+done
+
+# The author checks (scripts/author-checks): the spec and doc lint, file
+# size and duplicates, each under its own time bound, so a reviewer is not
+# the first to find what a check could. Each commit pushed is checked as it
+# is, not the working tree. A failing row refuses the push.
+for sha in $(printf '%s\n' ${pushed-} | sort -u); do
+    if ! ./scripts/author-checks --head "$sha" --compiler >&2; then
+        printf '\nnupp: an author check failed on %s (the table above).\n' "$sha" >&2
+        printf 'Fix it and push again, or push with --no-verify; CI still asks.\n' >&2
+        exit 1
+    fi
 done
 
 # C has one formatted spelling too: `scripts/format-c --write` writes it, and

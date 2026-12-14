@@ -82,6 +82,19 @@
         }
       ]
     },
+    "author-checks": {
+      "platforms": ["linux"],
+      "selectedBy": "always",
+      "steps": [
+        {
+          "name": "Run the author checks",
+          "guarantees": [
+            "a change's specs pass graph and its PR body, links, paths and ticked tasks hold, each under a time bound",
+            "no file a change grows passes the size bar"
+          ]
+        }
+      ]
+    },
     "mini-linux": {
       "platforms": ["linux"],
       "selectedBy": "always",
@@ -149,6 +162,10 @@
             "the compiler type-checks its own sources",
             "committed source spells module paths as imports"
           ]
+        },
+        {
+          "name": "Run the compiler's author checks",
+          "guarantees": ["the repetition a change adds is listed for its review"]
         }
       ]
     },
