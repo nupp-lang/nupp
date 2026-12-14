@@ -574,6 +574,8 @@ local CASES: {[string]: {
     -- arrays that outlive their frame.
     loaddataarrays = {fixture = "catalog-load-data-arrays", version = 8, chunks = {"catalog-load-data-arrays-chunk"}},
     loaddataescape = {fixture = "catalog-load-data-escape", version = 8, chunks = {"catalog-load-data-arrays-chunk"}},
+    -- A chunk's call of the data stack probe, refused.
+    loaddataprobe = {fixture = "catalog-load-data-probe", version = 8, chunks = {"catalog-load-data-arrays-chunk"}},
     recordsarray = {fixture = "catalog-records-array", version = 8},
     forwardfunctions = {fixture = "catalog-forward-functions", version = 8},
     closurecaptures = {fixture = "catalog-closure-captures", version = 8},

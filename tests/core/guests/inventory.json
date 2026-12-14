@@ -201,6 +201,8 @@
     {"id": "guest:loaddataarrays:spill", "status": "pass", "source": "4e1c88b9f259ac094daeef421625f4a67564306de48334e7ffac586e53504232"},
     {"id": "guest:loaddataescape:normal", "status": "pass", "source": "ac2b62149c6df602bc04c55e926385cf6b3670a29ebc15ee3cc38c188f09201b"},
     {"id": "guest:loaddataescape:spill", "status": "pass", "source": "ac2b62149c6df602bc04c55e926385cf6b3670a29ebc15ee3cc38c188f09201b"},
+    {"id": "guest:loaddataprobe:normal", "status": "pass", "source": "d4cb4993b8059d20d4db041fe5ab483cd4c1b1fc7a95d84f48d7ae1ed9715c40"},
+    {"id": "guest:loaddataprobe:spill", "status": "pass", "source": "d4cb4993b8059d20d4db041fe5ab483cd4c1b1fc7a95d84f48d7ae1ed9715c40"},
     {"id": "guest:loadentry:normal", "status": "pass", "source": "d5ae966601cc70f7664300b11684fde3e0f9ca20d94d7df525c3ad37b3eb5917"},
     {"id": "guest:loadentry:spill", "status": "pass", "source": "d5ae966601cc70f7664300b11684fde3e0f9ca20d94d7df525c3ad37b3eb5917"},
     {"id": "guest:loadhostile:normal", "status": "pass", "source": "e16b7914a622c5c6659f0549facab52fcad848056468bf1700dee959f73a6920"},

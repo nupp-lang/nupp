@@ -445,6 +445,9 @@ local CASES = {
     -- frame read back after the stack is reused and the task is gone.
     {"loaddataarrays", 0x7FFF000000000007},
     {"loaddataescape", 0x7FFF000000000007},
+    -- A chunk's call of the data stack probe ends the program as invalid
+    -- (STATUS): only compiler-built code reaches the test hook.
+    {"loaddataprobe", false},
     -- Array parts beside named fields: records with an array part and
     -- without, and table constructors mixing named and positional items.
     {"recordsarray", 0x7FFF00000001FFFF},
@@ -951,7 +954,7 @@ local REFUSED = {}
 local STRESS_ENV = {threadsstacks = "NUPP_GUEST_COROUTINES=4000 ", tasksscopes = "NUPP_GUEST_TASKS=300 "}
 -- These refuse at run time and must publish nothing: Lua 5.5 raises for the
 -- first; the second's result is a boxed integer, which cannot be published.
-local STATUS = {numericModZero = 6, numericOverflow = 5, loadentry = 4}
+local STATUS = {numericModZero = 6, numericOverflow = 5, loadentry = 4, loaddataprobe = 4}
 -- The cases reference Lua 5.5 also runs, as plain Lua or through a sibling
 -- .lua twin; Nupp-only cases (records, ownership, Nupp modules) are not here.
 local NUMERIC = {
