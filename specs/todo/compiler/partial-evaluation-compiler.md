@@ -221,6 +221,14 @@ nanoseconds interpreted and 62 tiered up, and it is what `sums` spends
 its time on either way. `floats` under `options.integers` leaves to the
 interpreter at each float operand.
 
+The bundle's entry sets `context.TEMPLATES` in every context, so without
+the variable each context's first back edge after an entry calls
+`tiering.backEdge` once, which asks the bridge once for the entry's
+services and clears the word. A run does not show that call: a program
+of one eight-turn loop, one process a run, takes 3.82 ms at the least
+and 4.46 ms at the median of 1,500 runs, and 3.81 ms and 4.45 ms with
+the entry's store replaced by a no-op in the same bundle.
+
 What tier-up does not do yet: no build step produces a kit, so no program
 outside `petieruptest` tiers up; the compiler runs on the task that polls it
 and not on a worker; a request is answered on the lane that made it; a
