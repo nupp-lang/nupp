@@ -6,6 +6,7 @@ module nupp.runtime.core.peunits
 -- test of the word and never a constant; scoped units whose returns are
 -- staged; and units neither lowering builds, `foreignValue` among them.
 const native = require("nupp.runtime.vm.intrinsics")
+const program = require("nupp.runtime.vm.program")
 const strings = require("nupp.runtime.core.corestrings")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 
@@ -809,4 +810,43 @@ export function fieldInLoop(pair: Pair*, count: uint64): uint64
 
         return sum + within(link, 8ULL).value
     end
+end
+
+-- Handlers: units of the handler ABI, which take the six handler arguments
+-- and end in a transfer. One reads its instruction's opcode and calls a
+-- function that may fail, fails, enters code at an address or dispatches
+-- to the next instruction; one returns a word, which no handler does.
+export function stepped(
+    pc: voidptr,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local opcode = program.readByte(pc, 0)
+    if opcode == 1 then
+        native.store64(regs, 0, checked(native.load64(regs, 8)))
+    elseif opcode == 2 then
+        return native.fail()
+    elseif opcode == 3 then
+        return native.enter(native.loadPointer(ints, 0), pc, regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(native.pointer(native.address(pc) + 8ULL), regs, ints, floats, ctx, frame)
+end
+
+export function steppedToAWord(
+    pc: voidptr,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if program.readByte(pc, 0) == 1 then
+        return native.dispatch(pc, regs, ints, floats, ctx, frame)
+    end
+
+    return native.load64(regs, 0)
 end

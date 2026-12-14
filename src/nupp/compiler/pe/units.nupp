@@ -49,6 +49,15 @@ built, so the service keeps the operations then and proves the staged
 return once the graph is closed (`nativeservice.openGraph`, `closeGraph`),
 where it verifies every graph's return again.
 
+A unit of the handler ABI, the step function among them, takes the six
+handler arguments and ends in a transfer (`transfers`): a dispatch, an
+entry of code at an address, or the failure exit. It is built as a leaf
+unit is, each call of a function of its module a leaf call, with nothing
+known of its instruction, where a derived handler
+(nupp.compiler.pe.handlers) knows the opcode and evaluates the step
+function's helpers in place. A handler that returns a value or falls off
+its end is refused, as `functiongraph` refuses it.
+
 The native profile has no numeric `for`, so `functiongraph` builds no unit
 that writes one, and neither does the evaluator.
 
@@ -191,6 +200,51 @@ export function operands(rules: any, args: any, kinds: {string}): {any}
     end
 
     return out
+end
+
+const INTRINSICS = "nupp.runtime.vm.intrinsics"
+
+-- The handler ABI's six arguments: pc, the three windows, the context and
+-- the frame.
+const HANDLER_ARGUMENTS = 6
+
+-- A transfer that ends a handler, given `count` pointers.
+local function transfer(kind: string, count: integer): any
+    return primitive(function(rules: any, args: any): any
+        local kinds: {string} = {}
+        for i = 1, count do
+            kinds[i] = "voidptr"
+        end
+
+        return pack({transfer = {kind = kind, args = operands(rules, args, kinds)}})
+    end)
+end
+
+local dispatch = transfer("dispatch", HANDLER_ARGUMENTS)
+local enter = transfer("enter", HANDLER_ARGUMENTS + 1)
+
+local fail = primitive(function(rules: any, args: any): any
+    operands(rules, args, {})
+
+    return pack({transfer = {kind = "nativeFail"}})
+end)
+
+--- The handler ABI's transfer that member `e` of another module names, a
+--- primitive that ends the handler, or nil: to the next instruction's
+--- handler (`dispatch`), to the handler-ABI code at an address (`enter`,
+--- the address before the handler arguments), or out (`fail`).
+export function transfers(e: any): any
+    if e.module ~= INTRINSICS then
+        return nil
+    elseif e.name == "dispatch" then
+        return dispatch
+    elseif e.name == "enter" then
+        return enter
+    elseif e.name == "fail" then
+        return fail
+    end
+
+    return nil
 end
 
 --- The number constants each module `m` requires exports, by module, read
@@ -770,6 +824,10 @@ local function externals(d: any): any
                 return lowered(d, rules, args, call)
             end)
         end
+        local ends = d.handler and not e.binding and callee and transfers(e) or nil
+        if ends ~= nil then
+            return ends
+        end
         local found = not e.binding and d.constants[e.module] and d.constants[e.module][e.name]
         if found then
             return {known = true, value = found.value, kind = found.kind ~= "int64" and found.kind or nil}
@@ -812,7 +870,8 @@ export function evaluated(owner: any, options: any, profile: any): any
     need(plain(profile), "unsupported native profile variant")
     local session = need(type(options) == "table" and options.nativeUnit, "unsupported unit outside a unit session")
     local abi = options.abi or owner.nativeABI
-    need(abi == "leaf", "unsupported " .. tostring(abi) .. " ABI unit")
+    need(abi == "leaf" or abi == "handler", "unsupported " .. tostring(abi) .. " ABI unit")
+    local handler = abi == "handler"
     need(not finalframe.issues(owner), "unsupported final frame construction")
     -- The native profile lowers no numeric `for`, so `functiongraph` builds
     -- no unit that writes one.
@@ -846,6 +905,7 @@ export function evaluated(owner: any, options: any, profile: any): any
     local d: any = {
         g = g,
         records = records,
+        handler = handler,
         options = options,
         owners = held.owners,
         constants = held.constants,
@@ -867,7 +927,7 @@ export function evaluated(owner: any, options: any, profile: any): any
     end
     local out = evaluate.specialize(held.m, owner.name, {}, {
         profile = "build",
-        abi = "leaf",
+        abi = abi,
         residual = true,
         module = owner.scope.name,
         graph = g,
@@ -886,7 +946,10 @@ export function evaluated(owner: any, options: any, profile: any): any
             scopedLeave(d, rules, owner, node)
         end or nil,
         returns = function(rules: any, value: integer?, node: any, falling: boolean): nil
-            if scoped then
+            if handler then
+                -- A handler ends in a transfer and returns nothing.
+                rules.refuse(falling and "handler that falls off its end" or "return of a handler that is no transfer")
+            elseif scoped then
                 scopedReturn(d, rules, owner, value, node, falling)
             else
                 plainReturn(d, rules, owner, value, node, falling)

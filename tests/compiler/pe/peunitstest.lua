@@ -46,8 +46,11 @@ local UNBUILT = {
     joinedKinds = "^evaluate: unsupported int64 in a variable of kind boolean ",
     structRebound = REBOUND,
     pairRebound = REBOUND,
-    mergedNegated = UNGUARDED
+    mergedNegated = UNGUARDED,
+    steppedToAWord = "^evaluate: unsupported return of a handler that is no transfer at %d+:%d+ "
 }
+-- The fixture's units of the handler ABI.
+local FIXTURE_HANDLERS = {stepped = true, steppedToAWord = true}
 local FIXTURE_ROOTS = {
     "nullLoad",
     "presentLoad",
@@ -87,7 +90,8 @@ local FIXTURE_ROOTS = {
     "narrowAgainstNegative",
     "fieldPastTest",
     "fieldPastTwoTests",
-    "fieldInLoop"
+    "fieldInLoop",
+    "stepped"
 }
 
 -- The units of the runtime whose failure the native profile prepares, by
@@ -99,7 +103,7 @@ local CONSTRUCTS = {"nupp.runtime.core.cellservice.construct", "nupp.runtime.cor
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
 -- The fewest units the evaluator builds: the count only goes up.
-local FLOOR = 1622
+local FLOOR = 1624
 
 local routed
 
@@ -115,6 +119,9 @@ local function runtime()
     end
     for name in pairs(UNBUILT) do
         roots[#roots + 1] = {FIXTURE, name}
+    end
+    for name in pairs(FIXTURE_HANDLERS) do
+        handlers[FIXTURE .. "." .. name] = true
     end
     for _, name in ipairs(CONSTRUCTS) do
         roots[#roots + 1] = {name:match("^(.*)%.([%w_]+)$")}
@@ -924,6 +931,84 @@ function M.aPointerAFieldHoldsIsReadPastTheBlockThatLoadsIt()
     end
     evaluated(r, "nupp.runtime.vm.heap.retire")
     evaluated(r, "nupp.runtime.vm.heap.recycle")
+end
+
+-- The memory `memory` with `bytes` at address `at`.
+local function planted(memory, at, bytes)
+    local held = setmetatable({}, {__index = memory.bytes})
+    for index, byte in ipairs(bytes) do
+        held[at + index] = byte
+    end
+
+    return {
+        name = memory.name,
+        bytes = held,
+        over = {
+            __index = held,
+            __len = function()
+                return BYTES
+            end
+        }
+    }
+end
+
+-- The first of the arguments of variant 1, a handler's pc.
+local HANDLER_PC = 64
+
+-- What the two lowerings of handler `name` do with an instruction of each
+-- opcode in `opcodes` at its pc, over each memory, operand bytes and callee
+-- policy, compared run by run. Answers the runs that ended and the distinct
+-- things they did.
+local function handlerRuns(r, name, opcodes)
+    local mine, theirs = evaluated(r, name), reference(r, name)
+    local ended, seen, distinct = 0, {}, 0
+    for _, opcode in ipairs(opcodes) do
+        for _, memory in ipairs(IMAGES) do
+            for _, operands in ipairs({{1, 2, 3, 4, 5, 0, 0}, {0, 0, 0, 1, 0, 0, 0}}) do
+                local base = planted(memory, HANDLER_PC, {opcode, table.unpack(operands)})
+                for policy = 1, POLICIES do
+                    local a = behaviour(mine, 1, policy, base)
+                    local b = behaviour(theirs, 1, policy, base)
+                    test.eq(a, b, ("%s: opcode %d, callees %d, memory of %s"):format(name, opcode, policy, memory.name))
+                    if a ~= nil then
+                        ended = ended + 1
+                        if not seen[a] then
+                            seen[a], distinct = true, distinct + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return ended, distinct
+end
+
+-- A unit of the handler ABI is the evaluator's: its transfers end it, a
+-- call of its that fails leaves by the failure exit, and it answers as
+-- `functiongraph`'s unit does for each opcode its instruction holds. The
+-- step function is one, compared for every byte an opcode can be.
+function M.aHandlerIsBuiltAndTransfersAsFunctiongraphsDoes()
+    local r = runtime()
+    local item = r.resolved[FIXTURE .. ".stepped"]
+    test.eq(item.owner.nativeABI, "handler")
+    test.eq(item.graph.native.abi, "handler")
+    local kinds = {}
+    for _, block in ipairs(item.graph.blocks) do
+        kinds[block.term.kind] = true
+    end
+    assert(kinds.dispatch and kinds.enter and kinds.nativeFail, "the handler lacks a transfer")
+    local ended, distinct = handlerRuns(r, FIXTURE .. ".stepped", {0, 1, 2, 3, 4})
+    assert(ended > 0 and distinct >= 4, "the handler's arms did " .. distinct .. " things")
+    local every = {}
+    for opcode = 0, 255 do
+        every[#every + 1] = opcode
+    end
+    local step = "nupp.runtime.core.gueststep.step"
+    test.eq(r.resolved[step].owner.nativeABI, "handler")
+    ended, distinct = handlerRuns(r, step, every)
+    print(("peunitstest: the step function compared over %d runs that did %d things"):format(ended, distinct))
+    assert(distinct >= 64, "the step function's arms did only " .. distinct .. " things")
 end
 
 -- The units whose service proves what they return from the operations
