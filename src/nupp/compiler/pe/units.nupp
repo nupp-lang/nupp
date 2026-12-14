@@ -40,6 +40,15 @@ of each call, and the scope's status asked after. A unit that receives an
 owner is `functiongraph`'s, unless the owner is a formal it takes that has
 no terminal, as an owner's own terminal takes it: nothing releases that.
 
+A service that proves what a unit returns from the operations it lowered
+(an Arena's constructors and the heap's allocators,
+`nativeservice.recordsOperations`) is told of every operation the builder
+appends, under the checked node it is for, as the native profile's `emit`
+tells it of `functiongraph`'s. The evaluator's graph is open while it is
+built, so the service keeps the operations then and proves the staged
+return once the graph is closed (`nativeservice.openGraph`, `closeGraph`),
+where it verifies every graph's return again.
+
 The native profile has no numeric `for`, so `functiongraph` builds no unit
 that writes one, and neither does the evaluator.
 
@@ -205,8 +214,15 @@ end
 -- a terminator the service registers, for a block of the evaluator's.
 local function context(d: any, rules: any, owner: any, operand: any): (any, any)
     local ctx: any = {g = d.g, fn = owner, options = d.options}
-    ctx.emit = function(_: any, op: string, a: any, kind: string?): integer?
-        return rules.emit(op, a, kind)
+    ctx.emit = function(node: any, op: string, a: any, kind: string?): integer?
+        -- The checked node the lowering emits the operation for, which a
+        -- service that records its operations keeps it under (`recorded`).
+        local outer = d.site
+        d.site = node
+        local value = rules.emit(op, a, kind)
+        d.site = outer
+
+        return value
     end
     ctx.position = function(_: any): integer
         return 0
@@ -288,6 +304,21 @@ local function context(d: any, rules: any, owner: any, operand: any): (any, any)
     end
 
     return ctx, failure
+end
+
+-- Tells the service of operation `op` with operand list `args`, the last
+-- of `block`, where the service records the unit's operations
+-- (`nativeservice.recordArena`, which `functiongraph` reaches through the
+-- native profile's `emit`): under the checked node the native lowering
+-- emitted it for, or the expression the evaluator emitted it for, `site`,
+-- or the unit's body where it has neither, as a constant made for a merge
+-- when the graph is finished.
+local function recorded(d: any, block: any, op: string, args: any, site: any): nil
+    local node = d.site
+    if node == nil and site ~= nil and pcall(unit.occurrence, d.owner, site) then
+        node = site
+    end
+    service.recordArena({g = d.g, block = block}, node or d.owner.body, op, args)
 end
 
 -- Whether `why`, raised under a hook of the native profile, is the
@@ -409,6 +440,11 @@ local function hooks(d: any): any
     -- binding that holds it, a merge of the one value.
     made.bound = function(descriptor: any): boolean
         return physical.fieldOrigin(descriptor) ~= nil
+    end
+    if d.records then
+        made.emitted = function(block: any, op: string, args: any, site: any): nil
+            recorded(d, block, op, args, site)
+        end
     end
     -- Whether the unit may take formal `index`: only an owner nothing
     -- releases.
@@ -800,10 +836,16 @@ export function evaluated(owner: any, options: any, profile: any): any
     local fn = held.m.byName[owner.name]
     need(fn ~= nil and fn.node == owner.body, "unsupported unit with no core function")
     local g = profile.initialize(owner, options)
-    need(not service.recordsOperations(g), "unsupported service that records its operations")
+    -- A service that records its operations is told of each one the
+    -- builder appends, and proves what it stages once the graph is closed.
+    local records = service.recordsOperations(g)
+    if records then
+        service.openGraph(g)
+    end
     g.source = {path = owner.scope.path, module = owner.scope.name, name = owner.name}
     local d: any = {
         g = g,
+        records = records,
         options = options,
         owners = held.owners,
         constants = held.constants,
@@ -852,8 +894,12 @@ export function evaluated(owner: any, options: any, profile: any): any
         end,
         entry = function(rules: any): nil
             local ctx: any = {g = g, fn = owner}
-            ctx.emit = function(_: any, op: string, a: any, kind: string?): integer?
-                return rules.emit(op, a, kind)
+            ctx.emit = function(node: any, op: string, a: any, kind: string?): integer?
+                d.site = node
+                local value = rules.emit(op, a, kind)
+                d.site = nil
+
+                return value
             end
             ctx.bind = function(_: any, value: integer): nil
                 d.scope = value
@@ -865,6 +911,9 @@ export function evaluated(owner: any, options: any, profile: any): any
             -- A terminator's inlined frame is the evaluator's metadata.
             for _, block in ipairs(done.blocks) do
                 block.term.frame = nil
+            end
+            if records then
+                service.closeGraph(done)
             end
             nativegraph.finish({g = done, fn = owner})
         end

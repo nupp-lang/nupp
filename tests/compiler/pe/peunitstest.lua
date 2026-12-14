@@ -99,7 +99,7 @@ local CONSTRUCTS = {"nupp.runtime.core.cellservice.construct", "nupp.runtime.cor
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
 -- The fewest units the evaluator builds: the count only goes up.
-local FLOOR = 1618
+local FLOOR = 1622
 
 local routed
 
@@ -924,6 +924,101 @@ function M.aPointerAFieldHoldsIsReadPastTheBlockThatLoadsIt()
     end
     evaluated(r, "nupp.runtime.vm.heap.retire")
     evaluated(r, "nupp.runtime.vm.heap.recycle")
+end
+
+-- The units whose service proves what they return from the operations
+-- they lowered: an Arena's constructors and the heap's allocators. With
+-- each, a call the proof finds again by its checked node.
+local RECORDING = {
+    {"nupp.runtime.vm.arena.open", "openWith"},
+    {"nupp.runtime.vm.arena.openWith", "mapPages"},
+    {"nupp.runtime.vm.heap.allocRaw", "takeSlot"},
+    {"nupp.runtime.vm.collector.allocate", "allocRaw"}
+}
+
+-- The operations a checked expression lowers to that both lowerings make
+-- of it alike: calls, pointer offsets, views, addresses, field loads and
+-- stores. Constants and comparisons are the evaluator's to fold and place,
+-- and a return's releases and status checks differ by what each holds.
+local SOURCE_OPERATIONS = {
+    NativeLeafCall = true,
+    PointerOffset = true,
+    NativePointerView = true,
+    NativeAddress = true,
+    NativeFieldLoad = true,
+    NativeStore = true,
+    NativeWordCast = true
+}
+
+-- How many times a service kept each source operation of graph `g`, by
+-- checked node and operation.
+local function sourceOperations(g)
+    local counts, total = {}, 0
+    for _, row in ipairs(service.recordedOperations(g)) do
+        if SOURCE_OPERATIONS[row.op] and row.node.kind ~= "returnStmt" then
+            counts[row.node] = counts[row.node] or {}
+            counts[row.node][row.op] = (counts[row.node][row.op] or 0) + 1
+            total = total + 1
+        end
+    end
+
+    return counts, total
+end
+
+-- A unit whose service records its operations is the evaluator's: the
+-- service is told of each operation under the checked node `functiongraph`
+-- lowers it for, once each, and its proof of the staged return holds of
+-- the evaluator's closed graph and fails once that graph is changed.
+function M.aServiceThatRecordsItsOperationsProvesTheEvaluatorsGraph()
+    local r = runtime()
+    for _, unit in ipairs(RECORDING) do
+        local name, callee = unit[1], unit[2]
+        evaluated(r, name)
+        local item = r.resolved[name]
+        assert(service.recordsOperations(item.graph), name .. " records nothing")
+        local mine, kept = sourceOperations(item.graph)
+        local theirs, wanted = sourceOperations(lower.functionGraph(item.owner, item.options, item.profile))
+        assert(kept > 0, name .. ": no source operation kept")
+        test.eq(kept, wanted, name .. ": source operations kept")
+        for node, ops in pairs(theirs) do
+            for op, count in pairs(ops) do
+                test.eq(mine[node] and mine[node][op], count, name .. ": " .. op .. " of a " .. node.kind)
+            end
+        end
+        -- The proof holds of the graph as built, each time it is asked.
+        service.verifyScope(item.graph)
+        -- A call the proof names, replaced by one that looks the same.
+        local g = units.evaluated(item.owner, item.options, item.profile)
+        local replaced = false
+        for _, block in ipairs(g.blocks) do
+            for at, op in ipairs(block.op) do
+                if op == "NativeLeafCall" and block.args[at][1].name == callee then
+                    block.args[at] = table.move(block.args[at], 1, #block.args[at], 1, {})
+                    replaced = true
+                end
+            end
+        end
+        assert(replaced, name .. " does not call " .. callee)
+        local ok, why = pcall(service.verifyScope, g)
+        assert(not ok and tostring(why):find("^native service: "), name .. ": a replaced call: " .. tostring(why))
+    end
+    -- A store of what the unit initializes, given another value.
+    for _, name in ipairs({"nupp.runtime.vm.arena.openWith", "nupp.runtime.vm.heap.allocRaw"}) do
+        local item = r.resolved[name]
+        local g = units.evaluated(item.owner, item.options, item.profile)
+        local changed = false
+        for _, block in ipairs(g.blocks) do
+            for at, op in ipairs(block.op) do
+                local args = block.args[at]
+                if op == "NativeStore" and args[4].field and not changed then
+                    args[3], changed = args[2], true
+                end
+            end
+        end
+        assert(changed, name .. " stores no field")
+        local ok, why = pcall(service.verifyScope, g)
+        assert(not ok and tostring(why):find("^native service: "), name .. ": a changed store: " .. tostring(why))
+    end
 end
 
 -- A typed pointer assigned beside another value in one statement is bound
