@@ -709,7 +709,8 @@ steps, and the specs follow the Tecs migration plan in both.
 keyboard, pointer, touch and text input, `io.gamepad`, and the SDL3 audio
 device. Its Rust wgpu renderer stays, built as a shared library that is
 lent the surface `io.window` registered (the
-[GPU design's D-1](gpu-graphics-surface.md#lending-the-surface-to-a-foreign-renderer)).
+[GPU design's D-1](gpu-graphics-surface.md#lending-the-surface-to-a-foreign-renderer)),
+as the GPU design's open question 8 assumes.
 None of this depends on the GG-1 transport decision.
 
 **Second, at GG-7, the renderer.** `io.gpu` takes the surface lease and the
@@ -729,7 +730,7 @@ The Rust crates are under `tecs/native/rust`. Line counts are at Tecs
 | `tecs-audio-abi`, `tecs-ui` (taffy), `tecs-assets`, `physics` (rapier2d), `build-support`, `example-assets` | untouched by this plan | stays |
 
 If GG-1 ends in a stop decision, Tecs stays on `io.window` with the Rust
-renderer library and the first step still stands.
+renderer library and the first step still stands, on the same assumption.
 
 What Tecs keeps in Nupp is substantial: the ECS itself, the render graph,
 materials, culling, shadow cascades, particles, its 32 `.wgsl` files, asset

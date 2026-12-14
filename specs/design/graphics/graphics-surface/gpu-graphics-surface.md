@@ -143,7 +143,8 @@ code path, native ships packet replay alone. If only direct calls pass the
 gate against the control, native ships direct calls for the frame path and
 keeps the replayer for capture, replay and tests. If neither passes, Tecs
 keeps the Rust renderer library, which draws into the window `io.window`
-opened (see [D-1](#lending-the-surface-to-a-foreign-renderer)).
+opened (see [D-1](#lending-the-surface-to-a-foreign-renderer), pending
+open question 8).
 
 The two transports require different things of the frame pump, and the
 [window design](window-design.md#frames) must work under either:
@@ -222,7 +223,7 @@ before the run.
 **There are two controls.** The GG-1 counters use the baseline-commit Rust
 host described above. By the GG-7 rerun Tecs runs on the core runtime with
 `io.window`, and the control is the Rust renderer built as a shared library
-and called from that runtime. The GG-7 record names the control each number
+and called from that runtime, as open question 8 assumes. The GG-7 record names the control each number
 came from.
 
 The timing metric at GG-1 is CPU frame time from frame construction through
@@ -848,7 +849,8 @@ the `landing-stage-2` spec.
   - Pin the fixture: a representative Tecs scene at the Tecs baseline
     commit and its stored command stream, with per-frame encoder commands
     and resource-creation calls counted separately. Add a second, small
-    fixture written directly against this API that uses a vertex buffer.
+    fixture that uses a vertex buffer, a command stream written by hand in
+    the stored form.
   - Build the versioned packet encoder and its native replayer, and the
     direct-call candidate, over the same checked `cdef` declarations. Both
     replay the fixtures on one offscreen target and produce the same
@@ -906,7 +908,7 @@ the `landing-stage-2` spec.
   covers ARM64 and x86-64 only.
 - **GG-7.** Tecs adopts the renderer. Tecs is on `io.window`, SDL3 input,
   `io.gamepad` and the SDL3 audio device by then, with its Rust renderer
-  library holding the surface lease. GG-7 switches the lease holder to
+  library holding the surface lease, as open question 8 assumes. GG-7 switches the lease holder to
   `io.gpu` over the passing GG-1 transport, and deletes the Rust renderer
   (about 12,000 lines at Tecs `479256d8`) and the packet files. Delete them
   only after rendering parity and the final native performance gate pass.
@@ -1010,11 +1012,13 @@ something coherent rather than half a bridge.
 7. Whether an `io.gpu` frame body may acquire on the main thread on macOS,
    or whether the acquire moves to another thread as in the Tecs host.
    GG-4 measures it.
-8. Whether Tecs's Rust renderer draws into an `io.window` window before
-   `io.gpu` can render, as
+8. Whether the owner confirms that Tecs's Rust renderer draws into an
+   `io.window` window before `io.gpu` can render, as
    [Lending the surface to a foreign renderer](#lending-the-surface-to-a-foreign-renderer)
-   plans, or Tecs keeps its own window until GG-7. The owner answers it,
-   and DS-3 waits on the answer.
+   plans. This design assumes it does: the stop case of GG-1, the GG-7
+   control and GG-7 itself, and the device design's Tecs steps are written
+   on that assumption, and they change if the answer is no. DS-3 waits on
+   the answer.
 
 ## Implementation
 
