@@ -1648,6 +1648,19 @@ local function arenaValueKey(g: any, value: integer, active: any?): string
     error("native service: Arena constructor value has no definition", 0)
 end
 
+-- Service graphs the partial evaluator builds (nupp.compiler.pe.units),
+-- whose builder lays their values out only as it finishes: what
+-- `recordArena` keeps of their operations is keyed, and the recipes over
+-- them are verified, once `settle` has the laid out graph. The return
+-- tail verifies every recipe again then (`verifyScope`).
+local unsettled: any = setmetatable({}, {__mode = "k"})
+
+--- Marks service graph `g` as one whose values are laid out when its
+--- builder finishes, before `settle`.
+export function defer(g: any): nil
+    unsettled[g] = true
+end
+
 --- Whether `recordArena` keeps the operations of service graph `g`, by the
 --- block and place the native profile emits them at.
 export function recordsOperations(g: any): boolean
@@ -1670,7 +1683,7 @@ export function recordArena(ctx: any, node: any, op: string, args: any): nil
         local keys, fixed = {}, {}
         for index, value in ipairs(args) do
             if type(value) == "number" then
-                keys[index] = arenaValueKey(ctx.g, value)
+                keys[index] = unsettled[ctx.g] and "" or arenaValueKey(ctx.g, value)
             else
                 fixed[index] = value
             end
@@ -1697,10 +1710,37 @@ export function recordArena(ctx: any, node: any, op: string, args: any): nil
     arenaRows[ctx.g] = rows
     local record = {node = node, block = ctx.block, at = #ctx.block.op, op = op, args = args}
     if op == "NativeStore" and args[4].field then
-        record.store = {arenaValueKey(ctx.g, args[1]), arenaValueKey(ctx.g, args[2]), arenaValueKey(ctx.g, args[3])}
+        record.store = unsettled[ctx.g] and {}
+            or {arenaValueKey(ctx.g, args[1]), arenaValueKey(ctx.g, args[2]), arenaValueKey(ctx.g, args[3])}
         record.access = args[4].field
     end
     rows[#rows + 1] = record
+end
+
+--- Takes again what `recordArena` kept of service graph `g` once its builder
+--- has laid out and renumbered its values (nupp.compiler.pe.builder): each
+--- operation's operands, and the provenance of those its checks compare, as
+--- the graph holds them now. Its operations keep their blocks and places.
+export function settle(g: any): nil
+    for _, row in ipairs(managedRows[g] or {}) do
+        need(g.blocks[row.block.id] == row.block and row.block.op[row.at] == row.op, "managed source operation changed")
+        row.args = row.block.args[row.at]
+        for index in pairs(row.keys) do
+            row.keys[index] = arenaValueKey(g, row.args[index])
+        end
+    end
+    for _, row in ipairs(arenaRows[g] or {}) do
+        need(g.blocks[row.block.id] == row.block and row.block.op[row.at] == row.op, "Arena source operation changed")
+        local args = row.block.args[row.at]
+        row.args = args
+        if row.store then
+            row.store = {arenaValueKey(g, args[1]), arenaValueKey(g, args[2]), arenaValueKey(g, args[3])}
+        end
+        if row.offsetOperands then
+            row.offsetOperands = {arenaValueKey(g, args[1]), arenaValueKey(g, args[2])}
+        end
+    end
+    unsettled[g] = nil
 end
 
 local function arenaRow(g: any, node: any, op: string): any
@@ -1763,7 +1803,8 @@ export function arenaOffset(ctx: any, node: any, value: integer): nil
     local row = arenaRow(ctx.g, node, "PointerOffset")
     need(row.block.dst[row.at] == value, "Arena offset result differs")
     row.offsetDescriptor, row.offsetType = descriptor, node.inferredType
-    row.offsetOperands = {arenaValueKey(ctx.g, row.args[1]), arenaValueKey(ctx.g, row.args[2])}
+    row.offsetOperands = unsettled[ctx.g] and {}
+        or {arenaValueKey(ctx.g, row.args[1]), arenaValueKey(ctx.g, row.args[2])}
     ctx.g.nativePhysical.values[value] = descriptor
 end
 
@@ -1786,7 +1827,7 @@ export function arenaOffsetOrigin(g: any, args: any, value: integer): boolean
                 "Arena offset source or descriptor changed"
             )
             require("nupp.compiler.vm.nativephysical").validate(row.offsetDescriptor)
-            for index = 1, 2 do
+            for index = 1, unsettled[g] and 0 or 2 do
                 need(arenaValueKey(g, args[index]) == row.offsetOperands[index], "Arena offset operand changed")
             end
             return true
@@ -2771,7 +2812,9 @@ export function unmanagedReturn(ctx: any, stage: any?): any
             "Arena return lacks its physical source"
         )
         arena = arenaRecipe(ctx, stage.node, source)
-        verifyArenaRecipe(g, arena, value)
+        if not unsettled[g] then
+            verifyArenaRecipe(g, arena, value)
+        end
         arenaProof = {}
         arenaPlans[arenaProof] = arena
         local view = physical.arenaReturnView(ctx.fn, source, stage.node, arenaProof)
@@ -2784,7 +2827,9 @@ export function unmanagedReturn(ctx: any, stage: any?): any
         local physical = require("nupp.compiler.vm.nativephysical")
         local source = need(g.nativePhysical.values[value], "managed return lacks its physical source")
         managed = managedRecipe(ctx, stage, source)
-        verifyManagedRecipe(g, managed, value)
+        if not unsettled[g] then
+            verifyManagedRecipe(g, managed, value)
+        end
         managedProof = {}
         managedPlans[managedProof] = managed
         local view = physical.managedReturnView(ctx.fn, source, stage.node, managedProof)

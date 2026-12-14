@@ -71,6 +71,9 @@ export const EVALUATOR = "evaluator"
 --- The path every other unit took.
 export const FUNCTIONGRAPH = "functiongraph"
 
+-- The module of the step function, the one handler-ABI unit.
+const STEP_MODULE = "nupp.runtime.core.gueststep"
+
 --- Bumped when the summary's shape or meaning changes.
 export const FORMAT = "nupp-evaluator-units/1"
 
@@ -194,6 +197,23 @@ export function constants(session: any, m: Module): {[string]: any}
     return out
 end
 
+-- The native profile's `emit` for unit `d`: the evaluator's builder takes
+-- the operation, and the final frame producer (`nativeframecontract.record`)
+-- and a service that keeps its operations (`nativeservice.recordArena`)
+-- record it by the block and place it is emitted at, as they do for
+-- `functiongraph`. Once the builder has laid the graph out, `settle` takes
+-- the records again (`evaluated`).
+local function emitter(d: any, rules: any): any
+    return function(node: any, op: string, a: any, kind: string?): integer?
+        local value = rules.emit(op, a, kind)
+        local at: any = {g = d.g, fn = d.owner, block = rules.block()}
+        finalframe.record(at, node, op, a)
+        service.recordArena(at, node, op, a)
+
+        return value
+    end
+end
+
 -- The context the native lowering runs in for owner `owner`: the
 -- evaluator's builder takes what it emits, and `operand(node, kind)` answers
 -- the graph value of a checked operand. Answers the context and `failure`,
@@ -201,9 +221,7 @@ end
 -- a terminator the service registers, for a block of the evaluator's.
 local function context(d: any, rules: any, owner: any, operand: any): (any, any)
     local ctx: any = {g = d.g, fn = owner, options = d.options}
-    ctx.emit = function(_: any, op: string, a: any, kind: string?): integer?
-        return rules.emit(op, a, kind)
-    end
+    ctx.emit = emitter(d, rules)
     ctx.position = function(_: any): integer
         return 0
     end
@@ -766,8 +784,16 @@ export function evaluated(owner: any, options: any, profile: any): any
     need(plain(profile), "unsupported native profile variant")
     local session = need(type(options) == "table" and options.nativeUnit, "unsupported unit outside a unit session")
     local abi = options.abi or owner.nativeABI
+    if abi == "handler" and owner.scope.name == STEP_MODULE and owner.name == "step" then
+        -- The step function's own unit, derived as its handlers are with the
+        -- opcode unknown (nupp.compiler.pe.handlers, which requires this
+        -- module, so it is required where it is used).
+        local name = "handlers"
+        local handlers: any = require("nupp.compiler.pe." .. name)
+        need(plain(profile), "unsupported native profile variant")
+        return handlers.unit(owner, options)
+    end
     need(abi == "leaf", "unsupported " .. tostring(abi) .. " ABI unit")
-    need(not finalframe.issues(owner), "unsupported final frame construction")
     -- The native profile lowers no numeric `for`, so `functiongraph` builds
     -- no unit that writes one.
     local counted = numericFor(owner.body, {})
@@ -790,7 +816,8 @@ export function evaluated(owner: any, options: any, profile: any): any
     local fn = held.m.byName[owner.name]
     need(fn ~= nil and fn.node == owner.body, "unsupported unit with no core function")
     local g = profile.initialize(owner, options)
-    need(not service.recordsOperations(g), "unsupported service that records its operations")
+    -- The builder lays the graph's values out as it finishes.
+    service.defer(g)
     g.source = {path = owner.scope.path, module = owner.scope.name, name = owner.name}
     local d: any = {
         g = g,
@@ -842,9 +869,7 @@ export function evaluated(owner: any, options: any, profile: any): any
         end,
         entry = function(rules: any): nil
             local ctx: any = {g = g, fn = owner}
-            ctx.emit = function(_: any, op: string, a: any, kind: string?): integer?
-                return rules.emit(op, a, kind)
-            end
+            ctx.emit = emitter(d, rules)
             ctx.bind = function(_: any, value: integer): nil
                 d.scope = value
             end
@@ -856,6 +881,10 @@ export function evaluated(owner: any, options: any, profile: any): any
             for _, block in ipairs(done.blocks) do
                 block.term.frame = nil
             end
+            -- What was recorded as it was emitted, as the laid out graph
+            -- holds it now.
+            finalframe.settle(done)
+            service.settle(done)
             nativegraph.finish({g = done, fn = owner})
         end
     })
