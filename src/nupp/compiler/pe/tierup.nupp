@@ -222,6 +222,16 @@ export function allowed(): boolean
     return true
 end
 
+-- Places `emitted` at `at` and stores its words into the `size` bytes of
+-- pages mapped there.
+local function fill(emitted: any, at: integer, size: integer, symbols: {[string]: integer}): nil
+    local words = graphstage.place(emitted, at, symbols)
+    assert(#words * 4 <= size, "tierup: the code outgrew its pages")
+    for i, word in ipairs(words) do
+        assert(nupp_core_code(STORE32, at + (i - 1) * 4, word) == 1, "tierup: the bridge refused a store")
+    end
+end
+
 -- Answers request `record`: the address of the pages its loop's code is in
 -- and their bytes, or nil and why it is refused.
 local function answer(kit: any, record: integer): (integer?, any)
@@ -256,10 +266,11 @@ local function answer(kit: any, record: integer): (integer?, any)
     if at == 0 then
         return nil, "the bridge mapped no pages"
     end
-    local words = graphstage.place(emitted, at, symbols)
-    assert(#words * 4 <= size, "tierup: the code outgrew its pages")
-    for i, word in ipairs(words) do
-        nupp_core_code(STORE32, at + (i - 1) * 4, word)
+    -- What fails once the pages are mapped unmaps them before it is raised.
+    local ok, problem = pcall(fill, emitted, at, size, symbols)
+    if not ok then
+        nupp_core_code(FREE, at, size)
+        error(problem, 0)
     end
 
     return at, size
@@ -290,9 +301,15 @@ export function poll(state: any): integer
     for _, record in ipairs(records) do
         local ok, at, size = pcall(answer, kit, record)
         if ok and at ~= nil then
-            nupp_core_code(STORE64, record + (kit.record.answerBytes as integer), size)
-            nupp_core_code(STORE64, record + (kit.record.answer as integer), at)
-            state.compiled = state.compiled + 1
+            if nupp_core_code(STORE64, record + (kit.record.answerBytes as integer), size) == 1
+                and nupp_core_code(STORE64, record + (kit.record.answer as integer), at) == 1
+            then
+                state.compiled = state.compiled + 1
+            else
+                -- The record never names the pages, so nothing else frees them.
+                nupp_core_code(FREE, at, size)
+                state.refusals[#state.refusals + 1] = "the bridge refused the answer"
+            end
         else
             -- `at` is the error when `answer` raised, `size` why it refused.
             state.refusals[#state.refusals + 1] = tostring(ok and size or at)
