@@ -449,6 +449,13 @@ local function write(ev: any, node: any, slot: any, x: any, initial: boolean?): 
     if ev.unit ~= nil and (slot.kind or typeKind(slot.type)) == "uint64" then
         x = unitWord(x)
     end
+    local was = builder.variableKind(b, slot.value)
+    if ev.unit ~= nil and was ~= nil and was ~= kindOf(ev, x) then
+        -- shortcut: a known integer keeps `int64` beside a narrow word, so
+        -- such a unit falls back to `functiongraph`, which lowers the
+        -- literal at the variable's kind; give it that kind to build it.
+        refuse(ev, node, kindOf(ev, x) .. " written to a variable of kind " .. was)
+    end
     if slot.presence ~= nil then
         builder.write(b, slot.presence, presenceOf(ev, x))
     end

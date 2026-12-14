@@ -423,6 +423,11 @@ export function temp(s: any): integer
     return s.temps as integer
 end
 
+--- The kind variable `var` took at its first write, or nil before one.
+export function variableKind(s: any, var: integer): string?
+    return s.kinds[var]
+end
+
 --- Binds variable `var` to a value id or a known value here. A variable keeps
 --- the kind of its first write.
 export function write(s: any, var: integer, binding: any): nil

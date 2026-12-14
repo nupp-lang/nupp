@@ -59,6 +59,7 @@ local FIXTURE_ROOTS = {
     "ownerBesideFailingCall",
     "signedAgainstWord",
     "narrowAgainstLiteral",
+    "narrowWrittenTwice",
     "aboveHalf"
 }
 
@@ -673,6 +674,25 @@ function M.aValueIsComparedWithAConstantAtItsOwnKind()
     -- The four bytes after the field are not the field's.
     field[268], field[269] = 0, 1
     test.eq(2, answer(narrow, 256, field), "a narrow field of zero before other bytes")
+end
+
+-- A narrow variable written a literal and then a narrow field is refused
+-- where the second write is, and `functiongraph` builds the unit, which
+-- answers as the field says.
+function M.aVariableWrittenAtTwoKindsFallsBack()
+    local r = runtime()
+    local name = FIXTURE .. ".narrowWrittenTwice"
+    local item = assert(r.resolved[name], "no unit " .. name)
+    local route = tostring(units.taken(item.owner))
+    assert(route:find("^evaluate: unsupported uint32 written to a variable of kind int64 "), route)
+    local machine = selected(r, name, item.graph)
+    local field = {}
+    for index = 1, 16 do
+        field[256 + index] = 0
+    end
+    test.eq(0, answer(machine, 256, field), "a narrow field of zero")
+    field[265] = 7
+    test.eq(7, answer(machine, 256, field), "a narrow field of seven")
 end
 
 -- A division of two `uint64` constants folds as the unsigned division a
