@@ -152,12 +152,21 @@ installed through `importModules`, was not measured.
 
 ### Decision
 
-Restore. `nupp check` of the compiler spends 15-65 s a process checking
-reused modules again, well over a second. The saving is in project check
-sessions, which write no records today, so
-[`edge-cache-interface-restore`](../../specs/todo/compiler/edge-keyed-compile-cache.md)
-makes them write records with interface images and installs clean ones
-through `importedModule`.
+Keep checking reused modules, and keep no interface images in records.
+`nupp check` of the compiler spends 15-65 s a process checking reused
+modules again after a revert. Installing their interfaces from records
+instead cost about 28 s on every cold check and every compiler edit, and
+saved at most 3.6 s on a revert. These are paired medians of core-dev
+`2f155348a` without it against `c3cae1412` with it, 3 runs each (6 for an
+edit under `src/`), so they come from a later base than the table above:
+
+| Case | Wall s without | Wall s with |
+| --- | ---: | ---: |
+| cold | 71.4 | 99.5 |
+| warm | 8.7 | 8.3 |
+| edit under `src/` | 80.2 | 109.5 |
+| `nupp.compiler.fs` edit reverted | 14.3 | 14.3 |
+| `nupp.serde.internal.document` edit reverted | 29.0 | 25.4 |
 
 ## Reproduce
 

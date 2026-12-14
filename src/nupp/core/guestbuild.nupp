@@ -1519,6 +1519,7 @@ export function packagedLibraryFiles(bundle: string, projectBindings: table?): (
         end
     end
     table.sort(standard)
+    libraries.provisionAll(bindings, standard)
     for _, name in ipairs(standard) do
         take(bindings[name])
     end
@@ -2088,9 +2089,17 @@ end
 
 -- The piece store of cold catalog `plan` and each module's key in it, keyed
 -- as a serial build keys them: by what each module's check read, as the
--- workers' `records` say. Nil when nothing may be kept, or a module's check
--- read other bytes than it has.
-local function coldStore(root: string, names: {string}, project: any, plan: any, records: {[string]: any}): any
+-- workers' `records` say, and, for what those checks read that has no
+-- record, as the workers' `read` facts say. Nil when nothing may be kept, or
+-- a module's check read other bytes than it has.
+local function coldStore(
+    root: string,
+    names: {string},
+    project: any,
+    plan: any,
+    records: {[string]: any},
+    read: {[string]: any}
+): any
     local checked: {[string]: any} = {}
     for name, record in pairs(records) do
         local facts = record.keyFacts
@@ -2099,10 +2108,16 @@ local function coldStore(root: string, names: {string}, project: any, plan: any,
             checked[name] = facts
         end
     end
-    local observed = piecestore.observe(root, project, plan.modules, true, checked)
+    local observed = piecestore.observe(root, project, plan.modules, true, checked, read)
     if observed == nil then
         return nil
     end
+    -- NUPP_GUEST_PIECES=compare holds the facts taken from the workers to
+    -- the ones this session makes by checking what their checks read.
+    local compared = os.getenv("NUPP_GUEST_PIECES") == "compare"
+        and next(read) ~= nil
+        and piecestore.observe(root, project, plan.modules, true, checked)
+        or nil
     local catalog: any = {
         modules = plan.modules,
         entry = #plan.modules - 1,
@@ -2128,6 +2143,13 @@ local function coldStore(root: string, names: {string}, project: any, plan: any,
             return nil
         end
         keys[index] = key
+    end
+    if compared ~= nil then
+        local made = assert(piecestore.open(root, catalog, compared))
+        for index, module in ipairs(plan.modules) do
+            assert(made.key(index) == keys[index], "the workers' read facts change the piece key of " .. module.name)
+        end
+        progress(("guest cold catalog: worker read facts match for %d modules\n"):format(#plan.modules))
     end
 
     return {catalog = catalog, store = store, keys = keys, reused = {}}
@@ -2250,9 +2272,9 @@ local function discoverCold(
     local kept: any = nil
     local keyed = 0.0
 
-    local function keptPieces(plan: any): {[string]: string}
+    local function keptPieces(plan: any, read: {[string]: any}): {[string]: string}
         local keying = os.monotonic()
-        local made, problem = pcall(coldStore, root, names, project, plan, discovered)
+        local made, problem = pcall(coldStore, root, names, project, plan, discovered, read)
         keyed = os.monotonic() - keying
         if not made then
             progress("guest cold catalog: could not key pieces: ", tostring(problem), "\n")

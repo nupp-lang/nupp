@@ -233,13 +233,13 @@ graph TD
     table_workload_measurements["table-workload-measurements T4: Measure table workloads before and after the new operations"]
     table_integration["table-integration Integrate the table operations with docs and tests"]
   end
-  spec_landing_stage_2[["spec landing-stage-2"]]
+  spec_landing_stage_1[["spec landing-stage-1"]]
   table_capacity_inventory --> table_fill
   table_fill --> table_reserve_capacity
   table_reserve_capacity --> table_move_clone
   table_move_clone --> table_workload_measurements
   table_workload_measurements --> table_integration
-  spec_landing_stage_2 --> table_capacity_inventory
+  spec_landing_stage_1 --> table_capacity_inventory
 ```
 <!-- /task-graph -->
 
@@ -247,7 +247,7 @@ graph TD
 
 - [ ] `table-operations` Inventory table capacities and implement the operations (**PHASE**)
   - [ ] `table-capacity-inventory` Inventory table capacities across the supported runtimes
-    - Depends on spec: `landing-stage-2`
+    - Depends on spec: `landing-stage-1`
     - T0: Refresh the source inventory and settle backend capacity-unit mappings, existing API ownership, receiver admission, and main/rewrite task assignment.
     - This spec's `## Design` records the capacity units for each backend, the owner of each operation, the receiver admission rule and whether main or the rewrite implements each operation.
   - [ ] `table-operation-implementations` Implement independent table operations

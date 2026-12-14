@@ -217,12 +217,19 @@ end
 -- What a piece key reads of the modules a session checked, for a worker to
 -- answer beside each module it checks (`observe`): the module names its
 -- check read, its project answers and external inputs, its interface's
--- digest and the key its interface image is kept under.
-export function checkedFacts(project: any): function(string, string): any
+-- digest and the key its interface image is kept under. A name with no
+-- `path`, which resolves to no module, has only an interface.
+export function checkedFacts(project: any): function(string, string?): any
     local capture, images = keeper()
     local _, interfaceOf = checkinputs.readers(project, nil, nil, capture)
 
-    return function(name: string, path: string): any
+    return function(name: string, path: string?): any
+        if path == nil then
+            local interface = interfaceOf(name)
+
+            return {interface = interface, interfaceKey = images[name]}
+        end
+
         return {
             reads = project.moduleReads(path),
             deps = project.projectDependencies(path),
@@ -237,12 +244,15 @@ end
 -- the cache inputs before the catalog records the identities of those facts.
 -- `checked` holds, by module name, the `checkedFacts` and source digest of
 -- each module a worker checked, which this session then does not check.
+-- `read` holds, by name, the `checkedFacts` of what those checks read that
+-- `modules` does not carry, which this session then does not check either.
 export function observe(
     root: string,
     project: any?,
     modules: {any},
     checkedByWorkers: boolean?,
-    checked: {[string]: any}?
+    checked: {[string]: any}?,
+    read: {[string]: any}?
 ): any
     if project == nil or producerOf(root) == nil then
         return nil
@@ -259,6 +269,16 @@ export function observe(
             end
             known.interfaces[module.name] = facts.interface
             images[module.name] = facts.interfaceKey
+        end
+    end
+    for name, facts in pairs(read or {}) do
+        if known.interfaces[name] == nil then
+            known.interfaces[name] = facts.interface
+            images[name] = facts.interfaceKey
+            local path = facts.reads and project.modulePath(name)
+            if path ~= nil then
+                known.reads[path as string] = facts.reads
+            end
         end
     end
 
