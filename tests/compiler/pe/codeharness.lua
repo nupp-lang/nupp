@@ -1,11 +1,14 @@
--- The bridge and interpreter harness the baseline stitching tests share:
--- the derived templates, generated programs, a bundle running stitched code
+-- The bridge and interpreter harness the compiled-code tests share: the
+-- derived handler graphs, generated programs, a bundle running a program
 -- through the bridge's bundle loader, and the shipped interpreter's handlers
 -- run as the generated C they had (shippedhandlers.lua) over the same
--- programs. Both sides call the same stand-ins for the runtime operations the
--- handlers call, and both run a program in slices when it has one: each run
--- after the first resumes where the charge parked the task, with the window
--- it left.
+-- programs. In the bundle the interpreter is the derived handlers through
+-- the owned backend (`graphstage.emit`), reached through the context's
+-- dispatch table, and compiled code is entered at one instruction and
+-- leaves to them. Both sides call the same stand-ins for the runtime
+-- operations the handlers call, and both run a program in slices when it
+-- has one: each run after the first resumes where the charge parked the
+-- task, with the window it left.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("helpers.fragment")
@@ -20,9 +23,7 @@ local arm = require("nupp.compiler.s0.arm64")
 local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
 local handlergraph = require("nupp.compiler.cemit.handlergraph")
-local codetemplate = require("nupp.compiler.pe.codetemplate")
-local loader = require("nupp.compiler.pe.templateloader")
-local stitcher = require("nupp.compiler.pe.stitch")
+local graphstage = require("nupp.compiler.pe.graphstage")
 local H = {}
 
 local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
@@ -33,7 +34,6 @@ local CELL = 0xfffc000000004000
 local CELL_BODY = 0x1234
 local TAG_OBJ = 0x7ffd000000000000
 local UNLIMITED = -1
-local BR_X16 = 0xd61f0200
 local CALLEES = {
     ["nupp.runtime.core.guestops.charge"] = true,
     ["nupp.runtime.core.guestops.fail"] = true,
@@ -82,8 +82,8 @@ end
 
 local state
 
--- The step function, the runtime's service closure, the derived graphs and
--- their templates: one build's work, shared by every test here. A `handler`
+-- The step function, the runtime's service closure and the derived graphs:
+-- one build's work, shared by every test here. A `handler`
 -- fixture ({moduleName, path, include}) joins the build with its `step` a
 -- handler root.
 local function built(handler)
@@ -109,16 +109,10 @@ local function built(handler)
             constants[name] = coreform.exportedConstants(tree.root)
         end
     end
-    local templates, handles, graphs, phases = {}, {}, {}, {}
+    local graphs = {}
     for _, name in ipairs(DERIVED) do
         local code = opcode(name)
-        local started = os.clock()
         graphs[code] = handlers.derive(m, code, build).graph
-        phases[code] = {derive = os.clock() - started}
-        templates[code] = codetemplate.build(graphs[code], code, "template_" .. name, phases[code])
-        started = os.clock()
-        handles[code] = loader.loadCode(templates[code], {opcode = code, callees = CALLEES})
-        phases[code].load = os.clock() - started
     end
     local heap = build.session.module("nupp.runtime.vm.heap").checkedExports.types.Header
     local context = constants["nupp.runtime.core.context"]
@@ -127,11 +121,11 @@ local function built(handler)
         build = build,
         step = m,
         constants = constants,
-        templates = templates,
-        handles = handles,
         graphs = graphs,
-        phases = phases,
+        -- The code of each handler graph the interpreter has run.
+        emitted = {},
         dispatch = context.DISPATCH_TABLE.value,
+        templates = context.TEMPLATES.value,
         serviceScope = context.SERVICE_SCOPE.value,
         scopeError = closure.layout.offsets.error,
         auxPtr = assert(targetlayout.of(heap, "aarch64-apple-darwin")).offsets.auxPtr,
@@ -166,7 +160,7 @@ local function encode(program)
     return table.concat(parts)
 end
 
-local HALT = 0 -- K: an opcode no template covers, so the code exits to it.
+local HALT = 0 -- K: an opcode with no handler here, so a program ends at it.
 
 -- Deterministic programs over the derived opcodes. Every instruction but the
 -- last may branch anywhere in the program; the last one, and some others, are
@@ -306,25 +300,75 @@ local function constant(words, rd, value)
     end
 end
 
--- The code running `stitched` once over `program`'s instructions: a C-boundary
--- entry (x0 a bundle packet, x1 the output) that lays out the frame, context,
--- dispatch table and service scope in the packet's scratch, the stitched
--- function, an exit handler every opcode dispatches to, the runtime
--- operations the templates call, and the instructions. It reaches all of it
--- relative to itself, so it runs wherever it is put.
+-- What `graphstage.emit` is asked for here.
+local function target(s, name)
+    return {machine = graphstage.MACHINE, dispatch = s.dispatch, name = name}
+end
+
+-- The interpreter of a bundle: the code of each handler graph of `s`, by
+-- opcode, emitted once.
+local function interpreter(s)
+    local ops, codes = {}, {}
+    for op in pairs(s.graphs) do
+        ops[#ops + 1] = op
+    end
+    table.sort(ops)
+    for _, op in ipairs(ops) do
+        local g = s.graphs[op]
+        s.emitted[g] = s.emitted[g] or graphstage.emit(g, target(s, "handler_" .. op))
+        codes[op] = s.emitted[g]
+    end
+
+    return ops, codes
+end
+
+-- Instructions `program.code` from instruction `program.entry` (the first
+-- when absent) compiled by the graph stage and the owned backend, with
+-- `options` of `graphstage.compose`: the code, its graph and the pass
+-- manager's report in it. Nil when the entry instruction has no handler
+-- graph: there the interpreter runs.
+local function compiled(s, program, options, phases)
+    local entry = program.entry or 0
+    if not s.graphs[program.code:byte(entry * 16 + 1)] then
+        return nil
+    end
+    -- Compiled code counts no back edges: its function is compiled already.
+    local with = {check = true, entry = entry, context = {[s.templates] = 0}}
+    for k, v in pairs(options or {}) do
+        with[k] = v
+    end
+    local started = os.clock()
+    local g, report = graphstage.compose(s.graphs, program.code, 0, #program.code // 16 - 1, with)
+    if phases then
+        phases.compose = (phases.compose or 0) + os.clock() - started
+    end
+    local code = graphstage.emit(g, target(s, "compiled"), phases)
+    code.graph, code.report = g, report
+
+    return code
+end
+
+-- The code running `code`'s instructions once: a C-boundary entry (x0 a
+-- bundle packet, x1 the output) that lays out the frame, context, dispatch
+-- table and service scope in the packet's scratch, the runtime operations
+-- the handlers call, an exit handler, the interpreter's handlers, which
+-- the dispatch table holds by opcode with the exit handler for every other
+-- opcode, and the instructions. It reaches all of it relative to itself, so
+-- it runs wherever it is put.
+--
+-- A run starts at the instruction its input names, in that instruction's
+-- handler. With `entered` ({code, entry}), `code` is what `compiled`
+-- answered for instruction `entry`, and a run that starts there starts in
+-- it: compiled code is entered at that one instruction and leaves to the
+-- interpreter through the dispatch table.
 --
 -- With `enter`, the words of a handler that enters the code at the address in
 -- its integer window's first word (native.enter), the entry calls that
--- handler with the stitched code's address there instead of calling the code,
+-- handler with the starting code's address there instead of calling the code,
 -- and the output's word after the counter's frequency is how far the exit
 -- handler's stack pointer is below the entry's call: zero when the handler
 -- entered the code without a native frame of its own.
---
--- With `fallback` ({stitched, entry}), `stitched` is compiled code entered
--- only at instruction `entry`, on a run that starts there, and every
--- dispatch goes to `fallback.stitched`, the instructions stitched one by
--- one: the interpreter compiled code leaves to.
-local function image(s, stitched, code, enter, fallback)
+local function image(s, entered, code, enter)
     local w = {}
 
     local function emit(word)
@@ -370,6 +414,12 @@ local function image(s, stitched, code, enter, fallback)
     for op = 0, 255 do
         emit(arm.str(8, 10, 9, op * 8))
     end
+    local ops, codes = interpreter(s)
+    local handlerAdr = {}
+    for _, op in ipairs(ops) do
+        handlerAdr[op] = emit(0)
+        emit(arm.str(8, 10, 9, op * 8))
+    end
     -- The cell every GetCell may read.
     addOffset(w, 9, 19, BODY)
     emit(arm.str(8, 9, 19, HEADER + s.auxPtr))
@@ -392,18 +442,12 @@ local function image(s, stitched, code, enter, fallback)
         emit(arm.csel(64, 9, 12, 9, 0))
         emit(arm.str(8, 9, 19, FRAME + 32 + i * 8))
     end
-    -- The instruction the run enters at, input word 3, and its code.
+    -- The instruction the run starts at, input word 3, and where it starts.
     emit(arm.ldr(8, 9, 20, 24))
     local tableAdr = emit(0)
     emit(arm.memory64(false, 11, 10, 9))
     local baseAdr = emit(0)
     emit(arm.add_reg(64, 12, 12, 11, 0))
-    local compiledAdr
-    if fallback then
-        emit(arm.cmp_imm(64, 9, fallback.entry, 0))
-        emit(arm.b_cond(1, 2 * 4))
-        compiledAdr = emit(0)
-    end
     local entryAdr = emit(0)
     emit(arm.add_reg(64, 0, 0, 9, 4))
     addOffset(w, 1, 19, FRAME + 32)
@@ -471,6 +515,7 @@ local function image(s, stitched, code, enter, fallback)
     emit(arm.add_imm(64, 31, 31, 176, 0))
     emit(arm.ret(30))
     local symbols = {}
+    -- The runtime operations the handlers call.
     -- guestops.charge(ctx, frame, pc, scope), as a scheduled task's slice
     -- runs out: a status already set stops the task, cancellation fails it,
     -- and an empty budget parks it at `pc`, as guestops.charge records it.
@@ -534,20 +579,6 @@ local function image(s, stitched, code, enter, fallback)
     emit(arm.str(8, 9, 19, EXIT))
     emit(arm.movz(64, 0, 7, 0))
     emit(arm.ret(30))
-    -- What the dispatch table holds when compiled code may leave: the code of
-    -- the instruction at the pc in x0, stitched alone, or the exit handler.
-    local resume, resumeBytecodeAdr, resumeTableAdr, resumeBaseAdr
-    if fallback then
-        resume = #w * 4
-        resumeBytecodeAdr = emit(0)
-        emit(arm.sub_reg(64, 16, 0, 16, 0))
-        emit(arm.ubfm(64, 16, 16, 4, 63))
-        resumeTableAdr = emit(0)
-        emit(arm.memory64(false, 16, 17, 16))
-        resumeBaseAdr = emit(0)
-        emit(arm.add_reg(64, 16, 17, 16, 0))
-        emit(BR_X16)
-    end
     if enter then
         w[enterAdr] = arm.adr(12, #w * 4 - (enterAdr - 1) * 4)
         for _, word in ipairs(enter) do
@@ -557,46 +588,46 @@ local function image(s, stitched, code, enter, fallback)
     while #w % 4 ~= 0 do
         emit(arm.brk(0))
     end
-    local codeAt = #w * 4
-    local fallbackAt = codeAt + #stitched.words * 4
-    local bytecodeAt = fallbackAt + (fallback and #fallback.stitched.words * 4 or 0)
-    while bytecodeAt % 16 ~= 0 do
-        bytecodeAt = bytecodeAt + 4
-    end
-    for _, word in ipairs(stitcher.place(stitched, codeAt, bytecodeAt, symbols)) do
-        emit(word)
-    end
-    local dispatched, dispatchedAt = stitched, codeAt
-    if fallback then
-        dispatched, dispatchedAt = fallback.stitched, fallbackAt
-        for _, word in ipairs(stitcher.place(fallback.stitched, fallbackAt, bytecodeAt, symbols)) do
+
+    -- Code `graphstage.emit` answered, placed here: where it is.
+    local function put(emitted)
+        local at = #w * 4
+        local placed = graphstage.place(emitted, at, symbols)
+        assert(#placed == #emitted.words, "a callee out of reach inside one image")
+        for _, word in ipairs(placed) do
             emit(word)
         end
-        local at = codeAt + assert(stitched.entries[fallback.entry], "no compiled entry") * 4
-        w[compiledAdr] = arm.adr(12, at - (compiledAdr - 1) * 4)
+
+        return at
     end
-    while #w * 4 < bytecodeAt do
+
+    local compiledAt = entered and put(entered.code)
+    local handlerAt = {}
+    for _, op in ipairs(ops) do
+        handlerAt[op] = put(codes[op])
+        w[handlerAdr[op]] = arm.adr(10, handlerAt[op] - (handlerAdr[op] - 1) * 4)
+    end
+    while #w % 4 ~= 0 do
         emit(arm.brk(0))
     end
-    -- After the instructions, each one's entry: its stitched code, or the
-    -- exit handler for one no template covers.
+    local bytecodeAt = #w * 4
+    -- After the instructions, where a run that starts at each one starts:
+    -- the compiled code, the instruction's handler, or the exit handler.
     local count = #code // 16
     local tableAt = bytecodeAt + #code
     local entries = {}
     for i = 0, count - 1 do
-        local offset = dispatched.entries[i] and dispatchedAt + dispatched.entries[i] * 4 or halt
+        local offset = handlerAt[code:byte(i * 16 + 1)] or halt
+        if entered and i == entered.entry then
+            offset = compiledAt
+        end
         local b = {}
         for at = 0, 7 do
             b[at + 1] = string.char((offset >> (at * 8)) & 255)
         end
         entries[#entries + 1] = table.concat(b)
     end
-    w[haltAdr] = arm.adr(10, (resume or halt) - (haltAdr - 1) * 4)
-    if resume then
-        w[resumeBytecodeAdr] = arm.adr(16, bytecodeAt - (resumeBytecodeAdr - 1) * 4)
-        w[resumeTableAdr] = arm.adr(17, tableAt - (resumeTableAdr - 1) * 4)
-        w[resumeBaseAdr] = arm.adr(17, -(resumeBaseAdr - 1) * 4)
-    end
+    w[haltAdr] = arm.adr(10, halt - (haltAdr - 1) * 4)
     w[bytecodeAdr] = arm.adr(9, bytecodeAt - (bytecodeAdr - 1) * 4)
     w[tableAdr] = arm.adr(10, tableAt - (tableAdr - 1) * 4)
     w[baseAdr] = arm.adr(12, -(baseAdr - 1) * 4)
@@ -611,9 +642,9 @@ local function image(s, stitched, code, enter, fallback)
 end
 
 -- That code as a bundle the bridge's loader runs.
-local function bundle(s, stitched, code, enter, fallback)
+local function bundle(s, entered, code, enter)
     local outputs = #FIELDS + (enter and 3 or 2)
-    local made = image(s, stitched, code, enter, fallback)
+    local made = image(s, entered, code, enter)
     return transport.encode("aarch64", 0, made, string.rep("\0", 8), SCRATCH, outputs)
 end
 
@@ -667,31 +698,29 @@ local function inputOf(program, entry, regs)
     return values
 end
 
--- Each program stitched whole and run on the bridge from its first
--- instruction. A program with a `slice` runs again, from where the charge
+-- Each program run on the bridge from its entry instruction (its first
+-- when it names none), by the interpreter. With `make`, a run starts in the
+-- code `make` answers for the program and the instruction the run starts
+-- at, `compiled`'s or nil for the interpreter, and that code leaves to the
+-- interpreter. A program with a `slice` runs again, from where the charge
 -- parked it with the window it left, on a fresh slice, until it does not
--- park: the answer is one row per run. `make`, when given, answers the
--- stitched code of a program in place of the stitcher.
-local function runStitched(s, programs, dir, make)
+-- park: the answer is one row per run.
+local function runCompiled(s, programs, dir, make)
     local tool = bridge()
     local results = {}
     for p, program in ipairs(programs) do
-        local last = #program.code // 16 - 1
-        local stitched = make and make(program) or stitcher.stitch(s.handles, program.code, 0, last, s.dispatch)
-        -- Compiled code leaves to the instructions stitched one by one.
-        local fallback = make
-            and stitched.entries[program.entry or 0]
-            and {stitched = stitcher.stitch(s.handles, program.code, 0, last, s.dispatch), entry = program.entry or 0}
-            or nil
         local path = dir .. "/p" .. p
-        write(path .. ".bundle", bundle(s, stitched, program.code, nil, fallback))
         local rows, entry, regs, run = {}, program.entry or 0, program.regs, program
+        local bundles = {}
         for _ = 1, SLICES do
+            if not bundles[entry] then
+                local code = make and make(program, entry)
+                bundles[entry] = path .. "." .. entry .. ".bundle"
+                write(bundles[entry], bundle(s, code and {code = code, entry = entry}, program.code))
+            end
             write(path .. ".in", words(inputOf(run, entry, regs)))
             local status, text = shellRun(
-                (
-                    "%s %s %s %s"
-                ):format(quote(tool), quote(path .. ".bundle"), quote(path .. ".in"), quote(path .. ".out"))
+                ("%s %s %s %s"):format(quote(tool), quote(bundles[entry]), quote(path .. ".in"), quote(path .. ".out"))
             )
             test(status == 0, "program " .. p .. " on the bridge: " .. text)
             local row = unwords(source(path .. ".out"))
@@ -894,7 +923,7 @@ end
 -- through a dispatch table whose other entries record the exit.
 -- With `perInstruction`, each instruction instead runs its own derived
 -- handler specialized to it, dispatched by the instruction's number in
--- place of its opcode: generated C for the code the stitcher makes.
+-- place of its opcode.
 -- With `perInstruction` a function, it answers one handler graph for the
 -- whole program (or nil), which runs as instruction 0's handler: generated C
 -- for a program compiled as one function.
@@ -1060,7 +1089,8 @@ end
 H.EXTRA = EXTRA
 H.DERIVED, H.CALLEES, H.FIELDS, H.HALT, H.QUANTUM_STATUS = DERIVED, CALLEES, FIELDS, HALT, QUANTUM_STATUS
 H.built, H.opcode, H.encode, H.generate, H.quote = built, opcode, encode, generate, quote
-H.runStitched, H.runInterpreted, H.arm64 = runStitched, runInterpreted, arm64
+H.runCompiled, H.runInterpreted, H.arm64 = runCompiled, runInterpreted, arm64
+H.compiled, H.target = compiled, target
 H.image, H.bundle, H.inputOf, H.words, H.unwords, H.bridge = image, bundle, inputOf, words, unwords, bridge
 H.shellRun, H.write, H.source, H.SCRATCH = shellRun, write, source, SCRATCH
 H.DATA_WORDS, H.DATA_WORD, H.DATA_POINTER = DATA_WORDS, DATA_WORD, DATA_POINTER

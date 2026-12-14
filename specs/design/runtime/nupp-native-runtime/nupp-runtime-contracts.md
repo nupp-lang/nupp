@@ -21,12 +21,11 @@ core form, the partial evaluator turns it into the shared graph, the
 [graph stage](../../../todo/compiler/partial-evaluation-compiler.md#graph-stage)
 specializes native graphs, and the
 [owned backend](../../compiler/single-ir-cfg/nupp-owned-backend.md#design)
-emits the code. Three older parts are still in the tree until their
+emits the code. Two older parts are still in the tree until their
 partial-evaluation-compiler tasks land: `functiongraph`, for the runtime's
 native units and functions the evaluator refuses (`derived-aot-delete`);
-copy-and-patch stitching in the compiler process, which no running
-program enters (`graph-retire-stitching`); and generated C, which builds the runtime
-(`delete-cemit`). No guest code is compiled ahead of time until
+and generated C, which builds the runtime (`delete-cemit`). No running
+program enters compiled code until `graph-retire-stitching`. No guest code is compiled ahead of time until
 `guest-aot`.
 
 How to read the older terms in the sections below:

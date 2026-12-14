@@ -16,9 +16,6 @@ Nothing here publishes the code or enters it: the task that asked does.
 module nupp.compiler.pe.background
 
 local graphstage = require("nupp.compiler.pe.graphstage")
-local codetemplate = require("nupp.compiler.pe.codetemplate")
-local templateloader = require("nupp.compiler.pe.templateloader")
-local stitch = require("nupp.compiler.pe.stitch")
 
 -- A float as text `tonumber` reads back exactly, but for the three it does
 -- not read: the infinities and NaN, which have names here.
@@ -135,9 +132,10 @@ export function decode(text: string): any
 end
 
 --- The request to compile instructions `first` to `last` of `code` as
---- `graphstage.compose` does, then through the owned backend with `callees`
---- the functions its code may call and `dispatch` where the context holds
---- the dispatch table. `options` are `compose`'s, but for `inline`, which is
+--- `graphstage.compose` does, then through the owned backend
+--- (`graphstage.emit`) with `callees` the functions its code may call, by
+--- qualified name, and `dispatch` where the context holds the dispatch
+--- table. `options` are `compose`'s, but for `inline`, which is
 --- a function. `graphs` are the handler graphs, kept by the state that
 --- compiles under `key`; a request without them names graphs a state may
 --- already keep, and is answered `{missing = true}` by one that does not.
@@ -167,8 +165,8 @@ end
 local kept: {[string]: any} = {}
 
 --- Compiles `request`'s instructions and answers `{code, report}` encoded:
---- what `stitch.stitch` answers for the one composed instruction, and the
---- pass manager's report. A worker lane runs this; so can the task itself.
+--- what `graphstage.emit` answers for the composed graph, and the pass
+--- manager's report. A worker lane runs this; so can the task itself.
 export function compile(text: string): string
     local r = decode(text)
     if r.graphs ~= nil then
@@ -179,12 +177,12 @@ export function compile(text: string): string
         return encode({missing = true})
     end
     local g, report = graphstage.compose(graphs, r.code, r.first, r.last, r.options)
-    local op = string.byte(r.code, r.first * graphstage.INSTRUCTION_BYTES + 1)
-    local template = codetemplate.build(g, op, "whole")
-    local handle = templateloader.loadCode(template, {opcode = op, callees = r.callees})
-    local stitched = stitch.stitch({[op] = handle}, r.code, r.first, r.first, r.dispatch)
+    local code = graphstage.emit(g, {machine = graphstage.MACHINE, dispatch = r.dispatch})
+    for _, call in ipairs(code.calls) do
+        assert(r.callees[call.name] == true, "background: a call of a function the request does not name")
+    end
 
-    return encode({code = stitched, report = report})
+    return encode({code = code, report = report})
 end
 
 --- What `compile` answered, decoded.

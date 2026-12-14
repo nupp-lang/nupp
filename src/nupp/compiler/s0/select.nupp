@@ -602,8 +602,7 @@ local function prepare(
                             local index, scale = mul[4], mul[5]
                             local definition = colDefinitions[scale]
                             if definition > 0 and colOp[definition] == ICONST and colImm[definition] == 8 then
-                                -- A small literal index is an offset: no
-                                -- template hole is one (codetemplate).
+                                -- A small literal index is an offset.
                                 local literal = colDefinitions[index]
                                 local known = literal > 0
                                     and colOp[literal] == ICONST

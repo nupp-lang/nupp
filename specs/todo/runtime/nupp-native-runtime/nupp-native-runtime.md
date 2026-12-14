@@ -51,10 +51,9 @@ owns self-build and frontend speed work.
   The legacy lowerer and emitter, the CLIF text lowerer and the kernel and
   GPU emitters are deleted. Still in the tree until their tasks land:
   `functiongraph`, for the runtime's native units and for functions the
-  evaluator refuses (`derived-aot-delete`); copy-and-patch stitching in the
-  compiler process, which no running program enters
-  (`graph-retire-stitching`); and generated C, which builds
-  the runtime's machine code (`owned-runtime`, `delete-cemit`). No guest
+  evaluator refuses (`derived-aot-delete`); and generated C, which builds
+  the runtime's machine code (`owned-runtime`, `delete-cemit`). No running
+  program enters compiled code until `graph-retire-stitching`. No guest
   code is compiled ahead of time until `guest-aot`. GPU map kernels return
   through `gpu-map-kernels` and automatic SIMD through `graph-vectorize`.
 - Preserve the checked loader boundary for untrusted program and snapshot
