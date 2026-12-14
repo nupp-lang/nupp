@@ -1,10 +1,10 @@
--- The runtime's native units routed between the partial evaluator and
--- `functiongraph` (nupp.compiler.pe.units): every unit of the runtime's
--- service closure is lowered through `units.graph`, a unit the evaluator
--- builds verifies and selects under the owned backend and answers as the
--- unit `functiongraph` builds of the same function does, and the route
--- summary records which lowering built each unit and why the evaluator
--- refused the rest.
+-- The runtime's native units built by the partial evaluator
+-- (nupp.compiler.pe.units): every unit of the runtime's service closure is
+-- lowered through `units.graph`, which the evaluator builds, verifies and
+-- selects under the owned backend and answers as the unit `functiongraph`
+-- builds of the same function does, this suite's differential. A unit the
+-- evaluator refuses is an error, and the route summary records that the
+-- evaluator built each unit.
 local test = require("assert")
 local paths = require("helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
@@ -1358,10 +1358,23 @@ function M.aUnitThatHoldsOwnersRetainsItsRootsBeforeAFailureReleasesThem()
     assert(trace:find(" open1 create [%w ]* start fail retain close1 %-> 0$"), trace)
 end
 
--- Only a refusal sends a unit to `functiongraph`: what else the evaluator
--- raises is raised, not hidden behind a unit `functiongraph` builds.
-function M.onlyARefusalFallsBackToFunctiongraph()
+-- Nothing but the evaluator builds a unit of the runtime: a unit it
+-- refuses is an error that names the unit and says why, a fault of the
+-- evaluator's own is raised as it is, and neither is hidden behind a unit
+-- `functiongraph` builds.
+function M.aUnitTheEvaluatorRefusesIsAnErrorThatNamesIt()
     local r = runtime()
+    test.eq(r.summary.functiongraph, 0, "a unit of the runtime is functiongraph's")
+    test.eq(#r.summary.reasons, 0)
+    for name, reason in pairs(UNBUILT) do
+        local item = r.unbuilt[name]
+        local ok, why = pcall(units.graph, item.owner, item.options, item.profile)
+        assert(not ok, name .. " was built")
+        local prefix = "unit " .. FIXTURE .. "." .. name .. " is not built: "
+        test.eq(tostring(why):sub(1, #prefix), prefix)
+        assert(tostring(why):sub(#prefix + 1):find(reason), tostring(why))
+        test.eq(units.taken(item.owner), nil, name .. " took a path")
+    end
     local item = r.resolved[FIXTURE .. ".nullLoad"]
     test.eq(units.taken(item.owner), true)
     -- A session with no checked tree of the unit's module: no refusal.
@@ -1381,15 +1394,8 @@ function M.onlyARefusalFallsBackToFunctiongraph()
     local ok, why = pcall(units.graph, item.owner, broken, item.profile)
     assert(not ok, "a fault of the evaluator's was hidden")
     assert(tostring(why):find("core form: the module was not checked", 1, true), tostring(why))
+    assert(not tostring(why):find("is not built", 1, true), tostring(why))
     test.eq(units.taken(item.owner), true, "a fault leaves the unit's route as it was")
-    for _, unit in ipairs(r.summary.list) do
-        if unit.path == units.FUNCTIONGRAPH then
-            assert(
-                unit.reason:find("^evaluate: unsupported ") or unit.reason:find("^core form: unsupported "),
-                unit.name .. " fell back on what is no refusal: " .. unit.reason
-            )
-        end
-    end
 end
 
 return M

@@ -1,9 +1,10 @@
 --[[
-Which lowering builds each native unit of the runtime: the partial evaluator
-where it supports the unit, `functiongraph` otherwise. This is `route` for
-the runtime's own functions (specs/todo/compiler/partial-evaluation-compiler.md,
-Migration): a unit moves to the evaluator as soon as its constructs do, and
-`functiongraph` is deleted once no unit and no guest owner reaches it.
+The partial evaluator's lowering of the runtime's native units
+(specs/todo/compiler/partial-evaluation-compiler.md, Migration): every unit
+of the runtime is built by the evaluator, and one it refuses is an error
+that names the unit. Only a unit of a closed final frame construction
+(nupp.compiler.vm.nativeframecontract), whose calls the native profile's
+`emit` keeps for the frame proof, is `functiongraph`'s.
 
 A unit is a checked function of a sealed unit session
 (nupp.compiler.vm.nativeunit), lowered with the native profile
@@ -25,8 +26,8 @@ lowers what touches one through the native profile's own hooks
 `assignmentTarget`, `assignTarget`, `returnStatement`), given the operands
 it computed; the builder carries each descriptor with its value. What a
 hook refuses the evaluator refuses, and a built graph the verifier refuses
-is refused too, so `functiongraph` builds every unit whose descriptors the
-builder's layout of values would part from what was issued against them.
+is refused too: a unit whose descriptors the builder's layout of values
+would part from what was issued against them.
 A pointer loaded from a field carries the field as its origin, which holds
 where it was loaded: a variable that holds one is read in a later block
 through a parameter of that block, described as a merge, as `functiongraph`
@@ -37,8 +38,8 @@ protocol (nupp.compiler.pe.cleanups), which the native profile's cleanup
 variant lowers as it does for `functiongraph`: the owner's release where its
 scope ends, on every return that does not answer it and on the failure edge
 of each call, and the scope's status asked after. A unit that receives an
-owner is `functiongraph`'s, unless the owner is a formal it takes that has
-no terminal, as an owner's own terminal takes it: nothing releases that.
+owner is refused, unless the owner is a formal it takes that has no
+terminal, as an owner's own terminal takes it: nothing releases that.
 
 A service that proves what a unit returns from the operations it lowered
 (an Arena's constructors and the heap's allocators,
@@ -62,9 +63,11 @@ The native profile has no numeric `for`, so `functiongraph` builds no unit
 that writes one, and neither does the evaluator.
 
 The evaluator refuses a unit by raising "evaluate: unsupported ..." (or the
-core form's "core form: unsupported ..."), and `graph` gives only a refused
-unit to `functiongraph`. Anything else the evaluator raises is a fault of
-its own, which `graph` raises as it is.
+core form's "core form: unsupported ..."), which `graph` raises with the
+unit's name: nothing else builds a unit of the runtime. Anything else the
+evaluator raises is a fault of its own, which `graph` raises as it is.
+`peunitstest` compares every unit the evaluator builds with
+`functiongraph`'s unit of the same function, run by run.
 
 `graph` remembers the path each unit took, which a build reads back per unit
 (`taken`) and summarizes (`summary`).
@@ -90,8 +93,11 @@ local unit = require("nupp.compiler.vm.nativeunit")
 --- The path a unit the evaluator built took.
 export const EVALUATOR = "evaluator"
 
---- The path every other unit took.
+--- The path a unit of a closed final frame construction took.
 export const FUNCTIONGRAPH = "functiongraph"
+
+-- Why the evaluator builds no unit of a closed final frame construction.
+const FINAL_FRAME = "unsupported final frame construction"
 
 --- Bumped when the summary's shape or meaning changes.
 export const FORMAT = "nupp-evaluator-units/1"
@@ -872,7 +878,7 @@ export function evaluated(owner: any, options: any, profile: any): any
     local abi = options.abi or owner.nativeABI
     need(abi == "leaf" or abi == "handler", "unsupported " .. tostring(abi) .. " ABI unit")
     local handler = abi == "handler"
-    need(not finalframe.issues(owner), "unsupported final frame construction")
+    need(not finalframe.issues(owner), FINAL_FRAME)
     -- The native profile lowers no numeric `for`, so `functiongraph` builds
     -- no unit that writes one.
     local counted = numericFor(owner.body, {})
@@ -1000,32 +1006,37 @@ end
 local routes: any = setmetatable({}, {__mode = "k"})
 
 -- Whether `why`, raised by `evaluated`, refuses the unit: the evaluator
--- does not support it, which is for `functiongraph` to build. Anything else
--- is a fault in the evaluator's own path.
+-- does not support it. Anything else is a fault in the evaluator's own
+-- path.
 local function refusal(why: any): boolean
     return type(why) == "string"
         and (why:find("^evaluate: unsupported ") ~= nil or why:find("^core form: unsupported ") ~= nil)
 end
 
 --- The graph of unit `owner` under `options` and native `profile`: the
---- evaluator's where it builds the unit, and `functiongraph`'s, which raises
---- what it refuses, where the evaluator refuses it. What the evaluator
---- raises that is no refusal is raised.
+--- evaluator's. A unit the evaluator refuses is an error that names the
+--- unit and says why, since nothing else builds a unit of the runtime, and
+--- what the evaluator raises that is no refusal is raised as it is. A unit
+--- of a closed final frame construction is `functiongraph`'s, which raises
+--- what it refuses.
 export function graph(owner: any, options: any, profile: any): any
+    if finalframe.issues(owner) then
+        routes[owner] = "evaluate: " .. FINAL_FRAME
+
+        return lower.functionGraph(owner, options, profile)
+    end
     local ok, g = pcall(evaluated, owner, options, profile)
     if ok then
         routes[owner] = true
         return g
-    elseif not refusal(g) then
-        error(g, 0)
+    elseif refusal(g) then
+        error("unit " .. owner.scope.name .. "." .. owner.name .. " is not built: " .. (g as string), 0)
     end
-    routes[owner] = g
-
-    return lower.functionGraph(owner, options, profile)
+    error(g, 0)
 end
 
---- What `graph` did with `owner` last: true for the evaluator, why it was
---- not otherwise, nil for an owner it never built.
+--- What `graph` built `owner` with last: true for the evaluator, why it
+--- was not otherwise, nil for an owner it never built.
 export function taken(owner: any): any
     return routes[owner]
 end
