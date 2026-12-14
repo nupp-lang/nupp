@@ -24,6 +24,7 @@ local envMod = require("nupp.compiler.project.env")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local storeMod = require("nupp.compiler.project.store")
 local T = require("nupp.compiler.types")
+local interfacehash = require("nupp.compiler.project.interfacehash")
 
 -- A compiler session needs its host services; loading the query graph alone
 -- does not. Keep the native implementation outside an alternate runtime image.
@@ -783,12 +784,40 @@ export function new(rootDir: string, opts: table?): Inc
         activeModules[path] = frame
         innermostCheck = frame
 
+        -- A required module's interface can hold another module's record, whose
+        -- fields this module reads without requiring the module that declares it.
+        -- Reading those modules' interfaces too records the dependency, so a changed
+        -- field rechecks this module.
+        local function readReached(interface: any): nil
+            local pending: {string} = {}
+            for _, owner in ipairs(interface and interface.reaches or {}) do
+                pending[#pending + 1] = owner
+            end
+            -- This module's own records are the ones it is checking.
+            local seen: {[string]: boolean} = {}
+            local own = checkedModuleName(path)
+            if own then
+                seen[own] = true
+            end
+            while #pending > 0 do
+                local owner = table.remove(pending) as string
+                if not seen[owner] then
+                    seen[owner] = true
+                    local reached = self:get("moduleInterface", owner)
+                    for _, further in ipairs(reached and reached.reaches or {}) do
+                        pending[#pending + 1] = further
+                    end
+                end
+            end
+        end
+
         -- route require() through the query graph so dependencies record
         result.externalInputs = {}
         local qenv = setmetatable(
             {
                 resolveModule = function(_, name)
                     local interface = self:get("moduleInterface", name)
+                    readReached(interface)
                     local target = modulePath(self, name)
                     observeModule(target)
                     local active = target and activeModules[target]
@@ -800,6 +829,7 @@ export function new(rootDir: string, opts: table?): Inc
                 end,
                 resolveModuleExports = function(_, name)
                     local exports = self:get("moduleExports", name)
+                    readReached(self:get("moduleInterface", name))
                     local target = modulePath(self, name)
                     observeModule(target)
                     local active = target and activeModules[target]
@@ -960,14 +990,22 @@ export function new(rootDir: string, opts: table?): Inc
             -- nil on the re-entrant edge of a require cycle: the module is mid-check,
             -- so nothing is known about it yet
             local r = self:get("checkModule", path)
+            if not r then
+                return nil
+            end
+            -- A nominal keeps its identity across a recheck, so the interned type
+            -- stays equal when a record's fields change. The digest lists the members
+            -- of the module's own nominals the interface reaches, and `reaches` names
+            -- the modules declaring the rest, which a reader depends on as well.
+            local surface = interfacehash.interface(r.moduleType, r.exports, nil, nil, name)
 
-            return r
-            and {
+            return {
                 type = r.moduleType,
                 nominalEffectFingerprint = r.exports and r.exports.nominalEffectFingerprint,
                 deriveInterfaceFingerprint = r.exports and r.exports.deriveInterfaceFingerprint,
+                hash = surface.hash,
+                reaches = surface.modules,
             }
-            or nil
         end,
         function(left, right)
             if left == nil or right == nil then
@@ -976,6 +1014,7 @@ export function new(rootDir: string, opts: table?): Inc
             return left.type == right.type
             and left.nominalEffectFingerprint == right.nominalEffectFingerprint
             and left.deriveInterfaceFingerprint == right.deriveInterfaceFingerprint
+            and left.hash == right.hash
         end
     )
 

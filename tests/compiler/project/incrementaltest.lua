@@ -206,6 +206,37 @@ function M.interfaceCutoffAcrossModules()
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+-- A record keeps its identity across a recheck, so the interface of a module that
+-- returns another module's record compares equal when that record's fields change.
+-- A reader of the field must be checked again all the same, though it never
+-- requires the module declaring the record.
+function M.aFieldRenameTwoModulesDownRechecksTheReader()
+    local inc = incremental.new(".", {memoryOnly = true, cache = false})
+    local shapes = "module shapes\n\nexport record Point\n    x: integer\n    y: integer\nend\n"
+    local lib = table.concat(
+        {
+            "module lib",
+            "",
+            "local shapes = require('shapes')",
+            "",
+            "export function point(): shapes.Point",
+            "    return shapes.Point(x = 1, y = 2)",
+            "end",
+            "",
+        },
+        "\n"
+    )
+    inc.openDocument("shapes.nupp", shapes)
+    inc.openDocument("lib.nupp", lib)
+    inc.openDocument("main.nupp", "local lib = require('lib')\nprint(lib.point().x)\n")
+    testAssert.eq(#inc.checkFile("main.nupp").diags, 0, "the reader checks")
+
+    inc.changeDocument("shapes.nupp", (shapes:gsub("    x: integer", "    z: integer")))
+    inc.changeDocument("lib.nupp", (lib:gsub("x = 1", "z = 1")))
+    local stale = inc.checkFile("main.nupp")
+    testAssert.eq(stale.diags[1] and stale.diags[1].code, "NUPP2004", "the reader sees the field is gone")
+end
+
 -- A check reaches each import through the query graph, so a long require chain
 -- used to be checked by recursion as deep as the chain, and past about a thousand
 -- modules the Lua stack ran out. A deep graph is now checked from the bottom.

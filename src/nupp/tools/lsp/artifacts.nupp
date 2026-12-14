@@ -237,9 +237,25 @@ function artifacts.install(s: artifacts.Session): artifacts.Api
         end
         local path = uriToPath(uri as string)
         s.useRoot(path)
+        -- Kept per check result, as `aotRefusals` keeps its refusals: the result is
+        -- the same object until the file or an interface it read changes, and the
+        -- listing lowers this module alone, so nothing else can change what it
+        -- lists. Asking again about an unchanged buffer lowers nothing.
+        local checked = doc.checkResult
+        local kept = doc.artifacts
+        if kept == nil or kept.checked ~= checked or kept.text ~= doc.text then
+            kept = {checked = checked, text = doc.text, built = {}}
+            doc.artifacts = kept
+        end
         -- The VM has one lowering, so a client's `optLevel`, which named the Lua
         -- generator's passes, no longer selects anything and is not read.
-        local built = assert(BUILDERS[kind])(doc, path)
+        local built = kept.built[kind]
+        if built == nil then
+            built = assert(BUILDERS[kind])(doc, path)
+            if checked ~= nil then
+                kept.built[kind] = built
+            end
+        end
         built.uri = uri
         built.version = doc.version
         built.id = ("%s|%s"):format(uri, kind)

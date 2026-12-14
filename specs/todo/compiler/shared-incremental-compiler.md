@@ -398,7 +398,7 @@ graph TD
   - [x] `sharing-transport` Serve the retained compiler to concurrent clients
     - Measure disposable transport with concurrent clients.
     - A test runs CLI, LSP and MCP clients at once against the disposable local server, with connection, framing, dispatch, serialization and cancellation, and each gets the same replies as a one-shot run.
-  - [ ] `sharing-correctness` Pass the correctness gate on shared state
+  - [x] `sharing-correctness` Pass the correctness gate on shared state
     - Verify diagnostics, artifacts and invalidation against clean builds.
     - Tests cover each case the design's correctness gate lists, from body and interface edits through client and server restart, and each shared-state result matches a fresh one-shot run.
   - [ ] `sharing-verdict` Measure the sharing pilot and record the go/stop verdict
