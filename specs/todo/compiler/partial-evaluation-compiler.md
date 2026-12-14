@@ -690,6 +690,9 @@ graph TD
     graph_specializer["graph-specializer Specialize native graphs"]
     graph_function_compile["graph-function-compile Compile a guest function from its bytecode"]
   end
+  subgraph phase_graph_background_jit["graph-background-jit Compile hot loops in the background"]
+    background_jit["background-jit Compile hot functions in the background"]
+  end
   subgraph phase_graph_retire_stitching["graph-retire-stitching Tier up through the graph stage and delete copy-and-patch"]
     graph_retire_stitching["graph-retire-stitching Tier up through the graph stage and delete copy-and-patch"]
   end
@@ -732,9 +735,8 @@ graph TD
     runtime_lua_interpreted["runtime-lua-interpreted Keep Lua loaded at run time in the interpreter"]
     generator_fusion["generator-fusion Fuse generators through inlining and escape analysis"]
   end
-  subgraph phase_osr_background_jit["osr-background-jit Evaluate guarded inlining and background JIT"]
+  subgraph phase_osr_background_jit["osr-background-jit Enter compiled code on the stack and measure the JIT goals"]
     osr_entry["osr-entry Enter compiled code on the stack"]
-    background_jit["background-jit Compile hot functions in the background"]
     jit_goals["jit-goals Measure the JIT and ahead-of-time code against the performance goals"]
   end
   pe_core_form --> pe_builder
@@ -787,7 +789,8 @@ graph TD
   pe_comptime --> pe_tier_experiments_start
   pe_tier_experiments_start --> graph_specializer
   graph_specializer --> graph_function_compile
-  graph_function_compile --> graph_retire_stitching
+  graph_function_compile --> background_jit
+  background_jit --> graph_retire_stitching
   graph_retire_stitching --> graph_vectorize
   graph_vectorize --> guest_aot
   guest_aot --> owned_x86_64
@@ -806,8 +809,7 @@ graph TD
   plugin_invalidation --> runtime_lua_interpreted
   runtime_lua_interpreted --> generator_fusion
   generator_fusion --> osr_entry
-  osr_entry --> background_jit
-  background_jit --> jit_goals
+  osr_entry --> jit_goals
 ```
 <!-- /task-graph -->
 
@@ -1070,6 +1072,12 @@ graph stage.
     - A function's handler graphs are specialized on its instructions and composed into one native graph with a safepoint wherever the interpreter charges and the frame window written back at each exit.
     - The scalar corpus and generated programs agree with the interpreter, with an exit forced at every instruction boundary in turn.
     - On `bench/vm/workloads.bench.nupp` the compiled code is faster than the interpreter, by the paired `--against` protocol, and `bench/jit/results.md` records compile time per instruction by pass.
+- [ ] `graph-background-jit` Compile hot loops in the background (**PHASE**)
+  - [ ] `background-jit` Compile hot functions in the background
+    - Validate publication. Measure scheduling cost and generated code separately.
+    - A test compiles hot functions off the running task, publishes them while the program runs, and the program's results match the no-JIT run.
+    - `bench/jit/results.md` records scheduling cost and generated code size as separate tables.
+    - A tier-up compile runs through `nupp.compiler.pe.backgroundservice`, and the task whose loop asked is held for under 0.1 ms per request.
 - [ ] `graph-retire-stitching` Tier up through the graph stage and delete copy-and-patch (**PHASE**)
   - A hot loop tiers up into graph-stage code behind `NUPP_CORE_JIT=1`, agrees with the interpreter, and nothing compiles without the variable.
   - `pe/codetemplate.nupp` and `pe/stitch.nupp` are deleted, with the template modules that only they used.
@@ -1145,13 +1153,9 @@ graph stage.
     - Chunks from `load`, `loadstring`, `loadfile` and `dofile` run interpreted under `NUPP_CORE_JIT=1`, their hot loops request no compilation, and their results match the no-JIT run.
   - [ ] `generator-fusion` Fuse generators through inlining and escape analysis
     - Compare yielded values, cleanup and suspension under fused and unfused execution.
-- [ ] `osr-background-jit` Evaluate guarded inlining and background JIT (**PHASE**)
+- [ ] `osr-background-jit` Enter compiled code on the stack and measure the JIT goals (**PHASE**)
   - [ ] `osr-entry` Enter compiled code on the stack
     - Validate on-stack entry, invalidation and recovery.
     - A test enters compiled code at a loop back edge of a running interpreter frame, invalidates it, and recovers to the interpreter at the same pc with the same frame values.
-  - [ ] `background-jit` Compile hot functions in the background
-    - Validate publication. Measure scheduling cost and generated code separately.
-    - A test compiles hot functions off the running task, publishes them while the program runs, and the program's results match the no-JIT run.
-    - `bench/jit/results.md` records scheduling cost and generated code size as separate tables.
   - [ ] `jit-goals` Measure the JIT and ahead-of-time code against the performance goals
     - `bench/jit/results.md` records the warmed typed workloads the runtime plan names, JIT-compiled and built ahead of time, beside `clang -O2` builds of the same algorithms and at least one production JIT for a statically typed managed language and one for a dynamic language, each named with its version, and names the cause of each gap against the [performance goals](#performance-goals).
