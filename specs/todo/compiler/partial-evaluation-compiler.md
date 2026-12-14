@@ -728,6 +728,10 @@ code is the graph stage's (Decision 10), and `graph-retire-stitching`
 deletes the templates and the stitcher. The phase and group titles keep
 "baseline JIT" because the slugs and their issues do.
 
+The tree has no residual template loader, the one `residual-loader` built:
+`pe/templateloader.nupp` checks per-opcode code templates only, and nothing
+checks recovery descriptors.
+
 A group is ticked once every task under it is.
 
 - [ ] `pe-tiers` Build the compiler, the baseline JIT and the interpreter (**PARALLEL**) (**PHASE**)
