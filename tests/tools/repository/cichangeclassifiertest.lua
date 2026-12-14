@@ -932,9 +932,20 @@ function M.everyTierUpInputReachesTheMeasurementSurface()
         "src/nupp/runtime/core/compiledcode.nupp",
         "tests/compiler/pe/petieruptest.lua",
         "tests/compiler/pe/tierup/hot.nupp",
+        "src/nupp/compiler/pe/graphstage.nupp",
+        "src/nupp/compiler/vm/nativeservice.nupp",
+        "native/corebridge/main.c",
+        "src/nupp/core/guestshim.nupp",
+        "src/nupp/runtime/core/guestscope.nupp",
     }) do
         test(surfacesOf(path).measurement, ("%s can change what petieruptest answers"):format(path))
     end
+end
+
+-- A run with no paths, the nightly run or a dispatch, has no diff to narrow,
+-- so it runs the measurement group and with it `petieruptest`.
+function M.aRunWithNoPathsSelectsTheMeasurementSurface()
+    test(classifier().classify({}).surfaces.measurement, "the nightly run and a dispatch run petieruptest")
 end
 
 -- The budget suite compiles benchmark sources and holds what those compile to, so a

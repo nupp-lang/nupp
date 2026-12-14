@@ -198,9 +198,17 @@ local rules = {
     {"^tests/helpers/benchprocess%.lua$", {"tests", "measurement"}},
     {"^tests/fixtures/bench_", {"tests", "measurement"}},
     -- `petieruptest` is in the measurement group: its program carries the
-    -- compiler and takes twenty minutes on the Linux runner. These are the
-    -- files only tier-up reads.
+    -- compiler and takes twenty minutes on the Linux runner. These are its
+    -- real inputs: the files only tier-up reads, and the graph stage's
+    -- compose, emit and place, the native service, the bridge, the bundle
+    -- entry and the guest scope it runs on. A rule above still gives each
+    -- shared file its other surfaces.
     {"^src/nupp/compiler/pe/tierup%.nupp$", {"measurement"}},
+    {"^src/nupp/compiler/pe/graphstage%.nupp$", {"measurement"}},
+    {"^src/nupp/compiler/vm/nativeservice%.nupp$", {"measurement"}},
+    {"^native/corebridge/main%.c$", {"measurement"}},
+    {"^src/nupp/core/guestshim%.nupp$", {"measurement"}},
+    {"^src/nupp/runtime/core/guestscope%.nupp$", {"measurement"}},
     {"^src/nupp/runtime/core/tiering%.nupp$", {"measurement"}},
     {"^src/nupp/runtime/core/compiledcode%.nupp$", {"measurement"}},
     {"^tests/compiler/pe/petieruptest%.lua$", {"measurement"}},
@@ -352,6 +360,8 @@ function classifier.classify(paths)
     -- diff to narrow, so it gets the general jobs.
     if #paths == 0 then
         surfaces.everything = true
+        -- So the nightly run and a dispatch run the measurement group too.
+        surfaces.measurement = true
     end
 
     local function everything(why)
