@@ -1614,6 +1614,18 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             end
             return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
         end
+        -- The data stack probe (datasnapshot.probe) is a test hook for
+        -- compiler-built programs: a loaded chunk is untrusted
+        -- (chunkadmission), and a reference it made could forge an object.
+        if libraryId == snapshotlibrary.SNAPSHOT_DATA_STACK
+            and native.load64(
+                frame,
+                native.fieldOffset<frames.Frame>("functionId")
+            ) >= catalog.initialOwners(native.loadPointer(ctx, context.CATALOG))
+        then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
         if libraryId == librarycalls.HOST_FILES
             and wide.isInteger(a)
             and wide.bitsOf(a) == librarylayouts.PROCESS_CLOSE
