@@ -40,12 +40,21 @@ end
 --- A type, as types builds them.
 local type Type = T.Type
 
---- Whether a spelled receiver asks for a read-only one: `self: const T`. The
---- spelling is the only thing read off the annotation; the receiver's type is
---- the owner's whatever it says.
+-- A receiver annotation qualifies the declaration's owner rather than replacing it.
 local function constSelf(explicitSelf: any): boolean
     local annotation = explicitSelf and explicitSelf.type or nil
     return annotation ~= nil and annotation.kind == "tconst"
+end
+
+local function receiverContract(c: state.Checker, body: any, owner: Type, explicitSelf: any): Type
+    local contract = constSelf(explicitSelf) and T.constOf(owner) or owner
+    local annotation = explicitSelf and explicitSelf.type and c.resolveType(explicitSelf.type) or nil
+    if annotation and T.requiresSelfContained(annotation) then
+        contract = T.selfContained(contract)
+    end
+    body.receiverContractType = contract
+
+    return contract
 end
 
 --- Whether a definition fills the member its declaration described, compared on the
@@ -78,6 +87,11 @@ end
 --- @return why they differ, or nil when the definition fills the declaration
 local function declarationMismatch(supplied: T.Func, declared: T.Func, from: integer, generic: boolean): string?
     local want, got = declared.params, supplied.params
+    for j, parameter in ipairs(want) do
+        if got[j] and T.requiresSelfContained(got[j]) and not T.requiresSelfContained(parameter) then
+            return ("parameter %d requires a self-contained input the declaration does not require"):format(j)
+        end
+    end
     if #got < #want and not supplied.vararg then
         return ("takes %d parameters where the declaration passes %d"):format(#got, #want)
     end
@@ -895,7 +909,8 @@ export function install(c: state.Checker): state.StatHandlers
         end
         body.takenCaptures = captures
         if selfType then
-            local owner = constSelf(explicitSelf) and T.constOf(selfType) or selfType
+            local contract = receiverContract(c, body, selfType, explicitSelf)
+            local owner = T.withoutSelfContained(contract)
             local receiverType = receiverMode == "takes" and T.affine(owner)
                 or (receiverMode == "borrows" or receiverMode == "exclusive") and T.borrowed(owner)
                 or owner
@@ -909,6 +924,9 @@ export function install(c: state.Checker): state.StatHandlers
             local selfEntry = c.scope.vars.self
             if selfEntry then
                 selfEntry.mutationSelf = true
+                if receiverMode == "takes" and not T.requiresSelfContained(contract) then
+                    c.own.capabilityFacts(selfEntry).inputDependencies = {selfEntry}
+                end
                 if receiverMode == "exclusive" then
                     c.own.capabilityFacts(selfEntry).exclusive = true
                 end
@@ -1005,10 +1023,14 @@ export function install(c: state.Checker): state.StatHandlers
                 -- Wrapping it in the terminal-less internal `takes` capability would
                 -- erase that identity and let a body return it as an owner with a
                 -- different cleanup function.
-                local bound = mode == "takes" and (pt.tag == "affine" and pt or T.affine(pt))
-                    or (mode == "borrows" or mode == "exclusive") and T.borrowed(pt)
-                    or pt
+                local inputType = T.withoutSelfContained(pt)
+                local bound = mode == "takes" and (inputType.tag == "affine" and inputType or T.affine(inputType))
+                    or (mode == "borrows" or mode == "exclusive") and T.borrowed(inputType)
+                    or inputType
                 local parameter = c.bindVar(p.name.text, bound, p.type ~= nil, p.name, "parameter")
+                if mode == "takes" and not T.requiresSelfContained(pt) then
+                    c.own.capabilityFacts(parameter).inputDependencies = {parameter}
+                end
                 parameter.mutationParameter = #params
                 c.fixedWidth.mark(parameter, pt)
                 c.fixedWidth.trust(parameter, pt)
@@ -1669,10 +1691,7 @@ export function install(c: state.Checker): state.StatHandlers
             typeParams, typeBounds, packParams, constParams, paramKinds = c.bindGenerics(body.generics, "function")
         end
         if selfType then
-            -- A receiver spelled `self: const T` asks for a read-only one, which is
-            -- what lets a const value call the method. Anything else it is spelled
-            -- with is the owner type, so the annotation is only read for that.
-            params[1] = constSelf(explicitSelf) and T.constOf(selfType) or selfType
+            params[1] = receiverContract(c, body, selfType, explicitSelf)
             local mode = "plain"
             if explicitSelf then
                 mode = inferredModes[1] or "borrows"
@@ -1868,6 +1887,10 @@ export function install(c: state.Checker): state.StatHandlers
         c.bindVar(nameTok.text, boundType)
         local functionEntry = c.scope.vars[nameTok.text]
         if functionEntry then
+            local capturedInputs = c.own.inputDependenciesOf({kind = "funcExpr", body = body})
+            if #capturedInputs > 0 then
+                c.own.capabilityFacts(functionEntry).inputDependencies = capturedInputs
+            end
             publishMutationSummary(functionEntry, checkedBody)
             if #borrowed > 0 or #takenRoots > 0 then
                 local roots = {}
@@ -2053,7 +2076,8 @@ export function install(c: state.Checker): state.StatHandlers
                     "nupp.compiler.types.generics"
                 ).addSelf(
                     ft,
-                    require("nupp.compiler.types.generics").ownInstance(owner as T.Nominal),
+                    (body as any).receiverContractType
+                    or require("nupp.compiler.types.generics").ownInstance(owner as T.Nominal),
                     body.receiverMode
                 )
                 or ft
@@ -2079,7 +2103,9 @@ export function install(c: state.Checker): state.StatHandlers
             local declaredMember = owner.byname[member] or not fname.method and owner.staticByname[member] or nil
             if declaredMember and declaredMember.tag == "func" then
                 local supplied = fname.method
-                    and require("nupp.compiler.types.generics").addSelf(ft, selfType, body.receiverMode)
+                    and require(
+                        "nupp.compiler.types.generics"
+                    ).addSelf(ft, (body as any).receiverContractType or selfType, body.receiverMode)
                     or ft
                 -- Past the receiver, however it was written. `function R:m()` and
                 -- `function R.m(self: R)` both name one, and what it is the owner
@@ -2116,7 +2142,8 @@ export function install(c: state.Checker): state.StatHandlers
             if fname.method then
                 -- stored with the receiver as the first parameter, the shape
                 -- declaration files use; call sites drop it again
-                owner.byname[member] = require("nupp.compiler.types.generics").addSelf(ft, selfType, body.receiverMode)
+                local receiver = (body as any).receiverContractType or selfType
+                owner.byname[member] = require("nupp.compiler.types.generics").addSelf(ft, receiver, body.receiverMode)
                 owner.writeByname[member] = owner.byname[member]
                 owner.fieldDefs[member] = owner.fieldDefs[member] or memberDefinition
                 owner.writeFieldDefs[member] = owner.writeFieldDefs[member] or memberDefinition
