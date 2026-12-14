@@ -871,7 +871,11 @@ export function prescan(root: any): Summaries
         end
     end
 
-    -- Fold callees into callers until the answers settle.
+    -- Fold callees into callers until the answers settle. A summary only
+    -- grows, so folding a callee that has learnt nothing since this call last
+    -- folded it teaches the caller nothing: each call remembers how often its
+    -- callee had grown by then, and waits for it to grow again.
+    local grown: {[any]: integer} = {}
     local changed = true
     while changed do
         changed = false
@@ -882,13 +886,19 @@ export function prescan(root: any): Summaries
                     callee = byMethod[call.method]
                 end
                 if callee then
-                    if callee ~= ctx.summary and fold(ctx, call, callee) then
-                        changed = true
+                    local size = grown[callee] or 0
+                    if callee ~= ctx.summary and call.folded ~= size then
+                        call.folded = size
+                        if fold(ctx, call, callee) then
+                            grown[ctx.summary] = (grown[ctx.summary] or 0) + 1
+                            changed = true
+                        end
                     end
                 elseif call.key and ctx.locals[call.key] and not call.handed then
                     -- A local holding a function value nothing here declared.
                     if not ctx.summary.unknown then
                         ctx.summary.unknown = true
+                        grown[ctx.summary] = (grown[ctx.summary] or 0) + 1
                         changed = true
                     end
                 end
