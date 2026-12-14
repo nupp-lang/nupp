@@ -64,9 +64,10 @@ have (D15).
   exits to the interpreter. An interface site's guard on an observed shape
   is one of these call-target guards (D15). A typed plugin's code tiers up the same way.
 - **Loading code invalidates.** A compiled function records the call
-  targets it assumed. Loading code that adds a target at one of them, a
-  plugin or a hot reload, invalidates the function, and frames running it
-  leave through its exits.
+  targets it assumed or inlined. Loading code that replaces or adds a
+  target at one of them, a hot reload or a plugin, invalidates the
+  function, and frames running it leave through its exits. A plugin image
+  takes the same path as a hot reload.
 - **`any` is an opaque boundary.** Values typed `any`, and plain Lua known
   at build time, compile like the rest of the program, but on their generic
   paths: neither the JIT nor the compiler speculates on their tags, shapes
@@ -1012,10 +1013,10 @@ phase builds on stitched code.
     - A typed call site, interface site or method call whose profile shows one or a few targets compiles to guarded direct calls that the graph stage inlines, and a failed guard takes the dynamic call or exits to the interpreter.
     - Values typed `any` and Lua compiled at build time get no tag, shape or metamethod guards, and `bench/jit/results.md` records guard counts by kind on a typed corpus and a Lua corpus.
   - [ ] `plugin-invalidation` Invalidate compiled code when loaded code breaks its assumptions
-    - A compiled function records the call targets it assumed. Loading a plugin or a hot reload that adds a target at one of them invalidates it, frames running it exit to the interpreter at the same pc with the same values, and the function compiles again once it is hot.
-    - Loading a plugin that breaks no recorded assumption invalidates nothing.
+    - A compiled function records the call targets it assumed or inlined. A test under `nupp run --watch` hot-reloads one of them at `debug.reload.poll()`: the compiled function is invalidated, frames running it exit to the interpreter at the same pc with the same values, and the function compiles again once it is hot.
+    - A hot reload that replaces no recorded target invalidates nothing.
   - [ ] `runtime-lua-interpreted` Keep Lua loaded at run time in the interpreter
-    - Chunks from `load`, `loadstring`, `loadfile`, `dofile` and Lua plugins run interpreted under `NUPP_CORE_JIT=1`, their hot loops request no compilation, and their results match the no-JIT run.
+    - Chunks from `load`, `loadstring`, `loadfile` and `dofile` run interpreted under `NUPP_CORE_JIT=1`, their hot loops request no compilation, and their results match the no-JIT run.
   - [ ] `generator-fusion` Fuse generators through inlining and escape analysis
     - Compare yielded values, cleanup and suspension under fused and unfused execution.
 - [ ] `osr-background-jit` Evaluate guarded inlining and background JIT (**PHASE**)
@@ -1027,4 +1028,4 @@ phase builds on stitched code.
     - A test compiles hot functions off the running task, publishes them while the program runs, and the program's results match the no-JIT run.
     - `bench/jit/results.md` records scheduling cost and generated code size as separate tables.
   - [ ] `jit-goals` Measure the JIT and ahead-of-time code against the performance goals
-    - `bench/jit/results.md` records warmed typed workloads, JIT-compiled and built ahead of time, beside `clang -O2` builds of the same algorithms and the JIT runtimes the [performance goals](#performance-goals) compare with, and names the cause of each gap.
+    - `bench/jit/results.md` records the warmed typed workloads the runtime plan names, JIT-compiled and built ahead of time, beside `clang -O2` builds of the same algorithms and at least one production JIT for a statically typed managed language and one for a dynamic language, each named with its version, and names the cause of each gap against the [performance goals](#performance-goals).
