@@ -251,7 +251,7 @@ graph TD
     - A test covers each check with a fixture that passes, one that fails and one whose problem is already on the base.
   - [x] `author-checks-text-measure` Measure the text checks
     - The PR body gives each row's measured seconds in the hook on this repository's Mac and in the PR's own `Author checks` job.
-- [ ] `author-checks-behavior` Check wrong results, doors and test strength before review (**PHASE**)
+- [x] `author-checks-behavior` Check wrong results, doors and test strength before review (**PHASE**)
   - [x] `author-checks-differential` Run the chunk, module and graph-stage differential with no skip list
     - `pechunktest`'s chunk and module lists and `pegraphstagetest`'s seed, program count and option sets live in one file that both tests and the differential read.
     - A case's area is the source folders its kind names in the design, and a change touching one runs that kind first.
@@ -268,5 +268,5 @@ graph TD
     - A test covers how new cases are found, the marker, and a change to test files only.
   - [x] `author-checks-review-rules` Tell review what the checks own
     - `.github/review.md` names where each check's row is read, says a passing row is evidence the review cites instead of redoing its work, and says an area whose check failed, is missing or did not run is reviewed as before.
-  - [ ] `author-checks-behavior-measure` Measure the checks this phase adds
+  - [x] `author-checks-behavior-measure` Measure the checks this phase adds
     - The PR body gives the measured time of the differential, door and test strength rows in the PR's own CI run.
