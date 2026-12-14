@@ -542,4 +542,125 @@ return {
     remove(dir)
 end
 
+-- `reader` requires only `provider` and reads `provider.holder().p.x`, a field of
+-- a record held by the record `holder` returns. `inner` is the file that declares
+-- that record. Renaming the field has to recheck `reader` warm, with the error a
+-- fresh check reports.
+local function nestedFieldRenameIsCaught(inner, files)
+    files["nupp.lua"] = [[
+return {
+   include = {"src"},
+   build = {outDir = "out", entries = {"main"}},
+}
+]]
+    files["src/main.nupp"] = "local reader = require('reader')\nreturn reader.value()\n"
+    files[
+        "src/reader.nupp"
+    ] = table.concat(
+        {
+            "module reader",
+            "",
+            "local provider = require('provider')",
+            "",
+            "export function value(): integer",
+            "    return provider.holder().p.x",
+            "end",
+            "",
+        },
+        "\n"
+    )
+    local dir = tempProject(files)
+
+    local function errors(diags)
+        local codes = {}
+        for _, d in ipairs(diags) do
+            if d.severity == "error" then
+                codes[#codes + 1] = d.code
+            end
+        end
+
+        return table.concat(codes, ",")
+    end
+
+    local first = {}
+    testAssert.eq(project.check(dir, {diagnostics = first}), 0)
+    testAssert.eq(errors(first), "", "the project checks before the rename")
+
+    write(dir .. "/" .. inner, (files[inner]:gsub("x: integer", "z: integer"):gsub("x = 3", "z = 3")))
+    local warm = {}
+    assert(project.check(dir, {diagnostics = warm}) ~= 0, "the warm check rejects the stale field")
+    testAssert.eq(errors(warm), "NUPP2004", "the reader no longer has its field")
+
+    remove(dir)
+end
+
+function M.aFieldRenameTwoRecordsDownRechecksTheModuleThatReadsIt()
+    nestedFieldRenameIsCaught("src/shapes.nupp", {
+        [
+            "src/shapes.nupp"
+        ] = table.concat(
+            {
+                "module shapes",
+                "",
+                "export record Point",
+                "    x: integer",
+                "    y: integer",
+                "end",
+                "",
+                "export function origin(): Point",
+                "    return Point(x = 3, y = 9)",
+                "end",
+                "",
+            },
+            "\n"
+        ),
+        [
+            "src/provider.nupp"
+        ] = table.concat(
+            {
+                "module provider",
+                "",
+                "local shapes = require('shapes')",
+                "",
+                "export record Holder",
+                "    p: shapes.Point",
+                "end",
+                "",
+                "export function holder(): Holder",
+                "    return Holder(p = shapes.origin())",
+                "end",
+                "",
+            },
+            "\n"
+        ),
+    })
+end
+
+function M.aFieldRenameOfARecordTheProviderKeepsRechecksTheModuleThatReadsIt()
+    nestedFieldRenameIsCaught("src/provider.nupp", {
+        [
+            "src/provider.nupp"
+        ] = table.concat(
+            {
+                "module provider",
+                "",
+                "local record Point",
+                "    x: integer",
+                "    y: integer",
+                "end",
+                "",
+                "export record Holder",
+                "    p: Point",
+                "end",
+                "",
+                "export function holder(): Holder",
+                "    return Holder(p = Point(x = 3, y = 9))",
+                "end",
+                "",
+            },
+            "\n"
+        ),
+    })
+end
+
 return M
