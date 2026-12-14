@@ -205,12 +205,32 @@ end
 -- the records again (`evaluated`).
 local function emitter(d: any, rules: any): any
     return function(node: any, op: string, a: any, kind: string?): integer?
+        local outer = d.hooked
+        d.hooked = true
         local value = rules.emit(op, a, kind)
+        d.hooked = outer
         local at: any = {g = d.g, fn = d.owner, block = rules.block()}
         finalframe.record(at, node, op, a)
         service.recordArena(at, node, op, a)
 
         return value
+    end
+end
+
+-- The evaluator's own operations in unit `d` (`options.emitted`): its folded
+-- and materialized constants and its arithmetic, which no hook of the native
+-- profile emits, recorded as `emitter` records the profile's, against the
+-- checked statement they were emitted for, or the unit's body for the known
+-- values the builder materializes where no statement has run.
+local function own(d: any): any
+    return function(op: string, a: any, block: any, site: any): nil
+        if d.hooked then
+            return
+        end
+        local at: any = {g = d.g, fn = d.owner, block = block}
+        local node = site or d.owner.body
+        finalframe.record(at, node, op, a)
+        service.recordArena(at, node, op, a)
     end
 end
 
@@ -847,6 +867,7 @@ export function evaluated(owner: any, options: any, profile: any): any
         module = owner.scope.name,
         graph = g,
         externals = externals(d),
+        emitted = own(d),
         -- A call of a function of the unit's module is a leaf call, as
         -- checked source calls it.
         call = function(rules: any, callee: any, args: any, e: any): any

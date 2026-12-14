@@ -332,6 +332,9 @@ end
 --- its own for it, a merge of the one value, with a descriptor of its own.
 --- `graph.prune` renumbers the descriptors with the values. Without `options.merged`
 --- the builder builds no graph that holds one.
+---
+--- `options.emitted(op, args, block)`, when given, is told of every operation
+--- appended, the known values `finish` materializes among them.
 export function new(g: any, options: any?): any
     assert(#g.blocks == 0, "the builder makes every block")
     assert(g.map == nil, "map graphs are outside the builder")
@@ -471,6 +474,9 @@ export function emit(s: any, op: string, args: any, kind: string?, slot: integer
     end
     b.frame[#b.op] = s.frame
     s.emitted = s.emitted + 1
+    if s.options.emitted ~= nil then
+        s.options.emitted(op, args, b)
+    end
     if id ~= nil then
         s.defBlock[id] = b.id
     end

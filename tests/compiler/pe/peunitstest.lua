@@ -96,19 +96,10 @@ local CONSTRUCTS = {"nupp.runtime.core.cellservice.construct", "nupp.runtime.cor
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
 -- The units of the runtime the evaluator refuses, each with the start of
--- its refusal: `functiongraph` builds these, and the evaluator builds every
--- other unit. A count of built units would move with every unit the runtime
--- gains or loses, so the refused ones are named instead: a unit the
--- evaluator stops building is not here, and one it starts building, or one
--- the runtime no longer has, is taken out.
-local RECORDS = "evaluate: unsupported service that records its operations"
-local REFUSED = {
-    ["nupp.runtime.core.gueststep.step"] = "evaluate: unsupported handler ABI unit",
-    ["nupp.runtime.vm.collector.allocate"] = RECORDS,
-    ["nupp.runtime.vm.arena.open"] = RECORDS,
-    ["nupp.runtime.vm.arena.openWith"] = RECORDS,
-    ["nupp.runtime.vm.heap.allocRaw"] = RECORDS
-}
+-- its refusal: none. The evaluator builds every unit of the runtime, the
+-- step function's own handler unit and the services whose proofs record
+-- their operations among them, so no unit goes through `functiongraph`.
+local REFUSED = {}
 
 local routed
 
@@ -212,12 +203,77 @@ function M.everyUnitTakesOnePathAndTheSummaryCountsThem()
     table.sort(problems)
     assert(#problems == 0, "the evaluator's refusals changed:\n  " .. table.concat(problems, "\n  "))
     test.eq(made.functiongraph, refused, "the refused units are the named ones")
+    test.eq(made.functiongraph, 0, "no unit of the runtime goes through functiongraph")
     test.eq(made.evaluator, made.units - refused, "the evaluator builds every other unit")
     -- The closure is the runtime's own: every function it is entered at is
     -- one of the units counted.
     for _, root in ipairs(r.roots) do
         assert(seen[root], root .. " is not among the routed units")
     end
+end
+
+-- The sources the reviewed heap service producer
+-- (`nativeframecontract.buildHeapServices`) checks its snapshot against:
+-- its closure and the policy that lowers it.
+local HEAP_SOURCES = {
+    "src/nupp/runtime/vm/arena.nupp",
+    "src/nupp/runtime/vm/allocationsites.nupp",
+    "src/nupp/runtime/vm/heap.nupp",
+    "src/nupp/runtime/vm/collector.nupp",
+    "src/nupp/runtime/vm/marking.nupp",
+    "src/nupp/runtime/vm/gcweak.nupp",
+    "src/nupp/runtime/vm/gcfinal.nupp",
+    "src/nupp/runtime/vm/childwalk.nupp",
+    "src/nupp/runtime/vm/objectwalk.nupp",
+    "src/nupp/runtime/vm/objectconstruct.nupp",
+    "src/nupp/runtime/vm/backing.nupp",
+    "src/nupp/runtime/vm/weakentries.nupp",
+    "src/nupp/runtime/vm/weakindex.nupp",
+    "src/nupp/runtime/vm/objectweak.nupp",
+    "src/nupp/runtime/vm/objecthash.nupp",
+    "src/nupp/runtime/vm/objecttable.nupp",
+    "src/nupp/runtime/vm/values.nupp",
+    "src/nupp/runtime/core/pagemappings.nupp",
+    "src/nupp/runtime/core/servicescope.nupp",
+    "src/nupp/runtime/core/resourcejournal.nupp",
+    "src/nupp/runtime/core/cellservice.nupp",
+    "src/nupp/runtime/core/heapentry.nupp",
+    "src/nupp/runtime/core/rootentry.nupp",
+    "src/nupp/runtime/core/frameroots.nupp",
+    "src/nupp/runtime/core/frames.nupp",
+    "src/nupp/runtime/core/arena.nupp",
+    "src/nupp/runtime/vm/os.d.nupp",
+    "src/nupp/runtime/vm/intrinsics.d.nupp",
+    "src/nupp/compiler/vm/nativeservice.nupp",
+    "src/nupp/compiler/vm/nativeos.nupp"
+}
+
+-- The heap services built from a reviewed catalog, which waives no proof
+-- the way a test build's catalog does (`nativeservice.isTestGraph`): every
+-- unit goes through the evaluator, its graph is the one the producer
+-- issued, and it verifies with every dependent-root check in force.
+function M.reviewedHeapServicesBuildThroughTheEvaluator()
+    local root = assert(os.getenv("NUPP_COMPILER_ROOT"), "the test runner names the checkout")
+    local sources = {}
+    for _, path in ipairs(HEAP_SOURCES) do
+        sources[path] = assert(fs.readFile(root .. "/" .. path))
+    end
+    fs.mkdir(root .. "/build/core-heap-services")
+    assert(fs.writeFile(
+        root .. "/build/core-heap-services/snapshot.json",
+        require("serde.json").encodevalue({version = 1, target = "aarch64-apple-darwin", sources = sources})
+    ))
+    local finalframe = require("nupp.compiler.vm.nativeframecontract")
+    local built = finalframe.buildHeapServices()
+    finalframe.validateHeapServices(built)
+    local count = 0
+    for name, item in pairs(built.resolved) do
+        assert(units.taken(item.owner) == true, name .. ": " .. tostring(units.taken(item.owner)))
+        local ok, why = pcall(graph.verify, item.graph)
+        assert(ok, name .. ": " .. tostring(why))
+        count = count + 1
+    end
+    assert(count > 0, "the reviewed catalog has heap services")
 end
 
 function M.evaluatedUnitsVerifyAndSelect()

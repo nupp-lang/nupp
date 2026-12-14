@@ -3716,6 +3716,9 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         if s.line then
             builder.position(b, s.line, s.col)
         end
+        if s.node ~= nil then
+            ev.site = s.node
+        end
         if ev.cleanups ~= nil and open == nil then
             open = cleanups.depth(ev)
             -- Owners declared before a statement of the body itself, outside
@@ -4021,7 +4024,12 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
         materialize = function(_: any, x: any): integer
             return materialize(ev, x)
         end,
-        merged = ev.unit ~= nil and ev.unit.merged or nil
+        merged = ev.unit ~= nil and ev.unit.merged or nil,
+        -- A unit is told of each operation with the checked statement it
+        -- was emitted for (`options.emitted`).
+        emitted = options.emitted ~= nil and function(op: string, args: any, block: any): nil
+            options.emitted(op, args, block, ev.site)
+        end or nil
     })
     ev.b = b
     if fn.line then

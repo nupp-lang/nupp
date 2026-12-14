@@ -248,10 +248,12 @@ evaluateStep = function(m: Module, opcode: integer?, session: any, stepOwner: an
             -- A helper of the step module that calls the runtime is a leaf
             -- call, as checked source calls its helpers: a failure exit of a
             -- call it makes is its own, and only step's own graph may end in
-            -- one. A helper of primitives alone is evaluated in place.
+            -- one. A helper of primitives alone is evaluated in place in a
+            -- handler; the step function's own unit, which takes every arm,
+            -- calls each helper, as `functiongraph` lowers the unit.
             call = function(rules: any, fn: any, args: any, e: any): any
                 local callee = owners[fn.name]
-                if callee ~= nil and callee ~= stepOwner and callsRuntime(fn) then
+                if callee ~= nil and callee ~= stepOwner and (opcode == nil or callsRuntime(fn)) then
                     return lowered(d, rules, args, e)
                 end
 
