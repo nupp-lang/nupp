@@ -2,7 +2,7 @@
 
 Measured on 2026-12-12 at core-dev
 [`499729b65`](https://github.com/nupp-lang/nupp/tree/499729b65) for
-[the edge-keyed compile cache](../../specs/todo/compiler/edge-keyed-compile-cache.md).
+[the edge-keyed compile cache](../../specs/done/compiler/edge-keyed-compile-cache.md).
 Host: Apple M5 Pro, 18 cores, 48 GiB, macOS 26.7.3. Every run held the
 machine's lock for heavy Nupp work, so no other build or suite ran beside it.
 One trial per case, so differences of a few seconds are noise.
