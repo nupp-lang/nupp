@@ -35,7 +35,7 @@ const compiled = require("nupp.runtime.core.compiledcode")
 const catalog = require("nupp.runtime.core.guestcatalog")
 
 --- The back edges a header takes before it is hot.
-export const THRESHOLD: uint64 = 64ULL
+const THRESHOLD: uint64 = 64ULL
 
 --- Services.jit before the JIT is asked for, and once it is found off;
 --- otherwise it is the address of its guestscope.Tiering. They are
@@ -53,16 +53,16 @@ export const OFF: uint64 = 1ULL
 --- the compiler's answer, which is 0 until it has one, REFUSED, or the
 --- address of the pages it filled, with their bytes; and the number of the
 --- record that holds the function's closure (compiledcode.hold).
-export const RECORD_BYTES: uint64 = 64ULL
+const RECORD_BYTES: uint64 = 64ULL
 
 export const RECORD_PC: int64 = 0
-export const RECORD_STATE: int64 = 8
+const RECORD_STATE: int64 = 8
 export const RECORD_CODE: int64 = 16
 export const RECORD_COUNT: int64 = 24
 export const RECORD_CONTEXT: int64 = 32
 export const RECORD_ANSWER: int64 = 40
 export const RECORD_ANSWER_BYTES: int64 = 48
-export const RECORD_HELD: int64 = 56
+const RECORD_HELD: int64 = 56
 
 --- The answer of a compiler that will not compile the loop.
 export const REFUSED: uint64 = 1ULL
