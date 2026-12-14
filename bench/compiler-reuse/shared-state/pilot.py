@@ -15,7 +15,6 @@ import hashlib
 import json
 import math
 import os
-import random
 import statistics
 import subprocess
 import sys
@@ -186,17 +185,17 @@ if not summarize_only:
     samples.close()
 
 
-def bootstrap(values_by_session, rounds=2000):
-    """Median of per-session medians with a 95% interval, resampling sessions."""
+def session_range(values_by_session):
+    """Median of per-session medians, and the lowest and highest of them.
+
+    This is the range of the sessions run, not a confidence interval: two
+    sessions are too few to estimate one.
+    """
     medians = [statistics.median(v) for v in values_by_session]
-    rng = random.Random(7)
-    draws = sorted(
-        statistics.median(rng.choice(medians) for _ in medians) for _ in range(rounds)
-    )
     return {
         "median": statistics.median(medians),
-        "low": draws[int(rounds * 0.025)],
-        "high": draws[int(rounds * 0.975)],
+        "low": min(medians),
+        "high": max(medians),
     }
 
 
@@ -218,7 +217,7 @@ for work in config["workloads"]:
             sessions = [[r["totalMs"] for r in mine if r["pair"] == p] for p in range(pairs)]
             totals = sorted(r["totalMs"] for r in mine)
             entry[route] = {
-                "loopMs": bootstrap(sessions),
+                "loopMs": session_range(sessions),
                 "p95Ms": totals[math.ceil(0.95 * len(totals)) - 1],
                 "steps": {
                     step: statistics.median(r[step] for r in mine)
@@ -233,8 +232,8 @@ for work in config["workloads"]:
             b = statistics.median(r["totalMs"] for r in measured if r["route"] == "direct" and r["pair"] == p)
             ratios.append([a / b])
             savings.append([a - b])
-        entry["speedup"] = bootstrap(ratios)
-        entry["savingMs"] = bootstrap(savings)
+        entry["speedup"] = session_range(ratios)
+        entry["savingMs"] = session_range(savings)
         # The same answers from both routes, per variant.
         agree = {}
         for variant in (0, 1):

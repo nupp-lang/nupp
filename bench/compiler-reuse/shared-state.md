@@ -72,9 +72,11 @@ edits.
 Times are milliseconds per loop. `pilot` is two session pairs on Nupp's
 project, two measured cycles each after one warmup cycle, with the routes in
 alternating order. `probe` is one pair over both workloads, run first to develop
-the harness. Loop medians are of per-session medians, with a 95% bootstrap
-interval over sessions, so the one-pair probe has no spread. The design's ten
-pairs of twenty cycles belong to the sharing pilot's verdict; a one-shot loop
+the harness. Loop medians are of per-session medians, and the parentheses give
+the range of the sessions: the lowest and highest of their medians. Two
+sessions are too few for a confidence interval, and the one-pair probe has no
+spread. The design's ten pairs of twenty cycles belong to the sharing pilot's
+verdict; a one-shot loop
 on Nupp's project takes over a minute, and a 15-times gap does not need them
 to show it clears a two-times target.
 
