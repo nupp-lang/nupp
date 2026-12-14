@@ -194,7 +194,7 @@ calls, indexes a table or leaves through a library call on every turn is
 refused and stays interpreted; and without the variable nothing is asked
 for.
 
-Nanoseconds per iteration of six source loops in such a program, the
+Nanoseconds per iteration of seven source loops in such a program, the
 least of 3 runs of 3,000,000 iterations, Apple M5 Pro, with other work
 on the machine. The interpreter is the derived handlers through the owned
 backend, as the bundle runtime has them. "Integers" is `options.integers`.
@@ -202,18 +202,24 @@ Compile time is one loop's, the compiler running as bytecode.
 
 | loop | interpreted | tiered up | tiered up, integers | interpreted / tiered up | compile ms |
 | --- | --- | --- | --- | --- | --- |
-| toggle | 10.09 | 3.04 | 2.21 | 3.31 | 428 |
-| moves | 10.44 | 3.37 | 2.22 | 3.10 | 555 |
-| branchy | 12.84 | 4.64 | 3.07 | 2.77 | 367 |
-| sum | 12.62 | 3.91 | 2.54 | 3.23 | 341 |
-| sums | 71.05 | 65.43 | 75.66 | 1.09 | 490 |
-| floats | 18.73 | 7.12 | 16.70 | 2.63 | 463 |
+| toggle | 9.67 | 3.25 | 2.34 | 2.98 | 438 |
+| moves | 10.95 | 3.27 | 2.28 | 3.35 | 560 |
+| branchy | 13.10 | 3.96 | 3.12 | 3.31 | 379 |
+| sum | 12.82 | 4.34 | 2.55 | 2.95 | 351 |
+| sums | 73.10 | 67.22 | 76.09 | 1.09 | 510 |
+| narrow | 15.90 | 4.95 | 3.04 | 3.22 | 516 |
+| floats | 18.60 | 6.52 | 17.15 | 2.85 | 487 |
 
 These loops are Nupp source, so they are longer than the bytecode loops
 of the same names below and their times do not compare with those. `sums`
-spends its time in the helper that boxes an integer past 48 bits, on both
-sides. `floats` under `options.integers` leaves to the interpreter at
-each float operand.
+carries its second sum past 48 bits after about 93,000 turns, and every
+turn from there makes a heap integer (`coreintegers.make`): under
+`NUPP_ALLOCATION_STATS=1` the program counts 5.81 million of them, one a
+turn over the loop's two timed runs. `narrow` is `sums` with a second
+value that stays under 48 bits, so the boxing turn costs about 57
+nanoseconds interpreted and 62 tiered up, and it is what `sums` spends
+its time on either way. `floats` under `options.integers` leaves to the
+interpreter at each float operand.
 
 What tier-up does not do yet: no build step produces a kit, so no program
 outside `petieruptest` tiers up; the compiler runs on the task that polls it
