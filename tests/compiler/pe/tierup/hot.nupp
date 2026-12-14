@@ -164,6 +164,17 @@ local function refused(n: integer): number
     return s
 end
 
+-- A loop like `integers`' in a function a binary chunk made
+-- (tests/compiler/pe/tierup/loaded.nupp, at NUPP_TIERUP_CHUNK). It never
+-- asks for code (partial-evaluation compiler, Decision 16).
+local chunkFile = assert(io.open(assert(os.getenv("NUPP_TIERUP_CHUNK")), "rb"))
+local chunked: any = assert(load(chunkFile:read("a") as string, "=loaded", "b"))
+chunkFile:close()
+
+local function loaded(n: integer): number
+    return chunked(n) as number
+end
+
 local PROGRAMS: {
     {any}
 } = {
@@ -178,7 +189,8 @@ local PROGRAMS: {
     {"tables", tables, 400, 150},
     {"texts", texts, 1000, 400},
     {"counted", counted, 600, 250},
-    {"refused", refused, 300, 100}
+    {"refused", refused, 300, 100},
+    {"loaded", loaded, 1000, 37}
 }
 
 local function kit(): any
@@ -212,8 +224,20 @@ for index, program in ipairs(PROGRAMS) do
     local first = run(program[3] as integer)
     if state ~= nil then
         local before = state.compiled as integer
-        tierup.poll(state)
-        io.stderr:write("tierup loops of ", program[1] as string, " ", tostring(state.compiled - before), "\n")
+        local refusals = #state.refusals
+        local asked = tierup.poll(state)
+        io.stderr:write(
+            "tierup loops of ",
+            program[1] as string,
+            " ",
+            tostring(state.compiled - before),
+            " of ",
+            tostring(asked),
+            "\n"
+        )
+        for at = refusals + 1, #state.refusals do
+            io.stderr:write("tierup refused in ", program[1] as string, ": ", state.refusals[at] as string, "\n")
+        end
     end
     local second = run(program[3] as integer)
     local third = run(program[3] as integer)

@@ -8,8 +8,9 @@
 -- graph-stage code lowered by the owned backend, and the header's next back
 -- edge publishes that code and enters it. Every loop answers what the
 -- interpreter answers for it, a loop the compiler has no graph for is
--- refused and stays interpreted, and without the variable nothing is asked
--- for and nothing compiles.
+-- refused and stays interpreted, a loop in a function a loaded chunk made
+-- never asks, and without the variable nothing is asked for and nothing
+-- compiles.
 --
 -- `NUPP_PE_MEASURE=1 ./bin/nupp test petieruptest` also times the loops of
 -- tests/compiler/pe/tierup/measure.nupp both ways and writes
@@ -237,8 +238,11 @@ end
 -- as the bundle the bridge runs with the bundle runtime, and the kit its
 -- compiler needs for that runtime (nupp.compiler.pe.tierup): the handler
 -- graphs, and where the linked runtime has what their code calls.
-local function program(fixture)
+local function program(fixture, chunk)
     local case = guestbuild.declareProgram(fixture)
+    -- A chunk compiles before the runtime's selection, as the guest
+    -- runner's do.
+    local chunkProgram = chunk and guestbuild.chunk(paths.root .. "/" .. chunk, guestbuild.version(case))
     -- As the producer makes a bundle of the bundle runtime
     -- (nupp.core.guestprogramproducer), with the link kept: the kit names
     -- places in it.
@@ -288,7 +292,7 @@ local function program(fixture)
         options = {speculate = true}
     }
 
-    return bundle, kit
+    return bundle, kit, chunkProgram and writer.chunk(chunkProgram, source.scopes)
 end
 
 -- One run of the bundle at `dir`: its status, its result word (nil when it
@@ -300,10 +304,11 @@ local function run(tool, dir, jit, options)
     os.remove(dir .. "/out.bin")
     local status, text = shellRun(
         (
-            "%s GC_STATS=1 NUPP_TIERUP_KIT=%s %s %s %s %s %s"
+            "%s GC_STATS=1 NUPP_TIERUP_KIT=%s NUPP_TIERUP_CHUNK=%s %s %s %s %s %s"
         ):format(
             jit and "env NUPP_CORE_JIT=1" or "env -u NUPP_CORE_JIT",
             quote(dir .. "/" .. (options and options.kit or "kit.bin")),
+            quote(dir .. "/loaded.chunk"),
             options and options.environment or "",
             quote(tool),
             quote(dir .. "/program.bundle"),
@@ -324,8 +329,9 @@ local function run(tool, dir, jit, options)
         refusals[#refusals + 1] = why
     end
     local loops = {}
-    for name, count in text:gmatch("tierup loops of (%S+) (%d+)") do
-        loops[name] = tonumber(count)
+    local asked = {}
+    for name, count, of in text:gmatch("tierup loops of (%S+) (%d+) of (%d+)") do
+        loops[name], asked[name] = tonumber(count), tonumber(of)
     end
 
     return {
@@ -336,7 +342,8 @@ local function run(tool, dir, jit, options)
         entered = tonumber(text:match("gc jitenter (%d+)")),
         answered = tonumber(text:match("tierup compiled (%d+)")),
         refusals = refusals,
-        loops = loops
+        loops = loops,
+        asked = asked
     }
 end
 
@@ -351,11 +358,14 @@ end
 -- A directory that holds `fixture` built: `program.bundle`, `kit.bin`, and
 -- `lib`, where a bundle loads libffi from for its `cdef` calls
 -- (`nupp.runtime.core.foreignabi`). Answers it with the kit.
-local function staged(fixture)
-    local bundle, kit = program(fixture)
+local function staged(fixture, chunk)
+    local bundle, kit, chunkBytes = program(fixture, chunk)
     local dir = directory()
     write(dir .. "/program.bundle", bundle)
     write(dir .. "/kit.bin", background.encode(kit))
+    if chunkBytes then
+        write(dir .. "/loaded.chunk", chunkBytes)
+    end
     local status, output = shellRun("sh " .. quote(paths.root .. "/scripts/native-libraries") .. " libffi")
     assert(status == 0, "libffi did not build: " .. output)
     local prefix = assert(output:match("([^\r\n]+)\r?\n?$"))
@@ -478,7 +488,7 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
     if not supported() then
         return
     end
-    local dir = staged("tests/compiler/pe/tierup/hot")
+    local dir = staged("tests/compiler/pe/tierup/hot", "tests/compiler/pe/tierup/loaded")
     local tool = bridge()
     local interpreted, tiered = run(tool, dir, false), run(tool, dir, true)
     test.eq(interpreted.status, 0, "interpreted: " .. interpreted.text)
@@ -486,12 +496,13 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
     test(interpreted.result ~= nil, "the program answers")
     test.eq(tiered.result, interpreted.result, "the two ways agree: " .. tiered.text)
     -- The low bits count the loops whose later runs repeated the first.
-    test.eq(interpreted.result & 15, 12, "every interpreted loop repeats itself")
-    test.eq(tiered.result & 15, 12, "every tiered loop repeats itself: " .. tiered.text)
+    test.eq(interpreted.result & 15, 13, "every interpreted loop repeats itself")
+    test.eq(tiered.result & 15, 13, "every tiered loop repeats itself: " .. tiered.text)
     test.eq(interpreted.compiled, nil, "nothing counts without NUPP_CORE_JIT=1")
     test.eq(interpreted.answered, nil, "nothing is asked for without NUPP_CORE_JIT=1")
     -- The programs whose loops are of opcodes the kit has graphs for get
-    -- code; the others leave the kit on every turn or at the header.
+    -- code; the others leave the kit on every turn or at the header, and
+    -- `loaded`'s loop, which a loaded chunk made, never asks.
     local compiles = {
         integers = true,
         floats = true,
@@ -513,7 +524,8 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
         "tables",
         "texts",
         "counted",
-        "refused"
+        "refused",
+        "loaded"
     }) do
         local count = tiered.loops[name]
         test(count ~= nil, name .. " says how many of its loops got code: " .. tiered.text)
@@ -523,7 +535,8 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
             name .. " gets code only where the kit holds its loop: " .. tiered.text
         )
     end
-    test((tiered.answered or 0) >= 8, "the compiler answers the hot loops with code: " .. tiered.text)
+    test.eq(tiered.asked.loaded, 0, "a loaded chunk's loop asks for nothing: " .. tiered.text)
+    test((tiered.answered or 0) >= 7, "the compiler answers the hot loops with code: " .. tiered.text)
     test.eq(tiered.compiled, tiered.answered, "the runtime publishes what the compiler answered: " .. tiered.text)
     test((tiered.entered or 0) > 1000, "later back edges enter the code: " .. tiered.text)
     local refused = {}
@@ -532,7 +545,7 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
     end
     test(refused["the header's opcode has no handler graph"], "a header with no graph is refused: " .. tiered.text)
     test(refused["no loop is left in the code"], "a loop that leaves on every turn is refused: " .. tiered.text)
-    discard(dir, {"program.bundle", "kit.bin", "in.bin", "out.bin"})
+    discard(dir, {"program.bundle", "kit.bin", "loaded.chunk", "in.bin", "out.bin"})
 end
 
 -- The loops of tests/compiler/pe/tierup/measure.nupp, timed interpreted

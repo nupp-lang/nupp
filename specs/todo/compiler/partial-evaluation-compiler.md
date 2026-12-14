@@ -227,14 +227,14 @@ No build step produces a kit, so only a program handed one tiers up, and
 `petieruptest` is the one place that makes one, from the bundle it links.
 It makes a kit for `K`, `Move`,
 `Nil`, `Not`, `Add`, `Sub`, `Mul`, `Mod`, `Lt`, `Le`, `Eq`, `Jmp`,
-`JmpIf`, `JmpIfNot` and `GetCell`, builds a program of twelve loops with
-the compiler in it, and runs it on the bridge with and without the
+`JmpIf`, `JmpIfNot` and `GetCell`, builds a program of thirteen loops
+with the compiler in it, and runs it on the bridge with and without the
 variable. The two runs give one answer. The loops of seven of the
 programs are compiled, published and entered from their back edges, and
 the program names them; a loop that calls, indexes a table or leaves
 through a library call on every turn is refused and stays interpreted;
-and without the variable nothing is asked for. A function a loaded chunk
-made never asks (Decision 16).
+a loop in a function a loaded binary chunk made never asks (Decision
+16); and without the variable nothing is asked for.
 
 Nanoseconds per iteration of seven source loops in such a program, the
 least of 3 runs of 3,000,000 iterations, Apple M5 Pro, with other work
@@ -276,7 +276,9 @@ outside `petieruptest` tiers up; the compiler runs on the task that polls it
 and not on a worker; a request is answered on the lane that made it; a
 loop holding a call, a table access or a library call exits at it; no
 profile picks `options.integers`; loading code invalidates no compiled
-loop; and only ARM64 has a backend.
+loop; a header whose 16 slots in the 1,024 header records are all held
+by other headers never counts, and in a program that carries the
+compiler its loops take many of them; and only ARM64 has a backend.
 
 #### Against clang
 
