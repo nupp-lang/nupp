@@ -1368,10 +1368,13 @@ export function callInput(sig: any, index: integer, descriptor: any, access: any
     local dependency = origins[descriptor].dependency
     if access and dependency == nil then
         validateField(access)
-        need(
-            access.storage == descriptor and callArgument(sig, index, access.node),
-            "dependent call field source differs"
-        )
+        -- A field read lends its receiver's roots only to the call it is
+        -- written in. One carried to the call through a binding into a
+        -- later block, as the evaluator's builder carries a descriptor,
+        -- lends none, as none passes `functiongraph`'s merge of the binding.
+        if access.storage ~= descriptor or not callArgument(sig, index, access.node) then
+            return false
+        end
         dependency = origins[access.receiver].dependency
     end
 
