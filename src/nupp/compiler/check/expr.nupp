@@ -2262,16 +2262,31 @@ function expr.install(c: state.Checker): nil
         end
         -- What the syntactic pass says the call writes, as paths from the bindings
         -- at this call site.
-        mutationSummaries.eachWrite(summaries, node, function(writtenKey, below)
-            c.callMayMutate = true
-            if below then
-                c.callMutationRoots = c.callMutationRoots or {}
-                c.callMutationRoots[writtenKey] = true
-            else
-                c.callMutatedNames = c.callMutatedNames or {}
-                c.callMutatedNames[writtenKey] = true
+        mutationSummaries.eachWrite(
+            summaries,
+            node,
+            function(writtenKey, below)
+                c.callMayMutate = true
+                if below then
+                    c.callMutationRoots = c.callMutationRoots or {}
+                    c.callMutationRoots[writtenKey] = true
+                else
+                    c.callMutatedNames = c.callMutatedNames or {}
+                    c.callMutatedNames[writtenKey] = true
+                end
+            end,
+            function(root, index)
+                c.callMayMutate = true
+                local sets = c.callMutationSets or {}
+                c.callMutationSets = sets
+                for _, set in ipairs(sets) do
+                    if set.root == root and set.index == index then
+                        return
+                    end
+                end
+                sets[#sets + 1] = mutationSummaries.WriteSet(root = root, index = index)
             end
-        end)
+        )
         if suspends or (unknown or syntactic and syntactic.unknown) and CONSERVATIVE_UNKNOWN then
             -- Whatever runs may assign any name a function literal in this file
             -- captures, and any name from an enclosing function that the file

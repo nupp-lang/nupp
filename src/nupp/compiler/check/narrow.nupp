@@ -67,7 +67,43 @@ export type Facts = {
 export type Cleared = {
     whole: {[string]: boolean},
     below: {[string]: boolean},
-    entries: {[any]: boolean}
+    entries: {[any]: boolean},
+
+    --- What was forgotten through a callee's indexed paths, with whether the
+    --- paths it writes whole were among them.
+    sets: {{
+        set: mutation.WriteSet,
+        whole: boolean
+    }}?
+}
+
+--- Where a set's paths begin here: the binding, what it was copied from,
+--- and each copy that speaks for it or for something its paths lead through.
+local type Spelling = {
+    --- The path the set's paths are read beneath.
+    base: string,
+
+    --- What a path holds before the part this spelling reads, for a copy
+    --- of something beneath the binding.
+    lead: string,
+
+    --- Whether a path has to name a field beneath `base`.
+    named: boolean,
+
+    --- The copy the spelling goes through, when a path written beneath
+    --- reaches it.
+    belowCopy: string?
+}
+
+local type Plan = {
+    set: mutation.WriteSet,
+
+    --- Whether the paths the set writes whole are forgotten.
+    whole: boolean,
+
+    --- Whether the paths it writes beneath are.
+    below: boolean,
+    spellings: {Spelling}
 }
 
 export type Ops = {
@@ -491,6 +527,219 @@ export function install(c: state.Checker): Ops
         end
     end
 
+    -- A callee that walks a recursive value hands a call thousands of paths
+    -- (`mutation.WriteSet`). Spelling each one out to forget it visits every
+    -- scope once a path, and almost none of them names anything known here.
+    -- The other way round is as good while the copies stand: forgetting
+    -- narrowed facts is the same whatever order the paths come in, and only a
+    -- copy that stops speaking partway changes what a later path reaches. So
+    -- each set is planned first, every spelling its paths may have here; a
+    -- call that would silence a copy is spelled out as before; and any other
+    -- asks each narrowed fact whether a write reaches it.
+
+    --- Plans `sets`, resolving the names a spelled-out path would. At a call
+    --- a path written beneath is forgotten whatever its binding; a block
+    --- about to run again forgets only what a visible binding roots.
+    local function planSets(sets: {mutation.WriteSet}, forCall: boolean): {Plan}
+        local plans: {Plan} = {}
+        for _, set in ipairs(sets) do
+            local root, index = set.root, set.index
+            local hasWhole, hasBelow = next(index.whole) ~= nil, next(index.below) ~= nil
+            local visible = (hasWhole or hasBelow and not forCall) and c.lookupEntry(root) ~= nil
+            local whole = hasWhole and visible
+            local below = hasBelow and (forCall or visible)
+            local spellings: {Spelling} = {}
+            if whole or below then
+                spellings[1] = {base = root, lead = "", named = false}
+                local aliased = facts.aliasTarget(root)
+                if aliased then
+                    spellings[2] = {base = aliased as string, lead = "", named = false}
+                end
+                local canonical: string = aliased or root
+                local sc = c.scope
+                local seen: {[string]: boolean} = {}
+                while sc and c.aliasCount ~= 0 do
+                    local aliases = sc.aliases
+                    if aliases then
+                        local vars = sc.vars
+                        for name in pairs(aliases) do
+                            local entry = vars[name]
+                            local aliasPath = entry and entry.aliasPath
+                            if aliasPath and not seen[name] then
+                                seen[name] = true
+                                local origin: string = facts.aliasTarget(name) or aliasPath
+                                if origin == canonical then
+                                    spellings[
+                                        #spellings + 1
+                                    ] = {
+                                        base = name,
+                                        lead = "",
+                                        named = true,
+                                        belowCopy = below and index.belowNamed and name or nil,
+                                    }
+                                elseif beneath(canonical, origin) then
+                                    spellings[
+                                        #spellings + 1
+                                    ] = {
+                                        base = name .. canonical:sub(#origin + 1),
+                                        lead = "",
+                                        named = false,
+                                        belowCopy = below and name or nil,
+                                    }
+                                elseif beneath(origin, canonical) then
+                                    local lead = origin:sub(#canonical + 1)
+                                    if index.wholeAbove[lead] or index.belowAbove[lead] then
+                                        spellings[
+                                            #spellings + 1
+                                        ] = {
+                                            base = name,
+                                            lead = lead,
+                                            named = true,
+                                            belowCopy = below and index.belowAbove[lead] and name or nil,
+                                        }
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    sc = sc.parent
+                end
+            end
+            plans[#plans + 1] = {set = set, whole = whole, below = below, spellings = spellings}
+        end
+
+        return plans
+    end
+
+    --- Whether every visible copy still speaks for what it was copied from once
+    --- the paths in `whole`, `below` and `plans` are forgotten, in whatever
+    --- order: none is a copy of a written path or of anything beneath one.
+    local function copiesStand(
+        whole: {[string]: boolean},
+        below: {[string]: boolean},
+        plans: {Plan},
+        forCall: boolean
+    ): boolean
+        if c.aliasCount == 0 then
+            return true
+        end
+        local copies: {{
+            name: string,
+            from: string
+        }} = {}
+        local sc = c.scope
+        while sc do
+            local aliases = sc.aliases
+            if aliases then
+                local vars = sc.vars
+                for name in pairs(aliases) do
+                    local entry = vars[name]
+                    local from = entry and entry.aliasPath
+                    if from then
+                        copies[#copies + 1] = {name = name, from = from as string}
+                    end
+                end
+            end
+            sc = sc.parent
+        end
+        if #copies == 0 then
+            return true
+        end
+
+        -- Whether some copy was made from beneath `key`.
+        local function copiedBelow(key: string): boolean
+            for _, copy in ipairs(copies) do
+                if beneath(copy.from, key) then
+                    return true
+                end
+            end
+
+            return false
+        end
+
+        for key in pairs(whole) do
+            if c.lookupEntry(key:match("^[^.]+") or key) then
+                for _, copy in ipairs(copies) do
+                    if copy.name == key or copy.from == key or beneath(copy.from, key) then
+                        return false
+                    end
+                end
+            end
+        end
+        for key in pairs(below) do
+            if forCall then
+                if copiedBelow(key) then
+                    return false
+                end
+                for _, copy in ipairs(copiesOf(key)) do
+                    if copiedBelow(copy.name) then
+                        return false
+                    end
+                end
+            elseif not whole[key] and c.lookupEntry(key:match("^[^.]+") or key) and copiedBelow(key) then
+                return false
+            end
+        end
+        for _, plan in ipairs(plans) do
+            local root, index = plan.set.root, plan.set.index
+            for _, copy in ipairs(copies) do
+                if beneath(copy.from, root)
+                    and mutation.touches(index, "", copy.from:sub(#root + 1), plan.whole, plan.below)
+                then
+                    return false
+                end
+            end
+            if forCall then
+                for _, spelling in ipairs(plan.spellings) do
+                    if spelling.belowCopy and copiedBelow(spelling.belowCopy as string) then
+                        return false
+                    end
+                end
+            end
+        end
+
+        return true
+    end
+
+    --- Forgets every narrowed fact a write in `plans` reaches.
+    local function forgetPlanned(plans: {Plan}): nil
+        local sc = c.scope
+        while sc do
+            local narrowed = sc.narrowed
+            if narrowed then
+                for key in pairs(narrowed) do
+                    local reached = false
+                    for _, plan in ipairs(plans) do
+                        local index = plan.set.index
+                        for _, spelling in ipairs(plan.spellings) do
+                            local base = spelling.base
+                            if beneath(key, base)
+                                and mutation.touches(
+                                    index,
+                                    spelling.lead,
+                                    key:sub(#base + 1),
+                                    plan.whole,
+                                    plan.below,
+                                    spelling.named
+                                )
+                            then
+                                reached = true
+                                break
+                            end
+                        end
+                        if reached then
+                            break
+                        end
+                    end
+                    if reached then
+                        narrowed[key] = nil
+                    end
+                end
+            end
+            sc = sc.parent
+        end
+    end
+
     local summaries: mutation.Summaries? = nil
     function facts.summaries()
         if not summaries then
@@ -504,7 +753,24 @@ export function install(c: state.Checker): Ops
         if not block then
             return
         end
-        local whole, below = mutation.writtenRoots(facts.summaries(), block)
+        local sets: {mutation.WriteSet} = {}
+        local whole, below = mutation.writtenRoots(facts.summaries(), block, sets)
+        local plans: {Plan}? = nil
+        if #sets > 0 then
+            plans = planSets(sets, false)
+            if not copiesStand(whole, below, plans as {Plan}, false) then
+                plans = nil
+                for _, set in ipairs(sets) do
+                    mutation.spell(set.root, set.index, function(key: string, under: boolean): nil
+                        if under then
+                            below[key] = true
+                        else
+                            whole[key] = true
+                        end
+                    end)
+                end
+            end
+        end
         for key in pairs(whole) do
             if c.lookupEntry(key:match("^[^.]+") or key) then
                 facts.clearWrite(key)
@@ -516,6 +782,9 @@ export function install(c: state.Checker): Ops
                 facts.clearWrite(key, true)
                 facts.clearAliasesBelow(key)
             end
+        end
+        if plans then
+            forgetPlanned(plans as {Plan})
         end
     end
 
@@ -589,6 +858,39 @@ export function install(c: state.Checker): Ops
 
     function facts.invalidateForCall()
         local cleared: Cleared = {whole = {}, below = {}, entries = {}}
+        local sets: {mutation.WriteSet}? = c.callMutationSets
+        c.callMutationSets = nil
+        local plans: {Plan}? = nil
+        if sets then
+            plans = planSets(sets as {mutation.WriteSet}, true)
+            if not copiesStand(c.callMutatedNames or {}, c.callMutationRoots or {}, plans as {Plan}, true) then
+                plans = nil
+                local roots: {[string]: boolean} = c.callMutationRoots or {}
+                local names: {[string]: boolean} = c.callMutatedNames or {}
+                c.callMutationRoots, c.callMutatedNames = roots, names
+                for _, set in ipairs(sets as {mutation.WriteSet}) do
+                    mutation.spell(set.root, set.index, function(key: string, under: boolean): nil
+                        if under then
+                            roots[key] = true
+                        else
+                            names[key] = true
+                        end
+                    end)
+                end
+            end
+        end
+        if plans then
+            local kept: {{
+                set: mutation.WriteSet,
+                whole: boolean
+            }} = {}
+            for _, plan in ipairs(plans as {Plan}) do
+                if plan.whole or plan.below then
+                    kept[#kept + 1] = {set = plan.set, whole = plan.whole}
+                end
+            end
+            cleared.sets = kept
+        end
         for key in pairs(c.callMutationRoots or {}) do
             cleared.below[key] = true
             facts.clearWrite(key, true)
@@ -608,6 +910,9 @@ export function install(c: state.Checker): Ops
             end
         end
         c.callMutatedNames = nil
+        if plans then
+            forgetPlanned(plans as {Plan})
+        end
         for mutated in pairs(c.callMutatedEntries or {}) do
             cleared.entries[mutated] = true
             if mutated.definition then
@@ -634,13 +939,26 @@ export function install(c: state.Checker): Ops
     -- A condition that both tests a reference and calls something that writes it
     -- proves nothing about it: the write may come after the test.
     function facts.withoutCleared(map, cleared)
-        if not cleared or not next(cleared.whole) and not next(cleared.below) and not next(cleared.entries) then
+        if not cleared
+            or not next(cleared.whole)
+            and not next(cleared.below)
+            and not next(cleared.entries)
+            and not (cleared.sets and cleared.sets[1])
+        then
             return map
         end
         local out = {}
         for key, t in pairs(map) do
             local plain = key:match("^@coroutine:(.+)$") or key
             local keep = true
+            for _, written in ipairs(cleared.sets or {}) do
+                local root = written.set.root
+                if beneath(plain, root)
+                    and mutation.touches(written.set.index, "", plain:sub(#root + 1), written.whole, true)
+                then
+                    keep = false
+                end
+            end
             for whole in pairs(cleared.whole) do
                 if plain == whole or plain:sub(1, #whole + 1) == whole .. "." then
                     keep = false
