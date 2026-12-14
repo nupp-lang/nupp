@@ -153,6 +153,7 @@ local function readLines(path)
     return out
 end
 
+-- base-passes: it holds two lowerings to each other, which agree on this base
 function M.everyCaseAgreesWithinTheCap()
     local all = {}
     for _, case in ipairs(cases.CHUNKS) do
@@ -227,6 +228,7 @@ local function fakes(ids)
     return out
 end
 
+-- base-passes: it tests the differential's own order, which lives in tests/
 function M.theCapRunsTouchedAreasFirstAndListsWhatItDidNotReach()
     test.eq(next(differential.touched({"src/nupp/compiler/s0/nativegraph.nupp"})), "graphstage")
     local touched = differential.touched({"src/nupp/compiler/vm/functiongraph.nupp", "docs/x.md"})
@@ -261,6 +263,7 @@ function M.theCapRunsTouchedAreasFirstAndListsWhatItDidNotReach()
     test.eq(#report.notReached, 0)
 end
 
+-- base-passes: it tests the differential's own skip rules, which live in tests/
 function M.aSkipNeedsAReasonAndFailsOnceItsCasePasses()
     local all = fakes({"chunk:bad", "chunk:good", "module:fine"})
     local report = differential.run(all, {skips = {["chunk:bad"] = "routed loses the sign"}})
