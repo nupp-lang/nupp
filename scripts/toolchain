@@ -901,7 +901,16 @@ deterministic_archive() {
     archive_source=$1
     archive_output=$2
     archive_staging=$(mktemp -d "${TMPDIR:-/tmp}/nupp-archive.XXXXXX") || return 1
-    cp -R "$archive_source/." "$archive_staging/" || { rm -rf "$archive_staging"; return 1; }
+    case "$(sh "$ROOT/scripts/host-machine")" in
+        MINGW* | MSYS* | CYGWIN*)
+            # MSYS takes `runtime` to name an existing `runtime.exe`, so a
+            # copy that reaches `runtime.exe` first cannot create `runtime`.
+            (cd "$archive_source" &&
+                find . ! -type d ! -name runtime.exe -exec cp -P --parents -t "$archive_staging" {} + &&
+                find . -name runtime.exe -exec cp -P --parents -t "$archive_staging" {} +)
+            ;;
+        *) cp -R "$archive_source/." "$archive_staging/" ;;
+    esac || { rm -rf "$archive_staging"; return 1; }
     rm -f "$archive_staging/.complete"
     chmod -R u+rwX,go+rX,go-w "$archive_staging"
     find "$archive_staging" -exec env TZ=UTC touch -h -t 198001010000 {} +
