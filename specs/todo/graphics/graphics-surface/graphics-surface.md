@@ -15,10 +15,12 @@ has tasks here. The device track's tasks are in the
 <!-- task-graph -->
 ```mermaid
 graph TD
-  subgraph phase_graphics_transport_viability["graphics-transport-viability Measure viability of native graphics command transport"]
+  subgraph phase_graphics_transport_packet["graphics-transport-packet Pin the fixtures and build the packet encoder and its native replayer"]
     graphics_transport_control["graphics-transport-control Pin the Tecs frame fixture and a vertex-buffer fixture"]
     graphics_render_bindings["graphics-render-bindings Declare the render-side wgpu-native bindings the fixtures use"]
     graphics_packet_prototype["graphics-packet-prototype Build the versioned packet encoder and its native replayer"]
+  end
+  subgraph phase_graphics_transport_viability["graphics-transport-viability Measure viability of native graphics command transport"]
     graphics_direct_prototype["graphics-direct-prototype Build the checked direct-call prototype"]
     graphics_transport_harness["graphics-transport-harness Measure both candidates against the recorded control in one harness"]
     graphics_browser_packet["graphics-browser-packet Decode the captured packet in JavaScript"]
@@ -52,7 +54,7 @@ offscreen measurement that needs no window, so no task here waits on a
 device task, and no device task waits on `graphics-transport-decision`.
 The Tecs migration needs the device track before GG-7.
 
-- [ ] `graphics-transport-viability` Measure viability of native graphics command transport (**PHASE**)
+- [ ] `graphics-transport-packet` Pin the fixtures and build the packet encoder and its native replayer (**PHASE**)
   - [ ] `graphics-transport-control` Pin the Tecs frame fixture and a vertex-buffer fixture
     - Depends on spec: `landing-stage-2`
     - A fixture in this repository holds one named Tecs scene, the Tecs commit it was captured at, and the stored command stream of one representative frame, with its per-frame encoder command count and resource-creation call count recorded separately.
@@ -67,6 +69,7 @@ The Tecs migration needs the device track before GG-7.
     - A native replayer written in Nupp replays the packet on one offscreen target through the checked `cdef` declarations, with bounds and alignment checks, generation-checked handles and resource pinning, and records the readback hash.
     - A test shows a malformed record fails with a decode error that names it, and a test shows a stale handle is refused.
     - A byte-comparison test encodes each fixture's command stream and compares it with the stored packet bytes, and it runs with no GPU.
+- [ ] `graphics-transport-viability` Measure viability of native graphics command transport (**PHASE**)
   - [ ] `graphics-transport-prototypes` Build the direct candidate and the browser decoder (**PARALLEL**)
     - [ ] `graphics-native-measurement` Build the direct candidate and measure both
       - [ ] `graphics-direct-prototype` Build the checked direct-call prototype
