@@ -788,8 +788,8 @@ deletes the templates and the stitcher. The phase and group titles keep
 
 A group is ticked once every task under it is.
 
-- [ ] `pe-tiers` Build the compiler, the baseline JIT and the interpreter (**PARALLEL**) (**PHASE**)
-  - [ ] `pe-compiler-track` Compile Nupp through the evaluator
+- [x] `pe-tiers` Build the compiler, the baseline JIT and the interpreter (**PARALLEL**) (**PHASE**)
+  - [x] `pe-compiler-track` Compile Nupp through the evaluator
     - [x] `pe-compile-records` Compile records and tables through the evaluator
       - Record and table construction, field access and method calls lower through the evaluator, and the allocation-elimination graph pass removes non-escaping objects from its output.
       - Identity, aliasing, insertion order and barriers match the runtime contracts under collect-at-every-allocation stress.
@@ -808,8 +808,8 @@ A group is ticked once every task under it is.
       - Functions using them route through the evaluator in the real build whenever their other constructs are supported, and `functiongraph`'s handling of a construct is deleted once no function using it still falls back.
     - [x] `numeric-loop-specialization` Specialize statically known numeric loops
       - Eliminate unreachable arms using checked facts and preserve overflow, zero-step diagnoses and exact numeric behavior.
-    - [ ] `derived-aot` Self-build the compiler through the evaluator
-      - [ ] `derived-aot-routes` Move every remaining function to the evaluator
+    - [x] `derived-aot` Self-build the compiler through the evaluator
+      - [x] `derived-aot-routes` Move every remaining function to the evaluator
         - [x] `derived-aot-closures` Find the core function of every anonymous closure
           - `evaluate.ownerGraph` finds the core function of every function owner whose module has a core form, including anonymous and module-level closures, and the route summary records no `no core function` refusal.
           - Those functions agree with `functiongraph` and interpretation, and `nupp fixpoint` is byte-identical.
@@ -838,9 +838,9 @@ A group is ticked once every task under it is.
         - [x] `derived-aot-tagged-hooks` Lower the remaining tagged profile hooks through the evaluator
           - The tagged `loop`, `select`, `write`, `when`, `trackTemporary` and `afterCall` hooks lower through the evaluator and agree with `functiongraph` and interpretation.
           - The route summary records no `tagged lowering through` refusal.
-        - [ ] `derived-aot-syntax-start` Confirm the evaluator routes may go on (**MANUAL**)
+        - [x] `derived-aot-syntax-start` Confirm the evaluator routes may go on (**MANUAL**)
           - A person ticks this task on the phase PR once the graph specializer work has landed or the owner lifts the hold.
-        - [ ] `derived-aot-syntax` Compile the remaining statements and expressions through the evaluator
+        - [x] `derived-aot-syntax` Compile the remaining statements and expressions through the evaluator
           - Module expressions, or-exits (including those that release owners), binops outside their checked binop, pragmas, switch expressions, binding conditions, assignment to globals, `goto`, local type aliases, local function statements, `~>>` and unsigned 64-bit literals lower through the evaluator and agree with `functiongraph` and interpretation.
           - The route summary records none of those refusals and no `acquires cleanups` refusal, `route.forOwner`'s cleanup variant is gone, and the evaluator's graphs pass every gate `route.refusal` checks, so no function falls back for a require-site mismatch, an unresolved value or an evaluator error.
       - [x] `derived-aot-units` Route the runtime's native units through the evaluator
