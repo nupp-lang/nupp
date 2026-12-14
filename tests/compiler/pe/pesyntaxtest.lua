@@ -421,6 +421,24 @@ function M.arithmeticShiftFoldsAsTheRuntimeShifts()
     test.eq(numeric.binary("~>>", -64, 67), -8)
 end
 
+-- `//` and `%` of two `uint64` words fold as the unsigned division a run
+-- makes of them, whatever their top bits, and a zero divisor is a run's.
+function M.unsignedDivisionFoldsAsTheMachineDivides()
+    test.eq(numeric.unsigned("//", 17, 5), 3)
+    test.eq(numeric.unsigned("%", 17, 5), 2)
+    test.eq(numeric.unsigned("//", -16, 2), 0x7ffffffffffffff8)
+    test.eq(numeric.unsigned("%", -1, 16), 15)
+    test.eq(numeric.unsigned("//", -1, 3), 0x5555555555555555)
+    test.eq(numeric.unsigned("//", -1, -1), 1)
+    test.eq(numeric.unsigned("//", 5, -1), 0)
+    test.eq(numeric.unsigned("%", 5, -1), 5)
+    test.eq(numeric.unsigned("//", math.mininteger, math.maxinteger), 1)
+    test.eq(numeric.unsigned("%", math.mininteger, math.maxinteger), 1)
+    test.eq(numeric.unsigned("//", -1, 1), -1)
+    local ok, why = pcall(numeric.unsigned, "//", 1, 0)
+    assert(not ok and tostring(why):find("unsigned division by zero", 1, true), tostring(why))
+end
+
 -- All-known interpretation of the core form answers what the core runs.
 function M.interpretationAnswersTheFixture()
     local function run(name, ...)

@@ -93,9 +93,8 @@ bytecode format, and the kernel emitter that was the known one is deleted:
 stage. No other consumer is known, so they are candidates for
 `cfg-retire-legacy-lowering`, which repeats the inventory before removing
 one. Preserve both signed and unsigned integer comparisons. The graph
-image's `gpu` block (`vm/graphimage.nupp`) and the `gpu` field of
-`vm/lowerstate.nupp` are leftovers of the deleted consumer, for
-`gpu-map-kernels` to reuse or remove.
+image's `gpu` block (`vm/graphimage.nupp`) is a leftover of the deleted
+consumer, for `gpu-map-kernels` to reuse or remove.
 
 Preserve language behavior when deleting legacy-only operations. Core
 lowering already handles concatenation and exponentiation through library

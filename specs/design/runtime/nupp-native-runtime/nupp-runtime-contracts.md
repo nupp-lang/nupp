@@ -24,8 +24,8 @@ specializes native graphs, and the
 emits the code. Three older parts are still in the tree until their
 partial-evaluation-compiler tasks land: `functiongraph`, for the runtime's
 native units and functions the evaluator refuses (`derived-aot-delete`);
-copy-and-patch stitching, which is what tier-up enters today
-(`graph-retire-stitching`); and generated C, which builds the runtime
+copy-and-patch stitching in the compiler process, which no running
+program enters (`graph-retire-stitching`); and generated C, which builds the runtime
 (`delete-cemit`). No guest code is compiled ahead of time until
 `guest-aot`.
 
@@ -300,7 +300,11 @@ signatures, nominal shape identities, and dependency digests. Cross-image
 function values identify both image and function, rather than treating a local
 index as process-global. An incompatible or missing import is a load error;
 it cannot silently become an `any` call. Source-only plugins are checked and
-compiled to this same image format before loading.
+compiled to this same image format before loading. Loading a plugin
+invalidates compiled code whose call-target assumptions it breaks (5.3). A
+typed plugin's code tiers up like the program's own; code compiled from Lua
+source at run time, a Lua plugin's or a `load` chunk's, runs only in the
+interpreter.
 
 3.2 Register classes: value, integer, float, vector-by-species. An operand
 names a class by the opcode and an index within the class. The verifier
@@ -594,8 +598,14 @@ the interpreter resumes. There is one compiled tier: a
 function's handler graphs specialized on its bytecode by the graph stage and
 lowered by the owned backend, at build time into the bundle or at run time
 after a counter trips. Both are entered the same way and leave through the
-same exits. Until `graph-retire-stitching` lands, tier-up enters
-copy-and-patch stitched templates instead.
+same exits. Until `graph-retire-stitching` lands, tier-up compiles
+nothing: the counter counts nothing and a hot loop goes on interpreting.
+Compiled code speculates on call
+targets and hot paths in typed code, never on the tag, shape or metamethods
+of an `any` value. Loading code that breaks a call target compiled code
+assumed invalidates that code, and frames running it leave through its
+exits. Bytecode compiled from Lua source at run time never tiers up
+(amended 2026-12-13, partial-evaluation compiler D15 and D16).
 
 5.4 Typed registers in compiled code are machine registers and spill slots;
 their values enter the interpreter's frame record only at a park (5.6) or a

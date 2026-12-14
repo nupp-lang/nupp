@@ -234,8 +234,6 @@ local CASES = {
     {"peLibraryLowered", 0x7FFF000000000049},
     {"peOrExits", 0x7FFF00009B36B212},
     {"peOrExitsLowered", 0x7FFF00009B36B212},
-    -- A hot loop, interpreted here; petieruptest tiers it up.
-    {"peTierUp", 0x7FFF000000263928},
     {"callsProtected", 0x7FFF00001E76EFC7},
     {"protectedpacks", 0x7FFF000000000001},
     {"compoundfloat", 0x402F000000000000},

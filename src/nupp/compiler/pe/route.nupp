@@ -217,17 +217,6 @@ export function profile(base: any): any
         return core, refused, problem
     end
 
-    -- Where the evaluator does not build function owner `owner`,
-    -- `functiongraph` does, with `base` itself (nil), or for a function
-    -- that acquires cleanups with the profile's cleanup variant.
-    local function fallback(p: any, owner: any): any
-        if owner.kind == "function" and p.cleanupOwners ~= nil and p.cleanupOwners[owner.id] then
-            return programgraph.ownerGraph(p, owner, base)
-        end
-
-        return nil
-    end
-
     out.ownerGraph = function(p: any, owner: any): any
         if owner.kind ~= "function" and owner.kind ~= "module" then
             return nil
@@ -260,28 +249,13 @@ export function profile(base: any): any
         end
         routes[owner] = why
 
-        return fallback(p, owner)
+        return programgraph.ownerGraph(p, owner, base)
     end
-    -- Every function owner is routed, and the evaluator picks the cleanup
-    -- variant of one that acquires cleanups itself (`evaluate.ownerGraph`).
-    -- A module initializer is routed the same way.
-    local variants: {[any]: any} = {}
+    -- Every function owner and module initializer is routed, and the
+    -- evaluator picks the cleanup variant of one that acquires cleanups
+    -- itself (`evaluate.ownerGraph`), as `base` does where it falls back.
     out.forOwner = function(p: any, owner: any): any
-        if owner.kind == "module" then
-            local chosen = base.forOwner and base.forOwner(p, owner) or base
-            if chosen == base then
-                return out
-            end
-            -- An initializer that acquires cleanups is routed too, through
-            -- the cleanup variant: `functiongraph` lowers it with that
-            -- variant where the evaluator refuses it.
-            local variant = variants[chosen]
-            if variant == nil then
-                variant = setmetatable({ownerGraph = out.ownerGraph}, {__index = chosen})
-                variants[chosen] = variant
-            end
-            return variant
-        elseif owner.kind ~= "function" then
+        if owner.kind ~= "function" and owner.kind ~= "module" then
             return base.forOwner and base.forOwner(p, owner) or base
         end
 

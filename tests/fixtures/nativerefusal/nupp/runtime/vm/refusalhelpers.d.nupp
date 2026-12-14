@@ -1,0 +1,8 @@
+-- A helper module for tests/nativerefusaltest.lua: one helper whose effects
+-- the lowering reads from this declaration. It is named under
+-- nupp.runtime.vm because the graph verifier takes helpers only from there.
+local record RefusalHelpers
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    note: function(context: voidptr, slot: int64): nil
+end
+return RefusalHelpers

@@ -2,6 +2,7 @@
 -- and the language server's artifacts read.
 local test = require("assert")
 local coreinspect = require("nupp.compiler.vm.coreinspect")
+local corebytecode = require("nupp.compiler.vm.corebytecode")
 local listing = require("nupp.tools.bytecodelisting")
 local fs = require("nupp.compiler.fs")
 
@@ -88,13 +89,14 @@ function M.listsTheChunkAndEachFunctionWithMonotonicProgramCounters()
     test.eq(scale.what, "function")
     test.eq(scale.firstLine, 1)
     test.eq(scale.lastLine, 8)
+    local ids = corebytecode.opcodeIds()
     for _, fn in ipairs(result.functions) do
         assert(#fn.instructions > 0, fn.name .. " lists its instructions")
         for index, ins in ipairs(fn.instructions) do
             test.eq(ins.pc, index - 1, "a program counter is the instruction's index")
             test.eq(ins.text:sub(1, 5), ("%04d "):format(ins.pc))
             test.eq(ins.text:match("^%d+ (%S+)"), ins.op, "the text opens with the opcode")
-            assert(ins.op:match("^%u"), "an opcode is named: " .. ins.op)
+            assert(ids[ins.op], "an opcode is one of the core's: " .. ins.op)
             assert(ins.line == nil or ins.line >= 1, "a line is a line of the file")
         end
     end

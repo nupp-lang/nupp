@@ -132,15 +132,14 @@ local groups = {
         "native-runtime"
     ] = {
         "nativegraphcontracttest",
+        "nativerefusaltest",
         "nativefloatingcontracttest",
         "nativenumbermodeltest",
         "vmfornumtest",
-        "nativegraphtest",
         "nativeobjecthashtest",
         "nativetablestest",
         "nativerecordstest",
-        "specializationcontracttest",
-        "residualtest"
+        "specializationcontracttest"
     },
 
     -- The partial evaluator under `src/nupp/compiler/pe/`. Nothing the compiler
@@ -279,12 +278,12 @@ functioncleanuptest graphcallfronttest graphclosuretest graphguestbranchtest gra
 guestartifactcallstest guestshardtest imagebytestest iofileargumenttest iofilepositionstest iopathargumenttest
 librarytextstest
 nativecatalogbudgettest nativefloatingcontracttest nativegraphcontracttest
-nativegraphswitchtest nativegraphtest 
+nativegraphswitchtest
 nativenumbermodeltest nativeobjecthashtest nativeospagetest nativeownerviewtest kernelidentitytest
 nativephysicalgraphtest nativephysicaltest nativepointercalltest nativepointertransporttest
-nativerecordstest nativetablestest nativeunittest
+nativerecordstest nativerefusaltest nativetablestest nativeunittest
 nativevoidleaftest nominaleffectpublicationtest processargumenttest
-programgraphtest recordcallabletest residualtest scalaraliastest scalartypeoftest
+programgraphtest recordcallabletest scalaraliastest scalartypeoftest
 shellsyntaxtest specializationcontracttest taggedtransporttest targetmanifesttest vmalternativeresulttest
 vmasserttest vmcolumnarsimdtest vmdefaultmethodtest
 vmfornumtest vmindexkeytest vmopcodetabletest

@@ -167,43 +167,7 @@ local function resolve(
         end
     end
 
-    local named: {[string]: integer} = {}
-    for _, name in ipairs(names) do
-        named[name] = locations[functions[name]] as integer
-    end
-
-    return {words = words, offsets = offsets, frames = frames, callBytes = maximum, named = named}
-end
-
--- Legacy mechanical code remains supported. An original issued Code cannot
--- accidentally enter this route; copied/reselected raw words are unissued host
--- artifacts and cannot claim the closed final-frame producer's proof.
-export function assemble(prefix: {integer}, roots: {any}, functions: {[string]: any}, available: integer): any
-    local sink = require("nupp.compiler.s0.nativegraph")
-    for _, code in ipairs(roots) do
-        sink.refuseLegacyCode(code)
-    end
-    for _, code in pairs(functions) do
-        sink.refuseLegacyCode(code)
-    end
-
-    return resolve(prefix, roots, functions, available, nil, nil)
-end
-
--- Transport-only prefix words remain trusted builder input. All Nupp bodies
--- and direct call fixups must retain the original compilerGraph Result, owner
--- and graph; identical names/signatures or replacement word arrays do not bind.
-export function assembleAuthenticated(
-    prefix: {integer},
-    roots: {any},
-    functions: {[string]: any},
-    available: integer,
-    extentError: string?
-): any
-    local sink = require("nupp.compiler.s0.nativegraph")
-    local imports = sink.verifyLinkInputs(roots, functions)
-
-    return resolve(prefix, roots, functions, available, imports, extentError)
+    return {words = words, offsets = offsets, frames = frames, callBytes = maximum}
 end
 
 -- Trusted build-time linking for the core's own code (runtime plan,

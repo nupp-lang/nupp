@@ -28,10 +28,6 @@ local corepiece = require("nupp.compiler.vm.corepiece")
 local corelink = require("nupp.compiler.vm.corelink")
 local route = require("nupp.compiler.pe.route")
 local coverage = require("nupp.compiler.coverage")
-local stepHandlers = require("nupp.compiler.pe.handlers")
-local codetemplate = require("nupp.compiler.pe.codetemplate")
-local templateloader = require("nupp.compiler.pe.templateloader")
-local corebytecode = require("nupp.compiler.vm.corebytecode")
 local piecestore = require("nupp.core.piecestore")
 local keptcatalog = require("nupp.core.keptcatalog")
 local kernelcompiler = require("nupp.core.kernelcompiler")
@@ -141,12 +137,15 @@ local function buildextras(): {string}
 end
 
 -- What the compiler the core runs carries beside what `nupp build` needs:
--- the CLIF graph emitter, which nothing in the compiler requires but the
--- native lowering suites do. Carried, no test process compiles it from
--- source (about 70 s each on the core, nupp.runtime.luaload).
+-- the CLIF graph emitter and the code template modules, which nothing in
+-- the compiler requires but the native lowering and stitcher suites do.
+-- Carried, no test process compiles them from source (about 70 s each on
+-- the core, nupp.runtime.luaload).
 local function compilerextras(): {string}
     local list = buildextras()
     list[#list + 1] = "src/nupp/compiler/clif/graph"
+    list[#list + 1] = "src/nupp/compiler/pe/codetemplate"
+    list[#list + 1] = "src/nupp/compiler/pe/templateloader"
 
     return list
 end
@@ -337,9 +336,6 @@ local CASES: {[string]: {
         modules = {"catalog-pe-cleanups-files"},
         compiler = "tests/core/guests/lowered.lua"
     },
-    -- A hot loop the bundle runtime tiers up under NUPP_CORE_JIT=1
-    -- (petieruptest).
-    peTierUp = {fixture = "catalog-pe-tierup", version = 8},
     callsProtected = {fixture = "catalog-calls-protected", version = 8},
     protectedpacks = {fixture = "catalog-protected-packs", version = 8},
     compoundfloat = {fixture = "catalog-compound-float", version = 8},
@@ -833,36 +829,6 @@ export function runtimeUnits(root: string, audited: boolean): (any, any, any)
     return fixtures, roots, handlers
 end
 
--- The opcodes whose code templates the bundle runtime carries for the
--- baseline stitcher (nupp.runtime.core.stitcher).
-const TEMPLATED: {string} = {"Move", "Nil", "Not", "Jmp", "JmpIf", "JmpIfNot", "GetCell"}
-
--- The code templates of the opcodes the bundle runtime stitches, built from
--- the step function of checked runtime `units` (codetemplate.build) and
--- checked by the template loader against the functions `linked` names:
--- `{words, callees, templates}`, the table `codetemplate.pack` makes of
--- them, its callees' names, and the checked templates by opcode.
-local function runtimeTemplates(units: any, linked: {[string]: any}): any
-    local callees: {[string]: boolean} = {}
-    for name in pairs(linked) do
-        callees[name] = true
-    end
-    local checked: {[integer]: any} = {}
-    for _, name in ipairs(TEMPLATED) do
-        local opcode = corebytecode.describe(name).id as integer
-        local built = codetemplate.build(stepHandlers.dispatched(units, name), opcode, "template_" .. name)
-        checked[opcode] = templateloader.inspectCode(
-            templateloader.loadCode(built, {
-                opcode = opcode,
-                callees = callees
-            })
-        )
-    end
-    local words, names = codetemplate.pack(checked)
-
-    return {words = words, callees = names, templates = checked}
-end
-
 local function runtimeScopes(units: any, audited: boolean): any
     local scopes = {}
     for _, name in ipairs(RUNTIME) do
@@ -985,7 +951,6 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean):
     held = {
         codes = chosen.codes,
         owners = chosen.owners,
-        templates = runtimeTemplates(units, chosen.codes),
         scopes = runtimeScopes(units, audited),
         timings = phases,
         metrics = metrics,
@@ -3180,7 +3145,6 @@ export function projectGuest(
         scopes = held.scopes,
         raises = held.raises,
         chunks = {},
-        templates = held.templates,
     }
 end
 
@@ -3279,7 +3243,6 @@ export function guest(
         selected = held.codes,
         scopes = held.scopes,
         executable = cached,
-        templates = held.templates,
         handlers = handlerNames(caseName, case.version),
         caseName = caseName,
         audited = audited == true,
