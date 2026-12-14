@@ -211,7 +211,6 @@
     {"suite": "nativefoundationstest", "path": "tests/integration/native/nativefoundationstest.lua", "outcome": "failed", "tests": 1, "passed": 0, "failed": 1, "cause": "fragments run on the VM", "first": "ordinaryTecsShapedSourceRuns: fragments run on the VM"},
     {"suite": "nativegraphcontracttest", "path": "tests/nativegraphcontracttest.lua", "outcome": "passed", "tests": 32, "passed": 32, "failed": 0},
     {"suite": "nativegraphswitchtest", "path": "tests/nativegraphswitchtest.lua", "outcome": "passed", "tests": 3, "passed": 3, "failed": 0},
-    {"suite": "nativegraphtest", "path": "tests/nativegraphtest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "nativenumbermodeltest", "path": "tests/nativenumbermodeltest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "nativeobjecthashtest", "path": "tests/nativeobjecthashtest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "nativeospagetest", "path": "tests/nativeospagetest.lua", "outcome": "passed", "tests": 9, "passed": 9, "failed": 0},

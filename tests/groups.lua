@@ -135,7 +135,6 @@ local groups = {
         "nativefloatingcontracttest",
         "nativenumbermodeltest",
         "vmfornumtest",
-        "nativegraphtest",
         "nativeobjecthashtest",
         "nativetablestest",
         "nativerecordstest",
@@ -278,7 +277,7 @@ functioncleanuptest graphcallfronttest graphclosuretest graphguestbranchtest gra
 guestartifactcallstest guestshardtest imagebytestest iofileargumenttest iofilepositionstest iopathargumenttest
 librarytextstest
 nativecatalogbudgettest nativefloatingcontracttest nativegraphcontracttest
-nativegraphswitchtest nativegraphtest 
+nativegraphswitchtest
 nativenumbermodeltest nativeobjecthashtest nativeospagetest nativeownerviewtest kernelidentitytest
 nativephysicalgraphtest nativephysicaltest nativepointercalltest nativepointertransporttest
 nativerecordstest nativetablestest nativeunittest

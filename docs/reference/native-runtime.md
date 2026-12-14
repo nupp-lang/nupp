@@ -13,7 +13,7 @@ cannot make itself.
 | Layer | Where | Responsibilities |
 | --- | --- | --- |
 | language and compiler | `src/nupp/compiler` | types, effects, ownership, suspension policy, facility selection, lowering to VM images |
-| native core | `src/nupp/runtime/core`, `src/nupp/runtime/vm` | image loading, the interpreter handlers, the heap and collector, tasks and scheduling, foreign calls |
+| native core | `src/nupp/runtime/core`, `src/nupp/runtime/vm` | image loading, the interpreter step function, the heap and collector, tasks and scheduling, foreign calls |
 | VM declarations and modules | `vm/decls`, `vm/lib` | the `nupp.vm.*` primitives the runtime supplies, and the standard modules it implements itself |
 | C startup transport | `native/corebridge`, `native/corec` | process startup, initial mappings, the libuv loop, sockets, processes and the HTTP transport |
 | pinned C libraries | `scripts/c-libraries` | libuv, libcurl, OpenSSL, libffi, zlib, ISA-L, SQLite, libyaml and cmark-gfm, each called through checked FFI |
