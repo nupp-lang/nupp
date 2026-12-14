@@ -559,10 +559,11 @@ leaves both halves working.
 
 `functiongraph` is the only other lowering left. The legacy lowerer and
 emitter, the CLIF text lowerer and the kernel and GPU emitters are deleted,
-and every build lowers through the evaluator first. `functiongraph` still
-builds the runtime's native units and the user functions the evaluator
-refuses, and `derived-aot-delete` removes it once both go through the
-evaluator.
+and every build lowers through the evaluator first. The evaluator builds
+every native unit of the runtime, and a unit it refuses is an error that
+names the unit. `functiongraph` still builds the user functions the
+evaluator refuses and the units of a closed final frame construction, and
+`derived-aot-delete` removes it once both go through the evaluator.
 
 <!-- task-graph -->
 ```mermaid
@@ -844,9 +845,9 @@ A group is ticked once every task under it is.
           - Module expressions, or-exits (including those that release owners), binops outside their checked binop, pragmas, switch expressions, binding conditions, assignment to globals, `goto`, local type aliases, local function statements, `~>>` and unsigned 64-bit literals lower through the evaluator and agree with `functiongraph` and interpretation.
           - The route summary records none of those refusals and no `acquires cleanups` refusal, `route.forOwner`'s cleanup variant is gone, and the evaluator's graphs pass every gate `route.refusal` checks, so no function falls back for a require-site mismatch, an unresolved value or an evaluator error.
       - [x] `derived-aot-units` Route the runtime's native units through the evaluator
-        - `units.graph` (`pe/units.nupp`) builds each native unit of the runtime through the evaluator where it supports the unit, as a handler is derived: the unit's core function evaluated into the graph the native profile issues for its owner, with every call lowered by the native profile's own rule. `functiongraph` builds the rest, and the unit runner, the x64 runtime emitter and the final frame producers all lower through it.
+        - `units.graph` (`pe/units.nupp`) builds each native unit of the runtime through the evaluator where it supports the unit, as a handler is derived: the unit's core function evaluated into the graph the native profile issues for its owner, with every call lowered by the native profile's own rule. A unit the evaluator refuses is an error that names the unit, a unit of a closed final frame construction is `functiongraph`'s, and the unit runner, the x64 runtime emitter and the final frame producers all lower through it.
         - A scoped service leaf that holds no owner is built with its return staged under the service's return-tail proof, and a `cdef function` is called as the profile calls it.
-        - The build records the path each unit took and why (`build/reports/evaluator/runtime-units.json`) and says the count on the progress log; `peunitstest` holds the count to a floor, and every unit the evaluator builds verifies and selects under the owned backend.
+        - The build records the path each unit took and why (`build/reports/evaluator/runtime-units.json`) and says the count on the progress log; `peunitstest` holds the count to a floor, which is every unit, and every unit the evaluator builds verifies and selects under the owned backend and answers as `functiongraph`'s unit of the same function does.
   - [x] `pe-runtime-track` Derive the handlers and the baseline JIT
     - [x] `residual-loader` Validate residual template loading
       - Check template operands, provenance, layouts and recovery descriptors before publishing executable code.
