@@ -72,11 +72,15 @@ surface spec. The Tecs migration needs the track before GG-7.
 
 The other device milestones have no tasks:
 
-- DS-3, lending the surface to a foreign renderer, waits on the owner's
-  answer to whether Tecs's Rust renderer draws into an `io.window` window
-  before `io.gpu` can render, and on open question 6 of the GPU design.
-- DS-4, window control, and DS-5, windowed input, have a scope and no
-  API in the designs. Each gets tasks when its design fixes one.
+- DS-3, lending the surface to a foreign renderer, waits on open
+  questions 6 and 8 of the GPU design: where the lease and lending
+  operations live, and whether Tecs's Rust renderer draws into an
+  `io.window` window before `io.gpu` can render.
+- DS-4, window control, waits on the window design fixing a
+  window-control API, which it does not have yet. DS-5, windowed input,
+  waits on the device design's open question of whether keyboard and
+  pointer live under an `io.input` module or under `io.window`. Each
+  gets tasks when its design answers.
 - DS-6, `io.gamepad`, and DS-7, the audio output device, wait on the open
   question of where the pump point is for a program with no window, and
   on their own API designs.
@@ -105,7 +109,7 @@ The other device milestones have no tasks:
 - [ ] `device-minimal-window` Build the minimal `io.window` on SDL3 (**PHASE**)
   - [ ] `device-window-frames` Add `io.window` with the deterministic test provider
     - Door: one-way: adds the public `io.window` module with `open`, `OpenOptions`, `Window`, `nextFrame`, `frames` and `close`, as the window design gives them.
-    - On the deterministic provider, tests show that `frames()` runs and ends on close, that the first frame and a resumed frame are handed a zero delta, that a parked frame body is resumed with no second frame delta counted, and that a size or scale change raises `revision`, which starts at 1.
+    - On the deterministic provider, tests show that `frames()` runs and ends on close, that the first frame and a resumed frame are handed a zero delta, that a parked frame body is resumed with no second frame delta counted, and that a size or scale change raises `revision`, which starts at 1. A size change that arrives while a frame body is parked leaves that body's size and `revision` unchanged and shows on the next frame.
     - On the deterministic provider, a test shows a second task on the main thread makes progress between frames and while `nextFrame` is parked.
     - A test shows `open` raises when no provider can present, and a test shows `io.window.open` called from a worker raises.
   - [ ] `device-surface-registry` Add the surface-source registry and the D-1 native registration

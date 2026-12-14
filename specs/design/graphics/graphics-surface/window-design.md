@@ -162,13 +162,14 @@ end
 driver before anything is presented for that frame. The driver keeps
 pumping, and on a later pass it resumes the same body with a delta of zero.
 A frame that parks takes more than one pass, and no frame is presented on
-the passes it spent parked. A park costs a dropped frame, which is what a
+the passes it spent parked. Window events that arrive while it is parked
+wait until it completes, so the body still sees one snapshot. A park costs a dropped frame, which is what a
 program that loaded an asset in the middle of a frame should expect, and it
 is not a compile error.
 
 The Tecs host at the baseline commit is the prior art: its
 `bridge.iterate(dt)` answers `Parked`, `Continue` or `Stopped`, and on
-`Parked` (`tecs/native/rust/winit-host/src/main:381`) the host returns
+`Parked` (`tecs/native/rust/winit-host/src/main.rs:381`) the host returns
 before drawing and calls again with `dt = 0.0`.
 
 A `nosuspend` frame callback is the alternative, and it would forbid
@@ -211,7 +212,9 @@ The driver runs one pass per frame on the main thread:
 
 1. It drains SDL3's queue with `SDL_PollEvent` and applies each window
    event to window state (pixel size, scale, closed), so the body sees a
-   settled snapshot.
+   settled snapshot. While a frame body is parked, the driver still drains
+   the queue, but it holds the window events and applies them only after
+   that body completes its frame.
 2. It resumes the program with the frame's delta. If the program parks, the
    driver stops here and re-enters on a later pass with a zero delta.
 3. The body completes its frame. Presenting is the act of whoever holds the
@@ -429,10 +432,12 @@ that closed twice is not a thing. A program that does nothing special on
 close need not check it at all, since `frames()` ends.
 
 **`close` does not destroy a window that still backs a surface.** `close`
-removes the window's surface source from the registry, sets `closed`, and
-ends `frames()`. If a graphics context or a foreign renderer still holds
-the surface lease, the provider defers `SDL_Metal_DestroyView` and
-`SDL_DestroyWindow` until that lease is released, as the
+marks the window's surface source unavailable to new leases, sets
+`closed`, and ends `frames()`. If a graphics context or a foreign renderer
+still holds the surface lease, the provider defers `SDL_Metal_DestroyView`
+and `SDL_DestroyWindow` until that lease is released. The driver runs them
+on the main thread on its next pass, even when the lease is released on
+another thread, as the
 [GPU design's D-1](gpu-graphics-surface.md#d-1-the-surface-seam-and-who-owns-a-window)
 requires. A platform handle therefore outlives every surface built from it,
 whatever order a program closes things in. The `with` scope order in the

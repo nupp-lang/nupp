@@ -663,7 +663,7 @@ whose chain names one platform source: `WGPUSurfaceSourceMetalLayer`,
 `WGPUSurfaceSourceWindowsHWND`, `WGPUSurfaceSourceXlibWindow`,
 `WGPUSurfaceSourceXCBWindow` or `WGPUSurfaceSourceWaylandSurface`
 ([webgpu.h](https://raw.githubusercontent.com/webgpu-native/webgpu-headers/main/webgpu.h)).
-Their layouts are declared as `cdef struct`s in
+GG-4 declares their layouts as `cdef struct`s in
 `src/nupp/runtime/provider/wgpumemory.nupp` beside the existing ones, and
 the header layout probe (`tests/fixtures/wgpu/abi.c`) holds them to the
 pinned headers. Field names are checked against the pinned header, which
@@ -765,10 +765,10 @@ The loop that drives the window is the
 ##### Lending the surface to a foreign renderer
 
 A renderer that is not `io.gpu` can draw into an `io.window` window. This
-is how Tecs renders until GG-7: its Rust wgpu renderer is built as a shared
-library, reached through `cdef`, and is lent the native source of the
-window `io.window` opened. The same rule holds for good if GG-1 ends in a
-stop decision.
+is the plan for how Tecs renders until GG-7, pending open question 8: its
+Rust wgpu renderer is built as a shared library, reached through `cdef`,
+and is lent the native source of the window `io.window` opened. The same
+rule holds for good if GG-1 ends in a stop decision.
 
 1. **One consumer at a time.** The registered source has two possible
    consumers, `openGraphicsForSurface` and a foreign renderer. The affine
@@ -1010,6 +1010,11 @@ something coherent rather than half a bridge.
 7. Whether an `io.gpu` frame body may acquire on the main thread on macOS,
    or whether the acquire moves to another thread as in the Tecs host.
    GG-4 measures it.
+8. Whether Tecs's Rust renderer draws into an `io.window` window before
+   `io.gpu` can render, as
+   [Lending the surface to a foreign renderer](#lending-the-surface-to-a-foreign-renderer)
+   plans, or Tecs keeps its own window until GG-7. The owner answers it,
+   and DS-3 waits on the answer.
 
 ## Implementation
 

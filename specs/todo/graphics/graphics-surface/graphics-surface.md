@@ -57,7 +57,7 @@ The Tecs migration needs the device track before GG-7.
     - Depends on spec: `landing-stage-2`
     - A fixture in this repository holds one named Tecs scene, the Tecs commit it was captured at, and the stored command stream of one representative frame, with its per-frame encoder command count and resource-creation call count recorded separately.
     - The fixture records which Nupp commit and runtime the Tecs control runs on at that Tecs commit.
-    - A second, small fixture written directly against the proposed API draws from a vertex buffer through a vertex buffer layout and `setVertexBuffer`, and stores its command stream and counts in the same form.
+    - A second, small fixture is a command stream written by hand in the stored form. It draws from a vertex buffer through a vertex buffer layout and `setVertexBuffer`, and records its counts in the same form.
   - [ ] `graphics-render-bindings` Declare the render-side wgpu-native bindings the fixtures use
     - `src/nupp/runtime/provider/wgpurender.nupp` declares a checked `cdef` function for every wgpu-native command the two fixtures use that `src/nupp/runtime/provider/wgpu.nupp` does not already declare, and `src/nupp/runtime/provider/wgpumemory.nupp` declares the struct layouts those commands take.
     - The header ABI probe (`tests/fixtures/wgpu/abi.c`) prints every added layout, and the conformance check holds each to the pinned headers.
