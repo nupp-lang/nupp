@@ -1250,6 +1250,15 @@ local function modulePath(root: string, name: string): string
     return root .. "/tests/core/" .. name .. ".nupp"
 end
 
+-- The one spelling of the source a request names, for telling two requests
+-- for the same file apart from two files. A project's module comes back
+-- absolute from the working directory, which the system spells through no
+-- symbolic link, while a library path is joined to the root as the launcher
+-- spelled it: under macOS's `/tmp`, `/tmp/x` and `/private/tmp/x`.
+local function sourceKey(root: string, name: string): string
+    return require("nupp.compiler.fs").canonical(modulePath(root, name))
+end
+
 -- The static sources the runner snapshots and stages, named by their parsed
 -- module declarations. Generated and checkout-root cases keep their own paths.
 export function fixtures(): {{
@@ -1992,7 +2001,7 @@ end
 -- Every module the program carries, checked in the order requests reach
 -- them with its entry last, and by module name the request that named it
 -- and the requests it made.
-local function discoverModules(
+export function discoverModules(
     root: string,
     names: {string},
     fixture: string,
@@ -2004,8 +2013,9 @@ local function discoverModules(
 
     local function enqueue(name: string): nil
         -- Synthetic and followed dependencies may spell the same source
-        -- absolutely or relative to the compiler root. Check it only once.
-        local path = modulePath(root, name)
+        -- absolutely or relative to the compiler root, through a link or
+        -- not. Check it only once.
+        local path = sourceKey(root, name)
         if not carried[path] then
             carried[path] = true
             queue[#queue + 1] = name
@@ -2631,14 +2641,14 @@ local function programCatalog(
         local requests: {[string]: any} = catalog.requests or {}
         local byPath: {[string]: string} = {}
         for name, request in pairs(requests) do
-            byPath[modulePath(root, request.request)] = name
+            byPath[sourceKey(root, request.request)] = name
         end
         local carried: {any} = {}
         for _, module in ipairs(catalog.modules) do
             local reached: {string} = {}
             local request = requests[module.name]
             for _, made in ipairs(request and request.reached or {}) do
-                local name = byPath[modulePath(root, made)]
+                local name = byPath[sourceKey(root, made)]
                 if name ~= nil then
                     reached[#reached + 1] = name
                 end
