@@ -20,7 +20,7 @@ code built while a program runs. Source becomes the
 core form, the partial evaluator turns it into the shared graph, the
 [graph stage](../../../todo/compiler/partial-evaluation-compiler.md#graph-stage)
 specializes native graphs, and the
-[owned backend](../../compiler/single-ir-cfg/nupp-owned-backend.md#design)
+[owned backend](../../compiler/partial-evaluation-compiler/nupp-owned-backend.md#design)
 emits the code. Two older parts are still in the tree until their
 partial-evaluation-compiler tasks land: `functiongraph`, for the runtime's
 native units and functions the evaluator refuses (`derived-aot-delete`);

@@ -16,7 +16,7 @@ On the core, explicit SIMD runs only through the scalar lane runtime
 packs wait on two routes that don't exist yet:
 
 - **The SIMD packs wait on the owned backend's
-  [E6 SIMD stage](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#e6-simd),**
+  [E6 SIMD stage](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#e6-simd),**
   which selects NEON and SSE/AVX for the vector family. It is their native
   route, and tasks of the
   [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#tasks)
