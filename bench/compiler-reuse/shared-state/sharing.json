@@ -1,0 +1,71 @@
+{
+  "pairs": 10,
+  "cycles": 20,
+  "warmup": 1,
+  "idleSeconds": 30,
+  "stressRevisions": 1000,
+  "workloads": [
+    {
+      "name": "nupp",
+      "root": "../scs-corpus-nupp",
+      "file": "src/nupp/tools/lsp/text.nupp",
+      "line": 74,
+      "column": 17,
+      "from": "(\"%%%02X\")",
+      "to": "(\"%%%02x\")",
+      "edits": {
+        "provider": "src/nupp/tools/lsp/text.nupp",
+        "reader": "src/nupp/tools/lsp/artifacts.nupp",
+        "body": [
+          "(\"%%%02X\")",
+          "(\"%%%02x\")"
+        ],
+        "exported": [
+          "    character: integer\n}",
+          "    character: integer,\n    note: string?\n}"
+        ],
+        "requireAfter": "local text = require(\"nupp.tools.lsp.text\")",
+        "probe": "src/nupp/tools/lsp/scsprobe.nupp",
+        "probeModule": "nupp.tools.lsp.scsprobe"
+      },
+      "scenarios": [
+        "agent-body",
+        "editor-body",
+        "edits",
+        "transport",
+        "stress",
+        "agent-unchanged"
+      ]
+    },
+    {
+      "name": "tecs",
+      "root": "../scs-corpus-tecs",
+      "file": "examples/nupp/particles.nupp",
+      "line": 78,
+      "column": 17,
+      "from": "seed = 17",
+      "to": "seed = 18",
+      "edits": {
+        "provider": "src/tecs/gfx/layers.nupp",
+        "reader": "examples/nupp/particles.nupp",
+        "body": [
+          "config.parallax ?? 1.0",
+          "config.parallax ?? 2.0"
+        ],
+        "exported": [
+          "    parallax: number?\n}",
+          "    parallax: number?,\n    note: string?\n}"
+        ],
+        "requireAfter": "const host = require(\"tecs.host\")",
+        "probe": "examples/nupp/scsprobe.nupp",
+        "probeModule": "scsprobe"
+      },
+      "scenarios": [
+        "agent-body",
+        "editor-body",
+        "edits",
+        "agent-unchanged"
+      ]
+    }
+  ]
+}

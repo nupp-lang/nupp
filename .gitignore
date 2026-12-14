@@ -6,6 +6,9 @@
 /bench/*/build/
 # The retention pilot's summaries; `pilot.py --summarize` writes them from the samples.
 /bench/compiler-reuse/shared-state/runs/*/summary.json
+/bench/compiler-reuse/shared-state/runs/*/*.nupp
+/bench/compiler-reuse/shared-state/runs/*/sockets/
+/bench/compiler-reuse/shared-state/runs/*/server-logs/
 /.rocks
 /.nupp-cache/
 .claude/
