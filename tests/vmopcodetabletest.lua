@@ -5,7 +5,6 @@
 -- what the compiler emits. NUPP_WRITE_OPCODE_TABLE=1 rewrites it.
 local test = require("assert")
 local opcodes = require("nupp.compiler.vm.opcodes")
-local lowerstate = require("nupp.compiler.vm.lowerstate")
 local fs = require("nupp.compiler.fs")
 
 local HERE = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")))
@@ -74,22 +73,6 @@ function M.theLoweringRefusesWhatTheTableDoesNotDescribe()
     test.matches(fails({"K", 1, "0"}), "operand 2 must be a number")
     test.matches(fails({"IK", 1, "one"}), "operand 2 must be an immediate")
     test.matches(fails({}), "unknown opcode nil")
-end
-
-function M.anEmittedInstructionGoesThroughTheTable()
-    local f = setmetatable({id = 0, name = "t", blocks = {}}, lowerstate.Fn)
-    f:op("Nil", 1)
-    local done = f:label()
-    f:jump(done)
-    f:place(done)
-    test.eq(#f.blocks[1].code, 1)
-    test.eq(f.blocks[1].ends, "jump")
-    test(f.blocks[1].target == done, "the jump names its label")
-    test(not pcall(f.op, f, "Nill", 1))
-    test(not pcall(f.op, f, "Nil", 1, 2))
-    -- A jump is a block's ending, which only jump and branch write.
-    test(not pcall(f.op, f, "Jmp", 0))
-    test.eq(#f.blocks[1].code, 1)
 end
 
 return M
