@@ -1,0 +1,235 @@
+{
+  "config": {
+    "nupp": "/Users/dowling/projects/avoozl-worktrees/phase-shared-incremental-compiler-shared-compiler-baseline",
+    "pairs": 2,
+    "cycles": 2,
+    "warmup": 1,
+    "workloads": [
+      {
+        "name": "nupp",
+        "root": "/Users/dowling/projects/avoozl-worktrees/scb-corpus-nupp",
+        "file": "src/nupp/tools/lsp/text.nupp",
+        "line": 74,
+        "column": 17,
+        "from": "(\"%%%02X\")",
+        "to": "(\"%%%02x\")"
+      }
+    ]
+  },
+  "results": [
+    {
+      "workload": "nupp",
+      "mode": "unchanged",
+      "oneshot": {
+        "loopMs": {
+          "median": 103144.1898229823,
+          "low": 100076.65837550303,
+          "high": 106211.72127046157
+        },
+        "p95Ms": 108563.32337495405,
+        "steps": {
+          "checkMs": 6587.176562461536,
+          "referencesMs": 81340.41552047711,
+          "artifactMs": 13178.112791501917
+        },
+        "samples": 4
+      },
+      "direct": {
+        "loopMs": {
+          "median": 5879.165260225534,
+          "low": 4969.59408301115,
+          "high": 6788.7364374399185
+        },
+        "p95Ms": 6795.377249956131,
+        "steps": {
+          "checkMs": 49.876561999320984,
+          "referencesMs": 75.23456299304962,
+          "artifactMs": 5797.655666470528
+        },
+        "samples": 4
+      },
+      "speedup": {
+        "median": 17.891539506791077,
+        "low": 15.645285724262816,
+        "high": 20.137793289319337
+      },
+      "savingMs": {
+        "median": 97265.02456275676,
+        "low": 95107.06429249188,
+        "high": 99422.98483302165
+      },
+      "answers": {
+        "0": {
+          "oneshot": [
+            "[[], 4, \"0f15455f09466b43dc639e0be31eaeb8da982bccd639324f7453a865c2e284b1\"]"
+          ],
+          "direct": [
+            "[[], 4, \"0f15455f09466b43dc639e0be31eaeb8da982bccd639324f7453a865c2e284b1\"]"
+          ]
+        }
+      }
+    },
+    {
+      "workload": "nupp",
+      "mode": "body",
+      "oneshot": {
+        "loopMs": {
+          "median": 74625.05448979209,
+          "low": 73255.70691702887,
+          "high": 75994.40206255531
+        },
+        "p95Ms": 76765.66225010902,
+        "steps": {
+          "checkMs": 5845.2422705013305,
+          "referencesMs": 58557.79170844471,
+          "artifactMs": 9892.139229457825
+        },
+        "samples": 4
+      },
+      "direct": {
+        "loopMs": {
+          "median": 4984.9067397117615,
+          "low": 4845.183645904064,
+          "high": 5124.629833519459
+        },
+        "p95Ms": 5285.367709040642,
+        "steps": {
+          "checkMs": 40.42560398578644,
+          "referencesMs": 67.94881242513657,
+          "artifactMs": 4878.028124988079
+        },
+        "samples": 4
+      },
+      "speedup": {
+        "median": 14.989676774055706,
+        "low": 14.294828952888254,
+        "high": 15.68452459522316
+      },
+      "savingMs": {
+        "median": 69640.14775008033,
+        "low": 68131.07708350942,
+        "high": 71149.21841665125
+      },
+      "answers": {
+        "0": {
+          "oneshot": [
+            "[[], 4, \"0f15455f09466b43dc639e0be31eaeb8da982bccd639324f7453a865c2e284b1\"]"
+          ],
+          "direct": [
+            "[[], 4, \"0f15455f09466b43dc639e0be31eaeb8da982bccd639324f7453a865c2e284b1\"]"
+          ]
+        },
+        "1": {
+          "oneshot": [
+            "[[], 4, \"487dfa2b4cf21a7436ad6124022201c40583e7016f54060782d11f0c5b4b586b\"]"
+          ],
+          "direct": [
+            "[[], 4, \"487dfa2b4cf21a7436ad6124022201c40583e7016f54060782d11f0c5b4b586b\"]"
+          ]
+        }
+      }
+    }
+  ],
+  "launch": [
+    {
+      "ms": 679.0588339790702,
+      "cpu": 0.09999999999999999,
+      "rss": 60784640,
+      "code": 0,
+      "kind": "launch",
+      "workload": "nupp"
+    },
+    {
+      "ms": 617.3092920798808,
+      "cpu": 0.09999999999999999,
+      "rss": 60784640,
+      "code": 0,
+      "kind": "launch",
+      "workload": "nupp"
+    },
+    {
+      "ms": 649.5256670750678,
+      "cpu": 0.09999999999999999,
+      "rss": 60784640,
+      "code": 0,
+      "kind": "launch",
+      "workload": "nupp"
+    }
+  ],
+  "directProcesses": [
+    {
+      "kind": "process",
+      "route": "direct",
+      "workload": "nupp",
+      "mode": "unchanged",
+      "pair": 0,
+      "ms": 95499.81362500694,
+      "cpu": 89.92,
+      "rss": 1802174464
+    },
+    {
+      "kind": "process",
+      "route": "direct",
+      "workload": "nupp",
+      "mode": "unchanged",
+      "pair": 1,
+      "ms": 98717.4774169689,
+      "cpu": 92.99,
+      "rss": 1838710784
+    },
+    {
+      "kind": "process",
+      "route": "direct",
+      "workload": "nupp",
+      "mode": "body",
+      "pair": 0,
+      "ms": 74259.93270904291,
+      "cpu": 70.85000000000001,
+      "rss": 1837547520
+    },
+    {
+      "kind": "process",
+      "route": "direct",
+      "workload": "nupp",
+      "mode": "body",
+      "pair": 1,
+      "ms": 75712.15308306273,
+      "cpu": 72.42,
+      "rss": 1837613056
+    }
+  ],
+  "opens": [
+    {
+      "kind": "open",
+      "ms": 7447.958124995232,
+      "route": "direct",
+      "workload": "nupp",
+      "mode": "unchanged",
+      "pair": 0
+    },
+    {
+      "kind": "open",
+      "ms": 7687.657917022705,
+      "route": "direct",
+      "workload": "nupp",
+      "mode": "unchanged",
+      "pair": 1
+    },
+    {
+      "kind": "open",
+      "ms": 4619.130250096321,
+      "route": "direct",
+      "workload": "nupp",
+      "mode": "body",
+      "pair": 0
+    },
+    {
+      "kind": "open",
+      "ms": 4612.181958079338,
+      "route": "direct",
+      "workload": "nupp",
+      "mode": "body",
+      "pair": 1
+    }
+  ]
+}

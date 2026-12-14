@@ -271,7 +271,11 @@ end
 --- keeps renaming one from reading as a changed interface.
 local type Binders = {
     order: {[any]: integer},
-    count: integer
+    count: integer,
+
+    --- Every nominal the fingerprint named, in the order it named them, when the
+    --- caller wants their members as well.
+    nominals: {any}?
 }
 
 local function binderFingerprint(binder: any, binders: Binders, prefix: string): string
@@ -334,7 +338,7 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
         return "nil"
     end
     active = active or {}
-    binders = binders or {order = {}, count = 0}
+    binders = binders or ({order = {}, count = 0} as Binders)
     if active[t] then
         -- Only some tags carry a name. One that does not is identified by its tag,
         -- which every type has, and asking is what the cast is for.
@@ -369,6 +373,10 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
         value = "nominal(" .. tostring(
             t.declKind
         ) .. ":" .. tostring(t.name) .. (#arguments > 0 and "<" .. table.concat(arguments, ",") .. ">" or "") .. ")"
+        local named = binders.nominals
+        if named then
+            named[#named + 1] = t
+        end
     elseif tag == "shape" then
         local fields = {}
         for _, field in ipairs(t.fields or {}) do
@@ -577,9 +585,39 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
     return value
 end
 
---- What a module's readers depend on, as a digest: its type, the definition
---- metadata that changes how an export may be used (deprecations, comptime-only
---- aliases), the nominal, derive and comptime-function fingerprints the checker
+--- The members of each nominal an interface names, one level deep.
+---
+--- A fingerprint names a nominal by its declaration and leaves its members out, so
+--- renaming a record's field left the interface unchanged, and a warm check replayed
+--- a module that reads the old field through a function's return type. Members are
+--- listed here one level deep, with any nominal they name still only named, which
+--- keeps this bounded where expanding members recursively is not.
+local function nominalMembersFingerprint(nominals: {any}): string
+    local items, seen = {}, {}
+    for _, nominal in ipairs(nominals) do
+        if not seen[nominal] then
+            seen[nominal] = true
+            local members = {}
+            for _, field in ipairs({"byname", "writeByname", "staticByname", "staticWriteByname"}) do
+                for name, member in pairs(nominal[field] or {}) do
+                    members[#members + 1] = field .. "." .. name .. ":" .. typeFingerprint(member)
+                end
+            end
+            table.sort(members)
+            items[
+                #items + 1
+            ] = tostring(nominal.declKind) .. ":" .. tostring(nominal.name) .. "{" .. table.concat(members, ",") .. "}"
+        end
+    end
+    table.sort(items)
+
+    return table.concat(items, "\0")
+end
+
+--- What a module's readers depend on, as a digest: its type, the members of each
+--- nominal that type or an exported type names, the definition metadata that
+--- changes how an export may be used (deprecations, comptime-only aliases), the
+--- nominal, derive and comptime-function fingerprints the checker
 --- publishes beside it. An external
 --- module adds its source hash, since nothing else of a declaration file is
 --- recorded.
@@ -593,12 +631,25 @@ function modules.interfaceHash(
     digest: (function(string): string)?
 ): string
     exports = exports or {}
+    local binders: Binders = {order = {}, count = 0, nominals = {}}
+    local surface = {typeFingerprint(moduleType, nil, binders)}
+    local typeNames = {}
+    for name in pairs(exports.types or {}) do
+        typeNames[#typeNames + 1] = name
+    end
+    table.sort(typeNames)
+    for _, name in ipairs(typeNames) do
+        surface[#surface + 1] = name .. "=" .. typeFingerprint(exports.types[name], nil, binders)
+    end
 
     return (
         digest or hash.digest
     )(
-        typeFingerprint(
-            moduleType
+        table.concat(
+            surface,
+            "\0"
+        ) .. "\0members\0" .. nominalMembersFingerprint(
+            binders.nominals or {}
         ) .. "\0definitions\0" .. exportDefinitionFingerprint(
             exports
         ) .. "\0nominal-callables:" .. (

@@ -410,13 +410,17 @@ function M.checkOfACycleAnswersAlikeInEveryOrderAndFromTheCache()
             [
                 "src/calls.nupp"
             ] = "module calls\nconst native = require('native')\nexport const MAX: integer = "
-                .. limit
-                .. "\nexport function omits(given: integer): boolean\n"
-                .. "    return given > MAX and native.ready()\nend\n",
-            ["src/native.nupp"] = "module native\nconst graph = require('graph')\n"
-                .. "export function ready(): boolean\n    return graph.limit() > 0\nend\n",
-            ["src/graph.nupp"] = "module graph\nconst calls = require('calls')\nexport const MAX = calls.MAX\n"
-                .. "export function limit(): integer\n    return MAX\nend\n",
+            .. limit
+            .. "\nexport function omits(given: integer): boolean\n"
+            .. "    return given > MAX and native.ready()\nend\n",
+            [
+                "src/native.nupp"
+            ] = "module native\nconst graph = require('graph')\n"
+            .. "export function ready(): boolean\n    return graph.limit() > 0\nend\n",
+            [
+                "src/graph.nupp"
+            ] = "module graph\nconst calls = require('calls')\nexport const MAX = calls.MAX\n"
+            .. "export function limit(): integer\n    return MAX\nend\n",
         }
     end
 
@@ -475,6 +479,65 @@ return {
     )
     testAssert.eq(#unchecked, 1, "the declaration file is not a module of the walk")
     testAssert.eq(unchecked[1], dir .. "/src/surface.d.nupp", "and it is named back")
+
+    remove(dir)
+end
+
+-- A record's fields are part of what a module that reads them depends on, even
+-- when that module never names the record and reaches it through a function's
+-- return type. A warm check that replayed the reader passed a field it no longer has.
+function M.aFieldRenameRechecksTheModuleThatReadsIt()
+    local provider = table.concat(
+        {
+            "module provider",
+            "",
+            "export record Point",
+            "    x: integer",
+            "    y: integer",
+            "end",
+            "",
+            "export function point(): Point",
+            "    return Point(x = 3, y = 9)",
+            "end",
+            "",
+        },
+        "\n"
+    )
+    local dir = tempProject({
+        ["nupp.lua"] = [[
+return {
+   include = {"src"},
+   build = {outDir = "out", entries = {"main"}},
+}
+]],
+        ["src/main.nupp"] = "local reader = require('reader')\nreturn reader.value()\n",
+        [
+            "src/reader.nupp"
+        ] = table.concat(
+            {
+                "module reader",
+                "",
+                "local provider = require('provider')",
+                "",
+                "export function value(): integer",
+                "    return provider.point().x",
+                "end",
+                "",
+            },
+            "\n"
+        ),
+        ["src/provider.nupp"] = provider,
+    })
+    testAssert.eq(project.check(dir, {diagnostics = {}}), 0)
+
+    write(dir .. "/src/provider.nupp", (provider:gsub("x: integer", "z: integer"):gsub("x = 3", "z = 3")))
+    local diags = {}
+    assert(project.check(dir, {diagnostics = diags}) ~= 0, "the warm check rejects the stale field")
+    local codes = {}
+    for _, d in ipairs(diags) do
+        codes[#codes + 1] = d.code
+    end
+    testAssert.eq(table.concat(codes, ","), "NUPP2004", "the reader no longer has its field")
 
     remove(dir)
 end

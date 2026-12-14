@@ -1,0 +1,151 @@
+# Compiler retention pilot: one-shot commands against retained state
+
+Measured on 2026-12-13. The direct-call route answers the repeated agent loop
+on Nupp's compiler project 15 to 18 times faster than one-shot commands with
+warm disk caches, and saves 70 to 97 seconds a loop. That is far past the
+design's latency target (twice as fast and 100 ms saved per loop), so the
+upper bound warrants testing transport: the sharing pilot goes ahead.
+
+## What was measured
+
+- Compiler: this branch, core-dev
+  [`47bfc03e1`](https://github.com/nupp-lang/nupp/tree/47bfc03e1) plus the
+  interface fix below. Installed generation
+  `472f491f07d8c6ad815a46e88a984a85b22b65435fef60b410b65cd5d15766a2`: runtime
+  SHA-256 `1362fc27f80c06193f80cf78be8a03284d9bde747d7116bee5151ee538ba07e8`,
+  compiler bundle SHA-256
+  `b99ec0d0c259e8ca94a87cafb9c7fe656aea429dd39b2acfcb636e1edf2adb1f`.
+- Runtime and bundle: the runtime is generated C (`scripts/core-self-build`
+  builds it through `__core-c`), and the compiler bundle runs as bytecode on
+  it. `guest-aot` does not exist yet.
+- Host: Apple M5 Pro, 18 cores, 48 GiB, macOS 26.7.3. Every run held the
+  machine's lock for heavy Nupp work, so no other build or suite ran beside it.
+- Corpus: Nupp's compiler project at `47bfc03e1`, in its own worktree, and
+  the Tecs application `examples/nupp/particles.nupp` at Tecs `ef7e17d8`,
+  in its own worktree. Both start with warm disk caches: the harness primes
+  both routes on both variants before it measures.
+
+The loop is the design's repeated agent loop. Each cycle writes the file, checks
+it, asks for the references of one exported function, and asks for the file's
+bytecode artifact. `unchanged` writes the same bytes every cycle. `body` flips
+one literal inside a function body every cycle:
+
+| Workload | File | References at | Body edit |
+| --- | --- | --- | --- |
+| nupp | `src/nupp/tools/lsp/text.nupp` | `pathToUri`, 74:17 | `"%%%02X"` to `"%%%02x"` |
+| tecs | `examples/nupp/particles.nupp` | `host.createWithPlugin`, 78:17 | `seed = 17` to `seed = 18` |
+
+The two routes run the same compiler code:
+
+1. **One-shot.** `nupp check --json FILE`, `nupp lsp references --json FILE
+   LINE COLUMN` and `nupp lsp artifact --kind bytecode --json FILE`, each a new
+   process. The `lsp` commands build a language session per invocation.
+2. **Direct calls.** One `nupp run` process holds one language session
+   (`nupp.tools.lsp.newSession`) for the whole session, and sends it the same
+   requests the `lsp` commands send: `didChange` with the written text, then
+   `textDocument/references` and `nupp/artifact`. The check is the
+   diagnostics the session publishes for the change.
+
+References and artifacts go through the same session handlers in both routes.
+The check differs only in where reuse comes from: `nupp check` replays the
+project's persisted module records, and the session reuses its retained query
+graph. Every measured cycle gave the same diagnostics, reference count and
+artifact SHA-256 in both routes (`answers` in each `summary.json`).
+
+## Baseline defect isolated first
+
+A warm `nupp check` accepted the invalid field rename that
+[baseline.md](baseline.md#findings) recorded: a record's
+fields were not part of the interface hash a warm check compares, so a module
+that reads a field through a function's return type was replayed. The interface
+hash in `src/nupp/tools/build/modules.nupp` now includes the members of every
+nominal the interface names, one level deep, and
+`projectchecktest.aFieldRenameRechecksTheModuleThatReadsIt` covers it. After
+the fix the warm check reports `NUPP2004`, as a fresh check does. A retained
+session already rechecked the reader correctly when the reader was checked
+again. It does not republish an open dependent's diagnostics when only the
+dependency changed, which this loop does not depend on: it checks the file it
+edits.
+
+## Results
+
+Times are milliseconds per loop. `pilot` is two session pairs on Nupp's
+project, two measured cycles each after one warmup cycle, with the routes in
+alternating order. `probe` is one pair over both workloads, run first to develop
+the harness. Loop medians are of per-session medians, with a 95% bootstrap
+interval over sessions, so the one-pair probe has no spread. The design's ten
+pairs of twenty cycles belong to the sharing pilot's verdict; a one-shot loop
+on Nupp's project takes over a minute, and a 15-times gap does not need them
+to show it clears a two-times target.
+
+| Run | Workload | Mode | One-shot loop | Direct loop | One-shot p95 | Direct p95 | Speedup | Saved per loop | Samples each |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| pilot | nupp | unchanged | 103144 (100077-106212) | 5879 (4970-6789) | 108563 | 6795 | 17.9x (15.6-20.1) | 97265 (95107-99423) | 4 |
+| pilot | nupp | body | 74625 (73256-75994) | 4985 (4845-5125) | 76766 | 5285 | 15.0x (14.3-15.7) | 69640 (68131-71149) | 4 |
+| probe | nupp | unchanged | 74643 (74643-74643) | 4955 (4955-4955) | 78249 | 5216 | 15.1x (15.1-15.1) | 69688 (69688-69688) | 2 |
+| probe | nupp | body | 85935 (85935-85935) | 4893 (4893-4893) | 86009 | 5032 | 17.6x (17.6-17.6) | 81042 (81042-81042) | 2 |
+| probe | tecs | unchanged | 28306 (28306-28306) | 8214 (8214-8214) | 28484 | 8444 | 3.4x (3.4-3.4) | 20092 (20092-20092) | 2 |
+| probe | tecs | body | 34038 (34038-34038) | 7713 (7713-7713) | 34445 | 7714 | 4.4x (4.4-4.4) | 26325 (26325-26325) | 2 |
+
+Step medians, measured cycles:
+
+| Run | Workload | Mode | Route | Check | References | Artifact |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| pilot | nupp | unchanged | one-shot | 6587 | 81340 | 13178 |
+| pilot | nupp | unchanged | direct | 50 | 75 | 5798 |
+| pilot | nupp | body | one-shot | 5845 | 58558 | 9892 |
+| pilot | nupp | body | direct | 40 | 68 | 4878 |
+| probe | nupp | unchanged | one-shot | 3413 | 62504 | 8726 |
+| probe | nupp | unchanged | direct | 46 | 71 | 4839 |
+| probe | nupp | body | one-shot | 7217 | 66984 | 11734 |
+| probe | nupp | body | direct | 41 | 77 | 4775 |
+| probe | tecs | unchanged | one-shot | 4687 | 8156 | 15462 |
+| probe | tecs | unchanged | direct | 28 | 2 | 8184 |
+| probe | tecs | body | one-shot | 10098 | 7950 | 15990 |
+| probe | tecs | body | direct | 28 | 2 | 7683 |
+
+## Findings
+
+- The one-shot loop spends most of its time rebuilding what a retained session
+  keeps. A fresh session's first references request checks the project to find
+  references: 59-81 s on Nupp's project. The retained session answers the
+  same request in 68-77 ms. `nupp check` of one file takes 3.4-7.2 s warm, and
+  the retained check 40-50 ms.
+- The artifact is not cached. The bytecode of an unchanged `text.nupp` still
+  takes 4.8-5.8 s in the retained session, against 8.7-13.2 s one shot. It is
+  most of the direct route's loop, so keeping artifacts for an unchanged
+  revision is the next saving the sharing pilot can measure.
+- Startup amortizes in the first loop. Opening the session took 4.6-12.9 s,
+  and its first cycle 59-79 s, no more than one one-shot loop (71-106 s). Every
+  later cycle costs about 5 s.
+- One-shot loops varied more than retained ones: unchanged loops took 71-78 s
+  in the probe and 100-106 s in the pilot, almost all of it in the references
+  request. Retained loops stayed at 4.7-6.8 s.
+- Memory on Nupp's project: the retained process peaked at 1.68-2.53 GiB RSS,
+  and each one-shot command at 1.08-1.13 GiB. The retained process used 71-93
+  CPU seconds for a whole session (open, warmup and two cycles); one one-shot
+  loop used 67-99.
+- Launching `nupp version` takes 0.56-0.68 s, part of every one-shot command.
+- Tecs is blocked. At Tecs `ef7e17d8`, `particles.nupp` does not
+  check against this compiler: `tecs.host`, `tecs.gfx.lighting` and
+  `tecs.gfx.particles` resolve as unknown, and the file reports nine
+  `NUPP2004`. So references find nothing and the artifact is unavailable in
+  both routes. Its probe timings (one pair) are recorded separately and are
+  not an acceptance result: one shot 28-34 s, direct 7.7-8.4 s.
+
+## Verdict
+
+The direct-call upper bound passes the design's latency target on Nupp's
+project by a wide margin, so it warrants testing transport. The sharing pilot
+measures the real transport and the full gate. These numbers are the upper
+bound, not the shipping verdict.
+
+## Reproduce
+
+```sh
+python3 bench/compiler-reuse/shared-state/pilot.py bench/compiler-reuse/shared-state/pilot.json NEW_OUT_DIR
+```
+
+`pilot.json` names the compiler checkout, the corpus worktrees, the pairs and
+cycles. `probe.json` is the one-pair run over both workloads. Raw samples and
+summaries are under `shared-state/runs/`.

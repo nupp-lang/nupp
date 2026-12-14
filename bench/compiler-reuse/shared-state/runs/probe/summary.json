@@ -1,0 +1,380 @@
+{
+  "config": {
+    "nupp": "/Users/dowling/projects/avoozl-worktrees/phase-shared-incremental-compiler-shared-compiler-baseline",
+    "pairs": 1,
+    "cycles": 2,
+    "warmup": 1,
+    "workloads": [
+      {
+        "name": "nupp",
+        "root": "/Users/dowling/projects/avoozl-worktrees/scb-corpus-nupp",
+        "file": "src/nupp/tools/lsp/text.nupp",
+        "line": 74,
+        "column": 17,
+        "from": "(\"%%%02X\")",
+        "to": "(\"%%%02x\")"
+      },
+      {
+        "name": "tecs",
+        "root": "/Users/dowling/projects/avoozl-worktrees/scb-corpus-tecs",
+        "file": "examples/nupp/particles.nupp",
+        "line": 78,
+        "column": 17,
+        "from": "seed = 17",
+        "to": "seed = 18"
+      }
+    ]
+  },
+  "results": [
+    {
+      "workload": "nupp",
+      "mode": "unchanged",
+      "oneshot": {
+        "loopMs": {
+          "median": 74643.21808348177,
+          "low": 74643.21808348177,
+          "high": 74643.21808348177
+        },
+        "p95Ms": 78248.51662502624,
+        "steps": {
+          "checkMs": 3412.7431659726426,
+          "referencesMs": 62503.76699998742,
+          "artifactMs": 8726.294291438535
+        },
+        "samples": 2
+      },
+      "direct": {
+        "loopMs": {
+          "median": 4955.408895969391,
+          "low": 4955.408895969391,
+          "high": 4955.408895969391
+        },
+        "p95Ms": 5215.769749999046,
+        "steps": {
+          "checkMs": 46.29464602470398,
+          "referencesMs": 70.55620843172073,
+          "artifactMs": 4838.558041512966
+        },
+        "samples": 2
+      },
+      "speedup": {
+        "median": 15.062978585721705,
+        "low": 15.062978585721705,
+        "high": 15.062978585721705
+      },
+      "savingMs": {
+        "median": 69687.80918751238,
+        "low": 69687.80918751238,
+        "high": 69687.80918751238
+      },
+      "answers": {
+        "0": {
+          "oneshot": [
+            "[[], 4, \"0f15455f09466b43dc639e0be31eaeb8da982bccd639324f7453a865c2e284b1\"]"
+          ],
+          "direct": [
+            "[[], 4, \"0f15455f09466b43dc639e0be31eaeb8da982bccd639324f7453a865c2e284b1\"]"
+          ]
+        }
+      }
+    },
+    {
+      "workload": "nupp",
+      "mode": "body",
+      "oneshot": {
+        "loopMs": {
+          "median": 85934.92879153928,
+          "low": 85934.92879153928,
+          "high": 85934.92879153928
+        },
+        "p95Ms": 86009.45745804347,
+        "steps": {
+          "checkMs": 7216.766541474499,
+          "referencesMs": 66983.85183350183,
+          "artifactMs": 11733.690208522603
+        },
+        "samples": 2
+      },
+      "direct": {
+        "loopMs": {
+          "median": 4892.5081459879875,
+          "low": 4892.5081459879875,
+          "high": 4892.5081459879875
+        },
+        "p95Ms": 5031.705332994461,
+        "steps": {
+          "checkMs": 40.504187524318695,
+          "referencesMs": 76.78277099132538,
+          "artifactMs": 4775.221187472343
+        },
+        "samples": 2
+      },
+      "speedup": {
+        "median": 17.56459595514596,
+        "low": 17.56459595514596,
+        "high": 17.56459595514596
+      },
+      "savingMs": {
+        "median": 81042.42064555129,
+        "low": 81042.42064555129,
+        "high": 81042.42064555129
+      },
+      "answers": {
+        "0": {
+          "oneshot": [
+            "[[], 4, \"0f15455f09466b43dc639e0be31eaeb8da982bccd639324f7453a865c2e284b1\"]"
+          ],
+          "direct": [
+            "[[], 4, \"0f15455f09466b43dc639e0be31eaeb8da982bccd639324f7453a865c2e284b1\"]"
+          ]
+        },
+        "1": {
+          "oneshot": [
+            "[[], 4, \"487dfa2b4cf21a7436ad6124022201c40583e7016f54060782d11f0c5b4b586b\"]"
+          ],
+          "direct": [
+            "[[], 4, \"487dfa2b4cf21a7436ad6124022201c40583e7016f54060782d11f0c5b4b586b\"]"
+          ]
+        }
+      }
+    },
+    {
+      "workload": "tecs",
+      "mode": "unchanged",
+      "oneshot": {
+        "loopMs": {
+          "median": 28305.80375000136,
+          "low": 28305.80375000136,
+          "high": 28305.80375000136
+        },
+        "p95Ms": 28484.027749975212,
+        "steps": {
+          "checkMs": 4686.928145994898,
+          "referencesMs": 8156.235416536219,
+          "artifactMs": 15461.98539598845
+        },
+        "samples": 2
+      },
+      "direct": {
+        "loopMs": {
+          "median": 8213.990521550179,
+          "low": 8213.990521550179,
+          "high": 8213.990521550179
+        },
+        "p95Ms": 8444.273959040642,
+        "steps": {
+          "checkMs": 28.353729486465454,
+          "referencesMs": 1.6146250367164612,
+          "artifactMs": 8184.022167026997
+        },
+        "samples": 2
+      },
+      "speedup": {
+        "median": 3.4460477737024915,
+        "low": 3.4460477737024915,
+        "high": 3.4460477737024915
+      },
+      "savingMs": {
+        "median": 20091.81322845118,
+        "low": 20091.81322845118,
+        "high": 20091.81322845118
+      },
+      "answers": {
+        "0": {
+          "oneshot": [
+            "[[\"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\"], 0, null]"
+          ],
+          "direct": [
+            "[[\"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\"], 0, null]"
+          ]
+        }
+      }
+    },
+    {
+      "workload": "tecs",
+      "mode": "body",
+      "oneshot": {
+        "loopMs": {
+          "median": 34037.61233354453,
+          "low": 34037.61233354453,
+          "high": 34037.61233354453
+        },
+        "p95Ms": 34445.442000054754,
+        "steps": {
+          "checkMs": 10097.500916512217,
+          "referencesMs": 7949.841812544037,
+          "artifactMs": 15989.893728983589
+        },
+        "samples": 2
+      },
+      "direct": {
+        "loopMs": {
+          "median": 7713.09556299448,
+          "low": 7713.09556299448,
+          "high": 7713.09556299448
+        },
+        "p95Ms": 7713.695083975792,
+        "steps": {
+          "checkMs": 28.06085443496704,
+          "referencesMs": 1.7280420660972595,
+          "artifactMs": 7683.306666493416
+        },
+        "samples": 2
+      },
+      "speedup": {
+        "median": 4.412963907364062,
+        "low": 4.412963907364062,
+        "high": 4.412963907364062
+      },
+      "savingMs": {
+        "median": 26324.51677055005,
+        "low": 26324.51677055005,
+        "high": 26324.51677055005
+      },
+      "answers": {
+        "0": {
+          "oneshot": [
+            "[[\"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\"], 0, null]"
+          ],
+          "direct": [
+            "[[\"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\"], 0, null]"
+          ]
+        },
+        "1": {
+          "oneshot": [
+            "[[\"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\"], 0, null]"
+          ],
+          "direct": [
+            "[[\"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\", \"NUPP2004\"], 0, null]"
+          ]
+        }
+      }
+    }
+  ],
+  "launch": [
+    {
+      "ms": 573.7678749719635,
+      "cpu": 0.11,
+      "rss": 60784640,
+      "code": 0,
+      "kind": "launch",
+      "workload": "nupp"
+    },
+    {
+      "ms": 575.2300830790773,
+      "cpu": 0.09999999999999999,
+      "rss": 60784640,
+      "code": 0,
+      "kind": "launch",
+      "workload": "nupp"
+    },
+    {
+      "ms": 556.3216670416296,
+      "cpu": 0.11,
+      "rss": 60784640,
+      "code": 0,
+      "kind": "launch",
+      "workload": "nupp"
+    },
+    {
+      "ms": 667.0142919756472,
+      "cpu": 0.09999999999999999,
+      "rss": 60784640,
+      "code": 0,
+      "kind": "launch",
+      "workload": "tecs"
+    },
+    {
+      "ms": 636.4543749950826,
+      "cpu": 0.09999999999999999,
+      "rss": 60784640,
+      "code": 0,
+      "kind": "launch",
+      "workload": "tecs"
+    },
+    {
+      "ms": 635.9058750094846,
+      "cpu": 0.09999999999999999,
+      "rss": 60784640,
+      "code": 0,
+      "kind": "launch",
+      "workload": "tecs"
+    }
+  ],
+  "directProcesses": [
+    {
+      "kind": "process",
+      "route": "direct",
+      "workload": "nupp",
+      "mode": "unchanged",
+      "pair": 0,
+      "ms": 94773.35183299147,
+      "cpu": 90.97,
+      "rss": 2713223168
+    },
+    {
+      "kind": "process",
+      "route": "direct",
+      "workload": "nupp",
+      "mode": "body",
+      "pair": 0,
+      "ms": 76121.4671669295,
+      "cpu": 72.44,
+      "rss": 1806680064
+    },
+    {
+      "kind": "process",
+      "route": "direct",
+      "workload": "tecs",
+      "mode": "unchanged",
+      "pair": 0,
+      "ms": 35870.90045795776,
+      "cpu": 32.26,
+      "rss": 896958464
+    },
+    {
+      "kind": "process",
+      "route": "direct",
+      "workload": "tecs",
+      "mode": "body",
+      "pair": 0,
+      "ms": 35109.74058310967,
+      "cpu": 32.34,
+      "rss": 977256448
+    }
+  ],
+  "opens": [
+    {
+      "kind": "open",
+      "ms": 12861.147249937057,
+      "route": "direct",
+      "workload": "nupp",
+      "mode": "unchanged",
+      "pair": 0
+    },
+    {
+      "kind": "open",
+      "ms": 4639.684374928474,
+      "route": "direct",
+      "workload": "nupp",
+      "mode": "body",
+      "pair": 0
+    },
+    {
+      "kind": "open",
+      "ms": 9130.651167035103,
+      "route": "direct",
+      "workload": "tecs",
+      "mode": "unchanged",
+      "pair": 0
+    },
+    {
+      "kind": "open",
+      "ms": 9145.43720793724,
+      "route": "direct",
+      "workload": "tecs",
+      "mode": "body",
+      "pair": 0
+    }
+  ]
+}
