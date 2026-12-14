@@ -58,6 +58,14 @@ function M.anEntryNamesTheTextAndTheSettings()
     end)
 end
 
+function M.anEntryNamesTheTaskStacksSetting()
+    withVariables({NUPP_FRAME_ARRAYS = false, NUPP_TASK_STACKS = false}, function(calls)
+        local kept = assert(entry(TEXT), "a checkout's own module may be kept")
+        calls.setenv("NUPP_TASK_STACKS", "0", 1)
+        test.ne(entry(TEXT), kept, "keeping long arrays on the heap names another")
+    end)
+end
+
 function M.onlyTheCheckoutsOwnSourceIsKept()
     test.eq(entry(TEXT, "tests/fixtures/example.nupp"), nil, "a module outside src/ is not kept")
 end
