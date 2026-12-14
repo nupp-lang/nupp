@@ -36,9 +36,7 @@ const PROGRAM = "nupp.runtime.vm.program"
 --- The module the step function is in.
 export const STEP_MODULE = "nupp.runtime.core.gueststep"
 
--- The handler ABI's six arguments: pc, the three windows, the context and the
--- frame. The pc is graph parameter 1.
-const HANDLER_ARGUMENTS = 6
+-- The pc is the first of the handler ABI's six arguments, graph parameter 1.
 const HANDLER_PC = 1
 
 local function need(ok: any, message: string): any
@@ -50,31 +48,7 @@ end
 
 local primitive = units.primitive
 local pack = units.pack
-local operands = units.operands
 local lowered = units.lowered
-
--- The handler's transfers: to the next instruction's handler, to the
--- handler-ABI code at an address (`enter`, the address before the handler
--- arguments), or out.
-local function transfer(kind: string, count: integer): any
-    return primitive(function(rules: any, args: any): any
-        local kinds: {string} = {}
-        for i = 1, count do
-            kinds[i] = "voidptr"
-        end
-
-        return pack({transfer = {kind = kind, args = operands(rules, args, kinds)}})
-    end)
-end
-
-local dispatch = transfer("dispatch", HANDLER_ARGUMENTS)
-local enter = transfer("enter", HANDLER_ARGUMENTS + 1)
-
-local fail = primitive(function(rules: any, args: any): any
-    operands(rules, args, {})
-
-    return pack({transfer = {kind = "nativeFail"}})
-end)
 
 --- What one derivation lowers through: the runtime's service catalogue and
 --- unit session (nupp.compiler.vm.nativeservice.buildUnits), with every
@@ -96,12 +70,10 @@ local function externals(d: any): any
             return primitive(function(rules: any, args: any, call: any): any
                 return lowered(d, rules, args, call)
             end)
-        elseif e.module == INTRINSICS and e.name == "dispatch" then
-            return dispatch
-        elseif e.module == INTRINSICS and e.name == "enter" then
-            return enter
-        elseif e.module == INTRINSICS and e.name == "fail" then
-            return fail
+        end
+        local ends = units.transfers(e)
+        if ends ~= nil then
+            return ends
         end
         if e.binding then
             return nil

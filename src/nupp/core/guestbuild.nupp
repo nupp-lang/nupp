@@ -877,9 +877,9 @@ export function catalogRuntimeFacts(units: any): any
     return {facts = writer.catalogFacts(input.scopes), raises = input.raises}
 end
 
--- Records which lowering built each runtime unit this build lowered, under
--- the checkout's build reports, and says how many took each on the progress
--- log. A unit whose code the cache held was not lowered.
+-- Records the runtime units this build lowered, each the evaluator's, under
+-- the checkout's build reports, and says how many on the progress log. A
+-- unit whose code the cache held was not lowered.
 local function recordUnitRoutes(made: any, owners: integer): nil
     progress(
         (

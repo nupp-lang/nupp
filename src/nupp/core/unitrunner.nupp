@@ -320,7 +320,7 @@ export function select(
         ownerCount = #owners,
         selected = #missing,
         raises = raises,
-        -- Which lowering built each unit this selection lowered.
+        -- The units this selection lowered, each the evaluator's.
         routes = units.summary(owners)
     }
 end

@@ -2641,7 +2641,12 @@ local function evalExpression(ev: any, e: any): any
 end
 
 eval = function(ev: any, e: any): any
+    -- The checked expression being evaluated, which a unit's operations
+    -- are kept under (`options.unit.emitted`).
+    local outer = ev.site
+    ev.site = e.node or outer
     local x = evalExpression(ev, e)
+    ev.site = outer
     -- A value written into a moved (or never filled) owner takes over its
     -- release from here, as `functiongraph`'s `expression` hands it on.
     if ev.cleanups ~= nil
@@ -2672,7 +2677,10 @@ evalList = function(ev: any, exprs: {any}): any
             refuse(ev, e, "call whose every result a list takes")
         end
         if i == #exprs and (e.kind == "call" and not e.single or e.kind == "prim") then
+            local outer = ev.site
+            ev.site = e.node or outer
             local rest = e.kind == "call" and call(ev, e) or prim(ev, e)
+            ev.site = outer
             for j = 1, rest.n do
                 out[i + j - 1] = rest[j]
             end
@@ -3491,7 +3499,10 @@ decide = function(ev: any, e: any, yes: any, no: any): nil
     end
     local value: any = nil
     if kind == "call" then
+        local outer = ev.site
+        ev.site = e.node or outer
         local results = call(ev, e, {yes = yes, no = no})
+        ev.site = outer
         if results == nil then
             return
         end
@@ -4021,7 +4032,11 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
         materialize = function(_: any, x: any): integer
             return materialize(ev, x)
         end,
-        merged = ev.unit ~= nil and ev.unit.merged or nil
+        merged = ev.unit ~= nil and ev.unit.merged or nil,
+        -- A unit is told of each operation and the expression it is for.
+        emitted = ev.unit ~= nil and ev.unit.emitted and function(block: any, op: string, args: any): nil
+            ev.unit.emitted(block, op, args, ev.site)
+        end or nil
     })
     ev.b = b
     if fn.line then
