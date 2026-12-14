@@ -598,6 +598,134 @@ function M.aDuplicateGroupWarnsWhenItTouchesAnAddedLine()
     test.eq(warnings[1], "90 tokens repeated at src/a/x.nupp:18, src/a/z.nupp:1")
 end
 
+local doors = dofile("scripts/authorchecks/doors.lua")
+local strength = dofile("scripts/authorchecks/strength.lua")
+
+local SCHEMA = table.concat(
+    {
+        "local REPORT_SCHEMA = {",
+        '    type = "object",',
+        "    properties = {",
+        '        ok = {type = "boolean"},',
+        "    },",
+        "}",
+        "local other = 1",
+    },
+    "\n"
+)
+
+function M.eachPublicSurfaceAChangeTouchesIsFlaggedByName()
+    local c = fixture(
+        {
+            ["src/nupp/compiler/vm/corebytecode.nupp"] = "    DataGet = 244,\n",
+            ["src/nupp/compiler/vm/corelibrary.nupp"] = '{name = "SNAP", id = 9, call = "x"},\n',
+            ["src/nupp/tools/run.nupp"] = 'local a = os.getenv("NUPP_OLD")\nlocal b = os.getenv("NUPP_MOVED")\n',
+            ["src/nupp/tools/other.nupp"] = "local c = 1\n",
+            ["src/os/path.nupp"] = "export function join(): string return '' end\n",
+            ["src/nupp/tools/cli/duplicates.nupp"] = SCHEMA,
+            ["src/nupp/tools/cli/plain.nupp"] = SCHEMA,
+            ["bin/old-tool"] = "x\n",
+            ["scripts/internal-tool"] = "x\n",
+            ["scripts/documented-tool"] = "x\n",
+            ["tests/tools/envtest.lua"] = "x\n",
+        },
+        {
+            ["src/nupp/compiler/vm/corebytecode.nupp"] = "    DataGet = 244,\n    DataSet = 245,\n",
+            ["src/nupp/compiler/vm/corelibrary.nupp"] = '{name = "SNAP", id = 9, call = "x"},\n',
+            ["src/nupp/tools/run.nupp"] = 'local a = os.getenv("NUPP_NEW")\n',
+            ["src/nupp/tools/other.nupp"] = 'local c = os.getenv("NUPP_MOVED")\n',
+            ["src/os/path.nupp"] = "export function join(): string return '' end\nexport function split(): nil end\n",
+            ["src/nupp/tools/cli/duplicates.nupp"] = SCHEMA:gsub('ok = {type = "boolean"},', 'ok = {type = "string"},'),
+            ["src/nupp/tools/cli/plain.nupp"] = SCHEMA:gsub("local other = 1", "local other = 2"),
+            ["tests/tools/envtest.lua"] = 'os.getenv("NUPP_TEST_ONLY")\n',
+        }
+    )
+    local found = doors.find(
+        c,
+        function()
+            return false
+        end,
+        function(path)
+            return path == "scripts/documented-tool"
+        end
+    )
+    local said = {}
+    for _, entry in ipairs(found) do
+        said[#said + 1] = entry.kind .. " " .. entry.name
+    end
+    test.eq(
+        table.concat(said, "\n"),
+        table.concat(
+            {
+                "environment variable NUPP_NEW",
+                "environment variable NUPP_OLD",
+                "export os.path.split",
+                "opcode DataSet",
+                "removed script bin/old-tool",
+                "removed script scripts/documented-tool",
+                "schema duplicates",
+            },
+            "\n"
+        )
+    )
+end
+
+function M.aFlaggedChangePassesOnTheHeadingOrASpecBullet()
+    local c = fixture({["src/nupp/compiler/vm/corebytecode.nupp"] = "    DataGet = 244,\n"}, {
+        ["src/nupp/compiler/vm/corebytecode.nupp"] = "    DataGet = 244,\n    DataSet = 245,\n",
+    })
+    local none = context({{"Door:", ""}})
+    c.body = "Adds an opcode."
+    test.eq(#doors.check(c, none).problems, 1)
+    c.body = "Adds an opcode.\n\n## One-way doors\n\n- `DataSet`: opcode 245.\n"
+    test.eq(#doors.check(c, none).problems, 0)
+    -- A phase PR: no doors section, and the spec's bullet names the opcode.
+    c.body = "<!-- spec-phase:specs/todo/t/s.md phase:p -->"
+    local bullet = context({{"Door:", "  - Door: one-way: opcode `DataSet` (245) ships in images.\n"}})
+    local found = doors.check(c, bullet)
+    test.eq(#found.problems, 0)
+    test(found.notes[1]:find("a spec's Door: bullet names it", 1, true))
+    -- No body, as in the hook or a merge group: a warning.
+    c.body = nil
+    found = doors.check(c, none)
+    test.eq(#found.problems, 0)
+    test.eq(#found.warnings, 1)
+end
+
+function M.newCasesAreFoundAndAMarkedOneIsNoted()
+    local suite = "local M = {}\nfunction M.old()\nend\nreturn M\n"
+    local grown = table.concat(
+        {
+            "local M = {}",
+            "function M.old()",
+            "end",
+            "function M.fresh()",
+            "end",
+            "-- base-passes: it pins today's answer before the rewrite",
+            "function M.pinned()",
+            "end",
+            "return M",
+        },
+        "\n"
+    )
+    local c = fixture({["tests/a/thingtest.lua"] = suite, ["src/a.nupp"] = "x\n"}, {
+        ["tests/a/thingtest.lua"] = grown,
+        ["src/a.nupp"] = "y\n",
+    })
+    local cases, marked = strength.newCases(c)
+    test.eq(table.concat(cases, " "), "thingtest/fresh")
+    test.eq(marked[1].case, "thingtest/pinned")
+    test.eq(marked[1].reason, "it pins today's answer before the rewrite")
+    local found = strength.check(c, context())
+    test(found.notRun:find("Test strength job", 1, true))
+    -- Tests alone: nothing for a new case to fail on.
+    local only = fixture({["tests/a/thingtest.lua"] = suite}, {["tests/a/thingtest.lua"] = grown})
+    found = strength.check(only, context())
+    test.eq(found.notRun, nil)
+    test(found.notes[#found.notes]:find("touches only tests", 1, true))
+    test(strength.coverage().notRun:find("no diff coverage yet", 1, true))
+end
+
 function M.theAvoozlPinIsReadFromAgentsMd()
     local tag, commit = avoozl.pin("pinned to tag `v0.7.6` (commit `3b2ae6beb`). Don't")
     test.eq(tag, "v0.7.6")

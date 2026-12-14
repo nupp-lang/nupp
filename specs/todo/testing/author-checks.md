@@ -259,10 +259,10 @@ graph TD
     - A PR or merge group run spends at most 60 s on cases, runs touched areas first and then an order seeded by the head commit, and lists every case it did not reach; the nightly run and a dispatch run every case.
     - It runs in its own job after `build-linux`, beside the integration legs, and `required-ci` requires it.
     - A test covers the order, the cap, the listing of cases not run and each skip rule, in process.
-  - [ ] `author-checks-doors` Flag a public change with no door named
+  - [x] `author-checks-doors` Flag a public change with no door named
     - The runner flags each public change the design lists, by its name, and fails it on a PR when the body has no `## One-way doors` heading and no `Door:` bullet of a spec at the head holds its name.
     - A test covers each kind of change, a body with the heading, a phase PR whose spec's bullet names the change, and a merge group run.
-  - [ ] `author-checks-test-strength` Make each new test fail on the base
+  - [x] `author-checks-test-strength` Make each new test fail on the base
     - A CI job beside the builds runs each new case on the base commit with the change's test files, and a case that passes there fails the row unless marked `-- base-passes: REASON`.
     - The job stops at 15 minutes and lists what it did not reach, and its summary has a diff coverage row that is `not run` and says why.
     - A test covers how new cases are found, the marker, and a change to test files only.
