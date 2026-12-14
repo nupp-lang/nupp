@@ -377,7 +377,7 @@ end
 -- A block that writes value-window slot 1, calls `callee` with the context
 -- and answers what it then reads from the slot: the graph, the block, the
 -- value written and the call's place in the block.
-local function calling(effects)
+local function calling(effects, reread)
     local make = builder()
     local read = {class = "v", kind = "uint64", width = 8, write = false}
     local write = {class = "v", kind = "uint64", width = 8, write = true}
@@ -388,7 +388,7 @@ local function calling(effects)
     make.emit(entry, "FrameSlotWrite", {6, 2, slot, written, write})
     make.emit(entry, "NativeLeafCall", {callee, 5}, "uint64")
     make.answer(entry, make.emit(entry, "FrameSlotRead", {6, 2, slot, read}, "uint64"))
-    make.g.effects = effects
+    make.g.effects, make.g.reread = effects, reread
 
     return make.g, entry, written
 end
@@ -404,11 +404,11 @@ local function first(b, op)
     return nil
 end
 
--- A call that finds the window in memory may write a slot, or park the
--- task for another to: the slot's value is read again after it, and what
--- was written before is not carried past.
+-- A call that finds the window in memory may write a slot: where the
+-- graph asks, the slot's value is read again after it, and what was
+-- written before is not carried past.
 function M.test_promote_reads_a_slot_again_after_a_call_that_may_write_it()
-    local g, entry = calling(nil)
+    local g, entry = calling(nil, true)
     graphstage.promote(g)
     local call = assert(first(entry, "NativeLeafCall"))
     test(first(entry, "FrameSlotWrite") < call, "the slot is written back before the call")
@@ -423,9 +423,14 @@ function M.test_promote_reads_a_slot_again_after_a_call_that_may_write_it()
 
     -- A call that only reads, and is not handed the frame, leaves the
     -- window as it was: the value written is the slot's.
-    local kept, keptEntry, keptWritten = calling({["m.f"] = "reads"})
+    local kept, keptEntry, keptWritten = calling({["m.f"] = "reads"}, true)
     graphstage.promote(kept)
     test.eq(keptEntry.term.value, keptWritten, "a reading call carries the value past")
+
+    -- A graph that does not ask takes the call to leave the window alone.
+    local trusted, trustedEntry, trustedWritten = calling(nil, false)
+    graphstage.promote(trusted)
+    test.eq(trustedEntry.term.value, trustedWritten, "a trusted call carries the value past")
 end
 
 return M

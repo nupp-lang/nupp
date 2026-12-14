@@ -171,6 +171,9 @@ export function compile(kit: any, code: string, count: integer, header: integer)
         options[k] = v
     end
     options.entry = header
+    -- The loop holds whatever calls its opcodes' handlers make: no value
+    -- is carried past one that could write its slot.
+    options.reread = true
     options.effects = kit.effects
     -- Compiled code counts no back edges: its loop is compiled already.
     options.context = {[kit.templates as integer] = 0}
