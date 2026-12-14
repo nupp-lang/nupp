@@ -456,9 +456,13 @@ local function write(ev: any, node: any, slot: any, x: any, initial: boolean?): 
         builder.write(b, slot.presence, presenceOf(ev, x))
     end
     if ev.unit ~= nil and slot.kind ~= nil then
-        -- A variable of 32 bits holds that kind alone, and no other holds it.
+        -- A unit's variable holds one kind, a join's temporary too. A
+        -- literal is already a constant of that kind where the native
+        -- profile lowers it as one (`unitWord`, `unitLiteral`), so a write
+        -- of another kind is `functiongraph`'s to build or to refuse where
+        -- it is written.
         local kind = kindOf(ev, x)
-        if kind ~= slot.kind and (NARROW_KINDS[kind] or NARROW_KINDS[slot.kind]) then
+        if kind ~= slot.kind then
             refuse(ev, node, tostring(kind) .. " in a variable of kind " .. slot.kind)
         end
     end

@@ -43,6 +43,7 @@ local UNBUILT = {
     forOwner = "^evaluate: unsupported numeric for in a native unit at %d+:%d+ ",
     parenNegative = "^evaluate: unsupported int64 in a variable of kind int32 in parenNegative$",
     narrowArithmetic = "^evaluate: unsupported uint64 where uint32 is wanted at %d+:%d+ ",
+    joinedKinds = "^evaluate: unsupported int64 in a variable of kind boolean ",
     structRebound = REBOUND,
     pairRebound = REBOUND,
     mergedNegated = UNGUARDED
@@ -943,19 +944,18 @@ function M.aScopedUnitThatReceivesAnOwnerIsRefusedButItsTerminal()
     assert(terminals > 0, "no scoped unit of the runtime takes an owner nothing releases")
 end
 
--- What `functiongraph` refuses of a unit the evaluator refuses too, and
--- says where: a foreign function read as a value, which is a callee and
--- nothing else; a pointer used as a truth value; nil written to a word that
--- may be nil, refused where it is written and not raised from the builder
--- where the word is read; a cast of a pointer that may be nil; and a
--- pointer read behind a nil test written with `not`, whose graph holds no
--- null guard the physical verifier reads; of a unit that holds an owner, a
--- call that takes it and a call lent one no name holds; a numeric `for`;
--- an int32 name written a negation that is no literal, and arithmetic on a
--- foreign function's result of 32 bits; a pointer to a struct of the
--- frame assigned another's address, alone and beside another value; and a
--- merged pointer read behind a nil test written with `not`. Every unit
--- that is not refused so is named.
+-- What `functiongraph` refuses of a unit the evaluator refuses too, and says where: a
+-- foreign function read as a value, which is a callee and nothing else; a pointer used
+-- as a truth value; nil written to a word that may be nil, refused where it is written
+-- and not raised from the builder where the word is read; a cast of a pointer that may
+-- be nil; and a pointer read behind a nil test written with `not`, whose graph holds no
+-- null guard the physical verifier reads; of a unit that holds an owner, a call that
+-- takes it and a call lent one no name holds; a numeric `for`; an int32 name written a
+-- negation that is no literal, and arithmetic on a foreign function's result of 32
+-- bits; a value joined with the Boolean answer of its own test, two kinds and neither
+-- of 32 bits; a pointer to a struct of the frame assigned another's address, alone and
+-- beside another value; and a merged pointer read behind a nil test written with `not`.
+-- Every unit that is not refused so is named.
 function M.whatFunctiongraphRefusesOfAUnitIsRefused()
     local r = runtime()
     local problems = {}

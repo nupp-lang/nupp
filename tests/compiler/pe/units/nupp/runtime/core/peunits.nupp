@@ -693,6 +693,16 @@ export function narrowArithmetic(p: Mixed*): uint64
     end
 end
 
+-- A value joined with the answer of its own test, which is a Boolean: a
+-- temporary of two kinds, neither of 32 bits. Neither lowering builds it.
+export function joinedKinds(p: Mixed*): uint64
+    @unsafe do
+        local n = p.wide ~= 0 and p.wide or 7
+
+        return nupp_pe_units_flag(n, 1)
+    end
+end
+
 -- A pointer to one struct of the unit's frame assigned the address of
 -- another, alone and beside another value: neither lowering builds it.
 export function structRebound(word: uint64): uint64
