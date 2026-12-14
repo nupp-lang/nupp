@@ -26,6 +26,7 @@ local FIXTURE_PATH = paths.root .. "/tests/compiler/pe/units/nupp/runtime/core/p
 -- and where, as a pattern: one reads a foreign function as a value, and the
 -- rest do what `functiongraph` refuses of a unit.
 local UNGUARDED = "^evaluate: unsupported physical graph the verifier refuses %(native physical: nonnull occurrence lacks graph null guard%)"
+local REBOUND = "^evaluate: unsupported assignment the native profile refuses %(physical assignment changes checked type, roots or local origin%) in "
 local UNBUILT = {
     negatedAbsentNext = UNGUARDED,
     negatedPresentNext = UNGUARDED,
@@ -39,7 +40,13 @@ local UNBUILT = {
     unnarrowedCast = "^evaluate: unsupported cast the native profile refuses %(pointer cast requires nonnullable source%) at %d+:%d+ ",
     ownerTakenByCall = "^evaluate: unsupported function that acquires cleanups: call that takes an owner in a scoped unit at %d+:%d+ ",
     ownerLentUnnamed = "^evaluate: unsupported function that acquires cleanups: owner lent to a call before a name holds it in a scoped unit at %d+:%d+ ",
-    forOwner = "^evaluate: unsupported numeric for in a native unit at %d+:%d+ "
+    forOwner = "^evaluate: unsupported numeric for in a native unit at %d+:%d+ ",
+    parenNegative = "^evaluate: unsupported int64 in a variable of kind int32 in parenNegative$",
+    narrowArithmetic = "^evaluate: unsupported uint64 where uint32 is wanted at %d+:%d+ ",
+    joinedKinds = "^evaluate: unsupported int64 in a variable of kind boolean ",
+    structRebound = REBOUND,
+    pairRebound = REBOUND,
+    mergedNegated = UNGUARDED
 }
 local FIXTURE_ROOTS = {
     "nullLoad",
@@ -60,7 +67,24 @@ local FIXTURE_ROOTS = {
     "signedAgainstWord",
     "narrowAgainstLiteral",
     "narrowWrittenTwice",
-    "aboveHalf"
+    "aboveHalf",
+    "localStruct",
+    "narrowLiteral",
+    "narrowResult",
+    "narrowBinding",
+    "narrowAssigned",
+    "mergedPointer",
+    "mergedInLoop",
+    "pairAssigned",
+    "mergedBeforeLoop",
+    "mergedStoredAfterLoop",
+    "swappedInLoop",
+    "mergedInNestedLoops",
+    "negativeLiteral",
+    "highLiteral",
+    "negativeBinding",
+    "highAssigned",
+    "narrowAgainstNegative"
 }
 
 -- The units of the runtime whose failure the native profile prepares, by
@@ -71,8 +95,23 @@ local CONSTRUCTS = {"nupp.runtime.core.cellservice.construct", "nupp.runtime.cor
 
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
--- The fewest units the evaluator builds: the count only goes up.
-local FLOOR = 1544
+-- The units of the runtime the evaluator refuses, each with the start of
+-- its refusal: `functiongraph` builds these, and the evaluator builds every
+-- other unit. A count of built units would move with every unit the runtime
+-- gains or loses, so the refused ones are named instead: a unit the
+-- evaluator stops building is not here, and one it starts building, or one
+-- the runtime no longer has, is taken out.
+local RECORDS = "evaluate: unsupported service that records its operations"
+local DEPENDENT = "evaluate: unsupported physical graph the verifier refuses (native physical: dependent call field source differs)"
+local REFUSED = {
+    ["nupp.runtime.core.gueststep.step"] = "evaluate: unsupported handler ABI unit",
+    ["nupp.runtime.vm.collector.allocate"] = RECORDS,
+    ["nupp.runtime.vm.arena.open"] = RECORDS,
+    ["nupp.runtime.vm.arena.openWith"] = RECORDS,
+    ["nupp.runtime.vm.heap.allocRaw"] = RECORDS,
+    ["nupp.runtime.vm.heap.recycle"] = DEPENDENT,
+    ["nupp.runtime.vm.heap.retire"] = DEPENDENT
+}
 
 local routed
 
@@ -82,6 +121,10 @@ local function runtime()
         return routed
     end
     local fixtures, roots, handlers = guestbuild.runtimeUnits(paths.root, false)
+    local entered = {}
+    for _, root in ipairs(roots) do
+        entered[#entered + 1] = root[1] .. "." .. root[2]
+    end
     fixtures[#fixtures + 1] = {moduleName = FIXTURE, path = FIXTURE_PATH, include = "tests/compiler/pe/units"}
     for _, name in ipairs(FIXTURE_ROOTS) do
         roots[#roots + 1] = {FIXTURE, name}
@@ -115,6 +158,7 @@ local function runtime()
     owners = routedOwners
     routed = {built = built, owners = owners, resolved = resolved, summary = units.summary(owners)}
     routed.unbuilt = unbuilt
+    routed.roots = entered
 
     return routed
 end
@@ -125,11 +169,11 @@ function M.everyUnitTakesOnePathAndTheSummaryCountsThem()
     test.eq(made.format, units.FORMAT)
     test.eq(made.units, #r.owners, "every unit is routed")
     test.eq(made.evaluator + made.functiongraph, made.units)
-    local refused = 0
+    local reasoned = 0
     for _, reason in ipairs(made.reasons) do
-        refused = refused + reason.count
+        reasoned = reasoned + reason.count
     end
-    test.eq(refused, made.functiongraph, "every unit functiongraph built has one reason")
+    test.eq(reasoned, made.functiongraph, "every unit functiongraph built has one reason")
     local lines = {
         "# Runtime units by lowering",
         "",
@@ -146,7 +190,37 @@ function M.everyUnitTakesOnePathAndTheSummaryCountsThem()
     fs.mkdir(paths.root .. "/build")
     fs.writeFile(REPORT, table.concat(lines, "\n") .. "\n")
     fs.writeFile(paths.root .. "/build/pe-units-measure.json", require("serde.json").encodevalue(made))
-    assert(made.evaluator >= FLOOR, "the evaluator builds " .. made.evaluator .. " units, fewer than " .. FLOOR)
+    local problems = {}
+    local seen = {}
+    for _, unit in ipairs(made.list) do
+        local expected = REFUSED[unit.name]
+        seen[unit.name] = true
+        if unit.path == "evaluator" then
+            if expected then
+                problems[#problems + 1] = unit.name .. ": the evaluator builds it now, so take it out of REFUSED"
+            end
+        elseif not expected then
+            problems[#problems + 1] = unit.name .. ": the evaluator refuses it: " .. tostring(unit.reason)
+        elseif tostring(unit.reason):sub(1, #expected) ~= expected then
+            problems[#problems + 1] = unit.name .. ": refused for another reason: " .. tostring(unit.reason)
+        end
+    end
+    local refused = 0
+    for name in pairs(REFUSED) do
+        refused = refused + 1
+        if not seen[name] then
+            problems[#problems + 1] = name .. ": not a unit of the runtime, so take it out of REFUSED"
+        end
+    end
+    table.sort(problems)
+    assert(#problems == 0, "the evaluator's refusals changed:\n  " .. table.concat(problems, "\n  "))
+    test.eq(made.functiongraph, refused, "the refused units are the named ones")
+    test.eq(made.evaluator, made.units - refused, "the evaluator builds every other unit")
+    -- The closure is the runtime's own: every function it is entered at is
+    -- one of the units counted.
+    for _, root in ipairs(r.roots) do
+        assert(seen[root], root .. " is not among the routed units")
+    end
 end
 
 function M.evaluatedUnitsVerifyAndSelect()
@@ -676,25 +750,6 @@ function M.aValueIsComparedWithAConstantAtItsOwnKind()
     test.eq(2, answer(narrow, 256, field), "a narrow field of zero before other bytes")
 end
 
--- A narrow variable written a literal and then a narrow field is refused
--- where the second write is, and `functiongraph` builds the unit, which
--- answers as the field says.
-function M.aVariableWrittenAtTwoKindsFallsBack()
-    local r = runtime()
-    local name = FIXTURE .. ".narrowWrittenTwice"
-    local item = assert(r.resolved[name], "no unit " .. name)
-    local route = tostring(units.taken(item.owner))
-    assert(route:find("^evaluate: unsupported uint32 written to a variable of kind int64 "), route)
-    local machine = selected(r, name, item.graph)
-    local field = {}
-    for index = 1, 16 do
-        field[256 + index] = 0
-    end
-    test.eq(0, answer(machine, 256, field), "a narrow field of zero")
-    field[265] = 7
-    test.eq(7, answer(machine, 256, field), "a narrow field of seven")
-end
-
 -- A division of two `uint64` constants folds as the unsigned division a
 -- run makes of them.
 function M.aDivisionOfTwoWordsFoldsUnsigned()
@@ -705,42 +760,252 @@ function M.aDivisionOfTwoWordsFoldsUnsigned()
     test.eq(1, answer(machine, -1), "the highest word")
 end
 
+-- The operations of the graph the evaluator built of fixture `name`, each
+-- with the kind of its value.
+local function operations(r, name)
+    local item = r.resolved[FIXTURE .. "." .. name]
+    assert(units.taken(item.owner) == true, name .. " is not the evaluator's: " .. tostring(units.taken(item.owner)))
+    local out = {}
+    for _, block in ipairs(item.graph.blocks) do
+        for at, op in ipairs(block.op) do
+            out[#out + 1] = op .. ":" .. tostring(item.graph.exactTypes[block.dst[at]])
+        end
+    end
+
+    return " " .. table.concat(out, " ") .. " "
+end
+
+-- A struct the unit's own module declares is made in the unit's frame, as
+-- one another module declares is: the native profile's local, from the
+-- values the evaluator computed, read back through its address.
+function M.aStructOfTheUnitsModuleIsMadeInItsFrame()
+    local r = runtime()
+    assert(operations(r, "localStruct"):find(" NativeLocal:voidptr ", 1, true), operations(r, "localStruct"))
+    test.eq(8, answer(fixture(r, "localStruct"), 5), "the two fields of the struct")
+end
+
+-- A narrow variable written a literal and then a narrow field holds one
+-- kind, the literal being a constant of it: the evaluator builds the unit,
+-- which answers as the field says and as `functiongraph`'s does.
+function M.aVariableWrittenALiteralAndAFieldKeepsItsKind()
+    local r = runtime()
+    local mine = fixture(r, "narrowWrittenTwice")
+    local theirs = reference(r, FIXTURE .. ".narrowWrittenTwice")
+    local made = operations(r, "narrowWrittenTwice")
+    assert(made:find(" NativeConstant:uint32 ", 1, true), made)
+    local field = {}
+    for index = 1, 16 do
+        field[256 + index] = 0
+    end
+    test.eq(0, answer(mine, 256, field), "a narrow field of zero")
+    test.eq(0, answer(theirs, 256, field), "a narrow field of zero")
+    field[265] = 7
+    test.eq(7, answer(mine, 256, field), "a narrow field of seven")
+    test.eq(7, answer(theirs, 256, field), "a narrow field of seven")
+    -- The four bytes after the field are not the field's.
+    field[269] = 1
+    test.eq(7, answer(mine, 256, field), "a narrow field before other bytes")
+    test.eq(answer(theirs, 256, field), answer(mine, 256, field), "as functiongraph's")
+end
+
+-- What `machine` answers given `argument` and the calls it makes, each
+-- with its arguments, where every call answers `word`.
+local function called(machine, argument, word)
+    local memory = {bytes = table.move(image, 1, BYTES, 1, {}), stackBase = STACK}
+    local trace = {}
+    local hooks = {
+        call = function(_, _, passed)
+            trace[#trace + 1] = "(" .. table.concat(passed, ",") .. ")"
+            return oracle.OK, word, 0
+        end
+    }
+    local result = oracle.run(machine, {argument}, memory, hooks, 1000)
+    test.eq(oracle.OK, result.status)
+
+    return table.concat(trace, " ") .. " -> " .. result.word
+end
+
+-- A literal given to a foreign function that takes 32 bits is a constant
+-- of that kind, as `functiongraph` lowers it, beside the field the unit
+-- loads.
+function M.aLiteralIsAConstantOfTheThirtyTwoBitsItIsGivenTo()
+    local r = runtime()
+    local made = operations(r, "narrowLiteral")
+    assert(made:find(" NativeConstant:int32 ", 1, true), made)
+    local mine = called(fixture(r, "narrowLiteral"), 64, 9)
+    test.eq(mine, called(reference(r, FIXTURE .. ".narrowLiteral"), 64, 9))
+    assert(mine:find("," .. wordAt(64) .. ",1%)"), mine)
+end
+
+-- A literal past the half the two kinds of 32 bits share is a constant of
+-- the kind it is given to, as `functiongraph` lowers it: a negated one of
+-- int32 and one above the half of uint32, given to a foreign function,
+-- bound to a name, assigned to one and compared with a value. Each unit
+-- answers as `functiongraph`'s does where its callees answer a small word
+-- and where they answer a word of all ones, which a signed kind reads as
+-- negative.
+function M.aLiteralOfThirtyTwoBitsKeepsItsSign()
+    local r = runtime()
+    local wants = {
+        negativeLiteral = " NativeConstant:int32 ",
+        highLiteral = " NativeConstant:uint32 ",
+        negativeBinding = " NativeConstant:int32 ",
+        highAssigned = " NativeConstant:uint32 ",
+        narrowAgainstNegative = " NativeHelperCall:int32 NativeConstant:int32 NativeICmp:boolean "
+    }
+    local zero = NULL_WORD
+    for name, wanted in pairs(wants) do
+        local made = operations(r, name)
+        assert(made:find(wanted, 1, true), name .. ": " .. made)
+        local mine, theirs = fixture(r, name), reference(r, FIXTURE .. "." .. name)
+        for _, argument in ipairs({64, zero}) do
+            for _, word in ipairs({9, -1, -6}) do
+                test.eq(called(mine, argument, word), called(theirs, argument, word), name)
+            end
+        end
+    end
+
+    -- What each call was passed after the callee's address, and the answer.
+    local function passed(name, argument, word)
+        return (called(fixture(r, name), argument, word):gsub("%(%) ", ""):gsub("%(%-?%d+,", "("))
+    end
+
+    local wide = wordAt(64)
+    test.eq(passed("negativeLiteral", 64, 0), "(" .. wide .. ",-1) (" .. wide .. ",-2147483648) -> 0")
+    test.eq(passed("highLiteral", 64, 0), "(4294967295) (2147483648) -> 0")
+    -- The name's literal where the field is zero, and the callee's answer
+    -- where it is not, each widened with its sign.
+    test.eq(passed("negativeBinding", zero, 0), "(0,-1) -> -1")
+    test.eq(passed("negativeBinding", 64, -1), "(" .. wide .. ") (" .. wide .. ",-1) -> -2")
+    test.eq(passed("highAssigned", zero, 0), "(4000000000) -> 4000000000")
+    test.eq(passed("highAssigned", 64, 0), "(7) -> 7")
+    test.eq(passed("narrowAgainstNegative", 64, -1), "(" .. wide .. ") -> 1")
+    test.eq(passed("narrowAgainstNegative", 64, -6), "(" .. wide .. ") -> 3")
+    test.eq(passed("narrowAgainstNegative", 64, 9), "(" .. wide .. ") -> 2")
+end
+
+-- A foreign function's result of 32 bits is read at that kind where a
+-- cast widens it or a name holds it, as `functiongraph` reads it, and is
+-- a word anywhere else.
+function M.aForeignResultOfThirtyTwoBitsIsReadAtThatKind()
+    local r = runtime()
+    local widened = operations(r, "narrowResult")
+    assert(widened:find(" NativeHelperCall:uint32 NativeWordCast:uint64 ", 1, true), widened)
+    for _, name in ipairs({"narrowBinding", "narrowAssigned"}) do
+        local made = operations(r, name)
+        assert(made:find(" NativeHelperCall:uint32 ", 1, true), made)
+    end
+    for _, name in ipairs({"narrowResult", "narrowBinding", "narrowAssigned"}) do
+        local mine = called(fixture(r, name), 64, 9)
+        test.eq(mine, called(reference(r, FIXTURE .. "." .. name), 64, 9), name)
+        assert(mine:find("," .. wordAt(64) .. "%)"), mine)
+    end
+end
+
+-- What `machine` answers given `arguments`, over the image with `bytes`.
+local function answers(machine, arguments, bytes)
+    local memory = {bytes = table.move(image, 1, BYTES, 1, {}), stackBase = STACK}
+    for index, byte in pairs(bytes or {}) do
+        memory.bytes[index] = byte
+    end
+    local result = oracle.run(machine, arguments, memory, {}, 1000)
+    test.eq(oracle.OK, result.status)
+
+    return result.word
+end
+
+-- A typed pointer two paths merge is read in the blocks after the one
+-- that merges it, and one a loop merges in the loop's blocks: each block
+-- reads it through a parameter of its own, whose descriptor names that
+-- parameter alone, so the physical verifier takes the graph.
+function M.aMergedPointerIsReadPastTheBlockThatMergesIt()
+    local r = runtime()
+    local first, second = wordAt(64), wordAt(72)
+    local merged = fixture(r, "mergedPointer")
+    test.eq(wordAt(first + 8), answers(merged, {64, 1}), "the first link's value")
+    test.eq(wordAt(second + 8), answers(merged, {64, 7}), "the second link's value")
+    local one = {}
+    for index = 1, 8 do
+        one[first + 8 + index] = index == 1 and 1 or 0
+    end
+    test.eq(2, answers(merged, {64, 1}, one), "a value of one")
+    local looped = fixture(r, "mergedInLoop")
+    test.eq(0, answers(looped, {64, 0}), "no turn of the loop")
+    test.eq(wordAt(first + 8), answers(looped, {64, 1}), "one turn reads the first link")
+    test.eq(
+        wordAt(first + 8) + 2 * wordAt(second + 8),
+        answers(looped, {
+            64,
+            3
+        }),
+        "the second link from the second turn on"
+    )
+    -- More shapes of the same, each compared with `functiongraph`'s unit
+    -- run by run (`evaluatedUnitsAnswerAsFunctiongraphsDo`).
+    for _, name in ipairs({"mergedBeforeLoop", "mergedStoredAfterLoop", "swappedInLoop", "mergedInNestedLoops"}) do
+        local mine, theirs = fixture(r, name), reference(r, FIXTURE .. "." .. name)
+        for count = 0, 4 do
+            test.eq(answers(mine, {64, count}), answers(theirs, {64, count}), name .. " of " .. count)
+        end
+    end
+end
+
+-- A typed pointer assigned beside another value in one statement is bound
+-- by that statement, as the native profile binds each of its names.
+function M.aPointerIsAssignedBesideAnotherValue()
+    local r = runtime()
+    local first, second = wordAt(64), wordAt(72)
+    local assigned = fixture(r, "pairAssigned")
+    test.eq(wordAt(first + 8), answers(assigned, {64, 1}), "the first link's value")
+    test.eq(wordAt(second + 8) + 7, answers(assigned, {64, 7}), "the second link's value and the word")
+end
+
 -- A scoped unit that receives an owner is refused for that, whatever else
 -- the evaluator makes of it: its calls transfer no owner and its return
--- releases none.
-function M.aScopedUnitThatReceivesAnOwnerIsRefused()
+-- releases none. The one it builds takes an owner that has no terminal,
+-- as an owner's own terminal takes it, which nothing releases.
+function M.aScopedUnitThatReceivesAnOwnerIsRefusedButItsTerminal()
     local r = runtime()
-    local receiving, refused = 0, 0
+    local terminals = 0
     for _, owner in ipairs(r.owners) do
         local name = owner.scope.name .. "." .. owner.name
         local item = r.resolved[name]
         local physical = item.graph.nativePhysical
-        local owns = false
-        for _, descriptor in pairs(physical and physical.signature and physical.signature.params or {}) do
-            owns = owns or type(descriptor) == "table" and descriptor.checkedType.tag == "affine"
+        local owns, released = false, false
+        for index, descriptor in pairs(physical and physical.signature and physical.signature.params or {}) do
+            if type(descriptor) == "table" and descriptor.checkedType.tag == "affine" then
+                owns = true
+                released = released
+                    or #(descriptor.checkedType.cleanups or {}) > 0
+                    or owner.parameterModes[index] ~= "takes"
+            end
         end
         if owns and item.profile ~= basegraph and owner.nativeABI == "leaf" then
-            receiving = receiving + 1
             local route = units.taken(owner)
-            assert(route ~= true, name .. " receives an owner and the evaluator built it")
-            if tostring(route):find("evaluate: unsupported owner in a scoped unit", 1, true) then
-                refused = refused + 1
+            if released then
+                assert(route ~= true, name .. " receives an owner it releases and the evaluator built it")
+                assert(tostring(route):find("evaluate: unsupported owner in a scoped unit", 1, true), tostring(route))
+            else
+                terminals = terminals + 1
+                assert(route == true, name .. " is not the evaluator's: " .. tostring(route))
             end
         end
     end
-    assert(receiving > 0, "no scoped unit of the runtime receives an owner")
-    test.eq(receiving, refused, "scoped units that receive an owner, refused for it")
+    assert(terminals > 0, "no scoped unit of the runtime takes an owner nothing releases")
 end
 
--- What `functiongraph` refuses of a unit the evaluator refuses too, and
--- says where: a foreign function read as a value, which is a callee and
--- nothing else; a pointer used as a truth value; nil written to a word that
--- may be nil, refused where it is written and not raised from the builder
--- where the word is read; a cast of a pointer that may be nil; and a
--- pointer read behind a nil test written with `not`, whose graph holds no
--- null guard the physical verifier reads; of a unit that holds an owner, a
--- call that takes it and a call lent one no name holds; and a numeric
--- `for`. Every unit that is not refused so is named.
+-- What `functiongraph` refuses of a unit the evaluator refuses too, and says where: a
+-- foreign function read as a value, which is a callee and nothing else; a pointer used
+-- as a truth value; nil written to a word that may be nil, refused where it is written
+-- and not raised from the builder where the word is read; a cast of a pointer that may
+-- be nil; and a pointer read behind a nil test written with `not`, whose graph holds no
+-- null guard the physical verifier reads; of a unit that holds an owner, a call that
+-- takes it and a call lent one no name holds; a numeric `for`; an int32 name written a
+-- negation that is no literal, and arithmetic on a foreign function's result of 32
+-- bits; a value joined with the Boolean answer of its own test, two kinds and neither
+-- of 32 bits; a pointer to a struct of the frame assigned another's address, alone and
+-- beside another value; and a merged pointer read behind a nil test written with `not`.
+-- Every unit that is not refused so is named.
 function M.whatFunctiongraphRefusesOfAUnitIsRefused()
     local r = runtime()
     local problems = {}
@@ -859,6 +1124,16 @@ end
 
 local function released(r, name, answers, fails, retained)
     return releasedIn(r, FIXTURE .. "." .. name, answers, fails, retained)
+end
+
+-- A terminal the evaluator builds calls what `functiongraph`'s does, where
+-- its call fails and where it does not, and releases nothing of its own.
+local TERMINAL = "nupp.runtime.core.corestrings.close"
+
+function M.aTerminalReleasesNothingOfItsOwn()
+    local r = runtime()
+    test.eq(releasedIn(r, TERMINAL), "release -> 0")
+    test.eq(releasedIn(r, TERMINAL, nil, "release"), "release -> 0")
 end
 
 -- A scoped unit that makes an owner releases it as it returns, on each

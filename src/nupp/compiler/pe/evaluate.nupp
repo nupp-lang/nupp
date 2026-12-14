@@ -387,6 +387,9 @@ local function unitWord(x: any): any
     return x
 end
 
+-- The kinds of 32 bits a unit's physical graph projects.
+const NARROW_KINDS: {[string]: boolean} = {int32 = true, uint32 = true}
+
 -- Writes `x` to variable `slot`; `initial` when the write declares it, which
 -- for a variable in a cell makes the cell.
 local function write(ev: any, node: any, slot: any, x: any, initial: boolean?): nil
@@ -449,15 +452,19 @@ local function write(ev: any, node: any, slot: any, x: any, initial: boolean?): 
     if ev.unit ~= nil and (slot.kind or typeKind(slot.type)) == "uint64" then
         x = unitWord(x)
     end
-    local was = builder.variableKind(b, slot.value)
-    if ev.unit ~= nil and was ~= nil and was ~= kindOf(ev, x) then
-        -- shortcut: a known integer keeps `int64` beside a narrow word, so
-        -- such a unit falls back to `functiongraph`, which lowers the
-        -- literal at the variable's kind; give it that kind to build it.
-        refuse(ev, node, kindOf(ev, x) .. " written to a variable of kind " .. was)
-    end
     if slot.presence ~= nil then
         builder.write(b, slot.presence, presenceOf(ev, x))
+    end
+    if ev.unit ~= nil and slot.kind ~= nil then
+        -- A unit's variable holds one kind, a join's temporary too. A
+        -- literal is already a constant of that kind where the native
+        -- profile lowers it as one (`unitWord`, `unitLiteral`), so a write
+        -- of another kind is `functiongraph`'s to build or to refuse where
+        -- it is written.
+        local kind = kindOf(ev, x)
+        if kind ~= slot.kind then
+            refuse(ev, node, tostring(kind) .. " in a variable of kind " .. slot.kind)
+        end
     end
     slot.kind = slot.kind or kindOf(ev, x)
     builder.write(b, slot.value, x)
@@ -924,17 +931,36 @@ local function compareNot(ev: any, node: any, op: string, a: any, b: any): any
     return negate(ev, t)
 end
 
--- The most a literal a unit compares a 32-bit value with may be, so that it
--- reads alike as either 32-bit kind.
-const NARROW_MOST = 0x7fffffff
+-- Whether checked expression `written`, whose value is integer `value`, is
+-- a literal the native profile lowers as a constant of 32-bit `kind` in a
+-- physical graph, which the graph's verifier then takes: an integer
+-- literal the kind holds (`nativegraph.literal`), or for int32 the
+-- negation of an unsuffixed one (`nativegraph.unary`). A negated literal
+-- is no uint32, and nothing else written is a constant of 32 bits.
+local function narrowLiteral(written: any, kind: string, value: integer): boolean
+    while written ~= nil and written.kind == "paren" do
+        written = written.expr
+    end
+    if written == nil then
+        return false
+    elseif written.kind == "number" then
+        return value >= 0 and value <= (kind == "int32" and 0x7fffffff or 0xffffffff)
+    elseif kind ~= "int32" or written.kind ~= "unop" or written.op.text ~= "-" or written.operand.kind ~= "number" then
+        return false
+    end
+    local text = written.operand.token.text
+
+    return (text:match("^%d+$") ~= nil or text:match("^0[xX]%x+$") ~= nil) and value <= 0 and value >= -0x80000000
+end
 
 -- `b`, the right operand of core comparison `e` whose left operand is `a`,
 -- as a unit compares it: a known integer compared with an unknown value of
 -- another integer kind is a constant of that value's kind, where the native
 -- profile compares the two at that kind (`unit.compared`). It does for a
 -- constant on the right of a value of an exact kind, which `functiongraph`
--- lowers as a constant of the left operand's kind. A constant too large to
--- read alike as either kind is left as it is, and refused.
+-- lowers as a constant of the left operand's kind. A constant a 32-bit
+-- kind does not hold, or one not written as a literal of it, is left as it
+-- is, and refused.
 local function unitCompared(ev: any, e: any, a: any, b: any): any
     if ev.unit == nil
         or e.node == nil
@@ -946,15 +972,41 @@ local function unitCompared(ev: any, e: any, a: any, b: any): any
         return b
     end
     local kind = kindOf(ev, a)
-    local narrow = kind == "int32" or kind == "uint32"
-    if kindOf(ev, b) == kind or b.value < 0 or narrow and b.value > NARROW_MOST then
+    if kindOf(ev, b) == kind then
+        return b
+    elseif NARROW_KINDS[kind] then
+        if not narrowLiteral(e.node.rhs, kind, b.value) then
+            return b
+        end
+    elseif b.value < 0 or kind ~= "int64" and kind ~= "uint64" then
         return b
     end
-    if not narrow and kind ~= "int64" and kind ~= "uint64" or not ev.unit.compared(e.node, kind) then
+    if not ev.unit.compared(e.node, kind) then
         return b
     end
 
     return typed(b.value, kind)
+end
+
+-- `x`, the value of checked expression `written`, where a unit's source
+-- gives it to what holds `kind`: an integer literal is a constant of a
+-- 32-bit kind where that is the kind, as the native profile lowers the
+-- literal in a physical graph (`narrowLiteral`), and anything else is as
+-- it was.
+local function unitLiteral(ev: any, written: any, x: any, kind: string?): any
+    if ev.unit == nil
+        or kind == nil
+        or not NARROW_KINDS[kind]
+        or ev.g.nativePhysical == nil
+        or not isKnown(x)
+        or x.kind ~= nil
+        or math.type(x.value) ~= "integer"
+        or not narrowLiteral(written, kind as string, x.value)
+    then
+        return x
+    end
+
+    return typed(x.value, kind as string)
 end
 
 -- `not t` as a unit's source writes it of a pointer's nil test `t`, or of
@@ -1357,7 +1409,13 @@ local function primitiveRules(ev: any, node: any): any
         -- The function whose body the call is in, and whether its value is
         -- discarded (a call statement).
         within = ev.frames[#ev.frames].fn,
-        statement = ev.statement == node
+        statement = ev.statement == node,
+        -- The kind what receives the call's value has, where a unit's
+        -- source says it: a cast's operand, or a named binding's.
+        wanted = ev.wanted[node],
+        literal = function(written: any, x: any, kind: string?): any
+            return unitLiteral(ev, written, x, kind)
+        end
     }
 end
 
@@ -1399,6 +1457,11 @@ local function call(ev: any, e: any, decision: any?): any
             table.remove(results, 1)
             results.n = results.n - 1
             return knownList(results)
+        end
+        if ev.unit ~= nil and ev.options.call and type(f) == "table" and construction.bare(e.node) then
+            -- A struct the unit's own module declares, made in its frame:
+            -- the construction the native profile lowers.
+            return ev.options.call(primitiveRules(ev, e), nil, args, e)
         end
         return refuse(ev, e, "call of a library function on unknown arguments")
     end
@@ -1562,6 +1625,7 @@ end
 -- a unit's hook lowers, as a graph value of `kind`. A pointer the evaluator
 -- knows has no checked descriptor, so only a written `nil` is one.
 local function unitOperand(ev: any, e: any, operand: any, kind: string?): integer
+    ev.wanted[operand] = kind
     local x = eval(ev, operand)
     if isKnown(x) and (kind == "voidptr" or x.kind == "voidptr") then
         local written = operand.node
@@ -2452,7 +2516,7 @@ local function unitBound(ev: any, s: any, n: integer, x: any, initial: boolean):
     if not initial then
         previous = builder.read(ev.b, varSlot(ev, n).value)
     end
-    local made = ev.unit.bind(primitiveRules(ev, s), s.node, definition, id, previous)
+    local made = ev.unit.bind(primitiveRules(ev, s), s.node or s.assigned, definition, id, previous)
     if made == id then
         return x
     elseif isOptional(x) then
@@ -3667,6 +3731,13 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         end
         local kind = s.kind
         if kind == "bind" then
+            if ev.unit ~= nil then
+                for j, n in ipairs(s.vars) do
+                    if s.values[j] ~= nil then
+                        ev.wanted[s.values[j]] = typeKind(ev.m.vars[n].type)
+                    end
+                end
+            end
             local values = ev.tagged and guestValues(ev, s.values, #s.vars) or evalList(ev, s.values)
             if not builder.reachable(b) then
                 break
@@ -3702,6 +3773,9 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             for j, n in ipairs(s.vars) do
                 local value = values[j] or K(nil)
                 if ev.unit ~= nil then
+                    if s.values[j] ~= nil then
+                        value = unitLiteral(ev, s.values[j].node, value, typeKind(ev.m.vars[n].type))
+                    end
                     value = unitBound(ev, s, n, value, true)
                 end
                 write(ev, s, varSlot(ev, n), value, true)
@@ -3715,7 +3789,10 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         elseif kind == "set" and ev.cleanups ~= nil and ev.unit == nil then
             write(ev, s, varSlot(ev, s.var), delivered(ev, s, eval(ev, s.value)))
         elseif kind == "set" and ev.unit ~= nil then
-            write(ev, s, varSlot(ev, s.var), unitBound(ev, s, s.var, eval(ev, s.value), false))
+            local declared = typeKind(ev.m.vars[s.var].type)
+            ev.wanted[s.value] = declared
+            local value = unitLiteral(ev, s.value.node, eval(ev, s.value), declared)
+            write(ev, s, varSlot(ev, s.var), unitBound(ev, s, s.var, value, false))
         elseif kind == "set" then
             write(ev, s, varSlot(ev, s.var), eval(ev, s.value))
         elseif kind == "function" and ev.tagged then
@@ -3901,8 +3978,9 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
     elseif fn.vararg ~= nil then
         refuse(ev, fn, "variadic function in a native graph")
     end
-    for _, mode in pairs(fn.modes or {}) do
-        if mode ~= "borrows" then
+    for index, mode in pairs(fn.modes or {}) do
+        -- A unit's hooks say which formal it may take (`options.unit`).
+        if mode ~= "borrows" and not (mode == "takes" and options.unit ~= nil and options.unit.takes(index)) then
             refuse(ev, fn, "parameter mode " .. mode .. " in a native graph")
         end
     end
@@ -3930,6 +4008,7 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
     end
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.nullTests, ev.writtenNots = {}, {}
+    ev.wanted = {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     local b = builder.new(g, {
@@ -4136,6 +4215,7 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     ev.g, ev.result = g, "tagged"
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.nullTests, ev.writtenNots = {}, {}
+    ev.wanted = {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.types, ev.prepared, ev.hoisted = {}, {}, {}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}

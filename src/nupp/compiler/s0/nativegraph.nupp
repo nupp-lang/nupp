@@ -2,7 +2,6 @@ module nupp.compiler.s0.nativegraph
 
 local graph = require("nupp.compiler.vm.graph")
 local physical = require("nupp.compiler.vm.nativephysical")
-local residual = require("nupp.compiler.vm.residual")
 local recipes = require("nupp.compiler.vm.machinerecipes")
 local ir = require("nupp.compiler.s0.ir")
 local literal = require("nupp.compiler.s0.literal")
@@ -11,10 +10,9 @@ local service = require("nupp.compiler.vm.nativeservice")
 local sink = {}
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
 local issuedResults: any = setmetatable({}, {__mode = "k"})
-local issuedCodes: any = setmetatable({}, {__mode = "k"})
--- What `sink.template` asked of each bound input it made: only that entry
--- lowers a graph as a code template.
-local templateRequests: any = setmetatable({}, {__mode = "k"})
+-- Where the context holds the dispatch table, for each bound input
+-- `sink.derivedHandler` made: only that entry lowers a derived handler.
+local derivedRequests: any = setmetatable({}, {__mode = "k"})
 local integerOps: {[string]: string} = recipes.integerOps
 local comparisons: {
     [string]: string
@@ -228,11 +226,11 @@ local function lower(
     )
     local handler = g.native.abi == "handler"
     local guestSlotsChecked = false
-    -- A code template (sink.template) continues through holes the stitcher
-    -- fills, so it reads no dispatch table.
-    local template = templateRequests[bound]
-    assert(template == nil or unbound and handler, "S0 graph: templates are unbound handlers")
-    local layout = unbound and handler and template == nil and contextLayout(context) or nil
+    -- A derived handler (sink.derivedHandler) names its dispatch table's
+    -- place itself and calls by name.
+    local derived = derivedRequests[bound]
+    assert(derived == nil or unbound and handler, "S0 graph: derived graphs are unbound handlers")
+    local layout = derived or unbound and handler and contextLayout(context) or nil
     assert((unbound or #g.blocks == 1) and #g.blocks[1].params == 0, "S0 graph: closed entry block required")
     assert(
         #g.certificates == 0 and g.recovery == nil and g.recoveries == nil,
@@ -413,9 +411,10 @@ local function lower(
             local args = block.args[index]
             local destination: integer = block.dst[index]
             local result = destination ~= 0 and destination + 1 or nil
-            -- A template's leaf call is a relocation by name (sink.template).
-            local _ = switch template and op == "NativeLeafCall" and "TemplateCall" or op do
-                case "TemplateCall" -> do
+            -- A derived handler's leaf call is an import by the callee's
+            -- name (sink.derivedHandler).
+            local _ = switch derived and op == "NativeLeafCall" and "NamedLeafCall" or op do
+                case "NamedLeafCall" -> do
                     local declaration = args[1]
                     local kinds: {integer} = {}
                     for at, kind in ipairs(declaration.params) do
@@ -1053,7 +1052,7 @@ local function lower(
                         local tested = require(
                             "nupp.compiler.vm.nativeservice"
                         ).isUnitModule(g.source and g.source.module)
-                        if not guestSlotsChecked and not tested and template == nil then
+                        if not guestSlotsChecked and not tested and derived == nil then
                             finalframe.requireGuestSlots(g)
                             guestSlotsChecked = true
                         end
@@ -1101,12 +1100,7 @@ local function lower(
                 for index = 1, unbound and 6 or 5 do
                     arguments[index] = term.args[index] + 1
                 end
-                if template then
-                    -- The continuation's hole: the stitcher replaces the
-                    -- branch through it with one to the code it continues in.
-                    local target = emit("iconst", nil, nil, nil, nil, "i64", 0, assert(template[bi]))
-                    emit("return_call_indirect", nil, target, nil, arguments, "i64", 0, nil)
-                elseif unbound then
+                if unbound then
                     local offset = emit("iconst", nil, nil, nil, nil, "i64", 0, tostring(layout.dispatchOffset))
                     local address = emit("iadd", nil, arguments[5], offset, nil, "i64", 0, nil)
                     local dispatch = emit("load", nil, address, nil, nil, "i64", 64, nil)
@@ -1120,7 +1114,7 @@ local function lower(
             case "enter" -> do
                 -- A tail call of the code at the address with the six handler
                 -- arguments in x0-x5, as a dispatch makes of its target.
-                assert(handler and unbound and template == nil, "S0 graph: entry requires an unbound handler")
+                assert(handler and unbound, "S0 graph: entry requires an unbound handler")
                 local arguments = {}
                 for index = 1, 6 do
                     arguments[index] = term.args[index + 1] + 1
@@ -1203,10 +1197,6 @@ local function lower(
     )
 end
 
-function sink.lower(bound: any, name: string): sink.Result
-    return lower(residual.snapshot(bound), name, false, nil, nil)
-end
-
 local function snapshot(value: any): any
     if type(value) ~= "table" then
         return value
@@ -1281,15 +1271,16 @@ local function compilerGraph(
     return result
 end
 
---- Handler graph `g` lowered as a code template for the baseline stitcher
---- (nupp.compiler.pe.codetemplate): each block's `dispatch` branches through
---- the hole literal `continuations[block]`, and each leaf call is a
---- relocation by the callee's name. `g` is the evaluator's derived graph,
---- which no catalog issued, so nothing here authenticates it: the template
---- loader checks what the lowering made of it.
-function sink.template(g: any, name: string, continuations: {[integer]: string}): sink.Result
-    local bound = {graph = g, body = continuations, pc = 0, count = 1}
-    templateRequests[bound] = continuations
+--- Handler graph `g` lowered for the graph stage
+--- (nupp.compiler.pe.graphstage.emit): each `dispatch` goes through the
+--- dispatch table the context holds at byte `dispatchOffset`, and each leaf
+--- call is an import by the callee's qualified name, which whoever places
+--- the code binds to an address. `g` is a graph the graph stage derived,
+--- which no catalog issued, so nothing here authenticates it or its callees.
+function sink.derivedHandler(g: any, name: string, dispatchOffset: integer): sink.Result
+    assert(dispatchOffset >= 0 and dispatchOffset % 8 == 0, "S0 graph: context dispatch bounds")
+    local bound = {graph = g, body = g, pc = 0, count = 1}
+    derivedRequests[bound] = {dispatchOffset = dispatchOffset}
 
     return lower(bound, name, true, nil, nil, nil)
 end
@@ -1502,156 +1493,6 @@ end
 -- context, which only a handler needs.
 function sink.inlineSmall(result: sink.Result): nil
     inlineLeaves(result, issuedResults[result] or {callees = result.callees})
-end
-
--- This wrapper issues code provenance only after verifying the original graph
--- and the exact MIR that compilerGraph produced. There is no annotateCode API.
-function sink.selectAuthenticated(result: sink.Result, mode: string): any
-    local held = assert(issuedResults[result], "S0 graph: original authenticated Result required")
-    assert(held.target == nil, "S0 graph: Win64 startup requires a Win64 selector")
-    assert(result.body == held.owner and unchanged(result.machine, held.machine), "S0 graph: Result changed")
-    assert(finalframe.requireOriginal(held.graph, held.owner))
-    graph.verify(held.graph)
-    local allocate = require("nupp.compiler.s0.allocate")
-    local check = require("nupp.compiler.s0.allocationcheck")
-    local selector = require("nupp.compiler.s0.select")
-    assert(mode == "normal" or mode == "spill", "S0 graph: closed allocation mode required")
-    local target = selector.target()
-    if mode == "spill" then
-        target.integerRegisters, target.floatRegisters = {}, {}
-    end
-    inlineLeaves(result, held)
-    local allocation = allocate.run(result.machine, target)
-    assert(check.run(result.machine, target, allocation))
-    local code = selector.run(result.machine, allocation)
-    issuedCodes[code] = {result = result, held = held, code = snapshot(code)}
-
-    return {
-        code = code,
-        spillSlots = allocation.spillSlots,
-        integerRegisters = #target.integerRegisters,
-        floatRegisters = #target.floatRegisters
-    }
-end
-
--- Identity guard for accidental downgrade into the legacy linker. Mechanical
--- MIR/word tables remain trusted host data: reconstructing them through the
--- generic backend is outside this closed producer's provenance contract.
-function sink.refuseLegacyCode(code: any): nil
-    assert(not issuedCodes[code], "S0 graph: issued Code requires authenticated linking")
-end
-
-function sink.verifyCode(code: any): nil
-    local saved = assert(issuedCodes[code], "S0 graph: authenticated Code required")
-    assert(unchanged(code, saved.code), "S0 graph: issued Code changed")
-    local held, result = saved.held, saved.result
-    assert(result.body == held.owner and unchanged(result.machine, held.machine), "S0 graph: retained Result changed")
-    assert(finalframe.requireOriginal(held.graph, held.owner))
-    graph.verify(held.graph)
-end
-
--- Closed multi-entry builders also bind roots that have no incoming direct
--- call fixup (dispatch handlers and the C boundary's start/complete services).
-function sink.verifyCodeOrigin(code: any, g: any, owner: any): nil
-    sink.verifyCode(code)
-    local held = issuedCodes[code].held
-    assert(held.graph == g and held.owner == owner, "S0 graph: Code origin differs")
-end
-
-local function codeEntry(saved: any): nil
-    local held = saved.held
-    finalframe.requireEntry(held.graph, held.owner)
-end
-
-local function codeTarget(saved: any, symbol: string, target: any): nil
-    local source, destination = saved.held, target.held
-    local callee = assert(source.callees[symbol], "S0 graph: fixup lacks retained checked callee")
-    assert(
-        callee.owner == destination.owner and callee.graph == destination.graph,
-        "S0 graph: fixup changed its checked target/Result"
-    )
-    finalframe.target(source.graph, source.owner, destination.graph, destination.owner)
-end
-
-local function codeImport(saved: any, symbol: string): integer
-    local held = saved.held
-    local declaration = assert(held.osImports[symbol], "S0 graph: unissued OS import")
-    local slot = nativeos.slot(declaration, held.owner)
-    assert(symbol == "core_os_" .. tostring(slot), "S0 graph: OS import identity differs")
-
-    return slot
-end
-
-function sink.verifyCodeEntry(code: any): nil
-    sink.verifyCode(code)
-    codeEntry(issuedCodes[code])
-end
-
-function sink.verifyCodeTarget(code: any, symbol: string, target: any): nil
-    sink.verifyCode(code)
-    sink.verifyCode(target)
-    codeTarget(issuedCodes[code], symbol, issuedCodes[target])
-end
-
-function sink.verifyCodeImport(code: any, symbol: string): integer
-    sink.verifyCode(code)
-    return codeImport(issuedCodes[code], symbol)
-end
-
--- One synchronous link checks each original Code once. The private set cannot
--- escape or authorize a later link; only the checked import slot data returns.
--- Every occurrence still checks its exact entry, callee or OS declaration.
-function sink.verifyLinkInputs(roots: {any}, functions: {[string]: any}): any
-    assert(getmetatable(roots) == nil and getmetatable(functions) == nil, "S0 graph: plain link inputs required")
-    assert(#roots > 0 and #roots <= 256, "core link function count")
-    local count: integer = 0
-    for key in pairs(roots) do
-        assert(
-            type(key) == "number" and key % 1 == 0 and key >= 1 and key <= #roots,
-            "S0 graph: dense link roots required"
-        )
-        count += 1
-    end
-    assert(count == #roots, "S0 graph: dense link roots required")
-    local verified, ordered = {}, {}
-
-    local function include(code: any): nil
-        if not verified[code] then
-            sink.verifyCode(code)
-            verified[code] = issuedCodes[code]
-            ordered[#ordered + 1] = code
-        end
-    end
-
-    for _, code in ipairs(roots) do
-        include(code)
-    end
-    count = 0
-    for name, code in pairs(functions) do
-        assert(type(name) == "string", "S0 graph: link symbol must be a string")
-        count += 1
-        assert(count <= 256, "core link function count")
-        include(code)
-    end
-    for _, code in ipairs(roots) do
-        codeEntry(verified[code])
-    end
-    local imports = {}
-    local selector = require("nupp.compiler.s0.select")
-    for _, code in ipairs(ordered) do
-        local saved = verified[code]
-        imports[code] = {}
-        for index, symbol in ipairs(code.fixupName) do
-            if code.fixupKind[index] == selector.IMPORT_LOAD then
-                imports[code][symbol] = codeImport(saved, symbol)
-            elseif code.fixupKind[index] ~= selector.FOREIGN_CELL then
-                local target = assert(functions[symbol], "core link unresolved function")
-                codeTarget(saved, symbol, (assert(verified[target], "S0 graph: unchecked link target")))
-            end
-        end
-    end
-
-    return imports
 end
 
 export = sink

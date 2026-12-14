@@ -1,0 +1,109 @@
+module nupp.runtime.core.dataarrayaccess
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const frames = require("nupp.runtime.core.frames")
+const stacks = require("nupp.runtime.core.stacks")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+
+-- An array a block proved its own, too long for the frame's private slots
+-- (nupp.compiler.vm.framearrays), on the values data stack of the task that
+-- runs it (frames.DataStacks): a reservation of a length word, then its
+-- elements. The array is TAG_OBJ | the reservation's address, which no heap
+-- holds: the collector skips it (heap.isLiveSlot), traces the elements with
+-- the stack, and a checkpoint rebases it (datasnapshot). The length word is
+-- an integer whose low byte, a heap header's kind, is heap.KIND_FREED, so it
+-- reads as a freed object's header to anything else handed the array. A
+-- chunk is untrusted (chunkadmission), so every element access is bounded
+-- by that word, never by the instruction's own operands. A state without
+-- data stacks, or without room on them, keeps the array in a fresh table
+-- instead, which DataPut and DataGet read and write raw.
+
+-- The bytes a reservation of `length` elements takes on the stack.
+local function reserved(length: uint64): uint64
+    return ((length + 1ULL) * 8ULL + 15ULL) & 0xfffffffffffffff0ULL
+end
+
+-- A reservation's leading word holds its length above the kind byte.
+const LENGTH_SHIFT: uint64 = 8ULL
+const LENGTH_BITS: uint64 = 0xff00ULL
+const OTHER_BITS: uint64 = 0xffffffffffff00ffULL
+
+local function valuesStack(state: voidptr): voidptr
+    local data = native.load64(state, native.fieldOffset<frames.State>("data"))
+    if data == 0ULL then
+        return native.pointer(0ULL)
+    end
+
+    return native.pointer(data + stacks.VALUES * native.sizeOf<frames.DataStack>())
+end
+
+-- Reserves an array of `length` elements, each nil, on the values stack of
+-- the task `state` runs. Answers it, or 0 with nothing reserved for a state
+-- without data stacks or room on them (stacks.reserveData).
+export function reserve(state: voidptr, length: uint64): uint64
+    if length == 0ULL or length > opcodes.DATA_ARRAY_LIMIT then
+        return 0ULL
+    end
+    local address = stacks.reserveData(state, stacks.VALUES, reserved(length))
+    if address == 0ULL then
+        return 0ULL
+    end
+    native.store64(native.pointer(address), 0, values.TAG_INTEGER | (length << LENGTH_SHIFT))
+
+    return values.TAG_OBJ | address
+end
+
+-- The length of `array` when it is a reservation on `state`'s values stack
+-- below its cursor; 0 for a table or for any other word.
+local function lengthOf(state: voidptr, array: uint64): uint64
+    if array & values.TAG_MASK ~= values.TAG_OBJ then
+        return 0ULL
+    end
+    local stack = valuesStack(state)
+    if native.address(stack) == 0ULL then
+        return 0ULL
+    end
+    local base = native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
+    local cursor = native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))
+    local address = array & values.PAYLOAD
+    if base == 0ULL or address < base or address >= cursor or (address - base) & 15ULL ~= 0ULL then
+        return 0ULL
+    end
+    local word = native.load64(native.pointer(address), 0)
+    if word & OTHER_BITS ~= values.TAG_INTEGER then
+        return 0ULL
+    end
+    local length = (word & LENGTH_BITS) >> LENGTH_SHIFT
+    if reserved(length) > cursor - address then
+        return 0ULL
+    end
+
+    return length
+end
+
+-- Where element `position` (1 the first) of `array` lives when `array` is a
+-- reservation on `state`'s values stack and `position` lies within its own
+-- length; 0 otherwise, for a table or for any other word.
+export function element(state: voidptr, array: uint64, position: uint64): uint64
+    if position == 0ULL or position > lengthOf(state, array) then
+        return 0ULL
+    end
+
+    return (array & values.PAYLOAD) + position * 8ULL
+end
+
+-- Pops `array` from `state`'s values stack when it is the top reservation
+-- there. Anything reserved above it belongs to a frame that has not
+-- returned, and the frame's own return pops both.
+export function pop(state: voidptr, array: uint64): nil
+    local length = lengthOf(state, array)
+    if length == 0ULL then
+        return
+    end
+    local stack = valuesStack(state)
+    local address = array & values.PAYLOAD
+    if native.load64(stack, native.fieldOffset<frames.DataStack>("cursor")) == address + reserved(length) then
+        native.store64(stack, native.fieldOffset<frames.DataStack>("cursor"), address)
+    end
+end

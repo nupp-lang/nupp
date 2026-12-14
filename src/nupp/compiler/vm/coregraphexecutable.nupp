@@ -14,6 +14,8 @@ local cst = require("nupp.compiler.syntax.cst")
 local issued = setmetatable({}, {__mode = "k"})
 local bounds = schema.limits()
 local frameGet = assert(bytecode.coreOnly().FrameGet)
+-- The instructions of an array on the running task's data stack.
+local DATA_ARRAY_OPS: {string} = {"DataNew", "DataPut", "DataGet"}
 
 -- The modules that write Lua's C library for the core. A C function has no
 -- source line: an error raised in one names the line that called it, and a
@@ -490,7 +492,28 @@ end
 export function derive(g: any, catalog: any): any
     local maximumArguments: integer = 0
     local array: FrameArrayLayout? = nil
+    -- A proven array longer than the frame's private slots hold, or one the
+    -- window has no room for, goes on the running task's data stack, one
+    -- per function.
+    local stacked: FrameArrayLayout? = nil
     local frameStorage = catalog.schema.version == 8 and framearrays.enabled
+    local taskStorage = catalog.schema.version == 8 and framearrays.taskStacks
+
+    local function consider(block: any, at: integer, packed: boolean): nil
+        if frameStorage and array == nil then
+            array = framearrays.prove(g, block, at, packed, bytecode.FRAME_ARRAY_LIMIT)
+            if array ~= nil then
+                return
+            end
+        end
+        if taskStorage and stacked == nil then
+            local long = framearrays.prove(g, block, at, packed, bytecode.DATA_ARRAY_LIMIT)
+            if long ~= nil and long.size > bytecode.FRAME_ARRAY_LIMIT then
+                stacked = long
+            end
+        end
+    end
+
     local metaCalls = false
     -- A function that destroys owners lands errors from its calls.
     local lands = false
@@ -511,8 +534,8 @@ export function derive(g: any, catalog: any): any
                 maximumArguments = math.max(maximumArguments, #block.args[at] - 1) as integer
                 -- .., /, //, tostring and unary minus may call a metamethod.
                 local id = corelibrary.split(block.args[at][1])
-                if frameStorage and array == nil and id == framearrays.arrayLibrary then
-                    array = framearrays.prove(g, block, at, true)
+                if id == framearrays.arrayLibrary then
+                    consider(block, at, true)
                 end
                 if catalog.schema.version >= 8 and corelibrary.meta(id) then
                     maximumArguments = math.max(maximumArguments, 3) as integer
@@ -526,8 +549,8 @@ export function derive(g: any, catalog: any): any
                     -- metamethod print or format reaches.
                     metaCalls = true
                 end
-            elseif op == "NewTable" and frameStorage and array == nil then
-                array = framearrays.prove(g, block, at, false)
+            elseif op == "NewTable" then
+                consider(block, at, false)
             elseif op == "Destroy" then
                 maximumArguments = math.max(maximumArguments, 3) as integer
                 metaCalls = true
@@ -599,7 +622,18 @@ export function derive(g: any, catalog: any): any
     if array
         and (objectBase + array.size + 1 + argumentSlots >= 250 or not coretarget.supports("FrameGet", frameGet))
     then
+        if taskStorage and stacked == nil then
+            stacked = array
+        end
         array = nil
+    end
+    if stacked then
+        for _, name in ipairs(DATA_ARRAY_OPS) do
+            if not coretarget.supports(name, assert(bytecode.coreOnly()[name])) then
+                stacked = nil
+                break
+            end
+        end
     end
     local scratch = objectBase + (array and array.size or 0)
     local callBase = scratch + 1
@@ -733,10 +767,15 @@ export function derive(g: any, catalog: any): any
         local nextBlock = g.blocks[blockIndex + 1]
         local following: integer? = nextBlock and nextBlock.id or nil
         local objects = array and array.block == block.id and array or nil
+        local data = stacked and stacked.block == block.id and stacked or nil
         starts[block.id] = #instructions + 1
         for at, op in ipairs(block.op) do
             local args, dst, position = block.args[at], block.dst[at], block.pos[at]
             if objects and at == objects.start then
+                continue
+            end
+            if data and at == data.start then
+                emit({"DataNew", physical(dst), data.size}, position)
                 continue
             end
             local _ = switch op do
@@ -821,6 +860,18 @@ export function derive(g: any, catalog: any): any
                             },
                             position
                         )
+                    elseif data and data.reads[at] then
+                        emit(
+                            {
+                                "DataGet",
+                                physical(dst),
+                                physical(args[1]),
+                                physical(args[2]),
+                                data.size,
+                                data.last == at and 1 or 0
+                            },
+                            position
+                        )
                     else
                         emit({"GetIdx", physical(dst), physical(args[1]), physical(args[2])}, position)
                     end
@@ -828,8 +879,11 @@ export function derive(g: any, catalog: any): any
                 end
                 case "SetIdx" -> do
                     local element = objects and objects.stores[at]
+                    local slot = data and data.stores[at]
                     if element then
                         emit({"Move", objectBase + element - 1, physical(args[3])}, position)
+                    elseif slot then
+                        emit({"DataPut", physical(args[1]), physical(args[3]), slot}, position)
                     else
                         emit({"SetIdx", physical(args[1]), physical(args[2]), physical(args[3])}, position)
                     end

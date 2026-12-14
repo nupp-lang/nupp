@@ -41,6 +41,10 @@ export type ModuleRecord = {
     sourcePath: string?,
     sourceHash: string?,
     interfaceHash: string?,
+
+    --- The other modules whose nominals the interface reaches. Their interfaces
+    --- cover those nominals' members, so a reader is rechecked when one changes.
+    interfaceModules: {string}?,
     checkInterfaces: {[string]: string}?,
     artifactHash: string?,
     specializationHash: string?,

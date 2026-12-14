@@ -18,6 +18,7 @@ const frames = require("nupp.runtime.core.frames")
 const stacks = require("nupp.runtime.core.stacks")
 const tables = require("nupp.runtime.core.coretables")
 const datasnapshot = require("nupp.runtime.core.datasnapshot")
+const dataarrays = require("nupp.runtime.core.dataarrayaccess")
 
 -- `bytes` of zeroed scratch in the arena, 64-byte aligned.
 local function scratch(borrows a: arena.Arena*, bytes: uint64): uint64
@@ -154,6 +155,48 @@ export function pushPop(words: uint64, bytes: uint64): uint64
         answer = answer | bit(base(state, stacks.VALUES) ~= 0ULL or base(state, stacks.RAW) ~= 0ULL, 256ULL)
         local bare = native.pointer(scratch(a, native.sizeOf<frames.State>()))
         answer = answer | bit(stacks.reserveData(bare, stacks.RAW, 16ULL) ~= 0ULL, 512ULL)
+    end
+
+    return answer
+end
+
+-- Two arrays of `length` elements reserved one above the other
+-- (dataarrayaccess): each element of the first lies inside it, no position
+-- past its own length reaches the second, whatever the instruction says, a
+-- word that names no reservation has no elements, the leading word reads as
+-- a freed object's header, and the top array pops while the one below it
+-- does not.
+export function arrays(length: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(1048576ULL)
+        local state = native.pointer(stateWithStacks(a))
+        local first = dataarrays.reserve(state, length)
+        local second = dataarrays.reserve(state, length)
+        answer = answer | bit(first == 0ULL or second <= first, 1ULL)
+        local position: uint64 = 1ULL
+        while position <= length do
+            local at = dataarrays.element(state, first, position)
+            answer = answer | bit(at <= (first & values.PAYLOAD) or at >= (second & values.PAYLOAD), 2ULL)
+            position = position + 1ULL
+        end
+        position = length + 1ULL
+        while position <= 255ULL do
+            answer = answer | bit(dataarrays.element(state, first, position) ~= 0ULL, 4ULL)
+            position = position + 1ULL
+        end
+        answer = answer | bit(dataarrays.element(state, first, 0ULL) ~= 0ULL, 8ULL)
+        answer = answer | bit(dataarrays.element(state, first + 8ULL, 1ULL) ~= 0ULL, 16ULL)
+        answer = answer | bit(dataarrays.element(state, values.NIL, 1ULL) ~= 0ULL, 32ULL)
+        answer = answer
+            | bit(native.word(native.load8(native.pointer(second & values.PAYLOAD), 0)) ~= heap.KIND_FREED, 64ULL)
+        local top = cursor(state, stacks.VALUES)
+        dataarrays.pop(state, first)
+        answer = answer | bit(cursor(state, stacks.VALUES) ~= top, 128ULL)
+        dataarrays.pop(state, second)
+        answer = answer | bit(cursor(state, stacks.VALUES) ~= (second & values.PAYLOAD), 256ULL)
+        answer = answer | bit(dataarrays.element(state, second, 1ULL) ~= 0ULL, 512ULL)
+        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
     end
 
     return answer
