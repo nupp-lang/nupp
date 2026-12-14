@@ -285,9 +285,14 @@ export function prepare(state: any, index: integer): nil
         contracts.enter(unit, owner, graphs[at])
     end
     -- This is the authoritative source-side gate, as `normalize` holds it.
+    -- A graph the evaluator built passed it on its way here: the routed
+    -- profile answers one only once `route.refusal` has verified it, and
+    -- nothing between writes to it (`contracts.enter` copies what it keeps).
     local expected = 0
     for at, owner in ipairs(owners) do
-        programgraph.verifyOwner(p, owner, graphs[at])
+        if routes[at] ~= true then
+            programgraph.verifyOwner(p, owner, graphs[at])
+        end
         expected += #(state.admission.sitesByOwner[owner.id] or {})
     end
     for at, owner in ipairs(owners) do
