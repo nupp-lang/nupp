@@ -1,0 +1,195 @@
+# Compiler retention pilot: one-shot commands against retained state
+
+Measured on 2026-12-13. The direct-call route answers the repeated agent loop
+on Nupp's compiler project 15 to 18 times faster than one-shot commands with
+warm disk caches, and saves 70 to 97 seconds a loop. That is far past the
+design's latency target (twice as fast and 100 ms saved per loop), so the
+upper bound warrants testing transport: the sharing pilot goes ahead.
+
+## What was measured
+
+- Compiler: this branch at `507465258`, which is core-dev
+  [`7f75e60d2`](https://github.com/nupp-lang/nupp/tree/7f75e60d2) plus the
+  first, one-level version of the interface fix below. Installed generation
+  `472f491f07d8c6ad815a46e88a984a85b22b65435fef60b410b65cd5d15766a2`: runtime
+  SHA-256 `1362fc27f80c06193f80cf78be8a03284d9bde747d7116bee5151ee538ba07e8`,
+  compiler bundle SHA-256
+  `b99ec0d0c259e8ca94a87cafb9c7fe656aea429dd39b2acfcb636e1edf2adb1f`.
+- Runtime and bundle: the runtime is generated C (`scripts/core-self-build`
+  builds it through `__core-c`), and the compiler bundle runs as bytecode on
+  it. `guest-aot` does not exist yet.
+- Host: Apple M5 Pro, 18 cores, 48 GiB, macOS 26.7.3. Every run held the
+  machine's lock for heavy Nupp work, so no other build or suite ran beside it.
+- Corpus: Nupp's compiler project at `7f75e60d2`, in its own worktree, and
+  the Tecs application `examples/nupp/particles.nupp` at Tecs `ef7e17d8`,
+  in its own worktree. Both start with warm disk caches: the harness primes
+  both routes on both variants before it measures.
+
+The loop is the design's repeated agent loop. Each cycle writes the file, checks
+it, asks for the references of one exported function, and asks for the file's
+bytecode artifact. `unchanged` writes the same bytes every cycle. `body` flips
+one literal inside a function body every cycle:
+
+| Workload | File | References at | Body edit |
+| --- | --- | --- | --- |
+| nupp | `src/nupp/tools/lsp/text.nupp` | `pathToUri`, 74:17 | `"%%%02X"` to `"%%%02x"` |
+| tecs | `examples/nupp/particles.nupp` | `host.createWithPlugin`, 78:17 | `seed = 17` to `seed = 18` |
+
+The two routes run the same compiler code:
+
+1. **One-shot.** `nupp check --json FILE`, `nupp lsp references --json FILE
+   LINE COLUMN` and `nupp lsp artifact --kind bytecode --json FILE`, each a new
+   process. The `lsp` commands build a language session per invocation.
+2. **Direct calls.** One `nupp run` process holds one language session
+   (`nupp.tools.lsp.newSession`) for the whole session, and sends it the same
+   requests the `lsp` commands send: `didChange` with the written text, then
+   `textDocument/references` and `nupp/artifact`. The check is the
+   diagnostics the session publishes for the change.
+
+References and artifacts go through the same session handlers in both routes.
+The check differs only in where reuse comes from: `nupp check` replays the
+project's persisted module records, and the session reuses its retained query
+graph. Every measured cycle gave the same diagnostics, reference count and
+artifact SHA-256 in both routes (`answers` in each run's summary).
+
+## Baseline defect isolated first
+
+A warm `nupp check` accepted the invalid field rename that
+[baseline.md](baseline.md#findings) recorded: a record's
+fields were not part of the interface hash a warm check compares, so a module
+that reads a field through a function's return type was replayed. The same
+held a record further down, for a field of a record held by a record the
+required module returns. In `src/nupp/tools/build/modules.nupp` a module's
+interface hash now includes the members of every nominal of its own that the
+interface reaches, at any depth, and its record lists the other modules whose
+nominals it reaches. Every nominal is named with the module that declares it,
+so swapping one module's record for another's of the same name changes the
+interface too. A changed interface then rechecks the readers of every
+module whose interface reaches it, not only of itself. Five tests in
+`projectchecktest` cover a record the required module returns, one it holds
+from another module, one of its own it does not export, and a returned and a
+held record swapped for another module's of the same name. After the fix the
+warm check reports `NUPP2004` in each, as a fresh check does.
+
+Listing every reached nominal's members in each interface instead, whichever
+module declares it, also gives the right answer, but over the 898 modules of
+Nupp's compiler project it spent 34.7 s hashing against 108.1 s checking. The
+version above spent 1.48 s, and the one-level version these runs measured 1.14 s.
+
+The results below were measured with the one-level version (`507465258`). The
+fix since changes only which modules a warm check rechecks after an interface
+change, and neither loop edits an interface. Rerun with the fixed compiler, the
+one-shot check of `text.nupp` compiled the same modules (0 unchanged, 1 after
+the body edit) and took 5.2 s unchanged and 6.9-7.0 s after the edit, within
+the measured spread below. A retained
+session already rechecked the reader correctly when the reader was checked
+again. It does not republish an open dependent's diagnostics when only the
+dependency changed, which this loop does not depend on: it checks the file it
+edits.
+
+## Results
+
+Times are milliseconds per loop. `pilot` is two session pairs on Nupp's
+project, two measured cycles each after one warmup cycle, with the routes in
+alternating order. `probe` is one pair over both workloads, run first to develop
+the harness. Loop medians are of per-session medians, and the parentheses give
+the range of the sessions: the lowest and highest of their medians. Two
+sessions are too few for a confidence interval, and the one-pair probe has no
+spread. The design's ten pairs of twenty cycles belong to the sharing pilot's
+verdict; a one-shot loop
+on Nupp's project takes over a minute, and a 15-times gap does not need them
+to show it clears a two-times target.
+
+| Run | Workload | Mode | One-shot loop | Direct loop | One-shot p95 | Direct p95 | Speedup | Saved per loop | Samples each |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| pilot | nupp | unchanged | 103144 (100077-106212) | 5879 (4970-6789) | 108563 | 6795 | 17.9x (15.6-20.1) | 97265 (95107-99423) | 4 |
+| pilot | nupp | body | 74625 (73256-75994) | 4985 (4845-5125) | 76766 | 5285 | 15.0x (14.3-15.7) | 69640 (68131-71149) | 4 |
+| probe | nupp | unchanged | 74643 (74643-74643) | 4955 (4955-4955) | 78249 | 5216 | 15.1x (15.1-15.1) | 69688 (69688-69688) | 2 |
+| probe | nupp | body | 85935 (85935-85935) | 4893 (4893-4893) | 86009 | 5032 | 17.6x (17.6-17.6) | 81042 (81042-81042) | 2 |
+| probe | tecs | unchanged | 28306 (28306-28306) | 8214 (8214-8214) | 28484 | 8444 | 3.4x (3.4-3.4) | 20092 (20092-20092) | 2 |
+| probe | tecs | body | 34038 (34038-34038) | 7713 (7713-7713) | 34445 | 7714 | 4.4x (4.4-4.4) | 26325 (26325-26325) | 2 |
+
+Step medians, measured cycles:
+
+| Run | Workload | Mode | Route | Check | References | Artifact |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| pilot | nupp | unchanged | one-shot | 6587 | 81340 | 13178 |
+| pilot | nupp | unchanged | direct | 50 | 75 | 5798 |
+| pilot | nupp | body | one-shot | 5845 | 58558 | 9892 |
+| pilot | nupp | body | direct | 40 | 68 | 4878 |
+| probe | nupp | unchanged | one-shot | 3413 | 62504 | 8726 |
+| probe | nupp | unchanged | direct | 46 | 71 | 4839 |
+| probe | nupp | body | one-shot | 7217 | 66984 | 11734 |
+| probe | nupp | body | direct | 41 | 77 | 4775 |
+| probe | tecs | unchanged | one-shot | 4687 | 8156 | 15462 |
+| probe | tecs | unchanged | direct | 28 | 2 | 8184 |
+| probe | tecs | body | one-shot | 10098 | 7950 | 15990 |
+| probe | tecs | body | direct | 28 | 2 | 7683 |
+
+## Findings
+
+- The one-shot loop spends most of its time rebuilding what a retained session
+  keeps. A fresh session's first references request checks the project to find
+  references: 59-81 s on Nupp's project. The retained session answers the
+  same request in 68-77 ms. `nupp check` of one file takes 3.4-7.2 s warm, and
+  the retained check 40-50 ms.
+- The artifact is not cached. The bytecode of an unchanged `text.nupp` still
+  takes 4.8-5.8 s in the retained session, against 8.7-13.2 s one shot. It is
+  most of the direct route's loop, so keeping artifacts for an unchanged
+  revision is the next saving the sharing pilot can measure.
+- Startup amortizes in the first or second loop. Opening the session took
+  4.6-12.9 s, and its first cycle 59-79 s. Counting both, five of the six Nupp
+  sessions answered their first loop in less time than the paired one-shot
+  loop median (63.5-87.2 s against 73.3-106.2 s). The probe's unchanged session
+  took 12.9 + 64.1 = 77.0 s, more than its one-shot median of 74.6 s, so it
+  amortized in the second loop. Every later cycle costs about 5 s.
+- One-shot loops varied more than retained ones: unchanged loops took 71-78 s
+  in the probe and 100-106 s in the pilot, almost all of it in the references
+  request. Retained loops stayed at 4.7-6.8 s.
+- Memory on Nupp's project: the retained process peaked at 1.68-2.53 GiB RSS,
+  and each one-shot command at 1.08-1.13 GiB. The retained process used 71-93
+  CPU seconds for a whole session (open, warmup and two cycles); one one-shot
+  loop used 67-99.
+- Launching `nupp version` takes 0.56-0.68 s, part of every one-shot command.
+- Tecs is blocked. At Tecs `ef7e17d8`, `particles.nupp` does not
+  check against this compiler: `tecs.host`, `tecs.gfx.lighting` and
+  `tecs.gfx.particles` resolve as unknown, and the file reports nine
+  `NUPP2004`. The three modules exist but do not parse: each still constructs
+  with `new T(...)` (`src/tecs/host.nupp:211`, `src/tecs/gfx/lighting.nupp:124`,
+  `src/tecs/gfx/particles.nupp:1593`), which this compiler reports as
+  `NUPP1005` and `NUPP1002`, and a module that does not parse has no
+  interface. Nupp constructs by calling the type (`T(...)`), so the Tecs
+  corpus needs a revision whose sources do. So references find nothing and
+  the artifact is unavailable in
+  both routes. Its probe timings (one pair) are recorded separately and are
+  not an acceptance result: one shot 28-34 s, direct 7.7-8.4 s.
+
+## Verdict
+
+The direct-call upper bound passes the design's latency target on Nupp's
+project by a wide margin, so it warrants testing transport. The sharing pilot
+measures the real transport and the full gate. These numbers are the upper
+bound, not the shipping verdict.
+
+## Reproduce
+
+The harness runs the compiler of the Nupp checkout it sits in, and reads each
+corpus root relative to that checkout. From the checkout's root, make the two
+corpus worktrees beside it, with `TECS` a clone of
+[Tecs](https://github.com/tecs-dev/tecs), then run the pilot:
+
+```sh
+git worktree add --detach ../scb-corpus-nupp 7f75e60d2
+git -C TECS worktree add --detach "$PWD/../scb-corpus-tecs" ef7e17d8
+python3 bench/compiler-reuse/shared-state/pilot.py bench/compiler-reuse/shared-state/pilot.json NEW_OUT_DIR
+```
+
+`pilot.json` names the corpus worktrees, the pairs and cycles. `probe.json` is
+the one-pair run over both workloads. The raw samples are
+`shared-state/runs/*/samples.jsonl`. A run also writes `summary.json` beside
+them, which is not kept; `pilot.py CONFIG RUN_DIR --summarize` writes it again
+from the samples:
+
+```sh
+python3 bench/compiler-reuse/shared-state/pilot.py bench/compiler-reuse/shared-state/pilot.json bench/compiler-reuse/shared-state/runs/pilot --summarize
+```

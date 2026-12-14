@@ -146,6 +146,28 @@ function M.test_generated_programs_agree_with_the_interpreter()
     agree(s, few, {speculate = true, budget = {rounds = 1}, disabled = {thread = true}}, "one round, unthreaded")
 end
 
+-- No compiled code at all: every instruction runs its derived handler as the
+-- owned backend lowered it, dispatched through the table. Compiled code
+-- leaves to these handlers, so they are checked by themselves too.
+function M.test_the_emitted_interpreter_agrees_with_the_shipped_handlers()
+    if not harness.arm64() then
+        return
+    end
+    local s = harness.built()
+    local programs = harness.generate(7, 120)
+    local dir = scratch()
+    local expected = harness.runInterpreted(s, programs, dir)
+    local actual = harness.runCompiled(s, programs, dir)
+    test.eq(#expected, #programs)
+    for p in ipairs(programs) do
+        test.eq(#actual[p], 1, "program " .. p .. " runs once")
+        test.eq(#expected[p], 1, "program " .. p .. " is interpreted once")
+        for i, field in ipairs(FIELDS) do
+            test.eq(actual[p][1][i], expected[p][1][i], ("program %d %s"):format(p, field))
+        end
+    end
+end
+
 local function workloads()
     local move, notOp, nilOp = opcode("Move"), opcode("Not"), opcode("Nil")
     local jmpIf, jmpIfNot, getCell = opcode("JmpIf"), opcode("JmpIfNot"), opcode("GetCell")

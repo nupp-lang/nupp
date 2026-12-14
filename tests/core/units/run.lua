@@ -405,6 +405,7 @@ UNITS[#UNITS + 1] = {
     entries = {
         {"datastackunits", "layout", 0},
         {"datastackunits", "pushPop", 2},
+        {"datastackunits", "arrays", 1},
         {"datastackunits", "guard", 1},
         {"datastackunits", "unwind", 1},
         {"datastackunits", "traced", 2},
@@ -416,6 +417,11 @@ UNITS[#UNITS + 1] = {
     cases = function()
         -- Each answers 0, or the bits of the checks that failed.
         local cases = {{"layout", {}, 0}, {"pushPop", {1, 1}, 0}, {"pushPop", {300, 1000}, 0}}
+        -- Data stack arrays bounded by their own length: one element,
+        -- an odd count, and the most an instruction names.
+        for _, length in ipairs({1, 3, 255}) do
+            cases[#cases + 1] = {"arrays", {length}, 0}
+        end
         for which = 0, 1 do
             cases[#cases + 1] = {"guard", {which}, 0}
         end

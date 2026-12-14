@@ -96,7 +96,7 @@ return compute(1)
     local proof = nil
     for at, op in ipairs(block.op) do
         if op == "NewTable" then
-            proof = framearrays.prove(g, block, at, false)
+            proof = framearrays.prove(g, block, at, false, bytecode.FRAME_ARRAY_LIMIT)
         end
     end
     assert(proof)
@@ -145,6 +145,107 @@ return compute(1, function(_: {any}): nil end)
         end
     end
     test.eq(allocations, 1)
+end
+
+-- Whether the attached runtime dispatches the data stack opcodes. A runtime
+-- the trunk's builder lowered (a pull request's first stage) dispatches only
+-- the opcodes that builder knew, so an array stays a table there.
+local function taskStacksDispatched()
+    if not framearrays.taskStacks then
+        return false
+    end
+    for _, name in ipairs({"DataNew", "DataPut", "DataGet"}) do
+        if not target.supports(name, assert(bytecode.coreOnly()[name])) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Twenty elements are more than the frame's private slots hold, so the
+-- proven array is reserved on the task's data stack and its last read pops it.
+function M.reservesALongProvenArrayOnTheTaskDataStack()
+    local elements = {}
+    for index = 1, 20 do
+        elements[index] = index % 2 == 0 and "left" or "right"
+    end
+    local input = checked(
+        ([[
+local function compute(key: any, left: any, right: any): any
+    local items: {any} = {%s}
+    return items[key]
+end
+return compute(1, 17, 31)
+]]):format(table.concat(elements, ", ")),
+        tagged.forVersion(8, true)
+    )
+    local owner = program.select(input.catalog, "core_executable", "compute")
+    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local counts, reserve, read = {}, nil, nil
+    for _, instruction in ipairs(output.instructions) do
+        counts[instruction[1]] = (counts[instruction[1]] or 0) + 1
+        if instruction[1] == "DataNew" then
+            reserve = instruction
+        elseif instruction[1] == "DataGet" then
+            read = instruction
+        end
+    end
+    assert(not counts.FrameGet)
+    if taskStacksDispatched() then
+        assert(reserve and read and not counts.NewTable and not counts.SetIdx)
+        test.eq(reserve[3], 20)
+        test.eq(counts.DataPut, 20)
+        test.eq(read[3], reserve[2])
+        test.eq(read[5], 20)
+        test.eq(read[6], 1)
+    else
+        test.eq(counts.NewTable, 1)
+        assert(not reserve and not read)
+    end
+end
+
+-- The same array passed to a call may escape, so it stays a table, while
+-- one that cannot escape beside it goes on the task's data stack.
+function M.keepsALongArrayThatMayEscapeOnTheHeap()
+    local elements = {}
+    for index = 1, 20 do
+        elements[index] = "item"
+    end
+    local input = checked(
+        ([[
+local function compute(key: any, item: any, observe: function({any}): nil): any
+    local items: {any} = {%s}
+    observe(items)
+    return items[key]
+end
+local function kept(key: any, item: any): any
+    local items: {any} = {%s}
+    return items[key]
+end
+return compute(1, 17, function(_: {any}): nil end), kept(1, 17)
+]]):format(table.concat(elements, ", "), table.concat(elements, ", ")),
+        tagged.forVersion(8, true)
+    )
+    local functions = executable.fromChecked(input, 8).functions
+    local function counts(name)
+        local owner = program.select(input.catalog, "core_executable", name)
+        local found = {}
+        for _, instruction in ipairs(functions[owner.id + 1].instructions) do
+            found[instruction[1]] = (found[instruction[1]] or 0) + 1
+        end
+        return found
+    end
+    local escaping = counts("compute")
+    assert(not escaping.DataNew and not escaping.DataGet)
+    test.eq(escaping.NewTable, 1)
+    local stacked = counts("kept")
+    if taskStacksDispatched() then
+        test.eq(stacked.DataNew, 1)
+        assert(not stacked.NewTable)
+    else
+        test.eq(stacked.NewTable, 1)
+    end
 end
 
 function M.localRecordScalarsRemoveStorageAndCaptureEachReadAtItsUse()

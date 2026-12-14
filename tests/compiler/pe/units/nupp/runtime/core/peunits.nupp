@@ -3,9 +3,11 @@ module nupp.runtime.core.peunits
 -- Units peunitstest.lua builds beside the runtime's, each through the
 -- evaluator and through `functiongraph`, and runs on the owned backend's
 -- reference interpreter: a native pointer compared with nil, which is a
--- test of the word and never a constant; and `foreignValue`, which neither
--- lowering builds.
+-- test of the word and never a constant; scoped units whose returns are
+-- staged; and units neither lowering builds, `foreignValue` among them.
 const native = require("nupp.runtime.vm.intrinsics")
+const strings = require("nupp.runtime.core.corestrings")
+const guestvalues = require("nupp.runtime.core.guestvalues")
 
 cdef function nupp_pe_units_probe(word: uint64): uint64
 
@@ -78,4 +80,671 @@ end
 -- status is checked before the return is staged.
 export function stagedAcrossBlocks(word: uint64): uint64
     return checked(word)
+end
+
+export struct Probe
+    word: uint64
+end
+
+-- What neither lowering builds, each for one reason: a pointer used as a
+-- truth value, nil written to a word that may be nil, and a cast of a
+-- pointer that may be nil before anything tests it.
+export function pointerTruth(p: voidptr): uint64
+    local q = native.loadPointer(p, 0)
+    if q then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
+export function nilWord(word: uint64): uint64
+    local kept: uint64? = nil
+    if word == 7ULL then
+        kept = word
+    end
+    if kept ~= nil then
+        return kept
+    end
+
+    return 0ULL
+end
+
+export function unnarrowedCast(p: voidptr?): uint64
+    @unsafe do
+        local probe = p as Probe*
+
+        return probe.word
+    end
+end
+
+-- Scoped units that make an owner through a call result: the builder
+-- `open` answers, which each releases where `functiongraph` does. This one
+-- holds it across a call that may fail and a raise of its own, and
+-- releases it on the failure edge of each and as it returns.
+export function ownerFromCall(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local guard = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
+        if strings.appendString(h, builder, text) ~= 0ULL then
+            error("peunits: no memory")
+        end
+
+        return strings.finish(h, builder)
+    end
+end
+
+-- The same with no statement call after the owner is made, as
+-- `hostfiles.openFile` is written: each return releases it.
+export function ownerHeldToReturn(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local guard = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
+        if strings.appendString(h, builder, text) ~= 0ULL then
+            return 0ULL
+        end
+
+        return strings.finish(h, builder)
+    end
+end
+
+-- An owner of a block that ends before the unit does: released where the
+-- block ends, before the call after it.
+export function ownerReleasedAtScopeEnd(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        do
+            local guard = strings.open(h, state as strings.Builder*)
+            local _ = strings.appendString(h, state as strings.Builder*, text)
+        end
+
+        return checked(text)
+    end
+end
+
+-- Two owners, released last made first.
+export function twoOwners(ctx: voidptr, text: uint64): uint64
+    local left = strings.Builder(0ULL, 0ULL)
+    local right = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local first = strings.open(h, left as strings.Builder*)
+        local last = strings.open(h, right as strings.Builder*)
+
+        return strings.appendString(h, right as strings.Builder*, text)
+    end
+end
+
+-- An owner and a call that may fail bound by one statement: the owner is
+-- its statement's until the names are bound, so the failure edge of the
+-- call after it releases it.
+export function ownerBesideFailingCall(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local guard, n = strings.open(h, state as strings.Builder*), checked(text)
+
+        return n
+    end
+end
+
+-- What neither lowering builds of a unit that holds an owner: a call that
+-- takes it, since the native profile passes a pointer only as lent.
+export function ownerTakenByCall(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local guard = strings.open(h, state as strings.Builder*)
+        if text == 7ULL then
+            strings.close(guard)
+        end
+
+        return checked(text)
+    end
+end
+
+-- A fresh owner lent to a call with no name to hold it: the native profile
+-- lends an owner by its name.
+export function ownerLentUnnamed(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+
+        return strings.appendString(h, strings.open(h, state as strings.Builder*), text)
+    end
+end
+
+-- A numeric `for`, which the native profile does not lower, here around an
+-- owner of each iteration.
+export function forOwner(ctx: voidptr, text: uint64): uint64
+    local a = strings.Builder(0ULL, 0ULL)
+    local b = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local outer = strings.open(h, a as strings.Builder*)
+        for i = 1, 3 do
+            local guard = strings.open(h, b as strings.Builder*)
+            if strings.appendString(h, b as strings.Builder*, text) == 1ULL then
+                return 4ULL
+            end
+        end
+
+        return checked(text)
+    end
+end
+
+export struct Mixed
+    wide: int64
+    narrow: uint32
+end
+
+const WORD_ONE: uint64 = 1ULL
+const HIGH: uint64 = 0xfffffffffffffff0ULL
+
+-- A value compared with a constant of another integer kind, on its right:
+-- compared at the value's kind, as `functiongraph` lowers the constant.
+export function signedAgainstWord(p: Mixed*): uint64
+    @unsafe do
+        if p.wide == WORD_ONE then
+            return 1ULL
+        end
+
+        return 2ULL
+    end
+end
+
+export function narrowAgainstLiteral(p: Mixed*): uint64
+    @unsafe do
+        if p.narrow ~= 0 then
+            return 1ULL
+        end
+
+        return 2ULL
+    end
+end
+
+-- A narrow variable written a literal and then a narrow field: the
+-- literal is a constant of the variable's kind, as `functiongraph` lowers
+-- it, so both writes are of the one kind.
+export function narrowWrittenTwice(p: Mixed*): uint64
+    @unsafe do
+        local n: uint32 = 0
+        if p.narrow ~= 0 then
+            n = p.narrow
+        end
+
+        return n as uint64
+    end
+end
+
+-- A division of two `uint64` constants, which folds unsigned: half of
+-- `HIGH`, where a signed division would answer a word above every other.
+export function aboveHalf(word: uint64): uint64
+    if word > HIGH // 2ULL then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
+export struct Link
+    next: Link*?
+    value: uint64
+end
+
+-- A typed pointer that may be nil, read after `== nil` has returned: a
+-- loaded one and a parameter.
+export function guardedNext(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if n == nil then
+            return 7ULL
+        end
+
+        return n.value
+    end
+end
+
+-- The same two links deep, each link loaded and tested before it is read,
+-- and with a store through the tested link before the read.
+export function guardedSecond(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if n == nil then
+            return 1ULL
+        end
+        local m = n.next
+        if m == nil then
+            return 2ULL
+        end
+
+        return m.value
+    end
+end
+
+export function guardedStore(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if n == nil then
+            return 7ULL
+        end
+        n.value = 9ULL
+
+        return n.value + 1ULL
+    end
+end
+
+export function guardedParameter(p: Link*?): uint64
+    @unsafe do
+        if p == nil then
+            return 7ULL
+        end
+
+        return p.value
+    end
+end
+
+-- A typed pointer read where the test that guards it is written with
+-- `not`: `functiongraph` compares the test with false, which the physical
+-- verifier reads no null guard off, so neither lowering builds these.
+export function negatedAbsentNext(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if not (n == nil) then
+            return n.value
+        end
+
+        return 7ULL
+    end
+end
+
+export function negatedPresentNext(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if not (n ~= nil) then
+            return 7ULL
+        end
+
+        return n.value
+    end
+end
+
+export function twiceNegatedNext(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if not not (n == nil) then
+            return 7ULL
+        end
+
+        return n.value
+    end
+end
+
+export function negatedAbsentThird(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if n == nil then
+            return 1ULL
+        end
+        local m = n.next
+        if m ~= nil then
+            local o = m.next
+            if not (o == nil) then
+                return o.value + m.value + n.value
+            end
+
+            return m.value
+        end
+
+        return n.value
+    end
+end
+
+export function negatedPresentParameter(p: Link*?): uint64
+    @unsafe do
+        if not (p ~= nil) then
+            return 7ULL
+        end
+
+        return p.value
+    end
+end
+
+export function negatedAbsentParameter(p: Link*?): uint64
+    @unsafe do
+        if not (p == nil) then
+            return p.value
+        end
+
+        return 7ULL
+    end
+end
+
+local struct Held
+    word: uint64
+    count: uint64
+end
+
+-- A struct this module declares, made in the unit's frame from a value
+-- only a run knows and read back through its address.
+export function localStruct(word: uint64): uint64
+    local storage = Held(word, 3ULL)
+    @unsafe do
+        local held = storage as Held*
+
+        return held.word + held.count
+    end
+end
+
+cdef function nupp_pe_units_flag(word: int64, flag: int32): uint64
+
+-- A literal passed where a foreign function takes 32 bits.
+export function narrowLiteral(p: Mixed*): uint64
+    @unsafe do
+        return nupp_pe_units_flag(p.wide, 1)
+    end
+end
+
+cdef function nupp_pe_units_narrow(word: int64): uint32
+cdef function nupp_pe_units_count(count: uint32): uint64
+
+-- A foreign function's 32-bit result widened by a cast, held by a name
+-- and passed on at that width, and assigned to a name a literal began.
+export function narrowResult(p: Mixed*): uint64
+    @unsafe do
+        return nupp_pe_units_narrow(p.wide) as uint64
+    end
+end
+
+export function narrowBinding(p: Mixed*): uint64
+    @unsafe do
+        local kept = nupp_pe_units_narrow(p.wide)
+
+        return nupp_pe_units_count(kept)
+    end
+end
+
+export function narrowAssigned(p: Mixed*): uint64
+    @unsafe do
+        local kept: uint32 = 0
+        if p.wide ~= 0 then
+            kept = nupp_pe_units_narrow(p.wide)
+        end
+
+        return nupp_pe_units_count(kept)
+    end
+end
+
+export struct Pair
+    first: Link*
+    second: Link*
+end
+
+-- A typed pointer two paths merge, read in the blocks after the one that
+-- merges it, and one a loop merges, read in the loop's blocks.
+export function mergedPointer(pair: Pair*, word: uint64): uint64
+    @unsafe do
+        local chosen = pair.first
+        if word == 7ULL then
+            chosen = pair.second
+        end
+        if chosen.value == 1ULL then
+            return 2ULL
+        end
+
+        return chosen.value
+    end
+end
+
+export function mergedInLoop(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local at = pair.first
+        local left = count
+        local sum = 0ULL
+        while left ~= 0ULL do
+            if left == 2ULL then
+                at = pair.second
+            end
+            sum = sum + at.value
+            left = left - 1ULL
+        end
+
+        return sum
+    end
+end
+
+-- A merged pointer a loop that leaves it alone reads, and that is read
+-- after the loop; one merged under nested tests in a loop and stored
+-- through after it; two a loop swaps; and one merged again in an inner
+-- loop.
+export function mergedBeforeLoop(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local chosen = pair.first
+        if count == 3ULL then
+            chosen = pair.second
+        end
+        local left = count
+        local sum = 0ULL
+        while left ~= 0ULL do
+            sum = sum + chosen.value
+            left = left - 1ULL
+        end
+
+        return sum + chosen.value
+    end
+end
+
+export function mergedStoredAfterLoop(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local at = pair.first
+        local left = count
+        while left ~= 0ULL do
+            if left ~= 1ULL then
+                if left == 3ULL then
+                    at = pair.second
+                end
+            end
+            left = left - 1ULL
+        end
+        at.value = count + 1ULL
+
+        return pair.first.value + pair.second.value
+    end
+end
+
+export function swappedInLoop(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local a = pair.first
+        local b = pair.second
+        local left = count
+        local sum = 0ULL
+        while left ~= 0ULL do
+            a, b = b, a
+            sum = sum + a.value
+            left = left - 1ULL
+        end
+
+        return sum + b.value
+    end
+end
+
+export function mergedInNestedLoops(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local at = pair.first
+        local outer = count
+        local sum = 0ULL
+        while outer ~= 0ULL do
+            local inner = outer
+            while inner ~= 0ULL do
+                if inner == 2ULL then
+                    at = pair.second
+                end
+                sum = sum + at.value
+                inner = inner - 1ULL
+            end
+            if outer == 3ULL then
+                at = pair.first
+            end
+            outer = outer - 1ULL
+        end
+
+        return sum + at.value
+    end
+end
+
+-- A typed pointer assigned beside another value in one statement.
+export function pairAssigned(pair: Pair*, word: uint64): uint64
+    @unsafe do
+        local at = pair.first
+        local seen = 0ULL
+        if word == 7ULL then
+            at, seen = pair.second, word
+        end
+
+        return at.value + seen
+    end
+end
+
+cdef function nupp_pe_units_signed(word: int64): int32
+
+-- Literals of 32 bits past the half both kinds share: a negated one given
+-- where a foreign function takes an int32, and one above the half given
+-- where one takes a uint32.
+export function negativeLiteral(p: Mixed*): uint64
+    @unsafe do
+        return nupp_pe_units_flag(p.wide, -1) + nupp_pe_units_flag(p.wide, (-2147483648))
+    end
+end
+
+export function highLiteral(p: Mixed*): uint64
+    @unsafe do
+        return nupp_pe_units_count(4294967295) + nupp_pe_units_count(0x80000000)
+    end
+end
+
+-- A name of 32 bits such a literal begins and another is assigned to,
+-- beside a foreign function's result, widened where its sign shows.
+export function negativeBinding(p: Mixed*): uint64
+    @unsafe do
+        local kept: int32 = -1
+        if p.wide == 5 then
+            kept = -2
+        elseif p.wide ~= 0 then
+            kept = nupp_pe_units_signed(p.wide)
+        end
+
+        return nupp_pe_units_flag(p.wide, kept) + (kept as uint64)
+    end
+end
+
+export function highAssigned(p: Mixed*): uint64
+    @unsafe do
+        local kept: uint32 = 7
+        if p.wide == 0 then
+            kept = 4000000000
+        end
+
+        return nupp_pe_units_count(kept) + (kept as uint64)
+    end
+end
+
+-- A value of 32 bits compared with such a literal.
+export function narrowAgainstNegative(p: Mixed*): uint64
+    @unsafe do
+        local kept = nupp_pe_units_signed(p.wide)
+        if kept == -1 then
+            return 1ULL
+        end
+        if kept < -5 then
+            return 3ULL
+        end
+        if p.narrow == 4294967295 then
+            return 4ULL
+        end
+        if p.narrow > 0x80000000 then
+            return 5ULL
+        end
+
+        return 2ULL
+    end
+end
+
+-- What neither lowering builds of 32 bits: a negation that is no literal
+-- written to an int32, and arithmetic on a foreign function's result.
+export function parenNegative(p: Mixed*): uint64
+    @unsafe do
+        local kept: int32 = 0
+        if p.wide == 0 then
+            kept = -(1)
+        end
+
+        return nupp_pe_units_flag(p.wide, kept)
+    end
+end
+
+export function narrowArithmetic(p: Mixed*): uint64
+    @unsafe do
+        return (nupp_pe_units_narrow(p.wide) + 1) as uint64
+    end
+end
+
+-- A value joined with the answer of its own test, which is a Boolean: a
+-- temporary of two kinds, neither of 32 bits. Neither lowering builds it.
+export function joinedKinds(p: Mixed*): uint64
+    @unsafe do
+        local n = p.wide ~= 0 and p.wide or 7
+
+        return nupp_pe_units_flag(n, 1)
+    end
+end
+
+-- A pointer to one struct of the unit's frame assigned the address of
+-- another, alone and beside another value: neither lowering builds it.
+export function structRebound(word: uint64): uint64
+    local first = Held(word, 3ULL)
+    local second = Held(word, 4ULL)
+    @unsafe do
+        local held = first as Held*
+        if word == 7ULL then
+            held = second as Held*
+        end
+
+        return held.word + held.count
+    end
+end
+
+export function pairRebound(word: uint64): uint64
+    local first = Held(word, 3ULL)
+    local second = Held(word, 4ULL)
+    @unsafe do
+        local held = first as Held*
+        local seen = 0ULL
+        if word == 7ULL then
+            held, seen = second as Held*, word
+        end
+
+        return held.word + held.count + seen
+    end
+end
+
+-- A merged pointer read past its block, behind a nil test written with
+-- `not`: neither lowering builds it.
+export function mergedNegated(pair: Pair*, word: uint64): uint64
+    @unsafe do
+        local chosen = pair.first
+        if word == 7ULL then
+            chosen = pair.second
+        end
+        local n = chosen.next
+        if not (n == nil) then
+            return n.value
+        end
+
+        return chosen.value
+    end
 end

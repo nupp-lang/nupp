@@ -80,7 +80,7 @@ These are source observations, not daemon performance results:
   implementation but construct a session for each invocation.
 - [Build caches](https://github.com/nupp-lang/nupp/blob/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6/src/nupp/tools/build/cache.nupp) and the compiler's
   project store already persist reusable results. The comparison starts with
-  those caches warm and valid. The [edge-keyed compile cache](edge-keyed-compile-cache.md#design)
+  those caches warm and valid. The [edge-keyed compile cache](../../done/compiler/edge-keyed-compile-cache.md#design)
   adds per-module check records and core module chunks to them.
 - [Hot sessions](https://github.com/nupp-lang/nupp/blob/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6/src/nupp/tools/hotsession.nupp) own an incremental
   graph, prepare changes against a running generation, and advance their
@@ -391,7 +391,7 @@ graph TD
   - Use the phase profile to reduce repeated setup, lowering, code generation or linking work. Measure against the same empty-cache workload and report progress toward 120 seconds, naming whether the runtime was generated C or owned-backend code and whether the compiler bundle ran as bytecode or as `guest-aot` code.
   - Work that only speeds up compiling generated C is out of scope: the partial-evaluation compiler's `guest-aot` moves the compiler bundle to the owned backend and `delete-cemit` removes generated C.
   - Verify the resulting compiler and byte-identical fixpoint from the pinned seed.
-- [ ] `shared-compiler-baseline` Run the compiler retention pilot (**PHASE**)
+- [x] `shared-compiler-baseline` Run the compiler retention pilot (**PHASE**)
   - Isolate any known baseline defects, including the warm standalone check that accepts an invalid field rename, and use the same compiler algorithms in both routes. Measure direct calls against retained state and record whether the upper bound warrants testing transport.
   - `bench/compiler-reuse/shared-state.md` records the direct-call and retained-state measurements and whether the upper bound warrants testing transport. When it does not, the same PR records the stop verdict there, and the stop comment on the phase PR proposes deleting the sharing pilot phase.
 - [ ] `shared-compiler-sharing-pilot` Run the sharing pilot and publish the go/stop verdict (**PHASE**)

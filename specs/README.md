@@ -2,7 +2,7 @@
 
 A spec is a Markdown plan whose `## Tasks` list names the work and the
 phases it lands in. The
-[Avoozl skills](https://github.com/mtdowling/avoozl/tree/v0.7.3/skill) work
+[Avoozl skills](https://github.com/mtdowling/avoozl/tree/v0.7.6/skill) work
 each phase in one pull request into `core-dev`, and that PR ticks the tasks
 it lands.
 
@@ -21,7 +21,8 @@ it lands.
 The [landing order](todo/planning/rewrite-nupp.md#landing-order) puts each
 spec with tasks in one of three stages and draws the waits between them. The
 core compiler and the work that cuts build and CI time land first.
-`rewrite-nupp` itself holds the release tasks, which start in any stage.
+`rewrite-nupp` itself holds the release tasks, which start in any stage,
+and so do the tasks of `device-track`.
 
 ## Layout
 
@@ -33,7 +34,7 @@ core compiler and the work that cuts build and CI time land first.
 ## Format
 
 A spec uses the list form that the
-[spec-to-prs](https://github.com/mtdowling/avoozl/blob/v0.7.3/skill/spec-to-prs/SKILL.md#read-a-list-form-spec)
+[spec-to-prs](https://github.com/mtdowling/avoozl/blob/v0.7.6/skill/spec-to-prs/SKILL.md#read-a-list-form-spec)
 skill reads. Each leaf is one task, its plain bullets are its acceptance,
 and the list order says which task waits on which.
 
@@ -49,9 +50,9 @@ and the list order says which task waits on which.
 ## Phase PRs
 
 A spec change goes through a spec PR into `core-dev`. Its review by
-[lens-review](https://github.com/mtdowling/avoozl/blob/v0.7.3/skill/lens-review/SKILL.md)
+[lens-review](https://github.com/mtdowling/avoozl/blob/v0.7.6/skill/lens-review/SKILL.md)
 lints each changed spec with the skills' `graph` script.
 After the merge, spec-to-prs opens the draft PR of the spec's first open
 phase, and
-[work-loop](https://github.com/mtdowling/avoozl/blob/v0.7.3/skill/work-loop/SKILL.md)
+[work-loop](https://github.com/mtdowling/avoozl/blob/v0.7.6/skill/work-loop/SKILL.md)
 sessions build it, as [AGENTS.md](../AGENTS.md#work-loop-sessions) says.

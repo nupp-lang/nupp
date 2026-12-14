@@ -273,9 +273,30 @@ export function unsignedBelow(a: any, b: any): boolean
     return (a ~ math.mininteger) < (b ~ math.mininteger)
 end
 
+-- `a` divided by `b`, both read as unsigned integers and `b` not zero,
+-- rounded down.
+local function unsignedQuotient(a: integer, b: integer): integer
+    if b < 0 then
+        -- A divisor of 2^63 or more goes into `a` once or not at all.
+        return unsignedBelow(a, b) and 0 or 1
+    elseif a >= 0 then
+        return a // b
+    end
+    -- Half of `a` divides as a signed integer; the quotient that gives,
+    -- doubled, is the answer or one short of it.
+    local quotient = ((a >> 1) // b) << 1
+    if not unsignedBelow(a - quotient * b, b) then
+        quotient = quotient + 1
+    end
+
+    return quotient
+end
+
 --- `a op b` on two `uint64` words, held as host integers: arithmetic and
---- bitwise operators wrap as they do on `int64`, and an order compares the
---- words unsigned. Raises for an operator with no unsigned rule here.
+--- bitwise operators wrap as they do on `int64`, an order compares the
+--- words unsigned, and `//` and `%` divide them unsigned. Raises for an
+--- operator with no unsigned rule here, and for a division by zero, which
+--- is a run's to answer.
 export function unsigned(op: string, a: integer, b: integer): any
     if op == "<" then
         return unsignedBelow(a, b)
@@ -285,7 +306,14 @@ export function unsigned(op: string, a: integer, b: integer): any
         return unsignedBelow(b, a)
     elseif op == ">=" then
         return not unsignedBelow(a, b)
-    elseif op == "/" or op == "//" or op == "%" or op == "^" then
+    elseif op == "//" or op == "%" then
+        if b == 0 then
+            error("unsigned division by zero", 0)
+        end
+        local quotient = unsignedQuotient(a, b)
+
+        return op == "//" and quotient or a - quotient * b
+    elseif op == "/" or op == "^" then
         error("no unsigned rule for " .. op, 0)
     end
 

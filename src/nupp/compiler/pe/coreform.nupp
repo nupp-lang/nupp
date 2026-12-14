@@ -856,6 +856,11 @@ local function assignment(st: any, out: {any}, stat: any): nil
     if #stat.targets == 1 and #stat.exprs == 1 then
         local target = place(st, out, stat.targets[1], false)
         write(out, target, expression(st, stat.exprs[1]))
+        if target.kind == "var" then
+            -- The checked assignment, which a tier that binds a name
+            -- through a lowering profile binds it by.
+            out[#out].node = stat
+        end
         return
     end
     -- Every target's place, then every value, then the writes, the last
@@ -879,6 +884,11 @@ local function assignment(st: any, out: {any}, stat: any): nil
     push(out, {kind = "bind", vars = temps, values = values, node = stat})
     for i = #targets, 1, -1 do
         write(out, targets[i], var(temps[i], targets[i].type))
+        if targets[i].kind == "var" then
+            -- The checked assignment a unit binds the name by, which is no
+            -- statement of this write's own: the temporaries hold its values.
+            out[#out].assigned = stat
+        end
     end
 end
 
@@ -1522,14 +1532,16 @@ local function statement(st: any, out: {any}, stat: any): nil
         if not (stat.name and st.loopLabel and stat.name.text == st.loopLabel) then
             refuse(stat, "goto other than to the end of its loop")
         end
-        push(out, position(stat, {kind = "continue"}))
+        push(out, position(stat, {kind = "continue", node = stat}))
     elseif kind == "labelStmt" then
         -- A label marks a place; only a goto moves control.
         return
     elseif kind == "breakStmt" then
-        push(out, position(stat, {kind = "break"}))
+        -- The checked statement tells a written transfer from the exit a
+        -- loop's own test makes.
+        push(out, position(stat, {kind = "break", node = stat}))
     elseif kind == "continueStmt" then
-        push(out, position(stat, {kind = "continue"}))
+        push(out, position(stat, {kind = "continue", node = stat}))
     elseif kind ~= "emptyStmt" then
         refuse(stat, "statement " .. tostring(kind))
     end
