@@ -41,8 +41,9 @@ once that backend builds the runtime (`owned-runtime`).
 ### Performance goals
 
 - **Ahead-of-time Nupp matches `clang -O2`.** Code built ahead of time is no
-  slower than optimized C on the same program, which is the owned backend's
-  [parity goal](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design).
+  slower than `clang -O2` on the same algorithm written in C. The owned
+  backend's [parity goal](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design)
+  holds its share: on the same graph, its code is no slower than clang's.
 - **JIT-compiled Nupp is as fast as the best production JITs, or faster.**
   That holds against the leading JITs for statically typed managed languages
   and for dynamic languages alike, and JIT-compiled Nupp approaches
@@ -58,9 +59,10 @@ The JIT speculates on what typed code does, not on what type its values
 have (D15).
 
 - **Typed Nupp.** The checker's types are facts, so typed code needs no
-  tag, shape or metamethod guards. The JIT speculates on call targets, hot
+  tag or metamethod guards. The JIT speculates on call targets, hot
   paths and inlining, as profiles show them, behind guards whose failure
-  exits to the interpreter. A typed plugin's code tiers up the same way.
+  exits to the interpreter. An interface site's guard on an observed shape
+  is one of these call-target guards (D15). A typed plugin's code tiers up the same way.
 - **Loading code invalidates.** A compiled function records the call
   targets it assumed. Loading code that adds a target at one of them, a
   plugin or a hot reload, invalidates the function, and frames running it
@@ -172,7 +174,8 @@ running program.
   establishes it, from a fact the bytecode verifier re-derives, which is how
   the checker's types arrive, or from a guard. A profile only chooses which
   guards to emit (D5): call-target and branch guards in typed code, never a
-  guess at a value's tag or shape (D15).
+  guess at a value's tag, or at its shape outside an interface site's call
+  target (D15).
 - **Output.** A native graph with a safepoint at every point the interpreter
   would charge and an exit map at every guard, lowered by the owned backend.
 
@@ -303,7 +306,7 @@ current speeds.
   left in it.
 - **Integer speculation.** `options.integers` marks the float and
   metatable paths cold, which call nothing, so nothing else did. It stands
-  in for a type profile. `sum` went from 3.04 to 2.09 ns and `sums` from
+  in for the checker's integer types. `sum` went from 3.04 to 2.09 ns and `sums` from
   5.55 to 4.28. With the way an object takes cold as well, and a `bits`
   pass that decides a comparison for equality that the bits known of its
   operands settle (a value tagged as an integer is never nil), `sum` ran at
@@ -468,10 +471,10 @@ current speeds.
     which loading code invalidates ([What the JIT speculates
     on](#what-the-jit-speculates-on)). Values typed `any` and Lua compile on
     their generic paths, with no tag, shape or metamethod speculation, so
-    no metamethod-specialization or shape-probe tier exists. Specializing an
+    the JIT has no metamethod or shape tier. Specializing an
     interface site on the shapes it observes
     ([runtime contracts 2.7](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design))
-    is call-target speculation and stays.
+    is call-target speculation.
 16. **Lua loaded at run time is interpreted.** `load` and its relatives keep
     compiling text with the compiler a program carries when it names it
     (`nupp.compiler.vm.corechunk`, through `@requires-dynamically`), into
