@@ -877,13 +877,35 @@ rendering of a graph that clang compiles is `cemit.handlergraph` until
 `delete-cemit` follows it in the same phase, so the comparison is never
 without a home.
 
-`pe-tier-experiments-start` is the owner's hold on the phases after it,
-and the owner lifts it. Those phases are the tier experiments (#588 to
-#594): a typed function is the graph stage's with type facts, and no
-phase builds on stitched code.
+`pe-tier-experiments-start` is the owner's hold on the phases after it.
+The hold is lifted and those phases are open. They are the tier
+experiments (#588 to #594): a typed function is the graph stage's with
+type facts, and no phase builds on stitched code.
+
+These phases extend what #781 left in the tree rather than rebuild
+it. For `graph-specializer`, the passes in `pe/graph*.nupp` run from
+`pe/graphstage.nupp`, without the builder, the policy or the
+specialization cache, and `s0/inline.nupp` is still present. For
+`graph-function-compile`, `compose` in `pe/graphstage.nupp` composes
+graphs and `pegraphstagetest` checks that generated programs agree
+with the interpreter; safepoints, entry and exit records, the scalar
+corpus through the stage, an exit forced at every instruction boundary
+and the bench record are still to build.
+
+For `graph-vectorize`, the vector operations, their `graph.verify`
+rules in `vm/graphnative.nupp` and their NEON selection in
+`s0/select.nupp` exist, covered by `nativegraphcontracttest`,
+`s0selectiontest` and `s0arm64test`. The pass is `pe/vectorize.nupp`,
+covered by `pevectorizetest`, and `test_sums_of_an_array_are_vectorized`
+runs the `wsum` programs with the pass on and off; the table under
+Against clang records `wsum` at 1.00. The `full` pipeline's `vectorize`
+stage does not yet ask the target, `pegraphstagetest` does not yet run
+its generated programs with `vectorize` disabled, and the scalar corpus
+(`tests/compiler/pe/corpus/scalar.nupp`) does not yet go through the
+graph stage.
 
 - [ ] `graph-stage` Compile a guest function through the graph stage and the owned backend (**PHASE**)
-  - [ ] `pe-tier-experiments-start` Confirm the tier experiments may start (**MANUAL**)
+  - [x] `pe-tier-experiments-start` Confirm the tier experiments may start (**MANUAL**)
     - A person ticks this task on the phase PR once the owner lets the tier experiments start.
   - [ ] `graph-specializer` Specialize native graphs
     - Folding, branch pruning, inlining of known callees and promotion of frame window slots run over native graphs through the builder, the policy and the specialization cache, and every output passes `graph.verify`.
