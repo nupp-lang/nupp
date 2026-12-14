@@ -565,6 +565,14 @@ names the unit. `functiongraph` still builds the user functions the
 evaluator refuses and the units of a closed final frame construction, and
 `derived-aot-delete` removes it once both go through the evaluator.
 
+The compiler this tree builds sends none of its own functions or
+initializers to `functiongraph` when it builds the tree: the route summary
+(`build/reports/evaluator/corecompiler.json`) and the fixpoint's second and
+third stages record 0 through `functiongraph`. Only the first stage, which
+the pinned seed's compiler builds, reaches the fallback in `programgraph`
+for the core compiler. What keeps the fallback live is the pinned seed and
+the user programs the evaluator refuses.
+
 <!-- task-graph -->
 ```mermaid
 graph TD
