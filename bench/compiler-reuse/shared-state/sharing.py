@@ -45,6 +45,7 @@ import socket
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -416,11 +417,11 @@ class Server:
     """The pilot's server as a process of its own."""
 
     def __init__(self, work, out, identity, label):
-        self.dir = out / "sockets"
-        self.dir.mkdir(exist_ok=True)
-        os.chmod(self.dir, 0o700)
-        self.socket = str(self.dir / (label + ".sock"))
-        self.stop = self.dir / (label + ".stop")
+        # A socket path is limited to about a hundred bytes, so the socket
+        # lives in a short directory of its own, readable by this user only.
+        self.dir = Path(tempfile.mkdtemp(prefix="scs-"))
+        self.socket = str(self.dir / "server.sock")
+        self.stop = self.dir / "stop"
         self.log = out / "server-logs" / (label + ".jsonl")
         self.log.parent.mkdir(exist_ok=True)
         for path in (Path(self.socket), self.stop, self.log):
@@ -1042,7 +1043,7 @@ def summarize(rows):
 
 if __name__ == "__main__":
     config = json.loads(Path(sys.argv[1]).read_text())
-    out = Path(sys.argv[2])
+    out = Path(sys.argv[2]).resolve()
     out.mkdir(parents=True, exist_ok=True)
     args = sys.argv[3:]
     samples = Samples(out)
