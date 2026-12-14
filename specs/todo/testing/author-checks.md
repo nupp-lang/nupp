@@ -266,7 +266,7 @@ graph TD
     - A CI job beside the builds runs each new case on the base commit with the change's test files, and a case that passes there fails the row unless marked `-- base-passes: REASON`.
     - The job stops at 15 minutes and lists what it did not reach, and its summary has a diff coverage row that is `not run` and says why.
     - A test covers how new cases are found, the marker, and a change to test files only.
-  - [ ] `author-checks-review-rules` Tell review what the checks own
+  - [x] `author-checks-review-rules` Tell review what the checks own
     - `.github/review.md` names where each check's row is read, says a passing row is evidence the review cites instead of redoing its work, and says an area whose check failed, is missing or did not run is reviewed as before.
   - [ ] `author-checks-behavior-measure` Measure the checks this phase adds
     - The PR body gives the measured time of the differential, door and test strength rows in the PR's own CI run.
