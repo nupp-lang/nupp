@@ -368,7 +368,7 @@ These shorten compile latency and bring the allocator back toward its budget.
 #### E5: Compiled tiers on the owned backend
 
 - [x] Lower the per-opcode templates of the stitched baseline to machine IR
-      (`baseline-stitch`). They go with `graph-retire-stitching`.
+      (`baseline-stitch`). The tree no longer holds them.
 - [ ] Lower the graph stage's composed function graphs to machine IR
       (`graph-function-compile`).
 - [ ] Add exits with recovery maps in register locations and a generic exit stub

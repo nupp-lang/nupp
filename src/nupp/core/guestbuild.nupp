@@ -137,15 +137,12 @@ local function buildextras(): {string}
 end
 
 -- What the compiler the core runs carries beside what `nupp build` needs:
--- the CLIF graph emitter and the code template modules, which nothing in
--- the compiler requires but the native lowering and stitcher suites do.
--- Carried, no test process compiles them from source (about 70 s each on
--- the core, nupp.runtime.luaload).
+-- the CLIF graph emitter, which nothing in the compiler requires but the
+-- native lowering suites do. Carried, no test process compiles it from
+-- source (about 70 s on the core, nupp.runtime.luaload).
 local function compilerextras(): {string}
     local list = buildextras()
     list[#list + 1] = "src/nupp/compiler/clif/graph"
-    list[#list + 1] = "src/nupp/compiler/pe/codetemplate"
-    list[#list + 1] = "src/nupp/compiler/pe/templateloader"
 
     return list
 end

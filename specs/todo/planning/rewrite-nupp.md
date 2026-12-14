@@ -18,8 +18,8 @@ records the platform, bootstrap, snapshot and worker coverage.
 Generated C is not where this ends. Nupp is moving to one compiler route
 to machine code, shared by ahead-of-time builds and the JIT: source, core
 form, partial evaluator, graph stage, Nupp-owned backend. Today generated
-C still builds the runtime, the JIT still stitches templates and
-`functiongraph` still lowers what the evaluator refuses. The
+C still builds the runtime, no running program tiers up into compiled code
+and `functiongraph` still lowers what the evaluator refuses. The
 [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
 retires each (`owned-runtime` and `delete-cemit`, `graph-retire-stitching`,
 `derived-aot-delete`).

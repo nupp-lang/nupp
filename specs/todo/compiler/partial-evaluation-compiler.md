@@ -178,8 +178,8 @@ Nanoseconds per iteration, owned backend and `clang -O2` in the same run,
 Apple M5 Pro. "clang" is the same composed graph through
 `cemit.handlergraph`; `clang-comparison` moves that C rendering out of
 `compiler/cemit/` into a test tool, so the comparison stays when
-`delete-cemit` lands. The first three loops and `cells` are
-`pemeasuretest`'s; `sum` and `sums` are integer `Add`, `Lt` and `JmpIf`;
+`delete-cemit` lands. The first three loops and `cells` move, negate and
+branch on window slots; `sum` and `sums` are integer `Add`, `Lt` and `JmpIf`;
 `wsum` sums an array of 64-bit words and is timed per word. "Speculating"
 is `options.integers`, which takes an operand's integer test to pass and
 leaves to the interpreter where it does not.
@@ -394,9 +394,8 @@ current speeds.
     so it reuses the one definition of the language (D1) and no hand-written
     map from bytecode to constructs exists. The interpreter is the baseline.
     Build-time compilation, run-time compilation and speculation differ only
-    in their policy profile and in what is known. Per-opcode baseline
-    templates, which `baseline-stitch` built, go with
-    `graph-retire-stitching`.
+    in their policy profile and in what is known. The tree holds no
+    per-opcode baseline templates, which `baseline-stitch` built.
 11. **Ahead-of-time code is a prefilled code cache.** A guest function
     compiled at build time is stored in its bundle, keyed by graph identity
     and backend version, checked at load, entered through `native.enter` and
@@ -728,9 +727,9 @@ graph-stage phases and the Specialized JIT tasks follow them, since phases
 land in order.
 
 The stitched baseline (`pe-baseline-track`) is built and closed. Compiled
-code is the graph stage's (Decision 10), and `graph-retire-stitching`
-deletes the templates and the stitcher. The phase and group titles keep
-"baseline JIT" because the slugs and their issues do.
+code is the graph stage's (Decision 10), and the tree holds no templates
+and no stitcher. The phase and group titles keep "baseline JIT" because the
+slugs and their issues do.
 
 Of what the closed track built, the tree holds this:
 
@@ -740,12 +739,15 @@ Of what the closed track built, the tree holds this:
   `Jmp`, `JmpIf` and `JmpIfNot` keep their counter
   (`runtime/core/tiering.nupp`), and tier-up compiles nothing until
   `graph-retire-stitching`.
-- The stitcher that runs in the compiler process (`pe/stitch.nupp`) and its
-  code templates remain, for the suites that run stitched code and for the
-  graph stage's own route to code.
-- No residual template loader exists, the one `residual-loader` built:
-  `pe/templateloader.nupp` checks per-opcode code templates only, and
-  nothing checks recovery descriptors.
+- No stitcher and no code templates exist, in the compiler process or in a
+  runtime, which is what `baseline-stitch` built. `baseline-measure`'s
+  measurements of them cannot be run again.
+- The suites of `baseline-safepoints`, `baseline-publish` and
+  `baseline-enter` (`pesafepointtest`, `pepublishtest`, `peentertest`) run
+  graph-stage code, which leaves to the derived handlers lowered by the
+  owned backend.
+- No template loader exists, the residual one `residual-loader` built or a
+  per-opcode one, and nothing checks recovery descriptors.
 
 A group is ticked once every task under it is.
 
