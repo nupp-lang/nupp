@@ -117,8 +117,8 @@ compiler of its own.
    immutability is what lets compiled code stay valid. Compiled code and
    per-call state are separate.
 8. Below the evaluator, a specialized matcher is an ordinary
-   [semantic graph](../compiler/single-ir-cfg/single-ir-cfg.md#design),
-   lowered by the [owned backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design).
+   [semantic graph](../compiler/partial-evaluation-compiler.md#the-semantic-graph),
+   lowered by the [owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design).
    Patterns add nothing below the graph.
 9. Regex-to-Pattern translation is deferred. A later frontend may produce the
    same AST; it is not part of this plan.

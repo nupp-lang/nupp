@@ -47,7 +47,7 @@ owns self-build and frontend speed work.
   and the JIT: source, core form, the partial evaluator, the
   [graph stage](../../compiler/partial-evaluation-compiler.md#graph-stage)
   and the
-  [owned backend](../../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design).
+  [owned backend](../../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design).
   The legacy lowerer and emitter, the CLIF text lowerer and the kernel and
   GPU emitters are deleted. Still in the tree until their tasks land:
   `functiongraph`, for the runtime's native units and for functions the

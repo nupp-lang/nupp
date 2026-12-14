@@ -32,9 +32,9 @@ Each opcode's handler is that function evaluated with the opcode known and
 everything else unknown. The semantics rules are shared between it and the
 core-form evaluator, so an operation means the same thing in both.
 
-The output is always the shared [semantic graph](single-ir-cfg/single-ir-cfg.md#design).
+The output is always the shared [semantic graph](#the-semantic-graph).
 Below it there is one route to machine code: graph passes, then the
-[owned backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design), for code built
+[owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design), for code built
 ahead of time and code built while a program runs. Generated C is retired
 once that backend builds the runtime (`owned-runtime`).
 
@@ -42,7 +42,7 @@ once that backend builds the runtime (`owned-runtime`).
 
 - **Ahead-of-time Nupp matches `clang -O2`.** Code built ahead of time is no
   slower than `clang -O2` on the same algorithm written in C. The owned
-  backend's [parity goal](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design)
+  backend's [parity goal](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design)
   holds its share: on the same graph, its code is no slower than clang's.
 - **JIT-compiled Nupp is as fast as the best production JITs, or faster.**
   That holds against the leading JITs for statically typed managed languages
@@ -131,8 +131,8 @@ Five layers. Each knows nothing about the ones beside it.
    et al., *Simple and Efficient Construction of SSA Form*, with block
    sealing, so a block gets parameters only for values that are read; closed
    blocks; value kinds; source positions; inlined frame records; and the
-   structured region identities `cfg-structured-regions` requires. It knows
-   nothing about Nupp's semantics.
+   structured region identities the [semantic graph](#the-semantic-graph)
+   shares with its consumers. It knows nothing about Nupp's semantics.
 4. **Policy.** Decides unrolling, inlining, specialization and
    generalization within deterministic code and work budgets, with one
    profile each for build-time compilation, the JIT and compile-time
@@ -149,6 +149,20 @@ Five layers. Each knows nothing about the ones beside it.
    are bounded; past the bound it evicts or falls back to the generic
    version. Compile-time results are not reusable merely because a process
    stays alive.
+
+### The semantic graph
+
+The graph is the one semantic IR. The evaluator builds it from the core
+form, the [graph stage](#graph-stage) specializes native graphs from it, and
+the owned backend lowers them, for ahead-of-time builds and for the JIT. The
+graph owns effects, lifetimes, source identity and recovery. Its structured
+regions, with their short-circuit joins, terminal arms, and loop entry, test
+and continue identities, are shared by every graph consumer.
+
+Untrusted images and loaded programs cross a validation boundary: graph
+references, version and bounds are validated before publication. New trusted
+graph operations get behavioral coverage. The pinned image decoder and its
+recorded format guarantees stay.
 
 ### Graph stage
 
@@ -564,6 +578,41 @@ builds the runtime's native units and the user functions the evaluator
 refuses, and `derived-aot-delete` removes it once both go through the
 evaluator.
 
+### Retiring legacy opcodes
+
+Some opcode definitions and handlers survive only to run the deleted legacy
+emitter's output, and `cfg-retire-legacy-lowering` removes them. The
+[opcode audit at `core-dev@094159c83`](https://github.com/nupp-lang/nupp/blob/094159c836ce4ae07ec2d90922d528b355fcd022/src/nupp/compiler/vm/corebytecode.nupp#L105-L125)
+found 168 named graph and legacy VM opcodes: 37 with no compiler emitter and
+24 emitted only by the legacy lowerer. Those counts are a baseline. The task
+repeats the writer and reader inventory before it removes anything, and
+checks image usage by instruction records, because name pools also hold
+ordinary strings.
+
+Native bytecode IDs stay fixed. The final-core byte recipes give explicit
+IDs, admission metadata is generated from them, and the C emitter and the
+native guest shim dispatch on the same IDs. A removed opcode leaves its slot
+reserved: the pinned arm64 macOS bootstrap bundle uses none of the 37, but
+deleting their rows from the ordered table would renumber 14 IDs it does
+use, among them `CallK` (50), `Ret` (56) and `NewClosure` (100). The
+archived VM seed uses 14 of the 24 legacy-only instructions, and checked-in
+legacy images use some as well, so archived-format decoding stays while a
+pinned or otherwise supported reader needs it.
+
+The older f64 vector operations are the clearest redundant group. The
+compiler uses the typed `VOp`, `VSplatN`, `VExtractN` and span operations
+for those roles, and `graph-vectorize` and `gpu-map-kernels` add their own
+operations to the graph stage. Signed and unsigned integer comparisons both
+stay. The graph image's `gpu` block (`vm/graphimage.nupp`) is left over from
+the deleted GPU emitters, for `gpu-map-kernels` to reuse or remove.
+
+Language behavior does not change. Core lowering already handles
+concatenation and exponentiation through library calls, varargs through
+argument packs and affine cleanup through the current cleanup protocol, and
+execution tests cover those paths and the other legacy-only feature
+families. Fixtures that test only language behavior move to the core;
+fixtures that exercise retained compatibility or rejection stay.
+
 <!-- task-graph -->
 ```mermaid
 graph TD
@@ -616,6 +665,12 @@ graph TD
   end
   subgraph phase_derived_aot_delete["derived-aot-delete Lower every function through the evaluator and delete functiongraph"]
     derived_aot_delete["derived-aot-delete Lower every function through the evaluator and delete functiongraph"]
+  end
+  subgraph phase_cfg_consumer_contracts["cfg-consumer-contracts Reconcile remaining graph consumer contracts"]
+    cfg_consumer_contracts["cfg-consumer-contracts Reconcile remaining graph consumer contracts"]
+  end
+  subgraph phase_cfg_retire_legacy_lowering["cfg-retire-legacy-lowering Remove the opcodes and handlers only the legacy emitter used"]
+    cfg_retire_legacy_lowering["cfg-retire-legacy-lowering Remove the opcodes and handlers only the legacy emitter used"]
   end
   subgraph phase_derived_aot_cold_load["derived-aot-cold-load Derive authoritative bytecode in the loader"]
     derived_aot_cold_load["derived-aot-cold-load Derive authoritative bytecode in the loader"]
@@ -717,7 +772,9 @@ graph TD
   pe_region_merges --> derived_aot_units_pointers
   derived_aot_units_pointers --> derived_aot_units_proofs
   derived_aot_units_proofs --> derived_aot_delete
-  derived_aot_delete --> derived_aot_cold_load
+  derived_aot_delete --> cfg_consumer_contracts
+  cfg_consumer_contracts --> cfg_retire_legacy_lowering
+  cfg_retire_legacy_lowering --> derived_aot_cold_load
   derived_aot_cold_load --> pe_comptime
   pe_comptime --> pe_tier_experiments_start
   pe_tier_experiments_start --> graph_specializer
@@ -755,7 +812,7 @@ graph TD
     - The core form covers the spike subset plus `for` loops and method calls, with variables numbered by checker definitions and type and effect facts attached.
     - A test interprets the core form of each corpus function with every input known and matches the shipped interpreter's results.
   - [x] `pe-builder` Build graphs with on-demand SSA construction
-    - Block parameters exist only for values read in or after the block, every graph passes `graph.verify`, and the structured region identities `cfg-structured-regions` names are emitted.
+    - Block parameters exist only for values read in or after the block, every graph passes `graph.verify`, and the structured region identities the [semantic graph](#the-semantic-graph) names are emitted.
     - Builder time grows linearly with emitted instructions on generated functions of increasing size.
   - [x] `pe-scalar-semantics` Evaluate scalar core constructs
     - Integers, floats and booleans fold with the runtime contracts' exact numeric rules, including wrapping, signed zero and mixed comparisons.
@@ -907,6 +964,13 @@ A group is ticked once every task under it is.
   - A watched chunk reports the top level changed when the value of a top-level local nothing reads is edited, as the `functiongraph` build did, and reports no change for a rename of one.
   - `vm/functiongraph.nupp`, `vm/lower.nupp`, `programgraph`'s fallback to `functiongraph.compile` and `nativegraph.compile` are deleted.
   - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
+- [ ] `cfg-consumer-contracts` Reconcile remaining graph consumer contracts (**PHASE**)
+  - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer's contract belongs to `gpu-map-kernels`, which builds it over the evaluator's graph.
+  - `docs/evidence/graph-consumer-contracts/` lists each resume/recovery and retained cache consumer difference and its resolution, and a test per consumer covers each resolved difference.
+- [ ] `cfg-retire-legacy-lowering` Remove the opcodes and handlers only the legacy emitter used (**PHASE**)
+  - Door: one-way: removing legacy-only opcode handlers and admission entries makes the runtime reject images that use those instructions.
+  - Following [Retiring legacy opcodes](#retiring-legacy-opcodes), remove the unused definitions in `vm/opcodes.nupp`, their handler cases, admission entries and graph signatures across their consumers, and regenerate derived tables from their source.
+  - Keep supported archived image decoding and dedicated rejection coverage. Exercise retained fixtures, prove cold self-build and core fixpoint, and verify that the shipped opcode IDs stay fixed.
 - [ ] `derived-aot-cold-load` Derive authoritative bytecode in the loader (**PHASE**)
   - The loader derives authoritative bytecode with the same evaluator and policy.
   - A cold load with source and checker state absent derives bytecode, slot maps and PC maps from the persisted graph and catalog that match the compiler's byte for byte.
