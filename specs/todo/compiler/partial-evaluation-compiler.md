@@ -180,9 +180,11 @@ generated programs. Tests, the background compile service
 `nupp.compiler.pe.tierup` is the same route as guest code: a program that
 requires it carries the graph stage and the owned backend, and compiles
 its own hot loops behind `NUPP_CORE_JIT=1` (Decision 13). It works from a
-kit the runtime's build makes: the derived handler graphs of the opcodes
-it compiles, with their helpers inlined, and where the link put each
-function their code calls. `petieruptest` makes a kit for `K`, `Move`,
+kit: the derived handler graphs of the opcodes it compiles, with their
+helpers inlined, and where the link put each function their code calls.
+No build step produces a kit, so only a program handed one tiers up, and
+`petieruptest` is the one place that makes one, from the bundle it links.
+It makes a kit for `K`, `Move`,
 `Nil`, `Not`, `Add`, `Sub`, `Mul`, `Mod`, `Lt`, `Le`, `Eq`, `Jmp`,
 `JmpIf`, `JmpIfNot` and `GetCell`, builds a program of twelve loops with
 the compiler in it, and runs it on the bridge with and without the
@@ -213,7 +215,8 @@ spends its time in the helper that boxes an integer past 48 bits, on both
 sides. `floats` under `options.integers` leaves to the interpreter at
 each float operand.
 
-What tier-up does not do yet: the compiler runs on the task that polls it
+What tier-up does not do yet: no build step produces a kit, so no program
+outside `petieruptest` tiers up; the compiler runs on the task that polls it
 and not on a worker; a request is answered on the lane that made it; a
 loop holding a call, a table access or a library call exits at it; no
 profile picks `options.integers`; and only ARM64 has a backend.

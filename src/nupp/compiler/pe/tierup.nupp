@@ -23,8 +23,10 @@ runs of it and not while it runs: a worker that polls is what a later phase
 adds. The compiler is bytecode too, so its own loops get hot and ask;
 `refuse` answers what is queued with a refusal.
 
-The kit is plain data the build of the runtime makes
-(`nupp.compiler.pe.background` writes and reads it):
+The kit is plain data (`nupp.compiler.pe.background` writes and reads it)
+made from a linked bundle runtime. No build step produces one yet:
+`petieruptest` makes its own from the bundle it links, and a program that is
+handed no kit does not tier up. It holds:
 
 - `graphs`, the derived handler graph of each opcode compiled, by opcode,
   with the helpers it calls inlined, and `effects`, `compose`'s;
