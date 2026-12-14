@@ -57,11 +57,28 @@ artifact SHA-256 in both routes (`answers` in each `summary.json`).
 A warm `nupp check` accepted the invalid field rename that
 [baseline.md](baseline.md#findings) recorded: a record's
 fields were not part of the interface hash a warm check compares, so a module
-that reads a field through a function's return type was replayed. The interface
-hash in `src/nupp/tools/build/modules.nupp` now includes the members of every
-nominal the interface names, one level deep, and
-`projectchecktest.aFieldRenameRechecksTheModuleThatReadsIt` covers it. After
-the fix the warm check reports `NUPP2004`, as a fresh check does. A retained
+that reads a field through a function's return type was replayed. The same
+held a record further down, for a field of a record held by a record the
+required module returns. In `src/nupp/tools/build/modules.nupp` a module's
+interface hash now includes the members of every nominal of its own that the
+interface reaches, at any depth, and its record lists the other modules whose
+nominals it reaches. A changed interface then rechecks the readers of every
+module whose interface reaches it, not only of itself. Three tests in
+`projectchecktest` cover a record the required module returns, one it holds
+from another module, and one of its own it does not export. After the fix the
+warm check reports `NUPP2004` in each, as a fresh check does.
+
+Listing every reached nominal's members in each interface instead, whichever
+module declares it, also gives the right answer, but over the 898 modules of
+Nupp's compiler project it spent 34.7 s hashing against 108.1 s checking. The
+version above spent 1.35 s, and the one-level version these runs measured 1.14 s.
+
+The results below were measured with the one-level version (`507465258`). The
+fix since changes only which modules a warm check rechecks after an interface
+change, and neither loop edits an interface. Rerun with the fixed compiler, the
+one-shot check of `text.nupp` compiled the same modules (0 unchanged, 1 after
+the body edit) and took 5.2 s unchanged and 6.9-7.0 s after the edit, within
+the measured spread below. A retained
 session already rechecked the reader correctly when the reader was checked
 again. It does not republish an open dependent's diagnostics when only the
 dependency changed, which this loop does not depend on: it checks the file it
