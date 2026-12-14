@@ -206,6 +206,21 @@ function M.interfaceCutoffAcrossModules()
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+-- Text that has not changed is not an edit: the check is the same result, and
+-- nothing is checked again.
+function M.theSameTextAgainChecksNothing()
+    local inc = incremental.new(".", {memoryOnly = true, cache = false})
+    local source = "module same\n\nexport function one(): integer\n    return 1\nend\n"
+    inc.openDocument("same.nupp", source)
+    local first = inc.checkFile("same.nupp")
+    local checks = inc.q.stats.checkModule
+    inc.changeDocument("same.nupp", source)
+    testAssert.eq(inc.checkFile("same.nupp"), first, "the same result")
+    testAssert.eq(inc.q.stats.checkModule, checks, "and no check")
+    inc.changeDocument("same.nupp", (source:gsub("return 1", "return 2")))
+    assert(inc.checkFile("same.nupp") ~= first, "an edit is checked again")
+end
+
 -- A record keeps its identity across a recheck, so the interface of a module that
 -- returns another module's record compares equal when that record's fields change.
 -- A reader of the field must be checked again all the same, though it never

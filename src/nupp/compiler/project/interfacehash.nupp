@@ -425,6 +425,34 @@ local function nominalMembersFingerprint(nominals: {any}, moduleName: string?): 
     return table.concat(items, "\0"), declaring
 end
 
+--- The members of every nominal of `moduleName`'s own that its module type or an
+--- exported type reaches, as a digest, and the other modules whose nominals it
+--- reaches. The query graph compares this beside the interned type, whose nominals
+--- keep their identity when their members change. What the exported types name
+--- and the other fingerprints `interface` lists are answered by queries of their
+--- own, keyed finer than a module.
+export function typeMembers(moduleType: Type?, exports: any, moduleName: string?): {
+    hash: string,
+    modules: {string}
+}
+    local binders: Binders = {order = {}, count = 0, nominals = {}}
+    typeFingerprint(moduleType, nil, binders)
+    -- An exported record is reached through the export, not the module's value.
+    -- Only the nominals are kept: what an exported alias names is the exports
+    -- query's to compare.
+    local typeNames = {}
+    for name in pairs(exports and exports.types or {}) do
+        typeNames[#typeNames + 1] = name
+    end
+    table.sort(typeNames)
+    for _, name in ipairs(typeNames) do
+        typeFingerprint(exports.types[name], nil, binders)
+    end
+    local members, declaring = nominalMembersFingerprint(binders.nominals or {}, moduleName)
+
+    return {hash = hash.digest(members), modules = declaring}
+end
+
 --- What a module's readers depend on: `hash`, a digest of its type, the members of
 --- every nominal of its own that type or an exported type reaches, the definition
 --- metadata that changes how an export may be used (deprecations, comptime-only

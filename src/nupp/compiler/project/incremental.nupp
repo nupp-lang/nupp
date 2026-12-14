@@ -788,6 +788,10 @@ export function new(rootDir: string, opts: table?): Inc
         -- fields this module reads without requiring the module that declares it.
         -- Reading those modules' interfaces too records the dependency, so a changed
         -- field rechecks this module.
+        -- shortcut: only a `require` follows them; a type-only import reads exports
+        -- alone, and reading the interface there would make a hot session restart
+        -- for exported types it never used. Follow them from the exports when a
+        -- type-only reader of another module's record must see its fields change.
         local function readReached(interface: any): nil
             local pending: {string} = {}
             for _, owner in ipairs(interface and interface.reaches or {}) do
@@ -801,8 +805,18 @@ export function new(rootDir: string, opts: table?): Inc
             end
             while #pending > 0 do
                 local owner = table.remove(pending) as string
-                if not seen[owner] then
-                    seen[owner] = true
+                -- Only a project module answered by the file of that name: a nominal
+                -- a carried or bundled module declares has no project file whose
+                -- check could change it, and checking that source as a project
+                -- module would report what the project never asked about.
+                -- A nominal exists because its module was checked, so the module is
+                -- one this graph already holds a check of; a name that resolves to
+                -- no such file (a case-folding filesystem answers for any spelling)
+                -- is not that module.
+                local target = not seen[owner] and self:get("projectModulePath", owner) or nil
+                seen[owner] = true
+                local checks = self.memo.checkModule
+                if target ~= nil and checks ~= nil and checks[target] ~= nil and checkedModuleName(target) == owner then
                     local reached = self:get("moduleInterface", owner)
                     for _, further in ipairs(reached and reached.reaches or {}) do
                         pending[#pending + 1] = further
@@ -829,7 +843,6 @@ export function new(rootDir: string, opts: table?): Inc
                 end,
                 resolveModuleExports = function(_, name)
                     local exports = self:get("moduleExports", name)
-                    readReached(self:get("moduleInterface", name))
                     local target = modulePath(self, name)
                     observeModule(target)
                     local active = target and activeModules[target]
@@ -995,9 +1008,9 @@ export function new(rootDir: string, opts: table?): Inc
             end
             -- A nominal keeps its identity across a recheck, so the interned type
             -- stays equal when a record's fields change. The digest lists the members
-            -- of the module's own nominals the interface reaches, and `reaches` names
-            -- the modules declaring the rest, which a reader depends on as well.
-            local surface = interfacehash.interface(r.moduleType, r.exports, nil, nil, name)
+            -- of the module's own nominals the type reaches, and `reaches` names the
+            -- modules declaring the rest, which a reader depends on as well.
+            local surface = interfacehash.typeMembers(r.moduleType, r.exports, name)
 
             return {
                 type = r.moduleType,
@@ -1187,6 +1200,17 @@ export function new(rootDir: string, opts: table?): Inc
     ---------------------------------------------------------------------
 
     local function apiOpenDocument(path: string, text: string)
+        -- The same text again is no edit. Setting the input anew would stamp it
+        -- changed, and the file and every product of its check would be worked out
+        -- again for nothing: an agent writing the file it already wrote, or an editor
+        -- resending its buffer, would pay for a recheck and a fresh artifact.
+        local texts = q.inputs.fileText
+        local generated = q.inputs.generatedSource
+        local current = texts and texts[path]
+        local flag = generated and generated[path]
+        if openPaths[path] and current and current.value == text and flag and flag.value == false then
+            return
+        end
         q:setInput("generatedSource", path, false)
         local wasOpen = openPaths[path]
         if envMod.moduleNameForPath(env, path) then
