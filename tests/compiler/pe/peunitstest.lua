@@ -95,8 +95,23 @@ local CONSTRUCTS = {"nupp.runtime.core.cellservice.construct", "nupp.runtime.cor
 
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
--- The fewest units the evaluator builds: the count only goes up.
-local FLOOR = 1612
+-- The units of the runtime the evaluator refuses, each with the start of
+-- its refusal: `functiongraph` builds these, and the evaluator builds every
+-- other unit. A count of built units would move with every unit the runtime
+-- gains or loses, so the refused ones are named instead: a unit the
+-- evaluator stops building is not here, and one it starts building, or one
+-- the runtime no longer has, is taken out.
+local RECORDS = "evaluate: unsupported service that records its operations"
+local DEPENDENT = "evaluate: unsupported physical graph the verifier refuses (native physical: dependent call field source differs)"
+local REFUSED = {
+    ["nupp.runtime.core.gueststep.step"] = "evaluate: unsupported handler ABI unit",
+    ["nupp.runtime.vm.collector.allocate"] = RECORDS,
+    ["nupp.runtime.vm.arena.open"] = RECORDS,
+    ["nupp.runtime.vm.arena.openWith"] = RECORDS,
+    ["nupp.runtime.vm.heap.allocRaw"] = RECORDS,
+    ["nupp.runtime.vm.heap.recycle"] = DEPENDENT,
+    ["nupp.runtime.vm.heap.retire"] = DEPENDENT
+}
 
 local routed
 
@@ -106,6 +121,10 @@ local function runtime()
         return routed
     end
     local fixtures, roots, handlers = guestbuild.runtimeUnits(paths.root, false)
+    local entered = {}
+    for _, root in ipairs(roots) do
+        entered[#entered + 1] = root[1] .. "." .. root[2]
+    end
     fixtures[#fixtures + 1] = {moduleName = FIXTURE, path = FIXTURE_PATH, include = "tests/compiler/pe/units"}
     for _, name in ipairs(FIXTURE_ROOTS) do
         roots[#roots + 1] = {FIXTURE, name}
@@ -139,6 +158,7 @@ local function runtime()
     owners = routedOwners
     routed = {built = built, owners = owners, resolved = resolved, summary = units.summary(owners)}
     routed.unbuilt = unbuilt
+    routed.roots = entered
 
     return routed
 end
@@ -149,11 +169,11 @@ function M.everyUnitTakesOnePathAndTheSummaryCountsThem()
     test.eq(made.format, units.FORMAT)
     test.eq(made.units, #r.owners, "every unit is routed")
     test.eq(made.evaluator + made.functiongraph, made.units)
-    local refused = 0
+    local reasoned = 0
     for _, reason in ipairs(made.reasons) do
-        refused = refused + reason.count
+        reasoned = reasoned + reason.count
     end
-    test.eq(refused, made.functiongraph, "every unit functiongraph built has one reason")
+    test.eq(reasoned, made.functiongraph, "every unit functiongraph built has one reason")
     local lines = {
         "# Runtime units by lowering",
         "",
@@ -170,7 +190,37 @@ function M.everyUnitTakesOnePathAndTheSummaryCountsThem()
     fs.mkdir(paths.root .. "/build")
     fs.writeFile(REPORT, table.concat(lines, "\n") .. "\n")
     fs.writeFile(paths.root .. "/build/pe-units-measure.json", require("serde.json").encodevalue(made))
-    assert(made.evaluator >= FLOOR, "the evaluator builds " .. made.evaluator .. " units, fewer than " .. FLOOR)
+    local problems = {}
+    local seen = {}
+    for _, unit in ipairs(made.list) do
+        local expected = REFUSED[unit.name]
+        seen[unit.name] = true
+        if unit.path == "evaluator" then
+            if expected then
+                problems[#problems + 1] = unit.name .. ": the evaluator builds it now, so take it out of REFUSED"
+            end
+        elseif not expected then
+            problems[#problems + 1] = unit.name .. ": the evaluator refuses it: " .. tostring(unit.reason)
+        elseif tostring(unit.reason):sub(1, #expected) ~= expected then
+            problems[#problems + 1] = unit.name .. ": refused for another reason: " .. tostring(unit.reason)
+        end
+    end
+    local refused = 0
+    for name in pairs(REFUSED) do
+        refused = refused + 1
+        if not seen[name] then
+            problems[#problems + 1] = name .. ": not a unit of the runtime, so take it out of REFUSED"
+        end
+    end
+    table.sort(problems)
+    assert(#problems == 0, "the evaluator's refusals changed:\n  " .. table.concat(problems, "\n  "))
+    test.eq(made.functiongraph, refused, "the refused units are the named ones")
+    test.eq(made.evaluator, made.units - refused, "the evaluator builds every other unit")
+    -- The closure is the runtime's own: every function it is entered at is
+    -- one of the units counted.
+    for _, root in ipairs(r.roots) do
+        assert(seen[root], root .. " is not among the routed units")
+    end
 end
 
 function M.evaluatedUnitsVerifyAndSelect()
