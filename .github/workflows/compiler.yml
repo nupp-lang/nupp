@@ -649,6 +649,7 @@ jobs:
           fetch-depth: 2
 
       - name: Restore the classifier interpreter
+        id: strength-interpreter
         uses: actions/cache/restore@v4
         with:
           path: .nupp-cache/classifier-toolchain
@@ -662,6 +663,16 @@ jobs:
         run: |
           interpreter=$(./scripts/toolchain luajit)
           echo "$interpreter/bin" >> "$GITHUB_PATH"
+
+      # This runner is ARM64, unlike `classify`, so it saves its own copy;
+      # building LuaJIT costs a minute.
+      - name: Save the classifier interpreter
+        if: steps.strength-interpreter.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: .nupp-cache/classifier-toolchain
+          key: ${{ steps.strength-interpreter.outputs.cache-primary-key }}
 
       # The change's test files and the runner go aside, since the base has
       # neither. The 15-minute bound starts here.
