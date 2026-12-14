@@ -2,11 +2,12 @@
 
 usage: pilot.py CONFIG.json OUT_DIR [--summarize]
 
-CONFIG names the compiler checkout (`nupp`), and for each workload the project
-root, the file the loop edits, the position it asks references at, and the two
+CONFIG names, for each workload, the project root, the file the loop edits, the position it asks references at, and the two
 body variants (`from` is replaced by `to`). Each session pair runs the same
 cycles through both routes, in alternating order, once with the file
-unchanged and once with a body edit every cycle. Raw samples go to
+unchanged and once with a body edit every cycle. The compiler is the Nupp
+checkout this harness sits in, and a relative root is read from that checkout,
+so `../scb-corpus-nupp` is a worktree beside it. Raw samples go to
 OUT_DIR/samples.jsonl and the summary to OUT_DIR/summary.json. `--summarize`
 writes the summary again from the samples already in OUT_DIR.
 """
@@ -26,7 +27,8 @@ config = json.loads(Path(sys.argv[1]).read_text())
 out = Path(sys.argv[2])
 summarize_only = sys.argv[3:] == ["--summarize"]
 out.mkdir(parents=True, exist_ok=summarize_only)
-nupp = str(Path(config["nupp"]) / "bin/nupp")
+checkout = here.parents[2]
+nupp = str(checkout / "bin/nupp")
 pairs = config["pairs"]
 cycles = config["cycles"]
 warmup = config["warmup"]
@@ -65,8 +67,12 @@ def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def root(work):
+    return str(checkout / work["root"])
+
+
 def variants(work):
-    path = Path(work["root"]) / work["file"]
+    path = Path(root(work)) / work["file"]
     original = path.read_text()
     edited = original.replace(work["from"], work["to"], 1)
     assert edited != original, "the edit does not apply"
@@ -79,16 +85,16 @@ def variants(work):
 
 
 def oneshot_cycle(work, path, source):
-    root = work["root"]
+    cwd = root(work)
     rel = work["file"]
     start = time.monotonic()
     path.write_text(source)
-    check, check_out = timed([nupp, "check", "--json", rel], root)
+    check, check_out = timed([nupp, "check", "--json", rel], cwd)
     refs, refs_out = timed(
         [nupp, "lsp", "references", "--json", rel, str(work["line"]), str(work["column"])],
-        root,
+        cwd,
     )
-    art, art_out = timed([nupp, "lsp", "artifact", "--kind", "bytecode", "--json", rel], root)
+    art, art_out = timed([nupp, "lsp", "artifact", "--kind", "bytecode", "--json", rel], cwd)
     total = (time.monotonic() - start) * 1000
     checked = json.loads(check_out)
     artifact = json.loads(art_out)
@@ -126,7 +132,7 @@ def oneshot_session(work, path, texts, mode, pair):
 
 def direct_session(work, path, files, mode, pair):
     extra = {
-        "SCB_ROOT": work["root"],
+        "SCB_ROOT": root(work),
         "SCB_FILE": str(path),
         "SCB_LINE": str(work["line"]),
         "SCB_COLUMN": str(work["column"]),
@@ -136,7 +142,7 @@ def direct_session(work, path, files, mode, pair):
         "SCB_VARIANT0": str(files[0]),
         "SCB_VARIANT1": str(files[1]),
     }
-    process, stdout = timed([nupp, "run", str(here / "direct.lua")], work["root"], extra)
+    process, stdout = timed([nupp, "run", str(here / "direct.lua")], root(work), extra)
     assert process["code"] == 0, stdout
     lines = [json.loads(line) for line in stdout.splitlines() if line.startswith("{")]
     for value in lines:
@@ -160,7 +166,7 @@ def direct_session(work, path, files, mode, pair):
 
 
 def launch(work):
-    value, _ = timed([nupp, "version"], work["root"])
+    value, _ = timed([nupp, "version"], root(work))
     record(dict(value, kind="launch", workload=work["name"]))
 
 

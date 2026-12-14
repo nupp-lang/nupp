@@ -1,12 +1,11 @@
 {
-  "nupp": "/Users/dowling/projects/avoozl-worktrees/phase-shared-incremental-compiler-shared-compiler-baseline",
   "pairs": 1,
   "cycles": 2,
   "warmup": 1,
   "workloads": [
     {
       "name": "nupp",
-      "root": "/Users/dowling/projects/avoozl-worktrees/scb-corpus-nupp",
+      "root": "../scb-corpus-nupp",
       "file": "src/nupp/tools/lsp/text.nupp",
       "line": 74,
       "column": 17,
@@ -15,7 +14,7 @@
     },
     {
       "name": "tecs",
-      "root": "/Users/dowling/projects/avoozl-worktrees/scb-corpus-tecs",
+      "root": "../scb-corpus-tecs",
       "file": "examples/nupp/particles.nupp",
       "line": 78,
       "column": 17,

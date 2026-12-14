@@ -8,9 +8,9 @@ upper bound warrants testing transport: the sharing pilot goes ahead.
 
 ## What was measured
 
-- Compiler: this branch, core-dev
-  [`47bfc03e1`](https://github.com/nupp-lang/nupp/tree/47bfc03e1) plus the
-  interface fix below. Installed generation
+- Compiler: this branch at `507465258`, which is core-dev
+  [`7f75e60d2`](https://github.com/nupp-lang/nupp/tree/7f75e60d2) plus the
+  first, one-level version of the interface fix below. Installed generation
   `472f491f07d8c6ad815a46e88a984a85b22b65435fef60b410b65cd5d15766a2`: runtime
   SHA-256 `1362fc27f80c06193f80cf78be8a03284d9bde747d7116bee5151ee538ba07e8`,
   compiler bundle SHA-256
@@ -20,7 +20,7 @@ upper bound warrants testing transport: the sharing pilot goes ahead.
   it. `guest-aot` does not exist yet.
 - Host: Apple M5 Pro, 18 cores, 48 GiB, macOS 26.7.3. Every run held the
   machine's lock for heavy Nupp work, so no other build or suite ran beside it.
-- Corpus: Nupp's compiler project at `47bfc03e1`, in its own worktree, and
+- Corpus: Nupp's compiler project at `7f75e60d2`, in its own worktree, and
   the Tecs application `examples/nupp/particles.nupp` at Tecs `ef7e17d8`,
   in its own worktree. Both start with warm disk caches: the harness primes
   both routes on both variants before it measures.
@@ -50,7 +50,7 @@ References and artifacts go through the same session handlers in both routes.
 The check differs only in where reuse comes from: `nupp check` replays the
 project's persisted module records, and the session reuses its retained query
 graph. Every measured cycle gave the same diagnostics, reference count and
-artifact SHA-256 in both routes (`answers` in each `summary.json`).
+artifact SHA-256 in both routes (`answers` in each run's summary).
 
 ## Baseline defect isolated first
 
@@ -134,9 +134,12 @@ Step medians, measured cycles:
   takes 4.8-5.8 s in the retained session, against 8.7-13.2 s one shot. It is
   most of the direct route's loop, so keeping artifacts for an unchanged
   revision is the next saving the sharing pilot can measure.
-- Startup amortizes in the first loop. Opening the session took 4.6-12.9 s,
-  and its first cycle 59-79 s, no more than one one-shot loop (71-106 s). Every
-  later cycle costs about 5 s.
+- Startup amortizes in the first or second loop. Opening the session took
+  4.6-12.9 s, and its first cycle 59-79 s. Counting both, five of the six Nupp
+  sessions answered their first loop in less time than the paired one-shot
+  loop median (63.5-87.2 s against 73.3-106.2 s). The probe's unchanged session
+  took 12.9 + 64.1 = 77.0 s, more than its one-shot median of 74.6 s, so it
+  amortized in the second loop. Every later cycle costs about 5 s.
 - One-shot loops varied more than retained ones: unchanged loops took 71-78 s
   in the probe and 100-106 s in the pilot, almost all of it in the references
   request. Retained loops stayed at 4.7-6.8 s.
@@ -148,7 +151,13 @@ Step medians, measured cycles:
 - Tecs is blocked. At Tecs `ef7e17d8`, `particles.nupp` does not
   check against this compiler: `tecs.host`, `tecs.gfx.lighting` and
   `tecs.gfx.particles` resolve as unknown, and the file reports nine
-  `NUPP2004`. So references find nothing and the artifact is unavailable in
+  `NUPP2004`. The three modules exist but do not parse: each still constructs
+  with `new T(...)` (`src/tecs/host.nupp:211`, `src/tecs/gfx/lighting.nupp:124`,
+  `src/tecs/gfx/particles.nupp:1593`), which this compiler reports as
+  `NUPP1005` and `NUPP1002`, and a module that does not parse has no
+  interface. Nupp constructs by calling the type (`T(...)`), so the Tecs
+  corpus needs a revision whose sources do. So references find nothing and
+  the artifact is unavailable in
   both routes. Its probe timings (one pair) are recorded separately and are
   not an acceptance result: one shot 28-34 s, direct 7.7-8.4 s.
 
@@ -161,10 +170,23 @@ bound, not the shipping verdict.
 
 ## Reproduce
 
+The harness runs the compiler of the Nupp checkout it sits in, and reads each
+corpus root relative to that checkout. From the checkout's root, make the two
+corpus worktrees beside it, with `TECS` a clone of
+[Tecs](https://github.com/tecs-dev/tecs), then run the pilot:
+
 ```sh
+git worktree add --detach ../scb-corpus-nupp 7f75e60d2
+git -C TECS worktree add --detach "$PWD/../scb-corpus-tecs" ef7e17d8
 python3 bench/compiler-reuse/shared-state/pilot.py bench/compiler-reuse/shared-state/pilot.json NEW_OUT_DIR
 ```
 
-`pilot.json` names the compiler checkout, the corpus worktrees, the pairs and
-cycles. `probe.json` is the one-pair run over both workloads. Raw samples and
-summaries are under `shared-state/runs/`.
+`pilot.json` names the corpus worktrees, the pairs and cycles. `probe.json` is
+the one-pair run over both workloads. The raw samples are
+`shared-state/runs/*/samples.jsonl`. A run also writes `summary.json` beside
+them, which is not kept; `pilot.py CONFIG RUN_DIR --summarize` writes it again
+from the samples:
+
+```sh
+python3 bench/compiler-reuse/shared-state/pilot.py bench/compiler-reuse/shared-state/pilot.json bench/compiler-reuse/shared-state/runs/pilot --summarize
+```
