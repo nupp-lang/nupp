@@ -957,7 +957,11 @@ static int jitallowed (void) {
  * which are about to be unmapped. CODE_LOAD answers the word at `code`, and
  * CODE_STORE32 and CODE_STORE64 store `bytes` there as a word of that
  * width and answer 1: how a compiler, which is guest code, reads a request
- * and the bytecode it names and fills the pages it mapped. */
+ * and the bytecode it names and fills the pages it mapped. The three check
+ * only that `code` is not null. They bound nothing because they add
+ * nothing: guest code that declares this export can declare `memcpy` the
+ * same way, with or without the gate, and CODE_MAP with CODE_PROTECT
+ * already runs whatever it writes. */
 #ifdef _WIN32
 __declspec(dllexport)
 #endif

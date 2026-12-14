@@ -459,8 +459,10 @@ current speeds.
     Decision 7. The same export carries the requests for code: it queues
     the record a hot header asks with, hands the oldest to the program's
     compiler, forgets those of a scope that closes, and loads and stores
-    the words that compiler reads a request and fills its pages with. The
-    JIT is opt-in; the no-JIT gate stays the default and refuses every
+    the words that compiler reads a request and fills its pages with. A
+    load or a store takes any address but null: the export is reached by
+    `cdef`, which reaches `memcpy` the same way, so a bound there would
+    guard nothing. The JIT is opt-in; the no-JIT gate stays the default and refuses every
     operation of the export, and compiled code has an arena owner the
     collector traces.
 13. **Tier-up follows contracts 5.3.** Per-loop-header back-edge counters in
