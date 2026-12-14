@@ -33,7 +33,8 @@ protocol (nupp.compiler.pe.cleanups), which the native profile's cleanup
 variant lowers as it does for `functiongraph`: the owner's release where its
 scope ends, on every return that does not answer it and on the failure edge
 of each call, and the scope's status asked after. A unit that receives an
-owner is `functiongraph`'s.
+owner is `functiongraph`'s, unless the owner is a formal it takes that has
+no terminal, as an owner's own terminal takes it: nothing releases that.
 
 The native profile has no numeric `for`, so `functiongraph` builds no unit
 that writes one, and neither does the evaluator.
@@ -58,6 +59,7 @@ local finalframe = require("nupp.compiler.vm.nativeframecontract")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graphs = require("nupp.compiler.vm.graph")
 local lower = require("nupp.compiler.vm.lower")
+local nativeos = require("nupp.compiler.vm.nativeos")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
 local physical = require("nupp.compiler.vm.nativephysical")
 local service = require("nupp.compiler.vm.nativeservice")
@@ -79,17 +81,46 @@ local function need(ok: any, message: string): any
     return ok
 end
 
+-- The descriptor of formal `index` of `d`'s unit where the unit takes it
+-- as an owner with no terminal, as an owner's own terminal takes it, or
+-- nil: nothing releases that one, as the unit returns or where a call of
+-- its fails (`nativephysical.takesEntry`), and a call that takes it on is
+-- refused where it is made (`ctx.beforeCall`).
+local function takenFormal(d: any, index: integer): any
+    local held = d.g.nativePhysical
+    local descriptor = held ~= nil and held.signature and held.signature.params[index] or nil
+    local checked = descriptor and descriptor.checkedType
+    if checked
+        and checked.tag == "affine"
+        and #(checked.cleanups or {}) == 0
+        and d.owner.parameterModes ~= nil
+        and d.owner.parameterModes[index] == "takes"
+    then
+        return descriptor
+    end
+
+    return nil
+end
+
 -- What the evaluator refuses of a unit's physical sidecar, the descriptors
 -- its graph keeps by value: nil when it refuses none. A scoped unit that
 -- does not hold owners by the cleanup protocol (`d.held`) holds none, since
--- its calls transfer none and its return releases none.
+-- its calls transfer none and its return releases none, but for a formal
+-- it takes that nothing releases (`takenFormal`).
 local function sidecar(d: any): string?
     local held = d.g.nativePhysical
     if held == nil or d.profile == nil or d.held ~= nil then
         return nil
     end
+    local kept: {[any]: boolean} = {}
+    for index in ipairs(d.owner.body.params) do
+        local descriptor = takenFormal(d, index)
+        if descriptor ~= nil then
+            kept[descriptor] = true
+        end
+    end
     for _, descriptor in pairs(held.values) do
-        if descriptor.checkedType ~= nil and descriptor.checkedType.tag == "affine" then
+        if descriptor.checkedType ~= nil and descriptor.checkedType.tag == "affine" and not kept[descriptor] then
             return "owner in a scoped unit"
         end
     end
@@ -347,7 +378,8 @@ local function hooks(d: any): any
     -- comparison `node` has a value of that kind on its left and a constant
     -- on its right: the left operand's checked type says the kind the
     -- profile compares at, and it lowers an integer literal as a constant
-    -- of any integer kind and a named constant as one of a 64-bit kind.
+    -- of any integer kind, a negated one as an int32, and a named constant
+    -- as one of a 64-bit kind.
     made.compared = function(node: any, kind: string): boolean
         if node.kind ~= "binop" or node.lhs == nil or node.rhs == nil then
             return false
@@ -360,11 +392,19 @@ local function hooks(d: any): any
             return false
         elseif written.kind == "number" then
             return kind == "int64" or kind == "uint64" or d.g.nativePhysical ~= nil
+        elseif written.kind == "unop" and written.op.text == "-" and written.operand.kind == "number" then
+            -- A negated literal is a constant of the signed kind of 32 bits.
+            return kind == "int32" and d.g.nativePhysical ~= nil
         end
 
         return (written.kind == "name" or written.kind == "dotIndex") and (kind == "int64" or kind == "uint64")
     end
     made.merged = physical.copyValue
+    -- Whether the unit may take formal `index`: only an owner nothing
+    -- releases.
+    made.takes = function(index: integer): boolean
+        return takenFormal(d, index) ~= nil
+    end
     made.parameter = function(rules: any, index: integer, value: integer): integer
         local parameter = owner.body.params[index]
         local key = parameter.name and (parameter.name.definition or parameter.name) or parameter
@@ -453,6 +493,9 @@ local function plainReturn(d: any, rules: any, owner: any, value: integer?, node
     rules.finish(need(held.term, "return made no terminator"))
 end
 
+-- The kinds of 32 bits a physical graph projects.
+const NARROW: {[string]: boolean} = {int32 = true, uint32 = true}
+
 --- The lowering of one evaluated call `e` by the native lowering's rule for
 --- it: a context that answers each operand with the value the evaluator
 --- computed, and the evaluator's builder for what it emits. `d` holds the
@@ -467,7 +510,8 @@ export function lowered(d: any, rules: any, args: any, e: any): any
     ctx = context(d, rules, owner, function(node: any, kind: string?): integer?
         for i, x in ipairs(exprs) do
             if x == node then
-                return rules.lift(args[i], kind)
+                -- A literal is a constant of the 32-bit kind the callee takes.
+                return rules.lift(rules.literal(node, args[i], kind), kind)
             end
         end
         if node == n then
@@ -490,8 +534,17 @@ export function lowered(d: any, rules: any, args: any, e: any): any
         carried(d, rules)
         return pack()
     end
-    -- `borrowFrom` answers the pointer it is given, which says its kind.
-    local value = nativegraph.call(ctx, n, n.ownershipIntrinsic == "borrowFrom" and "voidptr" or nil)
+    local value: integer?
+    if rules.wanted ~= nil and NARROW[rules.wanted] and nativeos.isForeign(n) then
+        -- A foreign function's 32-bit result is read at that kind where
+        -- what receives it has it, and as a word anywhere else
+        -- (`nativeos.foreign`): the profile refuses the kind where it is
+        -- not the result's.
+        value = hooked(rules, "foreign call", nativegraph.call, ctx, n, rules.wanted)
+    else
+        -- `borrowFrom` answers the pointer it is given, which says its kind.
+        value = nativegraph.call(ctx, n, n.ownershipIntrinsic == "borrowFrom" and "voidptr" or nil)
+    end
     carried(d, rules)
     if value == nil then
         return pack()
