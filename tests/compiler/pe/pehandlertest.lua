@@ -33,21 +33,13 @@ local STRAIGHT = {"Move", "Nil", "Not"}
 -- The shipped handlers of DERIVED, as the native build lowered them before
 -- the derived ones replaced them.
 local SHIPPED = dofile(paths.tests .. "/compiler/pe/shippedhandlers.lua")
--- The handlers whose back edges count toward tier-up, and what they call to
--- count (nupp.runtime.core.tiering). Their counter is exempt from the size
+-- The handlers whose back edges will count toward tier-up, and what they
+-- call there (nupp.runtime.core.tiering), which counts nothing until the
+-- graph stage compiles. Their counter is exempt from the size
 -- gate the shipped handlers set (Decision 13), and is measured instead.
 local COUNTED = {Jmp = true, JmpIf = true, JmpIfNot = true}
 local COUNTER = "nupp.runtime.core.tiering.backEdge"
 local REPORT = paths.root .. "/build/pe-tierup-measure.md"
-
--- A uint64 constant `name` of runtime module `module`, from its source.
-local function constant(module, name)
-    local file = assert(io.open(SOURCE .. module:gsub("%.", "/") .. ".nupp", "rb"))
-    local text = file:read("a")
-    file:close()
-
-    return tonumber((assert(text:match("export const " .. name .. ": uint64 = (%d+)ULL"), name)))
-end
 
 -- A value's text with tables by sorted key, functions and cycles left out:
 -- how shippedhandlers.lua records a call's service declaration.
@@ -675,12 +667,6 @@ function M.theBaselineArmsDerive()
         end
         test(dispatches > 1, name .. " dispatches on its paths")
     end
-end
-
--- The states tier-up spells out are the service scope's.
-function M.tieringsStatesAreTheServiceScopes()
-    test.eq(constant("nupp.runtime.core.tiering", "UNASKED"), constant("nupp.runtime.core.guestscope", "JIT_UNASKED"))
-    test.eq(constant("nupp.runtime.core.tiering", "OFF"), constant("nupp.runtime.core.guestscope", "JIT_OFF"))
 end
 
 -- The step function's lines that guard tier-up's counter: the `if` that

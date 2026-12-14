@@ -2,121 +2,25 @@ module nupp.runtime.core.tiering
 
 --[[
 Tier-up (partial-evaluation compiler, Decision 13; runtime contracts 5.3).
-The back edges of `Jmp`, `JmpIf` and `JmpIfNot` count per loop header, the
-instruction they branch to, and a header whose count reaches THRESHOLD is
-hot. Nothing compiles a hot header's function yet: the graph stage will
-(`graph-retire-stitching`), and until then a hot header stops counting and
-goes on interpreting, so `backEdge` never answers code to enter.
+The handlers of `Jmp`, `JmpIf` and `JmpIfNot` ask `backEdge` at a back edge
+for code compiled at the loop header it branches to. Nothing compiles a
+function yet: the graph stage will (`graph-retire-stitching`), and until
+then `backEdge` answers no code and counts nothing.
 
-The handlers count only in a context whose context.TEMPLATES is not 0. No
+The handlers ask only in a context whose context.TEMPLATES is not 0. No
 runtime built from these sources sets it; the first stage of a build does,
-since the pinned seed still writes its template table there. Nothing counts
-without NUPP_CORE_JIT=1: the first back edge asks the bridge, and where it
-refuses, each context's TEMPLATES is cleared so its back edges stop asking.
-
-The counters live in one mapping made when the JIT is first found on
-(guestscope.Tiering), which the service scope's close unmaps.
+since the pinned seed still writes its template table there. The first back
+edge such a context takes clears the slot, so its later ones do not ask.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
 const context = require("nupp.runtime.core.context")
-const guestscope = require("nupp.runtime.core.guestscope")
-const compiled = require("nupp.runtime.core.compiledcode")
-
---- The back edges a header takes before it is hot.
-export const THRESHOLD: uint64 = 64ULL
-
---- Services.jit before the JIT is asked for, and once it is found off;
---- otherwise it is the address of its guestscope.Tiering. They are
---- guestscope.JIT_UNASKED and JIT_OFF, spelled out: the generated-C runtime
---- emits a constant only from a literal.
-export const UNASKED: uint64 = 0ULL
-
-export const OFF: uint64 = 1ULL
-
--- The headers, two words each: the header's address, and its count below
--- THRESHOLD, or DONE (THRESHOLD) once it is hot. A power of two, probed
--- linearly up to PROBES slots.
-const HEADERS: uint64 = 1024ULL
-const PROBES: uint64 = 16ULL
-const DONE: uint64 = 64ULL
-const INSTRUCTION_SHIFT: uint64 = 4ULL
-
-local function mappedBytes(): uint64
-    return native.sizeOf<guestscope.Tiering>() + HEADERS * 16ULL
-end
-
-local function field(s: voidptr, name: int64): uint64
-    return native.load64(s, name)
-end
-
--- The Tiering, made the first time the JIT is asked for, or OFF.
-local function start(services: voidptr): uint64
-    if not compiled.allowed() then
-        native.store64(services, native.fieldOffset<guestscope.Services>("jit"), OFF)
-        return OFF
-    end
-    local base = os.mapPages(mappedBytes())
-    if base == nil then
-        native.store64(services, native.fieldOffset<guestscope.Services>("jit"), OFF)
-        return OFF
-    end
-    local state = native.address(base as voidptr)
-    local s = native.pointer(state)
-    native.store64(s, native.fieldOffset<guestscope.Tiering>("compiled"), 0ULL)
-    native.store64(s, native.fieldOffset<guestscope.Tiering>("entered"), 0ULL)
-    native.store64(s, native.fieldOffset<guestscope.Tiering>("headers"), state + native.sizeOf<guestscope.Tiering>())
-    native.store64(services, native.fieldOffset<guestscope.Services>("jit"), state)
-    native.store64(services, native.fieldOffset<guestscope.Services>("jitbytes"), mappedBytes())
-
-    return state
-end
-
--- The slot of header `pc`, claimed if it has none, or 0 when its probes are
--- all taken.
-local function headerSlot(s: voidptr, pc: uint64): uint64
-    local headers = field(s, native.fieldOffset<guestscope.Tiering>("headers"))
-    local at = (pc >> INSTRUCTION_SHIFT) & (HEADERS - 1ULL)
-    local probe: uint64 = 0ULL
-    while probe < PROBES do
-        local slot = headers + ((at + probe) & (HEADERS - 1ULL)) * 16ULL
-        local key = native.load64(native.pointer(slot), 0)
-        if key == pc then
-            return slot
-        end
-        if key == 0ULL then
-            native.store64(native.pointer(slot), 0, pc)
-            return slot
-        end
-        probe = probe + 1ULL
-    end
-
-    return 0ULL
-end
 
 --- A back edge of `frame` to the loop header at `pc`, taken in a context
 --- whose TEMPLATES is not 0: answers the address of compiled code to enter
---- there, or 0 to go on interpreting. It counts the edge and always answers
---- 0, since nothing compiles a hot header's function yet.
+--- there, or 0 to go on interpreting. It always answers 0, and clears the
+--- context's TEMPLATES so the context's back edges stop asking.
 export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
-    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    local state = native.load64(services, native.fieldOffset<guestscope.Services>("jit"))
-    if state == UNASKED then
-        state = start(services)
-    end
-    if state == OFF then
-        native.store64(ctx, context.TEMPLATES, 0ULL)
-        return 0ULL
-    end
-    local slot = headerSlot(native.pointer(state), native.address(pc))
-    if slot == 0ULL then
-        return 0ULL
-    end
-    local held = native.load64(native.pointer(slot), 8)
-    if held < DONE then
-        native.store64(native.pointer(slot), 8, held + 1ULL)
-    end
-
+    native.store64(ctx, context.TEMPLATES, 0ULL)
     return 0ULL
 end

@@ -132,6 +132,7 @@ local groups = {
         "native-runtime"
     ] = {
         "nativegraphcontracttest",
+        "nativerefusaltest",
         "nativefloatingcontracttest",
         "nativenumbermodeltest",
         "vmfornumtest",
@@ -280,7 +281,7 @@ nativecatalogbudgettest nativefloatingcontracttest nativegraphcontracttest
 nativegraphswitchtest
 nativenumbermodeltest nativeobjecthashtest nativeospagetest nativeownerviewtest kernelidentitytest
 nativephysicalgraphtest nativephysicaltest nativepointercalltest nativepointertransporttest
-nativerecordstest nativetablestest nativeunittest
+nativerecordstest nativerefusaltest nativetablestest nativeunittest
 nativevoidleaftest nominaleffectpublicationtest processargumenttest
 programgraphtest recordcallabletest scalaraliastest scalartypeoftest
 shellsyntaxtest specializationcontracttest taggedtransporttest targetmanifesttest vmalternativeresulttest
