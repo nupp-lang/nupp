@@ -147,6 +147,22 @@ return compute(1, function(_: {any}): nil end)
     test.eq(allocations, 1)
 end
 
+-- Whether the attached runtime dispatches the data stack opcodes. A runtime
+-- the trunk's builder lowered (a pull request's first stage) dispatches only
+-- the opcodes that builder knew, so an array stays a table there.
+local function taskStacksDispatched()
+    if not framearrays.taskStacks then
+        return false
+    end
+    for _, name in ipairs({"DataNew", "DataPut", "DataGet"}) do
+        if not target.supports(name, assert(bytecode.coreOnly()[name])) then
+            return false
+        end
+    end
+
+    return true
+end
+
 -- Twenty elements are more than the frame's private slots hold, so the
 -- proven array is reserved on the task's data stack and its last read pops it.
 function M.reservesALongProvenArrayOnTheTaskDataStack()
@@ -176,10 +192,7 @@ return compute(1, 17, 31)
         end
     end
     assert(not counts.FrameGet)
-    if os.getenv("NUPP_TASK_STACKS") ~= "0" then
-        for _, name in ipairs({"DataNew", "DataPut", "DataGet"}) do
-            assert(target.supports(name, assert(bytecode.coreOnly()[name])), name)
-        end
+    if taskStacksDispatched() then
         assert(reserve and read and not counts.NewTable and not counts.SetIdx)
         test.eq(reserve[3], 20)
         test.eq(counts.DataPut, 20)
@@ -227,7 +240,7 @@ return compute(1, 17, function(_: {any}): nil end), kept(1, 17)
     assert(not escaping.DataNew and not escaping.DataGet)
     test.eq(escaping.NewTable, 1)
     local stacked = counts("kept")
-    if os.getenv("NUPP_TASK_STACKS") ~= "0" then
+    if taskStacksDispatched() then
         test.eq(stacked.DataNew, 1)
         assert(not stacked.NewTable)
     else
