@@ -474,9 +474,8 @@ function M.aRefusedGraphFallsBackToFunctiongraph()
     test.eq(checkedOwners, 2)
 end
 
--- An initializer that acquires cleanups is routed as any other is: the
--- profile records the path it took.
-function M.anInitializerThatAcquiresCleanupsIsRouted()
+-- A module whose initializer acquires cleanups.
+local function cleanupModule()
     local corechunk = require("nupp.compiler.vm.corechunk")
     local display = "peroutecleanup.nupp"
     local p, problem = corechunk.describeModule(
@@ -494,14 +493,66 @@ return first
         "peroutecleanup"
     )
     assert(p, problem)
+
+    return p
+end
+
+-- The Destroys graph `g` holds.
+local function destroys(g)
+    local n = 0
+    for _, block in ipairs(g.blocks) do
+        for _, op in ipairs(block.op) do
+            n = n + (op == "Destroy" and 1 or 0)
+        end
+    end
+
+    return n
+end
+
+-- An initializer that acquires cleanups is routed as any other is, by the
+-- routed profile itself rather than a cleanup variant of it: the profile
+-- records the path it took.
+function M.anInitializerThatAcquiresCleanupsIsRouted()
     local profile = route.profile(tagged.forVersion(corepiece.VERSION))
-    local complete = program.compile(p, profile)
+    local complete = program.compile(cleanupModule(), profile)
     local seen = 0
     for _, owner in ipairs(complete.catalog.owners) do
         if owner.kind == "module" and owner.scope.name == "peroutecleanup" then
             test(complete.catalog.cleanupOwners[owner.id], "the initializer acquires cleanups")
+            test(profile.forOwner(complete.catalog, owner) == profile, "no cleanup variant")
             local taken = route.taken(profile, owner)
             test.eq(taken, true, type(taken) == "table" and table.concat(taken, "; ") or tostring(taken))
+            seen = seen + 1
+        end
+    end
+    test.eq(seen, 1)
+end
+
+-- An initializer that acquires cleanups and that the evaluator refuses is
+-- lowered by `functiongraph` with the cleanup variant, as it is unrouted.
+function M.aRefusedInitializerThatAcquiresCleanupsReleasesAsFunctiongraph()
+    local evaluate = require("nupp.compiler.pe.evaluate")
+    local real = evaluate.ownerGraph
+    local plain = program.compile(cleanupModule(), tagged.forVersion(corepiece.VERSION))
+    local profile = route.profile(tagged.forVersion(corepiece.VERSION))
+    evaluate.ownerGraph = function(core, catalog, owner, options)
+        if owner.kind == "module" then
+            error("evaluate: refused for the test", 0)
+        end
+
+        return real(core, catalog, owner, options)
+    end
+    local ok, complete = pcall(program.compile, cleanupModule(), profile)
+    evaluate.ownerGraph = real
+    assert(ok, tostring(complete))
+    local seen = 0
+    for index, owner in ipairs(complete.catalog.owners) do
+        if owner.kind == "module" and owner.scope.name == "peroutecleanup" then
+            test.eq(route.taken(profile, owner)[1], "evaluate: refused for the test")
+            local g = complete.graphs[index]
+            assert(destroys(g) > 0, "the initializer releases its owner")
+            test.eq(destroys(g), destroys(plain.graphs[index]))
+            test.eq(#g.blocks, #plain.graphs[index].blocks)
             seen = seen + 1
         end
     end
