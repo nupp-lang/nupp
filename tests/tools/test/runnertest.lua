@@ -1045,6 +1045,7 @@ return M
     os.execute("rm -rf " .. string.format("%q", dir))
 end
 
+-- base-passes: it tests the runner's own lane restore, which lives in tests/
 function M.aLaneKeepsTheHandleRegistriesOfTheModulesItKeeps()
     -- A Nupp lane keeps the modules a piece loaded, so it has to keep the
     -- handle registries they made too: discarding one after the piece that
