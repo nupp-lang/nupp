@@ -15,8 +15,6 @@ running.
 ]]
 module nupp.tools.cli.task
 
-const tables = require("nupp.cli.internal.tablebuilder")
-
 const terminal = require("io.cli")
 
 local usageError = require("nupp.tools.cli.error").forCommand("task")
@@ -190,7 +188,7 @@ local function list(name: string?, format: string?): integer
     end
     -- `kind` earns its column: the listing is build targets and configured actions
     -- together, and which one a name is decides what running it does.
-    local output = tables.newtable(io.stdout):style(style):column("task"):column("kind"):column("description")
+    local output = terminal.table(io.stdout):style(style):column("task"):column("kind"):column("description")
     local kindColors: {
         [string]: function(string): string
     } = {

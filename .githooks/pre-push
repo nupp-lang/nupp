@@ -55,10 +55,10 @@ while read -r _local localSha _remote remoteSha; do
 done
 
 # The author checks (scripts/author-checks): the spec and doc lint, file
-# size, duplicates, doors and the new test cases, each under its own time
-# bound, so a reviewer is not the first to find what a check could. Each
-# commit pushed is checked as it is, not the working tree. A failing row
-# refuses the push.
+# size, duplicates, doc examples, doors and the new test cases, each under
+# its own time bound, so a reviewer is not the first to find what a check
+# could. Each commit pushed is checked as it is, not the working tree. A
+# failing row refuses the push.
 for sha in $(printf '%s\n' ${pushed-} | sort -u); do
     if ! ./scripts/author-checks --head "$sha" --compiler >&2; then
         printf '\nnupp: an author check failed on %s (the table above).\n' "$sha" >&2

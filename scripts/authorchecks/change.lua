@@ -19,7 +19,9 @@ end
 --- The files of a unified diff, in diff order. Each has `path` (its path at
 --- the head, nil when deleted), `old` (its path at the base, nil when added),
 --- `status` ("A", "M", "D" or "R"), `added` and `removed`, each a list of
---- `{line = N, text = T}` with head and base line numbers, and `binary`.
+--- `{line = N, text = T}` with head and base line numbers, and `binary`. A
+--- removed line also has `at`, the head line the hunk names for it: the
+--- line before a removal that adds nothing, as git numbers it.
 function M.parse(text)
     local files = {}
     local file
@@ -55,7 +57,7 @@ function M.parse(text)
             file.added[#file.added + 1] = {line = newLine, text = line:sub(2)}
             newLine = newLine + 1
         elseif line:sub(1, 1) == "-" then
-            file.removed[#file.removed + 1] = {line = oldLine, text = line:sub(2)}
+            file.removed[#file.removed + 1] = {line = oldLine, at = newLine, text = line:sub(2)}
             oldLine = oldLine + 1
         end
     end
