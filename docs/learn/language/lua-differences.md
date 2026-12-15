@@ -28,11 +28,8 @@ end)
 ```
 
 Lua 5.5 does the opposite: an error raised by a `__close` method replaces the
-error that was unwinding. The Rust VM wraps both in a table,
-`{primary = ..., suppressed = {...}}`, that prints as the string form does.
-The native runtime cannot make the function that table would print through
-when it lands the error, so it keeps the failure the program raised, which
-is the one it is most likely to test for.
+error that was unwinding. The native runtime keeps the failure the program
+raised, which is the one it is most likely to test for.
 
 ### Messages that do not name the variable
 
@@ -139,11 +136,14 @@ that only such a temporary still holds can survive a collection that Lua's
 next call would have let it through:
 
 ```lua
-local weak = setmetatable({}, {__mode = "k"})
-weak[{}] = true
-assert(next(weak) ~= nil)       -- next's key stays in a temporary
+local weak = setmetatable({}, {__mode = "v"})
+local function fill()
+    weak[1] = {}
+    return weak[1]
+end
+local count = #{fill()}         -- fill's result stays in a temporary
 collectgarbage("collect")
-print(next(weak) == nil)        -- false here; Lua may print true
+print(weak[1] == nil)           -- false here; Lua prints true
 ```
 
 Lua makes no promise either way. A test that waits for a value to go asks
@@ -168,32 +168,26 @@ Fill a metatable before the first `setmetatable` that uses it.
 
 ## Process handles
 
-`io.popen` returns a full userdata that `io.type` names `"file"` while the
-process runs and `"closed file"` once `close` has waited for it, as Lua's
-does. Its `tostring` names the child instead of an address: `file (process
-PID)` while it runs, where Lua prints `file (0x...)`, and `file (closed)`
-after, as Lua does:
+`io.popen` returns a table, where Lua's returns a full userdata. `io.type`
+names it `"file"` until `close` has waited for the process and
+`"closed file"` after, as Lua's does. Its `tostring` is a table's address,
+whether the process runs or not, where Lua prints `file (0x...)` and then
+`file (closed)`:
 
 ```lua
 local p = io.popen("true")
-print(type(p), io.type(p))      -- userdata  file
-print(tostring(p))              -- file (process 4242); Lua: file (0x...)
+print(type(p), io.type(p))      -- table  file; Lua: userdata  file
+print(tostring(p))              -- table: 0x...; Lua: file (0x...)
 p:close()
-print(io.type(p), tostring(p))  -- closed file  file (closed)
+print(io.type(p))               -- closed file
 ```
 
-The name says which child the handle runs, which an address doesn't.
+Ask `io.type` whether a value is a file, rather than `type` or `tostring`.
 
 `communicate`, which Lua's handles don't have, waits for the process to
 end and closes the handle's streams, but leaves the handle itself open.
-After it, the native runtime's `io.type` already says `"closed file"`,
-while `tostring` still names the process and `close` still works: it
-returns at once, with how the process ended.
-
-Outside the native runtime, the `io` library's process handle is a full
-userdata only on a host that has `newproxy`; on any other host it is a
-table. There `io.type` names it `"file"` until `close`, even after
-`communicate`.
+After it, `io.type` still says `"file"` and `close` still works: it returns
+at once, with how the process ended.
 
 ## Structs
 
@@ -217,8 +211,8 @@ assert(made.x == 3)           -- read by name, through the declaration
 
 Two structs with the same layout in two modules are two types, because the
 id names the declaration, not the layout. Code that knows a struct's static
-type reads its fields at their offsets and never looks at the id. Where the
-Rust VM's structs (LuaJIT FFI cdata) behave differently:
+type reads its fields at their offsets and never looks at the id. Where a
+struct behaves differently from LuaJIT FFI cdata:
 
 - Lua reads and writes a scalar field by name: a number, an integer or a
   boolean. A nested struct, a fixed array, a vector, a pointer or a bitfield
@@ -237,5 +231,4 @@ Rust VM's structs (LuaJIT FFI cdata) behave differently:
   module and its place there), which is what stays the same from one build to
   the next. A module run twice in one process with a changed struct layout
   keeps one id for both, so `is` answers true for values of either, and Lua
-  reads them through the later layout. The Rust VM refuses the second
-  declaration as a conflicting native struct declaration.
+  reads them through the later layout.

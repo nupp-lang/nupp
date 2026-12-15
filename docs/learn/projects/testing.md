@@ -296,7 +296,7 @@ case.
 `test.suite.fixture` produces an expensive artifact once for a complete content key.
 The runner publishes the directory only after the producer succeeds:
 
-```lua
+```lua:norun
 local path, manifest, reused = test.suite.fixture("parser-9d30c2-linux-x64", function(dir)
    buildParser(dir)
    return { executable = "parser" }
@@ -343,7 +343,7 @@ unsliced suite.
 A case reports unavailable hardware or software as not executed. The result is
 distinct from a pass, an authored skip, and a failure:
 
-```lua
+```lua:norun
 test.suite.requirecapability("cpu.avx2", hasAvx2, { probe = probeOutput })
 ```
 
@@ -357,7 +357,7 @@ coverage obligation.
 Cases can attach JSON-compatible facts, additive metrics, and integer work
 counts:
 
-```lua
+```lua:norun
 test.suite.fact("simd.operation", { type = "int32", operation = "add" })
 test.suite.metric("generated.source", #source, "bytes")
 test.suite.work("compiler.invocations", 1)

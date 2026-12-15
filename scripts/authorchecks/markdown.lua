@@ -27,6 +27,41 @@ function M.fenced(lines)
     return inside
 end
 
+--- The fenced blocks of `lines`, by the rules `fenced` follows: each has
+--- `line` (its opening fence), `last` (its closing fence, or the last line),
+--- `info` (what follows the opening run) and `body`, its lines with the
+--- fence's indent taken off.
+function M.blocks(lines)
+    local out, open = {}, nil
+    for n, line in ipairs(lines) do
+        if open then
+            local close = line:match("^ *(" .. (open.char == "`" and "`" or "~") .. "+) *$")
+            if close and #close >= open.length then
+                open.last = n
+                out[#out + 1] = open
+                open = nil
+            else
+                local strip = line:sub(1, open.indent):match("^ *$") and open.indent or #line:match("^ *")
+                open.body[#open.body + 1] = line:sub(strip + 1)
+            end
+        else
+            local indent, run, info = line:match("^( *)(```+)(.*)$")
+            if not run then
+                indent, run, info = line:match("^( *)(~~~+)(.*)$")
+            end
+            if run then
+                open = {line = n, info = info, body = {}, char = run:sub(1, 1), length = #run, indent = #indent}
+            end
+        end
+    end
+    if open then
+        open.last = #lines
+        out[#out + 1] = open
+    end
+
+    return out
+end
+
 --- GitHub's anchor for heading text: lower case, punctuation dropped, each
 --- space a hyphen. Bytes past ASCII stay, as GitHub keeps letters.
 function M.slug(text)
