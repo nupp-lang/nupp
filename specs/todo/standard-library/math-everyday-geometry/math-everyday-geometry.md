@@ -244,10 +244,11 @@ CPU scalar and batch SIMD are required. Unsupported Wasm and GPU forms are
 explicit refusals and do not silently change representation. Native code
 for all of it comes from the one route in the
 [partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#tasks),
-and GPU kernels are built by its `gpu-map-kernels`. Its `graph-vectorize`
-brings the first integer vector operations, its `vector-loop-shapes` float
-lanes, and its `simd-native-route` compiles explicit `nupp.simd` values to
-them. The batch forms are written with explicit `nupp.simd` values
+and GPU kernels are built by `gpu-map-kernels` in
+[gpu-kernels](../../compiler/gpu-kernels.md#tasks).
+In [vectorization](../../compiler/vectorization.md#tasks), `graph-vectorize` brings the first integer vector operations,
+`vector-loop-shapes` float lanes, and `simd-native-route` compiles explicit
+`nupp.simd` values to them. The batch forms are written with explicit `nupp.simd` values
 (`geometry-simd-batches`) and run on the scalar lane runtime until
 `simd-native-route` lands; `geometry-simd-native` then checks their native
 vector code. No task here adds a kernel or GPU emitter. General
@@ -293,7 +294,7 @@ graph TD
     geometry_docs["geometry-docs Document geometry operations and layout contracts"]
   end
   spec_landing_stage_2[["spec landing-stage-2"]]
-  spec_partial_evaluation_compiler[["spec partial-evaluation-compiler"]]
+  spec_vectorization[["spec vectorization"]]
   geometry_api_layouts --> geometry_conventions
   geometry_controls --> geometry_vectors
   geometry_conventions --> geometry_vectors
@@ -333,8 +334,8 @@ graph TD
   geometry_gpu_prototype --> geometry_tecs_comparison
   geometry_operation_timing --> geometry_docs
   geometry_tecs_comparison --> geometry_docs
-  spec_landing_stage_2 --> geometry_api_layouts
-  spec_partial_evaluation_compiler --> geometry_simd_native
+  spec_landing_stage_2 --> geometry_vectors
+  spec_vectorization --> geometry_simd_native
 ```
 <!-- /task-graph -->
 
@@ -350,7 +351,6 @@ report the measurements.
     - Fixtures in this repository reproduce the Tecs camera/transform calculations, scalar dot/cross chains and batch point/bounds transforms with their current outputs.
   - [x] `geometry-api-design` Verify proposed layouts and specify conventions
     - [x] `geometry-api-layouts` Verify the proposed geometry API and layouts
-      - Depends on spec: `landing-stage-2`
       - A checked example declares the Design's types, namespace, constructors, destination and returned forms, precision families and alias rules, and `nupp check` accepts it. Any name or signature the checker forces to change is changed in the Design section in the same PR.
     - [x] `geometry-conventions` Specify the conventions and exceptional-input behavior above with worked examples
       - Doc tests show each coordinate convention and each exceptional input from the numeric contracts with its expected result.
@@ -358,6 +358,7 @@ report the measurements.
     - The Design section lists, per operation area, what ordinary Nupp expresses, what it materializes and what `@aot` refuses, with the diagnostic code. Operator convenience is listed apart from a missing representation.
 - [ ] `geometry-operation-table` Implement the operation table using ordinary checked Nupp and fixed storage. (**PHASE**)
   - [ ] `geometry-vectors` Implement the vector operations
+    - Depends on spec: `landing-stage-2`
     - Door: one-way: adds the public `math.geometry` namespace with its `f32` and `f64` vector types and operations, which the Tecs camera replacement calls. It starts with the vector row only, and each later row is its own leaf. It is the typed layer over the smaller flat `math.mat4` and `math.vec3` arithmetic in `math-matrix-math.md`, not a second copy of it.
     - `math.geometry` provides the Vectors row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
   - [ ] `geometry-matrices` Implement the matrix operations
@@ -401,15 +402,15 @@ report the measurements.
     - [ ] `geometry-destination-effects` Verify the destination/batch forms under existing effect checks
       - Destination and batch forms pass the existing effect checks, and no form claims `noalloc` that only an optimized build satisfies.
     - [ ] `geometry-simd-native` Run the geometry batches as native vector code
-      - Depends on spec: `partial-evaluation-compiler`
-      - `simd-native-route` is ticked in the [partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#tasks)'s task list on `core-dev`, or in its copy under `specs/done/`.
+      - Depends on spec: `vectorization`
+      - `simd-native-route` is ticked in the [vectorization](../../compiler/vectorization.md#tasks) task list on `core-dev`, or in its copy under `specs/done/`.
       - A test runs each batch form as compiled code on ARM64 and x86-64 and shows it makes no call into the scalar lane runtime (`src/nupp/compiler/vm/scalarlanes.nupp`) for an operation and width the target selects.
       - Compiled and interpreted runs of each batch form agree bit for bit on the `geometry-batch-edge-cases` inputs, and a benchmark reports each batch form against the scalar operation applied to each element.
   - [ ] `geometry-scalar-routes` Exercise the supported scalar library on current native and browser/portable routes
     - The scalar library tests pass on the native and browser/portable routes. Wasm AOT is tested on its own when admitted, not inferred from CPU success.
   - [ ] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
     - A GPU transform/dot subset with validated buffer layouts matches the CPU results under its numeric contract, or the subset is refused with a precise unsupported capability.
-    - Kernels are emitted by `gpu-map-kernels` in the partial-evaluation compiler, which lands in stage 1 of the landing order, before this stage 3 spec starts. The refusal is for a capability the rebuilt emitters lack, not for their absence.
+    - Kernels are emitted by `gpu-map-kernels` in [gpu-kernels](../../compiler/gpu-kernels.md#tasks), which lands in stage 1 of the landing order, before this stage 3 spec starts. The refusal is for a capability the rebuilt emitters lack, not for their absence.
 - [ ] `geometry-finish` Measure and document the geometry operations (**PHASE**)
   - [ ] `geometry-performance` Measure geometry operations and compare the Tecs control (**PARALLEL**)
     - [ ] `geometry-operation-timing` Measure single operations and long batches

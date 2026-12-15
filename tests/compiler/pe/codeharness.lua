@@ -674,15 +674,22 @@ local function unwords(bytes)
     return out
 end
 
+-- The bridge's runner, built once per process: `scripts/core-bridge` takes
+-- about 20 s even when the bridge is current, and every run asks for it.
+local builtBridge
+
 local function bridge()
     local given = os.getenv("NUPP_CORE_BRIDGE")
     if given then
         return given
     end
-    local status, output = shellRun("sh " .. quote(paths.root .. "/scripts/core-bridge"))
-    assert(status == 0, "bridge build failed: " .. output)
+    if not builtBridge then
+        local status, output = shellRun("sh " .. quote(paths.root .. "/scripts/core-bridge"))
+        assert(status == 0, "bridge build failed: " .. output)
+        builtBridge = assert(output:match("([^\r\n]+)\r?\n?$")) .. "/nupp-core"
+    end
 
-    return assert(output:match("([^\r\n]+)\r?\n?$")) .. "/nupp-core"
+    return builtBridge
 end
 
 -- A run's input: budget, cancellation, status, the instruction it enters at,

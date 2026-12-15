@@ -197,6 +197,22 @@ local rules = {
     {"^tests/tools/bench/process/", {"tests", "measurement"}},
     {"^tests/helpers/benchprocess%.lua$", {"tests", "measurement"}},
     {"^tests/fixtures/bench_", {"tests", "measurement"}},
+    -- `petieruptest` is in the measurement group: its program carries the
+    -- compiler and takes twenty minutes on the Linux runner. These are its
+    -- real inputs: the files only tier-up reads, and the graph stage's
+    -- compose, emit and place, the native service, the bridge, the bundle
+    -- entry and the guest scope it runs on. A rule above still gives each
+    -- shared file its other surfaces.
+    {"^src/nupp/compiler/pe/tierup%.nupp$", {"measurement"}},
+    {"^src/nupp/compiler/pe/graphstage%.nupp$", {"measurement"}},
+    {"^src/nupp/compiler/vm/nativeservice%.nupp$", {"measurement"}},
+    {"^native/corebridge/main%.c$", {"measurement"}},
+    {"^src/nupp/core/guestshim%.nupp$", {"measurement"}},
+    {"^src/nupp/runtime/core/guestscope%.nupp$", {"measurement"}},
+    {"^src/nupp/runtime/core/tiering%.nupp$", {"measurement"}},
+    {"^src/nupp/runtime/core/compiledcode%.nupp$", {"measurement"}},
+    {"^tests/compiler/pe/petieruptest%.lua$", {"measurement"}},
+    {"^tests/compiler/pe/tierup/", {"measurement"}},
     {"^tests/stdlib/serde/json/jsonfuseddifferentialtest%.lua$", {"tests", "aot"}},
     {"^tests/integration/simd/", {"tests", "aot"}},
     {"^tests/integration/acceptance/", {"tests"}},
@@ -235,6 +251,7 @@ local rules = {
     -- nothing; the classify job checks the lens gate's triggers on every run.
     {"^%.github/workflows/minimal%.yml$", {"automation"}},
     {"^%.github/workflows/lens%-gate%.yml$", {"automation"}},
+    {"^%.github/workflows/spec%-status%.yml$", {"automation"}},
     {"^%.github/scripts/test%-lens%-gate%.py$", {"automation"}},
 
     -- A scheduled job of its own (compile cache verify mode), which no pull
@@ -251,6 +268,7 @@ local rules = {
             [".github/workflows/compile-cache-verify.yml"] = true,
             [".github/workflows/minimal.yml"] = true,
             [".github/workflows/lens-gate.yml"] = true,
+            [".github/workflows/spec-status.yml"] = true,
             [".github/scripts/test-lens-gate.py"] = true,
             [".github/scripts/wgpu-conformance.lua"] = true,
             [".github/scripts/test-wgpu-conformance.py"] = true
@@ -344,6 +362,8 @@ function classifier.classify(paths)
     -- diff to narrow, so it gets the general jobs.
     if #paths == 0 then
         surfaces.everything = true
+        -- So the nightly run and a dispatch run the measurement group too.
+        surfaces.measurement = true
     end
 
     local function everything(why)

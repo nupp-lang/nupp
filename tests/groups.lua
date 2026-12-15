@@ -123,7 +123,12 @@ local groups = {
         "benchhistoryprocesstest",
         "benchpilotprocesstest",
         "benchrunnertest",
-        "benchselectionprocesstest"
+        "benchselectionprocesstest",
+        -- Builds a program that carries the compiler and runs it twice:
+        -- twenty minutes on the Linux runner, which made its shell leg the
+        -- slowest leg of every pull request. The classifier selects the
+        -- group when a tier-up file changes.
+        "petieruptest"
     },
 
     -- The Nupp-authored interpreter core: the lowering, the glue and the object

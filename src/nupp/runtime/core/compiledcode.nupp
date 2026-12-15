@@ -14,6 +14,13 @@ record lives in an arena, never in the collected heap, and the table of
 records is registered with the heap as a root range from `open` to `close`.
 A record's owner is the managed value the code was compiled for, kept live
 for as long as the code can run, and nil once the code is freed.
+
+Tier-up asks for code before it has any: `hold` keeps the owner traced in a
+record with no pages while the compiler the program carries works, `adopt`
+gives that record the pages the compiler filled and publishes them, and
+`release` gives the record up when the compiler refused. `request` queues
+the request on the bridge's channel for that compiler to take, and `forget`
+drops the queued requests of a mapping about to go.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
@@ -30,13 +37,18 @@ const MAP: uint64 = 0ULL
 const PROTECT: uint64 = 1ULL
 const FLUSH: uint64 = 2ULL
 const FREE: uint64 = 3ULL
+const REQUEST: uint64 = 4ULL
+const FORGET: uint64 = 6ULL
+
+-- A held record's `bytes`: it has an owner and no pages yet.
+const HELD: uint64 = 1ULL
 
 --- The most records one table holds.
 export const MAX_CODES: uint64 = 65536ULL
 
 --- One piece of published code: the value it was compiled for, which the
---- collector traces while the code is live, and its pages, base 0 when the
---- record is free.
+--- collector traces while the code is live, and its pages. A free record
+--- has base 0 and no bytes; a held one has base 0 and its owner.
 export struct Code
     owner: uint64
     base: uint64
@@ -111,7 +123,9 @@ export function reserve(table: uint64, owner: uint64, bytes: uint64): uint64
     local i: uint64 = 0ULL
     while i < capacity do
         local code = record(table, i)
-        if native.load64(code, native.fieldOffset<Code>("base")) == 0ULL then
+        if native.load64(code, native.fieldOffset<Code>("base")) == 0ULL
+            and native.load64(code, native.fieldOffset<Code>("bytes")) == 0ULL
+        then
             local base = nupp_core_code(MAP, native.pointer(0ULL), bytes)
             if base == 0ULL then
                 return 0ULL
@@ -172,6 +186,94 @@ export function publish(table: uint64, number: uint64): uint64
     return 1ULL
 end
 
+--- Keeps `owner` traced in a record that has no code yet, for `adopt` or
+--- `release`: answers the record's number, from 1, or 0 when the table is
+--- full.
+export function hold(table: uint64, owner: uint64): uint64
+    local capacity = capacityOf(table)
+    local i: uint64 = 0ULL
+    while i < capacity do
+        local code = record(table, i)
+        if native.load64(code, native.fieldOffset<Code>("base")) == 0ULL
+            and native.load64(code, native.fieldOffset<Code>("bytes")) == 0ULL
+        then
+            native.store64(code, native.fieldOffset<Code>("owner"), owner)
+            native.store64(code, native.fieldOffset<Code>("bytes"), HELD)
+
+            return i + 1ULL
+        end
+        i = i + 1ULL
+    end
+
+    return 0ULL
+end
+
+-- Whether record `number` is held: it has an owner and no pages.
+local function held(table: uint64, number: uint64): boolean
+    if number == 0ULL or number > capacityOf(table) then
+        return false
+    end
+    local code = record(table, number - 1ULL)
+
+    return native.load64(code, native.fieldOffset<Code>("base")) == 0ULL
+        and native.load64(code, native.fieldOffset<Code>("bytes")) == HELD
+end
+
+--- Gives up held record `number` and lets its owner go: 1, or 0 when the
+--- record is not held.
+export function release(table: uint64, number: uint64): uint64
+    if not held(table, number) then
+        return 0ULL
+    end
+    local code = record(table, number - 1ULL)
+    native.store64(code, native.fieldOffset<Code>("owner"), values.NIL)
+    native.store64(code, native.fieldOffset<Code>("bytes"), 0ULL)
+
+    return 1ULL
+end
+
+--- Gives held record `number` the `bytes` of writable pages at `base`,
+--- which `nupp_core_code` mapped and a compiler filled, and publishes them:
+--- 1 once they are executable and no longer writable, or 0 when the record
+--- is not held or the bridge refused, which frees the pages and gives the
+--- record up.
+export function adopt(table: uint64, number: uint64, base: uint64, bytes: uint64): uint64
+    if not held(table, number) then
+        return 0ULL
+    end
+    if base == 0ULL or bytes <= HELD then
+        local _ = release(table, number)
+        return 0ULL
+    end
+    local code = record(table, number - 1ULL)
+    native.store64(code, native.fieldOffset<Code>("base"), base)
+    native.store64(code, native.fieldOffset<Code>("bytes"), bytes)
+    if publish(table, number) ~= 1ULL then
+        -- `publish` freed the pages where the bridge would; the record is
+        -- free either way.
+        native.store64(code, native.fieldOffset<Code>("owner"), values.NIL)
+        native.store64(code, native.fieldOffset<Code>("base"), 0ULL)
+        native.store64(code, native.fieldOffset<Code>("bytes"), 0ULL)
+        return 0ULL
+    end
+
+    return 1ULL
+end
+
+--- Queues the request record of `bytes` at `at` for the compiler this
+--- thread's program carries, which may store into the record once it has
+--- taken it: 1, or 0 when the bridge's queue is full or it refused (the
+--- no-JIT gate).
+export function request(at: uint64, bytes: uint64): uint64
+    return nupp_core_code(REQUEST, native.pointer(at), bytes)
+end
+
+--- Drops the queued requests whose records are in the `bytes` at `base`,
+--- which are about to be unmapped.
+export function forget(base: uint64, bytes: uint64): nil
+    local _ = nupp_core_code(FORGET, native.pointer(base), bytes)
+end
+
 --- Publishes the `bytes` of code at `image` for `owner`: answers its number,
 --- from 1, or 0 when the table is full or the bridge refused (the no-JIT
 --- gate). The code is executable and no longer writable once this answers.
@@ -185,12 +287,15 @@ export function install(table: uint64, owner: uint64, image: voidptr, bytes: uin
     return native.chooseWord(publish(table, number) == 1ULL, number, 0ULL)
 end
 
---- Frees every piece of code still published.
+--- Frees every piece of code still published and gives up every held
+--- record.
 export function freeAll(table: uint64): nil
     local capacity = capacityOf(table)
     local i: uint64 = 1ULL
     while i <= capacity do
-        local _ = free(table, i)
+        if free(table, i) ~= 1ULL then
+            local _ = release(table, i)
+        end
         i = i + 1ULL
     end
 end
