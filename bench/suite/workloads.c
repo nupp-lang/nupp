@@ -69,7 +69,8 @@ static double floats (int64_t n) {
   return s;
 }
 
-static int64_t fibonacci (int64_t n) {
+/* The workload is recursion. */
+static int64_t fibonacci (int64_t n) { /* NOLINT(misc-no-recursion) */
   if (n < 2) {
     return n;
   }
