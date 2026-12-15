@@ -270,6 +270,10 @@ on `PATH` or uses the executable named by `CBMC`. See
   summarizes the run. A path no rule classifies selects the general jobs.
   A pull request or task-branch run keeps only the Linux checks; macOS,
   Windows and the fixpoint run in the merge queue on the commit it lands.
+  A pull request that changes the runtime, the C bridge, processes or bundles
+  also runs a Windows subset (legs marked `pr` in
+  `.github/scripts/compose-integration-matrix.lua`), and `required-ci` waits
+  on it.
   The trunk push of a commit whose queue run passed keeps only the compiler
   builds, fast checks and fixpoint receipt that save the trunk's caches.
   The C proofs run only when a covered C source or header changes.

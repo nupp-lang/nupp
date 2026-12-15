@@ -18,7 +18,10 @@
       "A pull request or a push to a task branch keeps only these selections",
       "(`classifier.forPullRequest`): the Linux checks. macOS, Windows and the",
       "fixpoint run in the merge queue, which tests the commit it would land, and",
-      "on trunk pushes, the nightly run and a dispatch."
+      "on trunk pushes, the nightly run and a dispatch. A pull request that",
+      "reaches the `windows-pr` surface (runtime, C bridge, process, bundle) also",
+      "runs the Windows legs marked `pr` in compose-integration-matrix.lua, and",
+      "`required-ci` waits on them because the selection names `windows-integration`."
     ],
     "selections": ["docs-site", "fast-checks", "linux-integration", "gpu-linux", "proofs"]
   },
