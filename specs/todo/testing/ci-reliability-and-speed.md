@@ -226,9 +226,10 @@ graph TD
     - `required-ci` waits on those legs through the classifier's selection, and no ruleset changes.
     - `cichangeclassifiertest` calls the classifier and the composer directly and fails when the keep is removed.
   - [ ] `ci-windows-pr-label` Let a `ci:windows` label ask for the Windows subset on any pull request
-    - A pull request with the `ci:windows` label runs the same marked legs whatever paths it changes, as `ci:macos` asks for the macOS suite on a pull request. AGENTS.md names the label beside `ci:macos` and says which paths run the subset without it.
-    - The `pr` marks sit on leg definitions and no leg title or id names an architecture, so the `ci-windows-arm64-matrix` entry carries the same subset without renaming a leg.
-    - `cichangeclassifiertest` covers a labeled pull request that changes no `windows-pr` path.
+    - Door: one-way: adds the `ci:windows` repository label, which workflows and authors rely on.
+    - A pull request with the `ci:windows` label runs the same marked legs whatever paths it changes, as `ci:macos` asks for the macOS suite on a pull request. `compiler.yml` passes the label to the classifier, and `classifier.forPullRequest` keeps `windows-integration` for a labeled pull request that reaches no `windows-pr` path. AGENTS.md names the label beside `ci:macos` and says which paths run the subset without it.
+    - The `pull_request` trigger in `compiler.yml` lists `labeled` and `unlabeled` beside `opened`, `synchronize`, `reopened` and `ready_for_review`, so a label added to or removed from an open pull request starts a run that keeps or drops the subset without a push.
+    - `cichangeclassifiertest` covers a labeled pull request that changes no `windows-pr` path and an unlabeled one that changes none, and fails when the label check is removed.
 - [ ] `ci-windows-arm64` Run the Windows CI legs on ARM64 (**PHASE**)
   - [ ] `ci-windows-arm64-chained-jobs` Keep each Windows ARM64 job under GitHub's 6-hour limit
     - The Windows ARM64 seed build, which runs past the limit in run [47966592829](https://github.com/nupp-lang/nupp/actions/runs/47966592829), is split into chained jobs that pass their output on as artifacts.
@@ -240,6 +241,7 @@ graph TD
     - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
   - [ ] `ci-windows-arm64-matrix` Add Windows 11 ARM64 legs to the integration matrix
     - `.github/scripts/compose-integration-matrix.lua` has a Windows 11 ARM64 entry, built from the pinned seed, whose legs select the same suites and shell cases as the Windows x64 legs, and `compiler.yml` runs them on `windows-11-arm`.
+    - The ARM64 entry's `pr`-marked legs run for a pull request's Windows subset; the subset is chosen by `platform.key == "windows"`, so the entry carries that key.
     - `cichangeclassifiertest` covers the ARM64 entry's legs and their selection.
     - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
   - [ ] `ci-windows-arm64-gpu` Pin `wgpu-native` for Windows ARM64 and move the DX12 job
