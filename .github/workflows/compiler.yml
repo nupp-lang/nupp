@@ -573,6 +573,59 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
+  # The author checks that need no compiler (scripts/author-checks): the spec
+  # and doc lint, the PR body and file size, each under its own time bound.
+  # They start with the run, beside the builds, and take seconds, so they
+  # never wait on a build or hold one up. A PR or merge group commit's first
+  # parent is the base it lands on, so two commits of history are enough.
+  # The table goes to the job summary, which is where review reads it.
+  author-checks:
+    name: Author checks
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+      || github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      - name: Restore the classifier interpreter
+        id: author-interpreter
+        uses: actions/cache/restore@v4
+        with:
+          path: .nupp-cache/classifier-toolchain
+          key: >-
+            nupp-classifier-luajit-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('scripts/toolchain.pins', 'scripts/toolchain', 'scripts/patches/luajit.patch') }}
+
+      - name: Provide a Lua interpreter
+        env:
+          NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-cache/classifier-toolchain
+        run: |
+          interpreter=$(./scripts/toolchain luajit)
+          echo "$interpreter/bin" >> "$GITHUB_PATH"
+
+      # Only a PR has a body; a merge group's rows that read one say so.
+      - name: Run the author checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          set -- HEAD^1 --summary "$GITHUB_STEP_SUMMARY"
+          if [ "$EVENT" = pull_request ]; then
+            gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/body.md"
+            set -- "$@" --body "$RUNNER_TEMP/body.md"
+          fi
+          scripts/author-checks "$@"
+
   # The compiler for these sources, once per platform. Every job below runs
   # it, and each used to rebuild it for itself: on a compiler change that was
   # the same six minutes of lowering in every job at once. This job is the one
@@ -856,8 +909,11 @@ jobs:
     # has emptied the format cache, and the check four.
     timeout-minutes: 30
     steps:
+      # Two commits, so the author checks find the change's base as HEAD^1.
       - name: Check out the repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
 
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
@@ -889,6 +945,13 @@ jobs:
       # the formatter's, so the tree is held to it here.
       - name: Check the compiler
         run: ./bin/nupp check --deny inline-module-path
+
+      # The author check that needs the compiler: `nupp duplicates` on the
+      # source the change adds, under its time bound. It warns and never
+      # fails, so it adds its row to the summary and holds nothing up.
+      - name: Run the compiler's author checks
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: scripts/author-checks HEAD^1 --only Duplicates --summary "$GITHUB_STEP_SUMMARY"
 
       # Saved whatever the two steps above concluded. The entries validate
       # their own content, so a stale one is a miss and cannot change an
@@ -1870,6 +1933,7 @@ jobs:
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     needs:
       - classify
+      - author-checks
       - mini-linux
       - build-linux
       - build-macos
