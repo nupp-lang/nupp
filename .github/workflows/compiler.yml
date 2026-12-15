@@ -85,12 +85,18 @@ env:
   # classifier, formatting and the checker, the Linux compiler and the Linux
   # legs the change reaches (`classifier.forPullRequest`). macOS, Windows and
   # the fixpoint run in the merge queue on the commit it would land, and on
-  # trunk pushes, the nightly run and a dispatch.
+  # trunk pushes, the nightly run and a dispatch. A pull request that changes
+  # the runtime, the C bridge, processes or bundles also runs the Windows
+  # subset (NUPP_CI_WINDOWS_PR below).
   NUPP_CI_PR_PROFILE: >-
     ${{ (github.event_name == 'push'
       && github.ref_type == 'branch' && github.ref_name != 'main' && github.ref_name != 'core-dev'
       && github.ref_name != github.event.repository.default_branch)
       || github.event_name == 'pull_request' }}
+  # A pull request, not a task-branch push, keeps the Windows subset when the
+  # classifier's `windows-pr` surface is reached. Both the classifier and the
+  # matrix composer read it.
+  NUPP_CI_WINDOWS_PR: ${{ github.event_name == 'pull_request' }}
   # Use one Mac runner for sensitive merge candidates. Full runs are nightly
   # or explicitly requested; task-branch runs leave Macs to the merge queue.
   # A `[ci macos]` commit or a `ci:macos` label still asks for the full macOS
@@ -963,8 +969,8 @@ jobs:
     needs: classify
     if: needs.classify.outputs.build-windows == 'true'
     runs-on: windows-2022
-    # A pull request leaves Windows to the merge queue, so this always has the
-    # trunk's budget.
+    # A pull request builds this only for the Windows subset, and the queue's
+    # budget is the same.
     timeout-minutes: 110
     steps:
       - name: Check out the repository
