@@ -752,6 +752,7 @@ end
 
 -- An include root is an explicit root: one inside another project is walked
 -- as before, though that project's directory holds a manifest.
+-- base-passes: a guard that the nested-manifest stop still walks an explicit include root, as the base does
 function M.anIncludeRootInsideAnotherProjectIsStillWalked()
     withProject(
         {
