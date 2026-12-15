@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -25,19 +26,28 @@ def module(name, path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path)
+    parser.add_argument("--archive", type=Path,
+                        help="a Linux archive scripts/sdl3-linux-build made, used in place of the pinned one")
     parser.add_argument("--receipt", type=Path, default=ROOT / "build/sdl3-conformance/receipt.json")
     args = parser.parse_args()
     sdl3 = module("sdl3_provision", ROOT / "scripts/sdl3")
-    cache = args.cache or sdl3.cache_home()
-    source = os.environ.get("NUPP_HOST_SOURCE_DIR")
-    offline = os.environ.get("NUPP_HOST_OFFLINE", "").lower() in {"1", "true", "yes", "on"}
+    output = args.receipt.parent
+    output.mkdir(parents=True, exist_ok=True)
     times = {}
     start = time.perf_counter()
     target = sdl3.host_target()
-    library = sdl3.provision(target, cache, Path(source) if source else None, offline)
+    if args.archive:
+        # A Linux library built in this job, before one is published and pinned.
+        unpacked = output / "sdl3"
+        with zipfile.ZipFile(args.archive) as archive:
+            archive.extractall(unpacked)
+        library = unpacked / "lib/libSDL3.so.0"
+    else:
+        cache = args.cache or sdl3.cache_home()
+        source = os.environ.get("NUPP_HOST_SOURCE_DIR")
+        offline = os.environ.get("NUPP_HOST_OFFLINE", "").lower() in {"1", "true", "yes", "on"}
+        library = sdl3.provision(target, cache, Path(source) if source else None, offline)
     times["sdl3ProvisionMs"] = (time.perf_counter() - start) * 1000
-    output = args.receipt.parent
-    output.mkdir(parents=True, exist_ok=True)
     probe = output / ("abi.exe" if os.name == "nt" else "abi")
     compiler = os.environ.get("NUPP_CC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not compiler:
@@ -60,8 +70,10 @@ def main():
     result = subprocess.run(["sh", str(ROOT / "bin/nupp"), "test", "--group=device"], cwd=ROOT, env=env)
     times["deviceSuitesMs"] = (time.perf_counter() - start) * 1000
     pins = json.loads((ROOT / "scripts/sdl3.pins.json").read_text())
+    record = pins["targets"].get(target, {})
     receipt = {"schemaVersion": 1, "target": target, "sdl3Version": pins["version"],
-               "archiveSha256": pins["targets"][target]["sha256"],
+               "archiveSha256": record.get("sha256") if not args.archive else None,
+               "builtInJob": bool(args.archive),
                "exitCode": result.returncode, "phases": times}
     args.receipt.write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt))
@@ -71,5 +83,5 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as problem:
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, subprocess.CalledProcessError) as problem:
         sys.exit(f"sdl3-conformance: {problem}")
