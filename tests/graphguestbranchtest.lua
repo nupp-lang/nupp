@@ -7,7 +7,7 @@ local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
@@ -33,7 +33,7 @@ local function compile(text, sourcePath, profile)
         name
     )
 
-    return program.compile(catalog, profile or tagged)
+    return program.compile(catalog, profile or route.profile())
 end
 
 local function accept(text, path, profile, version)
@@ -334,7 +334,7 @@ end
 return choose(false)
 ]],
         nil,
-        tagged.forVersion(8),
+        route.profile(),
         8
     )
     local g = ownerGraph(complete, "choose")
@@ -371,7 +371,7 @@ end
 return choose
 ]],
         nil,
-        tagged.forVersion(8),
+        route.profile(),
         8
     )
     local g = ownerGraph(complete, "choose")
@@ -388,7 +388,7 @@ function M.bindingConditionGuestRetainsScopeCapturesAndCleanup()
     local file = assert(io.open(path, "rb"))
     local source = file:read("*a")
     file:close()
-    local complete = accept(source, path, tagged.forVersion(8), 8)
+    local complete = accept(source, path, route.profile(), 8)
     assert(complete.catalog.cleanupOwners)
     local owned = program.select(complete.catalog, "nupp.core.catalogbindingconditions", "guarded")
     test.eq(complete.catalog.cleanupOwners[owned.id], true)
@@ -399,7 +399,7 @@ function M.bindingConditionsLowerTheUnmodifiedBoundedCache()
     local file = assert(io.open(path, "rb"))
     local source = file:read("*a")
     file:close()
-    accept(source, path, tagged.forVersion(8), 8)
+    accept(source, path, route.profile(), 8)
 end
 
 function M.bindingConditionCellsKeepTheirOwnDeclarationAndCapture()
@@ -420,7 +420,7 @@ end
 return choose
 ]],
         nil,
-        tagged.forVersion(8),
+        route.profile(),
         8
     )
     local owner = program.select(complete.catalog, "guest_branch_fixture", "choose")
@@ -442,21 +442,7 @@ return choose
     test.eq(cells, 1)
 end
 
-function M.bindingConditionsPreserveOldProfileAndOwnershipRefusals()
-    local source = [[
-local function choose(value: boolean?): boolean
-    if seen = value then return seen else return false end
-end
-return choose
-]]
-    for version = 2, 7 do
-        refuses(
-            function()
-                compile(source, nil, tagged.forVersion(version))
-            end,
-            "binding conditions are unsupported"
-        )
-    end
+function M.bindingConditionsRefuseOwnedAndBorrowedValues()
     for _, parameter in ipairs({"takes value: affine(Resource, close)", "borrows value: Resource"}) do
         refuses(
             function()
@@ -478,7 +464,7 @@ end
 return choose
 ]],
                     nil,
-                    tagged.forVersion(8)
+                    route.profile()
                 )
             end,
             "an if binding cannot take an owned or borrowed value"
@@ -635,7 +621,7 @@ local function checkedLoop(name)
     local file = assert(io.open(path, "rb"))
     local source = file:read("*a")
     file:close()
-    local complete = compile(source, path, tagged.forVersion(5))
+    local complete = compile(source, path, route.profile())
     for _, g in ipairs(complete.graphs) do
         graph.verify(g)
         graph.prune(g)
@@ -725,7 +711,7 @@ end
 return i
 ]],
         nil,
-        tagged.forVersion(5)
+        route.profile()
     )
     refuses(
         function()
@@ -840,7 +826,7 @@ local function numericProgram(source, path, version)
     local complete = compile(
         path and source or "module guestnumericfixture\n" .. source,
         path,
-        tagged.forVersion(version)
+        route.profile()
     )
     for _, g in ipairs(complete.graphs) do
         graph.verify(g)
@@ -1004,7 +990,7 @@ function M.checkedNumericForRefusesInvalidAndEarlierProfileControls()
             compile(
                 "module guestnumericfixture\nlocal t = 0\nfor i = 1, 3 do t = t + i end\nexport = t",
                 nil,
-                tagged.forVersion(5)
+                route.profile()
             )
         end,
         "control flow is outside lexical construction"
@@ -1052,7 +1038,7 @@ local function capabilityChunk(source)
     local chunk = require("nupp.compiler.vm.corechunk")
     local catalog, problem = chunk.describeModule(source, "scalar-capability.nupp")
     assert(catalog, problem)
-    local complete = program.compile(catalog, tagged.forVersion(8))
+    local complete = program.compile(catalog, route.profile())
     executable.fromChecked(complete, 8)
 
     return catalog, complete
@@ -1100,24 +1086,18 @@ export const result = guarded(false)
         local absent, block = clause.body.stats[1], clause.body.stats[2]
         assert(catalog.byBody[absent.body] == nil, "an absent arm must not issue a function owner")
         assert(catalog.byDefinition[block.names[1].definition] == nil, "an absent arm must not issue a local binding")
+        local unaware = route.profile()
+        unaware.scalarVectorFallback = nil
         refuses(
             function()
-                program.compile(catalog, tagged.forVersion(7))
+                program.compile(catalog, unaware)
             end,
             "profile does not support scalar capability bindings"
         )
-        local unsupported = program.inventory(catalog, tagged.forVersion(7))
+        local unsupported = program.inventory(catalog, unaware)
         assert(#unsupported.owners > 0)
         assert(unsupported.owners[1].problem:find("profile does not support scalar capability bindings", 1, true))
         local g = ownerGraph(complete, "guarded")
-        local noPruning = tagged.forVersion(8)
-        noPruning.dropUnreachable = false
-        refuses(
-            function()
-                program.compile(catalog, noPruning)
-            end,
-            "profile cannot prune a specialized continuation"
-        )
         local evaluated = false
         for _, item in ipairs(terms(g, "invoke")) do
             local site = item.term.contract.call
@@ -1232,49 +1212,6 @@ export const result = guarded(false)
             "statement after dispatch"
         )
     end
-    refuses(
-        function()
-            local chunk = require("nupp.compiler.vm.corechunk")
-            local catalog, problem = chunk.describeModule(
-                CAPABILITY_OPENING
-                .. [[
-local function stop(): 4 error("stop") end
-local function guarded(): integer
-    if species = simd.vectors(array.uint8, stop()) then
-        local block = species:splat(123)
-        if (block == 123):any() then return 7 end
-    else
-        return 3
-    end
-    return 0
-end
-export const result = guarded()
-]],
-                "scalar-capability.nupp"
-            )
-            assert(catalog, problem)
-            local profile = tagged.forVersion(8)
-            local call = profile.call
-            profile.call = function(ctx, node, expected)
-                if node.obj.kind == "name" and node.obj.token.text == "stop" then
-                    -- Model a profile that ends this terminating argument.
-                    local stopped = require("nupp.compiler.vm.graph").block(ctx.g)
-                    ctx.block.term = {
-                        kind = "jump",
-                        edges = {{target = stopped.id, args = {}}},
-                        pos = ctx.position(node)
-                    }
-                    stopped.term = {kind = "jump", edges = {{target = stopped.id, args = {}}}, pos = ctx.position(node)}
-                    ctx.block = nil
-                    return nil
-                end
-
-                return call(ctx, node, expected)
-            end
-            program.compile(catalog, profile)
-        end,
-        "statement after dispatch"
-    )
 end
 
 function M.scalarVectorCapabilityDoesNotPruneShadowedCallsOrRequiredVectors()

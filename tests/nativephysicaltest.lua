@@ -126,7 +126,7 @@ end
 -- is needed to read/write that local's fields.
 function M.rawAbiDependentLocalsRetainExactFieldOwner()
     local unit = require("nupp.compiler.vm.nativeunit")
-    local lower = require("nupp.compiler.vm.lower")
+    local units = require("nupp.compiler.pe.units")
     local profile = require("nupp.compiler.vm.nativegraph")
     local graph = require("nupp.compiler.vm.graph")
     local fs = require("nupp.compiler.fs")
@@ -202,7 +202,7 @@ end
             -- actual heapentry.run covers acquired owners in a complete graph.
             refuses(
                 function()
-                    lower.functionGraph(owner, session.options(owner, "leaf"), profile)
+                    units.graph(owner, session.options(owner, "leaf"), profile)
                 end,
                 "dependent call argument root differs"
             )
@@ -316,7 +316,7 @@ end
             assert(count > 0)
         end
         local owner = owners.formal
-        local g = lower.functionGraph(owner, session.options(owner, "leaf"), profile)
+        local g = units.graph(owner, session.options(owner, "leaf"), profile)
 
         local function refuseTypedClone()
             assert(g.nativePhysical.signature and physical.graphOwner(g) == owner)

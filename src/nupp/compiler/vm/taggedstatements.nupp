@@ -14,7 +14,6 @@ local arithmetic = taggedvalues.arithmetic
 local catalog = taggedvalues.catalog
 local cleanupGraphs = taggedvalues.cleanupGraphs
 local integerType = taggedvalues.integerType
-local invoke = taggedcalls.invoke
 local libraryCall = taggedcalls.libraryCall
 local need = taggedvalues.need
 local numberType = taggedvalues.numberType
@@ -23,7 +22,6 @@ local ordering = taggedvalues.ordering
 local pool = taggedvalues.pool
 local graphimage = require("nupp.compiler.vm.graphimage")
 local recipe = require("nupp.runtime.core.integerrecipe")
-local scalarType = taggedvalues.scalarType
 local typeKind = taggedvalues.typeKind
 local setoperations = require("nupp.runtime.setoperations")
 
@@ -418,52 +416,41 @@ local function unsignedArithmetic(ctx: any, node: any, operation: string): integ
     return bits(ctx, node, op, a, b)
 end
 
--- Before v6 only float addition and less-than are admitted. v6 admits the
--- dynamic numeric operators over checked integer, float or number operands;
--- `a > b` evaluates both operands in order and then compares as `b < a`.
-local function ordinaryBinary(ctx: any, node: any, expected: string?, version: integer): integer?
+-- The dynamic numeric operators, whose handlers check their operands. `a > b`
+-- evaluates both operands in order and then compares as `b < a`.
+local function ordinaryBinary(ctx: any, node: any, expected: string?): integer?
     local operation = node.op.kind or node.op.text
     need(expected == nil or expected == "tagged", "tagged result required")
-    if version >= 8 then
-        if node.setBitwise and setBits[operation] ~= nil then
-            local operands = ctx.operands({node.lhs, node.rhs}, {"tagged", "tagged"})
-            if operands == nil then
-                return nil
-            end
-            if operation == "|" then
-                ctx.hasSetUnion = true
-            end
-            local action = ctx.emit(node, "K", {pool(ctx, "int64", tostring(setBits[operation] as integer))}, "tagged")
+    if node.setBitwise and setBits[operation] ~= nil then
+        local operands = ctx.operands({node.lhs, node.rhs}, {"tagged", "tagged"})
+        if operands == nil then
+            return nil
+        end
+        if operation == "|" then
+            ctx.hasSetUnion = true
+        end
+        local action = ctx.emit(node, "K", {pool(ctx, "int64", tostring(setBits[operation] as integer))}, "tagged")
 
-            return ctx.emit(
-                node,
-                "LibCall",
-                {corelibrary.id("SET_BITWISE"), action, operands[1], operands[2]},
-                "tagged"
-            )
-        end
-        if node.fixedArithmetic then
-            return scalar(ctx, node, node.fixedArithmetic, {node.lhs, node.rhs})
-        end
-        if typeKind(node.inferredType) == "int32"
-            and node.fixedWidthEstablished
-            and node.fixedWidthEstablished.int32
-        then
-            local fixed = ({
-                ["&"] = "andBits",
-                ["|"] = "orBits",
-                ["~"] = "xorBits",
-                ["<<"] = "shiftLeft",
-                [">>"] = "shiftRightLogical",
-                ["~>>"] = "shiftRightArithmetic"
-            })[operation]
-            if fixed then
-                local logical = fixed == "shiftRightLogical"
-                return scalar(ctx, node, (logical and "u32." or "i32.") .. fixed, {node.lhs, node.rhs}, logical)
-            end
+        return ctx.emit(node, "LibCall", {corelibrary.id("SET_BITWISE"), action, operands[1], operands[2]}, "tagged")
+    end
+    if node.fixedArithmetic then
+        return scalar(ctx, node, node.fixedArithmetic, {node.lhs, node.rhs})
+    end
+    if typeKind(node.inferredType) == "int32" and node.fixedWidthEstablished and node.fixedWidthEstablished.int32 then
+        local fixed = ({
+            ["&"] = "andBits",
+            ["|"] = "orBits",
+            ["~"] = "xorBits",
+            ["<<"] = "shiftLeft",
+            [">>"] = "shiftRightLogical",
+            ["~>>"] = "shiftRightArithmetic"
+        })[operation]
+        if fixed then
+            local logical = fixed == "shiftRightLogical"
+            return scalar(ctx, node, (logical and "u32." or "i32.") .. fixed, {node.lhs, node.rhs}, logical)
         end
     end
-    local unsigned = version >= 8 and unsignedOperation(node, operation) or nil
+    local unsigned = unsignedOperation(node, operation)
     if unsigned == "compare" then
         return unsignedComparison(ctx, node, operation)
     elseif unsigned == "float" then
@@ -471,26 +458,25 @@ local function ordinaryBinary(ctx: any, node: any, expected: string?, version: i
     elseif unsigned == "division" then
         return unsignedDivision(ctx, node, operation)
     end
-    -- From v8 `..`, `/`, `//` and the bitwise operators are core library
+    -- `..`, `/`, `//` and the bitwise operators are core library
     -- calls (gueststrings, guestnumbers).
-    local library = version >= 8
-        and ({
-            [".."] = corelibrary.id("CONCAT2"),
-            ["/"] = corelibrary.id("DIVIDE"),
-            ["//"] = corelibrary.id("FLOOR_DIVIDE"),
-            ["^"] = corelibrary.id("POW"),
-            ["&"] = corelibrary.id("BAND"),
-            ["|"] = corelibrary.id("BOR"),
-            ["~"] = corelibrary.id("BXOR"),
-            ["<<"] = corelibrary.id("SHL"),
-            [">>"] = corelibrary.id("SHR"),
-            ["~>>"] = corelibrary.id("SAR"),
-        })[operation]
+    local library = ({
+        [".."] = corelibrary.id("CONCAT2"),
+        ["/"] = corelibrary.id("DIVIDE"),
+        ["//"] = corelibrary.id("FLOOR_DIVIDE"),
+        ["^"] = corelibrary.id("POW"),
+        ["&"] = corelibrary.id("BAND"),
+        ["|"] = corelibrary.id("BOR"),
+        ["~"] = corelibrary.id("BXOR"),
+        ["<<"] = corelibrary.id("SHL"),
+        [">>"] = corelibrary.id("SHR"),
+        ["~>>"] = corelibrary.id("SAR"),
+    })[operation]
     if library then
         return libraryCall(ctx, node, library, {node.lhs, node.rhs})
     end
-    -- From v8 `a ~= b` is `not (a == b)`.
-    if operation == "~=" and version >= 8 then
+    -- `a ~= b` is `not (a == b)`.
+    if operation == "~=" then
         local operands = ctx.operands({node.lhs, node.rhs}, {"tagged", "tagged"})
         if operands == nil then
             return nil
@@ -498,28 +484,9 @@ local function ordinaryBinary(ctx: any, node: any, expected: string?, version: i
         local equal = ctx.emit(node, "Eq", operands, "tagged")
         return ctx.emit(node, "Not", {equal}, "tagged")
     end
-    local admits = version >= 6 and numericType or numberType
-    local op = arithmetic[operation] or ordering[operation]
-    need(
-        version >= 6 and op ~= nil or operation == "+" or operation == "<",
-        version >= 6 and "unsupported numeric operator" or "only number addition is admitted"
-    )
-    if arithmetic[operation] then
-        need(version >= 8 or admits(node.inferredType), "number result required")
-    else
+    local op = need(arithmetic[operation] or ordering[operation], "unsupported numeric operator")
+    if not arithmetic[operation] then
         need(typeKind(node.inferredType) == "boolean", "boolean result required")
-    end
-    if operation == "==" then
-        -- Equality compares any checked scalars: numbers exactly, Booleans
-        -- and nil by identity.
-        admits = function(t: any): boolean
-            return numericType(t) or scalarType(t)
-        end
-    end
-    -- From v8 operands may be dynamic values; the handlers check them.
-    if version < 8 then
-        need(admits(node.lhs.inferredType), "left number required")
-        need(admits(node.rhs.inferredType), "right number required")
     end
     local operands = ctx.operands({node.lhs, node.rhs}, {"tagged", "tagged"})
     if operands == nil then
@@ -532,60 +499,18 @@ local function ordinaryBinary(ctx: any, node: any, expected: string?, version: i
     return ctx.emit(node, op, operands, "tagged")
 end
 
-export function binary(ctx: any, node: any, expected: string?, version: integer): integer?
-    if version >= 8 then
-        local leaves, encoded = exactPlan(ctx, node)
-        if leaves ~= nil and encoded ~= nil then
-            return exactChain(ctx, node, leaves, encoded, function(c: any): integer?
-                return ordinaryBinary(c, node, expected, version)
-            end)
-        end
+export function binary(ctx: any, node: any, expected: string?): integer?
+    local leaves, encoded = exactPlan(ctx, node)
+    if leaves ~= nil and encoded ~= nil then
+        return exactChain(ctx, node, leaves, encoded, function(c: any): integer?
+            return ordinaryBinary(c, node, expected)
+        end)
     end
 
-    return ordinaryBinary(ctx, node, expected, version)
+    return ordinaryBinary(ctx, node, expected)
 end
 
-local function booleanCondition(t: any): boolean
-    while t and (t.tag == "literal" or t.tag == "const" or t.tag == "constrained") do
-        t = t.tag == "const" and t.inner or t.base
-    end
-    if t and t.tag == "union" and #t.members > 0 then
-        for _, member in ipairs(t.members) do
-            if not booleanCondition(member) then
-                return false
-            end
-        end
-        return true
-    end
-
-    return t ~= nil and t.tag == "boolean"
-end
-
-export function checkStatement(ctx: any, stat: any, version: integer): nil
-    if stat.kind == "ifStmt" then
-        for _, clause in ipairs(stat.clauses) do
-            need(version >= 8 or not clause.binding, "binding conditions are unsupported")
-            need(version >= 8 or booleanCondition(clause.cond.inferredType), "if condition requires a checked Boolean")
-        end
-    elseif stat.kind == "whileStmt" and version == 5 then
-        need(
-            stat.cond.kind == "binop" and stat.cond.op.text == "<" and booleanCondition(stat.cond.inferredType),
-            "loop condition requires checked numeric less-than"
-        )
-    elseif (stat.kind == "whileStmt" or stat.kind == "repeatStmt") and version >= 6 then
-        need(version >= 8 or booleanCondition(stat.cond.inferredType), "loop condition requires a checked Boolean")
-    end
-    local loopControl = stat.kind == "breakStmt" or stat.kind == "continueStmt" or stat.kind == "repeatStmt"
-    need(
-        (version >= 5 or stat.kind ~= "whileStmt")
-        and (version >= 6 or stat.kind ~= "fornumStmt" and not loopControl)
-        and (version >= 8 or stat.kind ~= "forinStmt"),
-        "control flow is outside lexical construction"
-    )
-    need(not stat.comptimeFunction and not stat.comptimeTok, "compile-time declarations are unsupported")
-end
-
-local function stepSign(ctx: any, stat: any, version: integer, unsigned: boolean): integer?
+local function stepSign(ctx: any, stat: any, unsigned: boolean): integer?
     if stat.step == nil then
         return 1
     end
@@ -605,16 +530,15 @@ local function stepSign(ctx: any, stat: any, version: integer, unsigned: boolean
         return (unsigned or known > 0) and 1 or -1
     end
     if constant == nil or constant.kind ~= "int64" and constant.kind ~= "num" then
-        need(version >= 8, "numeric for step must be a numeric literal")
         need(unsigned or numericType(stat.step.inferredType), "numeric for step must be a number")
         return nil
     end
     local value = need(tonumber(constant.text), "numeric for step literal")
     -- Raise after evaluating the control expressions, as for a dynamic step.
-    if version >= 8 and value == 0 then
+    if value == 0 then
         return nil
     end
-    need(value == value and value ~= 0, "'for' step is zero")
+    need(value == value, "'for' step is zero")
 
     return value > 0 and 1 or -1
 end
@@ -635,7 +559,7 @@ end
 -- except at its edges: no wrap check near the maximum integer, a NaN limit with
 -- integer controls runs once rather than not at all, and an integer start with
 -- a float step yields the integer first.
-export function numericFor(ctx: any, stat: any, version: integer): any
+export function numericFor(ctx: any, stat: any): any
     local startType = stat.start.inferredType
     -- A uint64 control makes the loop unsigned: its 64 bits, which the core
     -- holds as an integer, count and compare in their unsigned order, and
@@ -643,7 +567,7 @@ export function numericFor(ctx: any, stat: any, version: integer): any
     local unsigned = typeKind(startType) == "uint64"
         or typeKind(stat.stop.inferredType) == "uint64"
         or stat.step ~= nil and typeKind(stat.step.inferredType) == "uint64"
-    local sign = stepSign(ctx, stat, version, unsigned)
+    local sign = stepSign(ctx, stat, unsigned)
     if unsigned and sign ~= nil then
         sign = 1
     end
@@ -747,8 +671,8 @@ export function numericFor(ctx: any, stat: any, version: integer): any
     -- otherwise the counter starts as a float. A loop whose mode is chosen as
     -- it runs converts an integer start when its step is not an integer. A
     -- float start needs nothing, and what the types already settle is not
-    -- asked again. The library call that asks is admitted from v8.
-    if runtimeMode and numericType(startType) and typeKind(startType) ~= "float64" and version >= 8 then
+    -- asked again.
+    if runtimeMode and numericType(startType) and typeKind(startType) ~= "float64" then
         local held = {}
         for index, value in ipairs(values) do
             held[index] = ctx.hold(value)
@@ -884,10 +808,10 @@ local function always(ctx: any, node: any): integer
     return ctx.emit(node, "K", {pool(ctx, "true", "")}, "tagged") as integer
 end
 
--- The profile a function that owns affine values is built with: the
--- common cleanup protocol (functiongraph), its terminals called through
--- Destroy, which reaches each destructor through the table its record's name
--- holds. Returns stage at most one value.
+-- The profile a function that owns affine values is built with: the cleanup
+-- protocol (nupp.compiler.pe.cleanups), its terminals called through Destroy,
+-- which reaches each destructor through the table its record's name holds.
+-- Returns stage at most one value.
 export function cleanupProfile(base: any): any
     local profile = {}
     for name, member in pairs(base) do
@@ -903,9 +827,6 @@ export function cleanupProfile(base: any): any
         local g = base.initializeModule(owner, options)
         cleanupGraphs[g] = true
         return g
-    end
-    profile.cleanupFlag = function(ctx: any, node: any, value: boolean): integer
-        return ctx.emit(node, "K", {pool(ctx, value and "true" or "false", "")}, "tagged") as integer
     end
     profile.cleanupPlan = function(ctx: any, site: any, t: any, chain: any): any
         if #chain == 1 and chain[1].kind == "closure" and chain[1].id == "generated:closure" then
@@ -1203,14 +1124,6 @@ export function cleanupProfile(base: any): any
     end
     profile.rootReturn = function(ctx: any, node: any, stage: any, held: any): any
         return {}
-    end
-    profile.rootBacking = function(ctx: any, node: any, roots: any): {any}
-        return {}
-    end
-    profile.closeReturnRoots = function(ctx: any, node: any, plan: any, reason: string): integer
-        return always(ctx, node)
-    end
-    profile.retainRootBacking = function(ctx: any, node: any, plan: any): nil
     end
     profile.finishReturn = function(ctx: any, node: any, stage: any, values: any, roots: any): nil
         if stage.spread then

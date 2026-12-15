@@ -1,6 +1,6 @@
 local unit = require("nupp.compiler.vm.nativeunit")
 local nativeos = require("nupp.compiler.vm.nativeos")
-local lower = require("nupp.compiler.vm.lower")
+local units = require("nupp.compiler.pe.units")
 local profile = require("nupp.compiler.vm.nativegraph")
 local graph = require("nupp.compiler.vm.graph")
 local fs = require("nupp.compiler.fs")
@@ -222,7 +222,7 @@ export function take(dummy: uint64): int64
 end
 ]], function(session, functions)
         local owner = functions.take
-        local g = lower.functionGraph(owner, session.options(owner, "leaf"), profile)
+        local g = units.graph(owner, session.options(owner, "leaf"), profile)
         graph.verify(g)
         local found = 0
         for _, block in ipairs(g.blocks) do
@@ -313,7 +313,7 @@ function M.unmapStatusIsAVisibleCallResultAndScopeWrite()
     assert(owner.resultKind == "uint64" and functions.entry.resultKind == "voidptr")
     local entryDeclaration = graph.nativeLeafDeclaration(functions.entry, unit.ownerContext(owner))
     assert(entryDeclaration.result == "voidptr" and entryDeclaration.physical == nil)
-    local g = lower.functionGraph(owner, session.options(owner, "leaf"), profile)
+    local g = units.graph(owner, session.options(owner, "leaf"), profile)
     graph.verify(g)
     local found = 0
     for _, block in ipairs(g.blocks) do
@@ -354,7 +354,7 @@ end
                 local owner = functions[name]
                 local declaration = graph.nativeLeafDeclaration(owner, unit.ownerContext(owner))
                 assert(declaration.result == "voidptr" and declaration.physical == nil)
-                local g = lower.functionGraph(owner, session.options(owner, "leaf"), profile)
+                local g = units.graph(owner, session.options(owner, "leaf"), profile)
                 graph.verify(g)
                 assert(g.native.result == "voidptr" and g.nativePhysical.signature == nil)
                 for _, block in ipairs(g.blocks) do
@@ -405,7 +405,7 @@ end
             end,
             "physical target"
         )
-        local g = lower.functionGraph(owner, session.options(owner, "leaf"), profile)
+        local g = units.graph(owner, session.options(owner, "leaf"), profile)
         assert(g.nativePhysical.signature.result.nullable)
         graph.verify(g)
         local saved = g.nativePhysical.values[1]
@@ -435,7 +435,7 @@ end
             local owner = functions.escape
             refuses(
                 function()
-                    lower.functionGraph(owner, session.options(owner, "leaf"), profile)
+                    units.graph(owner, session.options(owner, "leaf"), profile)
                 end,
                 "local address must retain exact struct pointee"
             )

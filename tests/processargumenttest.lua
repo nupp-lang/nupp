@@ -2,7 +2,7 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local recordfactory = require("helpers.recordfactory")
@@ -62,7 +62,7 @@ end
         moduleName
     )
 
-    return program.compile(p, tagged.forVersion(8))
+    return program.compile(p, route.profile())
 end
 
 function M.onlyIssuedProcessRecordAndExactFileImportForwardErrors()

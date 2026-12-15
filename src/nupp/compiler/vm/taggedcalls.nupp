@@ -1413,15 +1413,11 @@ local function callMethod(
 end
 
 -- A bare return keeps zero values where the checked pack permits them.
-export function emptyreturn(signature: any, nilIsEmpty: boolean?): boolean
+export function emptyreturn(signature: any): boolean
     local pack = signature and signature.retPack
 
     return pack ~= nil
-        and (
-            pack.alternatives ~= nil
-            or #pack.head == 0
-            or nilIsEmpty == true and #pack.head == 1 and pack.head[1].tag == "nil"
-        )
+        and (pack.alternatives ~= nil or #pack.head == 0 or #pack.head == 1 and pack.head[1].tag == "nil")
 end
 
 local function emptyPack(ctx: any, node: any, count: integer): integer

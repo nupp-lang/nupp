@@ -26,8 +26,6 @@ local function compiler()
             "graphimage",
             "indexedaccess",
             "programgraph",
-            "lower",
-            "functiongraph",
             "functioncleanup",
             "taggedprofile",
             "taggedcalls",
@@ -113,7 +111,7 @@ function M.checkedCapturesReachCompleteExecutableLowering()
     local load = compiler()
     local program = load("nupp.compiler.vm.programgraph")
     local p = catalog()
-    local built = program.compile(p, load("nupp.compiler.vm.taggedprofile").forVersion(8))
+    local built = program.compile(p, load("nupp.compiler.pe.route").profile())
     local executable = load("nupp.compiler.vm.coregraphexecutable")
     executable.validate(executable.fromChecked(built, 8))
 end

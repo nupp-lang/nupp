@@ -3,9 +3,8 @@
 -- pragma, a local type alias, a short function, an unsigned 64-bit literal, `~>>`, an
 -- optional read or call, an interpolated or dedented string, a comptime block, plucked
 -- arguments, a switch, do or or-exit expression among other operands), and the
--- evaluator builds each into the tagged guest graph functiongraph builds for it. The
--- core runs the fixture built both ways (tests/core/guests/run.lua, cases peSyntax and
--- peSyntaxLowered) and holds both to one result.
+-- evaluator builds each into the tagged guest graph. The core runs the fixture
+-- (tests/core/guests/run.lua, case peSyntax).
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -18,11 +17,9 @@ local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
 local interpret = require("nupp.compiler.pe.interpret")
-local evaluate = require("nupp.compiler.pe.evaluate")
 local numeric = require("nupp.compiler.pe.numeric")
-local tagged = require("nupp.compiler.vm.taggedprofile")
-local corepiece = require("nupp.compiler.vm.corepiece")
 local route = require("nupp.compiler.pe.route")
+local graphops = require("helpers.graphops")
 local M = {}
 
 local NAME = "nupp.core.catalogpesyntax"
@@ -80,68 +77,13 @@ local function checkedSources(sources)
     return out
 end
 
--- The piece the real build makes of module `name` of `sources`, routed.
-local function pieceOf(sources, name)
-    for _, made in ipairs(
-        corepiece.compile(recordfactory.describe(sources, name), tagged.forVersion(corepiece.VERSION))
-    ) do
-        if made.module.name == name then
-            return made
-        end
-    end
-    error("no piece for " .. name)
-end
-
--- Every owner of `piece` is the evaluator's: its route summary reports no
--- function and no initializer through functiongraph.
-local function routedWhole(piece, label)
-    local summary = route.summary(label, {piece})
-    local first = summary.reasons[1]
-    test.eq(summary.functiongraph, 0, label .. ": " .. tostring(first and first.reason))
-    test.eq(summary.initializersFunctiongraph, 0, label .. ": " .. tostring(first and first.reason))
-    test.eq(summary.initializersEvaluator, 1, label)
-
-    return summary
-end
-
 local inputs = checked()
 -- The catalog makes a switch's type tests, which the core form reads, so
 -- the program is described first.
 local described = recordfactory.describe(inputs, NAME)
 local refused = {}
 local core = coreform.desugar(inputs[2].parsed.root, PATH, refused)
-local evaluated = {}
-local built = program.compile(described, evaluate.programProfile(core, {module = NAME, path = PATH}, evaluated))
-local lowered = program.compile(recordfactory.describe(checked(), NAME), tagged.forVersion(8))
-
--- The graphs of the fixture's functions by name.
-local function byName(complete)
-    local out = {}
-    for index, owner in ipairs(complete.catalog.owners) do
-        if owner.kind == "function" and owner.scope.name == NAME then
-            out[owner.name] = complete.graphs[index]
-        end
-    end
-
-    return out
-end
-
--- How many of graph `g`'s operations are `op`, a terminator counted by kind.
-local function count(g, op)
-    local n = 0
-    for _, block in ipairs(g.blocks) do
-        for _, name in ipairs(block.op) do
-            if name == op then
-                n = n + 1
-            end
-        end
-        if block.term and block.term.kind == op then
-            n = n + 1
-        end
-    end
-
-    return n
-end
+local built = program.compile(described, route.profile())
 
 function M.theCoreFormRefusesNothing()
     for _, reasons in pairs(refused) do
@@ -149,46 +91,14 @@ function M.theCoreFormRefusesNothing()
     end
 end
 
-function M.everyFunctionOwnerIsBuiltByTheEvaluator()
+function M.everyFunctionOwnerIsBuilt()
     local functions = 0
     for _, owner in ipairs(built.catalog.owners) do
         if owner.kind == "function" and owner.scope.name == NAME then
             functions = functions + 1
-            test.eq(evaluated[owner.id], true, owner.name .. ": " .. tostring(evaluated[owner.id]))
         end
     end
-    assert(functions >= 8, "the fixture's functions: " .. functions)
-end
-
--- As the real build makes the module's piece, every function's graph is
--- the evaluator's and passes the gates functiongraph's does.
-function M.everyFunctionPassesTheBuildsGates()
-    local piece
-    for _, made in ipairs(
-        corepiece.compile(recordfactory.describe(checked(), NAME), tagged.forVersion(corepiece.VERSION))
-    ) do
-        if made.module.name == NAME then
-            piece = made
-        end
-    end
-    assert(piece, "the module's piece")
-    for at, owner in ipairs(piece.owners) do
-        local route = piece.routes[at]
-        if route ~= false then
-            test.eq(
-                route,
-                true,
-                tostring(owner.key) .. ": " .. (type(route) == "table" and table.concat(route, "; ") or tostring(route))
-            )
-        end
-    end
-end
-
--- The fixture's route summary, as a build records it, reports nothing
--- through functiongraph.
-function M.theRouteSummaryReportsNoFunctiongraph()
-    local summary = routedWhole(pieceOf(checked(), NAME), "peSyntax")
-    assert(summary.evaluator >= 50, "the fixture's functions: " .. summary.evaluator)
+    assert(functions >= 50, "the fixture's functions: " .. functions)
 end
 
 function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
@@ -198,66 +108,23 @@ function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
     semantic.semantic(contracts.normalize(built, 8))
 end
 
--- Each function requires what functiongraph's graph of it does, and calls
--- and reads no more.
-function M.functionsCallAsFunctiongraphsDo()
-    local mine, theirs = byName(built), byName(lowered)
-    for name, g in pairs(theirs) do
-        assert(mine[name] ~= nil, name .. " is built")
-        test.eq(count(mine[name], "Require"), count(g, "Require"), name .. " Require")
-        for _, op in ipairs({"LibCall", "invoke", "GetIdx", "SetIdx"}) do
-            local made, theirs = count(mine[name], op), count(g, op)
-            assert(made <= theirs, name .. " " .. op .. ": " .. made .. " over " .. theirs)
-        end
-    end
-end
-
 -- Arguments plucked from a dotted path read the path once, before its
--- fields, as functiongraph's operands stage them.
+-- fields.
 function M.pluckedPathsAreReadOnce()
-    local mine, theirs = byName(built), byName(lowered)
-    test.eq(count(theirs.pluckedPath, "GetIdx"), 3)
-    test.eq(count(mine.pluckedPath, "GetIdx"), 3)
+    test.eq(graphops.count(graphops.named(built, NAME).pluckedPath, "GetIdx"), 3)
 end
 
--- The operations each construct among other operands becomes are those
--- functiongraph makes of it, block for block.
-function M.operandsAreBuiltAsFunctiongraphBuildsThem()
-    local mine, theirs = byName(built), byName(lowered)
-    for _, name in ipairs({
-        "safeField",
-        "safeKey",
-        "safeComputed",
-        "safeCalled",
-        "safeSummed",
-        "safeClosed",
-        "safeEffects",
-        "safeResults",
-        "interpolated",
-        "dedented",
-        "folded",
-        "namedArea",
-        "plucked",
-        "pluckedPath",
-        "guarded",
-        "exits"
-    }) do
-        test.eq(#mine[name].blocks, #theirs[name].blocks, name .. " blocks")
-        for _, op in ipairs({"LibCall", "invoke", "GetIdx", "branch", "Eq"}) do
-            test.eq(count(mine[name], op), count(theirs[name], op), name .. " " .. op)
-        end
-    end
+-- What each construct among other operands becomes.
+function M.operandsAreStagedInOrder()
+    local graphs = graphops.named(built, NAME)
+    graphops.hold(graphs, {"blocks", "LibCall", "invoke", "GetIdx", "branch", "Eq"}, {safeField = "3 0 0 1 1 1", safeKey = "3 0 0 1 1 1", safeComputed = "4 0 1 1 1 1", safeCalled = "4 0 1 0 1 1", safeSummed = "4 0 1 1 1 1", safeClosed = "4 0 1 1 1 1", safeEffects = "7 0 2 1 2 2", safeResults = "4 0 1 0 1 1", interpolated = "1 6 0 0 0 0", dedented = "1 0 0 0 0 0", folded = "1 0 0 0 0 0", namedArea = "2 0 1 0 0 0", plucked = "2 0 1 2 0 0", pluckedPath = "2 0 1 3 0 0", guarded = "8 0 0 0 3 1", exits = "5 0 2 1 1 0"})
     -- An optional read tests its receiver once, as the profile's `isNil`.
-    for _, name in ipairs({"safeField", "safeKey", "safeComputed"}) do
-        test.eq(count(mine[name], "Not"), count(theirs[name], "Not"), name .. " Not")
-        test.eq(count(mine[name], "Nil"), count(theirs[name], "Nil"), name .. " Nil")
-    end
+    graphops.hold(graphs, {"Not", "Nil"}, {safeField = "1 2", safeKey = "1 2", safeComputed = "1 2"})
 end
 
 -- A sendable literal the catalog outlined, its definition at the module's
 -- level and an export handed to a call are the worker lanes' to make, as
--- the profile makes them: the evaluator builds each owner, and each calls
--- the lanes as functiongraph's graph of it does.
+-- the profile makes them: each owner that holds one calls the lanes.
 function M.sendableClosuresAreMadeAsTheProfileMakesThem()
     local LANES = "module nupp.runtime.workerlanes\n\nlocal outlines: {[string]: any} = {}\n\n"
         .. "export function define(moduleName: string, member: string, count: integer, fn: any, source: boolean?): nil\n"
@@ -276,32 +143,25 @@ function M.sendableClosuresAreMadeAsTheProfileMakesThem()
         .. "local plain: @sendable function(string): string = |value: string| -> value .. \"!\"\n\n"
         .. "export const result = handed(\"a\") .. prefixed(\"b\")(\"c\") .. plain(\"d\")\n"
 
-    local function sources()
-        return checkedSources({
+    local lanes = program.compile(
+        recordfactory.describe(checkedSources({
             {name = "nupp.runtime.workerlanes", path = "=workerlanes.nupp", text = LANES},
             {name = "pesendablejobs", path = "=pesendablejobs.nupp", text = JOBS},
             {name = "pesendable", path = "=pesendable.nupp", text = ENTRY}
-        })
-    end
-
-    local summary = routedWhole(pieceOf(sources(), "pesendable"), "pesendable")
-    test.eq(summary.evaluator, 5)
-    local routed = program.compile(recordfactory.describe(sources(), "pesendable"), route.profile(tagged.forVersion(8)))
-    local plain = program.compile(recordfactory.describe(sources(), "pesendable"), tagged.forVersion(8))
-    local sites = 0
-    for index, owner in ipairs(plain.catalog.owners) do
+        }), "pesendable"),
+        route.profile()
+    )
+    local functions, calls = 0, 0
+    for index, owner in ipairs(lanes.catalog.owners) do
         if owner.scope.name == "pesendable" then
-            local mine, theirs = routed.graphs[index], plain.graphs[index]
-            graph.verify(mine)
-            test.eq(#mine.blocks, #theirs.blocks, tostring(owner.name) .. " blocks")
-            for _, op in ipairs({"LibCall", "invoke", "GetIdx", "Closure"}) do
-                test.eq(count(mine, op), count(theirs, op), tostring(owner.name) .. " " .. op)
-            end
-            sites = sites + count(mine, "invoke")
+            graph.verify(lanes.graphs[index])
+            functions = functions + (owner.kind == "function" and 1 or 0)
+            calls = calls + graphops.count(lanes.graphs[index], "invoke")
         end
     end
+    test.eq(functions, 5)
     -- Two definitions, two sites and an export named, besides the calls.
-    assert(sites >= 5, "the lanes' calls: " .. sites)
+    test.eq(calls, 11, "the lanes' calls")
 end
 
 -- An or-exit among other operands whose operand is known branches as it is
@@ -310,21 +170,16 @@ function M.aKnownOrExitAmongOperandsStillBranches()
     local source = "module peknownexit\n\nlocal function area(x: integer, y: integer): integer\n"
         .. "    return x * y\nend\n\nlocal function stays(): integer?\n    local some: integer? = 5\n\n"
         .. "    return area(2, some or return)\nend\n\nexport const result = stays()\n"
-    local function sources()
-        return checkedSources({{name = "peknownexit", path = "=peknownexit.nupp", text = source}})
-    end
-
-    routedWhole(pieceOf(sources(), "peknownexit"), "peknownexit")
-    local routed = program.compile(
-        recordfactory.describe(sources(), "peknownexit"),
-        route.profile(tagged.forVersion(8))
+    local known = program.compile(
+        recordfactory.describe(checkedSources({{name = "peknownexit", path = "=peknownexit.nupp", text = source}}), "peknownexit"),
+        route.profile()
     )
-    for index, owner in ipairs(routed.catalog.owners) do
+    for index, owner in ipairs(known.catalog.owners) do
         if owner.name == "stays" then
-            test.eq(count(routed.graphs[index], "branch"), 1)
+            test.eq(graphops.count(known.graphs[index], "branch"), 1)
         end
     end
-    semantic.semantic(contracts.normalize(routed, 8))
+    semantic.semantic(contracts.normalize(known, 8))
 end
 
 -- Named and plucked arguments are the positional list the checker bound
@@ -376,7 +231,7 @@ function M.operandsDesugarToTheirCoreForms()
 end
 
 -- A foreign struct's construction, which the catalog records no call site
--- for, is the profile's to lower, as functiongraph lowers it.
+-- for, is the profile's to lower.
 function M.foreignStructsAreConstructedAsTheProfileDoes()
     local source = "module pestructs\n\ncdef struct Pair\n    a: uint64\n    b: uint64\nend\n\n"
         .. "local function made(x: uint64): uint64\n    local p = Pair(x, 2ULL)\n    return p.a + p.b\nend\n\n"
@@ -386,17 +241,9 @@ function M.foreignStructsAreConstructedAsTheProfileDoes()
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, "=pestructs.nupp", env, {moduleName = "pestructs", strict = false})
     local input = {name = "pestructs", path = "=pestructs.nupp", parsed = parsed, diagnostics = diagnostics}
-    for _, made in ipairs(
-        corepiece.compile(recordfactory.describe({input}, "pestructs"), tagged.forVersion(corepiece.VERSION))
-    ) do
-        if made.module.name == "pestructs" then
-            for at, owner in ipairs(made.owners) do
-                if made.routes[at] ~= false then
-                    test.eq(made.routes[at], true, tostring(owner.key))
-                end
-            end
-        end
-    end
+    local complete = program.compile(recordfactory.describe({input}, "pestructs"), route.profile())
+    local made = assert(graphops.named(complete, "pestructs").made, "made is not built")
+    graph.verify(made)
 end
 
 -- A decimal unsigned literal past the int64 range is its 64-bit word.

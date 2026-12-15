@@ -306,7 +306,6 @@ local function lowerCoreGroup(
     local corepiece = require("nupp.compiler.vm.corepiece")
     local keptcatalog = require("nupp.core.keptcatalog")
     local piecestore = require("nupp.core.piecestore")
-    local tagged = require("nupp.compiler.vm.taggedprofile")
     local kinds: {[string]: string} = {}
     for name, kind in pairs(program.ready) do
         kinds[name] = kind
@@ -326,7 +325,7 @@ local function lowerCoreGroup(
         assert(keptcatalog.keepsWitnesses(record, witnesses), "reflection witnesses changed for core module " .. name)
         record.witnesses = witnesses
     end
-    local built = corepiece.compile(catalog, tagged.forVersion(program.version), kinds, checked)
+    local built = corepiece.compile(catalog, kinds, checked)
     local pieces: {[string]: string} = {}
     for index, module in ipairs(catalog.modules) do
         if built[index] ~= nil then
@@ -945,10 +944,9 @@ end
 -- the lane's other modules, so none of those is lowered here.
 local function prepareColdCore(preparation: any, dynamic: boolean, lowered: {string}): (any, any)
     local corepiece = require("nupp.compiler.vm.corepiece")
-    local tagged = require("nupp.compiler.vm.taggedprofile")
     local catalog = preparation.catalog
     catalog.dynamicRequires = dynamic
-    local state = corepiece.program(catalog, tagged.forVersion(preparation.version))
+    local state = corepiece.program(catalog)
     local lowering: {[string]: boolean} = {}
     for _, name in ipairs(lowered) do
         assert(preparation.assigned[name], "cold lane was not assigned " .. name)

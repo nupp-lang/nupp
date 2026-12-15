@@ -1,9 +1,7 @@
 module nupp.core.catalogpelibrary
 
 -- A library held as a value, built by the partial evaluator: a guest graph
--- reads the library by its name, as functiongraph does, where its members
--- still fold. Case peLibraryLowered builds the same program through
--- functiongraph alone, and both answer the same result. No in-process
+-- reads the library by its name, where its members still fold. No in-process
 -- catalog carries the library projections, so the core alone runs this.
 
 -- A table holding a library.

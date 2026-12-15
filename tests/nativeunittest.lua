@@ -1,6 +1,6 @@
 local test = require("assert")
 local unit = require("nupp.compiler.vm.nativeunit")
-local lower = require("nupp.compiler.vm.lower")
+local units = require("nupp.compiler.pe.units")
 local profile = require("nupp.compiler.vm.nativegraph")
 local graph = require("nupp.compiler.vm.graph")
 local physical = require("nupp.compiler.vm.nativephysical")
@@ -88,7 +88,7 @@ local function refuses(call, text)
 end
 
 local function compile(s, owner)
-    local g = lower.functionGraph(owner, s.options(owner, "leaf"), profile)
+    local g = units.graph(owner, s.options(owner, "leaf"), profile)
     graph.verify(g)
     return g
 end
@@ -383,21 +383,21 @@ function M.copiedOptionsAndForeignOwnersDoNotAcquireUnitAuthority()
         end
         refuses(
             function()
-                lower.functionGraph(fn, copied, profile)
+                units.graph(fn, copied, profile)
             end,
             "issued unit options required"
         )
         local foreign = other.module("model").functions.identity
         refuses(
             function()
-                lower.functionGraph(foreign, issued, profile)
+                units.graph(foreign, issued, profile)
             end,
             "options owner differs"
         )
         issued.helperModules = {unregistered = true}
         refuses(
             function()
-                lower.functionGraph(fn, issued, profile)
+                units.graph(fn, issued, profile)
             end,
             "unit options changed"
         )
@@ -411,7 +411,7 @@ function M.copiedOptionsAndForeignOwnersDoNotAcquireUnitAuthority()
         })
         refuses(
             function()
-                lower.functionGraph(fn, issued, profile)
+                units.graph(fn, issued, profile)
             end,
             "unit options changed"
         )
@@ -420,7 +420,7 @@ function M.copiedOptionsAndForeignOwnersDoNotAcquireUnitAuthority()
         issued.physicalTarget = "wasm32-unknown-unknown"
         refuses(
             function()
-                lower.functionGraph(fn, issued, profile)
+                units.graph(fn, issued, profile)
             end,
             "unit options changed"
         )
@@ -537,7 +537,7 @@ function M.sourceChangeDuringConstructionRefusesBeforePublication()
         end
         refuses(
             function()
-                lower.functionGraph(fn, s.options(fn, "leaf"), instrumented)
+                units.graph(fn, s.options(fn, "leaf"), instrumented)
             end,
             "sealed source changed"
         )

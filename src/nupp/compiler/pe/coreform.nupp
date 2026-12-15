@@ -918,10 +918,10 @@ local function assignment(st: any, out: {any}, stat: any): nil
         return
     end
     -- Every target's place, then every value, then the writes, the last
-    -- target's first: a place written twice keeps its leftmost value, as
-    -- Lua and `functiongraph` leave it. A variable a place names is read
-    -- where the place stands: a later target may assign it, and a call in a
-    -- later place or in a value may too.
+    -- target's first: a place written twice keeps its leftmost value, as Lua
+    -- leaves it. A variable a place names is read where the place stands: a
+    -- later target may assign it, and a call in a later place or in a value may
+    -- too.
     local targets: {any} = {}
     for i, node in ipairs(stat.targets) do
         targets[i] = place(st, out, node, true, true)
@@ -1500,8 +1500,8 @@ local function memberName(stat: any): string
 end
 
 -- `function a.b:c()` in a body: a closure stored in field `c` of the table
--- `a.b` names, which the tagged profile makes and stores as `functiongraph`
--- does. A method's receiver is its implicit first parameter.
+-- `a.b` names, which the tagged profile makes and stores. A method's receiver
+-- is its implicit first parameter.
 local function memberFunction(st: any, out: {any}, stat: any): nil
     local path = stat.name
     local base = path.base
@@ -1560,8 +1560,8 @@ local function recordValued(stat: any): boolean
 end
 
 -- The records nested in record declaration `stat`, each declared before it,
--- innermost first, so its table can publish their constructors by name and
--- its methods capture them, as `functiongraph` declares them.
+-- innermost first, so its table can publish their constructors by name and its
+-- methods capture them.
 local function nestedRecords(st: any, out: {any}, stat: any): nil
     for _, entry in ipairs(stat.entries or {}) do
         if constructions.nestedRecord(entry) then
@@ -1723,9 +1723,9 @@ local function statement(st: any, out: {any}, stat: any): nil
     elseif kind == "funcStmt" and stat.name.base and #stat.name > 1 then
         memberFunction(st, out, stat)
     elseif kind == "funcStmt" and stat.name.base then
-        -- `function f()` naming a local declared before it assigns that
-        -- local, which closures made since may already hold. Naming none, it
-        -- declares the name here, as the checker and `functiongraph` read it.
+        -- `function f()` naming a local declared before it assigns that local,
+        -- which closures made since may already hold. Naming none, it declares
+        -- the name here, as the checker reads it.
         local token = stat.name.base
         local definition = token.definition
         if definition == nil then
@@ -1938,8 +1938,8 @@ local function declareRecord(st: any, decl: any): nil
     st.records[n] = shape
 end
 
--- `|x| -> e` answers every value of `e`, as `return e` does: the return of
--- the checked return statement `functiongraph` makes of it.
+-- `|x| -> e` answers every value of `e`, as `return e` does: the return of a
+-- checked return statement.
 local function shortBody(st: any, body: any): {any}
     local node = {kind = "returnStmt", exprs = {body.expr}, body.expr}
     local values = {expression(st, body.expr)}

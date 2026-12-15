@@ -5,9 +5,7 @@ module nupp.core.catalogpeorexits
 -- tested and its error returned, and `or break` and `or continue` leaving
 -- a loop, each in a function that holds no owner and in one whose owners
 -- the exit releases. The initializer, lowered as any other, checks each
--- answer and the order the files closed in. Case peOrExitsLowered builds
--- the same program through functiongraph alone, and both answer the same
--- result.
+-- answer and the order the files closed in.
 const files = require("nupp.core.catalogpecleanupsfiles")
 
 -- A value of `t`, or nil and why not.

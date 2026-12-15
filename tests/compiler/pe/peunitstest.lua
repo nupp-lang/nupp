@@ -1,10 +1,10 @@
 -- The runtime's native units built by the partial evaluator
 -- (nupp.compiler.pe.units): every unit of the runtime's service closure is
 -- lowered through `units.graph`, which the evaluator builds, verifies and
--- selects under the owned backend and answers as the unit `functiongraph`
--- builds of the same function does, this suite's differential. A unit the
--- evaluator refuses is an error, and the route summary records that the
--- evaluator built each unit.
+-- selects under the owned backend. Every unit runs on the backend's
+-- reference interpreter, and the units of this suite's own answer what
+-- their source says, worked out here. A unit the evaluator refuses is an
+-- error that names it.
 local test = require("assert")
 local paths = require("helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
@@ -15,16 +15,15 @@ local basegraph = require("nupp.compiler.vm.nativegraph")
 local cleanup = require("nupp.compiler.vm.nativecleanup")
 local sink = require("nupp.compiler.s0.nativegraph")
 local fs = require("nupp.compiler.fs")
-local lower = require("nupp.compiler.vm.lower")
 local oracle = require("nupp.compiler.s0.oracle")
 local M = {}
 
 -- Units of this suite's own, built in the runtime's session.
 local FIXTURE = "nupp.runtime.core.peunits"
 local FIXTURE_PATH = paths.root .. "/tests/compiler/pe/units/nupp/runtime/core/peunits.nupp"
--- Units neither lowering builds, with what the evaluator refuses each for
--- and where, as a pattern: one reads a foreign function as a value, and the
--- rest do what `functiongraph` refuses of a unit.
+-- Units the evaluator refuses, with what it refuses each for and where, as a
+-- pattern: one reads a foreign function as a value, and the rest do what the
+-- native profile or its verifier refuses of a unit.
 local UNGUARDED = "^evaluate: unsupported physical graph the verifier refuses %(native physical: nonnull occurrence lacks graph null guard%)"
 local REBOUND = "^evaluate: unsupported assignment the native profile refuses %(physical assignment changes checked type, roots or local origin%) in "
 local UNBUILT = {
@@ -100,14 +99,12 @@ local FIXTURE_ROOTS = {
 -- them, so this suite does. The second holds owners.
 local CONSTRUCTS = {"nupp.runtime.core.cellservice.construct", "nupp.runtime.core.heapentry.run"}
 
-local REPORT = paths.root .. "/build/pe-units-measure.md"
-
-local routed
+local made
 
 -- Every unit of the runtime lowered once, as the unit runner lowers it.
 local function runtime()
-    if routed ~= nil then
-        return routed
+    if made ~= nil then
+        return made
     end
     local fixtures, roots, handlers = guestbuild.runtimeUnits(paths.root, false)
     local entered = {}
@@ -131,7 +128,7 @@ local function runtime()
     local scoped = cleanup.profile(basegraph)
     local owners = service.owners(built.catalog)
     local resolved = {}
-    local routedOwners = {}
+    local builtOwners = {}
     local unbuilt = {}
     for _, owner in ipairs(owners) do
         local name = owner.scope.name .. "." .. owner.name
@@ -142,65 +139,25 @@ local function runtime()
             unbuilt[owner.name] = {owner = owner, options = options, profile = profile}
             goto continue
         end
-        routedOwners[#routedOwners + 1] = owner
+        builtOwners[#builtOwners + 1] = owner
         resolved[name] = {graph = units.graph(owner, options, profile), owner = owner, options = options}
         resolved[name].profile = profile
         ::continue::
     end
-    owners = routedOwners
-    routed = {built = built, owners = owners, resolved = resolved, summary = units.summary(owners)}
-    routed.unbuilt = unbuilt
-    routed.roots = entered
+    made = {built = built, owners = builtOwners, resolved = resolved}
+    made.unbuilt = unbuilt
+    made.roots = entered
 
-    return routed
+    return made
 end
 
-function M.everyUnitTakesOnePathAndTheSummaryCountsThem()
+-- The closure is the runtime's own: every function it is entered at is one
+-- of the units built, and none is refused (`units.graph` raises).
+function M.everyRuntimeEntryIsAmongTheUnitsBuilt()
     local r = runtime()
-    local made = r.summary
-    test.eq(made.format, units.FORMAT)
-    test.eq(made.units, #r.owners, "every unit is routed")
-    test.eq(made.evaluator + made.functiongraph, made.units)
-    local reasoned = 0
-    for _, reason in ipairs(made.reasons) do
-        reasoned = reasoned + reason.count
-    end
-    test.eq(reasoned, made.functiongraph, "every unit functiongraph built has one reason")
-    local lines = {
-        "# Runtime units by lowering",
-        "",
-        (
-            "%d of %d units through the evaluator, %d through functiongraph."
-        ):format(made.evaluator, made.units, made.functiongraph),
-        "",
-        "| Units | Refusal |",
-        "| ---: | --- |"
-    }
-    for _, reason in ipairs(made.reasons) do
-        lines[#lines + 1] = ("| %d | %s |"):format(reason.count, (reason.reason:gsub("|", "\\|"):gsub("\n", " ")))
-    end
-    fs.mkdir(paths.root .. "/build")
-    fs.writeFile(REPORT, table.concat(lines, "\n") .. "\n")
-    fs.writeFile(paths.root .. "/build/pe-units-measure.json", require("serde.json").encodevalue(made))
-    -- The evaluator builds every unit of the runtime. A count of built
-    -- units would move with every unit the runtime gains or loses, so the
-    -- test names each unit the evaluator refuses instead, and there is none.
-    local problems = {}
-    local seen = {}
-    for _, unit in ipairs(made.list) do
-        seen[unit.name] = true
-        if unit.path ~= "evaluator" then
-            problems[#problems + 1] = unit.name .. ": the evaluator refuses it: " .. tostring(unit.reason)
-        end
-    end
-    table.sort(problems)
-    assert(#problems == 0, "the evaluator does not build every unit:\n  " .. table.concat(problems, "\n  "))
-    test.eq(made.functiongraph, 0, "no unit is functiongraph's")
-    test.eq(made.evaluator, made.units, "the evaluator builds every unit")
-    -- The closure is the runtime's own: every function it is entered at is
-    -- one of the units counted.
+    assert(#r.roots > 0, "the runtime is entered nowhere")
     for _, root in ipairs(r.roots) do
-        assert(seen[root], root .. " is not among the routed units")
+        assert(r.resolved[root], root .. " is not among the units built")
     end
 end
 
@@ -208,7 +165,6 @@ function M.evaluatedUnitsVerifyAndSelect()
     local r = runtime()
     local context = r.built.session.module("nupp.runtime.core.context")
     for _, owner in ipairs(r.owners) do
-        if units.taken(owner) == true then
             local name = owner.scope.name .. "." .. owner.name
             local item = r.resolved[name]
             local ok, problem = pcall(graph.verify, item.graph)
@@ -222,7 +178,6 @@ function M.evaluatedUnitsVerifyAndSelect()
                 owner.nativeABI == "handler" and context or nil
             )
             assert(selected, name .. ": " .. tostring(why))
-        end
     end
 end
 
@@ -303,9 +258,8 @@ local VARIANTS, POLICIES = 8, 4
 local FAILING = 4
 local FAILING_VARIANTS = {1, 5}
 
--- The steps a run is given, and the steps both lowerings are given again
--- where only one of them ended within those, or where no run of a unit
--- did: a loop over the whole image ends at its bounds.
+-- The steps a run is given, and the steps a unit is given where no run of it
+-- ended within those: a loop over the whole image ends at its bounds.
 local FUEL, LONG_FUEL = 20000, 2000000
 
 -- The memory below the stack a run left, as the bytes it changed in `base`,
@@ -329,7 +283,7 @@ end
 -- answering by `policy` (zero, one, an address that moves on with each call, or a word
 -- of all ones), over the memory `base`: its status and result, the calls it made with
 -- their arguments, in order, and the memory below the stack it left. A stack address
--- reads as "stack", since two lowerings lay their slots out apart. Under a policy past
+-- reads as "stack", wherever the unit's slots are laid out. Under a policy past
 -- `POLICIES`, `status` is the offset of the status in the unit's scope, and the third
 -- answer is whether the call that fails was made.
 local function behaviour(machine, variant, policy, base, fuel, status)
@@ -385,66 +339,14 @@ local function selected(r, name, g)
     return sink.compilerGraph(g, owner.name, owner, r.resolved, owner.nativeABI == "handler" and context or nil).machine
 end
 
--- The unit `functiongraph` builds of the function the evaluator built as
--- `name`, selected.
-local function reference(r, name)
-    local item = r.resolved[name]
-
-    return selected(r, name, lower.functionGraph(item.owner, item.options, item.profile))
-end
-
-local PARTS = {"status", "result", "calls", "memory"}
-
--- What a run did, for a failure: its status, result and calls, cut short,
--- the number of bytes it changed, and where it first differs from `other`,
--- the same run of the other lowering: the part, and that part of this run
--- from the first character that differs. A difference in memory alone, or
--- past where the calls are cut, is shown by that.
-local function describe(text, other)
-    local mine, theirs = {}, {}
-    for part in (text .. "\n"):gmatch("(.-)\n") do
-        mine[#mine + 1] = part
-    end
-    for part in (other .. "\n"):gmatch("(.-)\n") do
-        theirs[#theirs + 1] = part
-    end
-    local head = table.concat(mine, "; ", 1, 3)
-    local out = #head > 600 and head:sub(1, 600) .. "..." or head
-    out = out .. "; " .. select(2, mine[4]:gsub("=", "")) .. " bytes changed"
-    for index, name in ipairs(PARTS) do
-        local a, b = mine[index], theirs[index]
-        if a ~= b then
-            local at = 1
-            while at <= #a and a:byte(at) == b:byte(at) do
-                at = at + 1
-            end
-            -- From the start of the call or byte the difference is in.
-            local from = at
-            while from > 1 and a:sub(from - 1, from - 1) ~= " " do
-                from = from - 1
-            end
-            local rest = a:sub(from, from + 119)
-
-            return ("%s; %s differs first at character %d: %s"):format(out, name, at, rest == "" and "(ends)" or rest)
-        end
-    end
-
-    return out
-end
-
--- Every unit the evaluator builds answers as `functiongraph`'s unit of the
--- same function does: the same result, the same calls with the same
--- arguments in the same order, and the same memory, for each set of
--- arguments and each way its callees answer, over each memory image. A unit
--- is compared wherever
--- both run to an end, which a failed load or a trap is, and a run only one
--- of them ends is a difference.
-function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
+-- Every unit runs: over each memory image, each set of arguments and each way
+-- its callees answer, at least one run of it ends, at a return, a transfer, a
+-- failed load or a trap, and no run reaches an instruction the interpreter
+-- does not have. What the runtime's units answer is the language's to show:
+-- every program of the suite runs on them.
+function M.everyUnitRunsToAnEnd()
     local r = runtime()
-    local compared, runs, skipped, differing, differs = 0, 0, {}, {}, {}
-    -- Runs neither lowering ended within `FUEL`, which compare nothing, and
-    -- the units that have one.
-    local unended, unendedUnits = 0, {}
+    local ran, endless = 0, {}
     -- Runs that answered, runs that made a call, runs that made more than
     -- one, and runs that left memory changed.
     local answered, calling, several, storing = 0, 0, 0, 0
@@ -452,163 +354,60 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
     local failing = 0
     for _, owner in ipairs(r.owners) do
         local name = owner.scope.name .. "." .. owner.name
-        if units.taken(owner) == true then
-            local mine = selected(r, name, r.resolved[name].graph)
-            local ok, theirs = pcall(reference, r, name)
-            assert(ok, name .. ": functiongraph does not build it: " .. tostring(theirs))
-            local ran, ended = 0, nil
-            -- Each run: its memory, arguments and callee policy.
-            local each = {}
-            for _, memory in ipairs(IMAGES) do
-                for variant = 1, VARIANTS do
-                    for policy = 1, POLICIES do
-                        each[#each + 1] = {memory, variant, policy}
-                    end
+        local machine = selected(r, name, r.resolved[name].graph)
+        -- Each run: its memory, arguments and callee policy.
+        local each = {}
+        for _, memory in ipairs(IMAGES) do
+            for variant = 1, VARIANTS do
+                for policy = 1, POLICIES do
+                    each[#each + 1] = {memory, variant, policy}
                 end
-            end
-            local status = nil
-            if r.resolved[name].profile ~= basegraph then
-                status = service.layout({g = r.resolved[name].graph}).offsets.error
-                for _, variant in ipairs(FAILING_VARIANTS) do
-                    for policy = POLICIES + 1, POLICIES + FAILING do
-                        each[#each + 1] = {IMAGES[2], variant, policy}
-                    end
-                end
-            end
-            for _, run in ipairs(each) do
-                local memory, variant, policy = run[1], run[2], run[3]
-                local a, result, failed = behaviour(mine, variant, policy, memory, nil, status)
-                local b = behaviour(theirs, variant, policy, memory, nil, status)
-                if (a == nil) ~= (b == nil) then
-                    a, result, failed = behaviour(mine, variant, policy, memory, LONG_FUEL, status)
-                    b = behaviour(theirs, variant, policy, memory, LONG_FUEL, status)
-                end
-                failing = failing + (a ~= nil and failed and 1 or 0)
-                ended = ended or a == nil and result.status or nil
-                if a == nil and b == nil then
-                    unended = unended + 1
-                    if unendedUnits[#unendedUnits] ~= name then
-                        unendedUnits[#unendedUnits + 1] = name
-                    end
-                elseif (a == nil) ~= (b == nil) then
-                    ran = ran + 1
-                    if not differs[name] then
-                        differs[name] = true
-                        differing[
-                            #differing + 1
-                        ] = (
-                            "%s (arguments %d, callees %d, memory of %s): only %s runs to an end"
-                        ):format(name, variant, policy, memory.name, a and "the evaluator's" or "functiongraph's")
-                    end
-                elseif a ~= nil then
-                    ran = ran + 1
-                    answered = answered + (result.status == oracle.OK and 1 or 0)
-                    calling = calling + (a:find("^[^\n]*\n[^\n]*\n[^\n]") and 1 or 0)
-                    local made = select(2, a:match("^[^\n]*\n[^\n]*\n([^\n]*)"):gsub("%(", ""))
-                    several = several + (made > 1 and 1 or 0)
-                    storing = storing + (a:find("\n[^\n]+$") and 1 or 0)
-                    if a ~= b and not differs[name] then
-                        -- The first run of a unit that differs says how.
-                        differs[name] = true
-                        differing[
-                            #differing + 1
-                        ] = (
-                            "%s (arguments %d, callees %d, memory of %s): evaluator [%s], functiongraph [%s]"
-                        ):format(name, variant, policy, memory.name, describe(a, b), describe(b, a))
-                    end
-                end
-            end
-            if ran == 0 and ended == oracle.FUEL then
-                -- No run ended within the steps the others need.
-                local a = behaviour(mine, 1, 1, IMAGES[1], LONG_FUEL)
-                local b = behaviour(theirs, 1, 1, IMAGES[1], LONG_FUEL)
-                if (a == nil) ~= (b == nil) then
-                    ran = 1
-                    differing[
-                        #differing + 1
-                    ] = (
-                        "%s (arguments 1, callees 1): only %s runs to an end"
-                    ):format(name, a and "the evaluator's" or "functiongraph's")
-                elseif a ~= nil then
-                    ran = 1
-                    if a ~= b then
-                        differing[
-                            #differing + 1
-                        ] = (
-                            "%s (arguments 1, callees 1, run long): evaluator [%s], functiongraph [%s]"
-                        ):format(name, describe(a, b), describe(b, a))
-                    end
-                end
-            end
-            if ran > 0 then
-                compared, runs = compared + 1, runs + ran
-            else
-                skipped[#skipped + 1] = name .. " (status " .. tostring(ended) .. ")"
             end
         end
+        local status = nil
+        if r.resolved[name].profile ~= basegraph then
+            status = service.layout({g = r.resolved[name].graph}).offsets.error
+            for _, variant in ipairs(FAILING_VARIANTS) do
+                for policy = POLICIES + 1, POLICIES + FAILING do
+                    each[#each + 1] = {IMAGES[2], variant, policy}
+                end
+            end
+        end
+        local ended = 0
+        for _, run in ipairs(each) do
+            local did, result, failed = behaviour(machine, run[2], run[3], run[1], nil, status)
+            assert(result.status ~= oracle.UNSUPPORTED, name .. " holds an instruction the interpreter does not have")
+            if did ~= nil then
+                ended = ended + 1
+                failing = failing + (failed and 1 or 0)
+                answered = answered + (result.status == oracle.OK and 1 or 0)
+                calling = calling + (did:find("^[^\n]*\n[^\n]*\n[^\n]") and 1 or 0)
+                local made = select(2, did:match("^[^\n]*\n[^\n]*\n([^\n]*)"):gsub("%(", ""))
+                several = several + (made > 1 and 1 or 0)
+                storing = storing + (did:find("\n[^\n]+$") and 1 or 0)
+            end
+        end
+        if ended == 0 and behaviour(machine, 1, 1, IMAGES[1], LONG_FUEL) == nil then
+            endless[#endless + 1] = name
+        end
+        ran = ran + ended
     end
-    fs.mkdir(paths.root .. "/build")
-    fs.writeFile(
-        paths.root .. "/build/pe-units-differential.md",
-        table.concat(
-            {
-                "# Evaluator-built units compared with functiongraph's",
-                "",
-                (
-                    "%d of %d evaluator-built units compared, over %d runs; %d not run to an end."
-                ):format(compared, r.summary.evaluator, runs, #skipped),
-                "",
-                (
-                    "%d runs answered, %d made a call, %d made more than one and %d changed memory; the rest ended at a failed load or a trap."
-                ):format(answered, calling, several, storing),
-                "",
-                failing .. " runs of scoped units had a call fail while the scope's backing was not retained.",
-                "",
-                (
-                    "%d runs of %d units ended in neither lowering within %d steps and compare nothing:"
-                ):format(unended, #unendedUnits, FUEL),
-                "",
-                table.concat(unendedUnits, "\n"),
-                "",
-                #skipped .. " units with no run that ended:",
-                "",
-                table.concat(skipped, "\n"),
-                "",
-                #differing .. " units differ:",
-                "",
-                table.concat(differing, "\n")
-            },
-            "\n"
-        ) .. "\n"
-    )
     print(
         (
-            "peunitstest: %d of %d evaluator-built units compared with functiongraph over %d runs, %d more ended in neither"
-        ):format(compared, r.summary.evaluator, runs, unended)
+            "peunitstest: %d units over %d runs that ended; %d answered, %d made a call, %d changed memory"
+        ):format(#r.owners, ran, answered, calling, storing)
     )
-    assert(
-        #differing == 0,
-        #differing .. " units differ from functiongraph's (all in build/pe-units-differential.md):\n" .. table.concat(
-            differing,
-            "\n",
-            1,
-            math.min(#differing, 20)
-        )
-    )
+    test.eq(#endless, 0, "units that ran to no end: " .. table.concat(endless, ", "))
     -- A scoped unit is run past its first status check: a run that makes a
     -- call often makes another.
-    assert(storing > 0, "no run changed memory, so none was compared")
-    assert(failing > 0, "no run had a call fail, so no release on a failure was compared")
+    assert(storing > 0, "no run changed memory")
+    assert(failing > 0, "no run had a call fail")
     assert(several * 3 > calling, "only " .. several .. " of " .. calling .. " calling runs made a second call")
-    assert(compared == r.summary.evaluator, #skipped .. " units ran to no end: " .. table.concat(skipped, ", "))
 end
 
 -- Unit `name`, which the evaluator builds, selected.
 local function evaluated(r, name)
-    local item = assert(r.resolved[name], "no unit " .. name)
-    assert(units.taken(item.owner) == true, name .. " is not the evaluator's: " .. tostring(units.taken(item.owner)))
-
-    return selected(r, name, item.graph)
+    return selected(r, name, assert(r.resolved[name], "no unit " .. name).graph)
 end
 
 local function fixture(r, name)
@@ -745,7 +544,6 @@ end
 -- with the kind of its value.
 local function operations(r, name)
     local item = r.resolved[FIXTURE .. "." .. name]
-    assert(units.taken(item.owner) == true, name .. " is not the evaluator's: " .. tostring(units.taken(item.owner)))
     local out = {}
     for _, block in ipairs(item.graph.blocks) do
         for at, op in ipairs(block.op) do
@@ -767,11 +565,10 @@ end
 
 -- A narrow variable written a literal and then a narrow field holds one
 -- kind, the literal being a constant of it: the evaluator builds the unit,
--- which answers as the field says and as `functiongraph`'s does.
+-- which answers as the field says.
 function M.aVariableWrittenALiteralAndAFieldKeepsItsKind()
     local r = runtime()
     local mine = fixture(r, "narrowWrittenTwice")
-    local theirs = reference(r, FIXTURE .. ".narrowWrittenTwice")
     local made = operations(r, "narrowWrittenTwice")
     assert(made:find(" NativeConstant:uint32 ", 1, true), made)
     local field = {}
@@ -779,14 +576,11 @@ function M.aVariableWrittenALiteralAndAFieldKeepsItsKind()
         field[256 + index] = 0
     end
     test.eq(0, answer(mine, 256, field), "a narrow field of zero")
-    test.eq(0, answer(theirs, 256, field), "a narrow field of zero")
     field[265] = 7
     test.eq(7, answer(mine, 256, field), "a narrow field of seven")
-    test.eq(7, answer(theirs, 256, field), "a narrow field of seven")
     -- The four bytes after the field are not the field's.
     field[269] = 1
     test.eq(7, answer(mine, 256, field), "a narrow field before other bytes")
-    test.eq(answer(theirs, 256, field), answer(mine, 256, field), "as functiongraph's")
 end
 
 -- What `machine` answers given `argument` and the calls it makes, each
@@ -807,24 +601,21 @@ local function called(machine, argument, word)
 end
 
 -- A literal given to a foreign function that takes 32 bits is a constant
--- of that kind, as `functiongraph` lowers it, beside the field the unit
--- loads.
+-- of that kind, beside the field the unit loads.
 function M.aLiteralIsAConstantOfTheThirtyTwoBitsItIsGivenTo()
     local r = runtime()
     local made = operations(r, "narrowLiteral")
     assert(made:find(" NativeConstant:int32 ", 1, true), made)
     local mine = called(fixture(r, "narrowLiteral"), 64, 9)
-    test.eq(mine, called(reference(r, FIXTURE .. ".narrowLiteral"), 64, 9))
-    assert(mine:find("," .. wordAt(64) .. ",1%)"), mine)
+    assert(mine:find("," .. wordAt(64) .. ",1%) %-> 9$"), mine)
 end
 
 -- A literal past the half the two kinds of 32 bits share is a constant of
--- the kind it is given to, as `functiongraph` lowers it: a negated one of
--- int32 and one above the half of uint32, given to a foreign function,
--- bound to a name, assigned to one and compared with a value. Each unit
--- answers as `functiongraph`'s does where its callees answer a small word
--- and where they answer a word of all ones, which a signed kind reads as
--- negative.
+-- the kind it is given to: a negated one of int32 and one above the half of
+-- uint32, given to a foreign function, bound to a name, assigned to one and
+-- compared with a value. Each unit is run where its callees answer a small
+-- word and where they answer a word of all ones, which a signed kind reads
+-- as negative.
 function M.aLiteralOfThirtyTwoBitsKeepsItsSign()
     local r = runtime()
     local wants = {
@@ -838,12 +629,6 @@ function M.aLiteralOfThirtyTwoBitsKeepsItsSign()
     for name, wanted in pairs(wants) do
         local made = operations(r, name)
         assert(made:find(wanted, 1, true), name .. ": " .. made)
-        local mine, theirs = fixture(r, name), reference(r, FIXTURE .. "." .. name)
-        for _, argument in ipairs({64, zero}) do
-            for _, word in ipairs({9, -1, -6}) do
-                test.eq(called(mine, argument, word), called(theirs, argument, word), name)
-            end
-        end
     end
 
     -- What each call was passed after the callee's address, and the answer.
@@ -866,8 +651,7 @@ function M.aLiteralOfThirtyTwoBitsKeepsItsSign()
 end
 
 -- A foreign function's result of 32 bits is read at that kind where a
--- cast widens it or a name holds it, as `functiongraph` reads it, and is
--- a word anywhere else.
+-- cast widens it or a name holds it, and is a word anywhere else.
 function M.aForeignResultOfThirtyTwoBitsIsReadAtThatKind()
     local r = runtime()
     local widened = operations(r, "narrowResult")
@@ -878,7 +662,6 @@ function M.aForeignResultOfThirtyTwoBitsIsReadAtThatKind()
     end
     for _, name in ipairs({"narrowResult", "narrowBinding", "narrowAssigned"}) do
         local mine = called(fixture(r, name), 64, 9)
-        test.eq(mine, called(reference(r, FIXTURE .. "." .. name), 64, 9), name)
         assert(mine:find("," .. wordAt(64) .. "%)"), mine)
     end
 end
@@ -921,34 +704,103 @@ function M.aMergedPointerIsReadPastTheBlockThatMergesIt()
         }),
         "the second link from the second turn on"
     )
-    -- More shapes of the same, each compared with `functiongraph`'s unit
-    -- run by run (`evaluatedUnitsAnswerAsFunctiongraphsDo`).
-    for _, name in ipairs({"mergedBeforeLoop", "mergedStoredAfterLoop", "swappedInLoop", "mergedInNestedLoops"}) do
-        local mine, theirs = fixture(r, name), reference(r, FIXTURE .. "." .. name)
+    -- More shapes of the same, each held to its source written out here.
+    local a, b = wordAt(first + 8), wordAt(second + 8)
+    local shapes = {
+        mergedBeforeLoop = function(count)
+            local chosen = count == 3 and b or a
+            return count * chosen + chosen
+        end,
+        -- The loop holds the second link once three turns are left.
+        mergedStoredAfterLoop = function(count)
+            return count + 1 + (count >= 3 and a or b)
+        end,
+        swappedInLoop = function(count)
+            local x, y, sum = a, b, 0
+            for _ = 1, count do
+                x, y = y, x
+                sum = sum + x
+            end
+
+            return sum + y
+        end,
+        mergedInNestedLoops = function(count)
+            local at, sum = a, 0
+            for outer = count, 1, -1 do
+                for inner = outer, 1, -1 do
+                    at = inner == 2 and b or at
+                    sum = sum + at
+                end
+                at = outer == 3 and a or at
+            end
+
+            return sum + at
+        end
+    }
+    for name, expected in pairs(shapes) do
         for count = 0, 4 do
-            test.eq(answers(mine, {64, count}), answers(theirs, {64, count}), name .. " of " .. count)
+            test.eq(expected(count), answers(fixture(r, name), {64, count}), name .. " of " .. count)
         end
     end
 end
 
+-- What fixture `name` answers given `arguments` over the image with `words`
+-- written at their addresses, each call of `within` run, and the memory it
+-- leaves.
+local function linked(r, name, arguments, words)
+    local memory = {bytes = table.move(image, 1, BYTES, 1, {}), stackBase = STACK}
+    for address, word in pairs(words) do
+        for byte = 0, 7 do
+            memory.bytes[address + byte + 1] = (word >> (byte * 8)) & 255
+        end
+    end
+    local machine, within = fixture(r, name), fixture(r, "within")
+    local hooks = {
+        call = function(import, _, passed)
+            assert(machine.importNames[import]:find("within$"), machine.importNames[import])
+            local result = oracle.run(within, passed, memory, {}, 1000)
+
+            return result.status, result.word, result.word2
+        end
+    }
+    local result = oracle.run(machine, arguments, memory, hooks, 1000)
+    test.eq(oracle.OK, result.status)
+
+    return result.word, function(address)
+        local word = 0
+        for byte = 7, 0, -1 do
+            word = word << 8 | memory.bytes[address + byte + 1]
+        end
+
+        return word
+    end
+end
+
 -- A pointer a field holds, bound to a name and given to a call in a later
--- block: the call's input lends no roots there, as none passes
--- `functiongraph`'s merge of the binding. Each such unit makes the calls
--- `functiongraph`'s does, run by run, and the runtime's two that do this
--- are the evaluator's.
+-- block: the call's input lends no roots there. Each such unit answers and
+-- writes what its source says, and the runtime's two that do this are built.
 function M.aPointerAFieldHoldsIsReadPastTheBlockThatLoadsIt()
     local r = runtime()
-    for _, name in ipairs({"fieldPastTest", "fieldPastTwoTests", "fieldInLoop"}) do
-        local mine, theirs = fixture(r, name), reference(r, FIXTURE .. "." .. name)
-        local calling = 0
-        for variant = 1, VARIANTS do
-            for policy = 1, POLICIES do
-                local a = behaviour(mine, variant, policy, IMAGES[1])
-                test.eq(a, behaviour(theirs, variant, policy, IMAGES[1]), name .. " of " .. variant .. ", " .. policy)
-                calling = calling + (a ~= nil and a:find("within%(") and 1 or 0)
-            end
-        end
-        assert(calling > 0, name .. " called nothing in any run")
+    -- A holder at 64 whose link is at 1024, and the link's words.
+    local held = {[64] = 1024, [72] = 10, [1032] = 3, [1040] = 100, [1048] = 200}
+    local word, at = linked(r, "fieldPastTest", {64, 8}, held)
+    test.eq(word, 11, "the count after")
+    test.eq(at(1040), 101, "the value of the row a word past the link")
+    test.eq(at(1032), 3)
+    local absent = {[64] = 0, [72] = 10}
+    test.eq((linked(r, "fieldPastTest", {64, 8}, absent)), 11, "no link")
+    word, at = linked(r, "fieldPastTwoTests", {64, 5}, held)
+    test.eq(word, 13, "the count and the link's value")
+    test.eq(at(1032), 13)
+    word, at = linked(r, "fieldPastTwoTests", {64, 128}, held)
+    test.eq(word, 10)
+    test.eq(at(1032), 10)
+    test.eq(at(1048), 210, "the value of the row two words past the link")
+    test.eq((linked(r, "fieldPastTwoTests", {64, 5}, absent)), 10, "no link")
+    -- A pair at 64 whose first link is at 1024.
+    for count = 0, 4 do
+        local odd, even = (count + 1) // 2, count // 2
+        test.eq((linked(r, "fieldInLoop", {64, count}, held)), odd * 100 + even * 3 + 100, "of " .. count)
     end
     evaluated(r, "nupp.runtime.vm.heap.retire")
     evaluated(r, "nupp.runtime.vm.heap.recycle")
@@ -976,25 +828,22 @@ end
 -- The first of the arguments of variant 1, a handler's pc.
 local HANDLER_PC = 64
 
--- What the two lowerings of handler `name` do with an instruction of each
--- opcode in `opcodes` at its pc, over each memory, operand bytes and callee
--- policy, compared run by run. Answers the runs that ended and the distinct
--- things they did.
+-- What handler `name` does with an instruction of each opcode in `opcodes`
+-- at its pc, over each memory, operand bytes and callee policy. Answers the
+-- runs that ended and the distinct things they did.
 local function handlerRuns(r, name, opcodes)
-    local mine, theirs = evaluated(r, name), reference(r, name)
+    local machine = evaluated(r, name)
     local ended, seen, distinct = 0, {}, 0
     for _, opcode in ipairs(opcodes) do
         for _, memory in ipairs(IMAGES) do
             for _, operands in ipairs({{1, 2, 3, 4, 5, 0, 0}, {0, 0, 0, 1, 0, 0, 0}}) do
                 local base = planted(memory, HANDLER_PC, {opcode, table.unpack(operands)})
                 for policy = 1, POLICIES do
-                    local a = behaviour(mine, 1, policy, base)
-                    local b = behaviour(theirs, 1, policy, base)
-                    test.eq(a, b, ("%s: opcode %d, callees %d, memory of %s"):format(name, opcode, policy, memory.name))
-                    if a ~= nil then
+                    local did = behaviour(machine, 1, policy, base)
+                    if did ~= nil then
                         ended = ended + 1
-                        if not seen[a] then
-                            seen[a], distinct = true, distinct + 1
+                        if not seen[did] then
+                            seen[did], distinct = true, distinct + 1
                         end
                     end
                 end
@@ -1005,11 +854,10 @@ local function handlerRuns(r, name, opcodes)
     return ended, distinct
 end
 
--- A unit of the handler ABI is the evaluator's: its transfers end it, a
--- call of its that fails leaves by the failure exit, and it answers as
--- `functiongraph`'s unit does for each opcode its instruction holds. The
--- step function is one, compared for every byte an opcode can be.
-function M.aHandlerIsBuiltAndTransfersAsFunctiongraphsDoes()
+-- A unit of the handler ABI ends in its transfers, a call of its that fails
+-- leaves by the failure exit, and each opcode its instruction holds does its
+-- own arm. The step function is one, run for every byte an opcode can be.
+function M.aHandlerIsBuiltAndEndsInItsTransfers()
     local r = runtime()
     local item = r.resolved[FIXTURE .. ".stepped"]
     test.eq(item.owner.nativeABI, "handler")
@@ -1019,6 +867,23 @@ function M.aHandlerIsBuiltAndTransfersAsFunctiongraphsDoes()
         kinds[block.term.kind] = true
     end
     assert(kinds.dispatch and kinds.enter and kinds.nativeFail, "the handler lacks a transfer")
+    local machine = evaluated(r, FIXTURE .. ".stepped")
+
+    local function did(opcode, policy)
+        local base = planted(IMAGES[1], HANDLER_PC, {opcode, 0, 0, 0, 0, 0, 0})
+        local made = assert(behaviour(machine, 1, policy, base), "opcode " .. opcode .. " runs to no end")
+
+        return made
+    end
+
+    local plain = did(0, 2)
+    for _, opcode in ipairs({4, 255}) do
+        test.eq(did(opcode, 2), plain, "opcode " .. opcode .. " only dispatches")
+    end
+    for _, opcode in ipairs({1, 2, 3}) do
+        assert(did(opcode, 2) ~= plain, "opcode " .. opcode .. " does not run its arm")
+    end
+    assert(did(1, 2):find("checked(" .. wordAt(136), 1, true), did(1, 2))
     local ended, distinct = handlerRuns(r, FIXTURE .. ".stepped", {0, 1, 2, 3, 4})
     assert(ended > 0 and distinct >= 4, "the handler's arms did " .. distinct .. " things")
     local every = {}
@@ -1028,7 +893,6 @@ function M.aHandlerIsBuiltAndTransfersAsFunctiongraphsDoes()
     local step = "nupp.runtime.core.gueststep.step"
     test.eq(r.resolved[step].owner.nativeABI, "handler")
     ended, distinct = handlerRuns(r, step, every)
-    print(("peunitstest: the step function compared over %d runs that did %d things"):format(ended, distinct))
     assert(distinct >= 64, "the step function's arms did only " .. distinct .. " things")
 end
 
@@ -1042,10 +906,9 @@ local RECORDING = {
     {"nupp.runtime.vm.collector.allocate", "allocRaw"}
 }
 
--- The operations a checked expression lowers to that both lowerings make
--- of it alike: calls, pointer offsets, views, addresses, field loads and
--- stores. Constants and comparisons are the evaluator's to fold and place,
--- and a return's releases and status checks differ by what each holds.
+-- The operations a checked expression lowers to: calls, pointer offsets,
+-- views, addresses, field loads and stores. Constants and comparisons are
+-- the evaluator's to fold and place.
 local SOURCE_OPERATIONS = {
     NativeLeafCall = true,
     PointerOffset = true,
@@ -1056,24 +919,26 @@ local SOURCE_OPERATIONS = {
     NativeWordCast = true
 }
 
--- How many times a service kept each source operation of graph `g`, by
--- checked node and operation.
+-- How many source operations a service kept of graph `g`, and how many the
+-- graph's blocks hold.
 local function sourceOperations(g)
-    local counts, total = {}, 0
+    local kept, held = 0, 0
     for _, row in ipairs(service.recordedOperations(g)) do
-        if SOURCE_OPERATIONS[row.op] and row.node.kind ~= "returnStmt" then
-            counts[row.node] = counts[row.node] or {}
-            counts[row.node][row.op] = (counts[row.node][row.op] or 0) + 1
-            total = total + 1
+        assert(type(row.node) == "table" and row.node.kind ~= nil, "a " .. row.op .. " kept under no checked node")
+        kept = kept + (SOURCE_OPERATIONS[row.op] and 1 or 0)
+    end
+    for _, block in ipairs(g.blocks) do
+        for _, op in ipairs(block.op) do
+            held = held + (SOURCE_OPERATIONS[op] and 1 or 0)
         end
     end
 
-    return counts, total
+    return kept, held
 end
 
 -- A unit whose service records its operations is the evaluator's: the
--- service is told of each operation under the checked node `functiongraph`
--- lowers it for, once each, and its proof of the staged return holds of
+-- service is told of each operation under its checked node, once each, and
+-- its proof of the staged return holds of
 -- the evaluator's closed graph and fails once that graph is changed.
 function M.aServiceThatRecordsItsOperationsProvesTheEvaluatorsGraph()
     local r = runtime()
@@ -1082,15 +947,9 @@ function M.aServiceThatRecordsItsOperationsProvesTheEvaluatorsGraph()
         evaluated(r, name)
         local item = r.resolved[name]
         assert(service.recordsOperations(item.graph), name .. " records nothing")
-        local mine, kept = sourceOperations(item.graph)
-        local theirs, wanted = sourceOperations(lower.functionGraph(item.owner, item.options, item.profile))
+        local kept, held = sourceOperations(item.graph)
         assert(kept > 0, name .. ": no source operation kept")
-        test.eq(kept, wanted, name .. ": source operations kept")
-        for node, ops in pairs(theirs) do
-            for op, count in pairs(ops) do
-                test.eq(mine[node] and mine[node][op], count, name .. ": " .. op .. " of a " .. node.kind)
-            end
-        end
+        test.eq(kept, held, name .. ": source operations kept")
         -- The proof holds of the graph as built, each time it is asked.
         service.verifyScope(item.graph)
         -- A call the proof names, replaced by one that looks the same.
@@ -1158,20 +1017,14 @@ function M.aScopedUnitThatReceivesAnOwnerIsRefusedButItsTerminal()
             end
         end
         if owns and item.profile ~= basegraph and owner.nativeABI == "leaf" then
-            local route = units.taken(owner)
-            if released then
-                assert(route ~= true, name .. " receives an owner it releases and the evaluator built it")
-                assert(tostring(route):find("evaluate: unsupported owner in a scoped unit", 1, true), tostring(route))
-            else
-                terminals = terminals + 1
-                assert(route == true, name .. " is not the evaluator's: " .. tostring(route))
-            end
+            assert(not released, name .. " receives an owner it releases and the evaluator built it")
+            terminals = terminals + 1
         end
     end
     assert(terminals > 0, "no scoped unit of the runtime takes an owner nothing releases")
 end
 
--- What `functiongraph` refuses of a unit the evaluator refuses too, and says where: a
+-- What the evaluator refuses of a unit, and that it says where: a
 -- foreign function read as a value, which is a callee and nothing else; a pointer used
 -- as a truth value; nil written to a word that may be nil, refused where it is written
 -- and not raised from the builder where the word is read; a cast of a pointer that may
@@ -1183,7 +1036,7 @@ end
 -- of 32 bits; a pointer to a struct of the frame assigned another's address, alone and
 -- beside another value; and a merged pointer read behind a nil test written with `not`.
 -- Every unit that is not refused so is named.
-function M.whatFunctiongraphRefusesOfAUnitIsRefused()
+function M.whatAUnitMayNotDoIsRefusedWhereItIsWritten()
     local r = runtime()
     local problems = {}
     for name, reason in pairs(UNBUILT) do
@@ -1193,9 +1046,6 @@ function M.whatFunctiongraphRefusesOfAUnitIsRefused()
             problems[#problems + 1] = "the evaluator built " .. name
         elseif not tostring(why):find(reason) then
             problems[#problems + 1] = name .. ": " .. tostring(why)
-        end
-        if pcall(lower.functionGraph, item.owner, item.options, item.profile) then
-            problems[#problems + 1] = "functiongraph builds " .. name
         end
     end
     table.sort(problems)
@@ -1225,7 +1075,6 @@ function M.aProvenScopedUnitReturnsAnEarlierBlocksValue()
     local item = assert(r.resolved[PROVEN], "no unit " .. PROVEN)
     assert(item.profile ~= basegraph, "the unit is not scoped")
     assert(not service.isUnitModule(item.owner.scope.name), "the unit's return is not proven")
-    assert(units.taken(item.owner) == true, PROVEN .. " is not the evaluator's: " .. tostring(units.taken(item.owner)))
     -- Its return is staged in a block after the call whose result it is.
     local calls, staged = nil, nil
     for id, block in ipairs(item.graph.blocks) do
@@ -1290,21 +1139,17 @@ local function calls(r, name, machine, answers, fails, retained)
     return table.concat(trace, " ") .. " -> " .. result.status
 end
 
--- The calls of fixture `name`, which the evaluator builds, and that they
--- are the calls of `functiongraph`'s unit of it.
+-- The calls unit `name` makes.
 local function releasedIn(r, name, answers, fails, retained)
-    local mine = calls(r, name, evaluated(r, name), answers, fails, retained)
-    test.eq(mine, calls(r, name, reference(r, name), answers, fails, retained), name)
-
-    return mine
+    return calls(r, name, evaluated(r, name), answers, fails, retained)
 end
 
 local function released(r, name, answers, fails, retained)
     return releasedIn(r, FIXTURE .. "." .. name, answers, fails, retained)
 end
 
--- A terminal the evaluator builds calls what `functiongraph`'s does, where
--- its call fails and where it does not, and releases nothing of its own.
+-- A terminal makes its one call, where the call fails and where it does not,
+-- and releases nothing of its own.
 local TERMINAL = "nupp.runtime.core.corestrings.close"
 
 function M.aTerminalReleasesNothingOfItsOwn()
@@ -1370,8 +1215,7 @@ end
 
 -- A unit that holds owners prepares its failure before it releases them:
 -- `heapentry.run`, whose arena is released where the root's start is
--- refused, retains the roots of its construct first, as the unit
--- `functiongraph` builds of it does.
+-- refused, retains the roots of its construct first.
 function M.aUnitThatHoldsOwnersRetainsItsRootsBeforeAFailureReleasesThem()
     local r = runtime()
     local answers = {range = 1, extent = 1 << 20, overlap = 0, base = 2048, start = 0}
@@ -1381,12 +1225,9 @@ end
 
 -- Nothing but the evaluator builds a unit of the runtime: a unit it
 -- refuses is an error that names the unit and says why, a fault of the
--- evaluator's own is raised as it is, and neither is hidden behind a unit
--- `functiongraph` builds.
+-- evaluator's own is raised as it is.
 function M.aUnitTheEvaluatorRefusesIsAnErrorThatNamesIt()
     local r = runtime()
-    test.eq(r.summary.functiongraph, 0, "a unit of the runtime is functiongraph's")
-    test.eq(#r.summary.reasons, 0)
     for name, reason in pairs(UNBUILT) do
         local item = r.unbuilt[name]
         local ok, why = pcall(units.graph, item.owner, item.options, item.profile)
@@ -1394,10 +1235,8 @@ function M.aUnitTheEvaluatorRefusesIsAnErrorThatNamesIt()
         local prefix = "unit " .. FIXTURE .. "." .. name .. " is not built: "
         test.eq(tostring(why):sub(1, #prefix), prefix)
         assert(tostring(why):sub(#prefix + 1):find(reason), tostring(why))
-        test.eq(units.taken(item.owner), nil, name .. " took a path")
     end
     local item = r.resolved[FIXTURE .. ".nullLoad"]
-    test.eq(units.taken(item.owner), true)
     -- A session with no checked tree of the unit's module: no refusal.
     local broken = setmetatable(
         {
@@ -1416,7 +1255,6 @@ function M.aUnitTheEvaluatorRefusesIsAnErrorThatNamesIt()
     assert(not ok, "a fault of the evaluator's was hidden")
     assert(tostring(why):find("core form: the module was not checked", 1, true), tostring(why))
     assert(not tostring(why):find("is not built", 1, true), tostring(why))
-    test.eq(units.taken(item.owner), true, "a fault leaves the unit's route as it was")
 end
 
 -- The reviewed heap services (`nativeframecontract.buildHeapServices`),
@@ -1440,7 +1278,6 @@ function M.theReviewedHeapServicesAreTheEvaluators()
     local count = 0
     for name, item in pairs(built.resolved) do
         count = count + 1
-        test.eq(units.taken(item.owner), true, name .. " is not the evaluator's")
         test.eq(service.isUnitOwner(item.owner), false, name .. " is not proven")
         local ok, problem = pcall(graph.verify, item.graph)
         assert(ok, name .. ": " .. tostring(problem))

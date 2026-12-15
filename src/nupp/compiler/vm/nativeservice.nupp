@@ -4072,16 +4072,14 @@ local function buildX64Startup(systemV: boolean): any
     local physical = require("nupp.compiler.vm.nativephysical")
     local input = unit.x64StartupProgram(startupOwner, context)
     local rootNode = input.parsed.root
-    local programName, taggedName, executableName = "programgraph", "taggedprofile", "coregraphexecutable"
+    local programName, executableName = "programgraph", "coregraphexecutable"
     local routeName = "route"
     local program: any = require("nupp.compiler.vm." .. programName)
-    local tagged: any = require("nupp.compiler.vm." .. taggedName)
     local executable: any = require("nupp.compiler.vm." .. executableName)
     local route: any = require("nupp.compiler.pe." .. routeName)
-    -- Lowered as a built program is: through the partial evaluator where it
-    -- builds the owner.
+    -- Lowered as a built program is.
     local programGraph = executable.fromChecked(
-        program.compile(program.describe({input}, input.name), route.profile(tagged.forVersion(8))),
+        program.compile(program.describe({input}, input.name), route.profile()),
         8
     )
     local entry = executable.checkedOwner(programGraph, programGraph.semantic.entry)

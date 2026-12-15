@@ -3,7 +3,7 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local schema = require("nupp.compiler.vm.coregraphschema")
@@ -26,7 +26,7 @@ local function source(text)
         assert(diagnostic.severity ~= "error", diagnostic.msg)
     end
     local catalog = program.describe({{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}, name)
-    local checked = program.compile(catalog, tagged)
+    local checked = program.compile(catalog, route.profile())
 
     return contracts.normalize(checked), checked
 end

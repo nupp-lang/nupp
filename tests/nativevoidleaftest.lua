@@ -4,9 +4,10 @@ local environment = require("nupp.compiler.project.env")
 local trivia = require("nupp.compiler.syntax.triviaarena")
 local G = require("nupp.compiler.vm.graph")
 local profile = require("nupp.compiler.vm.nativegraph")
-local lower = require("nupp.compiler.vm.lower")
+local units = require("nupp.compiler.pe.units")
 local fs = require("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
+local unitoptions = require("helpers.unitoptions")
 local M = {}
 
 local function checked(text)
@@ -18,7 +19,7 @@ local function checked(text)
     for _, diagnostic in ipairs(checker.check(parsed, path, env, {})) do
         assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
     end
-    local scope = {name = "nupp.test.voidleaf", path = path, functions = {}}
+    local scope = {name = "nupp.test.voidleaf", path = path, parsed = parsed, functions = {}}
     for _, block in ipairs(parsed.root.blocks) do
         for _, stat in ipairs(block.stats) do
             if stat.kind == "localFuncStmt" then
@@ -69,7 +70,7 @@ end
     for name, owner in pairs(owners) do
         local declaration = G.nativeLeafDeclaration(owner)
         assert(declaration.result == "nil")
-        local g = lower.functionGraph(owner, {abi = "leaf"}, profile)
+        local g = units.graph(owner, unitoptions.of(owner, {abi = "leaf"}), profile)
         assert(g.native.result == "nil" and g.native.abi == "leaf")
         local returns, calls = 0, 0
         for _, block in ipairs(g.blocks) do
@@ -99,7 +100,7 @@ local function consume(p: voidptr): nil return empty(p) end
     )
     rejects(
         function()
-            lower.functionGraph(owners.consume, {abi = "leaf"}, profile)
+            units.graph(owners.consume, unitoptions.of(owners.consume, {abi = "leaf"}), profile)
         end,
         "void leaf return must be empty or explicit nil"
     )
@@ -151,11 +152,11 @@ local function pointer(p: voidptr): voidptr return p end
     end
     rejects(
         function()
-            lower.functionGraph(owners.zero, {abi = "leaf"}, profile)
+            units.graph(owners.zero, unitoptions.of(owners.zero, {abi = "leaf"}), profile)
         end,
         "native parameter count"
     )
-    local pointer = lower.functionGraph(owners.pointer, {abi = "leaf"}, profile)
+    local pointer = units.graph(owners.pointer, unitoptions.of(owners.pointer, {abi = "leaf"}), profile)
     assert(pointer.native.result == "voidptr" and pointer.native.params[1] == "voidptr")
     assert(pointer.blocks[1].term.kind == "return" and pointer.blocks[1].term.value == 1)
     G.verify(pointer)
@@ -208,7 +209,7 @@ end
 function M.frozenClifRefusesVoidSignaturesAndCalls()
     local owners = checked([[local function empty(p: voidptr): nil return end]])
     local emitter = require("nupp.compiler.clif.graph")
-    local g = lower.functionGraph(owners.empty, {abi = "leaf"}, profile)
+    local g = units.graph(owners.empty, unitoptions.of(owners.empty, {abi = "leaf"}), profile)
     rejects(
         function()
             emitter.emit(g, {name = "empty"})

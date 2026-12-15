@@ -118,10 +118,9 @@ end
 
 local readIn: any
 
--- Whether `value` is a described parameter that merges in a block other
--- than `at`. Its descriptor names that one parameter, so a later block
--- reads the variable through a parameter of its own, with a descriptor of
--- its own, as `functiongraph` hands a pointer from block to block.
+-- Whether `value` is a described parameter that merges in a block other than
+-- `at`. Its descriptor names that one parameter, so a later block reads the
+-- variable through a parameter of its own, with a descriptor of its own.
 local function mergedElsewhere(s: any, at: integer, value: any): boolean
     return s.described ~= nil
         and not known(value)

@@ -1,9 +1,7 @@
 -- Records and tables through the partial evaluator: each function owner of a
--- checked program is built by the evaluator into the tagged guest graph
--- `functiongraph` builds through the tagged profile, the program compiles and
--- verifies whole, and the allocation-elimination graph passes remove the
--- records that do not escape from the evaluator's output as they do from
--- `functiongraph`'s.
+-- checked program is built by the evaluator into the tagged guest graph, the
+-- program compiles and verifies whole, and the allocation-elimination graph
+-- passes remove the records that do not escape.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -11,13 +9,13 @@ local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
 local recordfactory = require("helpers.recordfactory")
 local paths = require("helpers.paths")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
 local interpret = require("nupp.compiler.pe.interpret")
-local evaluate = require("nupp.compiler.pe.evaluate")
+local graphops = require("helpers.graphops")
 local M = {}
 
 local NAME = "perecords"
@@ -161,43 +159,13 @@ local function checked(text, name, path)
     return {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
 end
 
--- The program compiled twice from one checked parse: through the tagged
--- profile alone, and with its function owners built by the evaluator.
+-- The program compiled, with its core form.
 local function compiled(text)
     local input = checked(text)
     local core = coreform.desugar(input.parsed.root, PATH)
-    local lowered = program.compile(recordfactory.describe({input}, NAME), tagged.forVersion(8))
-    local evaluated = {}
     local p = recordfactory.describe({input}, NAME)
-    local profile = evaluate.programProfile(core, {module = NAME, path = PATH}, evaluated)
-    local built = program.compile(p, profile)
 
-    return {core = core, lowered = lowered, built = built, evaluated = evaluated, catalog = p}
-end
-
-local function byName(complete)
-    local out = {}
-    for index, g in ipairs(complete.graphs) do
-        local owner = complete.catalog.owners[index]
-        if owner.kind == "function" and owner.scope.name == NAME then
-            out[owner.name] = g
-        end
-    end
-
-    return out
-end
-
-local function count(g, op)
-    local n = 0
-    for _, block in ipairs(g.blocks) do
-        for _, name in ipairs(block.op) do
-            if name == op then
-                n = n + 1
-            end
-        end
-    end
-
-    return n
+    return {core = core, built = program.compile(p, route.profile()), catalog = p}
 end
 
 local function size(g)
@@ -211,14 +179,6 @@ end
 
 local fixture = compiled(SOURCE)
 
-function M.everyFunctionOwnerIsBuiltByTheEvaluator()
-    for _, owner in ipairs(fixture.catalog.owners) do
-        if owner.kind == "function" and owner.scope.name == NAME then
-            test.eq(fixture.evaluated[owner.id], true, owner.name .. ": " .. tostring(fixture.evaluated[owner.id]))
-        end
-    end
-end
-
 function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
     for _, g in ipairs(fixture.built.graphs) do
         graph.verify(g)
@@ -227,66 +187,56 @@ function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
 end
 
 function M.nonEscapingRecordsLoseTheirAllocation()
-    local built, lowered = byName(fixture.built), byName(fixture.lowered)
-    -- What escapes keeps its allocation and what does not loses it. Where
-    -- the evaluator decides the test, `chosen`'s record stays in one block
-    -- and goes too, where functiongraph's branch keeps it.
-    local expected = {
-        local_sum = {0, 0},
-        aliased = {0, 0},
-        checked_store = {1, 1},
-        publish = {1, 1},
-        method = {1, 1},
-        distinct = {2, 2},
-        chosen = {0, 1}
-    }
-    for name, allocations in pairs(expected) do
-        test.eq(count(built[name], "NewTable"), allocations[1], name .. " evaluated")
-        test.eq(count(lowered[name], "NewTable"), allocations[2], name .. " lowered")
-    end
+    -- What escapes keeps its allocation and what does not loses it. The
+    -- evaluator decides the test in `chosen`, whose record stays in one block
+    -- and goes too.
+    graphops.hold(graphops.named(fixture.built, NAME), {"NewTable"}, {
+        local_sum = "0",
+        aliased = "0",
+        checked_store = "1",
+        publish = "1",
+        method = "1",
+        distinct = "2",
+        chosen = "0"
+    })
     -- The pass is what removed them: without it the evaluator's graph
     -- allocates the record.
-    local input = checked(SOURCE)
-    local options = {module = NAME, path = PATH, keepRecords = true}
-    local evaluated = {}
-    local profile = evaluate.programProfile(coreform.desugar(input.parsed.root, PATH), options, evaluated)
-    local kept = program.compile(recordfactory.describe({input}, NAME), profile)
-    local owner = program.select(kept.catalog, NAME, "local_sum")
-    test.eq(evaluated[owner.id], true)
-    test.eq(count(byName(kept).local_sum, "NewTable"), 1)
+    local kept = program.compile(
+        recordfactory.describe({checked(SOURCE)}, NAME),
+        route.profile({keepRecords = true})
+    )
+    test.eq(graphops.count(graphops.named(kept, NAME).local_sum, "NewTable"), 1)
 end
 
-function M.evaluatedGraphsAreNoLargerThanFunctiongraphs()
-    local built, lowered = byName(fixture.built), byName(fixture.lowered)
-    for name, g in pairs(built) do
+-- How many operations and blocks each function's graph may hold.
+local SIZES = {sum = {5, 1}, local_sum = {9, 1}, aliased = {13, 1}, checked_store = {18, 1}, publish = {14, 1}, method = {17, 4}, distinct = {16, 1}, tables = {29, 1}, chosen = {27, 8}, pick = {14, 4}, stored = {15, 4}}
+
+function M.graphsStayNoLargerThanRecorded()
+    for name, g in pairs(graphops.named(fixture.built, NAME)) do
         local ops, blocks = size(g)
-        local wantOps, wantBlocks = size(lowered[name])
-        assert(ops <= wantOps, name .. ": " .. ops .. " ops against " .. wantOps)
-        assert(blocks <= wantBlocks, name .. ": " .. blocks .. " blocks against " .. wantBlocks)
+        local limit = assert(SIZES[name], name .. " has no recorded size")
+        assert(ops <= limit[1], name .. ": " .. ops .. " ops against " .. limit[1])
+        assert(blocks <= limit[2], name .. ": " .. blocks .. " blocks against " .. limit[2])
     end
 end
 
 -- The core guest that runs evaluated records under collection stress
--- (tests/core/catalog-pe-records.nupp, case peRecords) is the evaluator's
--- whole, and its private record is gone.
-function M.coreGuestFixtureIsEvaluatedAndLosesItsLocalRecord()
+-- (tests/core/catalog-pe-records.nupp, case peRecords) loses its private
+-- record.
+function M.coreGuestFixtureLosesItsLocalRecord()
     local path = paths.tests .. "/core/catalog-pe-records.nupp"
     local file = assert(io.open(path, "rb"))
     local text = file:read("a")
     file:close()
     local name = "nupp.core.catalogperecords"
     local input = checked(text, name, path)
-    local evaluated = {}
-    local core = coreform.desugar(input.parsed.root, path)
-    local profile = evaluate.programProfile(core, {module = name, path = path}, evaluated)
-    local complete = program.compile(recordfactory.describe({input}, name), profile)
+    local complete = program.compile(recordfactory.describe({input}, name), route.profile())
     local functions = 0
     for index, owner in ipairs(complete.catalog.owners) do
         if owner.kind == "function" and owner.scope.name == name then
             functions = functions + 1
-            test.eq(evaluated[owner.id], true, owner.name .. ": " .. tostring(evaluated[owner.id]))
             if owner.name == "localSum" then
-                test.eq(count(complete.graphs[index], "NewTable"), 0)
+                test.eq(graphops.count(complete.graphs[index], "NewTable"), 0)
             end
         end
     end

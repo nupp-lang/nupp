@@ -2,8 +2,7 @@
 -- every function owner of the core guest fixture, nested ones included, is
 -- built by the evaluator into the tagged guest graph, the program verifies
 -- whole, and interpretation of its core form answers what the core runs.
--- The core runs the fixture built both ways (tests/core/guests/run.lua,
--- cases peClosures and peClosuresLowered) and holds both to one result.
+-- The core runs the fixture (tests/core/guests/run.lua, case peClosures).
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -16,8 +15,8 @@ local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
 local interpret = require("nupp.compiler.pe.interpret")
-local evaluate = require("nupp.compiler.pe.evaluate")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
+local graphops = require("helpers.graphops")
 local M = {}
 
 local NAME = "nupp.core.catalogpeclosures"
@@ -48,10 +47,9 @@ local input = checked()
 -- declared before it that local's declaration, which the core form reads.
 local catalog = recordfactory.describe({input}, NAME)
 local core = coreform.desugar(input.parsed.root, PATH)
-local evaluated = {}
-local built = program.compile(catalog, evaluate.programProfile(core, {module = NAME, path = PATH}, evaluated))
+local built = program.compile(catalog, route.profile())
 
-function M.everyFunctionOwnerIsBuiltByTheEvaluator()
+function M.everyFunctionOwnerIsBuilt()
     local functions, nested = 0, 0
     for _, owner in ipairs(built.catalog.owners) do
         if owner.kind == "function" and owner.scope.name == NAME then
@@ -59,7 +57,6 @@ function M.everyFunctionOwnerIsBuiltByTheEvaluator()
             if owner.parent ~= nil and built.catalog.owners[owner.parent + 1].kind == "function" then
                 nested = nested + 1
             end
-            test.eq(evaluated[owner.id], true, owner.name .. ": " .. tostring(evaluated[owner.id]))
         end
     end
     assert(functions >= 25, "the fixture's functions: " .. functions)
@@ -73,44 +70,10 @@ function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
     semantic.semantic(contracts.normalize(built, 8))
 end
 
--- Captures make the cells and closures functiongraph makes for the same
--- program: a variable something writes is shared through a cell, one only
+-- A captured variable something writes is shared through a cell, and one only
 -- read is copied in.
-function M.capturesMakeWhatFunctiongraphMakes()
-    local lowered = program.compile(recordfactory.describe({checked()}, NAME), tagged.forVersion(8))
-
-    local function byName(complete)
-        local out = {}
-        for index, owner in ipairs(complete.catalog.owners) do
-            if owner.kind == "function" and owner.scope.name == NAME then
-                out[owner.name] = complete.graphs[index]
-            end
-        end
-
-        return out
-    end
-
-    local function count(g, op)
-        local n = 0
-        for _, block in ipairs(g.blocks) do
-            for _, name in ipairs(block.op) do
-                if name == op then
-                    n = n + 1
-                end
-            end
-        end
-
-        return n
-    end
-
-    local evaluatedGraphs, loweredGraphs = byName(built), byName(lowered)
-    for _, name in ipairs({"adder", "counter", "factorial", "tally", "guarded", "ordered", "inner", "metered"}) do
-        for _, op in ipairs({"NewCell", "GetCell", "SetCell", "Closure"}) do
-            test.eq(count(evaluatedGraphs[name], op), count(loweredGraphs[name], op), name .. " " .. op)
-        end
-    end
-    test.eq(count(evaluatedGraphs.counter, "NewCell"), 1, "count's cell")
-    test.eq(count(evaluatedGraphs.factorial, "NewCell"), 1, "go captures itself")
+function M.writtenCapturesAreCells()
+    graphops.hold(graphops.named(built, NAME), {"NewCell", "GetCell", "SetCell", "Closure"}, {adder = "1 0 0 1", counter = "1 0 0 1", factorial = "1 1 1 1", tally = "1 1 0 1", guarded = "2 3 0 1", ordered = "2 3 1 2", inner = "2 1 0 1", metered = "1 4 0 2"})
 end
 
 -- All-known interpretation of the core form answers what the core runs,

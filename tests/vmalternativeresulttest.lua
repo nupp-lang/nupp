@@ -2,7 +2,7 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local graph = require("nupp.compiler.vm.graph")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local recordfactory = require("helpers.recordfactory")
@@ -59,7 +59,7 @@ function M.finiteArmsKeepTheirIdentityAndActualReturnCounts()
     local p, owner = checked()
     local signature, pack = owner.signature, owner.signature.retPack
     local arms = {table.unpack(pack.alternatives)}
-    local compiled = program.compile(p, tagged.forVersion(8))
+    local compiled = program.compile(p, route.profile())
     local catalog = executable.fromChecked(compiled, 8)
     executable.validate(catalog)
     assert(owner.signature == signature and owner.body.signatureType == signature and signature.retPack == pack)
@@ -110,7 +110,7 @@ end
 return 0
 ]]
     )
-    local compiled = program.compile(p, tagged.forVersion(8))
+    local compiled = program.compile(p, route.profile())
     executable.validate(executable.fromChecked(compiled, 8))
     local method, nested = false, false
     for _, g in ipairs(compiled.graphs) do
@@ -176,7 +176,7 @@ local function nonfinal(): {integer} return {Values():pair(), 31} end
 return 0
 ]]
     )
-    local compiled = program.compile(p, tagged.forVersion(8))
+    local compiled = program.compile(p, route.profile())
     executable.validate(executable.fromChecked(compiled, 8))
     local expected = {
         target = "many",
@@ -228,7 +228,7 @@ local function onenil(): nil return nil end
 return 0
 ]]
     )
-    local compiled = program.compile(p, tagged.forVersion(8))
+    local compiled = program.compile(p, route.profile())
     local catalog = executable.fromChecked(compiled, 8)
     executable.validate(catalog)
     for _, name in ipairs({"target", "fixedbare", "openfalling", "openbare"}) do
@@ -255,7 +255,7 @@ function M.olderProfilesAndChangedCheckedSignaturesStayRefused()
     local p, owner = checked()
     refuses(
         function()
-            program.compile(p, tagged.forVersion(7))
+            program.compile(p, route.profile())
         end,
         "correlated result alternatives are unsupported"
     )
@@ -263,7 +263,7 @@ function M.olderProfilesAndChangedCheckedSignaturesStayRefused()
     owner.signature = copy(held)
     refuses(
         function()
-            executable.fromChecked(program.compile(p, tagged.forVersion(8)), 8)
+            executable.fromChecked(program.compile(p, route.profile()), 8)
         end,
         "checked function identity mismatch"
     )

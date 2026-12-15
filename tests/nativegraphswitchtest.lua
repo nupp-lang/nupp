@@ -3,10 +3,11 @@ local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local trivia = require("nupp.compiler.syntax.triviaarena")
 local graph = require("nupp.compiler.vm.graph")
-local lower = require("nupp.compiler.vm.lower")
+local units = require("nupp.compiler.pe.units")
 local native = require("nupp.compiler.vm.nativegraph")
 local fs = require("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
+local unitoptions = require("helpers.unitoptions")
 local M = {}
 
 local function checked(text)
@@ -16,7 +17,7 @@ local function checked(text)
     assert(#parsed.errors == 0, "switch fixture parse")
     local env = environment.new(ROOT, {cache = false, config = {include = {"src"}}})
     local diagnostics = checker.check(parsed, path, env, {})
-    local scope = {name = "nupp.test.nativegraphswitch", path = path, functions = {}}
+    local scope = {name = "nupp.test.nativegraphswitch", path = path, parsed = parsed, functions = {}}
     for _, block in ipairs(parsed.root.blocks) do
         for _, stat in ipairs(block.stats) do
             if stat.kind == "localFuncStmt" then
@@ -47,7 +48,7 @@ local function valid(text)
         assert(item.severity ~= "error", item.code .. ": " .. item.msg)
     end
 
-    local g = lower.functionGraph(assert(owners.dispatch), {abi = "leaf"}, native)
+    local g = units.graph(assert(owners.dispatch), unitoptions.of(assert(owners.dispatch), {abi = "leaf"}), native)
     graph.verify(g)
 
     return g
@@ -58,7 +59,7 @@ local function refuse(text, message)
     for _, item in ipairs(diagnostics) do
         assert(item.severity ~= "error", item.code .. ": " .. item.msg)
     end
-    local ok, problem = pcall(lower.functionGraph, assert(owners.dispatch), {abi = "leaf"}, native)
+    local ok, problem = pcall(units.graph, assert(owners.dispatch), unitoptions.of(assert(owners.dispatch), {abi = "leaf"}), native)
     assert(not ok and tostring(problem):find(message, 1, true), tostring(problem))
 end
 

@@ -2,7 +2,7 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local projection = require("nupp.compiler.vm.scalartypeof")
 local types = require("nupp.compiler.types")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
@@ -79,7 +79,7 @@ local function compile(module)
         if owner.scope.name == module.name
             or owner.scope.name == projection.MODULE and (owner.kind == "module" or owner.name == projection.MEMBER)
         then
-            graphs[#graphs + 1] = program.functionGraph(described, owner, tagged.forVersion(8))
+            graphs[#graphs + 1] = program.functionGraph(described, owner, route.profile())
         end
     end
 
@@ -88,7 +88,7 @@ end
 
 local function validated(module)
     local described = catalog(module)
-    local complete = program.compile(described, tagged.forVersion(8))
+    local complete = program.compile(described, route.profile())
     executable.validate(executable.fromChecked(complete, 8))
     return described
 end
@@ -136,7 +136,7 @@ function M.scalarWitnessesSurviveCompleteProgramAndExecutableValidation()
         fixture([[local ffi=require('ffi')
 export function entry(): ctype<uint32> return ffi.typeof<uint32>() end]])
     )
-    local complete = program.compile(described, tagged.forVersion(8))
+    local complete = program.compile(described, route.profile())
     assert(#complete.graphs == #described.owners)
     local output = executable.fromChecked(complete, 8)
     executable.validate(output)
@@ -235,7 +235,7 @@ function M.scalarExecutableImportsRejectForeignTargetsAndChangedSourceSites()
         fixture([[local ffi=require('ffi')
 export function entry(): ctype<uint32> return ffi.typeof<uint32>() end]])
     )
-    local complete = program.compile(described, tagged.forVersion(8))
+    local complete = program.compile(described, route.profile())
     local loader, imported = next(described.scalartypes.imports)
     local site = assert(described.requireByNode[loader])
     local source = site.scalarImport

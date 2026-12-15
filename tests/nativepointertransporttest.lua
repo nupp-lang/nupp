@@ -1,6 +1,6 @@
 local fs = require("nupp.compiler.fs")
 local unit = require("nupp.compiler.vm.nativeunit")
-local lower = require("nupp.compiler.vm.lower")
+local units = require("nupp.compiler.pe.units")
 local profile = require("nupp.compiler.vm.nativegraph")
 local graph = require("nupp.compiler.vm.graph")
 local physical = require("nupp.compiler.vm.nativephysical")
@@ -95,7 +95,7 @@ local function project(callback)
 end
 
 local function compile(session, owner)
-    local g = lower.functionGraph(owner, session.options(owner, "leaf"), profile)
+    local g = units.graph(owner, session.options(owner, "leaf"), profile)
     graph.verify(g)
     return g
 end

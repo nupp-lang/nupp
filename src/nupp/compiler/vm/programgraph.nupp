@@ -14,7 +14,6 @@ local opcodes = require("nupp.compiler.vm.opcodes")
 local graphimage = require("nupp.compiler.vm.graphimage")
 local graphemit = require("nupp.compiler.vm.graphemit")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
-local functiongraph = require("nupp.compiler.vm.functiongraph")
 local scalartypeof = require("nupp.compiler.vm.scalartypeof")
 local ownedcallables = require("nupp.compiler.vm.ownedcallables")
 local forwardedexports = require("nupp.compiler.vm.forwardedexports")
@@ -4007,16 +4006,15 @@ end
 export function ownerGraph(p: any, owner: any, profile: any): any
     need(p.owners[owner.id + 1] == owner, "foreign function owner")
     graph.checking(owner.scope and owner.scope.path)
-    -- A profile may give a function that acquires cleanups its own variant.
-    local chosen = profile.forOwner and profile.forOwner(p, owner) or profile
     need(
         next(p.absentBindings or {}) == nil
-        or chosen.scalarVectorFallback == true and type(chosen.absentBinding) == "function",
+        or profile.scalarVectorFallback == true and type(profile.absentBinding) == "function",
         "profile does not support scalar capability bindings"
     )
-    -- A profile that builds an owner's graph another way (the partial
-    -- evaluator's) answers it, or nil to lower it here.
-    local g = chosen.ownerGraph and chosen.ownerGraph(p, owner) or functiongraph.compile(owner, {program = p}, chosen)
+    -- The evaluator builds every owner's graph, through the profile that
+    -- routes to it (`nupp.compiler.pe.route`).
+    local build = need(profile.ownerGraph, "profile builds no graphs: route it through the evaluator")
+    local g = build(p, owner)
     g.name, g.module, g.path, g.programOwner = owner.name, owner.scope.name, owner.scope.path, owner.id
 
     return g

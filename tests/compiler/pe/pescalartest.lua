@@ -1,8 +1,7 @@
 -- The partial evaluator's scalar semantics, through the spike's differential
--- harness: every corpus function is lowered by `functiongraph` (the native
--- leaf profile) and by the evaluator, both graphs verify, both run on sample
--- inputs beside all-known interpretation, and the evaluator's graph is
--- measured against `functiongraph`'s and the spike's recorded numbers. The
+-- harness: every corpus function is built by the evaluator as a native leaf,
+-- the graph verifies, runs on sample inputs beside all-known interpretation,
+-- and is held to the sizes recorded for it (corpus/spikebaseline.lua). The
 -- numeric rules are checked directly at the edges the runtime contracts name.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
@@ -11,8 +10,6 @@ local environment = require("nupp.compiler.project.env")
 local paths = require("helpers.paths")
 local program = require("program")
 local graph = require("nupp.compiler.vm.graph")
-local lower = require("nupp.compiler.vm.lower")
-local profile = require("nupp.compiler.vm.nativegraph")
 local coreform = require("nupp.compiler.pe.coreform")
 local interpret = require("nupp.compiler.pe.interpret")
 local evaluate = require("nupp.compiler.pe.evaluate")
@@ -32,16 +29,15 @@ local function source(path)
     return text
 end
 
--- A corpus file checked, desugared, and set up for `functiongraph` as the
--- spike's harness does: every top-level local function with its checked
--- parameter and result kinds and the leaf ABI.
+-- A corpus file checked and desugared, and every top-level local function
+-- with its checked parameter kinds.
 local function load(file, name)
     local parsed = parser.parse(source(CORPUS .. file), name .. ".nupp")
     test.eq(#parsed.errors, 0, file .. " syntax")
     for _, diagnostic in ipairs(checker.check(parsed, name .. ".nupp", env)) do
         test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
     end
-    local scope = {name = name, path = name .. ".nupp", functions = {}}
+    local scope = {functions = {}}
     local order = {}
     for _, block in ipairs(parsed.root.blocks) do
         for _, stat in ipairs(block.stats) do
@@ -50,18 +46,7 @@ local function load(file, name)
                 for i, param in ipairs(body.params) do
                     kinds[i] = param.type.resolvedType.tag
                 end
-                local result = body.signatureType.rets[1]
-                scope.functions[
-                    stat.name.text
-                ] = {
-                    name = stat.name.text,
-                    node = stat,
-                    body = body,
-                    scope = scope,
-                    paramKinds = kinds,
-                    resultKind = result and result.tag or "nil",
-                    nativeABI = "leaf"
-                }
+                scope.functions[stat.name.text] = {paramKinds = kinds}
                 order[#order + 1] = stat.name.text
             end
         end
@@ -103,21 +88,6 @@ local function agree(got, want)
     return got ~= nil and numeric.same(got, want)
 end
 
-local function lowered(corpus)
-    local graphs, refused = {}, {}
-    for _, name in ipairs(corpus.order) do
-        local ok, g = pcall(lower.functionGraph, corpus.scope.functions[name], {abi = "leaf"}, profile)
-        if ok then
-            graph.verify(g)
-            graphs[name] = g
-        else
-            refused[name] = tostring(g)
-        end
-    end
-
-    return graphs, refused
-end
-
 local function evaluated(corpus)
     local graphs, refused = {}, {}
     for _, name in ipairs(corpus.order) do
@@ -136,7 +106,6 @@ local function evaluated(corpus)
     return graphs, refused
 end
 
-local lowerer, lowererRefused = lowered(scalar)
 local evaluator, evaluatorRefused = evaluated(scalar)
 
 -- The spike's samples and its adjustments that keep loops finite.
@@ -240,7 +209,7 @@ local REFUSED = {
 
 local measured = {}
 
-function M.everyScalarFunctionAgreesWithInterpretationAndFunctiongraph()
+function M.everyScalarFunctionAgreesWithInterpretation()
     local compared = 0
     for _, name in ipairs(scalar.order) do
         local want = REFUSED[name]
@@ -252,36 +221,21 @@ function M.everyScalarFunctionAgreesWithInterpretationAndFunctiongraph()
             local inputs = samplesFor(scalar, name)
             local ran = agrees("evaluator", scalar, evaluator[name], name, inputs, nil, evaluator)
             local ops, blocks = size(evaluator[name])
-            local entry = {ops = ops, blocks = blocks, ran = ran}
-            if lowerer[name] then
-                local lran = agrees(
-                    "functiongraph",
-                    scalar,
-                    lowerer[name],
-                    name,
-                    samplesFor(scalar, name),
-                    nil,
-                    lowerer
-                )
-                local lops, lblocks = size(lowerer[name])
-                entry.lowerer = {ops = lops, blocks = lblocks, ran = lran}
-            end
-            measured[name] = entry
+            measured[name] = {ops = ops, blocks = blocks, ran = ran}
             compared = compared + #inputs
         end
     end
     test(compared >= 80, "the corpus ran only " .. compared .. " cases")
 end
 
--- The spec's third bullet: "On ops, blocks and instructions run, every
--- function is at or under `functiongraph`, and at or under the spike's
--- recorded numbers except where the spike traded one measure for another by
--- unrolling, inlining or branch-free logic." Those trades are named here, and
--- the traded measure is held to `functiongraph` instead: the spike computed
--- `inRange` and `exclusive` branch-free with `IAnd`/`IOr`, inlined the
--- branching callee of `spread`, which the evaluator's build profile calls as
--- `functiongraph` does (it inlines `countIn`'s, a branch's test), and
--- unrolled `run`'s loop.
+-- On ops, blocks and instructions run, every function is at or under its
+-- recorded bound, and at or under the spike's recorded numbers except where
+-- the spike traded one measure for another by unrolling, inlining or
+-- branch-free logic. Those trades are named here, and the traded measure is
+-- held to the bound instead: the spike computed `inRange` and `exclusive`
+-- branch-free with `IAnd`/`IOr`, inlined the branching callee of `spread`,
+-- which the evaluator's build profile calls (it inlines `countIn`'s, a
+-- branch's test), and unrolled `run`'s loop.
 local SPIKE_TRADES = {
     inRange = {blocks = true},
     exclusive = {blocks = true, ran = true},
@@ -296,7 +250,7 @@ local function bounded(name, entry, label, base, other, waived)
             local limit = base[measure]
             local against = label
             if waived and waived[measure] then
-                limit, against = other[measure], "the other baseline"
+                limit, against = other[measure], "the bound"
             end
             test(
                 entry[measure] <= limit,
@@ -306,25 +260,25 @@ local function bounded(name, entry, label, base, other, waived)
     end
 end
 
-function M.noGraphIsLargerOrSlowerThanFunctiongraphOrTheSpike()
+function M.noGraphIsLargerOrSlowerThanRecorded()
     if next(measured) == nil then
-        M.everyScalarFunctionAgreesWithInterpretationAndFunctiongraph()
+        M.everyScalarFunctionAgreesWithInterpretation()
     end
     local rows = {}
     for _, name in ipairs(scalar.order) do
         local entry = measured[name]
         if entry then
             local spike = baseline.functions[name]
-            local l = entry.lowerer
+            local l = baseline.bounds[name]
             rows[
                 #rows + 1
             ] = string.format(
-                "%-11s evaluator %3d ops %3d blocks %5d ran | functiongraph %s | spike %s",
+                "%-11s evaluator %3d ops %3d blocks %5d ran | bound %s | spike %s",
                 name,
                 entry.ops,
                 entry.blocks,
                 entry.ran,
-                l and string.format("%3d ops %3d blocks %5d ran", l.ops, l.blocks, l.ran) or "refused",
+                l and string.format("%3d ops %3d blocks %5d ran", l.ops, l.blocks, l.ran) or "-",
                 spike and string.format("%3d ops %3d blocks %5d ran", spike.ops, spike.blocks, spike.ran) or "-"
             )
         end
@@ -334,11 +288,11 @@ function M.noGraphIsLargerOrSlowerThanFunctiongraphOrTheSpike()
         local entry = measured[name]
         local spike = baseline.functions[name]
         local traded = SPIKE_TRADES[name]
-        if entry and entry.lowerer then
-            bounded(name, entry, "functiongraph", entry.lowerer, nil, nil)
+        if entry and baseline.bounds[name] then
+            bounded(name, entry, "the bound", baseline.bounds[name], nil, nil)
         end
         if entry and spike then
-            bounded(name, entry, "the spike", spike, entry.lowerer, traded)
+            bounded(name, entry, "the spike", spike, baseline.bounds[name], traded)
         end
     end
     for name in pairs(SPIKE_TRADES) do

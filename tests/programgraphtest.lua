@@ -4,10 +4,9 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local guest = require("nupp.compiler.vm.guestprofile")
 local graph = require("nupp.compiler.vm.graph")
 local graphimage = require("nupp.compiler.vm.graphimage")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local json = require("serde.json")
 local recordfactory = require("helpers.recordfactory")
 local M = {}
@@ -46,6 +45,11 @@ local function owner(p, name)
     return program.select(p, "programgraph_fixture", name)
 end
 
+-- What calls of functions stay calls, and none is computed by the compiler.
+local function residual()
+    return route.profile({replaceable = true})
+end
+
 local function refuses(fn, text)
     local ok, message = pcall(fn)
     test.eq(ok, false)
@@ -65,12 +69,6 @@ function M.reservesRealInitializersBeforeFunctionOwners()
     test.eq(p.owners[4].parent, 1)
     test.eq(p.functionsByDefinition[p.owners[3].definition], p.owners[3])
     test.eq(program.verify(p), true)
-    refuses(
-        function()
-            program.image(p, guest)
-        end,
-        "module initializer execution is not established"
-    )
 end
 
 -- An anonymous `...` is a hidden last parameter holding the pack of extra
@@ -199,7 +197,7 @@ own.drop(borrowed)
                 found[capture.mode] = capture
                 test.eq(capture.ownership.outer.definition, capture.definition)
                 assert(capture.storage == "value" or capture.storage == "cell")
-                local lowered = program.functionGraph(p, f, tagged.forVersion(8))
+                local lowered = program.functionGraph(p, f, route.profile())
                 assert(#lowered.blocks > 0, "checked taking and borrowing captures lower together")
             end
         end
@@ -214,7 +212,7 @@ own.drop(borrowed)
     end
     refuses(
         function()
-            program.compile(p, guest)
+            program.compile(p, route.profile())
         end,
         "external execution bindings are not established"
     )
@@ -254,13 +252,13 @@ return answer
     intrinsic.node.cleanupRegistrations = {}
     refuses(
         function()
-            program.compile(p, guest)
+            program.compile(p, route.profile())
         end,
         "intrinsic execution is not established"
     )
     refuses(
         function()
-            program.functionGraph(p, owner(p, "answer"), guest)
+            program.functionGraph(p, owner(p, "answer"), route.profile())
         end,
         "intrinsic execution is not established: drop"
     )
@@ -293,7 +291,7 @@ return answer
     test.eq(#unresolved.unresolved, 1)
     refuses(
         function()
-            program.compile(unresolved, tagged.forVersion(8))
+            program.compile(unresolved, route.profile())
         end,
         "unresolved executable reference value"
     )
@@ -321,16 +319,9 @@ return Point
             found[f.node.kind] = f
             test.eq(f.node.body, f.body)
             test.eq(f.parent, 0)
-            refuses(
-                function()
-                    program.functionGraph(p, f, guest)
-                end,
-                "methods and constructors are unsupported"
-            )
-            -- The tagged profile lowers methods and constructors written in a
-            -- record body.
-            local ok, problem = pcall(program.functionGraph, p, f, tagged)
-            assert(ok or not tostring(problem):find("unsupported function declaration form", 1, true), problem)
+            local g = program.functionGraph(p, f, route.profile())
+            test.eq(g.programOwner, f.id)
+            test.eq(g.nparams, #f.body.params + (f.node.kind == "constructorDecl" and 1 or 0))
         end
     end
     assert(found.inlineMethod and found.constructorDecl)
@@ -367,6 +358,29 @@ return answer, identity
     test.eq(erased, 2)
 end
 
+-- The calls graph `g` makes, and the operation that makes one of its values.
+local function invoked(g)
+    local out = {}
+    for _, block in ipairs(g.blocks) do
+        if block.term.kind == "invoke" then
+            out[#out + 1] = block.term
+        end
+    end
+
+    return out
+end
+
+local function defining(g, value)
+    for _, block in ipairs(g.blocks) do
+        for at, dst in ipairs(block.dst) do
+            if dst == value and dst ~= 0 then
+                return {op = block.op[at], args = block.args[at]}
+            end
+        end
+    end
+    error("no operation makes value " .. tostring(value))
+end
+
 function M.reassignedFunctionDoesNotResolveToItsOriginalBody()
     local p = describe(
         [[
@@ -377,23 +391,12 @@ local function answer(): integer return first() end
 return answer
 ]]
     )
-    local profile = {}
-    for key, value in pairs(guest) do
-        profile[key] = value
-    end
+    local g = program.functionGraph(p, owner(p, "answer"), residual())
+    local called = invoked(g)
+    test.eq(#called, 1)
     -- It is called through the value its name holds, not composed with.
-    local resolved = false
-    profile.call = function(ctx, call)
-        resolved = ctx.callee(call)
-        error("reached the reassigned call")
-    end
-    refuses(
-        function()
-            program.functionGraph(p, owner(p, "answer"), profile)
-        end,
-        "reached the reassigned call"
-    )
-    assert(resolved == nil, "reassigned declaration resolved to its original body")
+    test.eq(called[1].contract.dynamic, true)
+    test.eq(defining(g, called[1].callee).op, "GetCell")
 end
 
 function M.qualifiedMemberIsNotAProvenCompositionTarget()
@@ -407,20 +410,11 @@ local function answer(): integer return box.first() end
 return answer
 ]]
     )
-    local profile = {}
-    for key, value in pairs(guest) do
-        profile[key] = value
-    end
-    profile.call = function(ctx, call)
-        ctx.callee(call)
-        error("mutable member unexpectedly resolved")
-    end
-    refuses(
-        function()
-            program.functionGraph(p, owner(p, "answer"), profile)
-        end,
-        "qualified or indirect callee lacks a stable composition target"
-    )
+    local g = program.functionGraph(p, owner(p, "answer"), residual())
+    local called = invoked(g)
+    test.eq(#called, 1)
+    test.eq(called[1].contract.dynamic, true)
+    test.eq(defining(g, called[1].callee).op, "GetIdx")
 end
 
 function M.independentChecksProduceTheSameCatalogProjection()
@@ -515,7 +509,7 @@ return constants
     test.eq(graphimage.floatBytes(0 / 0), "\0\0\0\0\0\0\248\127")
 end
 
-function M.selectedGraphsResolveOnlyImmutableTopLevelScalarLiterals()
+function M.selectedGraphsComputeOnlyWithImmutableTopLevelConstants()
     local p = describe(
         [[
 const amount: integer = 40
@@ -527,21 +521,20 @@ end
 return answer
 ]]
     )
-    local g = program.functionGraph(p, owner(p, "answer"), guest)
+    local g = program.functionGraph(p, owner(p, "answer"), route.profile())
     graph.verify(g)
     test.eq(g.programOwner, owner(p, "answer").id)
     test.eq(g.native, nil)
+    -- Both constants are known, so the test and the sum are computed.
+    test.eq(#g.blocks, 1)
+    test.eq(g.constants[defining(g, g.blocks[1].term.value).args[1] + 1].value, "42")
     for _, source in ipairs({
-        "local amount: integer = 40",
-        "local function value(): integer return 40 end\nconst amount: integer = value()",
+        "local amount: integer = 40\namount = 41",
+        "const amount: integer = tonumber(\"40\") as integer",
     }) do
-        local rejected = describe(source .. "\nlocal function answer(): integer return amount end\nreturn answer")
-        refuses(
-            function()
-                program.functionGraph(rejected, owner(rejected, "answer"), guest)
-            end,
-            "checked immutable module scalar constant"
-        )
+        local held = describe(source .. "\nlocal function answer(): integer return amount end\nreturn answer")
+        local read = program.functionGraph(held, owner(held, "answer"), route.profile())
+        test.eq(defining(read, read.blocks[1].term.value).op:find("^Get") ~= nil, true, source)
     end
 end
 
@@ -614,38 +607,17 @@ return outer
     end
 end
 
-function M.initializerTraversalRequiresExplicitProfileAndCompleteGraphs()
-    local p = describe("return 42")
-    refuses(
-        function()
-            program.compile(p, guest)
-        end,
-        "module initializer execution is not established"
-    )
-    local profile = {}
-    for key, value in pairs(guest) do
-        profile[key] = value
-    end
-    -- This test profile admits only the already supported scalar statements.
-    -- It exercises the real module root through the same function traversal.
-    profile.initializeModule = function(fn)
-        test.eq(fn.node, fn.body)
-        test.eq(fn.body.kind, "chunk")
-        local g = graph.new(0)
-        g.exactTypes, g.guestResult = {}, "int64"
-
-        return g
-    end
-    local complete = program.compile(p, profile)
+function M.everyOwnersGraphIsInTheProgram()
+    local p = describe("local function unused(): integer return 1 end\nreturn 42")
+    local complete = program.compile(p, route.profile())
     test.eq(#complete.graphs, #p.owners)
     test.eq(complete.header.entry, p.entry)
-    assert(#program.image(p, profile) > 0)
-    local unsupported = describe("local function unused(): integer return 1 end\nreturn 42")
+    assert(#program.image(p, route.profile()) > 0)
     refuses(
         function()
-            program.compile(unsupported, profile)
+            program.compile(p, {})
         end,
-        "unsupported checked statement localFuncStmt"
+        "profile builds no graphs"
     )
 end
 
@@ -919,17 +891,16 @@ end
 
 function M.compileAlwaysChecksReferencesAndRefusesRawClosureWindows()
     local p = describe("return nil")
+    -- Deliberately malformed output from a test profile.
     local profile = {
-        initializeModule = function()
-            return graph.new(0)
-        end,
-        returnStatement = function(ctx)
-            -- Deliberately malformed output from a test profile. The real
-            -- checked initializer contains only its supported return statement.
-            graph.emit(ctx.g, ctx.block, "NewClosure", {0, 0, 0})
-            ctx.block.term = {kind = "return", edges = {}}
-            ctx.block = nil
-        end,
+        ownerGraph = function()
+            local g = graph.new(0)
+            local block = graph.block(g)
+            graph.emit(g, block, "NewClosure", {0, 0, 0})
+            block.term = {kind = "return", edges = {}}
+
+            return g
+        end
     }
     refuses(
         function()
@@ -976,17 +947,15 @@ return answer
     test.eq(warnings, 1)
     local p = program.describe({input}, input.name)
     local plain = describe("local answer = 42\nreturn answer")
-    for version = 2, 8 do
-        local g = program.compile(p, tagged.forVersion(version)).graphs[1]
-        local control = program.compile(plain, tagged.forVersion(version)).graphs[1]
-        local actual, expected = operations(g), operations(control)
-        test.eq(#actual, #expected)
-        for index, op in ipairs(actual) do
-            test.eq(op.op, expected[index].op)
-        end
-        test.eq(g.blocks[#g.blocks].term.kind, "return")
-        assert(g.blocks[#g.blocks].term.value ~= nil)
+    local g = program.compile(p, route.profile()).graphs[1]
+    local control = program.compile(plain, route.profile()).graphs[1]
+    local actual, expected = operations(g), operations(control)
+    test.eq(#actual, #expected)
+    for index, op in ipairs(actual) do
+        test.eq(op.op, expected[index].op)
     end
+    test.eq(g.blocks[#g.blocks].term.kind, "return")
+    assert(g.blocks[#g.blocks].term.value ~= nil)
 end
 
 function M.deprecationStillRequiresCheckedBuiltinIdentity()
@@ -1010,7 +979,7 @@ function M.deprecationStillRequiresCheckedBuiltinIdentity()
         local p = program.describe({input}, input.name)
         refuses(
             function()
-                program.compile(p, tagged.forVersion(8))
+                program.compile(p, route.profile())
             end,
             "only a checked @unsafe"
         )
@@ -1021,7 +990,7 @@ end
 -- `@deprecated` is held to the builtin flag.
 function M.allowRunsItsStatementAsWritten()
     local input = checked("@allow(\"unused-binding\")\nlocal answer = 42\nreturn answer")
-    assert(program.compile(program.describe({input}, input.name), tagged.forVersion(8)))
+    assert(program.compile(program.describe({input}, input.name), route.profile()))
 end
 
 -- A call with named and plucked arguments lowers the positional list the
@@ -1036,7 +1005,7 @@ function M.namedArgumentsDescribeTwice()
         .. "return draw({x, y} = v, scale = 3)"
     )
     for _ = 1, 2 do
-        assert(program.compile(recordfactory.describe({input}, input.name), tagged.forVersion(8)))
+        assert(program.compile(recordfactory.describe({input}, input.name), route.profile()))
     end
 end
 
@@ -1095,11 +1064,11 @@ function M.unsafeStillRequiresItsCheckedAnnotationDefinition()
     local pragma = input.parsed.root.blocks[1].stats[1]
     local definition = pragma.annotationDefinition
     test.eq(definition.name, "unsafe")
-    assert(program.compile(program.describe({input}, input.name), tagged.forVersion(8)))
+    assert(program.compile(program.describe({input}, input.name), route.profile()))
     pragma.annotationDefinition = nil
     refuses(
         function()
-            program.compile(program.describe({input}, input.name), tagged.forVersion(8))
+            program.compile(program.describe({input}, input.name), route.profile())
         end,
         "only a checked @unsafe"
     )
@@ -1126,7 +1095,7 @@ return use
 ]],
     }) do
         local p = describe(source)
-        local compiled = program.compile(p, tagged.forVersion(8))
+        local compiled = program.compile(p, route.profile())
         test.eq(#compiled.graphs, #p.owners)
         assert(require("nupp.compiler.vm.coregraphcontracts").normalize(compiled, 8))
     end
@@ -1146,7 +1115,7 @@ function M.threadValueSignaturesRemainLimitedToTheDynamicProfile()
             .. typename
             .. " return pass(value) end\nreturn nil"
         local p = describe(source)
-        local compiled = program.compile(p, tagged.forVersion(8))
+        local compiled = program.compile(p, route.profile())
         assert(contracts.normalize(compiled, 8))
         for version = 2, 7 do
             refuses(
@@ -1177,7 +1146,7 @@ return use(Pair(17)).value
 ]]
     )
     local catalog = program.describe({input}, input.name)
-    local compiled = program.compile(catalog, tagged.forVersion(8))
+    local compiled = program.compile(catalog, route.profile())
     local executable = require("nupp.compiler.vm.coregraphexecutable").fromChecked(compiled, 8)
     local pass = executable.functions[owner(catalog, "pass").id + 1]
     local use = executable.functions[owner(catalog, "use").id + 1]
@@ -1188,26 +1157,22 @@ end
 function M.taggedModuleCompletionReturnsZeroOrOneValue()
     for _, source in ipairs({"", "return", "local value = 4"}) do
         local p = describe(source)
-        local complete = program.compile(p, tagged)
+        local complete = program.compile(p, route.profile())
         test.eq(#complete.graphs, #p.owners)
         local term = complete.graphs[1].blocks[1].term
         test.eq(term.kind, "return")
         test.eq(term.value, nil)
     end
     local named = checked("module programgraphfixture\nlocal value = 4", "programgraphfixture")
-    local initialized = program.compile(program.describe({named}, "programgraphfixture"), tagged)
+    local initialized = program.compile(program.describe({named}, "programgraphfixture"), route.profile())
     test.eq(initialized.graphs[1].blocks[1].term.kind, "return")
     test.eq(initialized.graphs[1].blocks[1].term.value, nil)
     local p = describe("return 9223372036854775807LL")
-    local g = program.compile(p, tagged).graphs[1]
+    local g = program.compile(p, route.profile()).graphs[1]
     test.eq(g.constants[1].value, "9223372036854775807")
     test.eq(g.blocks[1].term.value, operations(g, "K")[1].dst)
-    refuses(
-        function()
-            program.compile(describe("return 1, 2"), tagged)
-        end,
-        "multiple results"
-    )
+    local pair = program.compile(describe("return 1, 2"), route.profile()).graphs[1]
+    test.eq(pair.blocks[#pair.blocks].term.kind, "returns")
 end
 
 function M.taggedSimultaneousLocalsReadOldBindingsBeforePublication()
@@ -1216,7 +1181,7 @@ local x = 7
 local x, y = 8, x
 return y
 ]])
-    local g = program.compile(p, tagged).graphs[1]
+    local g = program.compile(p, route.profile()).graphs[1]
     local constants = operations(g, "K")
     test.eq(#constants, 2)
     test.eq(g.blocks[1].term.value, constants[1].dst)
@@ -1231,7 +1196,7 @@ function M.taggedRecursiveConstFunctionPublishesThroughSelfCell()
         test.eq(binding.storage, "cell")
         test.eq(f.captures[1].mode, prefix == "const" and "value" or "cell")
         test.eq(f.captures[1].storage, "cell")
-        local complete = program.compile(p, tagged)
+        local complete = program.compile(p, route.profile())
         local ops = operations(complete.graphs[1])
         test.eq(ops[1].op, "Nil")
         test.eq(ops[2].op, "NewCell")
@@ -1257,7 +1222,7 @@ return f
     local child = p.owners[2]
     test.eq(child.definition, nil)
     test.eq(child.captures[1].recursive, false)
-    local complete = program.compile(p, tagged)
+    local complete = program.compile(p, route.profile())
     local g = complete.graphs[1]
     local cell = operations(g, "NewCell")[1]
     local closure = operations(g, "Closure")[1]
@@ -1283,7 +1248,7 @@ end
 return box.R(4):copy().value
 ]]
     )
-    local compiled = program.compile(p, tagged.forVersion(8))
+    local compiled = program.compile(p, route.profile())
     local copy = owner(p, "copy")
     test.eq(#copy.captures, 1)
     -- `record box.R` is stored in the table `box` names, and `box.R(...)`
@@ -1312,7 +1277,7 @@ release(reader)
 return reader.closed
 ]]
     )
-    local compiled = program.compile(p, tagged.forVersion(8))
+    local compiled = program.compile(p, route.profile())
     local released = compiled.graphs[owner(p, "release").id + 1]
     test.eq(#operations(released, "GetIdx"), 1)
     test.eq(#operations(released, "SetIdx"), 1)
@@ -1334,7 +1299,7 @@ end
 return relay(1, nil, 3)
 ]]
         )
-        local compiled = program.compile(p, tagged.forVersion(8))
+        local compiled = program.compile(p, route.profile())
         local executable = require("nupp.compiler.vm.coregraphexecutable").fromChecked(compiled, 8)
         local found = false
         for _, fn in ipairs(executable.functions) do
@@ -1365,7 +1330,7 @@ end
 return relay
 ]]
         )
-        local compiled = program.compile(p, tagged.forVersion(8))
+        local compiled = program.compile(p, route.profile())
         local output = require("nupp.compiler.vm.coregraphexecutable").fromChecked(compiled, 8)
         local found = false
         for _, fn in ipairs(output.functions) do
@@ -1388,7 +1353,7 @@ end
 
 function M.voidGuestReturnsKeepZeroValuesWithoutAllocatingPacks()
     local p = describe("local function nothing(): nil end\nreturn nothing")
-    local compiled = program.compile(p, tagged.forVersion(8))
+    local compiled = program.compile(p, route.profile())
     local body = compiled.graphs[owner(p, "nothing").id + 1]
     test.eq(#operations(body, "NewTable"), 0)
     test.eq(#body.blocks[1].term.values, 0)
@@ -1412,7 +1377,7 @@ end
 return update({mode = "r"})
 ]]
     )
-    local compiled = program.compile(p, tagged.forVersion(8))
+    local compiled = program.compile(p, route.profile())
     local updated = compiled.graphs[owner(p, "update").id + 1]
     test.eq(#operations(updated, "GetIdx"), 1)
     test.eq(#operations(updated, "SetIdx"), 1)
@@ -1432,7 +1397,7 @@ return outer
 ]]
     )
     local outer, read = owner(p, "outer"), owner(p, "read")
-    local complete = program.compile(p, tagged)
+    local complete = program.compile(p, route.profile())
     local init = complete.graphs[1]
     local cell = operations(init, "NewCell")[1]
     test.eq(operations(init, "Closure")[1].args[2], cell.dst)
@@ -1457,7 +1422,7 @@ return outer
 ]]
     )
     local outer = owner(p, "outer")
-    local g = program.compile(p, tagged).graphs[outer.id + 1]
+    local g = program.compile(p, route.profile()).graphs[outer.id + 1]
     local cell = operations(g, "NewCell")[1]
     test.eq(cell.args[1], 1)
     test.eq(operations(g, "Closure")[1].args[2], cell.dst)
@@ -1480,7 +1445,7 @@ return imported]],
     local site = p.requires[1]
     test.eq(site.node.runtimeLoader, "require")
     test.eq(site.target, 1)
-    local g = program.compile(p, tagged).graphs[1]
+    local g = program.compile(p, route.profile()).graphs[1]
     local ops = operations(g)
     test.eq(ops[1].op, "K")
     test.eq(ops[2].op, "Require")
@@ -1498,7 +1463,7 @@ return imported]],
 end
 
 local function registeredModuleNames(catalog)
-    local complete = program.compile(catalog, tagged.forVersion(8))
+    local complete = program.compile(catalog, route.profile())
     local g = complete.graphs[catalog.entry + 1]
     local constants, names = {}, {}
     for _, instruction in ipairs(operations(g)) do
@@ -1557,7 +1522,7 @@ return require(name)]])
     test.eq(names[graph.coremodule("bytes.internal.sharedbytes")], nil)
     refuses(
         function()
-            program.compile(catalog, tagged.forVersion(7))
+            program.compile(catalog, route.profile())
         end,
         "only checked static require calls are supported"
     )
@@ -1575,31 +1540,27 @@ return require(name)]],
     refuses(
         function()
             local catalog = program.describe({provider, collision, consumer}, consumer.name)
-            program.compile(catalog, tagged.forVersion(8))
+            program.compile(catalog, route.profile())
         end,
         "duplicate module bytes.internal.sharedbytes"
     )
 end
 
-function M.taggedDynamicAndShadowedLoadersRefuse()
-    -- A require of a computed name is no require site: from profile v8 the
-    -- core looks the name up among the image's modules when it runs; the
-    -- profiles before it refuse it.
+function M.dynamicAndShadowedLoadersAreCalls()
+    -- A require of a computed name is no require site: the core looks the name
+    -- up among the image's modules when it runs.
     local p = describe([[local name = "unknown_module"
 return require(name)]])
     test.eq(#p.requires, 0)
     test.eq(p.dynamicRequires, true)
-    refuses(
-        function()
-            program.compile(p, tagged)
-        end,
-        "only checked static require calls are supported"
-    )
+    local loader = program.compile(p, route.profile()).graphs[1]
+    test.eq(#operations(loader, "Require"), 0)
+    test.eq(#operations(loader, "LibCall"), 1)
     local shadowed = describe([[local function require(name: any): any return name end
 return require("anything")]])
     test.eq(#shadowed.requires, 0)
     -- The shadowing function is an ordinary call; its `any` passes as a value.
-    assert(program.compile(shadowed, tagged), "the shadowed require is an ordinary call")
+    assert(program.compile(shadowed, route.profile()), "the shadowed require is an ordinary call")
 end
 
 function M.taggedTypeOnlyRequireEmitsNoRuntimeLoader()
@@ -1617,20 +1578,21 @@ return 3]], "lexical_consumer", env)
     local p = program.describe({consumer, dependency}, "lexical_consumer")
     test.eq(#p.requires, 1)
     test.eq(p.requires[1].typeOnly, true)
-    local complete = program.compile(p, tagged)
+    local complete = program.compile(p, route.profile())
     test.eq(#operations(complete.graphs[1], "Require"), 0)
     test.eq(#operations(complete.graphs[1], "K"), 1)
 end
 
-function M.taggedUnsupportedBodiesAreNotOmitted()
+function M.unusedBodiesAreNotOmitted()
     for _, source in ipairs({
         "local function unused(): any return {} end\nreturn 1",
         "local function unused(): nil while true do end end\nreturn 1",
         "local function unused(): any return print(1) end\nreturn 1",
     }) do
         local p = describe(source)
-        local ok = pcall(program.compile, p, tagged)
-        test.eq(ok, false)
+        local complete = program.compile(p, route.profile())
+        test.eq(#complete.graphs, 2)
+        test.eq(complete.graphs[2].programOwner, owner(p, "unused").id)
     end
     local p = describe("local value = 1\nlocal function read(): any return value end\nreturn read")
     local b = p.bindings[p.owners[2].captures[1].binding + 1]
@@ -1655,7 +1617,7 @@ function M.taggedLiteralConstantsRetainExactValues()
         {"-0.0", "num"},
     }) do
         local p = describe("return " .. item[1])
-        local g = program.compile(p, tagged).graphs[1]
+        local g = program.compile(p, route.profile()).graphs[1]
         local k = g.constants[operations(g, "K")[1].args[1] + 1]
         test.eq(k.kind, item[2])
         if item[3] ~= nil then
@@ -1664,46 +1626,40 @@ function M.taggedLiteralConstantsRetainExactValues()
         if k.kind == "num" then
             local negativeZero = string.rep("\0", 7) .. "\128"
             test.eq(k.value, negativeZero)
-            assert(program.image(p, tagged):find(negativeZero, 1, true), "graph image lost negative zero")
+            assert(program.image(p, route.profile()):find(negativeZero, 1, true), "graph image lost negative zero")
         end
     end
-    local nilGraph = program.compile(describe("return nil"), tagged).graphs[1]
+    local nilGraph = program.compile(describe("return nil"), route.profile()).graphs[1]
     test.eq(#nilGraph.constants, 0)
     test.eq(nilGraph.blocks[1].term.value, operations(nilGraph, "Nil")[1].dst)
-    -- There is no NaN literal. Constructing one by arithmetic is not silently
-    -- folded into a new numeric semantics path by this lexical profile.
-    refuses(
-        function()
-            program.compile(describe("return 0 / 0"), tagged)
-        end,
-        "only number addition is admitted"
-    )
+    -- There is no NaN literal; one made by arithmetic is the canonical NaN the
+    -- runtime makes.
+    local nan = program.compile(describe("return 0 / 0"), route.profile()).graphs[1]
+    local made = defining(nan, nan.blocks[1].term.value)
+    assert(made.op == "Div" or nan.constants[made.args[1] + 1].value == "\0\0\0\0\0\0\248\127", made.op)
 end
 
-function M.taggedUnsupportedControlAndFunctionContractsRefuse()
-    for _, source in ipairs({
-        "local function f(): nil for i = 1, 3 do end end\nreturn f",
-        "local function f(iter: any): nil for value in iter do end end\nreturn f",
-        "local function f(): nil while true do return end end\nreturn f",
+function M.loopsAndFunctionContractsCompile()
+    for source, loops in pairs({
+        ["local function f(): nil for i = 1, 3 do end end\nreturn f"] = false,
+        ["local function f(iter: any): nil for value in iter do end end\nreturn f"] = true,
+        ["local function f(flag: boolean): nil while flag do end end\nreturn f"] = true,
+        ["local function f(): nil while true do return end end\nreturn f"] = false,
+        -- A short function literal is its own checked body.
+        ["return || -> true"] = false,
+        -- A parameter's ownership mode is the checker's fact; the core passes
+        -- the value.
+        ["local function f(borrows value: any): nil return end\nreturn f"] = false
     }) do
-        refuses(
-            function()
-                program.compile(describe(source), tagged)
-            end,
-            "control flow is outside lexical construction"
-        )
+        local g = program.compile(describe(source), route.profile()).graphs[2]
+        local back = false
+        for index, block in ipairs(g.blocks) do
+            for _, edge in ipairs(block.term.edges or {}) do
+                back = back or edge.target <= index
+            end
+        end
+        test.eq(back, loops, source)
     end
-    refuses(
-        function()
-            program.compile(describe("return true and false"), tagged)
-        end,
-        "logical expressions are outside lexical construction"
-    )
-    -- A short function literal is its own checked body.
-    assert(program.compile(describe("return || -> true"), tagged))
-    -- A parameter's ownership mode is the checker's fact; the core passes
-    -- the value.
-    program.compile(describe("local function f(borrows value: any): nil return end\nreturn f"), tagged)
 end
 
 function M.scalarSimultaneousLocalsKeepExactOldBinding()
@@ -1717,12 +1673,10 @@ end
 return answer
 ]]
     )
-    local g = program.functionGraph(p, owner(p, "answer"), guest)
-    local ops = operations(g, "IK")
-    test.eq(#ops, 2)
-    test.eq(ops[1].args[1], "7")
-    test.eq(ops[2].args[1], "8")
-    test.eq(g.blocks[1].term.value, ops[1].dst)
+    local g = program.functionGraph(p, owner(p, "answer"), route.profile())
+    local made = defining(g, g.blocks[1].term.value)
+    test.eq(made.op, "K")
+    test.eq(g.constants[made.args[1] + 1].value, "7")
 end
 
 function M.completeGuestGraphsBindParametersAndRefuseNativeProfiles()
@@ -1789,7 +1743,7 @@ return matches
     test.eq(p.owners[site.owner + 1].name, "matches")
     test.eq(site.declaration.name.text, "First")
     test.eq(#owner(p, "matches").captures, 1)
-    local complete = program.compile(p, tagged.forVersion(8))
+    local complete = program.compile(p, route.profile())
     local calls = operations(complete.graphs[site.owner + 1], "LibCall")
     test.eq(#calls, 1)
     test.eq(calls[1].args[1], require("nupp.compiler.vm.corelibrary").id("RECORD_IS"))
@@ -1820,7 +1774,7 @@ return matches
     local node, site = next(p.recordTests)
     assert(node and site.token == nil)
     test.eq(site.expression.qualifiedModule, "nominaltypes")
-    test.eq(#operations(program.compile(p, tagged.forVersion(8)).graphs[site.owner + 1], "Require"), 1)
+    test.eq(#operations(program.compile(p, route.profile()).graphs[site.owner + 1], "Require"), 1)
     site.expression.qualifiedMembers = {"Other"}
     refuses(
         function()
@@ -1871,7 +1825,7 @@ return matches
     test.eq(site.origin.deriveDeclaration, nil)
     test.eq(site.declaration.name.text, "Item")
     test.eq(site.expression.qualifiedModule, "nominaltypes")
-    local complete = program.compile(p, tagged.forVersion(8))
+    local complete = program.compile(p, route.profile())
     local calls = operations(complete.graphs[site.owner + 1], "LibCall")
     test.eq(#calls, 1)
     test.eq(calls[1].args[1], require("nupp.compiler.vm.corelibrary").id("RECORD_IS"))
@@ -1906,7 +1860,7 @@ return box:value()
         end
     end
     assert(call and call.definition and not call.dynamic)
-    local original = program.compile(p, tagged.forVersion(8))
+    local original = program.compile(p, route.profile())
     local signature = {}
     for key, value in pairs(call.definition) do
         signature[key] = value
@@ -1924,7 +1878,7 @@ return box:value()
     local resolved = recordfactory.describe({consumer, dependency}, consumer.name)
     local resolvedCall = assert(resolved.callByNode[call.node])
     test.eq(resolvedCall.definition, call.definition)
-    local rebuilt = program.compile(resolved, tagged.forVersion(8))
+    local rebuilt = program.compile(resolved, route.profile())
     local contracts = require("nupp.compiler.vm.coregraphcontracts")
     assert(contracts.normalize(rebuilt, 8))
     test.eq(#operations(rebuilt.graphs[resolved.entry + 1]), #operations(original.graphs[p.entry + 1]))
@@ -2012,7 +1966,7 @@ function M.legacyBuiltinFieldsAndIntrinsicCallsDoNotLoadUnusedExtensions()
         test.eq(#p.requires, source:find("io.type", 1, true) and 2 or 0)
         test.eq(p.qualifiedLoads[p.entry], nil)
         test.eq(program.verify(p), true)
-        assert(require("nupp.compiler.vm.coregraphcontracts").normalize(program.compile(p, tagged.forVersion(8)), 8))
+        assert(require("nupp.compiler.vm.coregraphcontracts").normalize(program.compile(p, route.profile()), 8))
     end
 end
 
@@ -2044,7 +1998,7 @@ return Reader, whole == io, alias
     test.eq(loads[1].module, "nupp.runtime.luaio")
     test.eq(loads[2].module, "nupp.runtime.standardio")
     test.eq(#p.externals, 0)
-    local compiled = program.compile(p, tagged.forVersion(8))
+    local compiled = program.compile(p, route.profile())
     local g = compiled.graphs[p.entry + 1]
     test.eq(#operations(g, "Require"), 5)
     test.eq(#operations(g, "GetIdx"), 4)
@@ -2086,7 +2040,7 @@ function M.checkedBuiltinAliasesRetainTheirSourceAndMappedTarget()
     test.eq(site.node.qualifiedModule, original)
     test.eq(site.builtin.module, original)
     test.eq(site.module, name)
-    assert(require("nupp.compiler.vm.coregraphcontracts").normalize(program.compile(p, tagged.forVersion(8)), 8))
+    assert(require("nupp.compiler.vm.coregraphcontracts").normalize(program.compile(p, route.profile()), 8))
     site.node.qualifiedModule = "nupp.runtime.standardio"
     refuses(
         function()
@@ -2119,7 +2073,7 @@ return plain, parenthesized, guarded, method
     )
     local result = require(
         "nupp.compiler.vm.coregraphexecutable"
-    ).fromChecked(program.compile(p, tagged.forVersion(8)), 8)
+    ).fromChecked(program.compile(p, route.profile()), 8)
     assert(result.diagnostics, "tail calls need diagnostics without an argument-error intrinsic")
     local seen = {}
     for index, contract in ipairs(result.semantic.contracts) do
@@ -2159,7 +2113,7 @@ function M.checkedBuiltinBasePrecedesAnEarlierQualifiedOrExplicitExtensionRead()
             )
         end
 
-        assert(require("nupp.compiler.vm.coregraphcontracts").normalize(program.compile(p, tagged.forVersion(8)), 8))
+        assert(require("nupp.compiler.vm.coregraphcontracts").normalize(program.compile(p, route.profile()), 8))
     end
 end
 
@@ -2190,7 +2144,7 @@ function M.checkedBuiltinIoAndOsAliasesShareOnlyTheirOwnCanonicalInitializers()
         end
     end
     assert(seen.io and seen.os and seen.io.base ~= seen.os.base)
-    assert(require("nupp.compiler.vm.coregraphcontracts").normalize(program.compile(p, tagged.forVersion(8)), 8))
+    assert(require("nupp.compiler.vm.coregraphcontracts").normalize(program.compile(p, route.profile()), 8))
 end
 
 function M.checkedBuiltinSharedBasePreloadsOnceBeforeEveryExtension()
@@ -2206,7 +2160,7 @@ function M.checkedBuiltinSharedBasePreloadsOnceBeforeEveryExtension()
     test.eq(loads[2].module, "nupp.runtime.standardtable")
     test.eq(loads[3].module, "nupp.runtime.standardmath")
     test.eq(loads[1].node[1], require("nupp.compiler.syntax.cst").firstToken(consumer.parsed.root))
-    assert(require("nupp.compiler.vm.coregraphcontracts").normalize(program.compile(p, tagged.forVersion(8)), 8))
+    assert(require("nupp.compiler.vm.coregraphcontracts").normalize(program.compile(p, route.profile()), 8))
 end
 
 function M.checkedBuiltinProjectionRevalidatesItsExactPreludeAnchors()
@@ -2262,7 +2216,7 @@ function M.checkedBuiltinProjectionCannotReplaceAShadowedLocal()
     test.eq(#p.references.tokens, 1)
     test.eq(p.references.tokens[1], name.token)
     test.eq(p.bindings[p.references.bindings[1] + 1].definition, name.token.definition)
-    assert(program.compile(p, tagged.forVersion(8)))
+    assert(program.compile(p, route.profile()))
     name.standardRoot = "io"
     refuses(
         function()
@@ -2282,12 +2236,12 @@ function M.legacyBuiltinValuesAndCoreCallsKeepTheirOriginalRoutes()
     test.eq(#p.requires, 2)
     test.eq(p.requires[1].library, "io")
     test.eq(p.requires[2].library, "os")
-    assert(program.compile(p, tagged.forVersion(8)))
+    assert(program.compile(p, route.profile()))
     local call = checked('os.getenv("PATH")', "legacycorecallconsumer")
     p = program.describe({call}, call.name)
     test.eq(#p.requires, 0)
     test.eq(#p.externals, 0)
-    local g = program.compile(p, tagged.forVersion(8)).graphs[1]
+    local g = program.compile(p, route.profile()).graphs[1]
     test.eq(#operations(g, "LibCall"), 1)
 end
 
@@ -2315,7 +2269,7 @@ return Child()
         env
     )
     local p = recordfactory.describe({consumer, dependency}, "defaultconsumer")
-    local compiled = program.compile(p, tagged.forVersion(8))
+    local compiled = program.compile(p, route.profile())
     local contracts = require("nupp.compiler.vm.coregraphcontracts")
     local issued = {}
     for _, site in ipairs(p.requires) do
@@ -2380,7 +2334,7 @@ return Child()
     local source = assert(origin.deriveDeclaration)
     origin.deriveDeclaration = nil
     local imported = recordfactory.describe({consumer, dependency}, "defaultconsumer")
-    local rebuilt = program.compile(imported, tagged.forVersion(8))
+    local rebuilt = program.compile(imported, route.profile())
     origin.deriveDeclaration = source
     test.eq(#operations(rebuilt.graphs[imported.entry + 1], "Require"), 3)
     assert(contracts.normalize(rebuilt, 8))
@@ -2469,7 +2423,7 @@ function M.checkedBuiltinRequireProjectsTheSameSharedValueAsTheBuiltinName()
         test.eq(imports, 1)
         assert(projections >= 3)
         assert(loader and loader.obj.token.definition.filename == 'nupp:lua.d.nupp')
-        local complete = program.compile(p, tagged.forVersion(8))
+        local complete = program.compile(p, route.profile())
         assert(require('nupp.compiler.vm.coregraphexecutable').fromChecked(complete, 8))
         local g = complete.graphs[p.entry + 1]
         local keys = {}
@@ -2492,7 +2446,7 @@ function M.checkedBuiltinRequireProjectsTheSameSharedValueAsTheBuiltinName()
             end
         end
         test.eq(patterns, 1)
-        assert(require('nupp.compiler.vm.coregraphexecutable').fromChecked(program.compile(p, tagged.forVersion(8)), 8))
+        assert(require('nupp.compiler.vm.coregraphexecutable').fromChecked(program.compile(p, route.profile()), 8))
     end
     local p = builtinProjectionFixture('return function(): table return require("io") end')
     local projected = false
@@ -2500,7 +2454,7 @@ function M.checkedBuiltinRequireProjectsTheSameSharedValueAsTheBuiltinName()
         projected = projected or site.builtin and site.builtin.loader
     end
     assert(projected)
-    assert(require('nupp.compiler.vm.coregraphexecutable').fromChecked(program.compile(p, tagged.forVersion(8)), 8))
+    assert(require('nupp.compiler.vm.coregraphexecutable').fromChecked(program.compile(p, route.profile()), 8))
 end
 
 function M.checkedBuiltinRequireRejectsChangedLoaderProjectionAndLocalImportLinks()

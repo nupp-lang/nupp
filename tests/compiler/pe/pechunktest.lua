@@ -1,67 +1,31 @@
 -- Runtime `load` chunks through the partial evaluator: a chunk is plain Lua,
 -- the body of a function of `...` whose free names are fields of its
 -- environment, or a checked Nupp module compiled as a module instance
--- (`nupp.compiler.vm.corechunk`). Each fixture is compiled through
--- `functiongraph` alone and again routed (`nupp.compiler.pe.route`); the
--- core runs both, and they answer the same values. Each owner of a fixture
--- is the evaluator's when routed, but those the fixture says fall.
+-- (`nupp.compiler.vm.corechunk`). Each fixture runs to what Lua answers for
+-- it, or, for a Nupp fragment, what its source says.
 local test = require("assert")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local program = require("nupp.compiler.vm.programgraph")
-local tagged = require("nupp.compiler.vm.taggedprofile")
 local route = require("nupp.compiler.pe.route")
 local M = {}
 
 local cases = dofile(require("helpers.paths").tests .. "/compiler/pe/differentialcases.lua")
-local VERSION, CHUNKS, MODULES = cases.VERSION, cases.CHUNKS, cases.MODULES
-local described, bytes, ran, moduleRan = cases.described, cases.bytes, cases.ran, cases.moduleRan
+local CHUNKS, MODULES, ran, moduleRan = cases.CHUNKS, cases.MODULES, cases.ran, cases.moduleRan
 
--- Every owner of every chunk is the evaluator's, the chunk function of
--- `...` and the initializer that makes it included: none falls to
--- functiongraph but those of the chunks marked.
-function M.everyChunkOwnerIsBuiltByTheEvaluator()
-    local refused = {}
-    for _, case in ipairs(CHUNKS) do
-        if case.falls then
-            goto continue
-        end
-        local profile = route.profile(tagged.forVersion(VERSION))
-        local compiled = program.compile(described(case), profile)
-        for _, owner in ipairs(compiled.catalog.owners) do
-            local taken = route.taken(profile, owner)
-            if taken ~= true and (owner.kind == "function" or owner.kind == "module") then
-                refused[
-                    #refused + 1
-                ] = case.name .. " " .. tostring(
-                    owner.name
-                ) .. ": " .. (type(taken) == "table" and table.concat(taken, "; ") or tostring(taken))
-            end
-        end
-        ::continue::
-    end
-    test.eq(#refused, 0, table.concat(refused, "\n"))
-end
-
--- Both lowerings of each chunk run to the same values, which are the
--- chunk's where it records them.
-function M.routedChunksRunAsFunctiongraphsDo()
+-- Each chunk runs to its recorded answer.
+function M.chunksRunToTheirRecordedAnswers()
     local differing = {}
     for _, case in ipairs(CHUNKS) do
-        local lowered = ran(case, bytes(case, tagged.forVersion(VERSION)))
-        assert(lowered:find("^boolean:true"), case.name .. ": " .. lowered)
-        if case.expected then
-            test.eq(lowered, case.expected, case.name)
-        end
-        local routed = ran(case, bytes(case, route.profile(tagged.forVersion(VERSION))))
-        if routed ~= lowered then
-            differing[#differing + 1] = case.name .. ": " .. routed .. " for " .. lowered
+        local answer = ran(case)
+        if answer ~= case.expected then
+            differing[#differing + 1] = case.name .. ": " .. answer .. " for " .. case.expected
         end
     end
     test.eq(#differing, 0, table.concat(differing, "\n"))
 end
 
--- Neither builds a `goto` past the declaration of an owner, which closes
--- where its block ends and so past the label, and each says where. What
+-- A `goto` past the declaration of an owner, which closes where its block
+-- ends and so past the label, is refused where the owner is declared. What
 -- never runs is refused too: evaluation proves it of the last three, and the
 -- source alone decides.
 function M.aGotoPastAnOwnersDeclarationIsRefused()
@@ -93,17 +57,17 @@ return passes(nil)
 ]]
         local catalog = assert(corechunk.describeModule(text, "pechunk-goto.nupp", "@pechunk-goto.nupp", "pechunkgoto"))
         local column = assert(("do " .. body):find("local owner", 1, true))
-        local profile = route.profile(tagged.forVersion(VERSION))
+        local profile = route.profile()
         local seen = 0
         for _, owner in ipairs(catalog.owners) do
             if owner.kind == "function" and owner.name == "passes" then
                 seen = seen + 1
-                local built, lowered = pcall(program.ownerGraph, catalog, owner, profile)
+                local built, problem = pcall(program.ownerGraph, catalog, owner, profile)
                 test.eq(built, false, name)
-                assert(tostring(lowered):find("a goto skips an owner's declaration", 1, true), lowered)
                 test.eq(
-                    route.taken(profile, owner)[1],
-                    "core form: unsupported goto past an owner's declaration at 10:" .. column,
+                    problem,
+                    "cannot compile function `passes`: unsupported goto past an owner's declaration at pechunk-goto.nupp:10:"
+                    .. column,
                     name
                 )
             end
@@ -112,9 +76,8 @@ return passes(nil)
     end
 end
 
--- `functiongraph` fails on a `continue` written in an operand of a `repeat`
--- body that then declares an owner ("branch restored a released held-value
--- handle"), so only the evaluator's answer is held here.
+-- A `continue` written in an operand of a `repeat` body that then declares an
+-- owner leaves before the owner is made.
 function M.aContinueInAnOperandBeforeAnOwnerRuns()
     local case = {
         name = "operandContinue",
@@ -148,41 +111,16 @@ end
 return f(true), f(nil)
 ]]
     }
-    local fell = {}
-    local answer = moduleRan(case, route.profile(tagged.forVersion(VERSION)), fell)
-    test.eq(answer, "string: string:o2 c2")
-    test.eq(#fell, 0, table.concat(fell, "\n"))
+    test.eq(moduleRan(case), "string: string:o2 c2")
 end
 
--- A module instance answers what its fragment says through `functiongraph`,
--- and the same routed, where the evaluator built each of its owners but
--- those the fragment says fall: an answer `functiongraph` gave for the
--- evaluator says nothing of the evaluator.
-function M.moduleInstancesRunAsFunctiongraphsDo()
+-- A module instance answers what its fragment says.
+function M.moduleInstancesRunToTheirRecordedAnswers()
     local differing = {}
     for _, case in ipairs(MODULES) do
-        test.eq(moduleRan(case, tagged.forVersion(VERSION)), case.expected, case.name)
-        local fell = {}
-        local routed = moduleRan(case, route.profile(tagged.forVersion(VERSION)), fell)
-        if routed ~= case.expected then
-            differing[#differing + 1] = case.name .. ": " .. routed .. " for " .. case.expected
-        end
-        local met = {}
-        for _, owner in ipairs(fell) do
-            local said = false
-            for at, pattern in ipairs(case.falls or {}) do
-                if owner.why:find(pattern, 1, true) then
-                    said, met[at] = true, true
-                end
-            end
-            if not said then
-                differing[#differing + 1] = case.name .. ": functiongraph built " .. owner.name .. ": " .. owner.why
-            end
-        end
-        for at, pattern in ipairs(case.falls or {}) do
-            if not met[at] then
-                differing[#differing + 1] = case.name .. ": no owner fell for: " .. pattern
-            end
+        local answer = moduleRan(case)
+        if answer ~= case.expected then
+            differing[#differing + 1] = case.name .. ": " .. answer .. " for " .. case.expected
         end
     end
     test.eq(#differing, 0, table.concat(differing, "\n"))

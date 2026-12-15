@@ -329,7 +329,7 @@ end
 
 -- `t[k] = do ... end` holds the table and the key it names from before the
 -- do expression's statements, which may assign them: the store reads
--- temporaries bound first, as functiongraph captures the address first.
+-- temporaries bound first.
 function M.aDoExpressionAssignedToAFieldHoldsItsPlaceFirst()
     local source = "local function f(a: {[integer]: integer}, b: {[integer]: integer}): nil\n"
         .. "    local t = a\n    local k: integer = 1\n    t[k] = do\n        t = b\n        k = k + 1\n"

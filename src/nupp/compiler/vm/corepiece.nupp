@@ -78,13 +78,10 @@ end
 
 -- What building any piece of checked catalog `p` reads: its admission, each
 -- module's owners and every owner's key. The modules' initializer result
--- kinds are filled in as their pieces are built, in module order. Each
--- function is lowered through the partial evaluator where it supports the
--- function's constructs, and through `functiongraph` otherwise
--- (`nupp.compiler.pe.route`).
-export function program(p: any, profile: any): any
+-- kinds are filled in as their pieces are built, in module order. The partial
+-- evaluator lowers each function (`nupp.compiler.pe.route`).
+export function program(p: any): any
     programgraph.admit(p)
-    profile = route.profile(profile)
     local owners: {{any}} = {}
     local byScope: {[any]: integer} = {}
     local carried: {[string]: boolean} = {}
@@ -103,7 +100,7 @@ export function program(p: any, profile: any): any
 
     return {
         catalog = p,
-        profile = profile,
+        profile = route.profile(),
         admission = contracts.admit(p, VERSION, #p.modules),
         owners = owners,
         keys = definitionKeys(p),
@@ -270,18 +267,8 @@ export function prepare(state: any, index: integer): nil
     unit.output.modules[1], unit.modulesByOwner[module.chunk] = own, own
     unit.output.entry = 0
     local graphs: {any} = {}
-    -- By owner, true when the evaluator built its graph, why it did not for
-    -- any other owner, and false for one the profile does not route.
-    local routes: {any} = {}
     for at, owner in ipairs(owners) do
         graphs[at] = programgraph.ownerGraph(p, owner, state.profile)
-        -- The routed profile holds the evaluator's graph to the gates
-        -- `functiongraph`'s meets, and says which lowering built the owner.
-        local taken = route.taken(state.profile, owner)
-        if taken == nil then
-            taken = false
-        end
-        routes[at] = taken
         contracts.enter(unit, owner, graphs[at])
     end
     -- This is the authoritative source-side gate, as `normalize` holds it.
@@ -312,7 +299,6 @@ export function prepare(state: any, index: integer): nil
         symbols = symbols,
         byModule = byModule,
         definitions = definitions,
-        routes = routes,
     }
 end
 
@@ -365,12 +351,9 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
     for at = 2, #definitions do
         local settled, kind = pcall(contracts.settle, unit, at, checked)
         if not settled then
-            -- Which function, and which lowering built it, says where to look.
-            local built = started.routes[at] == true and "the evaluator" or "functiongraph"
+            -- Which function it is says where to look.
             error(
-                (
-                    "%s (%s in %s, built by %s)"
-                ):format(tostring(kind), tostring(definitions[at].key), tostring(started.module.name), built),
+                ("%s (%s in %s)"):format(tostring(kind), tostring(definitions[at].key), tostring(started.module.name)),
                 0
             )
         end
@@ -416,9 +399,7 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
         diagnostics = unit.diagnostics,
         diagnosed = executable.diagnosed(unit.diagnostics, output.graphs),
         observed = observed,
-        measured = measured,
-        -- By owner, which lowering built it (`started.routes`).
-        routes = started.routes
+        measured = measured
     }
 end
 
@@ -473,8 +454,8 @@ end
 -- Every module of checked catalog `p` as a piece, in program order. Each is
 -- finished as soon as it is `ready`, so what is held at once is the pieces
 -- waiting on a module later in the program, not every module's lowering.
-export function compile(p: any, profile: any, dependencies: {[string]: string}?, assigned: {[string]: any}?): {any}
-    local state = program(p, profile)
+export function compile(p: any, dependencies: {[string]: string}?, assigned: {[string]: any}?): {any}
+    local state = program(p)
     local pieces: {any} = {}
     local waiting: {integer} = {}
     for index, module in ipairs(p.modules) do

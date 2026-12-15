@@ -224,7 +224,7 @@ function M.graphChangesKeepFrozenToolchainChecks()
         "src/nupp/compiler/vm/graph.nupp",
         "src/nupp/compiler/vm/graphemit.nupp",
         "src/nupp/compiler/vm/graphimage.nupp",
-        "src/nupp/compiler/vm/functiongraph.nupp"
+        "src/nupp/compiler/vm/taggedprofile.nupp"
     }) do
         selects(path, {"fast-checks", "fixpoint"})
     end
@@ -965,7 +965,7 @@ end
 function M.gatingTheRunnerSuiteDoesNotGateTheRestOfTheBenchSurface()
     local surfacesOf = classifier().surfacesOf
     test(
-        not surfacesOf("src/nupp/compiler/vm/lower.nupp").measurement,
+        not surfacesOf("src/nupp/compiler/vm/programgraph.nupp").measurement,
         "an ordinary compiler change should not pay for the runner suite"
     )
 

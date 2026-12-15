@@ -3,7 +3,7 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
@@ -31,7 +31,7 @@ local function source(text, name)
     end
     local catalog = program.describe({{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}, name)
 
-    return program.compile(catalog, tagged)
+    return program.compile(catalog, route.profile())
 end
 
 local function fixture(argument)
@@ -127,7 +127,7 @@ local function checkedModules(entryLast, third, fourth)
     end
     local catalog = program.describe(modules, "core.catalog.main")
 
-    return program.compile(catalog, tagged)
+    return program.compile(catalog, route.profile())
 end
 
 local function refuses(action, text)

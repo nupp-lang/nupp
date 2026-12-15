@@ -26,7 +26,7 @@ local shim = require("nupp.core.guestshim")
 local writer = require("nupp.core.guestartifact")
 local transport = require("nupp.core.transportbundle")
 local service = require("nupp.compiler.vm.nativeservice")
-local nativegraph = require("nupp.compiler.vm.nativegraph")
+local units = require("nupp.compiler.pe.units")
 local corebytecode = require("nupp.compiler.vm.corebytecode")
 local selector = require("nupp.compiler.s0.select")
 local coreform = require("nupp.compiler.pe.coreform")
@@ -157,7 +157,7 @@ local function derived()
                 local module = build.session.module(declaration.moduleName)
                 local owner = module.exports[declaration.name] or module.functions[declaration.name]
 
-                return nativegraph.compile(owner, service.options(build.catalog, owner))
+                return units.graph(owner, service.options(build.catalog, owner), require("nupp.compiler.vm.nativegraph"))
             end)
             made[key] = ok and g or false
         end

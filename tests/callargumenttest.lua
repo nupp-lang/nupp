@@ -53,7 +53,7 @@ export = nil
     end
     local p = program.describe(modules, name)
 
-    return program.compile(p, tagged.forVersion(8))
+    return program.compile(p, route.profile())
 end
 
 local function refuses(f, text)

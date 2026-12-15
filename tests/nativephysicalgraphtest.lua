@@ -5,12 +5,13 @@ local trivia = require("nupp.compiler.syntax.triviaarena")
 local G = require("nupp.compiler.vm.graph")
 local profile = require("nupp.compiler.vm.nativegraph")
 local physical = require("nupp.compiler.vm.nativephysical")
-local lower = require("nupp.compiler.vm.lower")
+local units = require("nupp.compiler.pe.units")
 local clif = require("nupp.compiler.clif.graph")
 local T = require("nupp.compiler.types")
 local fs = require("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
 local TARGET = "aarch64-apple-darwin"
+local unitoptions = require("helpers.unitoptions")
 local M = {}
 
 local function checked(text)
@@ -22,7 +23,7 @@ local function checked(text)
     for _, diagnostic in ipairs(checker.check(parsed, path, env, {})) do
         assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
     end
-    local scope = {name = "nupp.test.physicalgraph", path = path, functions = {}}
+    local scope = {name = "nupp.test.physicalgraph", path = path, parsed = parsed, functions = {}}
     for _, block in ipairs(parsed.root.blocks) do
         for _, stat in ipairs(block.stats) do
             if stat.kind == "localFuncStmt" then
@@ -80,7 +81,7 @@ end
 
 local function compile(text, name)
     local owners = checked(PRELUDE .. text)
-    local g = lower.functionGraph(owners[name or "read"], {abi = "leaf", physicalTarget = TARGET}, profile)
+    local g = units.graph(owners[name or "read"], unitoptions.of(owners[name or "read"], {abi = "leaf", physicalTarget = TARGET}), profile)
     G.verify(g)
     return g, owners
 end
@@ -234,12 +235,12 @@ end
     for _, abi in ipairs({"handler", "support"}) do
         refuses(
             function()
-                lower.functionGraph(owners.entry, {abi = abi, physicalTarget = TARGET}, profile)
+                units.graph(owners.entry, unitoptions.of(owners.entry, {abi = abi, physicalTarget = TARGET}), profile)
             end,
             "physical graphs require leaf ABI"
         )
     end
-    local g = lower.functionGraph(owners.entry, {abi = "leaf", physicalTarget = TARGET}, profile)
+    local g = units.graph(owners.entry, unitoptions.of(owners.entry, {abi = "leaf", physicalTarget = TARGET}), profile)
     G.verify(g)
     for _, abi in ipairs({"handler", "support"}) do
         mutation(g, g.native, "abi", abi, "physical graphs require leaf ABI")
@@ -262,20 +263,20 @@ function M.existingBorrowedServicesAndTypedPointerBoundariesStillRefuse()
     for _, text in ipairs(bodies) do
         local owners = checked(PRELUDE .. text)
         refuses(function()
-            lower.functionGraph(owners.read, {abi = "leaf", physicalTarget = TARGET}, profile)
+            units.graph(owners.read, unitoptions.of(owners.read, {abi = "leaf", physicalTarget = TARGET}), profile)
         end)
     end
     local owners = checked(PRELUDE .. READ)
     refuses(
         function()
-            lower.functionGraph(owners.read, {abi = "leaf"}, profile)
+            units.graph(owners.read, unitoptions.of(owners.read, {abi = "leaf"}), profile)
         end,
         "exact native local kind required"
     )
     owners.read.parameterTypes[1] = T.voidptr
     refuses(
         function()
-            lower.functionGraph(owners.read, {abi = "leaf", physicalTarget = TARGET}, profile)
+            units.graph(owners.read, unitoptions.of(owners.read, {abi = "leaf", physicalTarget = TARGET}), profile)
         end,
         "physical parameter metadata differs"
     )
@@ -749,7 +750,7 @@ end
 -- These fixtures bring their own requires, so they compile without PRELUDE.
 local function compileLocal(text, name)
     local owners = checked(text)
-    local g = lower.functionGraph(owners[name or "read"], {abi = "leaf", physicalTarget = TARGET}, profile)
+    local g = units.graph(owners[name or "read"], unitoptions.of(owners[name or "read"], {abi = "leaf", physicalTarget = TARGET}), profile)
     G.verify(g)
     return g, owners
 end

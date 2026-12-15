@@ -1,25 +1,15 @@
 --[[
-Which lowering builds each function of the real build: the partial evaluator
-where it supports every construct the function holds, `functiongraph`
-otherwise. This is the Migration step of
-specs/todo/compiler/partial-evaluation-compiler.md: from here on a function
-moves to the evaluator as soon as its constructs do, and each later compiler
-task deletes `functiongraph`'s handling of the constructs it moves.
+The profile a guest program lowers through: the partial evaluator builds the
+graph of every function and module initializer (Migration in
+specs/todo/compiler/partial-evaluation-compiler.md).
 
-`profile` wraps the tagged profile the build lowers with. Its `ownerGraph`
-asks the evaluator for each function owner's guest graph, from the core form
-of the owner's module, and answers nil where the core form or the evaluator
-refuses, so `programgraph.ownerGraph` lowers that owner through
-`functiongraph` as before. A function that acquires cleanups is built by
-the evaluator with the tagged profile's cleanup variant, and one it refuses
-by `functiongraph` with that variant. Module initializers are routed the
-same way, from the core form's initializer, one that acquires cleanups
-included. A graph the
-evaluator built meets the gates every owner's graph passes (`refusal`)
-before the profile answers it, so a program compiled whole and one compiled
-a module piece at a time choose the same lowering for the same reason. The
-profile remembers the path each owner took, which the build reads back per
-owner (`taken`) and summarizes per program (`summary`).
+`profile` extends the tagged profile, whose hooks the evaluator lowers with. Its
+`ownerGraph` evaluates an owner from the core form of the owner's module and
+holds the graph to the gates every owner's graph passes (`refusal`) before it
+answers it, so a program compiled whole and one compiled a module piece at a
+time refuse the same owner for the same reason. An owner the evaluator does not
+build is a compile error that names the owner and says why, and where in the
+source (`failure`).
 ]]
 module nupp.compiler.pe.route
 
@@ -31,18 +21,6 @@ local coregraphschema = require("nupp.compiler.vm.coregraphschema")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local guest = require("nupp.compiler.pe.guest")
 local programgraph = require("nupp.compiler.vm.programgraph")
-
---- The path an owner the evaluator built took.
-export const EVALUATOR = "evaluator"
-
---- The path every other function owner took.
-export const FUNCTIONGRAPH = "functiongraph"
-
---- Bumped when the summary's shape or meaning changes.
-export const FORMAT = "nupp-evaluator-routes/3"
-
---- The key the summary lists a module initializer under.
-export const INITIALIZER = "<module>"
 
 -- Why module initializer graph `g` does not load each of its checked require
 -- `sites` where the site stands, or nil. An initializer also loads what the
@@ -90,18 +68,18 @@ end
 --- graph passes before its piece is contracted: the owner's own checks, and
 --- a Require for each of its checked require `sites`, in order, at each
 --- site's place, where the catalog's admission gave `sites`. Nil when it
---- passes; the routed profile then lowers the owner through `functiongraph`
---- instead and records why.
+--- passes.
 export function refusal(p: any, owner: any, g: any, sites: {any}?): string?
     local ok, problem = pcall(programgraph.verifyOwner, p, owner, g)
     if not ok then
         return "evaluate: graph refused: " .. tostring(problem)
     end
-    -- An owner's graph holds at most the blocks a core graph may carry;
-    -- `functiongraph` builds the owner when the evaluator's has more.
+    -- An owner's graph holds at most the blocks a core graph may carry.
     local blocks = coregraphschema.limits().blocks
     if #g.blocks > blocks then
-        return "evaluate: graph refused: " .. tostring(#g.blocks) .. " blocks (at most " .. tostring(blocks) .. ")"
+        return "evaluate: unsupported function of " .. tostring(
+            #g.blocks
+        ) .. " blocks (at most " .. tostring(blocks) .. "); split it into smaller functions"
     end
     if sites == nil then
         return nil
@@ -137,24 +115,64 @@ export function refusal(p: any, owner: any, g: any, sites: {any}?): string?
     return nil
 end
 
---- `base`, the tagged profile of the evaluator's graph version (`guest.VERSION`),
---- with each function owner built by the evaluator where it can be. A profile
---- already routed is its own. With `replaceable`, an edit may replace the
---- module's functions while one runs, so none holds what another computed.
-export function profile(base: any, replaceable: boolean?): any
-    if base.routes ~= nil then
-        return base
+-- What `owner` is called in a message to the program's author.
+local function called(owner: any): string
+    if owner.kind == "module" then
+        return "the top level of module `" .. tostring(owner.scope.name) .. "`"
     end
-    -- By owner, true for the evaluator's or every reason `functiongraph`
-    -- built it, in the order they were found.
-    local routes: {[any]: any} = setmetatable({}, {__mode = "k"})
+    local name = tostring(owner.name)
+
+    return name:find("^[%a_]") and "function `" .. name .. "`" or "a function"
+end
+
+--- The compile error for `owner`, which the evaluator does not build for
+--- `reason`, as it, the core form, a lowering rule or a gate raised it: what is
+--- not supported and its place in the source, the owner's own where the reason
+--- names none. Anything else the evaluator raises is a fault of the compiler,
+--- which the message says.
+export function failure(owner: any, reason: string): string
+    local why = reason:gsub("^evaluate: ", ""):gsub("^core form: ", ""):gsub("^%a+ graph: ", "")
+    local path = tostring(owner.scope.path)
+    -- A rule names the chunk's path with its place; the evaluator and the core
+    -- form give the line and column, and the evaluator the function after it.
+    local what, line, column, rest = why:match("^(.-) at (%d+):(%d+)(.*)$")
+    if what == nil then
+        what, line, column, rest = why:match("^(.-) at %S+:(%d+):(%d+)(.*)$")
+    end
+    local frames = (rest or why):match("( %[pe/[^%]]*%])$") or ""
+    if what == nil then
+        local token: any = cst.firstToken(owner.node)
+        what = frames ~= "" and why:sub(1, -#frames - 1) or why
+        line, column = tostring(token and token.line or 1), tostring(token and token.col or 1)
+    end
+    local at = " at " .. path .. ":" .. tostring(line) .. ":" .. tostring(column)
+    -- A host error carries the compiler source line that raised it.
+    local position = "^[^%s:]+%.nupp:%d+: "
+    if (what as string):find(position) ~= nil or (what as string):find("^graph refused: ") ~= nil then
+        return "the compiler failed to build " .. called(
+            owner
+        ) .. ", a fault of the compiler and not of the program: " .. (what as string) .. frames .. at
+    end
+
+    return "cannot compile " .. called(owner) .. ": " .. (what as string) .. at
+end
+
+--- The profile each owner of a program is lowered through. With
+--- `options.replaceable`, an edit may replace the module's functions while one
+--- runs, so none holds what another computed; with `options.keepRecords`,
+--- every record keeps its storage.
+export function profile(options: {
+    replaceable: boolean?,
+    keepRecords: boolean?
+}?): any
+    local base = guest.profile(options ~= nil and options.keepRecords == true)
     -- The core form of the module last asked about, for one catalog.
     local held: any = {}
     -- Each owner's checked require sites in the catalog last asked about
     -- (`coregraphcontracts.admit`), or none where the catalog is refused
     -- admission: compiling it raises that refusal itself.
     local admitted: any = {}
-    local out: any = setmetatable({routes = routes}, {__index = base})
+    local out: any = setmetatable({}, {__index = base})
 
     local function sitesOf(p: any, owner: any): {any}?
         if admitted.catalog ~= p then
@@ -200,157 +218,31 @@ export function profile(base: any, replaceable: boolean?): any
     end
 
     out.ownerGraph = function(p: any, owner: any): any
-        if owner.kind ~= "function" and owner.kind ~= "module" then
-            return nil
-        end
         local core, refused, problem = coreOf(p, owner.scope.name)
-        local why: {string}? = problem ~= nil and {problem as string} or nil
-        if why == nil and owner.kind == "module" then
-            why = core.initializerRefused
-        elseif why == nil then
-            why = refused[owner.body]
-        end
-        if why == nil then
-            local ok, g = xpcall(evaluate.ownerGraph, evaluate.fault, core, p, owner, {replaceable = replaceable})
-            if ok then
-                -- The evaluator's graph meets the gates `functiongraph`'s
-                -- does, or the owner is lowered through `functiongraph`
-                -- after all, with the profile and its cleanup variant as
-                -- they are.
-                g.name, g.module, g.path, g.programOwner = owner.name, owner.scope.name, owner.scope.path, owner.id
-                local problem = refusal(p, owner, g, sitesOf(p, owner))
-                if problem == nil then
-                    routes[owner] = true
-                    return g
-                end
-                routes[owner] = {problem as string}
-
-                return programgraph.ownerGraph(p, owner, base)
+        if problem == nil then
+            local why: {string}? = nil
+            if owner.kind == "module" then
+                why = core.initializerRefused
+            else
+                why = refused[owner.body]
             end
-            why = {tostring(g)}
+            problem = why ~= nil and (why as {string})[1] or nil
         end
-        routes[owner] = why
-
-        return programgraph.ownerGraph(p, owner, base)
-    end
-    -- Every function owner and module initializer is routed, and the
-    -- evaluator picks the cleanup variant of one that acquires cleanups
-    -- itself (`evaluate.ownerGraph`), as `base` does where it falls back.
-    out.forOwner = function(p: any, owner: any): any
-        if owner.kind ~= "function" and owner.kind ~= "module" then
-            return base.forOwner and base.forOwner(p, owner) or base
+        if problem ~= nil then
+            error(failure(owner, problem as string), 0)
+        end
+        local ok, g = xpcall(evaluate.ownerGraph, evaluate.fault, core, p, owner, options)
+        if not ok then
+            error(failure(owner, tostring(g)), 0)
+        end
+        g.name, g.module, g.path, g.programOwner = owner.name, owner.scope.name, owner.scope.path, owner.id
+        local unfit = refusal(p, owner, g, sitesOf(p, owner))
+        if unfit ~= nil then
+            error(failure(owner, unfit as string), 0)
         end
 
-        return out
+        return g
     end
 
     return out
-end
-
---- What routed profile `chosen` did with `owner` once its graph is built:
---- true for the evaluator, every reason it was not for any other function
---- or module owner, nil for a module initializer the profile was not asked
---- for or a profile that does not route.
-export function taken(chosen: any, owner: any): any
-    local routes = chosen.routes
-    if routes == nil or owner.kind ~= "function" and owner.kind ~= "module" then
-        return nil
-    end
-    local route = routes[owner]
-    routes[owner] = nil
-
-    if route == nil and owner.kind == "module" then
-        return nil
-    elseif route == nil then
-        return {"evaluate: no route was recorded"}
-    end
-
-    return route
-end
-
--- A refusal without what varies between functions: where the host raised it
--- and where in the source it points, so refusals of one kind count together.
-local function kindOf(reason: string): string
-    local plain = reason:gsub("^[^%s:]+:%d+: ", "")
-    -- The evaluator names the function it refused in.
-    plain = plain:gsub(" in <function %d+>", ""):gsub(" in [^%s%[]+$", ""):gsub(" in [^%s%[]+ %[", " [")
-
-    return (plain:gsub(" at %d+:%d+", ""))
-end
-
---- The paths program `pieces` record (`corepiece`), for case `name`: how
---- many functions each lowering built; every refusal kind with how many
---- functions it refused (`count`) and how many it alone refused (`sole`),
---- most first; and each function's path and refusals by module and
---- definition key.
-export function summary(name: string, pieces: {any}): any
-    local evaluated, fallen = 0, 0
-    local initialized, initializersFallen = 0, 0
-    local counts: {[string]: integer} = {}
-    local sole: {[string]: integer} = {}
-    local modules: {any} = {}
-    for _, piece in ipairs(pieces) do
-        local functions: {any} = {}
-        for at, route in ipairs(piece.routes or {}) do
-            local key = piece.owners[at] and piece.owners[at].key
-            -- The piece's first owner is its module initializer.
-            local initializer = at == 1
-            if route == true and initializer then
-                initialized += 1
-                functions[#functions + 1] = {key = INITIALIZER, path = EVALUATOR}
-            elseif route == true then
-                evaluated += 1
-                functions[#functions + 1] = {key = key, path = EVALUATOR}
-            elseif type(route) == "string" or type(route) == "table" then
-                if initializer then
-                    initializersFallen += 1
-                    key = INITIALIZER
-                else
-                    fallen += 1
-                end
-                local list: {string} = type(route) == "string" and {route as string} or route as {string}
-                -- A function counts once for each kind that refused it.
-                local kinds: {string} = {}
-                local seen: {[string]: boolean} = {}
-                for _, why in ipairs(list) do
-                    local kind = kindOf(why)
-                    if not seen[kind] then
-                        seen[kind] = true
-                        kinds[#kinds + 1] = kind
-                        counts[kind] = (counts[kind] or 0) + 1
-                    end
-                end
-                if #kinds == 1 then
-                    sole[kinds[1]] = (sole[kinds[1]] or 0) + 1
-                end
-                functions[#functions + 1] = {key = key, path = FUNCTIONGRAPH, reason = list[1], reasons = list}
-            end
-        end
-        if #functions > 0 then
-            modules[#modules + 1] = {module = piece.module.name, functions = functions}
-        end
-    end
-    local reasons: {any} = {}
-    for kind, count in pairs(counts) do
-        reasons[#reasons + 1] = {reason = kind, count = count, sole = sole[kind] or 0}
-    end
-    table.sort(reasons, function(a: any, b: any): boolean
-        if a.count ~= b.count then
-            return a.count > b.count
-        end
-        return a.reason < b.reason
-    end)
-
-    return {
-        format = FORMAT,
-        case = name,
-        functions = evaluated + fallen,
-        evaluator = evaluated,
-        functiongraph = fallen,
-        initializers = initialized + initializersFallen,
-        initializersEvaluator = initialized,
-        initializersFunctiongraph = initializersFallen,
-        reasons = reasons,
-        modules = modules
-    }
 end

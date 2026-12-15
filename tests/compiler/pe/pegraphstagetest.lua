@@ -289,7 +289,7 @@ local ARITHMETIC = {"Add", "Lt"}
 local REDERIVED = {"GetCell"}
 
 local function resolver(s)
-    local nativegraph = require("nupp.compiler.vm.nativegraph")
+    local units = require("nupp.compiler.pe.units")
     local service = require("nupp.compiler.vm.nativeservice")
     local made = {}
     return function(declaration)
@@ -300,7 +300,7 @@ local function resolver(s)
                 local module = s.build.session.module(declaration.moduleName)
                 local owner = module.exports[declaration.name] or module.functions[declaration.name]
                 local ok, g = pcall(function()
-                    return nativegraph.compile(owner, service.options(s.build.catalog, owner))
+                    return units.graph(owner, service.options(s.build.catalog, owner), require("nupp.compiler.vm.nativegraph"))
                 end)
                 made[key] = ok and g or false
                 if not ok then
@@ -316,7 +316,7 @@ end
 -- What each runtime function the handler graphs call can do to memory, by
 -- its qualified name, from its own leaf graph (`graphstage.summarize`).
 local function effects(s)
-    local nativegraph = require("nupp.compiler.vm.nativegraph")
+    local units = require("nupp.compiler.pe.units")
     local service = require("nupp.compiler.vm.nativeservice")
     local out = {}
     for _, g in pairs(s.graphs) do
@@ -329,7 +329,7 @@ local function effects(s)
                     local ok, callee = pcall(function()
                         local module = s.build.session.module(d.moduleName)
                         local owner = module.exports[d.name] or module.functions[d.name]
-                        return nativegraph.compile(owner, service.options(s.build.catalog, owner))
+                        return units.graph(owner, service.options(s.build.catalog, owner), require("nupp.compiler.vm.nativegraph"))
                     end)
                     if ok then
                         out[key] = graphstage.summarize(callee) or false

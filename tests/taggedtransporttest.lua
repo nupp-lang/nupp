@@ -4,6 +4,7 @@ local cst = require("nupp.compiler.syntax.cst")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
 local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local graph = require("nupp.compiler.vm.graph")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local semantic = require("nupp.compiler.vm.coregraphverify")
@@ -27,7 +28,7 @@ local function compile(source, path, observe)
     ) do
         assert(diagnostic.severity ~= "error", diagnostic.msg)
     end
-    local profile = tagged.forVersion(8)
+    local profile = route.profile()
     if observe then
         local finish = profile.finish
         profile.finish = function(ctx)
@@ -140,11 +141,11 @@ function M.instructionLiveGraphsMayExceedTheRawImageValueBound()
         value = graph.emit(g, block, "Not", {value}, block.term.pos)
     end
     block.term.value = value
-    tagged.forVersion(8).finish({g = g})
+    route.profile().finish({g = g})
     assert(#g.types == maximum and g.counts.v == maximum)
     semantic.copyGraph(g, 8, true)
     block.term.value = graph.emit(g, block, "Not", {value}, block.term.pos)
-    tagged.forVersion(8).finish({g = g})
+    route.profile().finish({g = g})
     assert(#g.types == maximum + 1 and g.counts.v == maximum + 1)
     -- Checked source values are allocated physical slots only afterward.
     -- This chain needs few simultaneous slots even beyond the raw image bound.
@@ -158,7 +159,7 @@ end
 function M.taggedFinalizationDoesNotAdmitNativeOrPhysicalGraphs()
     local g = graph.newNative({"int64"}, "int64", "leaf")
     local original = g.slots[1]
-    local okay, why = pcall(tagged.forVersion(8).finish, {g = g})
+    local okay, why = pcall(route.profile().finish, {g = g})
     assert(not okay and tostring(why):find("requires a tagged source graph", 1, true), tostring(why))
     assert(g.native ~= nil and g.slots[1] == original and g.types[1] == "i")
 end

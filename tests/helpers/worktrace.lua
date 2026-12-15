@@ -257,9 +257,9 @@ function M.install(directory)
         end)
     end
 
-    local nativegraph = tryRequire("nupp.compiler.vm.nativegraph")
-    if nativegraph then
-        wrap(nativegraph, "compile", "nativegraph", function(fn, options)
+    local units = tryRequire("nupp.compiler.pe.units")
+    if units then
+        wrap(units, "graph", "nativegraph", function(fn, options)
             local scope = type(fn) == "table" and fn.scope or {}
             local label = tostring(scope.name) .. "." .. tostring(fn and fn.name)
             return digest(

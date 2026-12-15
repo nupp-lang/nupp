@@ -434,8 +434,3 @@ end
 export const arithmetic = {["+"] = "Add", ["-"] = "Sub", ["*"] = "Mul", ["%"] = "Mod"}
 
 export const ordering = {["<"] = "Lt", ["<="] = "Le", [">"] = "Lt", [">="] = "Le", ["=="] = "Eq"}
-
-export function scalarType(t: any): boolean
-    local kind = typeKind(t)
-    return kind == "boolean" or kind == "nil"
-end

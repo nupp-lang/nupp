@@ -4,6 +4,7 @@ local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
 local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
@@ -40,7 +41,7 @@ end
 
 local function recordDecisions(source)
     local result = {}
-    local input = checked(source, tagged.forVersion(8, false))
+    local input = checked(source, route.profile({keepRecords = true}))
     for _, body in ipairs(input.graphs) do
         for _, decision in ipairs(localrecord.decisions(body)) do
             result[#result + 1] = decision
@@ -58,7 +59,7 @@ end
 ]]
 
 local function recordBody(source, eliminateRecords)
-    local input = checked(source, tagged.forVersion(8, eliminateRecords))
+    local input = checked(source, route.profile({keepRecords = eliminateRecords == false}))
     local owner = program.select(input.catalog, "core_executable", "compute")
 
     return input, input.graphs[owner.id + 1]
@@ -87,7 +88,7 @@ local function compute(key: any): any
 end
 return compute(1)
 ]],
-        tagged.forVersion(8, true)
+        route.profile()
     )
     local owner = program.select(input.catalog, "core_executable", "compute")
     local normalized = contracts.normalize(input, 8)
@@ -133,7 +134,7 @@ local function compute(key: any, observe: function({any}): nil): any
 end
 return compute(1, function(_: {any}): nil end)
 ]],
-        tagged.forVersion(8, true)
+        route.profile()
     )
     local owner = program.select(input.catalog, "core_executable", "compute")
     local output = executable.fromChecked(input, 8).functions[owner.id + 1]
@@ -178,7 +179,7 @@ local function compute(key: any, left: any, right: any): any
 end
 return compute(1, 17, 31)
 ]]):format(table.concat(elements, ", ")),
-        tagged.forVersion(8, true)
+        route.profile()
     )
     local owner = program.select(input.catalog, "core_executable", "compute")
     local output = executable.fromChecked(input, 8).functions[owner.id + 1]
@@ -225,7 +226,7 @@ local function kept(key: any, item: any): any
 end
 return compute(1, 17, function(_: {any}): nil end), kept(1, 17)
 ]]):format(table.concat(elements, ", "), table.concat(elements, ", ")),
-        tagged.forVersion(8, true)
+        route.profile()
     )
     local functions = executable.fromChecked(input, 8).functions
     local function counts(name)
@@ -781,7 +782,7 @@ local answer = moved.x * 100 + moved.y
 own.drop(moved)
 return answer
 ]]
-    local input = checked(source, tagged.forVersion(8))
+    local input = checked(source, route.profile())
     local library = require("nupp.compiler.vm.corelibrary")
     local allocation = library.id("STRUCT_NEW")
     local copying = library.id("STORAGE_COPY")
@@ -1143,7 +1144,7 @@ function M.loopCarriedValuesKeepTheirSlots()
         {{name = "core_executable", path = "=core_executable.nupp", parsed = parsed, diagnostics = diagnostics}},
         "core_executable"
     )
-    local output = executable.fromChecked(program.compile(p, tagged.forVersion(8)), 8)
+    local output = executable.fromChecked(program.compile(p, route.profile()), 8)
     executable.validate(output)
     for _, fn in ipairs(output.functions) do
         local loops, moves = 0, 0

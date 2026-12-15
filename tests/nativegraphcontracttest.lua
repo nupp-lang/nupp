@@ -1183,6 +1183,8 @@ local function checkedBorrowTransfer()
     local checker = require("nupp.compiler.check")
     local environment = require("nupp.compiler.project.env")
     local nativegraph = require("nupp.compiler.vm.nativegraph")
+    local units = require("nupp.compiler.pe.units")
+    local unitoptions = require("helpers.unitoptions")
     local fs = require("nupp.compiler.fs")
     local trivia = require("nupp.compiler.syntax.triviaarena")
     trivia.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
@@ -1207,7 +1209,7 @@ end
         assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
     end
     assert(parsed.declaredModuleName == moduleName, "checked borrow module identity")
-    local scope = {name = moduleName, path = path, functions = {}}
+    local scope = {name = moduleName, path = path, parsed = parsed, functions = {}}
     for _, block in ipairs(parsed.root.blocks) do
         for _, stat in ipairs(block.stats) do
             local node = stat.kind == "exportStmt" and stat.stat or stat
@@ -1233,7 +1235,7 @@ end
     end
     scope.functions.borrowSlow.nativeABI = "support"
     scope.functions.transfer.nativeABI = "handler"
-    local graph = nativegraph.compile(scope.functions.transfer, {modules = {[moduleName] = scope}})
+    local graph = units.graph(scope.functions.transfer, unitoptions.of(scope.functions.transfer), nativegraph)
     G.verify(graph)
     local term = graph.blocks[1].term
     assert(term.kind == "nativeTail" and term.callee.name == "borrowSlow")

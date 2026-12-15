@@ -20,7 +20,7 @@ local fs = require("nupp.compiler.fs")
 local sink = require("nupp.compiler.s0.nativegraph")
 local allocate = require("nupp.compiler.s0.allocate")
 local selector = require("nupp.compiler.s0.select")
-local lower = require("nupp.compiler.vm.lower")
+local units = require("nupp.compiler.pe.units")
 local basegraph = require("nupp.compiler.vm.nativegraph")
 local cleanup = require("nupp.compiler.vm.nativecleanup")
 local M = {}
@@ -754,7 +754,7 @@ local function instructions(g, name)
                 owner.nativeABI = owner.nativeABI or "leaf"
                 local options = service.options(build.catalog, owner)
                 local profile = service.needsCleanup(service.signature(owner, options)) and scoped or basegraph
-                resolved[callee] = {graph = lower.functionGraph(owner, options, profile), owner = owner}
+                resolved[callee] = {graph = units.graph(owner, options, profile), owner = owner}
             end
         end
     end

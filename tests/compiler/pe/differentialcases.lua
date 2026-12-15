@@ -1,10 +1,9 @@
 -- The cases the differential (pecappeddifferentialtest) and the tests that
 -- own them read, so a case is never in one and not the other.
 --
--- `pechunktest`'s runtime `load` chunks and module instances, each compiled
--- through `functiongraph` alone and again routed (`nupp.compiler.pe.route`),
--- with what running each gives; and `pegraphstagetest`'s generated programs:
--- the seed, how many, and the option sets each is compiled under.
+-- `pechunktest`'s runtime `load` chunks and module instances, each with what
+-- running it gives; and `pegraphstagetest`'s generated programs: the seed, how
+-- many, and the option sets each is compiled under.
 local corechunk = require("nupp.compiler.vm.corechunk")
 local program = require("nupp.compiler.vm.programgraph")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
@@ -15,12 +14,11 @@ local M = {}
 local VERSION = 8
 
 -- Each chunk by name: its text, the arguments it is called with, and whether
--- `load` was given an environment for it. One that `falls` holds a construct
--- the core form does not have yet, so `functiongraph` builds an owner of it.
--- `expected`, where given, is what it answers, as text.
+-- `load` was given an environment for it. `expected` is what running it
+-- gives, as Lua 5.4 gives it.
 local CHUNKS = {
-    {name = "literal", text = "return 1 + 2, 'a' .. 'b', nil, true"},
-    {name = "arguments", text = "local a, b = ...\nreturn a + b, select('#', ...), ...", arguments = {3, 4, 5}},
+    {name = "literal", text = "return 1 + 2, 'a' .. 'b', nil, true", expected = "boolean:true number:3 string:ab nil:nil boolean:true"},
+    {name = "arguments", text = "local a, b = ...\nreturn a + b, select('#', ...), ...", arguments = {3, 4, 5}, expected = "boolean:true number:7 number:3 number:3 number:4 number:5"},
     {
         name = "globals",
         text = [[
@@ -29,7 +27,8 @@ pechunkCounter = pechunkCounter + 1
 local seen = pechunkCounter
 pechunkCounter = nil
 return seen, type(print), tostring(pechunkMissing)
-]]
+]],
+        expected = "boolean:true number:2 string:function string:nil"
     },
     {
         name = "globalFunction",
@@ -45,7 +44,8 @@ end
 local a, b = pechunkDouble(4), #pechunkTable()
 pechunkDouble, pechunkTable = nil, nil
 return a, b
-]]
+]],
+        expected = "boolean:true number:8 number:1"
     },
     {
         name = "closures",
@@ -64,7 +64,8 @@ local function pack(...)
 end
 local packed = pack(1, nil, 3)
 return tick(), packed.n, packed[1], packed[3]
-]]
+]],
+        expected = "boolean:true number:4 number:3 number:1 number:3"
     },
     {
         name = "loops",
@@ -96,7 +97,8 @@ for i = 3, 1, -1 do
     keys[#keys + 1] = i
 end
 return total, table.concat(words, " "), n, table.concat(keys, ",")
-]]
+]],
+        expected = "boolean:true number:25 string:ALPHA BETA GAMMA number:-1 string:a1,3,2,1"
     },
     {
         name = "gotos",
@@ -118,7 +120,8 @@ for i = 1, 3 do
     ::next::
 end
 return n
-]]
+]],
+        expected = "boolean:true number:3"
     },
     {
         name = "errors",
@@ -131,7 +134,8 @@ local fine, value = pcall(function(...)
 end, 1, 2)
 local okTable, payload = pcall(error, {code = 7})
 return ok, message, fine, value, okTable, payload.code
-]]
+]],
+        expected = "boolean:true boolean:false string:errors:2: chunk raised boolean:true number:2 boolean:false number:7"
     },
     {
         name = "methods",
@@ -150,7 +154,8 @@ end, __call = function(_, a)
     return a + 1
 end})
 return account:deposit(5):report(), meta.hi, meta(1), #"abc", -account.balance
-]]
+]],
+        expected = "boolean:true string:15 string:hi! number:2 number:3 number:-15"
     },
     {
         name = "multiple",
@@ -164,7 +169,8 @@ local first = (three())
 local x, y = 1
 x, y = y, x
 return a, b, c, d, #t, first, x, y, three()
-]]
+]],
+        expected = "boolean:true number:1 number:2 number:3 nil:nil number:4 number:1 nil:nil number:1 number:1 number:2 number:3"
     },
     {
         name = "operators",
@@ -172,7 +178,8 @@ return a, b, c, d, #t, first, x, y, three()
 local a, b = 7, 2
 local nothing
 return a // b, a % b, a / b, a ^ b, a & b, a | b, a ~ b, a << b, a >> b, ~a
-]]
+]],
+        expected = "boolean:true number:3 number:1 number:3.5 number:49.0 number:2 number:7 number:5 number:28 number:1 number:-8"
     },
     {
         name = "comparisons",
@@ -180,7 +187,8 @@ return a // b, a % b, a / b, a ^ b, a & b, a | b, a ~ b, a << b, a >> b, ~a
 local a, b = 7, 2
 local nothing
 return a == b, a ~= b, a < b, a <= b, not a, nothing or "none", nothing and 1, a .. b, 1 < 2 and "y" or "n"
-]]
+]],
+        expected = "boolean:true boolean:false boolean:true boolean:false boolean:false boolean:false string:none nil:nil string:72 string:y"
     },
     {
         -- indexedassignmenttest / rootedStructFieldsEvaluateIndicesOnce and
@@ -427,18 +435,16 @@ return sum
 ]],
         expected = "boolean:true number:3"
     },
-    {name = "fenced", text = "x = 1\ny = (y or 0) + 2\nreturn x + y, print == nil", sandboxed = true},
-    {name = "empty", text = ""},
-    {name = "varargTail", text = "local function f(...) return ... end\nreturn f(...)", arguments = {1, nil, 3}}
+    {name = "fenced", text = "x = 1\ny = (y or 0) + 2\nreturn x + y, print == nil", sandboxed = true, expected = "boolean:true number:3 boolean:true"},
+    {name = "empty", text = "", expected = "boolean:true"},
+    {name = "varargTail", text = "local function f(...) return ... end\nreturn f(...)", arguments = {1, nil, 3}, expected = "boolean:true number:1 nil:nil number:3"}
 }
 
 -- Checked Nupp fragments, each compiled as a module instance
 -- (`corechunk.compileModule`), with what it answers as text. Several are the
 -- smallest program found for a suite that fails or failed with module
--- instances routed, named beside it; a `prelude` holds what a fragment
--- declares outside its body. `falls`, where given, lists why the evaluator
--- refuses owners of the fragment, each a pattern a refusal matches; every
--- owner none of them refuses is the evaluator's.
+-- instances, named beside it; a `prelude` holds what a fragment
+-- declares outside its body.
 local MODULES = {
     {
         name = "records",
@@ -1370,17 +1376,17 @@ local function described(case)
     return catalog
 end
 
--- The binary chunk of `case` lowered with `profile`.
-local function bytes(case, profile)
-    local compiled = program.compile(described(case), profile)
+-- The binary chunk of `case`.
+local function bytes(case)
+    local compiled = program.compile(described(case), route.profile())
 
     return writer.chunk(executable.fromChecked(compiled, VERSION, true))
 end
 
--- What running binary chunk `chunk` of `case` gives, as text.
-local function ran(case, chunk)
+-- What running `case` gives, as text.
+local function ran(case)
     local env = case.sandboxed and {} or nil
-    local fn = assert(load(chunk, "=" .. case.name, "b", env))
+    local fn = assert(load(bytes(case), "=" .. case.name, "b", env))
     local arguments = case.arguments or {}
     local results = table.pack(pcall(fn, arguments[1], arguments[2], arguments[3]))
     local out = {}
@@ -1392,10 +1398,8 @@ local function ran(case, chunk)
 end
 
 -- The binary chunk of module fragment `case`, its body a function as a
--- fragment's is (tests/program.lua), lowered with `profile`. Where
--- `profile` routes, `fell` takes each owner of the fragment's module the
--- evaluator did not build, as its name and why.
-local function moduleBytes(case, profile, fell)
+-- fragment's is (tests/program.lua).
+local function moduleBytes(case)
     local display = "pechunk-" .. case.name .. ".nupp"
     local name = "pechunk" .. case.name
     local catalog, problem = corechunk.describeModule(
@@ -1405,27 +1409,16 @@ local function moduleBytes(case, profile, fell)
         name
     )
     assert(catalog, problem)
-    local compiled = program.compile(catalog, profile)
-    for _, owner in ipairs(fell and compiled.catalog.owners or {}) do
-        local taken = owner.scope.name == name and route.taken(profile, owner)
-        if taken and taken ~= true then
-            fell[
-                #fell + 1
-            ] = {
-                name = tostring(owner.name),
-                why = type(taken) == "table" and table.concat(taken, "; ") or tostring(taken)
-            }
-        end
-    end
+    local compiled = program.compile(catalog, route.profile())
 
     return writer.chunk(executable.fromChecked(compiled, VERSION, true))
 end
 
--- What module fragment `case` answers lowered with `profile`, as text.
-local function moduleRan(case, profile, fell)
+-- What module fragment `case` answers, as text.
+local function moduleRan(case)
     local results = table.pack(
         pcall(function()
-            local body, failure = load(moduleBytes(case, profile, fell), "@" .. case.name, "b")
+            local body, failure = load(moduleBytes(case), "@" .. case.name, "b")
             if failure ~= nil then
                 error(failure, 0)
             end
@@ -1442,7 +1435,7 @@ local function moduleRan(case, profile, fell)
 end
 
 M.VERSION, M.CHUNKS, M.MODULES = VERSION, CHUNKS, MODULES
-M.described, M.bytes, M.ran, M.moduleBytes, M.moduleRan = described, bytes, ran, moduleBytes, moduleRan
+M.ran, M.moduleRan = ran, moduleRan
 
 -- `pegraphstagetest`'s generated programs: the seed, the count, and each
 -- option set of its first case, by label. `programs` is which programs a

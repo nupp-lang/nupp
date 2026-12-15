@@ -115,7 +115,7 @@
         {
           "name": "Run the differential",
           "guarantees": [
-            "chunks and module instances answer the same through functiongraph and routed, and generated programs the same through the graph stage and the interpreter, with every skip listed"
+            "chunks and module instances answer what is recorded for them, and generated programs the same through the graph stage and the interpreter, with every skip listed"
           ]
         }
       ]

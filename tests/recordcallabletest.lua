@@ -150,7 +150,7 @@ function suite.moduleCatalogCarriesCheckedFactoryAndLazyNominalCell()
     local p = catalog()
     local program = require("nupp.compiler.vm.programgraph")
     assert(program.verify(p))
-    assert(program.compile(p, require("nupp.compiler.vm.taggedprofile").forVersion(8)))
+    assert(program.compile(p, require("nupp.compiler.pe.route").profile()))
     local cells = 0
     for _ in pairs(p.classCells) do
         cells = cells + 1
@@ -183,7 +183,7 @@ function suite.ordinaryCatalogVerifiesItsExactFactoryLoader()
     local program = require("nupp.compiler.vm.programgraph")
     assert(program.verify(p))
     assert(p.modules[#p.modules].name == "recordcallableordinary", "entry initializer must remain last")
-    local compiled = program.compile(p, require("nupp.compiler.vm.taggedprofile").forVersion(8))
+    local compiled = program.compile(p, require("nupp.compiler.pe.route").profile())
     assert(require("nupp.compiler.vm.coregraphexecutable").fromChecked(compiled, 8))
     local plan
     for _, value in pairs(p.recordFactories) do
@@ -246,9 +246,9 @@ end
     assert(planned.Method and planned.Built and planned.Local)
     assert(not planned.Erased)
     local program = require("nupp.compiler.vm.programgraph")
-    local profile = require("nupp.compiler.vm.taggedprofile").forVersion(8)
+    local profile = require("nupp.compiler.pe.route").profile()
     assert(require("nupp.compiler.vm.coregraphexecutable").fromChecked(program.compile(p, profile), 8))
-    local pieces = require("nupp.compiler.vm.corepiece").compile(p, profile)
+    local pieces = require("nupp.compiler.vm.corepiece").compile(p)
     assert(require("nupp.compiler.vm.corelink").link(pieces, name))
     p.recordFactories[declarations.Erased] = p.recordFactories[declarations.Parent]
     assert(not pcall(program.verify, p), "erased declarations cannot acquire forged factory sites")
@@ -274,7 +274,7 @@ export function boolean(value: boolean): boolean return value end
     )
     local compiled = require(
         "nupp.compiler.vm.programgraph"
-    ).compile(p, require("nupp.compiler.vm.taggedprofile").forVersion(8))
+    ).compile(p, require("nupp.compiler.pe.route").profile())
     local code = require("nupp.compiler.vm.coregraphexecutable").fromChecked(compiled, 8)
     local constructors, scalar = 0, {}
     for _, owner in ipairs(code.semantic.catalog) do
@@ -354,7 +354,7 @@ end
     rejects(terminal, "definition", alias.name.definition)
     rejects(terminal, "inferredType", {})
     rejects(witness.bound.path, 1, "Other")
-    local compiled = program.compile(p, require("nupp.compiler.vm.taggedprofile").forVersion(8))
+    local compiled = program.compile(p, require("nupp.compiler.pe.route").profile())
     assert(require("nupp.compiler.vm.coregraphexecutable").fromChecked(compiled, 8))
 end
 

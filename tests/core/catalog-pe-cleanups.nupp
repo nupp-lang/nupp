@@ -10,8 +10,6 @@ module nupp.core.catalogpecleanups
 -- the closure's, a file taken out of a box is no longer the box's, and a
 -- protected call's file is owned only where the call succeeded. The
 -- initializer, lowered as any other, checks the order the files closed in.
--- Case peCleanupsLowered builds the same program through functiongraph
--- alone, and both answer the same result.
 const files = require("nupp.core.catalogpecleanupsfiles")
 
 -- Written by `ended`.
