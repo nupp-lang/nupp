@@ -11,8 +11,8 @@ The public API batches through A41 are on `core-dev`, and the
 [native runtime receipt](../../done/runtime/native-core-landing.md#native-runtime-landing)
 records acceptance of the integrated engine. Changes after the branch
 split are part of [main promotion](../planning/rewrite-nupp.md#tasks). The
-tasks below check the browser packages and finish the last caller and
-reference updates.
+tasks below finish the last caller and reference updates, then check the
+browser packages.
 
 The [command-line application guide](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/docs/learn/projects/command-line-applications.md)
 documents the shipped `io.cli` API and replaces its implementation proposal.
