@@ -282,8 +282,8 @@ carries the snapshot through `document.storebinding()`.
 
 A value with no binding uses `serde.native.encodevalue` and `decodevalue`,
 which write LuaJIT's own binary serialization of a plain Lua value with no
-frame. `encodevalueinto` and `decodevaluefrom` append to and consume from an
-[](bytes.Buffer), one value at a time, so values can share a stream with raw
+frame. `encodevalueinto` and `decodevaluefrom` append to and consume from a
+`bytes.Buffer`, one value at a time, so values can share a stream with raw
 bytes:
 
 ```nupp

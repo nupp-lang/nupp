@@ -314,7 +314,7 @@ there of their own. The parts of
 [`c9a50386c`](https://github.com/nupp-lang/nupp/commit/c9a50386c3569595688436a21446ee56f267999f)
 and
 [`9f234f819`](https://github.com/nupp-lang/nupp/commit/9f234f819b983672b43a495afbe5060a77cdae06)
-in `src/nupp/compiler/syntax/cst.nupp`, `src/nupp/compiler/lua/gen.nupp` and
+in `src/nupp/compiler/syntax/cst.nupp`, main's Lua generator and
 `tests/compiler/interop/cdeftest.lua` are recorded under logical native
 libraries: `d3afb9f40` carries the `cst.CdefFunc` fields, and the generator
 and `cdeftest` parts are not needed.
