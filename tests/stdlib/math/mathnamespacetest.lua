@@ -38,6 +38,66 @@ return wrapped, bits, math.lerp(10, 20, 0.25)
     test.eq(interpolated, 12.5)
 end
 
+-- The C-library math functions (#296), each with arguments its direct call
+-- answers for.
+local LIBRARY_MATH = {
+    {name = "sin", args = "0.5"},
+    {name = "cos", args = "0.5"},
+    {name = "tan", args = "0.5"},
+    {name = "asin", args = "0.5"},
+    {name = "acos", args = "0.5"},
+    {name = "atan", args = "0.5"},
+    {name = "exp", args = "0.5"},
+    {name = "log", args = "8.0"},
+    {name = "fmod", args = "7.5, 2.0"},
+}
+
+-- One fragment per function: `form` is the expression under test, with
+-- `NAME` for the function name and `ARGS` for its arguments, compared with
+-- the direct call on plain operands. `aot` runs the form inside an `@aot`
+-- function.
+local function libraryForm(form, aot)
+    for _, case in ipairs(LIBRARY_MATH) do
+        local params, passed = {}, {}
+        for index = 1, select(2, case.args:gsub(",", ",")) + 1 do
+            params[index] = "a" .. index .. ": number"
+            passed[index] = "same(a" .. index .. ")"
+        end
+        local expression = form:gsub("NAME", case.name)
+            :gsub("CALLED", table.concat(passed, ", "))
+            :gsub("PLAIN", (table.concat(passed, ", "):gsub("same%((a%d)%)", "%1")))
+        local source = "local function same(x: number): number\n    return x\nend\n"
+            .. "local alias = math." .. case.name .. "\n"
+            .. (aot and "@aot\n" or "")
+            .. "local function probe(" .. table.concat(params, ", ") .. "): number\n"
+            .. "    return " .. expression .. "\n"
+            .. "end\n"
+            .. "return probe(" .. case.args .. "), math." .. case.name .. "(" .. case.args .. ")\n"
+        local _, code = compile(source)
+        local got, want = code()
+        test.eq(got, want, form .. " for math." .. case.name .. (aot and " in @aot" or ""))
+    end
+end
+
+function M.libraryMathFunctionsAreValues()
+    for _, case in ipairs(LIBRARY_MATH) do
+        local _, code = compile("local f = math." .. case.name .. "\nreturn type(f), f == math." .. case.name)
+        local kind, same = code()
+        test.eq(kind, "function", "math." .. case.name .. " read as a value")
+        test.eq(same, true, "math." .. case.name .. " is one value")
+    end
+end
+
+function M.libraryMathFunctionsCallThroughALocalAlias()
+    libraryForm("alias(PLAIN)", false)
+    libraryForm("alias(PLAIN)", true)
+end
+
+function M.libraryMathFunctionsTakeACallArgument()
+    libraryForm("math.NAME(CALLED)", false)
+    libraryForm("math.NAME(CALLED)", true)
+end
+
 function M.shadowedMathCallsRemainOrdinaryCalls()
     local parsed, code = compile(
         [[
