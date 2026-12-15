@@ -19,6 +19,11 @@ This task does not wait on workers-and-channels. Its `worker-core-channels`
 phase has no gate, and its `worker-core-checkpoints` phase waits on this
 spec.
 
+The `geometry-baseline` phase of math-everyday-geometry lands in no stage,
+and this task does not wait on it. That spec names this one on
+`geometry-vectors`, the first task of its next phase, so its later phases
+still wait on stage 2.
+
 The task's PR moves this file to `specs/done/planning/` and changes nothing
 else.
 
