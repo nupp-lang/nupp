@@ -7,6 +7,7 @@ module nupp.core.petierupmeasure
 -- took each way, in nanoseconds, and how long the compile took, in
 -- milliseconds, with the compiler running as bytecode.
 local background = require("nupp.compiler.pe.background")
+local corebytecode = require("nupp.compiler.vm.corebytecode")
 local tierup = require("nupp.compiler.pe.tierup")
 
 -- Flips a flag: `Not` and a branch.
@@ -127,6 +128,68 @@ if path ~= nil and tierup.allowed() then
     state = tierup.open(background.decode(text))
 end
 
+-- A line per compile in `compiles` (what `tierup.compile` made) of loop
+-- `name`: the machine instructions the allocator was given, then each
+-- pass and its milliseconds.
+local function passes(name: string, compiles: {any}): nil
+    for _, made in ipairs(compiles) do
+        local parts: {string} = {}
+        for pass, seconds in pairs(made.phases) do
+            parts[#parts + 1] = ("%s=%.3f"):format(pass as string, (seconds as number) * 1000)
+        end
+        table.sort(parts)
+        io.stderr:write(("passes %s %d %s\n"):format(name, made.code.instructions as integer, table.concat(parts, " ")))
+        -- The code's words and a hash of them, which say whether a change
+        -- to the compiler changed the code.
+        local hash: integer = 2166136261
+        for _, word in ipairs(made.code.words) do
+            hash = ((hash ~ (word as integer)) * 16777619) & 0xffffffff
+        end
+        io.stderr:write(("code %s %d %08x\n"):format(name, #made.code.words, hash))
+    end
+end
+
+-- A loop of `groups` runs of five instructions, an addition, a
+-- subtraction, a comparison, a negation and a move over eight registers,
+-- then the jump back to its first: code whose size alone grows.
+local function synthetic(groups: integer): (string, integer)
+    local parts: {string} = {}
+    for k = 0, groups - 1 do
+        local a, b, c = k % 8 + 1, (k + 3) % 8 + 1, (k + 5) % 8 + 1
+        parts[#parts + 1] = corebytecode.encode({"Add", a, b, c})
+        parts[#parts + 1] = corebytecode.encode({"Sub", b, a, c})
+        parts[#parts + 1] = corebytecode.encode({"Lt", 9, a, b})
+        parts[#parts + 1] = corebytecode.encode({"Not", 10, 9})
+        parts[#parts + 1] = corebytecode.encode({"Move", c, a})
+    end
+    local count = groups * 5 + 1
+    parts[#parts + 1] = corebytecode.encode({"Jmp", -count})
+
+    return table.concat(parts), count
+end
+
+-- Compiles synthetic loops of growing size with `kit`, the best of three
+-- each: a line per size with its bytecode and machine instructions and the
+-- milliseconds the allocator and the whole compile took.
+local function scale(kit: any): nil
+    for _, groups in ipairs({1, 2, 4, 8, 16}) do
+        local code, count = synthetic(groups)
+        local allocation = math.huge
+        local whole = math.huge
+        local instructions: integer = 0
+        for _ = 1, 3 do
+            local began = os.clock()
+            local made, why = tierup.compile(kit, code, count, 0)
+            local spent = os.clock() - began
+            assert(made ~= nil, "a synthetic loop compiles: " .. tostring(why))
+            allocation = math.min(allocation, made.phases.allocate as number)
+            whole = math.min(whole, spent)
+            instructions = made.code.instructions as integer
+        end
+        io.stderr:write(("scale %d %d %.3f %.3f\n"):format(count, instructions, allocation * 1000, whole * 1000))
+    end
+end
+
 local agreed: integer = 0
 for _, loop in ipairs(LOOPS) do
     local run = loop[2] as function(integer): number
@@ -149,6 +212,10 @@ for _, loop in ipairs(LOOPS) do
     if cold == hot then
         agreed = agreed + 1
     end
+    if state ~= nil then
+        passes(loop[1] as string, state.compiles)
+        state.compiles = {}
+    end
     io.stderr:write(
         (
             "measure %s %d %.3f %.3f %.1f\n"
@@ -162,6 +229,8 @@ for _, loop in ipairs(LOOPS) do
     )
 end
 if state ~= nil then
+    tierup.refuse(state)
+    scale(state.kit)
     io.stderr:write("tierup compiled ", tostring(state.compiled), "\n")
     for _, why in ipairs(state.refusals) do
         io.stderr:write("tierup refused: ", why as string, "\n")
