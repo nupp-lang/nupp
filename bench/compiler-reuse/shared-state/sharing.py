@@ -1,6 +1,6 @@
 """Run the sharing pilot: one-shot commands against the shared server.
 
-usage: sharing.py CONFIG.json OUT_DIR [--only WORKLOAD:SCENARIO] [--lock SCRIPT OWNER]
+usage: sharing.py CONFIG.json OUT_DIR [--only WORKLOAD:SCENARIO:PAIR] [--lock SCRIPT OWNER]
        sharing.py CONFIG.json OUT_DIR --summarize
 
 CONFIG names the workloads (as pilot.py's does), the pairs, cycles and warmup
@@ -30,9 +30,9 @@ Scenarios and their routes:
 Raw samples are appended to OUT_DIR/samples.jsonl as they are measured, with
 one `session` line after each finished session, so a run that stops keeps
 what it measured and a run started again skips every finished session.
-`--lock SCRIPT OWNER` runs each workload's scenario, all its pairs, as its own
-process under the machine's CPU lock (`SCRIPT OWNER -- command`), so other
-work runs between them; `--only WORKLOAD:SCENARIO` runs one of them.
+`--lock SCRIPT OWNER` runs each pair, every route of it, as its own process
+under the machine's CPU lock (`SCRIPT OWNER -- command`), so other work runs
+between pairs; `--only WORKLOAD:SCENARIO:PAIR` runs one of them.
 `--summarize` writes OUT_DIR/summary.json from the samples.
 """
 
@@ -1054,21 +1054,15 @@ if __name__ == "__main__":
         sys.exit(0)
     only = args[args.index("--only") + 1] if "--only" in args else None
     lock = args[args.index("--lock") + 1 : args.index("--lock") + 3] if "--lock" in args else None
-    # Under --lock, each workload's scenario, all its pairs, holds the lock once:
-    # long enough to keep a quiet host for a whole comparison, short enough to
-    # let other work run between them.
-    blocks = []
-    for work, scenario, pair, routes in pairs_to_run(samples):
-        block = "%s:%s" % (work["name"], scenario)
-        if block not in blocks:
-            blocks.append(block)
-    for block in blocks:
-        if only and block != only:
+    # Under --lock, each pair holds the lock once: long enough to keep a quiet
+    # host for one comparison of every route, short enough that other work on
+    # the machine waits for one pair rather than a whole scenario.
+    for work, scenario, pair, routes in list(pairs_to_run(samples)):
+        key = "%s:%s:%d" % (work["name"], scenario, pair)
+        if only and key != only:
             continue
         if lock and not only:
-            subprocess.run([lock[0], lock[1], "--", sys.executable, __file__, sys.argv[1], sys.argv[2], "--only", block], check=True)
+            subprocess.run([lock[0], lock[1], "--", sys.executable, __file__, sys.argv[1], sys.argv[2], "--only", key], check=True)
             continue
-        for work, scenario, pair, routes in list(pairs_to_run(Samples(out))):
-            if "%s:%s" % (work["name"], scenario) == block:
-                print("pair", block, pair, routes, flush=True)
-                run_pair(Samples(out), work, scenario, pair, routes)
+        print("pair", key, routes, flush=True)
+        run_pair(Samples(out), work, scenario, pair, routes)
