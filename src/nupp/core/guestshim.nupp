@@ -243,6 +243,10 @@ export function build(source: any, selected: {[string]: any}, capacity: integer?
         emit(arm.str(8, 31, 19, context.CANCELLED));
         emit(arm.str(8, 31, 19, context.STATUS))
         emit(arm.str(8, 31, 19, context.ERROR_PC));
+        -- Back edges count toward tier-up here (nupp.runtime.core.tiering),
+        -- which clears the word again where the JIT is off.
+        emit(arm.movz(64, 16, 1, 0));
+        emit(arm.str(8, 16, 19, context.TEMPLATES))
         if moduleIndex == 1 then
             emit(arm.movn(64, 17, 0, 0));
             emit(arm.str(8, 17, 19, context.REMAINING))
@@ -527,6 +531,9 @@ export function build(source: any, selected: {[string]: any}, capacity: integer?
         frames = linked.frames,
         callBytes = extent,
         dispatch = dispatch,
+        -- Each selected function's byte in the words, by qualified name:
+        -- where code compiled at run time finds what it calls.
+        named = linked.named,
         scratchBytes = scratchBytes,
         spillOffset = spillOffset,
         poolOffset = poolOffset,

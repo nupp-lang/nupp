@@ -1,0 +1,5 @@
+local conventions = require("conventions")
+local layouts = require("layouts")
+
+layouts.check()
+assert(conventions.run() == 16, "every worked example ran")

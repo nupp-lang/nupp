@@ -192,8 +192,8 @@ refuses before exposing a handle. No guest handle contains a native address.
 - [x] Bind actual guest callee authentication and entry/catalog lifetime to the
   trusted checked-source catalog, enforcing that handles cannot escape the run.
   Accepted at `65e638015`; current gate status and receipt are in the
-  [native runtime validation](nupp-native-runtime/nupp-native-runtime.md#post-landing-validation).
-- [ ] Bind native raw-loader output to the same authenticated executable/entry
+  [native runtime validation](../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#post-landing-validation).
+- [x] Bind native raw-loader output to the same authenticated executable/entry
   lifetime. Persistent graph validity alone does not establish executable authority.
 General heap storage, snapshots, code-owner tracing and eventual reclamation
 still need the full registry/collector contract; retaining the whole run cannot
@@ -210,6 +210,6 @@ graph TD
 
 ## Tasks
 
-- [ ] `values-raw-loader-lifetime` Bind native raw-loader output to the same authenticated executable/entry lifetime (**PHASE**)
+- [x] `values-raw-loader-lifetime` Bind native raw-loader output to the same authenticated executable/entry lifetime (**PHASE**)
   - A native guest test loads a binary chunk through `nupp.runtime.core.guestloader` and shows a function handle from it resolves only through the authenticated executable and entry catalog that admitted it.
   - The same test shows a chunk whose graph validates but that no authenticated executable admitted is refused before any `FunctionInfo` access.

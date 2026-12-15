@@ -56,9 +56,10 @@ record allocate.Allocation
     -- reloaded when the selector saves it lazily.
     callLive: {[integer]: {integer}}
     liveOut: {{integer}}
-    -- Where each value is live, by dataflow (crossings): pairs of first and
-    -- last positions, in no order. Saving, values whose ranges do not meet
-    -- share a register, holes in an interval included.
+    -- Where each value is live, by dataflow (crossings): triples of first
+    -- and last positions and the block they are in, in no order. Saving,
+    -- values whose ranges do not meet share a register, holes in an
+    -- interval included.
     ranges: {{integer}}
     -- Whether an edge makes the integer literals it passes where their
     -- parameters are (passesLiteral), so they are not read from a register.
@@ -434,21 +435,46 @@ local function placements(f: ir.Function, target: allocate.Target): {integer}
     return fixed
 end
 
--- Whether values `v` and `w` are live at once anywhere (Allocation.ranges).
-local function overlap(a: allocate.Allocation, v: integer, w: integer): boolean
-    if a.finish[w] < a.start[v] or a.finish[v] < a.start[w] then
-        return false
-    end
-    local rv, rw = a.ranges[v], a.ranges[w]
-    for i = 1, #rv, 2 do
-        for j = 1, #rw, 2 do
-            if rv[i] <= rw[j + 1] and rw[j] <= rv[i + 1] then
-                return true
-            end
+-- What one register holds in one block: triples of first and last
+-- position and the value, in order and disjoint, as values whose ranges
+-- meet never share a register. The first triple whose last position is at
+-- or after `at`, or one past the last triple.
+local function firstEnding(list: {integer}, at: integer): integer
+    local low: integer = 1
+    local high: integer = #list // 3 + 1
+    while low < high do
+        local middle = (low + high) // 2
+        if list[middle * 3 - 1] < at then
+            low = middle + 1
+        else
+            high = middle
         end
     end
 
-    return false
+    return low
+end
+
+-- Puts value `v`'s range from `first` to `last` in `list` where it goes.
+local function hold(list: {integer}, first: integer, last: integer, v: integer): nil
+    local k = firstEnding(list, first)
+    local at = k * 3 - 2
+    assert(at > #list or list[at] > last, "S0 allocation: a register holds two values at once")
+    for j = #list, at, -1 do
+        list[j + 3] = list[j]
+    end
+    list[at], list[at + 1], list[at + 2] = first, last, v
+end
+
+-- Takes value `v`'s range that starts at `first` out of `list`.
+local function release(list: {integer}, first: integer, v: integer): nil
+    local at = firstEnding(list, first) * 3 - 2
+    assert(list[at] == first and list[at + 2] == v, "S0 allocation: a released range is not held")
+    for j = at, #list - 3 do
+        list[j] = list[j + 3]
+    end
+    for j = #list, #list - 2, -1 do
+        list[j] = nil
+    end
 end
 
 -- Whether `reg` keeps value `v` across every call `v` is live over.
@@ -473,7 +499,12 @@ local function shared(
     heir: {integer},
     fixed: {integer}
 ): nil
-    local held: {[integer]: {integer}} = {}
+    -- What each register holds, by block (`hold`).
+    local held: {[integer]: {[integer]: {integer}}} = {}
+    -- The search a value last met in, so each it meets counts once.
+    local met: {integer} = zeros(#f.valueKinds)
+    local search: integer = 0
+    local none: {integer} = {}
     -- What spilling a value costs: a reload at each of its uses. The value
     -- that costs least is spilled, so one used everywhere keeps its
     -- register however long it lives.
@@ -502,25 +533,45 @@ local function shared(
         local rank: integer = 0
         local victimRegister: integer = 0
         local victim: integer = 0
+        local ranges = a.ranges[v]
+        -- The best score a free register could have here: once one has it,
+        -- no later register is chosen over it.
+        local best: integer = 1
+        if keep then
+            best = sent > 0 and 6 or 5
+        elseif inherits then
+            best = 5
+        elseif fixed[v] > 0 then
+            best = 4
+        elseif sent > 0 then
+            best = 3
+        elseif copied > 0 then
+            best = 2
+        end
         for _, reg in ipairs(list) do
-            local holders = held[reg] or {}
-            held[reg] = holders
-            -- What ended before this value starts never meets a later one.
-            local kept: integer = 0
-            for _, w in ipairs(holders) do
-                if a.finish[w] >= a.start[v] and a.location[w] == reg then
-                    kept = kept + 1
-                    holders[kept] = w
-                end
+            if rank == best then
+                break
             end
-            for p = #holders, kept + 1, -1 do
-                holders[p] = nil
-            end
+            local blocks = held[reg] or {}
+            held[reg] = blocks
+            -- The values in `reg` whose ranges meet this one's, up to two:
+            -- only none and one decide anything.
             local conflict: integer = 0
             local conflicts: integer = 0
-            for _, w in ipairs(holders) do
-                if overlap(a, v, w) then
-                    conflict, conflicts = w, conflicts + 1
+            search = search + 1
+            for r = 1, #ranges, 3 do
+                local triples = blocks[ranges[r + 2]] or none
+                local at = firstEnding(triples, ranges[r]) * 3 - 2
+                while at < #triples and triples[at] <= ranges[r + 1] do
+                    local w = triples[at + 2]
+                    if met[w] ~= search and a.finish[w] >= a.start[v] and a.finish[v] >= a.start[w] then
+                        met[w] = search
+                        conflict, conflicts = w, conflicts + 1
+                    end
+                    at = at + 3
+                end
+                if conflicts > 1 then
+                    break
                 end
             end
             if conflicts == 0 then
@@ -545,14 +596,23 @@ local function shared(
         end
         if selected == 0 and victim ~= 0 and weight(victim) < weight(v) then
             selected = victimRegister
+            local blocks = held[selected] as {[integer]: {integer}}
+            local spilled = a.ranges[victim]
+            for r = 1, #spilled, 3 do
+                release(blocks[spilled[r + 2]] as {integer}, spilled[r], victim)
+            end
             spill(f, a, victim)
         end
         if selected == 0 then
             spill(f, a, v)
         else
             a.location[v] = selected
-            local holders = held[selected] as {integer}
-            holders[#holders + 1] = v
+            local blocks = held[selected] as {[integer]: {integer}}
+            for r = 1, #ranges, 3 do
+                local triples = blocks[ranges[r + 2]] or {}
+                blocks[ranges[r + 2]] = triples
+                hold(triples, ranges[r], ranges[r + 1], v)
+            end
         end
     end
 end
@@ -1086,10 +1146,13 @@ local function crossings(f: ir.Function, a: allocate.Allocation, preserved: inte
         return live
     end
 
+    -- In postorder, a block after what it reaches but for back edges, so a
+    -- round settles all but what flows round a loop.
     local changed = true
     while changed do
         changed = false
-        for b = count, 1, -1 do
+        for r = count, 1, -1 do
+            local b = a.blockOrder[r]
             local live = walk(b, nil)
             local size: integer = 0
             for _ in pairs(live) do
@@ -1103,9 +1166,11 @@ local function crossings(f: ir.Function, a: allocate.Allocation, preserved: inte
     -- An interval spans its value's whole liveness: in reverse postorder a
     -- loop's blocks need not follow one another, so the latest back edge
     -- does not bound where a value live around the loop is still needed.
+    local outs: {{[integer]: boolean}} = {}
     for b = 1, count do
+        outs[b] = liveOut(b)
         local out: {integer} = {}
-        for v in pairs(liveOut(b)) do
+        for v in pairs(outs[b]) do
             out[#out + 1] = v
             if a.finish[v] < a.blockExit[b] then
                 a.finish[v] = a.blockExit[b]
@@ -1118,21 +1183,22 @@ local function crossings(f: ir.Function, a: allocate.Allocation, preserved: inte
         a.ranges[v] = {}
     end
 
-    local function range(v: integer, first: integer, last: integer): nil
+    local function range(v: integer, b: integer, first: integer, last: integer): nil
+        assert(first <= last, "S0 allocation: an empty range")
         local list = a.ranges[v]
-        list[#list + 1], list[#list + 2] = first, last
+        list[#list + 1], list[#list + 2], list[#list + 3] = first, last, b
     end
 
     for b = 1, count do
         local ends: {[integer]: integer} = {}
-        for v in pairs(liveOut(b)) do
+        for v in pairs(outs[b]) do
             ends[v] = a.blockExit[b]
         end
         for i = f.blockEnd[b], f.blockStart[b], -1 do
             local at = 2 * a.instructionPosition[i]
             for _, result in ipairs({f.result[i], f.result2[i]}) do
                 if result ~= 0 then
-                    range(result, at + 1, ends[result] or at + 1)
+                    range(result, b, at + 1, ends[result] or at + 1)
                     ends[result] = nil
                 end
             end
@@ -1145,33 +1211,45 @@ local function crossings(f: ir.Function, a: allocate.Allocation, preserved: inte
         local entry = a.blockEntry[b]
         for p = f.firstParam[b], f.firstParam[b] + f.nparams[b] - 1 do
             local parameter = f.params[p]
-            range(parameter, entry, ends[parameter] or entry)
+            range(parameter, b, entry, ends[parameter] or entry)
             ends[parameter] = nil
         end
         for v, last in pairs(ends) do
-            range(v, entry, last)
+            range(v, b, entry, last)
         end
     end
     for v = 1, #f.valueKinds do
         a.acrossInternal[v], a.acrossC[v], a.acrossLoopCall[v] = false, false, false
     end
-    -- The blocks a back edge spans, as the blocks are ordered.
-    local looping: {[integer]: boolean} = {}
+    -- The block each instruction is in, the first that holds it.
+    local blockOf: {integer} = zeros(#f.op)
+    for b = count, 1, -1 do
+        for i = f.blockStart[b], f.blockEnd[b] do
+            blockOf[i] = b
+        end
+    end
+    -- The blocks a back edge spans, as the blocks are ordered: entries
+    -- grow with rank, so a span is a run of ranks, counted where it opens
+    -- and closes.
+    local rank: {integer} = zeros(count)
+    for r, b in ipairs(a.blockOrder) do
+        rank[b] = r
+    end
+    local opens: {integer} = zeros(count + 1)
     for e = 1, #f.edgeTarget do
         local to = f.edgeTarget[e]
-        local from: integer = 0
-        for b = 1, count do
-            if f.edgeFrom[e] >= f.blockStart[b] and f.edgeFrom[e] <= f.blockEnd[b] then
-                from = b
-                break
-            end
-        end
+        local from = blockOf[f.edgeFrom[e]] or 0
         if from ~= 0 and a.blockEntry[to] <= a.blockEntry[from] then
-            for b = 1, count do
-                if a.blockEntry[b] >= a.blockEntry[to] and a.blockEntry[b] <= a.blockEntry[from] then
-                    looping[b] = true
-                end
-            end
+            opens[rank[to]] = opens[rank[to]] + 1
+            opens[rank[from] + 1] = opens[rank[from] + 1] - 1
+        end
+    end
+    local looping: {[integer]: boolean} = {}
+    local spans: integer = 0
+    for r, b in ipairs(a.blockOrder) do
+        spans = spans + opens[r]
+        if spans > 0 then
+            looping[b] = true
         end
     end
     for b = 1, count do
@@ -1207,15 +1285,7 @@ local function crossings(f: ir.Function, a: allocate.Allocation, preserved: inte
     for v = 1, #f.valueKinds do
         if a.acrossLoopCall[v] and not ir.floatBank(f.valueKinds[v]) then
             local d = f.definitions[v]
-            local block: integer = d < 0 and -d or 0
-            if d > 0 then
-                for b = 1, count do
-                    if d >= f.blockStart[b] and d <= f.blockEnd[b] then
-                        block = b
-                        break
-                    end
-                end
-            end
+            local block: integer = d < 0 and -d or blockOf[d] or 0
             if looping[block] then
                 own = own + 1
             else

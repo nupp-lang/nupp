@@ -1,0 +1,526 @@
+module math.geometry.f64
+
+-- The f64 family of the proposed `math.geometry` API, written against today's
+-- checker to verify the everyday-geometry spec's Design: its types and
+-- layouts, constructors, returned and destination forms, alias rules and
+-- failure results. Arithmetic is ordinary binary64. This is the checked
+-- example the operation table is built against, not the library: each area
+-- shows enough operations to pin its shape and its contracts.
+--
+-- Alias rules. A destination is `exclusive` and every input `borrows`, so a
+-- call whose destination overlaps an input is NUPP2607. An in-place form is a
+-- separate operation on one `exclusive` owner. A destination form loads every
+-- input component before it stores one.
+--
+-- Conventions. Radians. Quaternions are (x, y, z, w), w the scalar part.
+-- Matrices are column-major with column vectors, so `Mat4.mul(a, b)` applies
+-- `b` first and element (row r, column c) is `m[4 * c + r]`. Right-handed,
+-- with the camera looking down -Z and clip depth in [0, 1].
+--
+-- Failure. A `try` form answers `false` (destination forms) or `nil`
+-- (returned forms) and leaves a destination unchanged. Arithmetic on finite
+-- and non-finite values follows IEEE 754 binary64 and raises nothing.
+
+export struct Vec2
+    x: float64
+    y: float64
+end
+
+export struct Vec3
+    x: float64
+    y: float64
+    z: float64
+end
+
+export struct Vec4
+    x: float64
+    y: float64
+    z: float64
+    w: float64
+end
+
+export struct Quat
+    x: float64
+    y: float64
+    z: float64
+    w: float64
+end
+
+--- Column-major: column c is `m[3 * c]` to `m[3 * c + 2]`.
+export struct Mat3
+    m: float64[9]
+end
+
+--- Column-major: column c is `m[4 * c]` to `m[4 * c + 3]`.
+export struct Mat4
+    m: float64[16]
+end
+
+--- Scale, then rotation, then translation, applied to a point in that order.
+export struct Transform3
+    translation: Vec3
+    rotation: Quat
+    scale: Vec3
+end
+
+export struct Aabb2
+    min: Vec2
+    max: Vec2
+end
+
+--- Closed on both ends. The empty box has `min` at +inf and `max` at -inf.
+export struct Aabb3
+    min: Vec3
+    max: Vec3
+end
+
+local function finite(x: number): boolean
+    return x == x and x ~= math.huge and x ~= -math.huge
+end
+
+-- The largest magnitude of four components, the scale robust normalization
+-- divides by first so the squares neither overflow nor underflow. A NaN in
+-- any component answers NaN, which `math.max` alone would drop.
+local function largest(x: number, y: number, z: number, w: number): number
+    if x ~= x or y ~= y or z ~= z or w ~= w then
+        return 0.0 / 0.0
+    end
+    return math.max(math.abs(x), math.abs(y), math.abs(z), math.abs(w))
+end
+
+-- Vectors.
+
+--- An independent copy: assignment shares a struct, and this does not.
+function Vec3.copy(borrows v: Vec3): Vec3
+    return Vec3(v.x, v.y, v.z)
+end
+
+function Vec3.add(borrows a: Vec3, borrows b: Vec3): Vec3
+    return Vec3(a.x + b.x, a.y + b.y, a.z + b.z)
+end
+
+function Vec3.addInto(exclusive out: Vec3, borrows a: Vec3, borrows b: Vec3): nil
+    out.x, out.y, out.z = a.x + b.x, a.y + b.y, a.z + b.z
+end
+
+--- The in-place form: `v` becomes `v + b`.
+function Vec3.addInPlace(exclusive v: Vec3, borrows b: Vec3): nil
+    v.x, v.y, v.z = v.x + b.x, v.y + b.y, v.z + b.z
+end
+
+--- Evaluated as `(a.x * b.x + a.y * b.y) + a.z * b.z`.
+function Vec3.dot(borrows a: Vec3, borrows b: Vec3): number
+    return a.x * b.x + a.y * b.y + a.z * b.z
+end
+
+function Vec3.cross(borrows a: Vec3, borrows b: Vec3): Vec3
+    return Vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+end
+
+function Vec3.crossInto(exclusive out: Vec3, borrows a: Vec3, borrows b: Vec3): nil
+    out.x, out.y, out.z = a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x
+end
+
+function Vec3.length(borrows v: Vec3): number
+    const s = largest(v.x, v.y, v.z, 0.0)
+    if s == 0.0 or not finite(s) then
+        return s
+    end
+    const x, y, z = v.x / s, v.y / s, v.z / s
+
+    return s * math.sqrt(x * x + y * y + z * z)
+end
+
+--- Fails on a zero or non-finite vector. Divides by the largest magnitude
+--- first, so subnormal and huge vectors normalize too.
+function Vec3.tryNormalizeInto(exclusive out: Vec3, borrows v: Vec3): boolean
+    const s = largest(v.x, v.y, v.z, 0.0)
+    if s == 0.0 or not finite(s) then
+        return false
+    end
+    const x, y, z = v.x / s, v.y / s, v.z / s
+    const n = math.sqrt(x * x + y * y + z * z)
+    out.x, out.y, out.z = x / n, y / n, z / n
+
+    return true
+end
+
+function Vec3.tryNormalize(borrows v: Vec3): Vec3?
+    local out = Vec3()
+    if Vec3.tryNormalizeInto(out, v) then
+        return out
+    end
+
+    return nil
+end
+
+-- Matrices.
+
+function Mat4.identity(): Mat4
+    local out = Mat4()
+    out.m[0], out.m[5], out.m[10], out.m[15] = 1.0, 1.0, 1.0, 1.0
+    return out
+end
+
+function Mat4.translation(x: number, y: number, z: number): Mat4
+    local out = Mat4.identity()
+    out.m[12], out.m[13], out.m[14] = x, y, z
+    return out
+end
+
+function Mat4.scale(x: number, y: number, z: number): Mat4
+    local out = Mat4()
+    out.m[0], out.m[5], out.m[10], out.m[15] = x, y, z, 1.0
+    return out
+end
+
+--- `out = a * b`, which applies `b` first. Each element sums its four
+--- products left to right.
+function Mat4.mulInto(exclusive out: Mat4, borrows a: Mat4, borrows b: Mat4): nil
+    const am, bm, om = a.m, b.m, out.m
+    for c = 0, 3 do
+        for r = 0, 3 do
+            om[
+                4 * c + r
+            ] = am[r] * bm[4 * c] + am[4 + r] * bm[4 * c + 1] + am[8 + r] * bm[4 * c + 2] + am[12 + r] * bm[4 * c + 3]
+        end
+    end
+end
+
+function Mat4.mul(borrows a: Mat4, borrows b: Mat4): Mat4
+    local out = Mat4()
+    Mat4.mulInto(out, a, b)
+    return out
+end
+
+function Mat4.transpose(borrows a: Mat4): Mat4
+    local out = Mat4()
+    for c = 0, 3 do
+        for r = 0, 3 do
+            out.m[4 * c + r] = a.m[4 * r + c]
+        end
+    end
+
+    return out
+end
+
+--- Fails when the matrix has a non-finite element or is singular for
+--- `tolerance`: when `abs(det) <= tolerance * s ^ 4`, with `s` the largest
+--- element magnitude, so the test does not change when the matrix is scaled.
+--- `tolerance = 0` fails only an exactly singular matrix, and a negative or
+--- NaN tolerance fails every matrix.
+function Mat4.tryInverseInto(exclusive out: Mat4, borrows a: Mat4, tolerance: number): boolean
+    if not (tolerance >= 0.0) then
+        return false
+    end
+    const m = a.m
+    local s = 0.0
+    for i = 0, 15 do
+        if not finite(m[i]) then
+            return false
+        end
+        s = math.max(s, math.abs(m[i]))
+    end
+    if s == 0.0 then
+        return false
+    end
+    -- Cofactors of the matrix divided by `s`, so the determinant stays in range.
+    const a0, a1, a2, a3 = m[0] / s, m[1] / s, m[2] / s, m[3] / s
+    const a4, a5, a6, a7 = m[4] / s, m[5] / s, m[6] / s, m[7] / s
+    const a8, a9, a10, a11 = m[8] / s, m[9] / s, m[10] / s, m[11] / s
+    const a12, a13, a14, a15 = m[12] / s, m[13] / s, m[14] / s, m[15] / s
+    const b0, b1, b2 = a0 * a5 - a1 * a4, a0 * a6 - a2 * a4, a0 * a7 - a3 * a4
+    const b3, b4, b5 = a1 * a6 - a2 * a5, a1 * a7 - a3 * a5, a2 * a7 - a3 * a6
+    const b6, b7, b8 = a8 * a13 - a9 * a12, a8 * a14 - a10 * a12, a8 * a15 - a11 * a12
+    const b9, b10, b11 = a9 * a14 - a10 * a13, a9 * a15 - a11 * a13, a10 * a15 - a11 * a14
+    const det = b0 * b11 - b1 * b10 + b2 * b9 + b3 * b8 - b4 * b7 + b5 * b6
+    if math.abs(det) <= tolerance then
+        return false
+    end
+    const k = 1.0 / (det * s)
+    const o = out.m
+    o[
+        0
+    ], o[
+        1
+    ], o[
+        2
+    ], o[
+        3
+    ] = (
+        a5 * b11 - a6 * b10 + a7 * b9
+    ) * k, (
+        -a1 * b11 + a2 * b10 - a3 * b9
+    ) * k, (a13 * b5 - a14 * b4 + a15 * b3) * k, (-a9 * b5 + a10 * b4 - a11 * b3) * k
+    o[
+        4
+    ], o[
+        5
+    ], o[
+        6
+    ], o[
+        7
+    ] = (
+        -a4 * b11 + a6 * b8 - a7 * b7
+    ) * k, (
+        a0 * b11 - a2 * b8 + a3 * b7
+    ) * k, (-a12 * b5 + a14 * b2 - a15 * b1) * k, (a8 * b5 - a10 * b2 + a11 * b1) * k
+    o[
+        8
+    ], o[
+        9
+    ], o[
+        10
+    ], o[
+        11
+    ] = (
+        a4 * b10 - a5 * b8 + a7 * b6
+    ) * k, (
+        -a0 * b10 + a1 * b8 - a3 * b6
+    ) * k, (a12 * b4 - a13 * b2 + a15 * b0) * k, (-a8 * b4 + a9 * b2 - a11 * b0) * k
+    o[
+        12
+    ], o[
+        13
+    ], o[
+        14
+    ], o[
+        15
+    ] = (
+        -a4 * b9 + a5 * b7 - a6 * b6
+    ) * k, (a0 * b9 - a1 * b7 + a2 * b6) * k, (-a12 * b3 + a13 * b1 - a14 * b0) * k, (a8 * b3 - a9 * b1 + a10 * b0) * k
+
+    return true
+end
+
+function Mat4.tryInverse(borrows a: Mat4, tolerance: number): Mat4?
+    local out = Mat4()
+    if Mat4.tryInverseInto(out, a, tolerance) then
+        return out
+    end
+
+    return nil
+end
+
+-- Quaternions.
+
+function Quat.identity(): Quat
+    return Quat(0.0, 0.0, 0.0, 1.0)
+end
+
+--- `a * b`, which rotates by `b` first. Each component sums its four
+--- products left to right, in the order written.
+function Quat.mulInto(exclusive out: Quat, borrows a: Quat, borrows b: Quat): nil
+    out.x, out.y, out.z, out.w = a.w
+        * b.x
+        + a.x
+        * b.w
+        + a.y
+        * b.z
+        - a.z
+        * b.y, a.w
+        * b.y
+        - a.x
+        * b.z
+        + a.y
+        * b.w
+        + a.z
+        * b.x, a.w
+        * b.z
+        + a.x
+        * b.y
+        - a.y
+        * b.x
+        + a.z
+        * b.w, a.w
+        * b.w
+        - a.x
+        * b.x
+        - a.y
+        * b.y
+        - a.z
+        * b.z
+end
+
+function Quat.mul(borrows a: Quat, borrows b: Quat): Quat
+    local out = Quat()
+    Quat.mulInto(out, a, b)
+    return out
+end
+
+--- A rotation of `angle` radians about a unit `axis`.
+function Quat.axisAngle(borrows axis: Vec3, angle: number): Quat
+    const half = angle * 0.5
+    const s = math.sin(half)
+    return Quat(axis.x * s, axis.y * s, axis.z * s, math.cos(half))
+end
+
+--- Fails on a zero or non-finite quaternion. Keeps the sign: `q` and `-q`
+--- stay distinct values for the same rotation.
+function Quat.tryNormalizeInto(exclusive out: Quat, borrows q: Quat): boolean
+    const s = largest(q.x, q.y, q.z, q.w)
+    if s == 0.0 or not finite(s) then
+        return false
+    end
+    const x, y, z, w = q.x / s, q.y / s, q.z / s, q.w / s
+    const n = math.sqrt(x * x + y * y + z * z + w * w)
+    out.x, out.y, out.z, out.w = x / n, y / n, z / n, w / n
+
+    return true
+end
+
+--- Rotates `v` by the unit quaternion `q`.
+function Quat.rotateInto(exclusive out: Vec3, borrows q: Quat, borrows v: Vec3): nil
+    -- v + 2w (u x v) + 2 u x (u x v), with u the vector part.
+    const tx = 2.0 * (q.y * v.z - q.z * v.y)
+    const ty = 2.0 * (q.z * v.x - q.x * v.z)
+    const tz = 2.0 * (q.x * v.y - q.y * v.x)
+    out.x, out.y, out.z = v.x + q.w * tx + (
+        q.y * tz - q.z * ty
+    ), v.y + q.w * ty + (q.z * tx - q.x * tz), v.z + q.w * tz + (q.x * ty - q.y * tx)
+end
+
+function Quat.rotate(borrows q: Quat, borrows v: Vec3): Vec3
+    local out = Vec3()
+    Quat.rotateInto(out, q, v)
+    return out
+end
+
+--- Above this cosine `slerp` takes the normalized linear path, which is
+--- has no 0 / 0. Its rotation there is at most 1.1e-6 radians from the
+--- arc's, which is 5.1e-7 radians of quaternion arc.
+export const NLERP_ABOVE = 0.9995
+
+--- Unit `a` to unit `b` along the shorter arc: when `dot(a, b) < 0` it goes
+--- to `-b`, the same rotation.
+function Quat.slerpInto(exclusive out: Quat, borrows a: Quat, borrows b: Quat, t: number): nil
+    local bx, by, bz, bw = b.x, b.y, b.z, b.w
+    local d = a.x * bx + a.y * by + a.z * bz + a.w * bw
+    if d < 0.0 then
+        bx, by, bz, bw, d = -bx, -by, -bz, -bw, -d
+    end
+    local wa, wb = 1.0 - t, t
+    if d <= NLERP_ABOVE then
+        const theta = math.acos(d)
+        const sine = math.sin(theta)
+        const ta, tb = (1.0 - t) * theta, t * theta
+        wa, wb = math.sin(ta) / sine, math.sin(tb) / sine
+    end
+    const x, y, z, w = wa * a.x + wb * bx, wa * a.y + wb * by, wa * a.z + wb * bz, wa * a.w + wb * bw
+    const n = math.sqrt(x * x + y * y + z * z + w * w)
+    out.x, out.y, out.z, out.w = x / n, y / n, z / n, w / n
+end
+
+-- Transforms.
+
+--- `m * (p, 1)` with no divide: for an affine `m`.
+function Mat4.transformPointInto(exclusive out: Vec3, borrows m: Mat4, borrows p: Vec3): nil
+    const e = m.m
+    out.x, out.y, out.z = e[
+        0
+    ] * p.x + e[
+        4
+    ] * p.y + e[
+        8
+    ] * p.z + e[12], e[1] * p.x + e[5] * p.y + e[9] * p.z + e[13], e[2] * p.x + e[6] * p.y + e[10] * p.z + e[14]
+end
+
+function Mat4.transformPoint(borrows m: Mat4, borrows p: Vec3): Vec3
+    local out = Vec3()
+    Mat4.transformPointInto(out, m, p)
+    return out
+end
+
+--- `m * (d, 0)`: translation does not move a direction, and the result is
+--- not normalized.
+function Mat4.transformDirection(borrows m: Mat4, borrows d: Vec3): Vec3
+    const e = m.m
+    return Vec3(
+        e[0] * d.x + e[4] * d.y + e[8] * d.z,
+        e[1] * d.x + e[5] * d.y + e[9] * d.z,
+        e[2] * d.x + e[6] * d.y + e[10] * d.z
+    )
+end
+
+--- `m * (p, 1)` divided by its w. Fails when w is zero or not finite.
+function Mat4.tryProjectInto(exclusive out: Vec3, borrows m: Mat4, borrows p: Vec3): boolean
+    const e = m.m
+    const w = e[3] * p.x + e[7] * p.y + e[11] * p.z + e[15]
+    if w == 0.0 or not finite(w) then
+        return false
+    end
+    out.x, out.y, out.z = (
+        e[0] * p.x + e[4] * p.y + e[8] * p.z + e[12]
+    ) / w, (e[1] * p.x + e[5] * p.y + e[9] * p.z + e[13]) / w, (e[2] * p.x + e[6] * p.y + e[10] * p.z + e[14]) / w
+
+    return true
+end
+
+--- The right-handed, -Z, [0, 1] depth perspective of the Tecs camera: a
+--- point at `-near` on the axis gets depth 0 and one at `-far` depth 1. Fails
+--- unless `0 < fovY < pi`, `aspect > 0` and `0 < near < far`, all finite.
+function Mat4.tryPerspectiveInto(exclusive out: Mat4, fovY: number, aspect: number, near: number, far: number): boolean
+    if not (fovY > 0.0 and fovY < math.pi and aspect > 0.0 and near > 0.0 and far > near) then
+        return false
+    end
+    if not (finite(aspect) and finite(far)) then
+        return false
+    end
+    -- A local operand: a trig call whose argument is a call is nil on the
+    -- native core today (nupp-lang/nupp#296).
+    const half = fovY * 0.5
+    const focal = 1.0 / math.tan(half)
+    const o = out.m
+    for i = 0, 15 do
+        o[i] = 0.0
+    end
+    o[0], o[5] = focal / aspect, focal
+    o[10], o[11] = far / (near - far), -1.0
+    o[14] = far * near / (near - far)
+
+    return true
+end
+
+--- Applies scale, then rotation, then translation to `p`.
+function Transform3.transformPointInto(exclusive out: Vec3, borrows t: Transform3, borrows p: Vec3): nil
+    const scaled = Vec3(t.scale.x * p.x, t.scale.y * p.y, t.scale.z * p.z)
+    Quat.rotateInto(out, t.rotation, scaled)
+    out.x, out.y, out.z = out.x + t.translation.x, out.y + t.translation.y, out.z + t.translation.z
+end
+
+-- Bounds.
+
+function Aabb3.empty(): Aabb3
+    return Aabb3(Vec3(math.huge, math.huge, math.huge), Vec3(-math.huge, -math.huge, -math.huge))
+end
+
+function Aabb3.isValid(borrows b: Aabb3): boolean
+    return b.min.x <= b.max.x and b.min.y <= b.max.y and b.min.z <= b.max.z
+end
+
+--- The in-place form: `b` grows to hold `p`.
+function Aabb3.expand(exclusive b: Aabb3, borrows p: Vec3): nil
+    b.min.x, b.min.y, b.min.z = math.min(b.min.x, p.x), math.min(b.min.y, p.y), math.min(b.min.z, p.z)
+    b.max.x, b.max.y, b.max.z = math.max(b.max.x, p.x), math.max(b.max.y, p.y), math.max(b.max.z, p.z)
+end
+
+function Aabb3.mergeInto(exclusive out: Aabb3, borrows a: Aabb3, borrows b: Aabb3): nil
+    out.min.x, out.min.y, out.min.z = math.min(a.min.x, b.min.x), math.min(a.min.y, b.min.y), math.min(a.min.z, b.min.z)
+    out.max.x, out.max.y, out.max.z = math.max(a.max.x, b.max.x), math.max(a.max.y, b.max.y), math.max(a.max.z, b.max.z)
+end
+
+function Aabb3.merge(borrows a: Aabb3, borrows b: Aabb3): Aabb3
+    local out = Aabb3()
+    Aabb3.mergeInto(out, a, b)
+    return out
+end
+
+--- Boxes that touch overlap, since both are closed.
+function Aabb3.overlaps(borrows a: Aabb3, borrows b: Aabb3): boolean
+    return a.min.x <= b.max.x
+        and b.min.x <= a.max.x
+        and a.min.y <= b.max.y
+        and b.min.y <= a.max.y
+        and a.min.z <= b.max.z
+        and b.min.z <= a.max.z
+end

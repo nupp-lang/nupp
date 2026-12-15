@@ -95,7 +95,7 @@ value separate from `return nil`, and return arity stays explicit.
 `Frame.resultCount` describes the wanted destination, and
 `State.lastResultCount` records the produced count only on a successful
 return. Zero-capture creation keeps a fresh instance handle distinct from
-the logical target ID (see [core values](../../todo/runtime/core-design-values.md#design)).
+the logical target ID (see [core values](../../done/runtime/core-design-values.md#design)).
 The loader refuses unsupported operations and capabilities, physical
 pointers, unknown effects and variadic signatures before publication. It
 recomputes effects for admitted operations and acyclic calls instead of

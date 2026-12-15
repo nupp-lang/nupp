@@ -218,14 +218,81 @@ derived handler graph with the instruction known, and:
 
 No rule names a guest opcode. It has no recovery records beyond the
 written-back window, and takes "calls the runtime" and `options.integers`
-as its only profiles. `graphstage.emit` lowers the graph through the owned
+as its only profiles. A call is taken to leave the value window as it
+found it, which holds for the calls of the handlers measured below;
+`options.reread` reads every promoted slot again after a call that could
+write one, for a compile of opcodes whose calls nobody has held to that. `graphstage.emit` lowers the graph through the owned
 backend unchanged, straight to machine code: a dispatch goes through the
 context's table, and a call of a runtime function is bound by name where
 `graphstage.place` puts the code. `pegraphemittest` pins that entry, and
 `pegraphstagetest` holds its code to the interpreter's derived handlers on
-generated programs. Only tests and the background compile service
-(`nupp.compiler.pe.background`) call it: nothing yet publishes its code
-into a running program.
+generated programs. Tests, the background compile service
+(`nupp.compiler.pe.background`) and tier-up's compiler
+(`nupp.compiler.pe.tierup`) call it.
+
+#### In a running program
+
+`nupp.compiler.pe.tierup` is the same route as guest code: a program that
+requires it carries the graph stage and the owned backend, and compiles
+its own hot loops behind `NUPP_CORE_JIT=1` (Decision 13). It works from a
+kit: the derived handler graphs of the opcodes it compiles, with their
+helpers inlined, and where the link put each function their code calls.
+No build step produces a kit, so only a program handed one tiers up, and
+`petieruptest` is the one place that makes one, from the bundle it links.
+It makes a kit for `K`, `Move`,
+`Nil`, `Not`, `Add`, `Sub`, `Mul`, `Mod`, `Lt`, `Le`, `Eq`, `Jmp`,
+`JmpIf`, `JmpIfNot` and `GetCell`, builds a program of thirteen loops
+with the compiler in it, and runs it on the bridge with and without the
+variable. The two runs give one answer. The loops of seven of the
+programs are compiled, published and entered from their back edges, and
+the program names them; a loop that calls, indexes a table or leaves
+through a library call on every turn is refused and stays interpreted;
+a loop in a function a loaded binary chunk made never asks (Decision
+16); and without the variable nothing is asked for.
+
+Nanoseconds per iteration of seven source loops in such a program, the
+least of 3 runs of 3,000,000 iterations, Apple M5 Pro, with other work
+on the machine. The interpreter is the derived handlers through the owned
+backend, as the bundle runtime has them. "Integers" is `options.integers`.
+Compile time is one loop's, the compiler running as bytecode.
+
+| loop | interpreted | tiered up | tiered up, integers | interpreted / tiered up | compile ms |
+| --- | --- | --- | --- | --- | --- |
+| toggle | 9.67 | 3.25 | 2.34 | 2.98 | 438 |
+| moves | 10.95 | 3.27 | 2.28 | 3.35 | 560 |
+| branchy | 13.10 | 3.96 | 3.12 | 3.31 | 379 |
+| sum | 12.82 | 4.34 | 2.55 | 2.95 | 351 |
+| sums | 73.10 | 67.22 | 76.09 | 1.09 | 510 |
+| narrow | 15.90 | 4.95 | 3.04 | 3.22 | 516 |
+| floats | 18.60 | 6.52 | 17.15 | 2.85 | 487 |
+
+These loops are Nupp source, so they are longer than the bytecode loops
+of the same names below and their times do not compare with those. `sums`
+carries its second sum past 48 bits after about 93,000 turns, and every
+turn from there makes a heap integer (`coreintegers.make`): under
+`NUPP_ALLOCATION_STATS=1` the program counts 5.81 million of them, one a
+turn over the loop's two timed runs. `narrow` is `sums` with a second
+value that stays under 48 bits, so the boxing turn costs about 57
+nanoseconds interpreted and 62 tiered up, and it is what `sums` spends
+its time on either way. `floats` under `options.integers` leaves to the
+interpreter at each float operand.
+
+The bundle's entry sets `context.TEMPLATES` in every context, so without
+the variable each context's first back edge after an entry calls
+`tiering.backEdge` once, which asks the bridge once for the entry's
+services and clears the word. A run does not show that call: a program
+of one eight-turn loop, one process a run, takes 3.82 ms at the least
+and 4.46 ms at the median of 1,500 runs, and 3.81 ms and 4.45 ms with
+the entry's store replaced by a no-op in the same bundle.
+
+What tier-up does not do yet: no build step produces a kit, so no program
+outside `petieruptest` tiers up; the compiler runs on the task that polls it
+and not on a worker; a request is answered on the lane that made it; a
+loop holding a call, a table access or a library call exits at it; no
+profile picks `options.integers`; loading code invalidates no compiled
+loop; a header whose 16 slots in the 1,024 header records are all held
+by other headers never counts, and in a program that carries the
+compiler its loops take many of them; and only ARM64 has a backend.
 
 #### Against clang
 
@@ -461,16 +528,34 @@ current speeds.
     interpreter (`baseline-measure`).
 12. **The bridge publishes code.** One bridge export maps, write-protects,
     flushes and frees compiled code, amending the owned backend's
-    Decision 7. The JIT is opt-in; the no-JIT gate stays the default, and
-    compiled code has an arena owner the collector traces.
+    Decision 7. The same export carries the requests for code: it queues
+    the record a hot header asks with, hands the oldest to the program's
+    compiler, forgets those of a scope that closes, and loads and stores
+    the words that compiler reads a request and fills its pages with. A
+    load takes any address but null. A store reaches only pages the
+    export mapped that it has not yet write-protected or freed, and the
+    request records the compiler took, and is refused anywhere else. The
+    JIT is opt-in; the no-JIT gate stays the default and refuses every
+    operation of the export, and compiled code has an arena owner the
+    collector traces.
 13. **Tier-up follows contracts 5.3.** Per-loop-header back-edge counters in
     `Jmp` request compilation and the frame driver enters compiled code.
     A compiled function uses the handler ABI, reads its operands from the
     frame windows, and exits by writing live slots and returning the exit pc
-    to the handler. Tier-up compiles nothing until
-    `graph-retire-stitching`: the handlers keep the call that will count
-    (`tiering.backEdge`), which counts nothing yet, and a hot header goes on
-    interpreting. From then on the code entered is graph-stage code. The counter
+    to the handler. A hot header queues a request that names its function's
+    bytecode, and holds the function's closure. The compiler the program
+    carries (`pe/tierup.nupp`: the graph stage and the owned backend as
+    guest code) answers it with code for the loop, which is the
+    instructions from the header to its last back edge, and the header's
+    next back edge publishes the code and enters it. An instruction whose
+    opcode that compiler has no handler graph for is an exit to the
+    interpreter. A loop is refused, and stays interpreted, when its header
+    is such an instruction, when it leaves on every turn, when it calls a
+    function the runtime's link does not place, and when its frame does not
+    fit the handlers'. A program that carries no compiler leaves its hot
+    headers waiting, and they go on interpreting. The compiler runs on the
+    task that polls it, between two runs of a loop; the worker that polls
+    is `graph-retire-stitching`'s. The counter
     may take the derived `Jmp`, `JmpIf` and `JmpIfNot` handlers past `residual-graphs`' gate of one instruction over
     the shipped handler. Only the counter's own instructions are exempt, and
     they are measured and reported. Every other handler, and every other
@@ -799,11 +884,12 @@ slugs and their issues do.
 Of what the closed track built, the tree holds this:
 
 - No runtime carries templates or stitches at run time, which is what
-  `baseline-runtime-templates` and `baseline-tier` built. A hot loop stays
-  in the interpreter, with or without `NUPP_CORE_JIT=1`: the back edges of
-  `Jmp`, `JmpIf` and `JmpIfNot` keep the call to their counter
-  (`runtime/core/tiering.nupp`), which counts nothing and holds no state,
-  and tier-up compiles nothing until `graph-retire-stitching`.
+  `baseline-runtime-templates` and `baseline-tier` built. The back edges
+  of `Jmp`, `JmpIf` and `JmpIfNot` keep their counter
+  (`runtime/core/tiering.nupp`), and behind `NUPP_CORE_JIT=1` a hot header
+  asks the program's own compiler for graph-stage code (Decision 13). A
+  program that carries no compiler stays in the interpreter, as every
+  program does without the variable.
 - No stitcher and no code templates exist, in the compiler process or in a
   runtime, which is what `baseline-stitch` built. `baseline-measure`'s
   measurements of them cannot be run again.
@@ -926,7 +1012,7 @@ A group is ticked once every task under it is.
   - The unit route summary records no `without a native kind`, `physical pointer value`, `cast from` or `function-body binding` refusal.
   - The evaluator refuses what `functiongraph` refuses in a unit: a pointer used as a truth value, a nil written to a `uint64?` local (refused with its source position, not raised from the builder), and a cast of an un-narrowed `voidptr?`. `peunitstest` holds a fixture for each.
   - `peunitstest` holds a fixture for a scoped unit that makes an owner through a call result, and one that fails its staged-return proof when `builder.finish` copies an operand list; today only `pepublishtest` catches the second.
-- [ ] `derived-aot-units-proofs` Build the units whose proofs record the lowering through the evaluator (**PHASE**)
+- [x] `derived-aot-units-proofs` Build the units whose proofs record the lowering through the evaluator (**PHASE**)
   - The final frame producers (`nativeframecontract`), but for the reviewed heap services `units-proofs-heap-services` builds, and the services that keep their operations by block and place (`recordArena`) record what the evaluator emits, so their owners build through the evaluator.
   - The step function's own handler unit is built by the evaluator with its opcode unknown, and the remaining scalar refusals (a word compared with an integer, a store statement, a `takes` parameter) are closed.
   - The unit route summary records no unit through `functiongraph`.
