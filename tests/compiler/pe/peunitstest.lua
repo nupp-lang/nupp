@@ -1419,4 +1419,37 @@ function M.aUnitTheEvaluatorRefusesIsAnErrorThatNamesIt()
     test.eq(units.taken(item.owner), true, "a fault leaves the unit's route as it was")
 end
 
+-- The reviewed heap services (`nativeframecontract.buildHeapServices`),
+-- built from a snapshot of the reviewed sources this suite writes: every
+-- owner it issues is the evaluator's and verifies. The suite's test build of
+-- the same modules, whose units are tested and not proven, is made first and
+-- loosens nothing of it.
+function M.theReviewedHeapServicesAreTheEvaluators()
+    runtime()
+    local snapshot = {version = 1, target = "aarch64-apple-darwin", sources = {}}
+    for _, path in ipairs(service.reviewedSources()) do
+        snapshot.sources[path] = assert(fs.readFile(paths.root .. "/" .. path))
+    end
+    local directory = paths.root .. "/build/core-heap-services"
+    fs.mkdir(paths.root .. "/build")
+    fs.mkdir(directory)
+    assert(fs.writeFile(directory .. "/snapshot.json", require("serde.json").encodevalue(snapshot)))
+    local frames = require("nupp.compiler.vm.nativeframecontract")
+    local built = frames.buildHeapServices()
+    frames.validateHeapServices(built)
+    local count = 0
+    for name, item in pairs(built.resolved) do
+        count = count + 1
+        test.eq(units.taken(item.owner), true, name .. " is not the evaluator's")
+        test.eq(service.isUnitOwner(item.owner), false, name .. " is not proven")
+        local ok, problem = pcall(graph.verify, item.graph)
+        assert(ok, name .. ": " .. tostring(problem))
+    end
+    assert(count > 0, "the build issues no owner")
+    for _, owner in ipairs(built.entries) do
+        local name = owner.scope.name .. "." .. owner.name
+        test.eq(built.resolved[name] and built.resolved[name].owner, owner, name .. " is not among the issued owners")
+    end
+end
+
 return M
