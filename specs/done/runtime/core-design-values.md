@@ -192,7 +192,7 @@ refuses before exposing a handle. No guest handle contains a native address.
 - [x] Bind actual guest callee authentication and entry/catalog lifetime to the
   trusted checked-source catalog, enforcing that handles cannot escape the run.
   Accepted at `65e638015`; current gate status and receipt are in the
-  [native runtime validation](../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#post-landing-validation).
+  [native runtime validation](nupp-native-runtime/nupp-native-runtime.md#post-landing-validation).
 - [x] Bind native raw-loader output to the same authenticated executable/entry
   lifetime. Persistent graph validity alone does not establish executable authority.
 General heap storage, snapshots, code-owner tracing and eventual reclamation
