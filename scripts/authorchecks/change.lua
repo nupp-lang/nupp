@@ -184,6 +184,21 @@ function M.fromGit(base, head)
     local change = M.new(files, head and atCommit(head) or readFile, atCommit(mergeBase))
     change.mergeBase = mergeBase
     change.commit = head
+    change.specs = function()
+        local listing = command(
+            head and "git ls-tree -r --name-only " .. quote(head) .. " -- specs/"
+            or "git ls-files --cached --others --exclude-standard -- specs/"
+        )
+        local paths = {}
+        for path in listing:gmatch("[^\n]+") do
+            -- The index still lists a file the working tree deleted.
+            if head or readFile(path) then
+                paths[#paths + 1] = path
+            end
+        end
+
+        return paths
+    end
     if head then
         change.exists = function(path)
             local _, ok = command("git cat-file -e " .. quote(head .. ":" .. path) .. " 2>/dev/null")
