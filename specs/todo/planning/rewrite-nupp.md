@@ -114,7 +114,8 @@ on `nupp-native-runtime`.
 A task names another spec in a `- Depends on spec:` bullet only when it
 needs something that spec builds. `Depends on spec:` waits for the whole
 spec, so a spec that others wait on stays small. These are the waits
-between specs:
+between specs. Tasks that need a browser runtime, which no spec builds
+yet, start with a manual task instead.
 
 - `graph-background-jit` in compiled-tiers, `owned-x86-64`,
   `owned-runtime-arm64` and `graph-vectorize` need graph-stage, whose code
@@ -138,8 +139,12 @@ between specs:
   owned-runtime.
 - `graph-optimizations` and `result-destinations` in nupp-native-runtime
   measure and extend compiled-tiers.
-- `frame-layouts` in nupp-native-runtime covers the storage
-  nupp-allocation-elimination introduces.
+- `frame-layouts` and `result-destinations` in nupp-native-runtime cover
+  the storage and the result destinations nupp-allocation-elimination
+  introduces.
+- `allocation-jit-destinations` in nupp-allocation-elimination needs the
+  JIT, and `partition-worker-lane-jobs` in parallel-game-storage needs
+  `guest-aot`, both from compiled-tiers.
 - `geometry-gpu-prototype` in math-everyday-geometry needs
   `gpu-map-kernels` from gpu-kernels.
 
@@ -155,6 +160,8 @@ graph TD
   graph_stage --> nupp_allocation_elimination["nupp-allocation-elimination"]
   nupp_allocation_elimination --> nupp_native_runtime["nupp-native-runtime"]
   compiled_tiers --> nupp_native_runtime
+  compiled_tiers --> nupp_allocation_elimination
+  compiled_tiers --> parallel_game_storage["parallel-game-storage"]
   owned_runtime --> nupp_native_runtime
   vectorization --> nupp_native_runtime
   gpu_kernels["gpu-kernels"] --> nupp_native_runtime

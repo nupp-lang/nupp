@@ -355,6 +355,7 @@ graph TD
   graph_optimizations --> target_parity
   result_destinations --> target_parity
   spec_nupp_allocation_elimination --> frame_layouts
+  spec_nupp_allocation_elimination --> result_destinations
   spec_owned_runtime --> backend_quality
   spec_compiled_tiers --> graph_optimizations
   spec_compiled_tiers --> result_destinations
@@ -493,6 +494,7 @@ graph TD
     - The paired numbers, host and settings are recorded under `docs/evidence/graph-optimizations/`, and the recovery tests at the interpreter boundary pass with each optimization on.
   - [ ] `result-destinations` Support caller-owned result destinations across tiers
     - Depends on spec: `compiled-tiers`
+    - Depends on spec: `nupp-allocation-elimination`
     - Verify rooting, aliasing and rollback of partly constructed results.
 - [ ] `target-parity` Verify browser, Wasm, GPU and target-specific delivery (**MANUAL**) (**PHASE**)
   - Depends on spec: `vectorization`

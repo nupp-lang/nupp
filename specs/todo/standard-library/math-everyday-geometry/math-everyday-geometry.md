@@ -285,13 +285,17 @@ graph TD
     geometry_batch_edge_cases["geometry-batch-edge-cases Cover offsets, tails, empty inputs, disjoint/in-place variants, and unchanged reduction ordering"]
     geometry_destination_effects["geometry-destination-effects Verify the destination/batch forms under existing effect checks"]
     geometry_simd_native["geometry-simd-native Run the geometry batches as native vector code"]
-    geometry_scalar_routes["geometry-scalar-routes Exercise the supported scalar library on current native and browser/portable routes"]
+    geometry_scalar_routes["geometry-scalar-routes Exercise the supported scalar library on the current native routes"]
     geometry_gpu_prototype["geometry-gpu-prototype Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts"]
   end
   subgraph phase_geometry_finish["geometry-finish Measure and document the geometry operations"]
     geometry_operation_timing["geometry-operation-timing Measure single operations and long batches"]
     geometry_tecs_comparison["geometry-tecs-comparison Compare current Tecs geometry against the library"]
     geometry_docs["geometry-docs Document geometry operations and layout contracts"]
+  end
+  subgraph phase_geometry_browser["geometry-browser Run the scalar library in the browser"]
+    geometry_browser_start["geometry-browser-start Confirm a browser runtime has landed"]
+    geometry_browser_routes["geometry-browser-routes Exercise the scalar library on the browser and portable routes"]
   end
   spec_vectorization[["spec vectorization"]]
   spec_gpu_kernels[["spec gpu-kernels"]]
@@ -334,6 +338,8 @@ graph TD
   geometry_gpu_prototype --> geometry_tecs_comparison
   geometry_operation_timing --> geometry_docs
   geometry_tecs_comparison --> geometry_docs
+  geometry_docs --> geometry_browser_start
+  geometry_browser_start --> geometry_browser_routes
   spec_vectorization --> geometry_simd_native
   spec_gpu_kernels --> geometry_gpu_prototype
 ```
@@ -405,8 +411,8 @@ report the measurements.
       - `simd-native-route` is ticked in the [vectorization](../../compiler/vectorization.md#tasks) task list on `core-dev`, or in its copy under `specs/done/`.
       - A test runs each batch form as compiled code on ARM64 and x86-64 and shows it makes no call into the scalar lane runtime (`src/nupp/compiler/vm/scalarlanes.nupp`) for an operation and width the target selects.
       - Compiled and interpreted runs of each batch form agree bit for bit on the `geometry-batch-edge-cases` inputs, and a benchmark reports each batch form against the scalar operation applied to each element.
-  - [ ] `geometry-scalar-routes` Exercise the supported scalar library on current native and browser/portable routes
-    - The scalar library tests pass on the native and browser/portable routes. Wasm AOT is tested on its own when admitted, not inferred from CPU success.
+  - [ ] `geometry-scalar-routes` Exercise the supported scalar library on the current native routes
+    - The scalar library tests pass on the native routes.
   - [ ] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
     - Depends on spec: `gpu-kernels`
     - A GPU transform/dot subset with validated buffer layouts matches the CPU results under its numeric contract, or the subset is refused with a precise unsupported capability.
@@ -419,3 +425,8 @@ report the measurements.
       - A benchmark compares the retained hand-written Tecs code, library calls, their native variants and equivalent C at matching precision and order, including what `-O3` already does.
   - [ ] `geometry-docs` Document geometry operations and layout contracts
     - The docs give supported operations, numeric, layout and alias contracts, examples, an operation/target capability matrix with explicit refusals, and measured outcomes without promising a universal speedup.
+- [ ] `geometry-browser` Run the scalar library in the browser (**PHASE**)
+  - [ ] `geometry-browser-start` Confirm a browser runtime has landed (**MANUAL**)
+    - `core-dev` builds a browser program that runs the native core, and a person confirms on the phase PR that the browser work may start.
+  - [ ] `geometry-browser-routes` Exercise the scalar library on the browser and portable routes
+    - The scalar library tests pass on the browser and portable routes. Wasm AOT is tested on its own when admitted, not inferred from CPU success.

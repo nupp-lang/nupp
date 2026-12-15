@@ -21,8 +21,9 @@ branch and nowhere else.
 The work runs on the landed native core and the shared semantic graph. It
 needs no open task of the
 [native runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design)
-spec. That spec's `frame-layouts`, `result-destinations` and `gc-tuning`
-tasks verify or tune what this spec builds.
+spec. That spec's `frame-layouts` and `result-destinations` tasks verify
+what this spec builds, and its `gc-tuning` tunes the collector on its own
+measurements.
 
 The checker's ownership analysis supplies lifetime and write constraints. The
 Nupp collector and its allocation counters supply the retained-memory and
@@ -261,7 +262,11 @@ graph TD
     allocation_struct_in_place["allocation-struct-in-place Verify consumed structs update in place"]
     allocation_functional_updates["allocation-functional-updates Measure recursive functional updates against in-place versions"]
   end
+  subgraph phase_allocation_jit_destinations["allocation-jit-destinations Specialize result destinations in the JIT"]
+    allocation_jit_destinations["allocation-jit-destinations Specialize result destinations in the JIT"]
+  end
   spec_graph_stage[["spec graph-stage"]]
+  spec_compiled_tiers[["spec compiled-tiers"]]
   allocation_pinned_baseline --> allocation_baseline_metrics
   allocation_baseline_metrics --> allocation_site_attribution
   allocation_site_attribution --> allocation_candidate_report
@@ -307,7 +312,11 @@ graph TD
   allocation_construction_reuse --> allocation_operator_reuse
   allocation_construction_reuse --> allocation_struct_in_place
   allocation_construction_reuse --> allocation_functional_updates
+  allocation_operator_reuse --> allocation_jit_destinations
+  allocation_struct_in_place --> allocation_jit_destinations
+  allocation_functional_updates --> allocation_jit_destinations
   spec_graph_stage --> escape_guarded_exit_ready
+  spec_compiled_tiers --> allocation_jit_destinations
 ```
 <!-- /task-graph -->
 
@@ -411,7 +420,7 @@ one before it, and A0 picks the candidates every pass starts from.
       - Growing a value whose end is its stack's top bumps the pointer and moves nothing; otherwise it moves to the heap, and string building and loop-built arrays use this path.
     - [ ] `scoped-storage-destination-results` Results built at their destination
       - The calling convention carries a hidden destination (caller frame, task data stack or heap), unknown callers, C and `any` call sites pass the heap, and a callee that retains its result ignores the destination.
-      - Escape analysis picks the destination per call site, and the JIT specializes only hot sites.
+      - Escape analysis picks the destination per call site.
   - [ ] `scoped-storage-comparison` Compare scoped and collected execution
     - Tracing skips scoped storage holding no managed references, and a GC stress run across every storage kind finds no dangling or missed reference.
     - On the selected phase, scoped storage reduces allocations and tracing and whole-process time under the gates, without excessive retained memory, including incremental edits and cache reuse.
@@ -428,3 +437,6 @@ one before it, and A0 picks the candidates every pass starts from.
       - A test shows a struct whose source is consumed is updated in place by move semantics, with no new allocation.
     - [ ] `allocation-functional-updates` Measure recursive functional updates against in-place versions
       - Tree insert and delete and list map over an owned list allocate nothing new per rebuilt object, measured against the same algorithms written to mutate in place.
+- [ ] `allocation-jit-destinations` Specialize result destinations in the JIT (**PHASE**)
+  - Depends on spec: `compiled-tiers`
+  - The JIT specializes a call site's result destination only where the site is hot, and differential runs with the specialization on and off match under GC stress.

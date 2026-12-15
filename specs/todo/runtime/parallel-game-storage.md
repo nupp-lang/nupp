@@ -57,7 +57,9 @@ provide the corresponding static disjoint-borrow contract.
 
 - One CPU budget covers every supported worker path. Measure disjoint
   borrowed views on the current platform runtime.
-- Jobs start with the native entries the core admits today. Effectful
+- Jobs run the native entries that `guest-aot` in
+  [compiled-tiers](../compiler/compiled-tiers.md#tasks) compiles ahead of
+  time. Effectful
   borrowed helper calls are outside this plan.
 - [Allocator policy](../../done/standard-library/allocator.md#design) remains independent. Existing owners and
   preallocated scratch suffice for the first workloads. A borrowed job never
@@ -220,12 +222,14 @@ runtime, and the Tecs phase runs on that execution.
 <!-- task-graph -->
 ```mermaid
 graph TD
-  subgraph phase_partition_runtime_and_checker["partition-runtime-and-checker Build workload controls, checker and runtime foundations"]
+  subgraph phase_partition_runtime_and_checker["partition-runtime-and-checker Build workload controls and the checker"]
     partition_serial_workloads["partition-serial-workloads Retain serial transform/culling and independent component-update workloads"]
     partition_operation_surface["partition-operation-surface Specify the synchronous partition operation and structured batch surface using current ownership syntax"]
     partition_dynamic_borrows["partition-dynamic-borrows Implement trusted dynamic partitions and submission/join borrow retention."]
     partition_overlap_refusal["partition-overlap-refusal Refuse overlapping access and premature owner mutation"]
     partition_disjoint_admission["partition-disjoint-admission Admit disjoint sibling fields/partitions and overlapping readers, including nonzero offsets and empty regions"]
+  end
+  subgraph phase_partition_runtime_foundations["partition-runtime-foundations Prepare the shared scheduler and descriptor checks"]
     partition_worker_lane_jobs["partition-worker-lane-jobs Run VM-free jobs on the core's worker lane thread pool"]
     partition_descriptor_checks["partition-descriptor-checks Validate job descriptors and join-time memory visibility"]
     partition_root_code_retention["partition-root-code-retention Retain roots and native code until join"]
@@ -246,15 +250,16 @@ graph TD
     partition_load_imbalance["partition-load-imbalance Measure load imbalance, false sharing, nested work, and small-job crossover"]
     partition_contract_docs["partition-contract-docs Document the partitioned execution contract"]
   end
+  spec_compiled_tiers[["spec compiled-tiers"]]
   partition_operation_surface --> partition_dynamic_borrows
   partition_dynamic_borrows --> partition_overlap_refusal
   partition_overlap_refusal --> partition_disjoint_admission
+  partition_serial_workloads --> partition_worker_lane_jobs
+  partition_disjoint_admission --> partition_worker_lane_jobs
   partition_worker_lane_jobs --> partition_descriptor_checks
   partition_descriptor_checks --> partition_root_code_retention
   partition_root_code_retention --> partition_backpressure_scratch
   partition_backpressure_scratch --> partition_nested_shutdown
-  partition_serial_workloads --> partition_sync_execution
-  partition_disjoint_admission --> partition_sync_execution
   partition_nested_shutdown --> partition_sync_execution
   partition_sync_execution --> partition_batch_execution
   partition_batch_execution --> partition_cancellation
@@ -265,12 +270,13 @@ graph TD
   partition_batch_execution --> partition_execution_comparison
   partition_batch_execution --> partition_load_imbalance
   partition_batch_execution --> partition_contract_docs
+  spec_compiled_tiers --> partition_worker_lane_jobs
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
-- [ ] `partition-runtime-and-checker` Build workload controls, checker and runtime foundations (**PARALLEL**) (**PHASE**)
+- [ ] `partition-runtime-and-checker` Build workload controls and the checker (**PARALLEL**) (**PHASE**)
   - [ ] `partition-serial-workloads` Retain serial transform/culling and independent component-update workloads
     - Retain serial transform/culling and independent component-update workloads over existing spans/SoA columns, with explicit read/write sets and results.
     - The same workloads run through current worker copying or owned moves as distinct controls.
@@ -289,22 +295,23 @@ graph TD
       - [ ] `partition-disjoint-admission` Admit disjoint sibling fields/partitions and overlapping readers, including nonzero offsets and empty regions
         - Admit disjoint sibling fields/partitions and overlapping readers, including nonzero offsets and empty regions. Cover early returns and every cleanup path.
         - The checker accepts the actual Tecs-shaped borrowing pattern.
-  - [ ] `partition-runtime-foundations` Prepare the shared scheduler and descriptor checks
-    - [ ] `partition-worker-lane-jobs` Run VM-free jobs on the core's worker lane thread pool
-      - A job runs as a native entry on a worker lane thread and counts against the same `NUPP_WORKER_THREADS` budget as instance workers. No second pool is added.
-    - [ ] `partition-descriptor-validation` Validate job descriptors and retain what jobs use
-      - [ ] `partition-descriptor-checks` Validate job descriptors and join-time memory visibility
-        - Add descriptor validation and memory visibility.
-        - `tests/integration/runtime/partitiondescriptortest.nupp` refuses a descriptor with a bad version, layout fingerprint, region extent or entry before any job starts, and reads every job's writes from the owner after join.
-      - [ ] `partition-root-code-retention` Retain roots and native code until join
-        - Add root/code retention.
-        - `tests/integration/runtime/partitionretentiontest.nupp` shows each retained root and code artifact released exactly once on success, submission refusal, queue failure, cancellation and shutdown.
-      - [ ] `partition-backpressure-scratch` Bound job scratch and queue depth
-        - Add bounded scratch and queue backpressure.
-        - `tests/integration/runtime/partitionqueuetest.nupp` fills the job queue and shows submission waits or refuses at the stated bound, and shows no scratch allocation after warmup.
-      - [ ] `partition-nested-shutdown` Run nested work and shut down with joined jobs
-        - Add the nested-work policy and joined shutdown.
-        - `tests/integration/runtime/partitionshutdowntest.nupp` submits nested work with every lane busy and finishes without deadlock, and shuts the runtime down with jobs outstanding and returns only after every job has joined.
+- [ ] `partition-runtime-foundations` Prepare the shared scheduler and descriptor checks (**PHASE**)
+  - [ ] `partition-worker-lane-jobs` Run VM-free jobs on the core's worker lane thread pool
+    - Depends on spec: `compiled-tiers`
+    - A job runs as a native entry on a worker lane thread and counts against the same `NUPP_WORKER_THREADS` budget as instance workers. No second pool is added.
+  - [ ] `partition-descriptor-validation` Validate job descriptors and retain what jobs use
+    - [ ] `partition-descriptor-checks` Validate job descriptors and join-time memory visibility
+      - Add descriptor validation and memory visibility.
+      - `tests/integration/runtime/partitiondescriptortest.nupp` refuses a descriptor with a bad version, layout fingerprint, region extent or entry before any job starts, and reads every job's writes from the owner after join.
+    - [ ] `partition-root-code-retention` Retain roots and native code until join
+      - Add root/code retention.
+      - `tests/integration/runtime/partitionretentiontest.nupp` shows each retained root and code artifact released exactly once on success, submission refusal, queue failure, cancellation and shutdown.
+    - [ ] `partition-backpressure-scratch` Bound job scratch and queue depth
+      - Add bounded scratch and queue backpressure.
+      - `tests/integration/runtime/partitionqueuetest.nupp` fills the job queue and shows submission waits or refuses at the stated bound, and shows no scratch allocation after warmup.
+    - [ ] `partition-nested-shutdown` Run nested work and shut down with joined jobs
+      - Add the nested-work policy and joined shutdown.
+      - `tests/integration/runtime/partitionshutdowntest.nupp` submits nested work with every lane busy and finishes without deadlock, and shuts the runtime down with jobs outstanding and returns only after every job has joined.
 - [ ] `partition-execution` Implement synchronous partition execution, then structured batches (**PHASE**)
   - [ ] `partition-sync-execution` Implement the synchronous partition operation
     - Implement synchronous partition execution.
