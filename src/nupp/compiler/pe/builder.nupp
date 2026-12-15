@@ -459,7 +459,9 @@ end
 --- Appends an operation to the current block and answers its result, as
 --- `graph.emitNative` (with the result's exact `kind`) or `graph.emit` (on
 --- `slot` when given) does. Operands may be values from any block that
---- dominates this one.
+--- dominates this one. `options.emitted(block, op, args)`, when given, is
+--- told of each operation as it is appended, the last of `block`, those
+--- `finish` materializes among them.
 export function emit(s: any, op: string, args: any, kind: string?, slot: integer?): integer?
     local g = s.g
     local b = g.blocks[open(s)]
@@ -471,6 +473,9 @@ export function emit(s: any, op: string, args: any, kind: string?, slot: integer
     end
     b.frame[#b.op] = s.frame
     s.emitted = s.emitted + 1
+    if s.options.emitted ~= nil then
+        s.options.emitted(b, op, args)
+    end
     if id ~= nil then
         s.defBlock[id] = b.id
     end

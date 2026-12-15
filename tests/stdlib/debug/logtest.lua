@@ -559,10 +559,13 @@ function M.everyPathCallRunsFromAModule()
     local log = runtime()
     local saved = {stamp = log.timestampformat()}
     log.setlevel("warn")
+    -- A fragment body's results are `...any`, which a function with a
+    -- self-contained input cannot be erased into, so this one is a module.
     local module = run(
         table.concat(
             {
-                "return function(takes sink: debug.log.Sink): {any}",
+                "module amb",
+                "export function exercise(takes sink: own.SelfContained<debug.log.Sink>): {any}",
                 "    local answers: {any} = {}",
                 "    answers[#answers + 1] = debug.log.setlevel('debug')",
                 "    answers[#answers + 1] = debug.log.level()",
@@ -590,7 +593,7 @@ function M.everyPathCallRunsFromAModule()
         log.callback(function()
         end)
     )
-    local answers = module(sink)
+    local answers = module.exercise(sink)
     local replaced = log.setsink(savedSink)
     replaced:close()
     log.settimestampformat(saved.stamp)

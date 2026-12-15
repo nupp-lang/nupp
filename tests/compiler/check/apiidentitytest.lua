@@ -1140,4 +1140,109 @@ return ordinary
     )
 end
 
+local function trailingCalls(parsed)
+    local found = {}
+
+    local function visit(node)
+        if type(node) ~= "table" or not node.kind then
+            return
+        end
+        if node.trailingCallableCall then
+            found[#found + 1] = node
+        end
+        for _, child in ipairs(node) do
+            visit(child)
+        end
+    end
+
+    visit(parsed.root)
+
+    return found
+end
+
+-- A record whose `spawn` has an overload for arguments and one for a name, as
+-- `coroutine.Scope.spawn` does, written in the order asked for.
+local function spawnFixture(moduleName, namedFirst)
+    -- Each fixture returns a type of its own. Without the receiver the signatures
+    -- name nothing of the record, so two fixtures that agreed on everything else
+    -- would share the interned pair, in whichever order the first one built it.
+    local result = namedFirst and "string" or "integer"
+    local general = ("function(self: Scope, body: function(integer): nil, lane: integer): %s"):format(result)
+    local named = ("function(self: Scope, body: function(): integer, name: string): %s"):format(result)
+
+    return (
+        [[
+module %s
+export record Scope
+    spawn: %s
+        & %s
+end
+]]
+    ):format(moduleName, namedFirst and named or general, namedFirst and general or named)
+end
+
+function M.routesASpawnOverloadByItsParameterWhateverTheCandidateOrder()
+    local _, errors, parsed = compile(
+        [[
+module routedspawn
+export function start(borrows scope: coroutine.Scope): nil
+    local function visit(lane: integer): nil end
+    scope:spawn(7, visit)
+    scope:spawn("named", function(): integer return 1 end)
+end
+]],
+        nil,
+        "routedspawn.nupp"
+    )
+    test.eq(errors, "", errors)
+    local calls = trailingCalls(parsed)
+    test.eq(#calls, 2)
+    test.eq(calls[1].trailingCallableMember, "spawn", "arguments and a body start an ordinary child")
+    test.eq(calls[2].trailingCallableMember, "_spawnNamed", "a name and a nullary body start a named child")
+
+    -- The candidates of a call are an intersection's members, which between two
+    -- functions stand in the order they were interned. Declaring the overloads both
+    -- ways round presents them both ways round, which is what one declaration does
+    -- from process to process, and the routed member has to be the same either way.
+    local surfaces = require("nupp.compiler.check.surfaces").COMPILER_SURFACES
+    local routing = {Scope = {spawn = {rotate = true, overloadMembers = {name = "_spawnNamed"}}}}
+    local namedLeads = {}
+    surfaces.generalfirstspawn, surfaces.namedfirstspawn = routing, routing
+    local ok, failure = pcall(function()
+        for _, case in ipairs({{"generalfirstspawn", false}, {"namedfirstspawn", true}}) do
+            local moduleName = case[1]
+            local routed
+            withProject(spawnFixture(moduleName, case[2]), function(env)
+                local _, problems, tree = compile(
+                    (
+                        [[
+local api = require("%s")
+local function start(scope: api.Scope): nil
+    local function visit(lane: integer): nil end
+    scope:spawn(7, visit)
+    scope:spawn("named", function(): integer return 1 end)
+end
+return start
+]]
+                    ):format(moduleName),
+                    env
+                )
+                test.eq(problems, "", problems)
+                routed = trailingCalls(tree)
+            end)
+            test.eq(#routed, 2)
+            test.eq(#routed[1].overloadCandidates, 2)
+            namedLeads[moduleName] = routed[1].overloadCandidates[1].paramNames[2] == "name"
+            test.eq(routed[1].trailingCallableMember, "spawn", moduleName .. " routes the general overload")
+            test.eq(routed[2].trailingCallableMember, "_spawnNamed", moduleName .. " routes the named overload")
+        end
+    end)
+    surfaces.generalfirstspawn, surfaces.namedfirstspawn = nil, nil
+    if not ok then
+        error(failure, 0)
+    end
+    test.eq(namedLeads.generalfirstspawn, false, "declared first, the general overload is the first candidate")
+    test.eq(namedLeads.namedfirstspawn, true, "declared second, the general overload is the second candidate")
+end
+
 return M

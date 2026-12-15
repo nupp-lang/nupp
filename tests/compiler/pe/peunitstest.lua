@@ -1,10 +1,10 @@
--- The runtime's native units routed between the partial evaluator and
--- `functiongraph` (nupp.compiler.pe.units): every unit of the runtime's
--- service closure is lowered through `units.graph`, a unit the evaluator
--- builds verifies and selects under the owned backend and answers as the
--- unit `functiongraph` builds of the same function does, and the route
--- summary records which lowering built each unit and why the evaluator
--- refused the rest.
+-- The runtime's native units built by the partial evaluator
+-- (nupp.compiler.pe.units): every unit of the runtime's service closure is
+-- lowered through `units.graph`, which the evaluator builds, verifies and
+-- selects under the owned backend and answers as the unit `functiongraph`
+-- builds of the same function does, this suite's differential. A unit the
+-- evaluator refuses is an error, and the route summary records that the
+-- evaluator built each unit.
 local test = require("assert")
 local paths = require("helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
@@ -46,8 +46,11 @@ local UNBUILT = {
     joinedKinds = "^evaluate: unsupported int64 in a variable of kind boolean ",
     structRebound = REBOUND,
     pairRebound = REBOUND,
-    mergedNegated = UNGUARDED
+    mergedNegated = UNGUARDED,
+    steppedToAWord = "^evaluate: unsupported return of a handler that is no transfer at %d+:%d+ "
 }
+-- The fixture's units of the handler ABI.
+local FIXTURE_HANDLERS = {stepped = true, steppedToAWord = true}
 local FIXTURE_ROOTS = {
     "nullLoad",
     "presentLoad",
@@ -84,7 +87,11 @@ local FIXTURE_ROOTS = {
     "highLiteral",
     "negativeBinding",
     "highAssigned",
-    "narrowAgainstNegative"
+    "narrowAgainstNegative",
+    "fieldPastTest",
+    "fieldPastTwoTests",
+    "fieldInLoop",
+    "stepped"
 }
 
 -- The units of the runtime whose failure the native profile prepares, by
@@ -94,21 +101,6 @@ local FIXTURE_ROOTS = {
 local CONSTRUCTS = {"nupp.runtime.core.cellservice.construct", "nupp.runtime.core.heapentry.run"}
 
 local REPORT = paths.root .. "/build/pe-units-measure.md"
-
--- The units of the runtime the evaluator refuses, each with the start of
--- its refusal: `functiongraph` builds these, and the evaluator builds every
--- other unit. A count of built units would move with every unit the runtime
--- gains or loses, so the refused ones are named instead: a unit the
--- evaluator stops building is not here, and one it starts building, or one
--- the runtime no longer has, is taken out.
-local RECORDS = "evaluate: unsupported service that records its operations"
-local REFUSED = {
-    ["nupp.runtime.core.gueststep.step"] = "evaluate: unsupported handler ABI unit",
-    ["nupp.runtime.vm.collector.allocate"] = RECORDS,
-    ["nupp.runtime.vm.arena.open"] = RECORDS,
-    ["nupp.runtime.vm.arena.openWith"] = RECORDS,
-    ["nupp.runtime.vm.heap.allocRaw"] = RECORDS
-}
 
 local routed
 
@@ -128,6 +120,9 @@ local function runtime()
     end
     for name in pairs(UNBUILT) do
         roots[#roots + 1] = {FIXTURE, name}
+    end
+    for name in pairs(FIXTURE_HANDLERS) do
+        handlers[FIXTURE .. "." .. name] = true
     end
     for _, name in ipairs(CONSTRUCTS) do
         roots[#roots + 1] = {name:match("^(.*)%.([%w_]+)$")}
@@ -187,32 +182,21 @@ function M.everyUnitTakesOnePathAndTheSummaryCountsThem()
     fs.mkdir(paths.root .. "/build")
     fs.writeFile(REPORT, table.concat(lines, "\n") .. "\n")
     fs.writeFile(paths.root .. "/build/pe-units-measure.json", require("serde.json").encodevalue(made))
+    -- The evaluator builds every unit of the runtime. A count of built
+    -- units would move with every unit the runtime gains or loses, so the
+    -- test names each unit the evaluator refuses instead, and there is none.
     local problems = {}
     local seen = {}
     for _, unit in ipairs(made.list) do
-        local expected = REFUSED[unit.name]
         seen[unit.name] = true
-        if unit.path == "evaluator" then
-            if expected then
-                problems[#problems + 1] = unit.name .. ": the evaluator builds it now, so take it out of REFUSED"
-            end
-        elseif not expected then
+        if unit.path ~= "evaluator" then
             problems[#problems + 1] = unit.name .. ": the evaluator refuses it: " .. tostring(unit.reason)
-        elseif tostring(unit.reason):sub(1, #expected) ~= expected then
-            problems[#problems + 1] = unit.name .. ": refused for another reason: " .. tostring(unit.reason)
-        end
-    end
-    local refused = 0
-    for name in pairs(REFUSED) do
-        refused = refused + 1
-        if not seen[name] then
-            problems[#problems + 1] = name .. ": not a unit of the runtime, so take it out of REFUSED"
         end
     end
     table.sort(problems)
-    assert(#problems == 0, "the evaluator's refusals changed:\n  " .. table.concat(problems, "\n  "))
-    test.eq(made.functiongraph, refused, "the refused units are the named ones")
-    test.eq(made.evaluator, made.units - refused, "the evaluator builds every other unit")
+    assert(#problems == 0, "the evaluator does not build every unit:\n  " .. table.concat(problems, "\n  "))
+    test.eq(made.functiongraph, 0, "no unit is functiongraph's")
+    test.eq(made.evaluator, made.units, "the evaluator builds every unit")
     -- The closure is the runtime's own: every function it is entered at is
     -- one of the units counted.
     for _, root in ipairs(r.roots) do
@@ -947,6 +931,202 @@ function M.aMergedPointerIsReadPastTheBlockThatMergesIt()
     end
 end
 
+-- A pointer a field holds, bound to a name and given to a call in a later
+-- block: the call's input lends no roots there, as none passes
+-- `functiongraph`'s merge of the binding. Each such unit makes the calls
+-- `functiongraph`'s does, run by run, and the runtime's two that do this
+-- are the evaluator's.
+function M.aPointerAFieldHoldsIsReadPastTheBlockThatLoadsIt()
+    local r = runtime()
+    for _, name in ipairs({"fieldPastTest", "fieldPastTwoTests", "fieldInLoop"}) do
+        local mine, theirs = fixture(r, name), reference(r, FIXTURE .. "." .. name)
+        local calling = 0
+        for variant = 1, VARIANTS do
+            for policy = 1, POLICIES do
+                local a = behaviour(mine, variant, policy, IMAGES[1])
+                test.eq(a, behaviour(theirs, variant, policy, IMAGES[1]), name .. " of " .. variant .. ", " .. policy)
+                calling = calling + (a ~= nil and a:find("within%(") and 1 or 0)
+            end
+        end
+        assert(calling > 0, name .. " called nothing in any run")
+    end
+    evaluated(r, "nupp.runtime.vm.heap.retire")
+    evaluated(r, "nupp.runtime.vm.heap.recycle")
+end
+
+-- The memory `memory` with `bytes` at address `at`.
+local function planted(memory, at, bytes)
+    local held = setmetatable({}, {__index = memory.bytes})
+    for index, byte in ipairs(bytes) do
+        held[at + index] = byte
+    end
+
+    return {
+        name = memory.name,
+        bytes = held,
+        over = {
+            __index = held,
+            __len = function()
+                return BYTES
+            end
+        }
+    }
+end
+
+-- The first of the arguments of variant 1, a handler's pc.
+local HANDLER_PC = 64
+
+-- What the two lowerings of handler `name` do with an instruction of each
+-- opcode in `opcodes` at its pc, over each memory, operand bytes and callee
+-- policy, compared run by run. Answers the runs that ended and the distinct
+-- things they did.
+local function handlerRuns(r, name, opcodes)
+    local mine, theirs = evaluated(r, name), reference(r, name)
+    local ended, seen, distinct = 0, {}, 0
+    for _, opcode in ipairs(opcodes) do
+        for _, memory in ipairs(IMAGES) do
+            for _, operands in ipairs({{1, 2, 3, 4, 5, 0, 0}, {0, 0, 0, 1, 0, 0, 0}}) do
+                local base = planted(memory, HANDLER_PC, {opcode, table.unpack(operands)})
+                for policy = 1, POLICIES do
+                    local a = behaviour(mine, 1, policy, base)
+                    local b = behaviour(theirs, 1, policy, base)
+                    test.eq(a, b, ("%s: opcode %d, callees %d, memory of %s"):format(name, opcode, policy, memory.name))
+                    if a ~= nil then
+                        ended = ended + 1
+                        if not seen[a] then
+                            seen[a], distinct = true, distinct + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return ended, distinct
+end
+
+-- A unit of the handler ABI is the evaluator's: its transfers end it, a
+-- call of its that fails leaves by the failure exit, and it answers as
+-- `functiongraph`'s unit does for each opcode its instruction holds. The
+-- step function is one, compared for every byte an opcode can be.
+function M.aHandlerIsBuiltAndTransfersAsFunctiongraphsDoes()
+    local r = runtime()
+    local item = r.resolved[FIXTURE .. ".stepped"]
+    test.eq(item.owner.nativeABI, "handler")
+    test.eq(item.graph.native.abi, "handler")
+    local kinds = {}
+    for _, block in ipairs(item.graph.blocks) do
+        kinds[block.term.kind] = true
+    end
+    assert(kinds.dispatch and kinds.enter and kinds.nativeFail, "the handler lacks a transfer")
+    local ended, distinct = handlerRuns(r, FIXTURE .. ".stepped", {0, 1, 2, 3, 4})
+    assert(ended > 0 and distinct >= 4, "the handler's arms did " .. distinct .. " things")
+    local every = {}
+    for opcode = 0, 255 do
+        every[#every + 1] = opcode
+    end
+    local step = "nupp.runtime.core.gueststep.step"
+    test.eq(r.resolved[step].owner.nativeABI, "handler")
+    ended, distinct = handlerRuns(r, step, every)
+    print(("peunitstest: the step function compared over %d runs that did %d things"):format(ended, distinct))
+    assert(distinct >= 64, "the step function's arms did only " .. distinct .. " things")
+end
+
+-- The units whose service proves what they return from the operations
+-- they lowered: an Arena's constructors and the heap's allocators. With
+-- each, a call the proof finds again by its checked node.
+local RECORDING = {
+    {"nupp.runtime.vm.arena.open", "openWith"},
+    {"nupp.runtime.vm.arena.openWith", "mapPages"},
+    {"nupp.runtime.vm.heap.allocRaw", "takeSlot"},
+    {"nupp.runtime.vm.collector.allocate", "allocRaw"}
+}
+
+-- The operations a checked expression lowers to that both lowerings make
+-- of it alike: calls, pointer offsets, views, addresses, field loads and
+-- stores. Constants and comparisons are the evaluator's to fold and place,
+-- and a return's releases and status checks differ by what each holds.
+local SOURCE_OPERATIONS = {
+    NativeLeafCall = true,
+    PointerOffset = true,
+    NativePointerView = true,
+    NativeAddress = true,
+    NativeFieldLoad = true,
+    NativeStore = true,
+    NativeWordCast = true
+}
+
+-- How many times a service kept each source operation of graph `g`, by
+-- checked node and operation.
+local function sourceOperations(g)
+    local counts, total = {}, 0
+    for _, row in ipairs(service.recordedOperations(g)) do
+        if SOURCE_OPERATIONS[row.op] and row.node.kind ~= "returnStmt" then
+            counts[row.node] = counts[row.node] or {}
+            counts[row.node][row.op] = (counts[row.node][row.op] or 0) + 1
+            total = total + 1
+        end
+    end
+
+    return counts, total
+end
+
+-- A unit whose service records its operations is the evaluator's: the
+-- service is told of each operation under the checked node `functiongraph`
+-- lowers it for, once each, and its proof of the staged return holds of
+-- the evaluator's closed graph and fails once that graph is changed.
+function M.aServiceThatRecordsItsOperationsProvesTheEvaluatorsGraph()
+    local r = runtime()
+    for _, unit in ipairs(RECORDING) do
+        local name, callee = unit[1], unit[2]
+        evaluated(r, name)
+        local item = r.resolved[name]
+        assert(service.recordsOperations(item.graph), name .. " records nothing")
+        local mine, kept = sourceOperations(item.graph)
+        local theirs, wanted = sourceOperations(lower.functionGraph(item.owner, item.options, item.profile))
+        assert(kept > 0, name .. ": no source operation kept")
+        test.eq(kept, wanted, name .. ": source operations kept")
+        for node, ops in pairs(theirs) do
+            for op, count in pairs(ops) do
+                test.eq(mine[node] and mine[node][op], count, name .. ": " .. op .. " of a " .. node.kind)
+            end
+        end
+        -- The proof holds of the graph as built, each time it is asked.
+        service.verifyScope(item.graph)
+        -- A call the proof names, replaced by one that looks the same.
+        local g = units.evaluated(item.owner, item.options, item.profile)
+        local replaced = false
+        for _, block in ipairs(g.blocks) do
+            for at, op in ipairs(block.op) do
+                if op == "NativeLeafCall" and block.args[at][1].name == callee then
+                    block.args[at] = table.move(block.args[at], 1, #block.args[at], 1, {})
+                    replaced = true
+                end
+            end
+        end
+        assert(replaced, name .. " does not call " .. callee)
+        local ok, why = pcall(service.verifyScope, g)
+        assert(not ok and tostring(why):find("^native service: "), name .. ": a replaced call: " .. tostring(why))
+    end
+    -- A store of what the unit initializes, given another value.
+    for _, name in ipairs({"nupp.runtime.vm.arena.openWith", "nupp.runtime.vm.heap.allocRaw"}) do
+        local item = r.resolved[name]
+        local g = units.evaluated(item.owner, item.options, item.profile)
+        local changed = false
+        for _, block in ipairs(g.blocks) do
+            for at, op in ipairs(block.op) do
+                local args = block.args[at]
+                if op == "NativeStore" and args[4].field and not changed then
+                    args[3], changed = args[2], true
+                end
+            end
+        end
+        assert(changed, name .. " stores no field")
+        local ok, why = pcall(service.verifyScope, g)
+        assert(not ok and tostring(why):find("^native service: "), name .. ": a changed store: " .. tostring(why))
+    end
+end
+
 -- A typed pointer assigned beside another value in one statement is bound
 -- by that statement, as the native profile binds each of its names.
 function M.aPointerIsAssignedBesideAnotherValue()
@@ -1199,10 +1379,23 @@ function M.aUnitThatHoldsOwnersRetainsItsRootsBeforeAFailureReleasesThem()
     assert(trace:find(" open1 create [%w ]* start fail retain close1 %-> 0$"), trace)
 end
 
--- Only a refusal sends a unit to `functiongraph`: what else the evaluator
--- raises is raised, not hidden behind a unit `functiongraph` builds.
-function M.onlyARefusalFallsBackToFunctiongraph()
+-- Nothing but the evaluator builds a unit of the runtime: a unit it
+-- refuses is an error that names the unit and says why, a fault of the
+-- evaluator's own is raised as it is, and neither is hidden behind a unit
+-- `functiongraph` builds.
+function M.aUnitTheEvaluatorRefusesIsAnErrorThatNamesIt()
     local r = runtime()
+    test.eq(r.summary.functiongraph, 0, "a unit of the runtime is functiongraph's")
+    test.eq(#r.summary.reasons, 0)
+    for name, reason in pairs(UNBUILT) do
+        local item = r.unbuilt[name]
+        local ok, why = pcall(units.graph, item.owner, item.options, item.profile)
+        assert(not ok, name .. " was built")
+        local prefix = "unit " .. FIXTURE .. "." .. name .. " is not built: "
+        test.eq(tostring(why):sub(1, #prefix), prefix)
+        assert(tostring(why):sub(#prefix + 1):find(reason), tostring(why))
+        test.eq(units.taken(item.owner), nil, name .. " took a path")
+    end
     local item = r.resolved[FIXTURE .. ".nullLoad"]
     test.eq(units.taken(item.owner), true)
     -- A session with no checked tree of the unit's module: no refusal.
@@ -1222,15 +1415,8 @@ function M.onlyARefusalFallsBackToFunctiongraph()
     local ok, why = pcall(units.graph, item.owner, broken, item.profile)
     assert(not ok, "a fault of the evaluator's was hidden")
     assert(tostring(why):find("core form: the module was not checked", 1, true), tostring(why))
+    assert(not tostring(why):find("is not built", 1, true), tostring(why))
     test.eq(units.taken(item.owner), true, "a fault leaves the unit's route as it was")
-    for _, unit in ipairs(r.summary.list) do
-        if unit.path == units.FUNCTIONGRAPH then
-            assert(
-                unit.reason:find("^evaluate: unsupported ") or unit.reason:find("^core form: unsupported "),
-                unit.name .. " fell back on what is no refusal: " .. unit.reason
-            )
-        end
-    end
 end
 
 return M
