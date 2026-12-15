@@ -3,7 +3,7 @@ local tablemodule = require("tests.fixtures.ecsderivetable")
 
 @derive(provider.Component)
 local struct Position
-    x: number = 7
+    x: float64 = 7
 end
 
 @derive(provider.Component)
