@@ -58,19 +58,19 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [edge-keyed-compile-cache](../../done/compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
 | [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
 | [cheap-to-change](../../done/testing/cheap-to-change.md#design) | 1 | Test cost budgets and shared test infrastructure. |
-| [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. Its `math-library-values` phase lands in any stage, and the rest in stage 2. |
+| [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. |
 | [core-design-values](../runtime/core-design-values.md#design) | 2 | Value representation. |
 | [core-design-frames-and-calls](../../done/runtime/core-design-frames-and-calls.md#design) | done | Frames and calling convention. |
 | [core-design-collector](../runtime/core-design-collector.md#design) | 2 | Collector. |
 | [nupp-allocation-elimination](../performance/nupp-allocation-elimination.md#design) | 2 | Allocation and recovery contracts for the performance phase. |
 | [nupp-table-memory](../standard-library/nupp-table-memory.md#design) | 2 | `table.fill`, `table.reserve` and capacity inspection. |
 | [associated-types-adoption](../language/associated-types-adoption.md#design) | 3 | Associated types where the library needs them. |
-| [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | 3 | Public API ownership, landed batches and current follow-ups. Its callers and reference phase has no gate, and its browser checks phase lands in stage 3. |
+| [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | 3 | Public API ownership, landed batches and current follow-ups. |
 | [nupp-direct-module-exports](../standard-library/nupp-direct-module-exports.md#design) | 3 | Direct declarations for the remaining `export =` namespaces. |
 | [os-filesystem](../standard-library/os-filesystem.md#design) | 3 | Streaming `os.glob`, and the public `os` filesystem functions in the compiler and tools. |
 | [nupp-text-patterns](../standard-library/nupp-text-patterns.md#design) | 3 | Patterns. |
 | [compression](../standard-library/compression.md#design) | 3 | Codec alternatives behind `bytes.compress`. |
-| [math-everyday-geometry](../standard-library/math-everyday-geometry/math-everyday-geometry.md#design) | 3 | Vectors, matrices, quaternions, transforms and bounds in `math.geometry`. Its `geometry-baseline` phase lands in any stage, and the rest in stage 3. |
+| [math-everyday-geometry](../standard-library/math-everyday-geometry/math-everyday-geometry.md#design) | 3 | Vectors, matrices, quaternions, transforms and bounds in `math.geometry`. |
 | [workers-and-channels](../standard-library/workers-and-channels.md#design) | 3 | Worker and channel contracts the core adopts. |
 | [task-queues-and-progress](../standard-library/task-queues-and-progress.md#design) | 3 | `coroutine.queue` and `coroutine.report`. |
 | [parallel-game-storage](../runtime/parallel-game-storage.md#design) | 3 | Checked partitions and VM-free jobs on the core's worker lanes. |
@@ -78,7 +78,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [graphics-surface](../graphics/graphics-surface/graphics-surface.md) | 3 | Native graphics command transport. |
 | [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, and the minimal `io.window`. |
 | [simd-and-wasm-packs](../testing/simd-and-wasm-packs.md#design) | 3 | SIMD and Wasm conformance packs, once the owned backend selects SIMD and a Wasm emitter exists. |
-| [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | 3 | Project dependencies and workspace manifests. Its `workspaces-boundaries` phase lands in any stage, and the rest in stage 3. |
+| [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | 3 | Project dependencies and workspace manifests. |
 | [author-checks](../../done/testing/author-checks.md#design) | Any | Checks that run before review. |
 
 These design records have no tasks of their own. The spec that owns their
