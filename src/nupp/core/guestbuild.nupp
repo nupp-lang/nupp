@@ -563,6 +563,9 @@ local CASES: {[string]: {
     loadhostile = {fixture = "catalog-load-hostile", version = 8, chunks = {"catalog-load-chunk"}},
     -- A chunk published only at its exact size and started only by its entry.
     loadentry = {fixture = "catalog-load-entry", version = 8, chunks = {"catalog-load-entry-chunk"}},
+    -- A chunk refused at admission installs nothing, and an admitted one's
+    -- functions answer only to its catalog and entry.
+    loadlifetime = {fixture = "catalog-load-lifetime", version = 8, chunks = {"catalog-load-lifetime-chunk"}},
     -- A chunk's data stack arrays: a store past an array's own length, and
     -- arrays that outlive their frame.
     loaddataarrays = {fixture = "catalog-load-data-arrays", version = 8, chunks = {"catalog-load-data-arrays-chunk"}},

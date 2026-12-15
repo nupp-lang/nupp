@@ -1,0 +1,21 @@
+module nupp.core.catalogloadlifetimechunk
+
+-- The binary chunk catalog-load-lifetime loads, compiled as a program of
+-- its own: its entry makes a counting closure each call, beside the
+-- runtime modules its tostring carries, whose initializers only the
+-- entry's requires start.
+local function double(n: integer): integer
+    return n * 2
+end
+
+export const result = function(n: integer): any
+    local count: integer = 0
+
+    return {
+        text = tostring(double(n)),
+        bump = function(): integer
+            count = count + 1
+            return count
+        end
+    }
+end
