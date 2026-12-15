@@ -6,6 +6,14 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$root"
+# The checks run commands through a POSIX shell and bound them with POSIX
+# process groups, which Windows has neither of; CI runs them on Linux.
+case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*)
+        echo "author checks: not run on Windows; CI runs them on Linux." >&2
+        exit 0
+        ;;
+esac
 if command -v luajit >/dev/null 2>&1; then
     exec luajit scripts/author-checks.lua "$@"
 fi

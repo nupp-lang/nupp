@@ -374,6 +374,9 @@ end
 -- The bound is the process boundary itself, so this starts processes: a
 -- command past its bound is stopped with the children it started.
 function M.aCommandPastItsBoundIsKilledWithItsChildren()
+    if package.config:sub(1, 1) == "\\" then
+        test.suite.skip("the runner's bounds are POSIX process groups; CI runs the checks on Linux")
+    end
     local started = os.time()
     local out, ok, stopped = runner.bounded("sleep 30; echo late", 1)
     test(stopped)
