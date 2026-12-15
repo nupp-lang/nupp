@@ -472,6 +472,47 @@ return Point(x = 2).x
         expected = "number:2"
     },
     {
+        -- Dropped owners refilled by one assignment, the last from a call
+        -- that ends its list: each stays open to the end of the function.
+        name = "refillsOfSeveralOwners",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    log[#log + 1] = "o" .. id
+    return R(id = id)
+end
+local function use(borrows r: R): integer
+    log[#log + 1] = "u" .. r.id
+    return r.id
+end
+]],
+        text = [[
+local function run(again: any): integer
+    local a = open(1)
+    local b = open(2)
+    own.drop(a)
+    own.drop(b)
+    a, b = open(3), open(4)
+    local total = use(a) + use(b)
+    if again then
+        own.drop(b)
+        local count: integer
+        count, b = 7, open(5)
+        total += count + use(b)
+    end
+    return total
+end
+return run(nil), run(true), table.concat(log, " ")
+]],
+        expected = "number:7 number:19 string:o1 o2 c1 c2 o3 o4 u3 u4 c4 c3 o1 o2 c1 c2 o3 o4 u3 u4 c4 o5 u5 c5 c3"
+    },
+    {
         -- vmfornumtest / integerCountersStopBeforeSignedOverflowAndKeepTheirSubtype
         name = "counterOverflow",
         text = [[

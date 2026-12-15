@@ -2720,15 +2720,10 @@ local function evalExpression(ev: any, e: any): any
     return refuse(ev, e, "expression " .. tostring(kind))
 end
 
-eval = function(ev: any, e: any): any
-    -- The checked expression being evaluated, which a unit's operations
-    -- are kept under (`options.unit.emitted`).
-    local outer = ev.site
-    ev.site = e.node or outer
-    local x = evalExpression(ev, e)
-    ev.site = outer
-    -- A value written into a moved (or never filled) owner takes over its
-    -- release from here, as `functiongraph`'s `expression` hands it on.
+-- `x`, the value of expression `e`: written into a moved (or never filled)
+-- owner, it takes over that owner's release from here, as `functiongraph`'s
+-- `expression` hands it on.
+local function refilling(ev: any, e: any, x: any): any
     if ev.cleanups ~= nil
         and ev.unit == nil
         and e.node ~= nil
@@ -2742,6 +2737,17 @@ eval = function(ev: any, e: any): any
     end
 
     return x
+end
+
+eval = function(ev: any, e: any): any
+    -- The checked expression being evaluated, which a unit's operations
+    -- are kept under (`options.unit.emitted`).
+    local outer = ev.site
+    ev.site = e.node or outer
+    local x = evalExpression(ev, e)
+    ev.site = outer
+
+    return refilling(ev, e, x)
 end
 
 -- Values of an expression list, the last call or primitive supplying all of
@@ -2765,6 +2771,9 @@ evalList = function(ev: any, exprs: {any}): any
                 out[i + j - 1] = rest[j]
             end
             out.n = i - 1 + rest.n
+            if rest.n == 1 then
+                out[i] = refilling(ev, e, out[i])
+            end
         else
             out[i] = eval(ev, e)
         end
