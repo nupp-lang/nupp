@@ -7,6 +7,7 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
+local coreform = require("nupp.compiler.pe.coreform")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local recordfactory = require("helpers.recordfactory")
 local tagged = require("nupp.compiler.vm.taggedprofile")
@@ -65,8 +66,8 @@ local function bump(): integer
     return counter
 end
 
--- An unsigned numeric loop and a goto to a label ending no loop, constructs the core
--- form lacks, each reported.
+-- A function the core form is made to refuse (`refusing`): `functiongraph`
+-- builds it, and each refusal is reported.
 local function widen(value: any): integer
     local n: integer = 0
     for i = 1ULL, 2ULL do
@@ -160,7 +161,29 @@ local function built()
     return assert(own, "the program's own piece"), graphs, taken
 end
 
-local piece, graphs, wholeRoutes = built()
+-- `make`, with the core form refusing the body of function `widen` for two
+-- reasons: no construct is left that it refuses and `functiongraph` builds.
+local function refusing(make)
+    local desugar = coreform.desugar
+    coreform.desugar = function(root, filename, refused, sites)
+        local core = desugar(root, filename, refused, sites)
+        local widen = core.byName.widen
+        if refused ~= nil and widen ~= nil then
+            refused[
+                widen.node
+            ] = {"core form: unsupported first construct at 60:5", "core form: unsupported second construct at 63:5"}
+        end
+
+        return core
+    end
+    local results = table.pack(pcall(make))
+    coreform.desugar = desugar
+    assert(results[1], results[2])
+
+    return table.unpack(results, 2, results.n)
+end
+
+local piece, graphs, wholeRoutes = refusing(built)
 
 local function routes()
     local out = {}
@@ -210,8 +233,8 @@ function M.theRestFallBackWithTheirReason()
     test.eq(type(reasons), "table")
     local all = table.concat(reasons, "; ")
     assert(#reasons >= 2, all)
-    assert(all:find("goto other than to the end of its loop", 1, true), all)
-    assert(all:find("unsigned numeric for", 1, true), all)
+    assert(all:find("unsupported first construct", 1, true), all)
+    assert(all:find("unsupported second construct", 1, true), all)
 end
 
 -- The routed profile holds each graph to the build's gates itself, so the

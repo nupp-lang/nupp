@@ -109,21 +109,6 @@ const INTRINSICS: {
 -- gives, which took over the obligation of what an arm or a `yield` gave.
 const REFILLS: {[string]: boolean} = {call = true, methodCall = true, name = true, doExpr = true, switchExpr = true}
 
--- Whether statement `node` has one value, a `switch` that gives an owner:
--- each arm's value passes to the switch's, so an arm's fresh owner is not
--- one only some paths release.
-local function owningSwitch(node: any): any
-    local kind = node.kind
-    if (kind == "localStmt" or kind == "assignStmt" or kind == "returnStmt") and #(node.exprs or {}) == 1 then
-        local value = node.exprs[1]
-        if value.kind == "switchExpr" and value.inferredType ~= nil and value.inferredType.tag == "affine" then
-            return value
-        end
-    end
-
-    return nil
-end
-
 -- The ownership intrinsics a scoped unit lowers: both lend a value.
 const LENDS: {[string]: boolean} = {borrow = true, borrowFrom = true}
 
@@ -324,7 +309,7 @@ export function refusal(p: any, owner: any, unit: boolean?): string?
     if tops == nil then
         return REFUSAL .. ": body that is not a block in " .. tostring(owner.name)
     end
-    -- The arms of each statement's `switch` that gives an owner.
+    -- The arms of each `switch` that gives an owner.
     local arms: {[any]: boolean} = {}
     local walk: function(any, boolean): string?
     walk = function(node: any, conditional: boolean): string?
@@ -345,13 +330,12 @@ export function refusal(p: any, owner: any, unit: boolean?): string?
         local kind = node.kind
         local children: any = kind == "block" and node.stats or node
         local inner = conditional
-        local chosen = owningSwitch(node)
-        if chosen ~= nil then
-            for _, arm in ipairs(chosen.cases) do
+        if kind == "switchExpr" and node.inferredType ~= nil and node.inferredType.tag == "affine" then
+            for _, arm in ipairs(node.cases) do
                 arms[arm] = true
             end
-            if chosen.elseCase ~= nil then
-                arms[chosen.elseCase] = true
+            if node.elseCase ~= nil then
+                arms[node.elseCase] = true
             end
         end
         if kind == "block" then

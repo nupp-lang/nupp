@@ -44,7 +44,11 @@ declaration it names, which the evaluator asks the ABI it is bound to about.
 A `closure` makes nested function `fn`, whose reads of variables another
 function holds are its captures. Statements are `bind`, `set`, `store`,
 `eval`, `if`, `loop`, `break`, `continue`, `return` and `function`, which
-binds `var` to a closure of `fn`. An `if` marked `residual` is made as a
+binds `var` to a closure of `fn`. `classes` names the records a block declares,
+before its first statement. A `region` is the statements of its `body`,
+and a `leave` in them, at any depth, goes to the end of the `region` it names:
+a `goto` to a label later in an enclosing block, or a `yield` before the end
+of the block it gives a value for. An `if` marked `residual` is made as a
 branch even where its test is known. A `call`,
 `prim` or `vararg` that ends an expression list supplies all its results, as
 in Lua, unless it is `single`, as a parenthesized one is.
@@ -324,8 +328,8 @@ local function probed(st: any, stats: {any}, node: any, id: integer?, outcome: s
     return out
 end
 
--- A loop's body. A label that ends it is where `goto` to it continues the
--- loop, which is the one goto the core form reads.
+-- A loop's body. A label that ends it is where a `goto` to it from that loop
+-- continues the loop; any other goto leaves a region (`block`).
 local function loopBlock(st: any, body: any): {any}
     local stats = body and body.stats or {}
     local last = stats[#stats]
@@ -911,26 +915,38 @@ local function compound(st: any, out: {any}, stat: any): nil
     write(out, target, operation)
 end
 
--- Whether `stats`, the statements a `do` arm of `deliver`'s switch became,
--- give its value only where the arm ends: each of its `yield`s is the last
--- statement of the arm or of an `if` arm that is, and none is in a loop. A
--- switch nested in the arm yields to its own.
-local function yieldsLast(stats: {any}, last: boolean, deliver: any): boolean
-    for i, s in ipairs(stats) do
+-- Leaves `region` after each `yield` to `deliver`'s switch or `do` in `stats`
+-- that does not end the arm or block it gives the value of: one that is not
+-- the last statement of it or of an `if` arm that is, or is in a loop. A
+-- switch nested in the arm yields to its own, and a yield that returns
+-- leaves by itself. Answers whether any does.
+local function leaveYields(stats: {any}, last: boolean, deliver: any, region: any): boolean
+    local any = false
+    local i: integer = 1
+    while i <= #stats do
+        local s = stats[i]
         local tail = last and i == #stats
-        if s.yields == deliver and not tail then
-            return false
-        elseif s.kind == "if" and not (yieldsLast(s.yes, tail, deliver) and yieldsLast(s.no, tail, deliver)) then
-            return false
-        elseif s.kind == "loop" and not yieldsLast(s.body, false, deliver) then
-            return false
-        elseif (s.kind == "fornum" or s.kind == "forin") and not yieldsLast(s.desugared, false, deliver) then
+        local inner = false
+        if s.yields == deliver and not tail and s.kind ~= "return" then
+            table.insert(stats, i + 1, {kind = "leave", region = region})
+            any = true
+            i += 1
+        elseif s.kind == "if" then
+            local yes = leaveYields(s.yes, tail, deliver, region)
+            inner = leaveYields(s.no, tail, deliver, region) or yes
+        elseif s.kind == "loop" then
+            inner = leaveYields(s.body, false, deliver, region)
+        elseif s.kind == "region" then
+            inner = leaveYields(s.body, tail, deliver, region)
+        elseif s.kind == "fornum" or s.kind == "forin" then
             -- Its body is the desugared loop's.
-            return false
+            inner = leaveYields(s.desugared, false, deliver, region)
         end
+        any = any or inner
+        i += 1
     end
 
-    return true
+    return any
 end
 
 -- Whether every path through `stats` leaves it: by a yield to `deliver`'s
@@ -939,7 +955,12 @@ local function leaves(stats: {any}, deliver: any): boolean
     local last = stats[#stats]
     if last == nil then
         return false
-    elseif last.yields == deliver or last.kind == "return" or last.kind == "break" or last.kind == "continue" then
+    elseif last.yields == deliver
+        or last.kind == "return"
+        or last.kind == "break"
+        or last.kind == "continue"
+        or last.kind == "leave"
+    then
         return true
     end
 
@@ -977,12 +998,28 @@ local function settleYields(stats: {any}, deliver: any): {any}
     return stats
 end
 
+-- The statements of block `body`, whose `yield`s give a value to `deliver`.
+-- A `goto` cannot leave it: what is computed around its value would be left
+-- half done.
+local function yielding(st: any, body: any, deliver: any): {any}
+    local outer, around = st.deliver, st.labels
+    st.deliver, st.labels = deliver, {}
+    local out = settleYields(block(st, body), deliver)
+    st.deliver, st.labels = outer, around
+    local region: any = {kind = "region", body = out}
+    if leaveYields(out, true, deliver, region) then
+        return {position(body, region)}
+    end
+
+    return out
+end
+
 -- `switch` node `node` as statements, its value given to `deliver(out, e)`:
 -- the selector bound once, then each arm as an `if` on its match and its
 -- guard, its statements and its value, and the `else` arm, or nil, last.
 -- A static case matches by `==`, as the tagged profile's `switchCase` does,
 -- and a type case by the checked `is` test the catalog made for it, binding
--- the selector to its name.
+-- the selector to its name and, once it matched, each field the pattern names.
 local function switchStatements(st: any, out: {any}, node: any, deliver: any): nil
     local subjectType = node.selector.inferredType
     local t = temp(st, subjectType)
@@ -999,26 +1036,20 @@ local function switchStatements(st: any, out: {any}, node: any, deliver: any): n
         elseif statements == nil then
             refuse(a, "switch arm without a value")
         end
-        local outer = st.deliver
-        st.deliver = deliver
-        body = settleYields(block(st, statements), deliver)
-        st.deliver = outer
-        if not yieldsLast(body, true, deliver) then
-            refuse(a, "yield before the end of a switch arm")
-        end
 
-        return body
+        return yielding(st, statements, deliver)
     end
 
     -- Each case's test and statements, in source order, then the chain.
     local tests: {any} = {}
     local guards: {any} = {}
+    local fields: {any} = {}
     local arms: {any} = {}
     for i, a in ipairs(node.cases) do
         local test: any = nil
         if a.patternKind == "type" then
-            if a.coreTypeTest == nil or #(a.fields or {}) > 0 then
-                refuse(a, "switch type pattern with fields")
+            if a.coreTypeTest == nil then
+                refuse(a, "switch type pattern without its checked test")
             end
             test = expressionNode(a.coreTypeTest, {kind = "test", operand = subject})
             if a.binding ~= nil then
@@ -1031,6 +1062,23 @@ local function switchStatements(st: any, out: {any}, node: any, deliver: any): n
                 match.switchCase, match.node = value, node
                 test = test == nil and match or {kind = "cond", test = test, yes = const(true), no = match}
             end
+        end
+        fields[i] = {}
+        for _, field in ipairs(a.patternKind == "type" and a.fields or {}) do
+            -- `is T{f as g}` reads the selector's `f` as `selector.f` would.
+            local held = {kind = "switchSubject", inferredType = a.switchType}
+            local read = {kind = "dotIndex", obj = held, name = field.name, field.name}
+            local token = field.alias or field.name
+            local value = expressionNode(read, {
+                kind = "index",
+                object = expressionNode(held, {
+                    kind = "var",
+                    var = t
+                }),
+                key = const(field.name.text),
+                type = token.inferredType or token.definition and token.definition.type
+            })
+            push(fields[i], position(field, {kind = "bind", vars = {declare(st, token)}, values = {value}}))
         end
         if a.guard ~= nil then
             guards[i] = expression(st, a.guard.expr)
@@ -1050,7 +1098,24 @@ local function switchStatements(st: any, out: {any}, node: any, deliver: any): n
     for i = #tests, 1, -1 do
         local a = node.cases[i]
         local test, guard, taken = tests[i], guards[i], arms[i]
-        if sites ~= nil and guard ~= nil then
+        if guard ~= nil and #fields[i] > 0 then
+            -- The guard reads fields only a match has: the arm leaves past
+            -- the arms after it, which a guard that fails goes on to.
+            local whole: any = {kind = "region", body = {}}
+            push(taken, {kind = "leave", region = whole})
+            local matched = fields[i]
+            if sites ~= nil then
+                matched = probed(st, matched, a, sites.statements[a])
+                matched = probed(st, matched, a, sites.branches[a], ":true")
+            end
+            push(matched, position(a.guard, {kind = "if", test = guard, yes = taken, no = {}}))
+            local missed = sites ~= nil and probed(st, {}, a, sites.branches[a], ":false") or {}
+            push(whole.body, position(a, {kind = "if", test = test, yes = matched, no = missed}))
+            for _, s in ipairs(rest) do
+                push(whole.body, s)
+            end
+            rest = {position(a, whole)}
+        elseif sites ~= nil and guard ~= nil then
             -- A coverage build counts a guarded arm's match before its guard
             -- is asked, so a guard that fails passes to the next arm counted
             -- as matched: the match is kept, counted, then tested again
@@ -1081,6 +1146,10 @@ local function switchStatements(st: any, out: {any}, node: any, deliver: any): n
             if guard ~= nil then
                 test = {kind = "cond", test = test, yes = guard, no = const(false)}
             end
+            for _, s in ipairs(taken) do
+                push(fields[i], s)
+            end
+            taken = fields[i]
             if sites ~= nil then
                 -- A coverage build counts the arm's match, then the arm.
                 taken = probed(st, taken, a, sites.statements[a])
@@ -1101,13 +1170,7 @@ end
 -- gives its own. The block's scope opens at its first statement and closes
 -- after its last, as a `do` statement's does.
 local function doStatements(st: any, out: {any}, node: any, deliver: any): nil
-    local outer = st.deliver
-    st.deliver = deliver
-    local body = settleYields(block(st, node.body), deliver)
-    st.deliver = outer
-    if not yieldsLast(body, true, deliver) then
-        refuse(node, "yield before the end of a do expression")
-    end
+    local body = yielding(st, node.body, deliver)
     if #body > 0 then
         body[1].opens = (body[1].opens or 0) + 1
         body[#body].closes = (body[#body].closes or 0) + 1
@@ -1296,9 +1359,6 @@ end
 -- statements from `from` on are the source's.
 local function numericFor(st: any, out: {any}, stat: any): nil
     local t = stat.var.inferredType
-    if t and t.tag == "uint64" then
-        refuse(stat, "unsigned numeric for")
-    end
     local start = expression(st, stat.start)
     local stop = expression(st, stat.stop)
     local step = stat.step and expression(st, stat.step) or const(1)
@@ -1333,6 +1393,8 @@ local function numericFor(st: any, out: {any}, stat: any): nil
             controls = {from, to, by},
             names = {counter},
             from = 3,
+            -- The desugared loop would step the words as signed.
+            unsigned = t ~= nil and t.tag == "uint64" or nil,
             desugared = desugared
         })
     )
@@ -1418,9 +1480,104 @@ local function memberFunction(st: any, out: {any}, stat: any): nil
     )
 end
 
+-- The variable of checked `definition`, which the module initializer also
+-- lists among the module's (`topLevel`).
+local function declareNamed(st: any, token: any): integer
+    local n = declare(st, token)
+    if st.declared ~= nil then
+        st.declared[token.definition] = n
+    end
+
+    return n
+end
+
+-- Whether record declaration `stat` makes a value at run time, as the tagged
+-- profile's `recordValue` makes one: any but an annotation definition or an
+-- interface with no default methods and no nested records.
+local function recordValued(stat: any): boolean
+    if stat.isAnnotationDefinition then
+        return false
+    elseif stat.declKind ~= "interface" then
+        return true
+    end
+    for _, entry in ipairs(stat.entries or {}) do
+        if entry.kind == "inlineMethod" or constructions.nestedRecord(entry) then
+            return true
+        end
+    end
+
+    return #(stat.inheritedDefaultNames or {}) > 0
+end
+
+-- The records nested in record declaration `stat`, each declared before it,
+-- innermost first, so its table can publish their constructors by name and
+-- its methods capture them, as `functiongraph` declares them.
+local function nestedRecords(st: any, out: {any}, stat: any): nil
+    for _, entry in ipairs(stat.entries or {}) do
+        if constructions.nestedRecord(entry) then
+            nestedRecords(st, out, entry)
+            local definition = entry.name and entry.name.definition
+            if definition == nil then
+                push(out, position(entry, {kind = "erased", node = entry}))
+            else
+                local n = declareNamed(st, entry.name)
+                push(out, position(entry, {kind = "record", var = n, node = entry}))
+            end
+        end
+    end
+end
+
+-- A record, foreign or pattern declaration, which the profile makes the value
+-- of, at the module's level or inside a function. Answers whether `stat` is
+-- one.
+local function declaration(st: any, out: {any}, stat: any): boolean
+    local kind = stat.kind
+    if kind == "recordDecl" and not recordValued(stat) or kind == "moduleStmt" or kind == "typeAlias" then
+        push(out, position(stat, {kind = "erased", node = stat}))
+    elseif kind == "recordDecl" and stat.qualifiers ~= nil and not (stat.name and stat.name.definition) then
+        -- `record t.R` naming no binding makes no value of its own.
+        nestedRecords(st, out, stat)
+        push(out, position(stat, {kind = "erased", node = stat}))
+    elseif kind == "recordDecl" then
+        nestedRecords(st, out, stat)
+        if stat.name == nil or stat.name.definition == nil then
+            refuse(stat, "record the checker did not resolve")
+        end
+        -- Declared where its block starts (`statements`).
+        local n = st.byDefinition[stat.name.definition]
+        push(out, position(stat, {kind = "record", var = n, node = stat, qualified = stat.qualifiers ~= nil or nil}))
+    elseif kind == "cdefStruct" or kind == "cdefFunc" then
+        if stat.name == nil or stat.name.definition == nil then
+            refuse(stat, "foreign declaration the checker did not resolve")
+        end
+        local n = declareNamed(st, stat.name)
+        push(out, position(stat, {kind = kind == "cdefStruct" and "struct" or "foreign", var = n, node = stat}))
+    elseif kind == "localStmt" and stat.pattern and stat.patternSource and not (stat.attribs and #stat.attribs > 0) then
+        -- `local {a, b as c} = source`: the profile reads the source once and
+        -- each value entry's field, which binds its name (`patternvalues`).
+        local source = expression(st, stat.patternSource)
+        local vars: {any} = {}
+        for index, token in ipairs(stat.names) do
+            if token.definition ~= nil then
+                vars[index] = declareNamed(st, token)
+            end
+        end
+        push(out, position(stat, {kind = "pattern", vars = vars, source = source, node = stat}))
+    else
+        return false
+    end
+
+    return true
+end
+
 local function statement(st: any, out: {any}, stat: any): nil
     local kind = stat.kind
-    if kind == "localStmt" then
+    if kind == "typeAlias" then
+        -- A local type alias declares a type only.
+        return
+    elseif declaration(st, out, stat) then
+        return
+    elseif kind == "localStmt" then
         locals(st, out, stat)
     elseif kind == "assignStmt" and #stat.targets == 1 and onlyChosen(stat.exprs) then
         -- `x = switch ... end` or `x = do ... end`: the target's place, held
@@ -1509,13 +1666,20 @@ local function statement(st: any, out: {any}, stat: any): nil
         memberFunction(st, out, stat)
     elseif kind == "funcStmt" and stat.name.base then
         -- `function f()` naming a local declared before it assigns that
-        -- local, which closures made since may already hold.
-        local target = name(st, {kind = "name", token = stat.name.base, inferredType = stat.name.base.inferredType})
-        if target.kind ~= "var" then
-            refuse(stat, "function statement of a global")
+        -- local, which closures made since may already hold. Naming none, it
+        -- declares the name here, as the checker and `functiongraph` read it.
+        local token = stat.name.base
+        local definition = token.definition
+        if definition == nil then
+            refuse(stat, "function the checker did not resolve")
         end
-        local index = nested(st, stat.body, stat.name.base.text, nil)
-        push(out, position(stat, {kind = "function", var = target.var, fn = index, node = stat, assigns = true}))
+        local declares = definition.token == token
+        local n = st.byDefinition[definition] or declare(st, token)
+        if declares then
+            st.vars[n].owner = st.owner
+        end
+        local index = nested(st, stat.body, token.text, declares and n or nil)
+        push(out, position(stat, {kind = "function", var = n, fn = index, node = stat, assigns = not declares or nil}))
     elseif kind == "pragmaStmt" then
         -- `@unsafe do ... end` and the like: the profile checks the pragma,
         -- which emits nothing, and the statement it scopes runs as written.
@@ -1524,15 +1688,28 @@ local function statement(st: any, out: {any}, stat: any): nil
         end
         push(out, position(stat, {kind = "pragma", node = stat}))
         statement(st, out, stat.stat)
-    elseif kind == "typeAlias" then
-        -- A local type alias declares a type only.
-        return
     elseif kind == "gotoStmt" then
-        -- `goto continue` to the label ending the loop it stands in.
-        if not (stat.name and st.loopLabel and stat.name.text == st.loopLabel) then
-            refuse(stat, "goto other than to the end of its loop")
+        local label = stat.name and stat.name.text
+        if label ~= nil and label == st.loopLabel then
+            -- `goto continue` to the label ending the loop it stands in.
+            push(out, position(stat, {kind = "continue", node = stat}))
+            return
         end
-        push(out, position(stat, {kind = "continue", node = stat}))
+        -- To a label later in a block around it: the innermost such block's.
+        for i = #st.labels, 1, -1 do
+            local around = st.labels[i]
+            local at = label and around.places[label]
+            if at ~= nil and at > around.at then
+                local region = around.regions[label]
+                if region == nil then
+                    region = {kind = "region", from = around.at, body = {}}
+                    around.regions[label] = region
+                end
+                push(out, position(stat, {kind = "leave", region = region, node = stat}))
+                return
+            end
+        end
+        refuse(stat, "goto to a label that does not follow it in an enclosing block")
     elseif kind == "labelStmt" then
         -- A label marks a place; only a goto moves control.
         return
@@ -1547,20 +1724,81 @@ local function statement(st: any, out: {any}, stat: any): nil
     end
 end
 
-block = function(st: any, node: any): {any}
-    local out: {any} = {}
-    for _, stat in ipairs(node and node.stats or {}) do
+-- Ends the region of label `name` of block `around`, whose statements are
+-- `out`, where the label stands: the statements from the first that holds a
+-- `goto` to it, and from where any region still open among them starts, so
+-- the two nest. A name declared past a `goto` is not in scope at its label.
+local function endRegion(around: any, out: {any}, name: string): nil
+    local region = around.regions[name]
+    if region == nil then
+        return
+    end
+    around.regions[name] = nil
+    local from = region.from as integer
+    local start = around.starts[from] as integer
+    local body: {any} = region.body
+    for i = start, #out do
+        body[#body + 1] = out[i]
+        out[i] = nil
+    end
+    region.from = nil
+    out[start] = position(body[1], region)
+    region.ends = true
+    -- A region still open starts where this one does when it started inside.
+    for _, open in pairs(around.regions) do
+        if open.from > from then
+            open.from = from
+        end
+    end
+end
+
+-- Appends to `out` what each of block statements `stats` becomes through
+-- `lower`, with the block's labels in reach of every `goto` inside them.
+local function statements(st: any, out: {any}, stats: {any}, lower: function(any, {any}, any): nil): nil
+    local around: any = {places = {}, regions = {}, starts = {}, at = 0}
+    for i, stat in ipairs(stats) do
+        if stat.kind == "labelStmt" and stat.name then
+            around.places[stat.name.text] = i
+        end
+    end
+    -- The block's records are declared before its first statement: a method
+    -- of one may name another declared after it.
+    local classes: any = nil
+    for _, stat in ipairs(stats) do
+        local node = stat
+        while (node.kind == "exportStmt" or node.kind == "pragmaStmt") and node.stat ~= nil do
+            node = node.stat
+        end
+        if node.kind == "recordDecl" and recordValued(node) and node.name ~= nil and node.name.definition ~= nil then
+            classes = classes or position(stats[1], {kind = "classes", vars = {}, node = node})
+            push(classes.vars, declareNamed(st, node.name))
+        end
+    end
+    push(out, classes)
+    local labels = st.labels
+    labels[#labels + 1] = around
+    for i, stat in ipairs(stats) do
+        around.at, around.starts[i] = i, #out + 1
+        if stat.kind == "labelStmt" and stat.name then
+            endRegion(around, out, stat.name.text)
+        end
         if st.coverage ~= nil then
             push(out, probe(st, stat, st.coverage.statements[stat]))
         end
         local before = #out
-        statement(st, out, stat)
+        lower(st, out, stat)
         -- The last statement a checked one became ends it, where a function
         -- that owns values releases the statement's temporaries.
         if #out > before then
             out[#out].ends = true
         end
     end
+    labels[#labels] = nil
+end
+
+block = function(st: any, node: any): {any}
+    local out: {any} = {}
+    statements(st, out, node and node.stats or {}, statement)
 
     return out
 end
@@ -1641,7 +1879,7 @@ end
 local function defineFunction(st: any, fn: any): any
     local body = fn.node
     st.owner = fn.index
-    st.loopLabel, st.deliver = nil, nil
+    st.loopLabel, st.deliver, st.labels = nil, nil, {}
     unsigned = false
     local params: {integer} = {}
     -- Each parameter's ownership mode, `takes`, `borrows` or `exclusive`: a
@@ -1815,43 +2053,6 @@ local function declareUnnumbered(st: any, root: any, found: {[any]: boolean}): b
     return added
 end
 
--- Whether record declaration `stat` makes a value at run time, as the tagged
--- profile's `recordValue` makes one: any but an annotation definition or an
--- interface with no default methods and no nested records.
-local function recordValued(stat: any): boolean
-    if stat.isAnnotationDefinition then
-        return false
-    elseif stat.declKind ~= "interface" then
-        return true
-    end
-    for _, entry in ipairs(stat.entries or {}) do
-        if entry.kind == "inlineMethod" or constructions.nestedRecord(entry) then
-            return true
-        end
-    end
-
-    return #(stat.inheritedDefaultNames or {}) > 0
-end
-
--- The records nested in record declaration `stat`, each declared before it,
--- innermost first, so its table can publish their constructors by name and
--- its methods capture them, as `functiongraph` declares them.
-local function nestedRecords(st: any, out: {any}, stat: any): nil
-    for _, entry in ipairs(stat.entries or {}) do
-        if constructions.nestedRecord(entry) then
-            nestedRecords(st, out, entry)
-            local definition = entry.name and entry.name.definition
-            if definition == nil then
-                push(out, position(entry, {kind = "erased", node = entry}))
-            else
-                local n = declare(st, entry.name)
-                st.declared[definition] = n
-                push(out, position(entry, {kind = "record", var = n, node = entry}))
-            end
-        end
-    end
-end
-
 -- A top-level statement of the module initializer: each declaration binds a
 -- variable of the initializer's own, which the functions it makes read as
 -- module state.
@@ -1911,41 +2112,8 @@ local function topLevel(st: any, out: {any}, stat: any): nil
         local literal = stat.literal
         nested(st, literal.kind == "shortfn" and literal or literal.body, "<function>", nil)
         push(out, position(stat, {kind = "outline", node = stat}))
-    elseif kind == "recordDecl" and not recordValued(stat) or kind == "moduleStmt" or kind == "typeAlias" then
-        push(out, position(stat, {kind = "erased", node = stat}))
-    elseif kind == "recordDecl" and stat.qualifiers ~= nil and not (stat.name and stat.name.definition) then
-        -- `record t.R` naming no binding makes no value of its own.
-        nestedRecords(st, out, stat)
-        push(out, position(stat, {kind = "erased", node = stat}))
-    elseif kind == "recordDecl" then
-        nestedRecords(st, out, stat)
-        local definition = stat.name and stat.name.definition
-        if definition == nil then
-            refuse(stat, "record the checker did not resolve")
-        end
-        local n = declare(st, stat.name)
-        st.declared[definition] = n
-        push(out, position(stat, {kind = "record", var = n, node = stat, qualified = stat.qualifiers ~= nil or nil}))
-    elseif kind == "cdefStruct" or kind == "cdefFunc" then
-        local definition = stat.name and stat.name.definition
-        if definition == nil then
-            refuse(stat, "foreign declaration the checker did not resolve")
-        end
-        local n = declare(st, stat.name)
-        st.declared[definition] = n
-        push(out, position(stat, {kind = kind == "cdefStruct" and "struct" or "foreign", var = n, node = stat}))
-    elseif kind == "localStmt" and stat.pattern and stat.patternSource and not (stat.attribs and #stat.attribs > 0) then
-        -- `local {a, b as c} = source`: the profile reads the source once and
-        -- each value entry's field, which binds its name (`patternvalues`).
-        local source = expression(st, stat.patternSource)
-        local vars: {any} = {}
-        for index, token in ipairs(stat.names) do
-            if token.definition ~= nil then
-                vars[index] = declare(st, token)
-                st.declared[token.definition] = vars[index]
-            end
-        end
-        push(out, position(stat, {kind = "pattern", vars = vars, source = source, node = stat}))
+    elseif declaration(st, out, stat) then
+        return
     elseif kind == "localStmt" then
         local before = #st.vars
         locals(st, out, stat)
@@ -1965,7 +2133,7 @@ end
 -- Every function the chunk holds is numbered already.
 local function initializer(st: any, root: any): any
     st.owner = INITIALIZER
-    st.loopLabel, st.deliver = nil, nil
+    st.loopLabel, st.deliver, st.labels = nil, nil, {}
     st.numbered, st.declared, st.hoisted = {}, {}, {}
     for _, fn in ipairs(st.functions) do
         st.numbered[fn.node] = fn.index
@@ -1993,17 +2161,7 @@ local function initializer(st: any, root: any): any
         if part.kind ~= "block" or part.stats == nil then
             refuse(part, "module initializer block")
         end
-        for _, stat in ipairs(part.stats) do
-            if st.coverage ~= nil then
-                push(body, probe(st, stat, st.coverage.statements[stat]))
-            end
-            local before = #body
-            topLevel(st, body, stat)
-            -- As in a block, the statement's temporaries end with it.
-            if #body > before then
-                body[#body].ends = true
-            end
-        end
+        statements(st, body, part.stats, topLevel)
     end
     st.numbered, st.declared, st.hoisted = nil, nil, nil
 

@@ -17,11 +17,13 @@ module nupp.compiler.pe.interpret
 const {type Module} = require("nupp.compiler.pe.coreform")
 local numeric = require("nupp.compiler.pe.numeric")
 
--- How a block ended: normally, or by `break`, `continue` or `return`.
+-- How a block ended: normally, or by `break`, `continue`, `return` or the
+-- `leave` of the region the frame's `leaving` names.
 const NORMAL = 0
 const BREAK = 1
 const CONTINUE = 2
 const RETURN = 3
+const LEAVE = 4
 
 -- The globals a build-time interpretation may read: libraries and builtins
 -- whose answers depend only on their arguments.
@@ -298,12 +300,12 @@ local function loop(f: any, s: any): integer
     local charge = f.state.charge
     while true do
         local signal = exec(f, s.body)
-        if signal == RETURN or signal == BREAK then
-            return signal == RETURN and RETURN or NORMAL
+        if signal ~= NORMAL and signal ~= CONTINUE then
+            return signal == BREAK and NORMAL or signal
         end
         signal = exec(f, s.step)
-        if signal == RETURN or signal == BREAK then
-            return signal == RETURN and RETURN or NORMAL
+        if signal ~= NORMAL and signal ~= CONTINUE then
+            return signal == BREAK and NORMAL or signal
         end
         if charge ~= nil then
             charge("backedge", s)
@@ -356,13 +358,26 @@ exec = function(f: any, stats: {any}): integer
                 return signal
             end
         elseif kind == "loop" then
-            if loop(f, s) == RETURN then
-                return RETURN
+            local signal = loop(f, s)
+            if signal ~= NORMAL then
+                return signal
             end
         elseif kind == "fornum" or kind == "forin" then
-            if exec(f, s.desugared) == RETURN then
-                return RETURN
+            if s.unsigned then
+                error("interpret: an unsigned numeric for", 0)
             end
+            local signal = exec(f, s.desugared)
+            if signal ~= NORMAL then
+                return signal
+            end
+        elseif kind == "region" then
+            local signal = exec(f, s.body)
+            if signal ~= NORMAL and not (signal == LEAVE and f.leaving == s) then
+                return signal
+            end
+        elseif kind == "leave" then
+            f.leaving = s.region
+            return LEAVE
         elseif kind == "break" then
             return BREAK
         elseif kind == "continue" then

@@ -252,6 +252,8 @@ local function survey(m: Module): any
             elseif kind == "if" then
                 visit(s.yes)
                 visit(s.no)
+            elseif kind == "region" then
+                visit(s.body)
             elseif kind == "loop" then
                 visit(s.body)
                 visit(s.step)
@@ -396,6 +398,10 @@ local function write(ev: any, node: any, slot: any, x: any, initial: boolean?): 
     local b = ev.b
     if ev.tagged then
         -- A guest variable holds any tagged value, nil among them.
+        if isKnown(x) and type(x.value) == "table" then
+            -- A library table, whose guest value is the profile's read of it.
+            x = lift(ev, node, x)
+        end
         if slot.cell then
             local value = lift(ev, node, x)
             if initial then
@@ -724,6 +730,14 @@ local function toFloat(ev: any, node: any, x: any): any
     end
 
     return emit(ev, "NativeIntToFloat", {x}, "float64")
+end
+
+-- Leaves the graph being built to be built again with `s` as written
+-- (`ownerGraph`): a loop statement evaluation started to run now and cannot
+-- finish, or an expression's statements that left nothing to run after them.
+-- Building it again is rare, and no code made from a loop partly run is kept.
+local function rollBack(ev: any, s: any): any
+    error({rolled = s}, 0)
 end
 
 local function fold(ev: any, node: any, f: any, ...: any): any
@@ -1158,7 +1172,12 @@ local function branches(fn: any): boolean
     end
     statements = function(stats: {any}): nil
         for _, st in ipairs(stats) do
-            if st.kind == "if" or st.kind == "loop" or st.kind == "fornum" or st.kind == "forin" then
+            if st.kind == "if"
+                or st.kind == "loop"
+                or st.kind == "fornum"
+                or st.kind == "forin"
+                or st.kind == "region"
+            then
                 found = true
                 return
             end
@@ -1239,6 +1258,8 @@ local function resultCount(fn: any): integer
             elseif s.kind == "if" then
                 visit(s.yes)
                 visit(s.no)
+            elseif s.kind == "region" then
+                visit(s.body)
             elseif s.kind == "loop" then
                 visit(s.body)
                 visit(s.step)
@@ -1581,12 +1602,15 @@ end
 local function prim(ev: any, e: any): any
     local args = evalList(ev, e.args)
     if ev.tagged and not allKnown(args) then
-        return refuse(ev, e, "numeric for over unknown bounds in a guest graph")
+        return rollBack(ev, ev.running)
     end
     if allKnown(args) then
         local rule: any = e.op == "fornumprep" and numeric.fornumprep or numeric.fornumnext
         local ok, a, b = pcall(rule, args[1].value, args[2].value, args[3].value)
-        if not ok then
+        if not ok and ev.tagged then
+            -- A control the profile converts, or raises for as it runs.
+            return rollBack(ev, ev.running)
+        elseif not ok then
             refuse(ev, e, "fold that raises (" .. tostring(a) .. ")")
         end
         return e.op == "fornumprep" and pack(K(a), K(b)) or pack(K(a))
@@ -1755,6 +1779,18 @@ local function operand(ev: any, node: any): integer
         -- A path into another module the catalog made for the profile, such
         -- as the record a type test names, read as `functiongraph` reads it.
         return guest.lower(ev, "fieldRead", inner, nil, nil)
+    elseif e == nil and ev.tagged and inner.kind == "call" then
+        -- A call the catalog made for the profile, such as the environment's
+        -- `require` a module instance reads a path into another module
+        -- through: its callee and arguments are asked for as it lowers.
+        return guest.lower(ev, "call", inner, nil, nil)
+    elseif e == nil and ev.tagged and inner.kind == "string" then
+        -- The module's name that call is given.
+        return guest.lower(ev, "valueLiteral", inner, nil, nil)
+    elseif e == nil and ev.tagged and inner.kind == "name" then
+        -- A name of no checked binding, which the catalog made or the
+        -- checker left a global.
+        return guest.lower(ev, "constant", inner, nil, nil)
     end
     if e == nil then
         return refuse(ev, nil, "operand " .. tostring(inner.kind) .. " outside the core form")
@@ -1892,7 +1928,11 @@ local function guestDeclaration(ev: any, s: any): nil
         return
     end
     local initial: integer? = nil
-    if s.kind == "record" then
+    if s.kind == "record" and ev.classes[s.var] then
+        -- Its table was made as its block started.
+        guest.lower(ev, "erasedStatement", s.node)
+        initial = builder.read(ev.b, slot.value)
+    elseif s.kind == "record" then
         guest.lower(ev, "erasedStatement", s.node)
         -- Its methods may name it: then a cell holds it from before they
         -- are made, as a local function's does.
@@ -1902,7 +1942,12 @@ local function guestDeclaration(ev: any, s: any): nil
         end
     end
     local value = guest.lower(ev, hook, s.node, nil, nil)
-    if value == nil or not builder.reachable(ev.b) then
+    if value == nil then
+        -- A foreign function nothing holds as a value binds no name: each
+        -- use is the profile's read of the declaration.
+        ev.unvalued[s.var] = true
+        return
+    elseif not builder.reachable(ev.b) then
         return
     elseif initial ~= nil then
         guest.lower(ev, "writeBinding", s.node, nil, key, initial, value)
@@ -2302,15 +2347,16 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         return pack(guestTyped(ev, owned(ev, node, guest.lower(ev, "construction", made, nil, nil)), e.type))
     end
     local fn = e.callee.kind == "var" and ev.facts.functionOf[e.callee.var]
-    local provided = ev.p.columnarCalls ~= nil and ev.p.columnarCalls[node] ~= nil
+    local provided = ev.p.columnarCalls ~= nil and ev.p.columnarCalls[node] ~= nil or node.layoutOf ~= nil
     if graph.spreadsLast(node) or stagesPlucks(node) or provided then
         -- A last argument giving every result it has, or a pack, is the
         -- profile's to spread: it evaluates the callee and the arguments, in
         -- order, as it lowers the call. Like a method call, it records no
         -- safepoint of its own. So are arguments plucked from a dotted
         -- path, which the profile's operands stage, and a call of the
-        -- struct provider (`ffi.typeof<T>()`, a columnar allocation), whose
-        -- callee is never read and whose operands the profile picks.
+        -- struct provider (`ffi.typeof<T>()`, a columnar allocation) or of
+        -- `types.layoutof`, whose callee is never read and whose operands the
+        -- profile picks.
         if statement then
             guest.lower(ev, "statementCall", node)
             return pack()
@@ -2332,7 +2378,9 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         library = true
     end
     local early: any = nil
-    if not library and (e.callee.kind == "index" or e.callee.kind == "member") then
+    -- So is a global the catalog requires a module for.
+    local required = e.callee.kind == "global" and (ev.p.requireByNode or {})[node.obj] ~= nil
+    if not library and (e.callee.kind == "index" or e.callee.kind == "member" or required) then
         early = lift(ev, e, eval(ev, e.callee))
     end
     -- Otherwise each argument is one value: a last call giving several
@@ -2381,10 +2429,10 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     -- such as a foreign function or a constructor, whose call the profile
     -- makes as `functiongraph` does.
     local callee = e.callee.kind == "var" and ev.m.vars[e.callee.var]
-    if not loads and callee and callee.held then
+    if not loads and callee and (callee.held or ev.unvalued[e.callee.var]) then
         loads = true
     end
-    if not loads and (e.callee.kind ~= "global" or LIBRARIES[e.callee.name]) then
+    if not loads and (e.callee.kind ~= "global" or LIBRARIES[e.callee.name] or required) then
         prepared[node.obj] = early or lift(ev, e, eval(ev, e.callee))
     end
     if fn then
@@ -2400,19 +2448,39 @@ local function guestCall(ev: any, e: any, statement: boolean): any
 end
 
 -- A `switch`, `do` or or-exit expression among other operands: its
--- statements, run where it stands, then its value.
+-- statements, run where it stands, then its value. An owner an arm or a
+-- `yield` gives passes to that value (`delivered`), which no temporary holds,
+-- as in `functiongraph`; the one a protected call's or-exit gives does.
 local function guestSequence(ev: any, e: any): any
-    local t = e.node ~= nil and e.node.inferredType
-    if ev.cleanups ~= nil and type(t) == "table" and t.tag == "affine" then
-        return refuse(ev, e, "owner an expression among other operands gives")
+    local b = ev.b
+    local mark = #ev.undo
+    -- Nothing builds the operands after it where no path runs them, so one
+    -- that every path leaves runs under a test that always holds, whose
+    -- other way goes on to them (`rollBack`).
+    local guarded: any = nil
+    if ev.rolled[e] or ev.rolled.every then
+        guarded = builder.select(b, truth(ev, e, lift(ev, e, K(true))))
+        builder.arm(b, guarded, 1)
     end
-    exec(ev, e.stats)
-    if ev.signal ~= nil or not builder.reachable(ev.b) then
-        -- Nothing builds the operands after it where no path runs them.
-        return refuse(ev, e, "expression among other operands that every path leaves")
+    -- An or-exit's temporaries are the statement's it stands in.
+    exec(ev, e.stats, 1, e.node ~= nil and e.node.kind == "orExitExpr")
+    if ev.signal ~= nil then
+        return refuse(ev, e, "expression among other operands that leaves a loop run now")
+    elseif guarded ~= nil then
+        forget(ev, mark)
+        builder.arm(b, guarded, 2)
+        write(ev, e, varSlot(ev, e.value.var), K(nil))
+        builder.join(b, guarded)
+    elseif not builder.reachable(b) then
+        return rollBack(ev, e)
     end
 
-    return eval(ev, e.value)
+    local value = eval(ev, e.value)
+    if ev.cleanups ~= nil and e.node ~= nil and e.node.kind == "orExitExpr" and functioncleanup.freshOwner(e.node) then
+        return owned(ev, e.node, lift(ev, e, value))
+    end
+
+    return value
 end
 
 local function guestEval(ev: any, e: any): any
@@ -2478,7 +2546,7 @@ local function guestEval(ev: any, e: any): any
     elseif kind == "prim" then
         local args = evalList(ev, e.args)
         if not allKnown(args) then
-            return refuse(ev, e, "numeric for over unknown bounds in a guest graph")
+            return rollBack(ev, ev.running)
         end
     end
 
@@ -2533,7 +2601,9 @@ local function evalExpression(ev: any, e: any): any
         return guestTyped(ev, guest.lower(ev, "constant", e.node, nil, nil), e.type)
     end
     if ev.tagged and kind ~= "const" and kind ~= "cond" and kind ~= "global" then
-        if kind == "var" and ev.m.vars[e.var].owner ~= nil and not captured(ev, e.var) then
+        if kind == "var" and ev.unvalued[e.var] then
+            return guestTyped(ev, guest.lower(ev, "constant", e.node, nil, nil), e.type)
+        elseif kind == "var" and ev.m.vars[e.var].owner ~= nil and not captured(ev, e.var) then
             return read(ev, varSlot(ev, e.var))
         elseif kind == "let" and not (e.node ~= nil and e.node.kind == "methodCall" and e.body.kind == "call") then
             write(ev, e, varSlot(ev, e.var), eval(ev, e.value))
@@ -2711,10 +2781,14 @@ local function loopFacts(ev: any, s: any): any
     -- Whether the loop reads what a guest graph knows only as it runs: a
     -- module member or global, a table it makes, a type test or `...`.
     local opaque = false
+    -- Whether it computes on `uint64` words, which a guest graph does as it
+    -- runs.
+    local words = false
     local expression: any
     local statements: any
     expression = function(e: any): nil
         local kind = e.kind
+        words = words or typeKind(e.type) == "uint64"
         if OPAQUE[kind] or kind == "global" and not LIBRARIES[e.name] then
             opaque = true
         end
@@ -2798,6 +2872,22 @@ local function loopFacts(ev: any, s: any): any
                 expression(st.value)
             elseif kind == "function" then
                 binds[st.var], writes[st.var] = true, true
+            elseif kind == "record" or kind == "struct" or kind == "foreign" then
+                -- Its value is the profile's.
+                binds[st.var], writes[st.var], opaque = true, true, true
+            elseif kind == "classes" then
+                for _, n in ipairs(st.vars) do
+                    binds[n], writes[n] = true, true
+                end
+            elseif kind == "pattern" then
+                for _, n in pairs(st.vars) do
+                    binds[n], writes[n] = true, true
+                end
+                opaque = true
+                expression(st.source)
+            elseif kind == "store" and st.global then
+                opaque = true
+                expression(st.value)
             elseif kind == "store" then
                 expression(st.object)
                 expression(st.key)
@@ -2808,6 +2898,8 @@ local function loopFacts(ev: any, s: any): any
                 expression(st.test)
                 statements(st.yes)
                 statements(st.no)
+            elseif kind == "region" then
+                statements(st.body)
             elseif kind == "loop" then
                 statements(st.body)
                 statements(st.step)
@@ -2838,6 +2930,7 @@ local function loopFacts(ev: any, s: any): any
         callees = callees,
         unknownCallee = unknownCallee,
         opaque = opaque,
+        words = words,
         sequenced = sequenced
     }
     ev.loopFacts[s] = cached
@@ -2934,13 +3027,18 @@ local function static(ev: any, s: any): boolean
     if ev.tagged and (facts.unknownCallee or facts.opaque) then
         return false
     end
+    if ev.tagged and facts.words then
+        return false
+    end
     for _, n in ipairs(facts.outside) do
         -- A capture is a cell or value the function's entry read: unknown.
         if ev.tagged and captured(ev, n) then
             return false
         end
         local x = read(ev, varSlot(ev, n))
-        if not isKnown(x) then
+        -- Nor does a guest graph compute on a known `uint64` word, whose
+        -- operations are the profile's.
+        if not isKnown(x) or ev.tagged and isWord(x) then
             return false
         end
     end
@@ -2972,7 +3070,7 @@ end
 -- where the budget runs out first the rest of it is left a loop.
 local function runStatic(ev: any, s: any): boolean
     local loops = frame(ev).loops
-    loops[#loops + 1] = {static = true, repeats = s.repeats}
+    loops[#loops + 1] = {static = true, repeats = s.repeats, statement = ev.planned[s] or s}
     local finished = false
     while true do
         -- Each iteration is a scope, which a `repeat` test is in.
@@ -3012,11 +3110,13 @@ end
 local function decidedNow(ev: any, e: any): boolean
     local kind = e.kind
     if kind == "const" then
-        return true
+        return not (ev.tagged and typeKind(e.type) == "uint64")
     elseif kind == "var" then
-        return ev.m.vars[e.var].owner ~= nil
-            and not (ev.tagged and captured(ev, e.var))
-            and isKnown(read(ev, varSlot(ev, e.var)))
+        if ev.m.vars[e.var].owner == nil or ev.tagged and captured(ev, e.var) then
+            return false
+        end
+        local x = read(ev, varSlot(ev, e.var))
+        return isKnown(x) and not (ev.tagged and isWord(x))
     elseif kind == "unop" or kind == "cast" then
         return decidedNow(ev, e.operand)
     elseif kind == "binop" then
@@ -3059,7 +3159,10 @@ local function unroll(ev: any, s: any): (boolean, any)
             break
         end
         local c = truth(ev, leading.node, eval(ev, leading.node.test))
-        if c.value ~= leading.stay then
+        if not isKnown(c) then
+            -- A fold in the test raises: the loop left here raises for it.
+            break
+        elseif c.value ~= leading.stay then
             finished = true
             break
         end
@@ -3086,7 +3189,8 @@ end
 
 local function loop(ev: any, s: any): nil
     local b = ev.b
-    if policy.working(ev.spend) and static(ev, s) and runStatic(ev, s) then
+    local asWritten = ev.rolled[s] or ev.rolled.every
+    if not asWritten and policy.working(ev.spend) and static(ev, s) and runStatic(ev, s) then
         return
     end
     -- A loop whose test leaves before the first iteration runs nothing; its
@@ -3094,11 +3198,14 @@ local function loop(ev: any, s: any): nil
     local first = leadingTest(ev, s)
     if first ~= nil and decidedNow(ev, first.node.test) then
         local c = truth(ev, first.node, eval(ev, first.node.test))
-        if c.value ~= first.stay then
+        if isKnown(c) and c.value ~= first.stay then
             return
         end
     end
-    local unrolled, exit = unroll(ev, s)
+    local unrolled, exit = false, builder.label(b)
+    if not asWritten then
+        unrolled, exit = unroll(ev, s)
+    end
     if unrolled then
         builder.jump(b, exit)
         builder.place(b, exit)
@@ -3342,11 +3449,20 @@ local function plannedLoop(ev: any, s: any): nil
             controls[i] = read(ev, varSlot(ev, n))
             known = known and isKnown(controls[i])
         end
+        if s.unsigned and not ev.tagged then
+            refuse(ev, s, "unsigned numeric for")
+        end
         -- A guest loop of known controls runs now when every other value it
         -- reads is known too; otherwise it is the profile's loop, as in
         -- `functiongraph`, whose counter no unrolling leaves unknown.
-        if not ev.tagged or known and briefLoop(controls) and knownLoop(ev, s) then
+        -- One of whose evaluation stopped short is built as written
+        -- (`rollBack`).
+        local asWritten = ev.rolled[s] or ev.rolled.every or s.unsigned
+        if not ev.tagged or known and not asWritten and briefLoop(controls) and knownLoop(ev, s) then
+            local outer = ev.running
+            ev.running, ev.planned[s.desugared[2]] = s, s
             exec(ev, s.desugared)
+            ev.running = outer
             return
         end
         -- The controls are evaluated, in order, before the loop.
@@ -3563,7 +3679,12 @@ local function conditional(ev: any, s: any): nil
         return
     end
     local loops = frame(ev).loops
-    assert(#loops == 0 or not loops[#loops].static, "an unknown test where every input is known")
+    if #loops > 0 and loops[#loops].static then
+        -- Every input is known and the test is not: a fold in it raises, so
+        -- the operation is left to raise as it runs.
+        assert(ev.tagged, "an unknown test where every input is known")
+        rollBack(ev, loops[#loops].statement)
+    end
     local sel = builder.select(b, test)
     local continues: {boolean} = {true, true}
     for which = 1, 2 do
@@ -3631,6 +3752,39 @@ local function leave(ev: any, s: any, signal: integer): nil
     end
 end
 
+-- The statements of region `s`, then the point each `leave` of it and its
+-- end meet at. Its names are out of scope there.
+local function region(ev: any, s: any): nil
+    local b = ev.b
+    local outer = ev.regions[s]
+    local at: any = {past = builder.label(b), depth = opened(ev)}
+    ev.regions[s] = at
+    local mark = #ev.undo
+    exec(ev, s.body)
+    closed(ev, at.depth)
+    ev.regions[s] = outer
+    builder.jump(b, at.past)
+    builder.place(b, at.past)
+    forget(ev, mark)
+end
+
+local function leaveRegion(ev: any, s: any): nil
+    local at = ev.regions[s.region]
+    if ev.options.leaves ~= nil and s.node ~= nil then
+        ev.options.leaves(primitiveRules(ev, s), s.node)
+    end
+
+    local function jump(): nil
+        builder.jump(ev.b, at.past)
+    end
+
+    if at.depth ~= nil then
+        cleanups.leave(ev, at.depth, nil, s.node ~= nil and "gotoStmt" or "yield", jump)
+    else
+        jump()
+    end
+end
+
 -- The values a guest binding of `count` variables takes from `exprs`: a last
 -- call giving other than one result gives `count` less the values before it,
 -- as the tagged profile's `callResults` lowers `local ok, err = pcall(f)`.
@@ -3691,7 +3845,9 @@ local function delivered(ev: any, s: any, x: any): any
     return x
 end
 
-exec = function(ev: any, stats: {any}, start: integer?): nil
+-- Runs `stats` from `start`; with `within` as part of the statement being
+-- run, whose end releases the temporaries they make.
+exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
     local b = ev.b
     local scope = frame(ev).scope
     local mark = #scope
@@ -3727,7 +3883,7 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         if s.line then
             builder.position(b, s.line, s.col)
         end
-        if ev.cleanups ~= nil and open == nil then
+        if ev.cleanups ~= nil and open == nil and not within then
             open = cleanups.depth(ev)
             -- Owners declared before a statement of the body itself, outside
             -- any `do` block in it, are the body's own.
@@ -3809,9 +3965,22 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         elseif kind == "function" and ev.tagged then
             guestFunction(ev, s)
             scope[#scope + 1] = s.var
+        elseif kind == "classes" then
+            -- The tables of the block's records that a constructor reaches by
+            -- name are made first: a method of one made before another may
+            -- capture it, as `functiongraph`'s `recordBindings` has it.
+            for _, n in ipairs(s.vars) do
+                if ev.tagged and ev.p.classCells[ev.m.vars[n].definition] ~= nil then
+                    local made = guest.lower(ev, "recursiveBinding", s.node, nil, ev.m.vars[n].definition)
+                    builder.write(b, varSlot(ev, n).value, made)
+                    ev.classes[n] = true
+                end
+            end
         elseif (kind == "record" or kind == "struct" or kind == "foreign") and ev.tagged then
             guestDeclaration(ev, s)
-            scope[#scope + 1] = s.var
+            if not ev.unvalued[s.var] then
+                scope[#scope + 1] = s.var
+            end
         elseif kind == "export" and ev.tagged or kind == "exportValue" and ev.tagged then
             -- A named export's statement follows; `export = e` ends the module.
             guest.lower(ev, "exportStatement", s.node)
@@ -3897,6 +4066,10 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             loop(ev, s)
         elseif kind == "fornum" or kind == "forin" then
             plannedLoop(ev, s)
+        elseif kind == "region" then
+            region(ev, s)
+        elseif kind == "leave" then
+            leaveRegion(ev, s)
         elseif kind == "break" then
             leave(ev, s, BREAK)
         elseif kind == "continue" then
@@ -4019,6 +4192,7 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
     end
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.nullTests, ev.writtenNots = {}, {}
+    ev.rolled, ev.planned, ev.regions = {}, {}, {}
     ev.wanted = {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
@@ -4152,14 +4326,8 @@ local function initializerEntry(ev: any, chosen: any, fn: any): nil
     end
 end
 
---- The guest graph of function owner `owner` of the checked program catalog
---- `p`, evaluated from module `m`'s core form with every parameter unknown:
---- the graph `functiongraph` makes through the tagged profile, with the
---- constructs the rules compute folded. `options` names the `profile` and its
---- `limits`, as `specialize` takes them, and `keepRecords`, which leaves
---- every record's storage in place. Raises on a construct outside the
---- guest semantics.
-export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
+-- `ownerGraph`, with each loop and expression `rolled` holds built as written.
+local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: any): any
     local fn: any = nil
     local initializing = owner.kind == "module"
     if initializing then
@@ -4230,9 +4398,10 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     ev.g, ev.result = g, "tagged"
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.nullTests, ev.writtenNots = {}, {}
+    ev.rolled, ev.planned, ev.regions = rolled, {}, {}
     ev.wanted = {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
-    ev.types, ev.prepared, ev.hoisted = {}, {}, {}
+    ev.types, ev.prepared, ev.hoisted, ev.unvalued, ev.classes = {}, {}, {}, {}, {}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     local b = builder.new(g, {
         kindOf = function(_: any): string
@@ -4245,7 +4414,7 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
             return materialize(ev, x)
         end
     })
-    ev.b = b
+    ev.b, rolled.builder = b, b
     ev.ctx = guest.context(ev, p, owner, function(node: any): integer
         return operand(ev, node)
     end)
@@ -4322,6 +4491,62 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     chosen.finish(ev.ctx)
 
     return g
+end
+
+-- How many of them are built as written one at a time, each the one the build
+-- before stopped at, before every one in the function is.
+const ROLLED_ONE_AT_A_TIME = 4
+
+--- What the evaluator raised: a refusal as it is, and any other error, which is
+--- the evaluator's own fault, with the frames that raised it, innermost
+--- first, so a report says where to look.
+export function fault(problem: any): any
+    if type(problem) == "table" and problem.rolled ~= nil then
+        return problem
+    end
+    local text = tostring(problem)
+    if text:find("^evaluate: ") or text:find("^core form: ") or text:find(" %[pe/[^%]]*%]$") then
+        return text
+    end
+    local frames: {string} = {}
+    for line in debug.traceback("", 2):gmatch("[^\n]+") do
+        local at = line:match("(pe/[%w]+%.nupp:%d+)")
+        if at ~= nil and #frames < 4 then
+            frames[#frames + 1] = at
+        end
+    end
+
+    return text .. " [" .. table.concat(frames, " < ") .. "]"
+end
+
+--- The guest graph of function owner `owner` of the checked program catalog
+--- `p`, evaluated from module `m`'s core form with every parameter unknown:
+--- the graph `functiongraph` makes through the tagged profile, with the
+--- constructs the rules compute folded. `options` names the `profile` and its
+--- `limits`, as `specialize` takes them, and `keepRecords`, which leaves
+--- every record's storage in place. Raises on a construct outside the
+--- guest semantics.
+export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
+    local rolled: any = {}
+    local count: integer = 0
+    while true do
+        local ok, made = xpcall(guestGraph, fault, m, p, owner, options, rolled)
+        if ok then
+            return made
+        elseif type(made) ~= "table" then
+            -- A refusal that names no place names the statement being built.
+            local at = rolled.builder
+            if not made:find(" at %S*%d+:%d+") and at ~= nil and (at.line or 0) > 0 then
+                local what, frames = made:match("^(.-)( %[pe/[^%]]*%])$")
+                local path = tostring(owner.scope.path)
+                made = string.format("%s at %s:%d:%d%s", what or made, path, at.line, at.col, frames or "")
+            end
+            error(made, 0)
+        end
+        rolled[made.rolled] = true
+        count += 1
+        rolled.every = count >= ROLLED_ONE_AT_A_TIME
+    end
 end
 
 --- The graph of module `m`'s function `name` with the parameters `known` names

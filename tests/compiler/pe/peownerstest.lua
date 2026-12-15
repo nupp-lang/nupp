@@ -60,8 +60,7 @@ local record Counter
     end
 end
 
--- A closure inside an unsigned numeric for, which the core form refuses in
--- `shorten`.
+-- A closure inside an unsigned numeric for.
 local function shorten(): integer
     local total: integer = 0
     for _ = 1ULL, 2ULL do
@@ -147,14 +146,12 @@ function M.closuresAreTheEvaluators()
     end
 end
 
--- A function inside a construct the core form refuses has a core function
--- still, which the evaluator builds, and the function around it says why
--- the evaluator does not build it.
-function M.aFunctionInARefusedConstructSaysWhy()
+-- A function inside an unsigned loop is the evaluator's, and so is the one
+-- around it. `pecoreformtest` has one inside a construct still refused.
+function M.aFunctionInAnUnsignedLoopIsTheEvaluators()
     local taken = routes()
     test.eq(taken["shorten/<function>"], true, show(taken["shorten/<function>"]))
-    local outer = show(taken.shorten)
-    assert(outer:find("unsupported unsigned numeric for", 1, true), outer)
+    test.eq(taken.shorten, true, show(taken.shorten))
 end
 
 return M
