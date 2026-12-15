@@ -49,7 +49,8 @@ This list schedules DS-1 and DS-2 of the device track.
 
 **The device track lands early.** It needs only `cdef` FFI, which the
 wgpu-native provider already uses, so none of its tasks depends on
-`graphics-transport-decision` in the graphics surface spec. The Tecs migration needs the track before GG-7.
+`graphics-transport-decision` in the graphics surface spec. The Tecs migration
+needs the track before GG-7.
 
 - DS-1 is the phases `device-sdl-provisioning` and `device-sdl-runtime`.
   SDL publishes no Linux binary, so Nupp builds its own from the pinned
