@@ -12,8 +12,6 @@ somebody something rather than only in the documentation.
 ]]
 module nupp.tools.cli.initcommand
 
-const tables = require("nupp.cli.internal.tablebuilder")
-
 const terminal = require("io.cli")
 
 local files = require("io.internal.files")
@@ -175,7 +173,7 @@ local function listBuiltins(asJson: boolean): integer
     end
     local style = terminal.style(io.stdout)
     local names = template.builtins()
-    local output = tables.newtable(io.stdout)
+    local output = terminal.table(io.stdout)
         :style(style)
         :indent("  ")
         :column("built-in template")

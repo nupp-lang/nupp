@@ -25,8 +25,6 @@ there to overrule the guess in either direction.
 ]]
 module nupp.tools.build.progress
 
-const tables = require("nupp.cli.internal.tablebuilder")
-
 const terminal = require("io.cli")
 
 --- An activity and what it cost. Activities are the timeline's buckets, so these sum
@@ -410,7 +408,7 @@ export record Reporter
             return
         end
         self.stream:write(style.faint("  slowest") .. "\n")
-        local output = tables.newtable(self.stream)
+        local output = terminal.table(self.stream)
             :headings(false)
             :indent("    ")
             :column("module", nil, style.faint)

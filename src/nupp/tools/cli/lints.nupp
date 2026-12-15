@@ -7,8 +7,6 @@ beside its summary, since the difference is the thing worth noticing.
 ]]
 module nupp.tools.cli.lints
 
-const tables = require("nupp.cli.internal.tablebuilder")
-
 const terminal = require("io.cli")
 
 local cliModule = require("io.cli")
@@ -108,7 +106,7 @@ local function run(options: any): integer
         report.write({ok = true, lints = rows})
         return 0
     end
-    local output = tables.newtable(io.stdout)
+    local output = terminal.table(io.stdout)
         :style(style)
         :column("lint")
         :column("category")
