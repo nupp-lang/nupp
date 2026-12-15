@@ -180,7 +180,10 @@ end
 
 local function plainNumber(exclusive buffer: bytes.Buffer, value: number, key: boolean): nil
     if not key and int32(value) then
-        buffer:put(string.char(INTEGER), littleEndian(storage.encodeInt32(math.i32.wrap(math.tointeger(value) as integer))))
+        buffer:put(
+            string.char(INTEGER),
+            littleEndian(storage.encodeInt32(math.i32.wrap(math.tointeger(value) as integer)))
+        )
     elseif math.type(value) == "integer" and (value > EXACT or value < -EXACT) then
         assert(not key, "a table key outside a double's exact range cannot be serialized")
         buffer:put(string.char(INT64), littleEndian(storage.encodeInt64(value as integer)))
