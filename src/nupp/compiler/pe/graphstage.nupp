@@ -730,7 +730,7 @@ end
 --- the graph and the backend. `target` is `{machine, dispatch, name}`:
 --- the machine, which is `MACHINE`, the byte of the context that holds the
 --- dispatch table, and optionally the name the lowering goes by. Answers
---- `{words, calls, frameBytes}`:
+--- `{words, calls, frameBytes, instructions}`:
 ---
 --- - `words`, the code, entered at its first word with the handler ABI's
 ---   six arguments. It leaves as a handler does: a `dispatch` goes through
@@ -739,7 +739,9 @@ end
 --- - `calls`, per call of a runtime function `{word, name}`: a `bl` with no
 ---   displacement, which `place` binds to the function of that qualified
 ---   name;
---- - `frameBytes`, the arena frame the code spills in.
+--- - `frameBytes`, the arena frame the code spills in;
+--- - `instructions`, how many machine IR instructions the allocator was
+---   given.
 ---
 --- The code reads nothing relative to its own address, so it runs wherever
 --- `place` puts it. `g` is not changed. When `phases` is given, the
@@ -771,6 +773,7 @@ export function emit(g: any, target: any, phases: {[string]: number}?): any
     end
     local result = sink.derivedHandler(derived, target.name or "compiled", target.dispatch as integer)
     lap("lower")
+    local instructions = #result.machine.op
     local allocation = allocate.run(result.machine, selector.target())
     lap("allocate")
     local code = selector.run(result.machine, allocation)
@@ -785,7 +788,7 @@ export function emit(g: any, target: any, phases: {[string]: number}?): any
         calls[#calls + 1] = {word = code.fixupWord[i], name = code.fixupName[i]}
     end
 
-    return {words = words, calls = calls, frameBytes = code.frameBytes}
+    return {words = words, calls = calls, frameBytes = code.frameBytes, instructions = instructions}
 end
 
 --- The words of `code`, which `emit` answered, placed at byte `codeAt`, its

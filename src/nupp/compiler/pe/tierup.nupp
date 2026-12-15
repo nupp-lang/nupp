@@ -153,9 +153,10 @@ export function loops(g: any): boolean
 end
 
 --- What `kit` makes of the loop at instruction `header` of `code`, which
---- has `count` instructions: `{code, last}`, what `graphstage.emit`
---- answered for the loop and its last instruction, or nil and why the loop
---- is refused. Nothing here reads memory or maps any: `poll` places the
+--- has `count` instructions: `{code, last, phases}`, what
+--- `graphstage.emit` answered for the loop, its last instruction and the
+--- processor seconds each pass of the compile took by name, or nil and why
+--- the loop is refused. Nothing here reads memory or maps any: `poll` places the
 --- code.
 export function compile(kit: any, code: string, count: integer, header: integer): (any, string?)
     if header < 0 or header >= count or #code ~= count * INSTRUCTION_BYTES then
@@ -179,11 +180,21 @@ export function compile(kit: any, code: string, count: integer, header: integer)
     options.effects = kit.effects
     -- Compiled code counts no back edges: its loop is compiled already.
     options.context = {[kit.templates as integer] = 0}
-    local g = graphstage.compose(kit.graphs, code, header, last as integer, options)
+    local began = os.clock()
+    local g, report = graphstage.compose(kit.graphs, code, header, last as integer, options)
+    -- The processor seconds of each pass: `build`, the graph made from the
+    -- handlers', each optimizing pass by name, then the backend's.
+    local phases: {[string]: number} = {}
+    local optimizing: number = 0
+    for name, pass in pairs(report.passes) do
+        phases[name as string] = pass.seconds as number
+        optimizing = optimizing + (pass.seconds as number)
+    end
+    phases.build = os.clock() - began - optimizing
     if not loops(g) then
         return nil, "no loop is left in the code"
     end
-    local emitted = graphstage.emit(g, {machine = graphstage.MACHINE, dispatch = kit.dispatch})
+    local emitted = graphstage.emit(g, {machine = graphstage.MACHINE, dispatch = kit.dispatch}, phases)
     local deepest = 0
     for _, call in ipairs(emitted.calls) do
         local name = call.name as string
@@ -197,18 +208,19 @@ export function compile(kit: any, code: string, count: integer, header: integer)
         return nil, ("a frame of %d bytes, past the handlers' %d"):format(need, kit.extent as integer)
     end
 
-    return {code = emitted, last = last}, nil
+    return {code = emitted, last = last, phases = phases}, nil
 end
 
 --- A compiler for the requests of the program it is in, with `kit`.
---- `compiled` counts the loops it has answered with code, and `refusals`
---- holds why each other request was refused.
+--- `compiled` counts the loops it has answered with code, `compiles` holds
+--- what `compile` made for each, oldest first, and `refusals` why each
+--- other request was refused.
 export function open(kit: any): any
     for _, name in ipairs(kit.units or {}) do
         service.unitModule(name as string)
     end
 
-    return {kit = kit, compiled = 0, refusals = {}}
+    return {kit = kit, compiled = 0, compiles = {}, refusals = {}}
 end
 
 --- Whether the bridge publishes code at all: false under the no-JIT gate.
@@ -232,9 +244,9 @@ local function fill(emitted: any, at: integer, size: number, symbols: {[string]:
     end
 end
 
--- Answers request `record`: the address of the pages its loop's code is in
--- and their bytes, or nil and why it is refused.
-local function answer(kit: any, record: integer): (integer?, any)
+-- Answers request `record`: the address of the pages its loop's code is in,
+-- their bytes and what `compile` made, or nil and why it is refused.
+local function answer(kit: any, record: integer): (integer?, any, any)
     local fields = kit.record
     local pc = load(record + (fields.pc as integer))
     local code = load(record + (fields.code as integer))
@@ -273,7 +285,7 @@ local function answer(kit: any, record: integer): (integer?, any)
         error(problem, 0)
     end
 
-    return at, size
+    return at, size, made
 end
 
 -- Every request queued for this program now, oldest first.
@@ -299,12 +311,13 @@ export function poll(state: any): integer
     local kit = state.kit
     local records = queued()
     for _, record in ipairs(records) do
-        local ok, at, size = pcall(answer, kit, record)
+        local ok, at, size, made = pcall(answer, kit, record)
         if ok and at ~= nil then
             if nupp_core_code(STORE64, record + (kit.record.answerBytes as integer), size) == 1
                 and nupp_core_code(STORE64, record + (kit.record.answer as integer), at) == 1
             then
                 state.compiled = state.compiled + 1
+                state.compiles[#state.compiles + 1] = made
             else
                 -- The record never names the pages, so nothing else frees them.
                 nupp_core_code(FREE, at, size)
