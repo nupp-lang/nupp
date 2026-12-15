@@ -1383,19 +1383,6 @@ local function x64Graph(g: any, owner: any, context: any, target: string, resolv
     return lower({graph = g, body = owner, pc = 0, count = 1}, owner.name, true, resolved, nil, target)
 end
 
--- An explicit checked scalar entry. It does not issue a final-frame graph.
-function sink.x64Leaf(owner: any): string
-    local unit = require("nupp.compiler.vm.nativeunit")
-    local selector = require("nupp.compiler.s0.win64leaf")
-    local profile = require("nupp.compiler.vm.nativegraph")
-    local context = unit.ownerContext(owner)
-    local target = context.target
-    assert(target == X64_WINDOWS or target == X64_LINUX, "x64 leaf: unsupported target")
-    local g = profile.compile(owner, unit.ownerOptions(owner, "leaf"))
-
-    return selector.select(x64Graph(g, owner, context, target, nil).machine, target == X64_LINUX)
-end
-
 -- Match the exact issued entry and callee before applying the byte fixup.
 function sink.x64Call(issued: any): (string, integer, string)
     local entry, callee, context = issued.entry, issued.callee, issued.context
