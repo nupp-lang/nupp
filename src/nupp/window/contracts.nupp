@@ -1,0 +1,29 @@
+@!internal
+
+--[[
+The provider side of `io.window`.
+
+A provider opens one platform's window. Its window record satisfies
+`nupp.window.types.Window` and is written only between frames: [](MutableWindow)
+names the writable form. The native provider is SDL3, the browser provider is
+Nupp's own host over a canvas, and the deterministic provider in
+`nupp.window.deterministic` is what tests use.
+]]
+module nupp.window.contracts
+
+local types = require("nupp.window.types")
+
+--- The provider's writable view of a window.
+export type MutableWindow = types.MutableWindow
+
+export interface Provider
+    --- Which provider wins when several can present: the highest. Nil is 0.
+    @readonly priority: integer?
+
+    --- Opens the platform's window, raising when it cannot.
+    @readonly open: function(options: types.OpenOptions): affine(types.Window, types.close)
+
+    --- Whether this provider can present at all. A headless native build
+    --- answers false.
+    @readonly presents: function(): boolean
+end

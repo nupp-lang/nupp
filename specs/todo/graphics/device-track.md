@@ -107,7 +107,7 @@ The other device milestones have no tasks:
     - A test initializes the events subsystem with no video subsystem, pumps, and routes a pushed event to a registered source.
     - The C bridge has a keeper with SDL3's event watch signature that sets one atomic flag for each of the terminating, low-memory and entering-background events and does nothing else, and a test shows the driver reads a set flag at its next drain.
 - [ ] `device-minimal-window` Build the minimal `io.window` on SDL3 (**PHASE**)
-  - [ ] `device-window-frames` Add `io.window` with the deterministic test provider
+  - [x] `device-window-frames` Add `io.window` with the deterministic test provider
     - Door: one-way: adds the public `io.window` module with `open`, `OpenOptions`, `Window`, `nextFrame`, `frames` and `close`, as the window design gives them.
     - On the deterministic provider, tests show that `frames()` runs and ends on close, that the first frame and a resumed frame are handed a zero delta, that a parked frame body is resumed with no second frame delta counted, and that a size or scale change raises `revision`, which starts at 1. A size change that arrives while a frame body is parked leaves that body's size and `revision` unchanged and shows on the next frame.
     - On the deterministic provider, a test shows a second task on the main thread makes progress between frames and while `nextFrame` is parked.

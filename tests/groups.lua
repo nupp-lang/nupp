@@ -244,7 +244,7 @@ for name in (
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
-for name in ("pooltest structpooltest randomtest nuppsuitetest"):gmatch("%S+") do
+for name in ("pooltest structpooltest randomtest nuppsuitetest windowtest"):gmatch("%S+") do
     scopes[name] = "component"
 end
 scopes.serdecheckcontracttest = "component"

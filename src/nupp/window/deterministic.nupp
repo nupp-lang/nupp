@@ -1,0 +1,164 @@
+@!internal
+
+--[[
+The deterministic window provider: frames on demand, with no display.
+
+A real provider that silently produced no frames would turn a configuration
+failure into a hang, so headless tests use this one instead, registered through
+`nupp.window.registry`. Time does not pass by itself. The test says how long each
+frame took with [](Deterministic.frame) or [](Deterministic.pass), and says what
+the platform did to the window with [](Deterministic.resize) and
+[](Deterministic.requestClose). A window event waits for the next frame, as it
+does under a real driver.
+
+It runs the same [](nupp.window.pump) protocol the SDL3 provider runs, so the
+frame loop's rules are tested here and not only on a machine with a display.
+]]
+module nupp.window.deterministic
+
+local contracts = require("nupp.window.contracts")
+local pump = require("nupp.window.pump")
+local types = require("nupp.window.types")
+
+const DEFAULT_WIDTH = 800
+const DEFAULT_HEIGHT = 600
+
+local function logical(pixels: integer, scale: number): integer
+    return math.floor(pixels / scale + 0.5) as integer
+end
+
+--- The window this provider opens.
+export record Window is contracts.MutableWindow
+    width: integer
+    height: integer
+    pixelWidth: integer
+    pixelHeight: integer
+    scale: number
+    revision: integer
+    closed: boolean
+
+    --- The options `open` was given, as the provider read them.
+    options: types.OpenOptions
+
+    --- The frame protocol, shared with every provider.
+    pump: pump.Pump
+
+    --- Frame times the display has scheduled, taken one per poll of a wait.
+    scheduled: {number}
+
+    function nextFrame(borrows self): number?
+        local scheduled = self.scheduled
+        local pump = self.pump
+        return pump:next(self, || -> do
+            local nextTime = table.remove(scheduled, 1)
+            if nextTime ~= nil then
+                pump:pass(nextTime)
+            end
+        end)
+    end
+
+    function frames(borrows self): types.FrameSource
+        return || -> self:nextFrame()
+    end
+
+    function shutdown(borrows self): nil
+        self.closed = true
+    end
+end
+
+--- What the provider and the test both see: the window `open` made most
+--- recently, and how the display behaves.
+export record Display
+    window: Window?
+    canPresent: boolean
+    openScale: number
+end
+
+local function openWindow(borrows display: Display, options: types.OpenOptions): affine(types.Window, types.close)
+    local scale = display.openScale
+    local width = options.width ?? DEFAULT_WIDTH
+    local height = options.height ?? DEFAULT_HEIGHT
+    local window = Window(
+        width = width,
+        height = height,
+        pixelWidth = math.floor(width * scale + 0.5) as integer,
+        pixelHeight = math.floor(height * scale + 0.5) as integer,
+        scale = scale,
+        revision = 1,
+        closed = false,
+        options = options,
+        pump = pump.Pump(),
+        scheduled = {}
+    )
+    display.window = window
+
+    return @unsafe own.adopt<affine(types.Window, types.close)>(window)
+end
+
+local function currentWindow(borrows display: Display): Window
+    local window = display.window
+    if window == nil then
+        error("nupp.window.deterministic: no window is open", 3)
+    end
+
+    return window
+end
+
+--- A provider whose windows the test steers.
+export record Deterministic is contracts.Provider
+    priority: integer?
+    open: function(options: types.OpenOptions): affine(types.Window, types.close)
+    presents: function(): boolean
+
+    --- The display the provider's windows appear on.
+    display: Display
+
+    --- Schedules one frame of `deltaSeconds`: the display delivers it while the
+    --- program waits for its next frame.
+    function frame(self, deltaSeconds: number): nil
+        local window = currentWindow(self.display)
+        window.scheduled[#window.scheduled + 1] = deltaSeconds
+    end
+
+    --- One driver pass now, as the driver's own task runs between a parked
+    --- frame body's resumptions.
+    function pass(self, deltaSeconds: number): nil
+        currentWindow(self.display).pump:pass(deltaSeconds)
+    end
+
+    --- The platform changed the window's pixel size and scale. The window shows
+    --- it from the next frame.
+    function resize(self, pixelWidth: integer, pixelHeight: integer, scale: number): nil
+        local window = currentWindow(self.display)
+        window.pump:post(|| -> do
+            if window.pixelWidth ~= pixelWidth or window.pixelHeight ~= pixelHeight or window.scale ~= scale then
+                window.pixelWidth = pixelWidth
+                window.pixelHeight = pixelHeight
+                window.scale = scale
+                window.width = logical(pixelWidth, scale)
+                window.height = logical(pixelHeight, scale)
+                window.revision = window.revision + 1
+            end
+        end)
+    end
+
+    --- The platform took the window away, from the next frame.
+    function requestClose(self): nil
+        local window = currentWindow(self.display)
+        window.pump:post(|| -> do
+            window.closed = true
+        end)
+    end
+end
+
+--- A deterministic provider. `canPresent` and `openScale` are set here so one
+--- test can offer a provider that cannot present, or a display with a scale.
+export function create(canPresent: boolean?, openScale: number?): Deterministic
+    local display = Display(canPresent = canPresent ?? true, openScale = openScale ?? 1.0)
+
+    local function open(options: types.OpenOptions): affine(types.Window, types.close)
+        return openWindow(display, options)
+    end
+
+    return Deterministic(priority = 100, display = display, open = open, presents = || -> display.canPresent)
+end

@@ -1,0 +1,9 @@
+@!internal
+module nupp.runtime.bindings.window
+
+local contracts = require("nupp.window.contracts")
+
+--- The native window provider the build binds, or nil where there is none.
+--- SDL3 is the provider on macOS, Windows and Linux, and a program that opens no
+--- window never loads it.
+export const provider: contracts.Provider? = nil

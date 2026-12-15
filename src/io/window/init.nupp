@@ -1,0 +1,60 @@
+--[[
+`io.window` opens one window and pumps its frames.
+
+A window is a platform surface for a native program: one window, a frame
+pump on the process main thread, and the size the surface must be configured
+to. Keyboard, pointer, touch, text input, gamepad and audio are separate
+modules. A program that opens no window loads no window provider, and the
+native provider's C library is opened the first time a window opens.
+
+```nupp:fragment
+with win = io.window.open({title = "Triangle", width = 960, height = 540})
+
+local configured = 0
+for deltaSeconds in win:frames() do
+    if win.revision ~= configured then
+        configure(win)
+        configured = win.revision
+    end
+    draw(deltaSeconds)
+end
+```
+
+`frames()` parks until the window's next frame and ends when the platform has
+taken the window away. A size is level state and not an event: `revision`
+counts the changes of size or scale, starts at 1, and changes only between
+frames, so a frame body sees one snapshot. `width` and `height` are the logical
+size `open` requested in. `pixelWidth` and `pixelHeight` are device pixels,
+which is what a GPU surface is configured to.
+
+A frame body may suspend. The frame that follows is handed a zero delta, not
+the time the body spent parked, and window changes that arrived meanwhile show
+on it. Do not park while holding an acquired surface texture: a swapchain image
+held across a suspension stalls the compositor.
+
+Every operation runs on the process main thread. `open` called from a worker
+raises, and so does `open` when no provider can present, since a window that
+never produces a frame turns a configuration failure into a hang.
+]]
+module io.window
+
+local types = require("nupp.window.types")
+local registry = require("nupp.window.registry")
+local lanes = require("nupp.runtime.workerlanes")
+
+export type OpenOptions = types.OpenOptions
+export type Window = types.Window
+
+--- Opens the window, raising when the platform cannot supply one.
+--- @raises string when called from a worker, or when no provider can present
+export function open(options: OpenOptions?): affine(Window, types.close)
+    if lanes.inworker() then
+        error("io.window.open must run on the process main thread, not on a worker", 2)
+    end
+    local provider = registry.select()
+    if provider == nil then
+        error("io.window.open: no window provider can present a window here", 2)
+    end
+
+    return provider.open(options ?? types.OpenOptions())
+end
