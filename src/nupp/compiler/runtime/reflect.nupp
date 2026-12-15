@@ -192,8 +192,16 @@ export function install(namespace: any): any
     -- `nupp.derive` installs on the namespace. Reading it there rather than requiring
     -- that module keeps reflection out of its dependencies, which reach back here.
     -- A program that derives nothing has no registry and no data to answer.
+    -- On the core, derived declarations register on the program's own namespace
+    -- table (nupp.runtime.provider.corederive), which is not `_G.nupp`.
     local function registry(): any
-        return rawget(namespace, "__derive")
+        local found = rawget(namespace, "__derive")
+        if found == nil then
+            local ok, core = pcall(require, "nupp.runtime.provider.corenamespace")
+            found = ok and rawget(core.get(), "__derive") or nil
+        end
+
+        return found
     end
 
     function api.derived(typeObject: any, key: string): any

@@ -205,7 +205,7 @@ writePlain = function(exclusive buffer: bytes.Buffer, value: unknown, depth: int
         assert(depth < PLAIN_DEPTH, "too deep to serialize")
         local array = value as {unknown}
         local length = #array
-        local hashed = 0
+        local hashed: integer = 0
         for item in pairs(value as {[unknown]: unknown}) do
             if not (math.type(item) == "integer" and (item as integer) >= 1 and (item as integer) <= length) then
                 hashed += 1
