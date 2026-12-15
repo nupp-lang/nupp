@@ -68,7 +68,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [nupp-table-memory](../standard-library/nupp-table-memory.md#design) | 2 | `table.fill`, `table.reserve` and capacity inspection. |
 | [landing-stage-2](landing-stage-2.md#design) | 2 | One task that waits on the six stage 2 specs. Stage 3's first tasks wait on it. |
 | [associated-types-adoption](../language/associated-types-adoption.md#design) | 3 | Associated types where the library needs them. |
-| [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | 3 | Public API ownership, landed batches and current follow-ups. |
+| [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | Any, 3 | Public API ownership, landed batches and current follow-ups. Its `public-api-callers-and-reference` phase lands in any stage, and the rest in stage 3. |
 | [nupp-direct-module-exports](../standard-library/nupp-direct-module-exports.md#design) | 3 | Direct declarations for the remaining `export =` namespaces. |
 | [os-filesystem](../standard-library/os-filesystem.md#design) | 3 | Streaming `os.glob`, and the public `os` filesystem functions in the compiler and tools. |
 | [nupp-text-patterns](../standard-library/nupp-text-patterns.md#design) | 3 | Patterns. |
@@ -121,15 +121,18 @@ The author-checks spec is in no stage either. It changes only the checks
 that run before review, nothing a stage builds on, so its phases start in
 any stage and no gate waits on it.
 
-Three first phases are in no stage either. `math-library-values` in
+Four first phases are in no stage either. `math-library-values` in
 nupp-native-runtime fixes [#296](https://github.com/nupp-lang/nupp/issues/296)
 in the core's `math` value lists, which nothing stage 1 builds touches.
 `workspaces-boundaries` in nupp-workspaces stops the source walk at nested
-manifests, which needs nothing stage 1 or 2 builds. `geometry-baseline` in
+manifests, which needs nothing stage 1 or 2 builds.
+`public-api-callers-and-reference` in nupp-api-on-main moves callers to
+`io.cli.table`, which `core-dev` and the pinned seeds already have, and
+documents what `core-dev` ships. `geometry-baseline` in
 math-everyday-geometry checks a declared API and writes worked examples with
-today's checker, which needs nothing stage 1 or 2 builds either. The rest of
-each spec stays in its stage: the tasks that wait only on the early phase
-name its gate.
+today's checker, which needs nothing stage 1 or 2 builds. The rest of each
+spec stays in its stage: the tasks that wait only on the early phase name
+its gate.
 
 Each stage's first tasks name the stage before it with
 `- Depends on spec:`, through the two gate specs
@@ -138,11 +141,10 @@ Each stage's first tasks name the stage before it with
 no other task of its spec, and every later task of the spec waits on one. A
 gate lets each first task name one spec.
 
-Apart from the three early phases above, `native-scheduled-task-capture` in
-nupp-allocation-elimination is the one first task of a staged spec with no
-gate. Its work was already in review when the order was
-set, so it and `scoped-storage-task-stacks`, the task that waits on it, go
-on alongside stage 1.
+`native-scheduled-task-capture` in nupp-allocation-elimination has no
+gate. Its work was already in review when the order was set, so it and
+`scoped-storage-task-stacks`, the task that waits on it, go on alongside
+stage 1.
 
 The `worker-core-channels` phase of workers-and-channels has no gate
 either. It stress-tests the core's worker channels, which are on
@@ -186,6 +188,7 @@ graph TD
   subgraph early["Early phases, start now"]
     nupp_native_runtime_math["nupp-native-runtime math-library-values phase"]
     nupp_workspaces_boundaries["nupp-workspaces workspaces-boundaries phase"]
+    nupp_api_on_main_callers["nupp-api-on-main public-api-callers-and-reference phase"]
     math_everyday_geometry_baseline["math-everyday-geometry geometry-baseline phase"]
   end
   subgraph channels["Worker channels, start now"]
@@ -259,6 +262,7 @@ graph TD
   workers_and_channels_channels --> workers_and_channels
   nupp_native_runtime_math --> nupp_native_runtime
   nupp_workspaces_boundaries --> nupp_workspaces
+  nupp_api_on_main_callers --> nupp_api_on_main
   math_everyday_geometry_baseline --> math_everyday_geometry
   nupp_native_runtime --> rewrite_nupp
 ```
