@@ -137,7 +137,12 @@ export type Host = {
     cancellation: any,
 
     --- The id of the request being answered, or nil between requests.
-    currentId: any
+    currentId: any,
+
+    --- Told of each project graph the session builds, with the root it is for. A
+    --- host serving one session to several clients reads files through it to find
+    --- what changed on disk without a watcher event.
+    observeGraph: (function(string, any): nil)?
 }
 
 -- The codec and its array marker are configured once, on the wire.
@@ -344,6 +349,9 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                 inc.openDocument(uriToPath(uri), doc.text)
             end
             entry.inc = inc
+            if host and host.observeGraph then
+                host.observeGraph(entry.root, inc)
+            end
         end
 
         return entry.inc

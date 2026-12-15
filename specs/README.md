@@ -19,10 +19,11 @@ it lands.
 ## Landing order
 
 The [landing order](todo/planning/rewrite-nupp.md#landing-order) puts each
-spec with tasks in one of three stages and draws the waits between them. The
-core compiler and the work that cuts build and CI time land first.
-`rewrite-nupp` itself holds the release tasks, which start in any stage,
-and so do the tasks of `device-track`.
+spec with tasks in one of three stages and draws the waits between specs.
+Stages are a priority: the core compiler and the work that cuts build and CI
+time come first, but nothing waits for a whole stage. `rewrite-nupp` itself
+holds the release tasks, which have no stage, and neither do the tasks of
+`device-track`.
 
 ## Layout
 

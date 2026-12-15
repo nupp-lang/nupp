@@ -206,6 +206,52 @@ function M.interfaceCutoffAcrossModules()
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+-- Text that has not changed is not an edit: the check is the same result, and
+-- nothing is checked again.
+function M.theSameTextAgainChecksNothing()
+    local inc = incremental.new(".", {memoryOnly = true, cache = false})
+    local source = "module same\n\nexport function one(): integer\n    return 1\nend\n"
+    inc.openDocument("same.nupp", source)
+    local first = inc.checkFile("same.nupp")
+    local checks = inc.q.stats.checkModule
+    inc.changeDocument("same.nupp", source)
+    testAssert.eq(inc.checkFile("same.nupp"), first, "the same result")
+    testAssert.eq(inc.q.stats.checkModule, checks, "and no check")
+    inc.changeDocument("same.nupp", (source:gsub("return 1", "return 2")))
+    assert(inc.checkFile("same.nupp") ~= first, "an edit is checked again")
+end
+
+-- A record keeps its identity across a recheck, so the interface of a module that
+-- returns another module's record compares equal when that record's fields change.
+-- A reader of the field must be checked again all the same, though it never
+-- requires the module declaring the record.
+function M.aFieldRenameTwoModulesDownRechecksTheReader()
+    local inc = incremental.new(".", {memoryOnly = true, cache = false})
+    local shapes = "module shapes\n\nexport record Point\n    x: integer\n    y: integer\nend\n"
+    local lib = table.concat(
+        {
+            "module lib",
+            "",
+            "local shapes = require('shapes')",
+            "",
+            "export function point(): shapes.Point",
+            "    return shapes.Point(x = 1, y = 2)",
+            "end",
+            "",
+        },
+        "\n"
+    )
+    inc.openDocument("shapes.nupp", shapes)
+    inc.openDocument("lib.nupp", lib)
+    inc.openDocument("main.nupp", "local lib = require('lib')\nprint(lib.point().x)\n")
+    testAssert.eq(#inc.checkFile("main.nupp").diags, 0, "the reader checks")
+
+    inc.changeDocument("shapes.nupp", (shapes:gsub("    x: integer", "    z: integer")))
+    inc.changeDocument("lib.nupp", (lib:gsub("x = 1", "z = 1")))
+    local stale = inc.checkFile("main.nupp")
+    testAssert.eq(stale.diags[1] and stale.diags[1].code, "NUPP2004", "the reader sees the field is gone")
+end
+
 -- A check reaches each import through the query graph, so a long require chain
 -- used to be checked by recursion as deep as the chain, and past about a thousand
 -- modules the Lua stack ran out. A deep graph is now checked from the bottom.
@@ -735,6 +781,89 @@ function M.diskWatcherChangesInvalidateQueriesAndProjectFiles()
     os.remove(globalsPath)
     inc.diskChanged(globalsPath, 3)
     testAssert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2101", "deleted disk file leaves the project index")
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
+-- A declaration answers a `require` but is not in the project's file list, so its
+-- arrival and removal reach the modules that name it another way.
+function M.diskWatcherResolvesAnAddedAndDeletedDeclaration()
+    local dir = os.tmpname()
+    os.remove(dir)
+    os.execute("mkdir -p '" .. dir .. "'")
+    local mainPath = dir .. "/main.nupp"
+    local declaredPath = dir .. "/outside.d.nupp"
+
+    local function write(path, text)
+        local f = assert(io.open(path, "wb"))
+        f:write(text)
+        f:close()
+    end
+
+    write(mainPath, 'local outside = require("outside")\nreturn outside.value + 1\n')
+    local inc = incremental.new(dir)
+    assert(#inc.checkFile(mainPath).diags > 0, "the module is missing")
+    write(declaredPath, "local outside: {value: integer}\nreturn outside\n")
+    inc.diskChanged(declaredPath, 1)
+    testAssert.eq(#inc.checkFile(mainPath).diags, 0, "a created declaration answers the require")
+    os.remove(declaredPath)
+    inc.diskChanged(declaredPath, 3)
+    assert(#inc.checkFile(mainPath).diags > 0, "and a deleted one no longer does")
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
+-- An exported alias moved to another module's record of the same shape changes
+-- neither the module's type nor its members, only which module a reader depends on.
+function M.aReaderFollowsAnAliasToAnotherModulesRecord()
+    local dir = os.tmpname()
+    os.remove(dir)
+    os.execute("mkdir -p '" .. dir .. "'")
+
+    local function write(name, text)
+        local f = assert(io.open(dir .. "/" .. name .. ".nupp", "wb"))
+        f:write(text)
+        f:close()
+    end
+
+    local function record(name, field)
+        return "module " .. name .. "\n\nexport record P\n    " .. field .. ": integer\nend\n"
+    end
+
+    local function alias(target)
+        return table.concat(
+            {
+                "module lib",
+                "",
+                'local first = require("first")',
+                'local second = require("second")',
+                "",
+                "export type Alias = " .. target .. ".P",
+                "",
+                "export function one(): integer",
+                "    return 1",
+                "end",
+                "",
+            },
+            "\n"
+        )
+    end
+
+    write("first", record("first", "x"))
+    write("second", record("second", "x"))
+    write("lib", alias("first"))
+    write(
+        "main",
+        'local lib = require("lib")\n\nlocal function read(p: lib.Alias): integer\n    return p.x\nend\n\nreturn read\n'
+    )
+    local mainPath = dir .. "/main.nupp"
+    local inc = incremental.new(dir)
+    testAssert.eq(#inc.checkFile(mainPath).diags, 0, "the project checks")
+    write("lib", alias("second"))
+    inc.diskChanged(dir .. "/lib.nupp", 2)
+    testAssert.eq(#inc.checkFile(mainPath).diags, 0, "and with the alias moved")
+    write("second", record("second", "z"))
+    inc.diskChanged(dir .. "/second.nupp", 2)
+    local diags = inc.checkFile(mainPath).diags
+    testAssert.eq(diags[1] and diags[1].code, "NUPP2004", "the new record's renamed field is reported")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
