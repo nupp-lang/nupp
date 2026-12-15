@@ -1129,4 +1129,42 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
     assert(okay, problem)
 end
 
+-- A checkout reached through a symbolic link, as macOS's `/tmp` is, has its
+-- project modules spelled from the working directory through no link and its
+-- libraries joined to the root as given. Both name one source, carried once.
+function M.aModuleReachedThroughALinkedRootIsCarriedOnce()
+    local fs = require("nupp.compiler.fs")
+    local files = require("io.internal.files")
+    local guestbuild = require("nupp.core.guestbuild")
+    local scratch = require("helpers.scratchdir")
+    local dir = scratch.make()
+    local okay, problem = pcall(function()
+        assert(fs.mkdir(dir .. "/real/src/lib"))
+        assert(fs.writeFile(dir .. "/real/src/lib/shared.nupp", "module lib.shared\n"))
+        assert(files.symlink(dir .. "/real", dir .. "/linked"))
+        local root = dir .. "/linked"
+        local real = fs.canonical(dir .. "/real")
+        test.ne(real, root, "the link is another spelling of the checkout")
+        local entry = root .. "/entry.nupp"
+        local steps = {}
+        local modules = guestbuild.discoverModules(root, {entry}, entry, function(name)
+            steps[#steps + 1] = name
+            local module = {name = name == entry and "entry" or "lib.shared", stub = true, loads = {}, exported = 0}
+            if name == entry then
+                return module, {"src/lib/shared", real .. "/src/lib/shared.nupp"}
+            end
+
+            return module, {}
+        end)
+        test.eq(#steps, 2, "the shared module is checked once: " .. table.concat(steps, ", "))
+        test.eq(#modules, 2)
+        test.eq(modules[1].name, "lib.shared")
+        test.eq(modules[2].name, "entry")
+    end)
+    -- The link first, so the removal does not follow it.
+    os.remove(dir .. "/linked")
+    scratch.remove(dir)
+    assert(okay, problem)
+end
+
 return M

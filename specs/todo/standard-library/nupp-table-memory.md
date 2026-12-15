@@ -7,7 +7,7 @@ projected: true
 
 ## Design
 
-Status: proposed. Use the Nupp core and the [table and object design](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) for the current implementation. The LuaJIT allocation helpers below record a legacy comparison, and the public fill, reserve and capacity proposals still need their own measurements and coverage.
+Status: proposed. The native core will implement these operations on the storage the [table and object design](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) describes. The public fill, reserve and capacity proposals still need their own measurements and coverage.
 
 Improve table allocation, copying, and reuse through constant range filling,
 explicit reservation, and capacity inspection. Preserve Lua 5.5 APIs and reuse
@@ -44,15 +44,10 @@ changing the meaning of Lua's capacity hints.
 
 ### Baseline and adoption
 
-The source inspected on main was
-`3b3bef23e027e6efefa679ac5801bc03781c56fc`:
-
-- `src/nupp/compiler/decls/lua.d.nupp` declares Lua-style table operations,
-  LuaJIT `new`/`clear`, and Nupp's `clone`.
-- `src/nupp/compiler/lua/gen.nupp` binds `new` and `clear` to LuaJIT helpers.
-  `clone` currently emits a shallow `next` loop and metatable handling.
-- The main API adoption plan already tracks missing typed exposure of `move`.
-  A missing declaration is adoption work, not a new copying API.
+`src/nupp/compiler/decls/lua.d.nupp` declares the Lua-style table
+operations, `table.new` and `table.clear`, and Nupp's `table.clone`. The
+main API adoption plan already tracks missing typed exposure of `move`. A
+missing declaration is adoption work, not a new copying API.
 
 Use [Lua 5.5 table manipulation](https://www.lua.org/manual/5.5/manual.html#6.7)
 as the baseline. `create(nseq, nrec)` allocates an empty table with capacity
@@ -131,9 +126,9 @@ promise any reservation. These operations remain independent.
   units. Empty regions report zero.
 - Values describe current storage, including unused space. They are not entry
   counts, byte counts, portable growth factors, or additional-insertion budgets.
-- Internal sentinels, the LuaJIT index-zero slot, probing slack, and separate
-  bucket/index allocations are not extra user-visible entries. Record the
-  precise mapping for each supported backend before exposing the operation.
+- Internal sentinels, probing slack, and separate bucket/index allocations
+  are not extra user-visible entries. Record the precise mapping for each
+  supported target before exposing the operation.
 - Ordinary writes may repartition integer keys between regions or rehash.
   Reservation does not freeze the table representation or guarantee that every
   possible future key mix avoids rehashing.
@@ -142,7 +137,7 @@ promise any reservation. These operations remain independent.
   "remaining slots" number for arbitrary tables.
 
 Capacity is runtime-specific inspection. Do not make algorithms depend on exact
-rounding or on matching capacities across LuaJIT and the rewritten runtime.
+rounding or on matching capacities across targets.
 
 #### clear, move, and clone
 
@@ -162,57 +157,36 @@ while optimizing. Measure preallocation and direct runtime copying against the
 current loop. Copy live entries rather than blindly retaining excess source
 capacity unless measurements justify an explicit policy.
 
-### Implementation lanes
+### Implementation
 
-Main owns the Lua-like public contract and shared Nupp algorithms that satisfy
-the [main admission rule](nupp-api-on-main.md#admission-rule). The rewrite owns
-its physical implementation. This plan does not authorize extending the frozen
-Rust runtime or introducing a second temporary provider implementation.
+The public contract follows the
+[main admission rule](nupp-api-on-main.md#admission-rule). The core
+will implement it on its Nupp-owned array/hash descriptors and their
+transactional growth, tracing, weak-table and type-enforcement machinery.
+General tables remain tagged mappings; these APIs do not promise packed
+numeric storage.
 
 - Complete already-tracked Lua 5.5 exposure through its existing owner.
-- Implement reusable fill behavior in Nupp where main can honor the full
-  contract. Preserve canonical intrinsic identity and ordinary local shadowing.
-- Audit runtime support for actual reservation and capacity inspection before
-  assigning those implementation tasks. Standard Lua does not provide them on
-  existing tables. Do not publish executable-looking stubs, guessed capacities,
-  or partial reservation guarantees on unsupported targets.
-- If truthful main support requires a prohibited runtime fork or emulation,
-  keep the agreed contract here and implement those operations in the Nupp-only
-  rewrite. Public availability follows complete backend support.
-- In the rewrite, use Nupp-owned array/hash descriptors and their transactional
-  growth, tracing, weak-table, and type-enforcement machinery. General tables
-  remain tagged mappings; these APIs do not promise packed numeric storage.
+- Implement reusable fill behavior in Nupp. Preserve canonical intrinsic
+  identity and ordinary local shadowing.
+- Audit runtime support for actual reservation and capacity inspection
+  before implementing them. Standard Lua does not provide them on existing
+  tables. Do not publish executable-looking stubs, guessed capacities, or
+  partial reservation guarantees on unsupported targets.
 
 Named arguments erase to positional calls. Append optional parameters, preserve
 existing defaults, and treat parameter names as public API. Do not introduce an
 options-table allocation for these calls.
 
-### Execution and acceptance
-
-- [ ] T0: Refresh the source inventory and settle backend capacity-unit mappings,
-  existing API ownership, receiver admission, and main/rewrite task assignment.
-- [ ] T1: Add fill declarations, shared implementation, documentation, and focused
-  behavior checks. Cover default and explicit ranges, nil clearing, empty ranges,
-  invalid bounds, sparse keys, shared reference values, and raw-entry behavior.
-- [ ] T2: Implement reserve/capacity in supporting runtimes. Cover independent
-  region requests, rounded growth, already-satisfied requests, clear/refill
-  cycles, overflow/refusal, unchanged entries, and allocation-failure ownership.
-- [ ] T3: Optimize move/clone only where measurements show useful improvements.
-  Cover both overlap directions, self-copy, distinct destinations, holes,
-  metatables, weak entries, and collection stress where supported.
-- [ ] T4: Measure equivalent workloads before and after: repeated fill, range
-  clearing, clear/refill, growing versus reserved construction, overlapping move,
-  copying into a reusable destination, and dense/hash/mixed clones.
-- [ ] T5: Integrate each completed lane with documentation and required checks;
-  record actual commits, benchmark evidence, and unsupported targets here.
+### Measurement and acceptance
 
 For measurements, separate initial allocation from reuse and cold compilation
 from steady execution. Include scalar and reference-valued data at small and
 large sizes. Record elapsed time, allocations, copied bytes, growth/rehash counts,
-GC work, and retained capacity with instrumentation appropriate to each backend.
+GC work, and retained capacity with instrumentation appropriate to each target.
 Verify result equivalence and do not claim zero allocation from timing alone.
-Report LuaJIT and rewrite results separately; benchmark growth comparisons on
-the same runtime with the same operation sequence.
+Benchmark growth comparisons on the same target with the same operation
+sequence.
 
 Before compiler changes land, follow repository formatting, focused-suite,
 bootstrap/fixpoint, and worktree integration requirements. Do not run compiler
@@ -248,8 +222,8 @@ graph TD
 - [ ] `table-operations` Inventory table capacities and implement the operations (**PHASE**)
   - [ ] `table-capacity-inventory` Inventory table capacities across the supported runtimes
     - Depends on spec: `landing-stage-1`
-    - T0: Refresh the source inventory and settle backend capacity-unit mappings, existing API ownership, receiver admission, and main/rewrite task assignment.
-    - This spec's `## Design` records the capacity units for each backend, the owner of each operation, the receiver admission rule and whether main or the rewrite implements each operation.
+    - T0: Refresh the source inventory and settle the capacity-unit mapping for each target, existing API ownership and receiver admission.
+    - This spec's `## Design` records the capacity units for each target, the owner of each operation and the receiver admission rule.
   - [ ] `table-operation-implementations` Implement independent table operations
     - [ ] `table-fill` T1: Add fill declarations, shared implementation, documentation, and focused behavior checks
       - Door: one-way: adds `table.fill(t, value, first?, last?)`, a standard library function user code calls.
@@ -264,7 +238,7 @@ graph TD
 - [ ] `table-adoption` Measure and integrate the table operations (**PHASE**)
   - [ ] `table-workload-measurements` T4: Measure table workloads before and after the new operations
     - T4: Measure equivalent workloads before and after: repeated fill, range clearing, clear/refill, growing versus reserved construction, overlapping move, copying into a reusable destination, and dense/hash/mixed clones.
-    - `bench/table-memory/README.md` records elapsed time, allocations and copied bytes for each listed workload, before and after, with LuaJIT and rewrite results separate.
+    - `bench/table-memory/README.md` records elapsed time, allocations and copied bytes for each listed workload, before and after, on the core.
   - [ ] `table-integration` Integrate the table operations with docs and tests
     - The table tests pass on each supported runtime.
     - `docs/learn/runtime/data/standard-library.md` documents `table.fill`, `table.reserve` and `table.capacity`, their range arithmetic, the capacity units and the unsupported targets.

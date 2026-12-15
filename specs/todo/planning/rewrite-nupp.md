@@ -48,8 +48,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 
 | Member | Stage | Role in the rewrite |
 | --- | --- | --- |
-| [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers, with one route to machine code through the graph stage and the owned backend. |
-| [single-ir-cfg](../compiler/single-ir-cfg/single-ir-cfg.md#design) | 1 | The one semantic graph every function lowers to, and the removal of the opcodes only the legacy emitter used. |
+| [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers, with one route to machine code through the graph stage and the owned backend, and the removal of the opcodes only the legacy emitter used. |
 | [shared-incremental-compiler](../compiler/shared-incremental-compiler.md#design) | 1 | Self-build baseline, faster cold and incremental builds, and the shared compiler pilots. |
 | [edge-keyed-compile-cache](../../done/compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
 | [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
@@ -77,13 +76,14 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, and the minimal `io.window`. It has no gate. |
 | [simd-and-wasm-packs](../testing/simd-and-wasm-packs.md#design) | 3 | SIMD and Wasm conformance packs, once the owned backend selects SIMD and a Wasm emitter exists. |
 | [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | 3 | Project dependencies and workspace manifests. |
+| [author-checks](../testing/author-checks.md#design) | Any | Checks that run before review. It has no gate. |
 
 These design records have no tasks of their own. The spec that owns their
 work lands them.
 
 | Design record | Owned by | Role in the rewrite |
 | --- | --- | --- |
-| [nupp-owned-backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design) | partial-evaluation-compiler | Machine IR, selection, allocation and encoding for all compiled code, ahead of time and at run time, held to `clang -O2` on the same graph. |
+| [nupp-owned-backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design) | partial-evaluation-compiler | Machine IR, selection, allocation and encoding for all compiled code, ahead of time and at run time, held to `clang -O2` on the same graph. |
 | [nupp-runtime-contracts](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design) | nupp-native-runtime | Value, object, bytecode, collector, execution and suspension contracts. `core-dev` code cites its section numbers. |
 | [core-design-tables-and-objects](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) | nupp-native-runtime | Tables, records and object layout. |
 | [core-design-suspension](../../design/runtime/nupp-native-runtime/core-design-suspension.md#design) | nupp-native-runtime | Suspension model. |
@@ -100,7 +100,7 @@ tooling work. Specs in one stage run side by side.
 
 | Stage | Specs | Why this place |
 | --- | --- | --- |
-| 1 | partial-evaluation-compiler, single-ir-cfg, shared-incremental-compiler, edge-keyed-compile-cache, ci-reliability-and-speed, cheap-to-change | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
+| 1 | partial-evaluation-compiler, shared-incremental-compiler, edge-keyed-compile-cache, ci-reliability-and-speed, cheap-to-change | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
 | 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. nupp-table-memory builds its table operations on the core's table storage, which needs only stage 1. The `worker-core-channels` phase of workers-and-channels lands here too, so its channel stress test covers the worker lanes right after stage 1 lands the partial-evaluation compiler's background compile workers. landing-stage-2 does not wait on that phase. |
 | 3 | The fourteen language, library, concurrency, graphics, tooling and test pack specs, counting workers-and-channels, whose `worker-core-checkpoints` phase stays in stage 3 | None of stage 1 or 2 waits on them. |
 
@@ -110,6 +110,10 @@ The rollout tasks below are release work, so they start now in any stage.
 The device-track spec is in no stage either. It needs only `cdef` FFI,
 which the wgpu-native provider already uses, so its first task names no
 gate and its phases start in any stage.
+
+The author-checks spec is in no stage either. It changes only the checks
+that run before review, nothing a stage builds on, so its phases start in
+any stage and no gate waits on it.
 
 Each stage's first tasks name the stage before it with
 `- Depends on spec:`, through the two gate specs
@@ -155,15 +159,17 @@ graph TD
   subgraph device["Device track, starts now"]
     device_track["device-track"]
   end
+  subgraph checks["Author checks, start now"]
+    author_checks["author-checks"]
+  end
   subgraph stage1["Stage 1: compiler, build and CI speed"]
     partial_evaluation_compiler["partial-evaluation-compiler"]
     shared_incremental_compiler["shared-incremental-compiler"]
-    single_ir_cfg["single-ir-cfg"]
     edge_keyed_compile_cache["edge-keyed-compile-cache"]
     ci_reliability_and_speed["ci-reliability-and-speed"]
     cheap_to_change["cheap-to-change"]
     partial_evaluation_compiler ~~~ shared_incremental_compiler
-    single_ir_cfg ~~~ edge_keyed_compile_cache
+    edge_keyed_compile_cache ~~~ ci_reliability_and_speed
     ci_reliability_and_speed ~~~ cheap_to_change
   end
   spec_landing_stage_1[["spec landing-stage-1"]]

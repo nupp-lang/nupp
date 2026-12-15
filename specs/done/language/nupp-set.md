@@ -6,9 +6,8 @@ category: Language
 
 ## Design
 
-Status: proposed for the native core. The public contract, built-in Set
-kind and factories below are planned. Keep the current bitset behavior
-while testing any new conformance. The
+Status: landed on the native core. Every task below is done, and this
+design records the contract and the decisions behind it. The
 [table and object design](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design)
 owns representation, tracing and ordinary table behavior.
 
@@ -100,7 +99,7 @@ The custom-hash set uses the default set operators, which produce a
 ### Decisions
 
 The contract's element type may become an associated `Element` once equality
-constraints exist; [the associated types plan](associated-types-adoption.md#design)
+constraints exist; [the associated types plan](../../todo/language/associated-types-adoption.md#design)
 (AT4) decides that with both versions of the generic algorithms written out.
 
 1. **`Set<T>` is the contract; `table.Set<T>` is the built-in implementation.**
@@ -176,29 +175,6 @@ constraints exist; [the associated types plan](associated-types-adoption.md#desi
   order for the built-in kind; record implementations define their order.
 - **One name per capability.** `table.Set<T>`, the custom-hash set and
   `bytes.Bitset` all implement the same `Set<T>` contract.
-
-### Stages
-
-- [ ] **S1: the kind.** Core table kind with header count maintained on insert
-      and delete, the switch to a general table on a non-`true` value, and
-      `table.createset`.
-- [ ] **S2: the contract.** `Set<T>` as a builtin type, the `__contains`
-      metamethod and `table.contains`, `__len` and `__pairs` requirements, and
-      metamethod-contract checking for record implementations.
-- [ ] **S3: operators.** The nine metamethods for the built-in kind, default
-      implementations for any `Set<T>`, result-kind rules, `tostring` order,
-      and the three in-place `table` functions.
-- [ ] **S4: implementations.** `bytes.Bitset` as `Set<integer>` with
-      word-wide overrides, `table.keyset(t)` and `table.newhashset(hash, ...)`.
-- [ ] **S5: reuse.** Confirm allocation elimination A4b rewrites `a = a | b`
-      in place for uniquely owned `a`, with a benchmark loop that grows a set
-      without allocating a replacement table.
-- [ ] **S6: docs.** Reference sections for the contract and the built-in kind,
-      an implementation guide (the three primitives, overriding defaults),
-      `explain` coverage for the refusals, and the equality pitfall.
-
-Stage-zero rule: the checker and runtime ship in a pre-release first; `src/`
-uses sets only after the pin moves.
 
 ### Tests
 

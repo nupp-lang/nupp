@@ -904,7 +904,7 @@ the `landing-stage-2` spec.
   and none is planned: the
   [SIMD and Wasm packs spec](../../../todo/testing/simd-and-wasm-packs.md#design)
   says its Wasm packs wait on a backend that is not yet specified, and the
-  [owned-backend design](../../compiler/single-ir-cfg/nupp-owned-backend.md#design)
+  [owned-backend design](../../compiler/partial-evaluation-compiler/nupp-owned-backend.md#design)
   covers ARM64 and x86-64 only.
 - **GG-7.** Tecs adopts the renderer. Tecs is on `io.window`, SDL3 input,
   `io.gamepad` and the SDL3 audio device by then, with its Rust renderer

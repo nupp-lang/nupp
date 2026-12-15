@@ -105,11 +105,24 @@ jobs:
           [ "$RUNNER_OS" = Windows ] && executable=nupp.exe
           package="release/package-$PLATFORM"
           mkdir -p "$package/notices"
-          cp -RP "build/dist/$executable" "build/dist/$executable.core" "$package/"
+          cp -RP "build/dist/$executable" "$package/"
           if [[ "$RUNNER_OS" == Windows ]]; then
+            # MSYS takes `runtime` to name an existing `runtime.exe`, and GNU
+            # cp may copy `runtime.exe` first; the copy of `runtime` then
+            # fails with "File exists". Copy each `runtime.exe` last.
+            destination="$PWD/$package"
+            (
+              cd build/dist
+              find "$executable.core" ! -type d ! -name runtime.exe \
+                -exec cp -P --parents -t "$destination" {} +
+              find "$executable.core" -name runtime.exe \
+                -exec cp -P --parents -t "$destination" {} +
+            )
             for dll in build/dist/*.dll; do
               [ ! -f "$dll" ] || cp "$dll" "$package/"
             done
+          else
+            cp -RP "build/dist/$executable.core" "$package/"
           fi
 
           if [[ "$RUNNER_OS" == macOS && "$MACOS_RELEASE_SIGNING" == true ]]; then

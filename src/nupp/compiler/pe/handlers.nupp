@@ -36,9 +36,7 @@ const PROGRAM = "nupp.runtime.vm.program"
 --- The module the step function is in.
 export const STEP_MODULE = "nupp.runtime.core.gueststep"
 
--- The handler ABI's six arguments: pc, the three windows, the context and the
--- frame. The pc is graph parameter 1.
-const HANDLER_ARGUMENTS = 6
+-- The pc is the first of the handler ABI's six arguments, graph parameter 1.
 const HANDLER_PC = 1
 
 local function need(ok: any, message: string): any
@@ -50,31 +48,7 @@ end
 
 local primitive = units.primitive
 local pack = units.pack
-local operands = units.operands
 local lowered = units.lowered
-
--- The handler's transfers: to the next instruction's handler, to the
--- handler-ABI code at an address (`enter`, the address before the handler
--- arguments), or out.
-local function transfer(kind: string, count: integer): any
-    return primitive(function(rules: any, args: any): any
-        local kinds: {string} = {}
-        for i = 1, count do
-            kinds[i] = "voidptr"
-        end
-
-        return pack({transfer = {kind = kind, args = operands(rules, args, kinds)}})
-    end)
-end
-
-local dispatch = transfer("dispatch", HANDLER_ARGUMENTS)
-local enter = transfer("enter", HANDLER_ARGUMENTS + 1)
-
-local fail = primitive(function(rules: any, args: any): any
-    operands(rules, args, {})
-
-    return pack({transfer = {kind = "nativeFail"}})
-end)
 
 --- What one derivation lowers through: the runtime's service catalogue and
 --- unit session (nupp.compiler.vm.nativeservice.buildUnits), with every
@@ -96,12 +70,10 @@ local function externals(d: any): any
             return primitive(function(rules: any, args: any, call: any): any
                 return lowered(d, rules, args, call)
             end)
-        elseif e.module == INTRINSICS and e.name == "dispatch" then
-            return dispatch
-        elseif e.module == INTRINSICS and e.name == "enter" then
-            return enter
-        elseif e.module == INTRINSICS and e.name == "fail" then
-            return fail
+        end
+        local ends = units.transfers(e)
+        if ends ~= nil then
+            return ends
         end
         if e.binding then
             return nil
@@ -112,8 +84,7 @@ local function externals(d: any): any
         end
 
         return primitive(function(rules: any, args: any, call: any): any
-            if d.opcode ~= nil
-                and e.module == PROGRAM
+            if e.module == PROGRAM
                 and e.name == "readByte"
                 and args[1] == HANDLER_PC
                 and rules.isKnown(args[2])
@@ -201,8 +172,6 @@ local function used(g: any, id: integer): boolean
     return false
 end
 
-local evaluateStep: any
-
 --- The handler graph of `opcode`: the step function of core module `m` (the
 --- core form of gueststep, desugared from the tree `runtime`'s session
 --- checked) evaluated with the opcode byte known and the six handler arguments
@@ -212,30 +181,18 @@ export function derive(m: Module, opcode: integer, runtime: Runtime): any
     local module = runtime.session.module(STEP_MODULE)
     local stepOwner = need(module.exports.step, "the step function is not in the runtime")
     need(stepOwner.nativeABI == "handler", "the step function is not a handler of the runtime")
-    local item = service.closure(runtime.catalog).owners[stepOwner]
-
-    local function issued(): any
-        return service.options(runtime.catalog, stepOwner)
-    end
-
-    return evaluateStep(m, opcode, runtime.session, stepOwner, issued, item ~= nil and item.scoped == true)
-end
-
--- The step function `stepOwner` of core module `m` evaluated with the opcode
--- byte `opcode` known, or unknown where nil, under options `issued()` gives,
--- loading the service scope at entry when `scoped` and the graph uses it.
-evaluateStep = function(m: Module, opcode: integer?, session: any, stepOwner: any, issued: any, scoped: boolean): any
-    local module = session.module(STEP_MODULE)
     local owners: {[string]: any} = {}
     for name, fn in pairs(module.functions) do
         owners[name] = fn
     end
     owners.step = stepOwner
-    local known = units.constants(session, m)
+    local closure = service.closure(runtime.catalog)
+    local item = closure.owners[stepOwner]
+    local known = units.constants(runtime.session, m)
 
     -- One evaluation, loading the service scope at entry when `scoped`.
     local function run(scoped: boolean): (any, any)
-        local options = issued()
+        local options = service.options(runtime.catalog, stepOwner)
         local g = nativegraph.initialize(stepOwner, options)
         g.source = {path = stepOwner.scope.path, module = stepOwner.scope.name, name = stepOwner.name}
         local d: any = {g = g, options = options, owners = owners, opcode = opcode, constants = known}
@@ -248,12 +205,10 @@ evaluateStep = function(m: Module, opcode: integer?, session: any, stepOwner: an
             -- A helper of the step module that calls the runtime is a leaf
             -- call, as checked source calls its helpers: a failure exit of a
             -- call it makes is its own, and only step's own graph may end in
-            -- one. A helper of primitives alone is evaluated in place in a
-            -- handler; the step function's own unit, which takes every arm,
-            -- calls each helper, as `functiongraph` lowers the unit.
+            -- one. A helper of primitives alone is evaluated in place.
             call = function(rules: any, fn: any, args: any, e: any): any
                 local callee = owners[fn.name]
-                if callee ~= nil and callee ~= stepOwner and (opcode == nil or callsRuntime(fn)) then
+                if callee ~= nil and callee ~= stepOwner and callsRuntime(fn) then
                     return lowered(d, rules, args, e)
                 end
 
@@ -285,7 +240,7 @@ evaluateStep = function(m: Module, opcode: integer?, session: any, stepOwner: an
         return out, d
     end
 
-    local out, d = run(scoped)
+    local out, d = run(item ~= nil and item.scoped == true)
     -- A handler that calls nothing scoped loads no scope: evaluated again
     -- without the entry's load.
     if d.scope ~= nil and not used(out.graph, d.scope) then
@@ -365,19 +320,4 @@ export function dispatched(runtime: Runtime, name: string): any
     local opcode = need(held.opcode[name], "the step function has no arm for " .. name)
 
     return derive(held.m, opcode, runtime).graph
-end
-
---- The step function's own unit, `owner` under `options`, the options its
---- unit session issued for it: the step function evaluated as a handler is
---- derived, with the opcode byte unknown, so the graph reads the byte and
---- takes the arm it names, as checked source does.
-export function unit(owner: any, options: any): any
-    local held = derivation({catalog = nil, session = options.nativeUnit})
-    local signature = need(service.signature(owner, options), "the step function has no service signature")
-
-    local function issued(): any
-        return options
-    end
-
-    return evaluateStep(held.m, nil, options.nativeUnit, owner, issued, service.needsCleanup(signature)).graph
 end

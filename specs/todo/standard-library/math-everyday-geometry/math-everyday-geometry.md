@@ -124,7 +124,7 @@ is not necessary to provide the same useful operations.
   checked partitions. A geometry operation itself need not start a worker pool.
 - Native SoA lowering already exists for supported CPU fields. Reuse it; AoS
   and SoA are storage choices, not different mathematics.
-- [Allocator policy](../allocator.md#design) is not a dependency. Caller-owned values,
+- [Allocator policy](../../../done/standard-library/allocator.md#design) is not a dependency. Caller-owned values,
   spans, and reusable outputs suffice for the first library.
 
 ### Library design

@@ -2208,13 +2208,17 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             end
             if rotated and surface and surface.overloadMembers then
                 -- Which candidate survived is the checker's answer, so the emitted
-                -- member follows it rather than a second reading of the arguments.
+                -- member follows it rather than a second reading of the arguments. The
+                -- winner is recognized by a parameter it declares, never by where it
+                -- stands among the candidates: that order is the intersection's, which
+                -- follows interning and so differs from one process to the next.
                 local chosen: any = (node as any).overloadWinner
-                for index, candidate in ipairs((node as any).overloadCandidates or {}) do
-                    if candidate == chosen then
-                        local routed = surface.overloadMembers[index]
+                if chosen ~= nil and chosen.tag == "func" then
+                    for _, parameter in ipairs(chosen.paramNames or {}) do
+                        local routed = surface.overloadMembers[parameter]
                         if routed ~= nil then
                             (node as any).trailingCallableMember = routed
+                            break
                         end
                     end
                 end

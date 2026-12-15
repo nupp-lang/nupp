@@ -32,9 +32,9 @@ Each opcode's handler is that function evaluated with the opcode known and
 everything else unknown. The semantics rules are shared between it and the
 core-form evaluator, so an operation means the same thing in both.
 
-The output is always the shared [semantic graph](single-ir-cfg/single-ir-cfg.md#design).
+The output is always the shared [semantic graph](#the-semantic-graph).
 Below it there is one route to machine code: graph passes, then the
-[owned backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design), for code built
+[owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design), for code built
 ahead of time and code built while a program runs. Generated C is retired
 once that backend builds the runtime (`owned-runtime`).
 
@@ -42,7 +42,7 @@ once that backend builds the runtime (`owned-runtime`).
 
 - **Ahead-of-time Nupp matches `clang -O2`.** Code built ahead of time is no
   slower than `clang -O2` on the same algorithm written in C. The owned
-  backend's [parity goal](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design)
+  backend's [parity goal](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design)
   holds its share: on the same graph, its code is no slower than clang's.
 - **JIT-compiled Nupp is as fast as the best production JITs, or faster.**
   That holds against the leading JITs for statically typed managed languages
@@ -131,8 +131,8 @@ Five layers. Each knows nothing about the ones beside it.
    et al., *Simple and Efficient Construction of SSA Form*, with block
    sealing, so a block gets parameters only for values that are read; closed
    blocks; value kinds; source positions; inlined frame records; and the
-   structured region identities `cfg-structured-regions` requires. It knows
-   nothing about Nupp's semantics.
+   structured region identities the [semantic graph](#the-semantic-graph)
+   shares with its consumers. It knows nothing about Nupp's semantics.
 4. **Policy.** Decides unrolling, inlining, specialization and
    generalization within deterministic code and work budgets, with one
    profile each for build-time compilation, the JIT and compile-time
@@ -149,6 +149,20 @@ Five layers. Each knows nothing about the ones beside it.
    are bounded; past the bound it evicts or falls back to the generic
    version. Compile-time results are not reusable merely because a process
    stays alive.
+
+### The semantic graph
+
+The graph is the one semantic IR. The evaluator builds it from the core
+form, the [graph stage](#graph-stage) specializes native graphs from it, and
+the owned backend lowers them, for ahead-of-time builds and for the JIT. The
+graph owns effects, lifetimes, source identity and recovery. Its structured
+regions, with their short-circuit joins, terminal arms, and loop entry, test
+and continue identities, are shared by every graph consumer.
+
+Untrusted images and loaded programs cross a validation boundary: graph
+references, version and bounds are validated before publication. New trusted
+graph operations get behavioral coverage. The pinned image decoder and its
+recorded format guarantees stay.
 
 ### Graph stage
 
@@ -563,10 +577,54 @@ leaves both halves working.
 
 `functiongraph` is the only other lowering left. The legacy lowerer and
 emitter, the CLIF text lowerer and the kernel and GPU emitters are deleted,
-and every build lowers through the evaluator first. `functiongraph` still
-builds the runtime's native units and the user functions the evaluator
-refuses, and `derived-aot-delete` removes it once both go through the
-evaluator.
+and every build lowers through the evaluator first. The evaluator builds
+every native unit of the runtime, and a unit it refuses is an error that
+names the unit. `functiongraph` still builds the user functions the
+evaluator refuses and the units of a closed final frame construction, and
+`derived-aot-delete` removes it once both go through the evaluator.
+
+The compiler this tree builds sends none of its own functions or
+initializers to `functiongraph` when it builds the tree: the route summary
+(`build/reports/evaluator/corecompiler.json`) and the fixpoint's second and
+third stages record 0 through `functiongraph`. Only the first stage, which
+the pinned seed's compiler builds, reaches the fallback in `programgraph`
+for the core compiler. What keeps the fallback live is the pinned seed and
+the user programs the evaluator refuses.
+
+### Retiring legacy opcodes
+
+Some opcode definitions and handlers survive only to run the deleted legacy
+emitter's output, and `cfg-retire-legacy-lowering` removes them. The
+[opcode audit at `core-dev@094159c83`](https://github.com/nupp-lang/nupp/blob/094159c836ce4ae07ec2d90922d528b355fcd022/src/nupp/compiler/vm/corebytecode.nupp#L105-L125)
+found 168 named graph and legacy VM opcodes: 37 with no compiler emitter and
+24 emitted only by the legacy lowerer. Those counts are a baseline. The task
+repeats the writer and reader inventory before it removes anything, and
+checks image usage by instruction records, because name pools also hold
+ordinary strings.
+
+Native bytecode IDs stay fixed. The final-core byte recipes give explicit
+IDs, admission metadata is generated from them, and the C emitter and the
+native guest shim dispatch on the same IDs. A removed opcode leaves its slot
+reserved: the pinned arm64 macOS bootstrap bundle uses none of the 37, but
+deleting their rows from the ordered table would renumber 14 IDs it does
+use, among them `CallK` (50), `Ret` (56) and `NewClosure` (100). The
+archived VM seed uses 14 of the 24 legacy-only instructions, and checked-in
+legacy images use some as well, so archived-format decoding stays while a
+pinned or otherwise supported reader needs it.
+
+The older f64 vector operations are the clearest redundant group. The
+compiler uses the typed `VOp`, `VSplatN`, `VExtractN` and span operations
+for those roles, and `graph-vectorize` and `gpu-map-kernels` add their own
+operations to the graph stage. Signed and unsigned integer comparisons both
+stay. The graph image's `gpu` block (`vm/graphimage.nupp`) is left over from
+the deleted GPU emitters, for `gpu-map-kernels` to reuse or remove.
+
+Language behavior does not change. Core lowering already handles
+concatenation and exponentiation through library calls, varargs through
+argument packs and affine cleanup through the current cleanup protocol, and
+execution tests cover those paths and the other legacy-only feature
+families. Fixtures that test only language behavior move to the core;
+fixtures that exercise retained compatibility or rejection stay.
 
 <!-- task-graph -->
 ```mermaid
@@ -618,8 +676,17 @@ graph TD
   subgraph phase_derived_aot_units_proofs["derived-aot-units-proofs Build the units whose proofs record the lowering through the evaluator"]
     derived_aot_units_proofs["derived-aot-units-proofs Build the units whose proofs record the lowering through the evaluator"]
   end
+  subgraph phase_graph_regalloc_speed["graph-regalloc-speed Make register allocation grow linearly with code size"]
+    graph_regalloc_speed_allocator["graph-regalloc-speed-allocator Allocate registers in time about linear in code size"]
+  end
   subgraph phase_derived_aot_delete["derived-aot-delete Lower every function through the evaluator and delete functiongraph"]
     derived_aot_delete["derived-aot-delete Lower every function through the evaluator and delete functiongraph"]
+  end
+  subgraph phase_cfg_consumer_contracts["cfg-consumer-contracts Reconcile remaining graph consumer contracts"]
+    cfg_consumer_contracts["cfg-consumer-contracts Reconcile remaining graph consumer contracts"]
+  end
+  subgraph phase_cfg_retire_legacy_lowering["cfg-retire-legacy-lowering Remove the opcodes and handlers only the legacy emitter used"]
+    cfg_retire_legacy_lowering["cfg-retire-legacy-lowering Remove the opcodes and handlers only the legacy emitter used"]
   end
   subgraph phase_derived_aot_cold_load["derived-aot-cold-load Derive authoritative bytecode in the loader"]
     derived_aot_cold_load["derived-aot-cold-load Derive authoritative bytecode in the loader"]
@@ -631,6 +698,9 @@ graph TD
     pe_tier_experiments_start["pe-tier-experiments-start Confirm the tier experiments may start"]
     graph_specializer["graph-specializer Specialize native graphs"]
     graph_function_compile["graph-function-compile Compile a guest function from its bytecode"]
+  end
+  subgraph phase_graph_background_jit["graph-background-jit Compile hot functions in the background"]
+    background_jit["background-jit Compile hot functions in the background"]
   end
   subgraph phase_graph_retire_stitching["graph-retire-stitching Tier up through the graph stage and delete copy-and-patch"]
     graph_retire_stitching["graph-retire-stitching Tier up through the graph stage and delete copy-and-patch"]
@@ -674,9 +744,8 @@ graph TD
     runtime_lua_interpreted["runtime-lua-interpreted Keep Lua loaded at run time in the interpreter"]
     generator_fusion["generator-fusion Fuse generators through inlining and escape analysis"]
   end
-  subgraph phase_osr_background_jit["osr-background-jit Evaluate guarded inlining and background JIT"]
+  subgraph phase_osr_background_jit["osr-background-jit Enter compiled code on the stack and measure the JIT goals"]
     osr_entry["osr-entry Enter compiled code on the stack"]
-    background_jit["background-jit Compile hot functions in the background"]
     jit_goals["jit-goals Measure the JIT and ahead-of-time code against the performance goals"]
   end
   pe_core_form --> pe_builder
@@ -720,13 +789,17 @@ graph TD
   baseline_tier --> derived_aot_units_pointers
   pe_region_merges --> derived_aot_units_pointers
   derived_aot_units_pointers --> derived_aot_units_proofs
-  derived_aot_units_proofs --> derived_aot_delete
-  derived_aot_delete --> derived_aot_cold_load
+  derived_aot_units_proofs --> graph_regalloc_speed_allocator
+  graph_regalloc_speed_allocator --> derived_aot_delete
+  derived_aot_delete --> cfg_consumer_contracts
+  cfg_consumer_contracts --> cfg_retire_legacy_lowering
+  cfg_retire_legacy_lowering --> derived_aot_cold_load
   derived_aot_cold_load --> pe_comptime
   pe_comptime --> pe_tier_experiments_start
   pe_tier_experiments_start --> graph_specializer
   graph_specializer --> graph_function_compile
-  graph_function_compile --> graph_retire_stitching
+  graph_function_compile --> background_jit
+  background_jit --> graph_retire_stitching
   graph_retire_stitching --> graph_vectorize
   graph_vectorize --> guest_aot
   guest_aot --> owned_x86_64
@@ -745,8 +818,7 @@ graph TD
   plugin_invalidation --> runtime_lua_interpreted
   runtime_lua_interpreted --> generator_fusion
   generator_fusion --> osr_entry
-  osr_entry --> background_jit
-  background_jit --> jit_goals
+  osr_entry --> jit_goals
 ```
 <!-- /task-graph -->
 
@@ -759,7 +831,7 @@ graph TD
     - The core form covers the spike subset plus `for` loops and method calls, with variables numbered by checker definitions and type and effect facts attached.
     - A test interprets the core form of each corpus function with every input known and matches the shipped interpreter's results.
   - [x] `pe-builder` Build graphs with on-demand SSA construction
-    - Block parameters exist only for values read in or after the block, every graph passes `graph.verify`, and the structured region identities `cfg-structured-regions` names are emitted.
+    - Block parameters exist only for values read in or after the block, every graph passes `graph.verify`, and the structured region identities the [semantic graph](#the-semantic-graph) names are emitted.
     - Builder time grows linearly with emitted instructions on generated functions of increasing size.
   - [x] `pe-scalar-semantics` Evaluate scalar core constructs
     - Integers, floats and booleans fold with the runtime contracts' exact numeric rules, including wrapping, signed zero and mixed comparisons.
@@ -780,6 +852,7 @@ The compiler, the stitched baseline and the derived interpreter need only
 the evaluator foundation, so they run side by side. The compiler's last
 steps are one phase each after `pe-tiers`, since each is one PR: the unit
 routes (`derived-aot-units-pointers`, `derived-aot-units-proofs`), the
+register allocator's compile time (`graph-regalloc-speed`), the
 deletion of `functiongraph` (`derived-aot-delete`), the loader
 (`derived-aot-cold-load`) and compile-time evaluation (`pe-comptime`). The
 graph-stage phases and the Specialized JIT tasks follow them, since phases
@@ -924,11 +997,24 @@ A group is ticked once every task under it is.
   - The final frame producers (`nativeframecontract`) and the services that keep their operations by block and place (`recordArena`) record what the evaluator emits, so their owners no longer refuse.
   - The step function's own handler unit is built by the evaluator with its opcode unknown, and the remaining scalar refusals (a word compared with an integer, a store statement, a `takes` parameter) are closed.
   - The unit route summary records no unit through `functiongraph`.
+- [ ] `graph-regalloc-speed` Make register allocation grow linearly with code size (**PHASE**)
+  - [ ] `graph-regalloc-speed-allocator` Allocate registers in time about linear in code size
+    - `bench/jit/results.md` records the compile time of each pass for each loop `petieruptest` compiles at run time, measured on one host with the compiler running as bytecode, before and after the change.
+    - Register allocation (`nupp.compiler.s0.allocate`) takes time about linear in the size of the code it allocates, which a table of allocation time against instruction count in `bench/jit/results.md` shows, and on the `toggle`, `moves`, `branchy`, `sum`, `narrow` and `floats` loops it is no longer the pass that takes the longest.
+    - Each loop's compiled code runs no slower than before the change, and `nupp fixpoint` stays byte-identical.
+    - Tests of the allocator are direct in-process calls.
 - [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph` (**PHASE**)
   - Every user function and every native unit of the runtime lowers through the evaluator and no route refuses.
   - A watched chunk reports the top level changed when the value of a top-level local nothing reads is edited, as the `functiongraph` build did, and reports no change for a rename of one.
   - `vm/functiongraph.nupp`, `vm/lower.nupp`, `programgraph`'s fallback to `functiongraph.compile` and `nativegraph.compile` are deleted.
   - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
+- [ ] `cfg-consumer-contracts` Reconcile remaining graph consumer contracts (**PHASE**)
+  - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer's contract belongs to the partial-evaluation compiler's `gpu-map-kernels`, which builds it over the evaluator's graph.
+  - `docs/evidence/graph-consumer-contracts/` lists each resume/recovery and retained cache consumer difference and its resolution, and a test per consumer covers each resolved difference.
+- [ ] `cfg-retire-legacy-lowering` Remove the opcodes and handlers only the legacy emitter used (**PHASE**)
+  - Door: one-way: removing legacy-only opcode handlers and admission entries makes the runtime reject images that use those instructions.
+  - Use the [opcode retirement design](#retiring-legacy-opcodes) to remove unused definitions in `vm/opcodes.nupp`, handler cases, admission entries, and graph signatures across their consumers. Regenerate derived tables from their source.
+  - Keep supported archived image decoding and dedicated rejection coverage. Exercise retained fixtures, prove cold self-build and core fixpoint, and verify that the shipped opcode IDs stay fixed.
 - [ ] `derived-aot-cold-load` Derive authoritative bytecode in the loader (**PHASE**)
   - The loader derives authoritative bytecode with the same evaluator and policy.
   - A cold load with source and checker state absent derives bytecode, slot maps and PC maps from the persisted graph and catalog that match the compiler's byte for byte.
@@ -995,6 +1081,12 @@ graph stage.
     - A function's handler graphs are specialized on its instructions and composed into one native graph with a safepoint wherever the interpreter charges and the frame window written back at each exit.
     - The scalar corpus and generated programs agree with the interpreter, with an exit forced at every instruction boundary in turn.
     - On `bench/vm/workloads.bench.nupp` the compiled code is faster than the interpreter, by the paired `--against` protocol, and `bench/jit/results.md` records compile time per instruction by pass.
+- [ ] `graph-background-jit` Compile hot functions in the background (**PHASE**)
+  - [ ] `background-jit` Compile hot functions in the background
+    - Validate publication. Measure scheduling cost and generated code separately.
+    - A test compiles hot functions off the running task, publishes them while the program runs, and the program's results match the no-JIT run.
+    - `bench/jit/results.md` records scheduling cost and generated code size as separate tables.
+    - A tier-up compile runs through `nupp.compiler.pe.backgroundservice`, and the task whose loop asked is held for under 0.1 ms per request.
 - [ ] `graph-retire-stitching` Tier up through the graph stage and delete copy-and-patch (**PHASE**)
   - A hot loop tiers up into graph-stage code behind `NUPP_CORE_JIT=1`, agrees with the interpreter, and nothing compiles without the variable.
   - `pe/codetemplate.nupp` and `pe/stitch.nupp` are deleted, with the template modules that only they used.
@@ -1070,13 +1162,9 @@ graph stage.
     - Chunks from `load`, `loadstring`, `loadfile` and `dofile` run interpreted under `NUPP_CORE_JIT=1`, their hot loops request no compilation, and their results match the no-JIT run.
   - [ ] `generator-fusion` Fuse generators through inlining and escape analysis
     - Compare yielded values, cleanup and suspension under fused and unfused execution.
-- [ ] `osr-background-jit` Evaluate guarded inlining and background JIT (**PHASE**)
+- [ ] `osr-background-jit` Enter compiled code on the stack and measure the JIT goals (**PHASE**)
   - [ ] `osr-entry` Enter compiled code on the stack
     - Validate on-stack entry, invalidation and recovery.
     - A test enters compiled code at a loop back edge of a running interpreter frame, invalidates it, and recovers to the interpreter at the same pc with the same frame values.
-  - [ ] `background-jit` Compile hot functions in the background
-    - Validate publication. Measure scheduling cost and generated code separately.
-    - A test compiles hot functions off the running task, publishes them while the program runs, and the program's results match the no-JIT run.
-    - `bench/jit/results.md` records scheduling cost and generated code size as separate tables.
   - [ ] `jit-goals` Measure the JIT and ahead-of-time code against the performance goals
     - `bench/jit/results.md` records the warmed typed workloads the runtime plan names, JIT-compiled and built ahead of time, beside `clang -O2` builds of the same algorithms and at least one production JIT for a statically typed managed language and one for a dynamic language, each named with its version, and names the cause of each gap against the [performance goals](#performance-goals).

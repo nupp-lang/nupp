@@ -59,7 +59,7 @@ provide the corresponding static disjoint-borrow contract.
   borrowed views on the current platform runtime.
 - Jobs start with the native entries the core admits today. Effectful
   borrowed helper calls are outside this plan.
-- [Allocator policy](../standard-library/allocator.md#design) remains independent. Existing owners and
+- [Allocator policy](../../done/standard-library/allocator.md#design) remains independent. Existing owners and
   preallocated scratch suffice for the first workloads. A borrowed job never
   takes over responsibility for freeing an arena interior pointer.
 - [Everyday geometry](../standard-library/math-everyday-geometry/math-everyday-geometry.md#design) supplies reusable transform/culling
