@@ -181,7 +181,8 @@ function M.checks(options)
         local docexamples = dofile("scripts/authorchecks/docexamples.lua")
         list[#list + 1] = {
             name = "Doc examples",
-            bound = 120,
+            -- --all-docs reaches every block, bounded only by its job.
+            bound = options.allDocs and math.huge or 60,
             check = function(c, ctx)
                 ctx.allDocs = options.allDocs
                 return docexamples.check(c, ctx)

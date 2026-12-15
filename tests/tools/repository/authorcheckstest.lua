@@ -863,11 +863,17 @@ function M.anUntouchedFailingDocBlockWarnsUnlessEveryPageRuns()
     test(found.warnings[1]:find("did not touch", 1, true), found.warnings[1])
     found = docexamples.check(c, docContext({"0\n", "3\n"}, true))
     test.eq(#found.problems, 1)
-    -- A run its bound stopped is not reached, and the row says so.
+    -- A block the row's bound kept from running is not reached, and the
+    -- row says so; under --all-docs that fails.
     local ctx = docContext({"1\n", false})
     found = docexamples.check(c, ctx)
     test.eq(joined(found), "")
     test.eq(ctx.skipped[1], "docs/page.md:5")
+    found = docexamples.check(c, docContext({"1\n", false}, true))
+    test.eq(joined(found), "docs/page.md:5: not reached")
+    -- A changed block its own bound stopped has hung, and fails.
+    found = docexamples.check(c, docContext({"1\n", {hung = true}}))
+    test.eq(joined(found), "docs/page.md:5: ran past its 15 s bound")
 end
 
 function M.aCommentBesideAPrintThatIsNoClaimWarns()

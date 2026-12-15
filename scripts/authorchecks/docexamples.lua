@@ -137,16 +137,22 @@ function M.examples(c, pages)
     return out, unclaimed, markers
 end
 
---- What each run of `examples` found, from `runs[i]`, each `{status = N,
---- out = TEXT, err = TEXT}` or nil for a run a bound stopped.
+--- What each run of `examples` found, from `runs[i]`: `{status = N, out =
+--- TEXT, err = TEXT}`, `{hung = true}` for a run its own bound stopped, or
+--- nil for one the row's bound kept from starting. A hung block fails as a
+--- wrong one does; under --all-docs a block not reached fails too.
 function M.judge(examples, runs, ctx)
     local found = {problems = {}, warnings = {}, notes = {}}
     for i, example in ipairs(examples) do
         local run = runs[i]
         local where = example.path .. ":" .. example.block.line
         local why
-        if run == nil then
+        if run == nil and ctx.allDocs then
+            why = "not reached"
+        elseif run == nil then
             ctx.skip(where)
+        elseif run.hung then
+            why = ("ran past its %d s bound"):format(M.RUN_BOUND)
         elseif run.status ~= 0 then
             local first = (run.err or ""):match("[^\n]*%S[^\n]*") or ""
             why = ("exited %d: %s"):format(run.status, first)
@@ -162,18 +168,23 @@ function M.judge(examples, runs, ctx)
     return found
 end
 
--- Runs each file, at most JOBS at a time, under its own bound, as one
--- command under the row's: each writes FILE.out, FILE.err and FILE.status.
-local function runFiles(ctx, files, killer)
-    local script = "build/doc-examples/run.sh"
-    local handle = assert(io.open(script, "wb"))
+-- Runs each named file of build/doc-examples/, at most JOBS at a time, each
+-- under its own bound, as one command: each writes NAME.out, NAME.err and
+-- NAME.status. Each runs in that folder, so an example that writes a file
+-- writes it there. The command runs under the row's bound, and under
+-- --all-docs, which has none, under the job's alone.
+local function runFiles(ctx, names, killer)
+    local dir = "build/doc-examples/"
+    local handle = assert(io.open(dir .. "run.sh", "wb"))
     handle:write(
         table.concat(
             {
-                'f=$1',
+                "root=$(pwd)",
+                "cd " .. dir .. " || exit 1",
+                "f=$1",
                 "perl -e " .. change.quote(
                     killer
-                ) .. " " .. M.RUN_BOUND .. ' ./bin/nupp run "$f" > "$f.out" 2> "$f.err"',
+                ) .. " " .. M.RUN_BOUND .. ' "$root/bin/nupp" run "$root/' .. dir .. '$f" > "$f.out" 2> "$f.err"',
                 'echo $? > "$f.status"',
                 "",
             },
@@ -182,41 +193,48 @@ local function runFiles(ctx, files, killer)
     )
     handle:close()
     local quoted = {}
-    for i, file in ipairs(files) do
-        os.remove(file .. ".status")
-        quoted[i] = change.quote(file)
+    for i, name in ipairs(names) do
+        os.remove(dir .. name .. ".status")
+        quoted[i] = change.quote(name)
     end
-    local _, _, stopped = ctx.run(
-        "printf '%s\\n' " .. table.concat(quoted, " ") .. " | xargs -P " .. M.JOBS .. " -n 1 sh " .. script
-    )
+    local cmd = "printf '%s\\n' " .. table.concat(
+        quoted,
+        " "
+    ) .. " | xargs -P " .. M.JOBS .. " -n 1 sh " .. dir .. "run.sh"
+    if ctx.allDocs then
+        change.command(cmd)
+    else
+        ctx.run(cmd)
+    end
     local runs = {}
-    for i, file in ipairs(files) do
+    for i, name in ipairs(names) do
+        local file = dir .. name
         local status = tonumber((change.readFile(file .. ".status") or ""):match("%d+"))
         -- 142 is 128 + SIGALRM: the block's own bound stopped it.
-        if status and status ~= 142 then
+        if status == 142 then
+            runs[i] = {hung = true}
+        elseif status then
             runs[i] = {status = status, out = change.readFile(file .. ".out"), err = change.readFile(file .. ".err")}
         end
     end
 
-    return runs, stopped
+    return runs
 end
 
 --- Writes each example to its own file under build/doc-examples/ and runs
 --- them all, returning one run each, nil where a bound stopped it.
 function M.runAll(ctx, examples)
     change.command("mkdir -p build/doc-examples")
-    local files = {}
+    local names = {}
     for i, example in ipairs(examples) do
         local name = example.path:gsub("[^%w]", "_") .. "_" .. example.block.line .. ".lua"
-        local file = "build/doc-examples/" .. name
-        local handle = assert(io.open(file, "wb"))
+        local handle = assert(io.open("build/doc-examples/" .. name, "wb"))
         handle:write(table.concat(example.block.body, "\n"), "\n")
         handle:close()
-        files[i] = file
+        names[i] = name
     end
-    local runs = runFiles(ctx, files, dofile("scripts/authorchecks/runner.lua").KILLER)
 
-    return runs
+    return runFiles(ctx, names, dofile("scripts/authorchecks/runner.lua").KILLER)
 end
 
 function M.check(c, ctx)

@@ -1904,8 +1904,11 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
+      # Two commits, so the doc examples check finds the change's base as HEAD^1.
       - name: Check out the repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -1920,6 +1923,18 @@ jobs:
 
       - name: Build the documentation
         run: ./bin/nupp build --target docs
+
+      # The author check that runs each Lua example of the pages the change
+      # touches and compares its output with its `-->` claims. The nightly
+      # run and a dispatch run every page, with no row bound.
+      - name: Run the doc examples
+        if: ${{ !cancelled() && github.event_name != 'push' }}
+        env:
+          ALL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all-docs' || '' }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086
+          scripts/author-checks HEAD^1 --only "Doc examples" --summary "$GITHUB_STEP_SUMMARY" $ALL
 
       # Mixed changes run these suites in the Linux integration matrix.
       - name: Regenerate and verify the documentation
