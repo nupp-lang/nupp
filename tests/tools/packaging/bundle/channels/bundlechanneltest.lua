@@ -396,13 +396,14 @@ local function stressRuns(dir)
             ):format(stress.cap, bundle, bundle, input, stress.first, stress.seeds)
         )
         local took = os.time() - began
-        -- Interleaved collection leaves a table nothing holds for a later
-        -- step; collection at every allocation takes it at once, in the
-        -- workers as here.
-        local collects = stress.mode == 1 and "true" or "false"
+        -- Collection at every allocation takes a table nothing holds at
+        -- once, in the workers as here. Interleaved collection may or may
+        -- not reach it, by thread timing, so mode 2 checks only the count.
+        local seen, mainCollects, workerCollects =
+            printed:match("^channels%-ok\nchannel%-stress%-ok\t(%d+)\t(%a+)\t(%a+)\n$")
+        local collectsOk = stress.mode ~= 1 or (mainCollects == "true" and workerCollects == "true")
         assert(
-            stressedOk
-            and printed == ("channels-ok\nchannel-stress-ok\t%d\t%s\t%s\n"):format(stress.seeds, collects, collects),
+            stressedOk and seen == tostring(stress.seeds) and collectsOk,
             (
                 "the contract holds under collection mode %d, seeds %d to %d, in %ds of its %ds cap: %s"
             ):format(stress.mode, stress.first, stress.first + stress.seeds - 1, took, stress.cap, printed)
@@ -627,8 +628,9 @@ end
     local output, ranOk = run(dir, EXECUTABLE)
     assert(ranOk and output == "channels-ok\n", "channel waits cooperate and cancel: " .. output)
     output, ranOk = run(dir, EXECUTABLE .. " 1 4")
+    -- A minor collection may land inside collects(), so its values are free.
     assert(
-        ranOk and output == "channels-ok\nchannel-stress-ok\t4\tfalse\tfalse\n",
+        ranOk and output:match("^channels%-ok\nchannel%-stress%-ok\t4\t%a+\t%a+\n$"),
         "the stress cases hold unstressed: " .. output
     )
     stressRuns(dir)
