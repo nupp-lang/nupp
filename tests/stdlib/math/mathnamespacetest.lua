@@ -49,6 +49,7 @@ local LIBRARY_MATH = {
     {name = "atan", args = "0.5"},
     {name = "exp", args = "0.5"},
     {name = "log", args = "8.0"},
+    {name = "log", args = "8.0, 2.0"},
     {name = "fmod", args = "7.5, 2.0"},
 }
 
