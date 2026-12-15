@@ -166,8 +166,6 @@ These waits come from the specs themselves, and the stages keep them:
   stage.
 - `escape-guarded-exit-ready` in nupp-allocation-elimination needs
   `graph-function-compile` from graph-stage.
-- `frame-admission-agreement` checks the loader against the bytecode that
-  `derived-aot` derives.
 - `backend-quality` in nupp-native-runtime measures the owned backend that
   the graph-stage tasks compile through.
 - `target-parity` in nupp-native-runtime records GPU runs on the kernels
