@@ -64,9 +64,9 @@ local function choose(): boolean note("choose") return #noted < 4 end
 -- What running `body` as a function's does, with the functions `failures`
 -- names raising: each call in order, then its answer or that it raised.
 local function trace(body, failures, result)
-    local source = PRELUDE
-        .. "\nlocal function probe(): "
-        .. (result or "integer")
+    local source = PRELUDE .. "\nlocal function probe(): " .. (
+        result or "integer"
+    )
         .. "\n"
         .. body
         .. "\nend\n"
@@ -74,8 +74,7 @@ local function trace(body, failures, result)
         .. "    for word in name:gmatch(\"%a+\") do failing[word] = true end\n"
         .. "    local ok, value = pcall(function(): any\n"
         .. (
-            result
-            and "        local held = probe()\n        note(\"held\")\n        return nil\n"
+            result and "        local held = probe()\n        note(\"held\")\n        return nil\n"
             or "        return probe()\n"
         )
         .. "    end)\n"

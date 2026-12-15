@@ -165,19 +165,19 @@ function M.evaluatedUnitsVerifyAndSelect()
     local r = runtime()
     local context = r.built.session.module("nupp.runtime.core.context")
     for _, owner in ipairs(r.owners) do
-            local name = owner.scope.name .. "." .. owner.name
-            local item = r.resolved[name]
-            local ok, problem = pcall(graph.verify, item.graph)
-            assert(ok, name .. ": " .. tostring(problem))
-            local selected, why = pcall(
-                sink.compilerGraph,
-                item.graph,
-                owner.name,
-                owner,
-                r.resolved,
-                owner.nativeABI == "handler" and context or nil
-            )
-            assert(selected, name .. ": " .. tostring(why))
+        local name = owner.scope.name .. "." .. owner.name
+        local item = r.resolved[name]
+        local ok, problem = pcall(graph.verify, item.graph)
+        assert(ok, name .. ": " .. tostring(problem))
+        local selected, why = pcall(
+            sink.compilerGraph,
+            item.graph,
+            owner.name,
+            owner,
+            r.resolved,
+            owner.nativeABI == "handler" and context or nil
+        )
+        assert(selected, name .. ": " .. tostring(why))
     end
 end
 

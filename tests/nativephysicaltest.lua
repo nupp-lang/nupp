@@ -20,7 +20,10 @@ local function checked(source, path, moduleName)
     test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
     local env = environment.new(ROOT, {cache = false, nativeCompilerServices = false, config = {include = {"src"}}})
     for _, diagnostic in ipairs(
-        checker.check(parsed, path, env, {moduleName = moduleName, lints = {["unused-binding"] = "off"}})
+        checker.check(parsed, path, env, {
+            moduleName = moduleName,
+            lints = {["unused-binding"] = "off"}
+        })
     ) do
         assert(diagnostic.severity ~= "error", diagnostic.msg)
     end

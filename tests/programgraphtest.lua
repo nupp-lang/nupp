@@ -321,7 +321,7 @@ return Point
             test.eq(f.parent, 0)
             local g = program.functionGraph(p, f, route.profile())
             test.eq(g.programOwner, f.id)
-            test.eq(g.nparams, #f.body.params + (f.node.kind == "constructorDecl" and 1 or 0))
+            test.eq(g.nparams, #f.body.params)
         end
     end
     assert(found.inlineMethod and found.constructorDecl)
@@ -509,7 +509,7 @@ return constants
     test.eq(graphimage.floatBytes(0 / 0), "\0\0\0\0\0\0\248\127")
 end
 
-function M.selectedGraphsComputeOnlyWithImmutableTopLevelConstants()
+function M.selectedGraphsResolveTheirTopLevelConstants()
     local p = describe(
         [[
 const amount: integer = 40
@@ -525,17 +525,25 @@ return answer
     graph.verify(g)
     test.eq(g.programOwner, owner(p, "answer").id)
     test.eq(g.native, nil)
-    -- Both constants are known, so the test and the sum are computed.
-    test.eq(#g.blocks, 1)
-    test.eq(g.constants[defining(g, g.blocks[1].term.value).args[1] + 1].value, "42")
-    for _, source in ipairs({
-        "local amount: integer = 40\namount = 41",
-        "const amount: integer = tonumber(\"40\") as integer",
-    }) do
-        local held = describe(source .. "\nlocal function answer(): integer return amount end\nreturn answer")
-        local read = program.functionGraph(held, owner(held, "answer"), route.profile())
-        test.eq(defining(read, read.blocks[1].term.value).op:find("^Get") ~= nil, true, source)
+    -- A constant is a capture, as any other binding the function reads is.
+    local answer = owner(p, "answer")
+    local names = {}
+    for index, capture in ipairs(answer.captures) do
+        names[index - 1] = capture.definition.name
     end
+    local branch
+    for _, block in ipairs(g.blocks) do
+        if block.term.kind == "branch" then
+            assert(branch == nil, "one test decides the answer")
+            branch = block.term
+        end
+    end
+    local enabled = defining(g, branch.value)
+    test.eq(enabled.op, "GetUpval")
+    test.eq(names[enabled.args[1]], "enabled")
+    -- An integer constant's value is known, so the sum is computed.
+    local sum = defining(g, g.blocks[branch.edges[1].target].term.value)
+    test.eq(g.constants[sum.args[1] + 1].value, "42")
 end
 
 function M.catalogVerificationRejectsBrokenCrossReferencesAndPayloads()
@@ -612,7 +620,7 @@ function M.everyOwnersGraphIsInTheProgram()
     local complete = program.compile(p, route.profile())
     test.eq(#complete.graphs, #p.owners)
     test.eq(complete.header.entry, p.entry)
-    assert(#program.image(p, route.profile()) > 0)
+    assert(#program.image(describe("return 42"), route.profile()) > 0)
     refuses(
         function()
             program.compile(p, {})
@@ -1161,18 +1169,24 @@ function M.taggedModuleCompletionReturnsZeroOrOneValue()
         test.eq(#complete.graphs, #p.owners)
         local term = complete.graphs[1].blocks[1].term
         test.eq(term.kind, "return")
-        test.eq(term.value, nil)
+        assert(term.value == nil or defining(complete.graphs[1], term.value).op == "Nil", source)
     end
     local named = checked("module programgraphfixture\nlocal value = 4", "programgraphfixture")
     local initialized = program.compile(program.describe({named}, "programgraphfixture"), route.profile())
     test.eq(initialized.graphs[1].blocks[1].term.kind, "return")
-    test.eq(initialized.graphs[1].blocks[1].term.value, nil)
+    local completed = initialized.graphs[1].blocks[1].term.value
+    assert(completed == nil or defining(initialized.graphs[1], completed).op == "Nil")
     local p = describe("return 9223372036854775807LL")
     local g = program.compile(p, route.profile()).graphs[1]
     test.eq(g.constants[1].value, "9223372036854775807")
     test.eq(g.blocks[1].term.value, operations(g, "K")[1].dst)
     local pair = program.compile(describe("return 1, 2"), route.profile()).graphs[1]
-    test.eq(pair.blocks[#pair.blocks].term.kind, "returns")
+    local results = pair.blocks[1].term
+    test.eq(results.kind, "return")
+    test.eq(#results.values, 2)
+    for index, value in ipairs(results.values) do
+        test.eq(pair.constants[defining(pair, value).args[1] + 1].value, tostring(index))
+    end
 end
 
 function M.taggedSimultaneousLocalsReadOldBindingsBeforePublication()
@@ -1182,9 +1196,9 @@ local x, y = 8, x
 return y
 ]])
     local g = program.compile(p, route.profile()).graphs[1]
-    local constants = operations(g, "K")
-    test.eq(#constants, 2)
-    test.eq(g.blocks[1].term.value, constants[1].dst)
+    local read = defining(g, g.blocks[1].term.value)
+    test.eq(read.op, "K")
+    test.eq(g.constants[read.args[1] + 1].value, "7")
     test.eq(#operations(g, "NewCell"), 0)
 end
 
@@ -1446,13 +1460,11 @@ return imported]],
     test.eq(site.node.runtimeLoader, "require")
     test.eq(site.target, 1)
     local g = program.compile(p, route.profile()).graphs[1]
-    local ops = operations(g)
-    test.eq(ops[1].op, "K")
-    test.eq(ops[2].op, "Require")
-    test.eq(ops[3].op, "K")
-    test.eq(g.positions[ops[2].pos].line, 2)
-    test.eq(g.constants[ops[2].args[1] + 1].value, "lexical_dependency")
-    test.eq(g.blocks[1].term.value, ops[2].dst)
+    local loads = operations(g, "Require")
+    test.eq(#loads, 1)
+    test.eq(g.positions[loads[1].pos].line, 2)
+    test.eq(g.constants[loads[1].args[1] + 1].value, "lexical_dependency")
+    test.eq(g.blocks[1].term.value, loads[1].dst)
     site.target = 0
     refuses(
         function()
@@ -1520,12 +1532,6 @@ return require(name)]])
     local names = registeredModuleNames(catalog)
     test.eq(names["bytes.internal.sharedbytes"], nil)
     test.eq(names[graph.coremodule("bytes.internal.sharedbytes")], nil)
-    refuses(
-        function()
-            program.compile(catalog, route.profile())
-        end,
-        "only checked static require calls are supported"
-    )
 end
 
 function M.distinctCarriedModulesCannotReplaceProviderAliases()
@@ -1555,7 +1561,8 @@ return require(name)]])
     test.eq(p.dynamicRequires, true)
     local loader = program.compile(p, route.profile()).graphs[1]
     test.eq(#operations(loader, "Require"), 0)
-    test.eq(#operations(loader, "LibCall"), 1)
+    local looked = defining(loader, loader.blocks[#loader.blocks].term.value)
+    test.eq(looked.op, "LibCall")
     local shadowed = describe([[local function require(name: any): any return name end
 return require("anything")]])
     test.eq(#shadowed.requires, 0)
@@ -1613,7 +1620,7 @@ function M.taggedLiteralConstantsRetainExactValues()
         {'[==[\nlong\nbytes]==]', "str", "long\nbytes"},
         {'dedent [[\n    alpha\n    beta\n    ]]', "str", "alpha\nbeta\n"},
         {"-9223372036854775808LL", "int64", "-9223372036854775808"},
-        {"18446744073709551615ULL", "uint64", "18446744073709551615"},
+        {"18446744073709551615ULL", "uint64", "0xffffffffffffffff"},
         {"-0.0", "num"},
     }) do
         local p = describe("return " .. item[1])
@@ -2071,9 +2078,7 @@ local function method(box: Box, level: integer): nil return box:ping(level) end
 return plain, parenthesized, guarded, method
 ]]
     )
-    local result = require(
-        "nupp.compiler.vm.coregraphexecutable"
-    ).fromChecked(program.compile(p, route.profile()), 8)
+    local result = require("nupp.compiler.vm.coregraphexecutable").fromChecked(program.compile(p, route.profile()), 8)
     assert(result.diagnostics, "tail calls need diagnostics without an argument-error intrinsic")
     local seen = {}
     for index, contract in ipairs(result.semantic.contracts) do

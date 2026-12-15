@@ -201,15 +201,24 @@ function M.nonEscapingRecordsLoseTheirAllocation()
     })
     -- The pass is what removed them: without it the evaluator's graph
     -- allocates the record.
-    local kept = program.compile(
-        recordfactory.describe({checked(SOURCE)}, NAME),
-        route.profile({keepRecords = true})
-    )
+    local kept = program.compile(recordfactory.describe({checked(SOURCE)}, NAME), route.profile({keepRecords = true}))
     test.eq(graphops.count(graphops.named(kept, NAME).local_sum, "NewTable"), 1)
 end
 
 -- How many operations and blocks each function's graph may hold.
-local SIZES = {sum = {5, 1}, local_sum = {9, 1}, aliased = {13, 1}, checked_store = {18, 1}, publish = {14, 1}, method = {17, 4}, distinct = {16, 1}, tables = {29, 1}, chosen = {27, 8}, pick = {14, 4}, stored = {15, 4}}
+local SIZES = {
+    sum = {5, 1},
+    local_sum = {9, 1},
+    aliased = {13, 1},
+    checked_store = {18, 1},
+    publish = {14, 1},
+    method = {17, 4},
+    distinct = {16, 1},
+    tables = {29, 1},
+    chosen = {27, 8},
+    pick = {14, 4},
+    stored = {15, 4}
+}
 
 function M.graphsStayNoLargerThanRecorded()
     for name, g in pairs(graphops.named(fixture.built, NAME)) do

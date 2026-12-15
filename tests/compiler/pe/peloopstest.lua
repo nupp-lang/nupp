@@ -74,7 +74,21 @@ function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
 end
 
 -- How many operations each loop's graph may hold.
-local SIZES = {sum = 8, countdown = 14, halves = 7, odd = 14, kept = 25, edge = 10, none = 11, listed = 15, keyed = 13, iterated = 13, strided = 24, falling = 27, leaping = 21}
+local SIZES = {
+    sum = 8,
+    countdown = 14,
+    halves = 7,
+    odd = 14,
+    kept = 25,
+    edge = 10,
+    none = 11,
+    listed = 15,
+    keyed = 13,
+    iterated = 13,
+    strided = 24,
+    falling = 27,
+    leaping = 21
+}
 
 function M.loopsStayNoLargerThanRecorded()
     local graphs = graphops.named(built, NAME)
@@ -109,7 +123,11 @@ end
 -- A step the evaluator knows settles the loop's direction: no test of the
 -- step's sign or of zero is left in the graph.
 function M.knownStepsLeaveOneDirection()
-    graphops.hold(graphops.named(built, NAME), {"branch", "Lt", "Le", "Eq"}, {strided = "4 1 2 0", falling = "4 3 0 0", leaping = "3 1 2 0"})
+    graphops.hold(graphops.named(built, NAME), {"branch", "Lt", "Le", "Eq"}, {
+        strided = "4 1 2 0",
+        falling = "4 3 0 0",
+        leaping = "3 1 2 0"
+    })
 end
 
 return M

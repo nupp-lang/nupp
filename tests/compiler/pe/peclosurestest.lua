@@ -73,7 +73,16 @@ end
 -- A captured variable something writes is shared through a cell, and one only
 -- read is copied in.
 function M.writtenCapturesAreCells()
-    graphops.hold(graphops.named(built, NAME), {"NewCell", "GetCell", "SetCell", "Closure"}, {adder = "1 0 0 1", counter = "1 0 0 1", factorial = "1 1 1 1", tally = "1 1 0 1", guarded = "2 3 0 1", ordered = "2 3 1 2", inner = "2 1 0 1", metered = "1 4 0 2"})
+    graphops.hold(graphops.named(built, NAME), {"NewCell", "GetCell", "SetCell", "Closure"}, {
+        adder = "1 0 0 1",
+        counter = "1 0 0 1",
+        factorial = "1 1 1 1",
+        tally = "1 1 0 1",
+        guarded = "2 3 0 1",
+        ordered = "2 3 1 2",
+        inner = "2 1 0 1",
+        metered = "1 4 0 2"
+    })
 end
 
 -- All-known interpretation of the core form answers what the core runs,

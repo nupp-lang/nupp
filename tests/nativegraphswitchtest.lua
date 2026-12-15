@@ -59,7 +59,14 @@ local function refuse(text, message)
     for _, item in ipairs(diagnostics) do
         assert(item.severity ~= "error", item.code .. ": " .. item.msg)
     end
-    local ok, problem = pcall(units.graph, assert(owners.dispatch), unitoptions.of(assert(owners.dispatch), {abi = "leaf"}), native)
+    local ok, problem = pcall(
+        units.graph,
+        assert(owners.dispatch),
+        unitoptions.of(assert(owners.dispatch), {
+            abi = "leaf"
+        }),
+        native
+    )
     assert(not ok and tostring(problem):find(message, 1, true), tostring(problem))
 end
 

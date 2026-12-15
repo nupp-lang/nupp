@@ -460,11 +460,9 @@ function M.aGraphOfMoreBlocksThanACoreGraphCarriesIsRefused()
     test.eq(refusedAt(blocks), nil, "as many as it may carry")
     test.eq(
         refusedAt(blocks - 1),
-        "evaluate: unsupported function of "
-        .. blocks
-        .. " blocks (at most "
-        .. (blocks - 1)
-        .. "); split it into smaller functions",
+        "evaluate: unsupported function of " .. blocks .. " blocks (at most " .. (
+            blocks - 1
+        ) .. "); split it into smaller functions",
         "one more"
     )
 end
@@ -495,10 +493,11 @@ function M.aGraphAGateRefusesFailsTheCompile()
     evaluate.ownerGraph = real
     test.eq(ok, false)
     assert(
-        tostring(problem):find(
-            "^the compiler failed to build function `late`, a fault of the compiler and not of the program: "
-            .. "graph refused: 1 checked require sites have no Require at =perouteuser.nupp:%d+:%d+$"
-        ),
+        tostring(problem)
+            :find(
+                "^the compiler failed to build function `late`, a fault of the compiler and not of the program: "
+                .. "graph refused: 1 checked require sites have no Require at =perouteuser.nupp:%d+:%d+$"
+            ),
         problem
     )
 end

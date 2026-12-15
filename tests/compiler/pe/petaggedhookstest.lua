@@ -94,7 +94,12 @@ function M.libraryLoopsGoRound()
     for _, name in ipairs({"descending", "upper", "renamed", "digits"}) do
         test.eq(backEdges(graphs[name]), 1, name .. " back edges")
     end
-    graphops.hold(graphs, {"LibCall", "GetIdx", "SetIdx", "invoke"}, {descending = "3 6 4 1", upper = "3 2 1 1", renamed = "3 6 1 0", digits = "3 2 1 1"})
+    graphops.hold(graphs, {"LibCall", "GetIdx", "SetIdx", "invoke"}, {
+        descending = "3 6 4 1",
+        upper = "3 2 1 1",
+        renamed = "3 6 1 0",
+        digits = "3 2 1 1"
+    })
 end
 
 -- A guarded operation branches: the zero step's refusal and the exact chain's
@@ -125,7 +130,7 @@ end
 -- no checked owner.
 function M.aBindingTheTargetNeverAnswersIsNotBuilt()
     local chunk = require("nupp.compiler.vm.corechunk")
-        local source = [[module scalarcapability
+    local source = [[module scalarcapability
 local array = table.Array
 local simd = require("simd")
 local calls: integer = 0

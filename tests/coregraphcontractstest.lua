@@ -78,7 +78,7 @@ return pick(true, nil)
     local scalar = contracts.normalize(
         source(
             "local function identity(value: own.SelfContained<boolean>): boolean return value end\n"
-                .. "return identity(true)"
+            .. "return identity(true)"
         )
     )
     test.eq(scalar.signatures[scalar.catalog[2].signature + 1].params[1], "boolean")

@@ -272,9 +272,7 @@ export function boolean(value: boolean): boolean return value end
 ]],
         "recordcallabletransport"
     )
-    local compiled = require(
-        "nupp.compiler.vm.programgraph"
-    ).compile(p, require("nupp.compiler.pe.route").profile())
+    local compiled = require("nupp.compiler.vm.programgraph").compile(p, require("nupp.compiler.pe.route").profile())
     local code = require("nupp.compiler.vm.coregraphexecutable").fromChecked(compiled, 8)
     local constructors, scalar = 0, {}
     for _, owner in ipairs(code.semantic.catalog) do

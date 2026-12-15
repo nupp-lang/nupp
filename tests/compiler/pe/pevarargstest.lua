@@ -1,9 +1,9 @@
--- Varargs and multiple results through the partial evaluator: every function
--- of the core guest fixture is variadic, reads `...`, or ends a list in a
--- call whose every result the list takes, and the evaluator builds each one
--- into the tagged guest graph, reading the pack of extra arguments and
--- spreading it. The core runs the fixture
--- (tests/core/guests/run.lua, case peVarargs), `select('#', ...)` and trailing nils included.
+-- Varargs and multiple results through the partial evaluator: every function of the
+-- core guest fixture is variadic, reads `...`, or ends a list in a call whose every
+-- result the list takes, and the evaluator builds each one into the tagged guest graph,
+-- reading the pack of extra arguments and spreading it. The core runs the fixture
+-- (tests/core/guests/run.lua, case peVarargs), `select('#', ...)` and trailing nils
+-- included.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -70,11 +70,23 @@ function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
     semantic.semantic(contracts.normalize(built, 8))
 end
 
--- Each `...` value is an index of the pack, which the last parameter is, and each spread a library call or
--- a call whose last argument the pack is.
+-- Each `...` value is an index of the pack, which the last parameter is, and each
+-- spread a library call or a call whose last argument the pack is.
 function M.thePackIsIndexedAndSpread()
     local graphs = graphops.named(built, NAME)
-    graphops.hold(graphs, {"GetIdx", "LibCall", "invoke"}, {count = "1 0 0", firstOf = "1 0 0", one = "1 0 0", pair = "2 0 0", all = "0 0 0", prefixed = "0 0 0", sum = "3 3 0", forward = "0 0 2", from = "0 1 1", named = "1 1 0", ones = "0 0 0"})
+    graphops.hold(graphs, {"GetIdx", "LibCall", "invoke"}, {
+        count = "1 0 0",
+        firstOf = "1 0 0",
+        one = "1 0 0",
+        pair = "2 0 0",
+        all = "0 0 0",
+        prefixed = "0 0 0",
+        sum = "3 3 0",
+        forward = "0 0 2",
+        from = "0 1 1",
+        named = "1 1 0",
+        ones = "0 0 0"
+    })
     local parameters = {count = 1, firstOf = 1, one = 1, pair = 1, all = 1, prefixed = 2, sum = 1, from = 2}
     for name, count in pairs(parameters) do
         test.eq(graphs[name].nparams, count, name .. " parameters")

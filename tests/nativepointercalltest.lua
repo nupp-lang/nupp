@@ -1416,7 +1416,9 @@ end
                     for index = 1, 2 do
                         test.eq(g.exactTypes[block.args[at][index]], name == "signed" and "int64" or "uint64")
                     end
-                elseif op == "NativeConstant" and block.args[at][1] == "0x8000000000000000" then
+                elseif op == "NativeConstant"
+                    and (block.args[at][1] == "0x8000000000000000" or block.args[at][1] == "9223372036854775808")
+                then
                     highBit = true
                 end
             end

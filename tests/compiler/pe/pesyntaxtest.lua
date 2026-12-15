@@ -117,7 +117,24 @@ end
 -- What each construct among other operands becomes.
 function M.operandsAreStagedInOrder()
     local graphs = graphops.named(built, NAME)
-    graphops.hold(graphs, {"blocks", "LibCall", "invoke", "GetIdx", "branch", "Eq"}, {safeField = "3 0 0 1 1 1", safeKey = "3 0 0 1 1 1", safeComputed = "4 0 1 1 1 1", safeCalled = "4 0 1 0 1 1", safeSummed = "4 0 1 1 1 1", safeClosed = "4 0 1 1 1 1", safeEffects = "7 0 2 1 2 2", safeResults = "4 0 1 0 1 1", interpolated = "1 6 0 0 0 0", dedented = "1 0 0 0 0 0", folded = "1 0 0 0 0 0", namedArea = "2 0 1 0 0 0", plucked = "2 0 1 2 0 0", pluckedPath = "2 0 1 3 0 0", guarded = "8 0 0 0 3 1", exits = "5 0 2 1 1 0"})
+    graphops.hold(graphs, {"blocks", "LibCall", "invoke", "GetIdx", "branch", "Eq"}, {
+        safeField = "3 0 0 1 1 1",
+        safeKey = "3 0 0 1 1 1",
+        safeComputed = "4 0 1 1 1 1",
+        safeCalled = "4 0 1 0 1 1",
+        safeSummed = "4 0 1 1 1 1",
+        safeClosed = "4 0 1 1 1 1",
+        safeEffects = "7 0 2 1 2 2",
+        safeResults = "4 0 1 0 1 1",
+        interpolated = "1 6 0 0 0 0",
+        dedented = "1 0 0 0 0 0",
+        folded = "1 0 0 0 0 0",
+        namedArea = "2 0 1 0 0 0",
+        plucked = "2 0 1 2 0 0",
+        pluckedPath = "2 0 1 3 0 0",
+        guarded = "8 0 0 0 3 1",
+        exits = "5 0 2 1 1 0"
+    })
     -- An optional read tests its receiver once, as the profile's `isNil`.
     graphops.hold(graphs, {"Not", "Nil"}, {safeField = "1 2", safeKey = "1 2", safeComputed = "1 2"})
 end
@@ -144,11 +161,14 @@ function M.sendableClosuresAreMadeAsTheProfileMakesThem()
         .. "export const result = handed(\"a\") .. prefixed(\"b\")(\"c\") .. plain(\"d\")\n"
 
     local lanes = program.compile(
-        recordfactory.describe(checkedSources({
-            {name = "nupp.runtime.workerlanes", path = "=workerlanes.nupp", text = LANES},
-            {name = "pesendablejobs", path = "=pesendablejobs.nupp", text = JOBS},
-            {name = "pesendable", path = "=pesendable.nupp", text = ENTRY}
-        }), "pesendable"),
+        recordfactory.describe(
+            checkedSources({
+                {name = "nupp.runtime.workerlanes", path = "=workerlanes.nupp", text = LANES},
+                {name = "pesendablejobs", path = "=pesendablejobs.nupp", text = JOBS},
+                {name = "pesendable", path = "=pesendable.nupp", text = ENTRY}
+            }),
+            "pesendable"
+        ),
         route.profile()
     )
     local functions, calls = 0, 0
@@ -171,7 +191,12 @@ function M.aKnownOrExitAmongOperandsStillBranches()
         .. "    return x * y\nend\n\nlocal function stays(): integer?\n    local some: integer? = 5\n\n"
         .. "    return area(2, some or return)\nend\n\nexport const result = stays()\n"
     local known = program.compile(
-        recordfactory.describe(checkedSources({{name = "peknownexit", path = "=peknownexit.nupp", text = source}}), "peknownexit"),
+        recordfactory.describe(
+            checkedSources({
+                {name = "peknownexit", path = "=peknownexit.nupp", text = source}
+            }),
+            "peknownexit"
+        ),
         route.profile()
     )
     for index, owner in ipairs(known.catalog.owners) do

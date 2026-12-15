@@ -172,13 +172,15 @@ function M.reservesALongProvenArrayOnTheTaskDataStack()
         elements[index] = index % 2 == 0 and "left" or "right"
     end
     local input = checked(
-        ([[
+        (
+            [[
 local function compute(key: any, left: any, right: any): any
     local items: {any} = {%s}
     return items[key]
 end
 return compute(1, 17, 31)
-]]):format(table.concat(elements, ", ")),
+]]
+        ):format(table.concat(elements, ", ")),
         route.profile()
     )
     local owner = program.select(input.catalog, "core_executable", "compute")
@@ -214,7 +216,8 @@ function M.keepsALongArrayThatMayEscapeOnTheHeap()
         elements[index] = "item"
     end
     local input = checked(
-        ([[
+        (
+            [[
 local function compute(key: any, item: any, observe: function({any}): nil): any
     local items: {any} = {%s}
     observe(items)
@@ -225,18 +228,22 @@ local function kept(key: any, item: any): any
     return items[key]
 end
 return compute(1, 17, function(_: {any}): nil end), kept(1, 17)
-]]):format(table.concat(elements, ", "), table.concat(elements, ", ")),
+]]
+        ):format(table.concat(elements, ", "), table.concat(elements, ", ")),
         route.profile()
     )
     local functions = executable.fromChecked(input, 8).functions
+
     local function counts(name)
         local owner = program.select(input.catalog, "core_executable", name)
         local found = {}
         for _, instruction in ipairs(functions[owner.id + 1].instructions) do
             found[instruction[1]] = (found[instruction[1]] or 0) + 1
         end
+
         return found
     end
+
     local escaping = counts("compute")
     assert(not escaping.DataNew and not escaping.DataGet)
     test.eq(escaping.NewTable, 1)

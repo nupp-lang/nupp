@@ -16,7 +16,7 @@ when the evaluator runs.
 | Known when the evaluator runs | Result | Replaces |
 | --- | --- | --- |
 | Everything | The value: interpretation | `comptime/` evaluation, const specialization |
-| The program, at build time | A graph of each function: the compiler | The hand-written lowering in `vm/`, starting with `functiongraph` |
+| The program, at build time | A graph of each function: the compiler | The hand-written lowering in `vm/` |
 | Only the opcode | One graph per handler: the interpreter | Hand-maintained handler semantics |
 | The handlers and a function's bytecode | A native graph of the function: compiled code, ahead of time or at run time | Generated C, copy-and-patch stitching and a hand-written guest lowering |
 | The same, a profile and the loaded plugins | Native graphs that speculate on call targets and hot paths, with exits: the JIT | Separate metamethod, shape and OSR tiers |
@@ -618,8 +618,7 @@ current speeds.
   keep it at a hand-written lowerer's cost. No environment is copied per
   branch.
 - **Measured from the first commit.** Evaluator time per module is reported
-  beside `functiongraph`'s on the same functions, through the existing check
-  timing, so a slow rule shows up in the commit that adds it.
+  through the existing check timing, so a slow rule shows up in the commit that adds it.
 - **The run-time compiler is compiled ahead of time.** A program that
   compiles at run time carries the graph stage and the backend as
   ahead-of-time compiled guest code and runs them on a worker (D11), so a
@@ -634,7 +633,7 @@ current speeds.
   failures to committed regression cases.
 - An oracle independent of the evaluator guards against a wrong rule that
   interpretation and compilation share: reference Lua 5.5 for the Lua subset,
-  and `functiongraph` while both exist.
+  and recorded answers, worked out from the source, for the rest.
 
 ### Small
 
@@ -650,33 +649,20 @@ tests. Exceeding one triggers a design review before more code lands.
 
 ### Migration
 
-The evaluator lands beside `functiongraph` and takes over one construct at a
-time. From `pe-route-functions` on, the real build sends every function the
-evaluator supports through it, and each later compiler task deletes
-`functiongraph`'s handling of the constructs it moves, so
-`derived-aot-delete` is the last deletion rather than a single switch. A construct moves when its graphs verify, its results agree with the
-lowerer and with interpretation, its graphs are no larger, and its compile
-time is no slower, all on the same corpus. The lowerer's handling of a
-construct is deleted when the evaluator owns it, so a pause at any point
-leaves both halves working.
+The evaluator is the only lowering. It builds every user function, every
+module initializer and every native unit of the runtime, the units of a
+closed final frame construction among them, and no route falls back to
+another.
 
-`functiongraph` is the only other lowering left. The legacy lowerer and
-emitter, the CLIF text lowerer and the kernel and GPU emitters are deleted,
-and every build lowers through the evaluator first. The evaluator builds
-every native unit of the runtime, and a unit it refuses is an error that
-names the unit. The evaluator also builds every user function
-`functiongraph` builds in this repository's tests, library, examples and
-benchmarks. `functiongraph` still builds the units of a closed final frame
-construction, and `derived-aot-delete` removes it once they go through the
-evaluator.
+A construct the evaluator refuses is a compile error at its source position
+that names the function and the construct. A unit of the runtime it refuses
+is an error that names the unit. So a construct the checker accepts and the
+evaluator cannot build is a defect of the evaluator, and its fix adds the
+program as a regression case.
 
-The compiler this tree builds sends none of its own functions or
-initializers to `functiongraph` when it builds the tree: the route summary
-(`build/reports/evaluator/corecompiler.json`) and the fixpoint's second and
-third stages record 0 through `functiongraph`. Only the first stage, which
-the pinned seed's compiler builds, reaches the fallback in `programgraph`
-for the core compiler. What keeps the fallback live is the pinned seed and
-the diagnostics of the user programs both lowerings refuse.
+The pinned seed's compiler has its own lowering, so a self-build's first
+stage lowers this tree with the seed's and its later stages with the
+evaluator. The tree may use only constructs the seed's compiler builds.
 
 ### Retiring legacy opcodes
 
@@ -874,7 +860,7 @@ The compiler, the stitched baseline and the derived interpreter need only
 the evaluator foundation, so they run side by side. The compiler's last
 steps are one phase each after `pe-tiers`, since each is one PR: the unit
 routes (`derived-aot-units-pointers`, `derived-aot-units-proofs`,
-`units-proofs-heap-services`), the deletion of `functiongraph`
+`units-proofs-heap-services`), the deletion of the hand-written lowering
 (`derived-aot-delete`), the loader (`derived-aot-cold-load`) and
 compile-time evaluation (`pe-comptime`).
 
@@ -1021,7 +1007,7 @@ A group is ticked once every task under it is.
 - [x] `units-proofs-heap-services` Build the reviewed heap services through the evaluator (**PHASE**)
   - The reviewed source list in `nupp.compiler.vm.nativeservice` names every module the runtime's current service closure reaches, so the reviewed catalog builds.
   - `peunitstest` builds the reviewed heap services (`nativeframecontract.buildHeapServices`) from a snapshot the test writes in process, and every owner it issues is the evaluator's and verifies.
-- [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph` (**PHASE**)
+- [x] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph` (**PHASE**)
   - Every user function and every native unit of the runtime lowers through the evaluator and no route refuses.
   - A watched chunk reports the top level changed when the value of a top-level local nothing reads is edited, as the `functiongraph` build did, and reports no change for a rename of one.
   - `vm/functiongraph.nupp`, `vm/lower.nupp`, `programgraph`'s fallback to `functiongraph.compile` and `nativegraph.compile` are deleted.

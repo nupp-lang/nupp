@@ -64,6 +64,7 @@ end
 -- All-known interpretation of the core form answers what the core runs.
 function M.interpretationAnswersTheFixture()
     local core = coreform.desugar(inputs[2].parsed.root, ENTRY.path)
+
     local function run(name, ...)
         local results = interpret.run(core, name, table.pack(...))
         return table.unpack(results, 1, results.n)

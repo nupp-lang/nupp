@@ -1,7 +1,7 @@
--- The differential with no skip list (differential.lua): each chunk and
--- module instance of differentialcases.lua, held to what Lua answers for it;
--- and each generated program under each option set, compiled by the graph stage and run on the
--- interpreter, on arm64, the one host the graph stage runs on.
+-- The differential with no skip list (differential.lua): each chunk and module instance
+-- of differentialcases.lua, held to what Lua answers for it; and each generated program
+-- under each option set, compiled by the graph stage and run on the interpreter, on
+-- arm64, the one host the graph stage runs on.
 --
 -- An ordinary suite run, with none of the settings below, runs the chunks
 -- and module instances for 10 s. CI's Differential job runs every kind,

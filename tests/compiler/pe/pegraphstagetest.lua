@@ -300,7 +300,11 @@ local function resolver(s)
                 local module = s.build.session.module(declaration.moduleName)
                 local owner = module.exports[declaration.name] or module.functions[declaration.name]
                 local ok, g = pcall(function()
-                    return units.graph(owner, service.options(s.build.catalog, owner), require("nupp.compiler.vm.nativegraph"))
+                    return units.graph(
+                        owner,
+                        service.options(s.build.catalog, owner),
+                        require("nupp.compiler.vm.nativegraph")
+                    )
                 end)
                 made[key] = ok and g or false
                 if not ok then
@@ -329,7 +333,11 @@ local function effects(s)
                     local ok, callee = pcall(function()
                         local module = s.build.session.module(d.moduleName)
                         local owner = module.exports[d.name] or module.functions[d.name]
-                        return units.graph(owner, service.options(s.build.catalog, owner), require("nupp.compiler.vm.nativegraph"))
+                        return units.graph(
+                            owner,
+                            service.options(s.build.catalog, owner),
+                            require("nupp.compiler.vm.nativegraph")
+                        )
                     end)
                     if ok then
                         out[key] = graphstage.summarize(callee) or false

@@ -273,6 +273,14 @@ local function sourceOf(g, call, value)
             return call.edges[1].args[index - offset]
         end
     end
+    -- One made before the call is read past it as it is.
+    for _, block in ipairs(g.blocks) do
+        for _, made in ipairs(block.dst) do
+            if made == value then
+                return value
+            end
+        end
+    end
     error("missing carried fixture value")
 end
 
@@ -576,10 +584,35 @@ function M.closedGuestFixtureRetainsOuterComparisonAcrossLogicalRHS()
     graph.verify(g)
     graph.prune(g)
     graph.verify(g)
-    assert(#calls(g) == 0 and #g.blocks > 1)
-    local comparison = operations(g, "ICmpEq")
-    assert(#comparison == 2)
-    assert(comparison[2].args[1] ~= operations(g, "ICmpSLt")[1].dst, "outer comparison did not reload its computed lhs")
+    -- Its one variable is known, so the fixture's answer is computed.
+    assert(#g.blocks == 1 and g.blocks[1].term.value == constant(g, "42"))
+    p = checked((source:gsub("answer%(%): integer\n    local n: integer = 4", "answer(n: integer): integer")))
+    owner = program.select(p, "callfront_fixture", "First.answer")
+    g = program.ownerGraph(p, owner, route.profile())
+    graph.verify(g)
+    graph.prune(g)
+    graph.verify(g)
+    assert(#calls(g) == 0 and #operations(g, "Lt") == 2 and #operations(g, "Eq") == 2)
+    -- The comparison before the branch reaches the one after it on each path.
+    local first, outer = operations(g, "Lt")[1].dst, operations(g, "Eq")[2]
+    local joined
+    for _, block in ipairs(g.blocks) do
+        for index, param in ipairs(block.params) do
+            if param == outer.args[1] then
+                joined = {id = block.id, index = index}
+            end
+        end
+    end
+    local paths = 0
+    for _, block in ipairs(g.blocks) do
+        for _, edge in ipairs(block.term.edges) do
+            if joined and edge.target == joined.id then
+                assert(edge.args[joined.index] == first, "the outer comparison lost its computed left operand")
+                paths = paths + 1
+            end
+        end
+    end
+    assert(joined and paths == 2 or not joined and outer.args[1] == first)
 end
 
 function M.coreClocksUseTheSharedTimerProvider()

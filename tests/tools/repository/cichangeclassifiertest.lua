@@ -774,16 +774,8 @@ end
 function M.eachKindOfChangeSelectsExactlyWhatCanObserveIt()
     local suites = {"fast-checks", "linux-integration"}
     local kinds = {
-        compiler = {
-            "src/nupp/compiler/check/callexpr.nupp",
-            {"fixpoint", "gpu-linux", "gpu-windows"},
-            {"docs-site"}
-        },
-        runtime = {
-            "src/nupp/runtime/scheduler.nupp",
-            {"fixpoint", "gpu-linux", "gpu-windows"},
-            {"docs-site"}
-        },
+        compiler = {"src/nupp/compiler/check/callexpr.nupp", {"fixpoint", "gpu-linux", "gpu-windows"}, {"docs-site"}},
+        runtime = {"src/nupp/runtime/scheduler.nupp", {"fixpoint", "gpu-linux", "gpu-windows"}, {"docs-site"}},
         browser = {
             "runtime/wasm/loader.mjs",
             {"fixpoint", "windows-integration", "gpu-linux", "gpu-windows"},
@@ -796,11 +788,7 @@ function M.eachKindOfChangeSelectsExactlyWhatCanObserveIt()
             {"fixpoint", "windows-integration", "macos-integration", "gpu-linux", "gpu-windows"},
             {}
         },
-        harness = {
-            "tests/tools/test/runnertest.lua",
-            {},
-            {"fixpoint", "gpu-linux", "gpu-windows", "docs-site"}
-        },
+        harness = {"tests/tools/test/runnertest.lua", {}, {"fixpoint", "gpu-linux", "gpu-windows", "docs-site"}},
         workflow = {
             ".github/workflows/compiler.yml",
             {"fixpoint", "macos-integration", "gpu-linux", "gpu-windows"},
@@ -1118,7 +1106,14 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
     for _, entry in ipairs(subset) do
         titles[entry.name:gsub("^Windows x64 / ", ""):gsub(" %d+/%d+$", "")] = true
     end
-    for _, title in ipairs({"native gates", "native preflight", "runner", "worker channels", "process", "bundle cases"}) do
+    for _, title in ipairs({
+        "native gates",
+        "native preflight",
+        "runner",
+        "worker channels",
+        "process",
+        "bundle cases"
+    }) do
         test(titles[title], "the subset runs " .. title)
     end
     for _, entry in ipairs(full) do

@@ -900,7 +900,10 @@ function M.temporariesInAConditionAreRefused()
     local ok, problem = pcall(compiled, body)
     test(not ok, "built")
     assert(
-        tostring(problem):find("^cannot compile function `testing`: unsupported function that acquires cleanups: owning temporary in a condition at [^ ]+:%d+:%d+$"),
+        tostring(problem)
+            :find(
+                "^cannot compile function `testing`: unsupported function that acquires cleanups: owning temporary in a condition at [^ ]+:%d+:%d+$"
+            ),
         tostring(problem)
     )
 end

@@ -81,8 +81,16 @@ end
 
 local function compile(text, name)
     local owners = checked(PRELUDE .. text)
-    local g = units.graph(owners[name or "read"], unitoptions.of(owners[name or "read"], {abi = "leaf", physicalTarget = TARGET}), profile)
+    local g = units.graph(
+        owners[name or "read"],
+        unitoptions.of(owners[name or "read"], {
+            abi = "leaf",
+            physicalTarget = TARGET
+        }),
+        profile
+    )
     G.verify(g)
+
     return g, owners
 end
 
@@ -750,8 +758,16 @@ end
 -- These fixtures bring their own requires, so they compile without PRELUDE.
 local function compileLocal(text, name)
     local owners = checked(text)
-    local g = units.graph(owners[name or "read"], unitoptions.of(owners[name or "read"], {abi = "leaf", physicalTarget = TARGET}), profile)
+    local g = units.graph(
+        owners[name or "read"],
+        unitoptions.of(owners[name or "read"], {
+            abi = "leaf",
+            physicalTarget = TARGET
+        }),
+        profile
+    )
     G.verify(g)
+
     return g, owners
 end
 

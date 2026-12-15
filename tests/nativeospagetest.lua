@@ -302,10 +302,9 @@ end
 function M.unmapStatusIsAVisibleCallResultAndScopeWrite()
     local modules = {}
     for _, name in ipairs({"pagemappings", "hostpages"}) do
-        modules[#modules + 1] = {
-            moduleName = "nupp.runtime.core." .. name,
-            path = ROOT .. "/src/nupp/runtime/core/" .. name .. ".nupp"
-        }
+        modules[
+            #modules + 1
+        ] = {moduleName = "nupp.runtime.core." .. name, path = ROOT .. "/src/nupp/runtime/core/" .. name .. ".nupp"}
     end
     local session = unit.session(ROOT, modules, TARGET)
     local functions = session.module("nupp.runtime.core.pagemappings").functions

@@ -157,7 +157,11 @@ local function derived()
                 local module = build.session.module(declaration.moduleName)
                 local owner = module.exports[declaration.name] or module.functions[declaration.name]
 
-                return units.graph(owner, service.options(build.catalog, owner), require("nupp.compiler.vm.nativegraph"))
+                return units.graph(
+                    owner,
+                    service.options(build.catalog, owner),
+                    require("nupp.compiler.vm.nativegraph")
+                )
             end)
             made[key] = ok and g or false
         end
@@ -675,7 +679,9 @@ function M.measuredLoops()
     rows[#rows + 1] = table.concat(longest)
     rows[#rows + 1] = table.concat(code)
     rows[#rows + 1] = ""
-    rows[#rows + 1] = "| bytecode instructions | instructions | allocate ms | allocate us per instruction | compile ms |"
+    rows[
+        #rows + 1
+    ] = "| bytecode instructions | instructions | allocate ms | allocate us per instruction | compile ms |"
     rows[#rows + 1] = "| ---: | ---: | ---: | ---: | ---: |"
     local counted = {}
     for count in pairs(sizes) do

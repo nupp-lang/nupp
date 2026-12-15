@@ -279,7 +279,9 @@ local function lowered(path, name, covered, source)
         local catalog = require(
             "helpers.recordfactory"
         ).describe({{name = name, path = path, parsed = result, diagnostics = {}}}, name)
-        local graphs = require("nupp.compiler.vm.programgraph").compile(catalog, require("nupp.compiler.pe.route").profile())
+        local graphs = require(
+            "nupp.compiler.vm.programgraph"
+        ).compile(catalog, require("nupp.compiler.pe.route").profile())
         local executable = require("nupp.compiler.vm.coregraphexecutable").fromChecked(graphs, version)
 
         return require("nupp.compiler.vm.coreartifact").chunk(executable)

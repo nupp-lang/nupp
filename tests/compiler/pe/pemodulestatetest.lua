@@ -75,7 +75,14 @@ end
 
 -- Module state is read and written through the module's cells.
 function M.stateIsReadThroughItsCells()
-    graphops.hold(graphops.named(built, NAME), {"GetCell", "SetCell", "NewCell"}, {bump = "2 1 0", current = "1 0 0", scaled = "1 0 0", remember = "3 0 0", stepped = "1 0 0", boxed = "1 0 0"})
+    graphops.hold(graphops.named(built, NAME), {"GetCell", "SetCell", "NewCell"}, {
+        bump = "2 1 0",
+        current = "1 0 0",
+        scaled = "1 0 0",
+        remember = "3 0 0",
+        stepped = "1 0 0",
+        boxed = "1 0 0"
+    })
 end
 
 -- Module state is the initializer's: interpretation refuses it rather than

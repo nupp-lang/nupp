@@ -17,8 +17,17 @@ local VERSION = 8
 -- `load` was given an environment for it. `expected` is what running it
 -- gives, as Lua 5.4 gives it.
 local CHUNKS = {
-    {name = "literal", text = "return 1 + 2, 'a' .. 'b', nil, true", expected = "boolean:true number:3 string:ab nil:nil boolean:true"},
-    {name = "arguments", text = "local a, b = ...\nreturn a + b, select('#', ...), ...", arguments = {3, 4, 5}, expected = "boolean:true number:7 number:3 number:3 number:4 number:5"},
+    {
+        name = "literal",
+        text = "return 1 + 2, 'a' .. 'b', nil, true",
+        expected = "boolean:true number:3 string:ab nil:nil boolean:true"
+    },
+    {
+        name = "arguments",
+        text = "local a, b = ...\nreturn a + b, select('#', ...), ...",
+        arguments = {3, 4, 5},
+        expected = "boolean:true number:7 number:3 number:3 number:4 number:5"
+    },
     {
         name = "globals",
         text = [[
@@ -435,9 +444,19 @@ return sum
 ]],
         expected = "boolean:true number:3"
     },
-    {name = "fenced", text = "x = 1\ny = (y or 0) + 2\nreturn x + y, print == nil", sandboxed = true, expected = "boolean:true number:3 boolean:true"},
+    {
+        name = "fenced",
+        text = "x = 1\ny = (y or 0) + 2\nreturn x + y, print == nil",
+        sandboxed = true,
+        expected = "boolean:true number:3 boolean:true"
+    },
     {name = "empty", text = "", expected = "boolean:true"},
-    {name = "varargTail", text = "local function f(...) return ... end\nreturn f(...)", arguments = {1, nil, 3}, expected = "boolean:true number:1 nil:nil number:3"}
+    {
+        name = "varargTail",
+        text = "local function f(...) return ... end\nreturn f(...)",
+        arguments = {1, nil, 3},
+        expected = "boolean:true number:1 nil:nil number:3"
+    }
 }
 
 -- Checked Nupp fragments, each compiled as a module instance

@@ -1,11 +1,16 @@
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local guestbuild = require("nupp.core.guestbuild")
 local producer = require("nupp.core.guestprogramproducer")
 
-local forVersion = tagged.forVersion
-local eliminate = os.getenv("NUPP_RECORD_SCALARS") ~= "0"
-tagged.forVersion = function(version)
-    return forVersion(version, eliminate)
+local profile = route.profile
+local keepRecords = os.getenv("NUPP_RECORD_SCALARS") == "0"
+route.profile = function(options)
+    local chosen = {keepRecords = keepRecords}
+    for key, value in pairs(options or {}) do
+        chosen[key] = value
+    end
+
+    return profile(chosen)
 end
 
 guestbuild.singleProgram()

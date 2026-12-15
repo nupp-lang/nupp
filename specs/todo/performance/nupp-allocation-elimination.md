@@ -47,10 +47,7 @@ evidence show whether an allocation disappeared.
    produces graphs this plan's passes consume; its core form is desugared
    input, not a semantic IR, and escape analysis stays a graph pass.
    Bytecode and all machine code, ahead of time and in the JIT, come from
-   those graphs once `derived-aot-delete` lands, so one pass here serves
-   every way of running a function. Until then `functiongraph` builds the
-   same graph for the runtime's native units and for functions the
-   evaluator refuses.
+   those graphs, so one pass here serves every way of running a function.
 4. **The collector contract holds.** Moving where an object lives does not
    change tagged-pointer, barrier, root, identity, weak-reference or
    persistence behavior. An arena address is never passed as an ordinary
