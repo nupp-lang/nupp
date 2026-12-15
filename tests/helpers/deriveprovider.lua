@@ -36,7 +36,7 @@ local STRICT = {
     witness = HERE .. "/fixtures/witnessexported_main.nupp",
     annotationWitness = HERE .. "/fixtures/derivewitness_consumer.nupp",
     custom = HERE .. "/fixtures/customderive.nupp",
-    reflected = HERE .. "/fixtures/derivereflect_consumer.nupp",
+    reflected = HERE .. "/fixtures/derivereflectconsumer.nupp",
 }
 
 local REFUSED = {

@@ -1,3 +1,5 @@
+module tests.fixtures.derivereflectconsumer
+
 local provider = require("tests.fixtures.ecsderiveprovider")
 local tablemodule = require("tests.fixtures.ecsderivetable")
 
@@ -15,7 +17,7 @@ local record Plain
     value: integer
 end
 
-assert(types.reflect.derived(Position, "ecs").name == "tests.fixtures.derivereflect_consumer.Position")
+assert(types.reflect.derived(Position, "ecs").name == "tests.fixtures.derivereflectconsumer.Position")
 assert(types.reflect.derived(tablemodule.Position, "ecs").name == "tests.fixtures.ecsderivetable.Position")
 assert(types.reflect.derived(Label, "other") == nil)
 assert(types.reflect.derived(Plain, "ecs") == nil)
@@ -34,8 +36,8 @@ for declaration, data in types.reflect.declarations("ecs") do
     assert(types.reflect.derived(declaration, "ecs") == data)
     seen[data.name] = true
 end
-assert(seen["tests.fixtures.derivereflect_consumer.Position"])
-assert(seen["tests.fixtures.derivereflect_consumer.Label"])
+assert(seen["tests.fixtures.derivereflectconsumer.Position"])
+assert(seen["tests.fixtures.derivereflectconsumer.Label"])
 assert(seen["tests.fixtures.ecsderivetable.Position"])
 for _ in types.reflect.declarations("absent") do
     error("no declaration carries data under absent")

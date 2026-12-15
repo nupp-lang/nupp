@@ -333,10 +333,20 @@ under self-contained inputs.
 
 - [`e3f3108bf`](https://github.com/nupp-lang/nupp/commit/e3f3108bff5f6125b3d71eeb13ecb1712a313063)
   Read derive data and initializers through types.reflect. Ported whole,
-  with its docs, its `derivereflect_consumer` fixture and
+  with its docs, its `derivereflectconsumer` fixture and
   `derivepublicprovidertest/aPackageReadsItsDeriveDataThroughReflection`.
   Core-dev's helper names its own `customderive` fixture, beside which the
   new one is listed.
+  - Main's `derivereflect_consumer` fixture is `derivereflectconsumer` and
+    declares `module tests.fixtures.derivereflectconsumer`. On the core a
+    program that declares no module runs as `main`
+    (`src/nupp/tools/cli/run.nupp`), so its declarations' qualified names
+    would not be the ones the fixture asserts, and a module segment cannot
+    hold `_`. Its struct field is `float64`, as a core struct field cannot be
+    `number`.
+  - `types.reflect` finds the derive registry on the program's own namespace
+    (`nupp.runtime.provider.corenamespace`) when `_G.nupp` has none, since
+    `nupp.runtime.provider.corederive` registers derived declarations there.
 - [`44cce23ef`](https://github.com/nupp-lang/nupp/commit/44cce23ef856a7c71bee34d557f96d379115d9db)
   Save plain values through serde.native without a binding. Ported, with
   its docs and its three `serdetest` cases. Core-dev's serde.native writes
