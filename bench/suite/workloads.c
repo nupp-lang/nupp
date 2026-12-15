@@ -7,6 +7,9 @@
  * run; a line per workload reports the least ns per op and the checksum.
  */
 
+/* clock_gettime. */
+#define _POSIX_C_SOURCE 200809L
+
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -125,7 +128,7 @@ static double now (void) {
 
 int main (void) {
   const char *text = getenv("BENCH_REPS");
-  int reps = text ? atoi(text) : 5;
+  int reps = text ? (int)strtol(text, NULL, 10) : 5;
 
   for (size_t k = 0; k < sizeof WORKLOADS / sizeof WORKLOADS[0]; k++) {
     double check = WORKLOADS[k].run(WORKLOADS[k].n);
