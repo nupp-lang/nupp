@@ -95,7 +95,7 @@ Recursive by-value layouts remain invalid; a reference breaks the cycle.
 ### Nullable fields and interior references
 
 On the core, an optional managed slot is an eight-byte tagged value
-([core values](../../../todo/runtime/core-design-values.md#design)), including
+([core values](../../../done/runtime/core-design-values.md#design)), including
 on 32-bit Wasm. Nil is the tagged nil, not zero bits. `int32?` stores a numeric
 value or nil without a separate allocation; exact wide values follow
 contract 1.2. Managed layouts describe their own slot sizes and reference
