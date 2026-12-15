@@ -1187,14 +1187,14 @@ export function enableAllocationMetrics(h: Heap*, a: arena.Arena*): nil
     end
 end
 
-export function allocationKind(borrows metrics: AllocationMetrics*, kind: uint64): AllocationKind* borrows (metrics)
+export function allocationKind(metrics: AllocationMetrics*, kind: uint64): AllocationKind*
     @unsafe do
         if kind >= OBJECT_KIND_COUNT then
             kind = 0ULL
         end
         local offset = native.sizeOf<AllocationMetrics>() + kind * native.sizeOf<AllocationKind>()
         local address = native.address(metrics as voidptr)
-        return borrowFrom(native.pointer(address + offset) as AllocationKind*, metrics)
+        return native.pointer(address + offset) as AllocationKind*
     end
 end
 
