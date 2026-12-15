@@ -19,17 +19,38 @@ function M.layoutsMatchThePinnedHeaders()
     local file = assert(io.open(path, "rb"))
     local expected = assert(json.decode(file:read("*a")))
     file:close()
-    local count = 0
-    for name, actual in pairs(sdl.layoutinfo()) do
+    local layouts = sdl.layoutinfo()
+    for name in pairs(expected) do
+        assert(name == "constants" or layouts[name] ~= nil, "the probe prints a layout the bindings lack: " .. name)
+    end
+    for name, actual in pairs(layouts) do
         local wanted = assert(expected[name], "missing header layout " .. name)
         assert(actual.size == wanted.size, "SDL3 ABI size mismatch: " .. name)
         assert(actual.alignment == wanted.alignment, "SDL3 ABI alignment mismatch: " .. name)
         for field, offset in pairs(actual.fields) do
             assert(wanted.fields[field] == offset, "SDL3 ABI field mismatch: " .. name .. "." .. field)
         end
-        count = count + 1
     end
-    assert(count == 4, "expected 4 SDL3 layouts, got " .. count)
+end
+
+function M.constantsMatchThePinnedHeaders()
+    local path = os.getenv("NUPP_SDL3_ABI")
+    if path == nil or path == "" then
+        local required = os.getenv("NUPP_REQUIRE_SDL3")
+        assert(required == nil or required == "", "NUPP_REQUIRE_SDL3 is set and NUPP_SDL3_ABI is not")
+        assertions.suite.skip("NUPP_SDL3_ABI names no header layout probe output")
+    end
+    local file = assert(io.open(path, "rb"))
+    local expected = assert(json.decode(file:read("*a"))).constants
+    file:close()
+    assert(expected ~= nil, "the probe printed no constants")
+    local constants = sdl.constants()
+    for name in pairs(expected) do
+        assert(constants[name] ~= nil, "the probe prints a constant the bindings lack: " .. name)
+    end
+    for name, value in pairs(constants) do
+        assert(expected[name] == value, "SDL3 constant mismatch: " .. name)
+    end
 end
 
 function M.theEventUnionHasSdl3sSize()

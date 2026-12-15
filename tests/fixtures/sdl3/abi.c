@@ -16,7 +16,8 @@
  *   }
  *
  * A layout lists the fields the runtime declares, which need not be all of
- * the C structure's.
+ * the C structure's. The entry "constants" holds the value of each SDL3
+ * constant the runtime names, keyed by its C name.
  */
 
 #include <SDL3/SDL.h>
@@ -32,6 +33,9 @@
 
 /* One field's offset; fields are separated by the caller's commas. */
 #define FIELD(T, F) printf("\"" #F "\":%zu", offsetof(T, F))
+
+/* One constant's value; constants are separated by the caller's commas. */
+#define CONSTANT(C) printf("\"" #C "\":%lu", (unsigned long)(C))
 
 int main (void) {
   puts("{");
@@ -83,7 +87,35 @@ int main (void) {
   FIELD(SDL_Event, user);
   putchar(',');
   FIELD(SDL_Event, padding);
-  puts("}}");
+  puts("}},");
+
+  printf("\"constants\":{");
+  CONSTANT(SDL_INIT_AUDIO);
+  putchar(',');
+  CONSTANT(SDL_INIT_VIDEO);
+  putchar(',');
+  CONSTANT(SDL_INIT_JOYSTICK);
+  putchar(',');
+  CONSTANT(SDL_INIT_GAMEPAD);
+  putchar(',');
+  CONSTANT(SDL_INIT_EVENTS);
+  putchar(',');
+  CONSTANT(SDL_EVENT_QUIT);
+  putchar(',');
+  CONSTANT(SDL_EVENT_TERMINATING);
+  putchar(',');
+  CONSTANT(SDL_EVENT_LOW_MEMORY);
+  putchar(',');
+  CONSTANT(SDL_EVENT_WILL_ENTER_BACKGROUND);
+  putchar(',');
+  CONSTANT(SDL_EVENT_WINDOW_FIRST);
+  putchar(',');
+  CONSTANT(SDL_EVENT_WINDOW_LAST);
+  putchar(',');
+  CONSTANT(SDL_EVENT_USER);
+  putchar(',');
+  CONSTANT(SDL_EVENT_LAST);
+  puts("}");
   puts("}");
 
   return 0;

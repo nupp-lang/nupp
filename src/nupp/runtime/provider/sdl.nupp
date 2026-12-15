@@ -284,6 +284,26 @@ local layouts: {
     SDL_Event = types.layoutof(SDL_Event),
 }
 
+--- Each SDL3 constant this module names, by its C name, to hold against the
+--- headers.
+export function constants(): {[string]: integer}
+    return {
+        SDL_INIT_AUDIO = INIT_AUDIO,
+        SDL_INIT_VIDEO = INIT_VIDEO,
+        SDL_INIT_JOYSTICK = INIT_JOYSTICK,
+        SDL_INIT_GAMEPAD = INIT_GAMEPAD,
+        SDL_INIT_EVENTS = INIT_EVENTS,
+        SDL_EVENT_QUIT = EVENT_QUIT,
+        SDL_EVENT_TERMINATING = EVENT_TERMINATING,
+        SDL_EVENT_LOW_MEMORY = EVENT_LOW_MEMORY,
+        SDL_EVENT_WILL_ENTER_BACKGROUND = EVENT_WILL_ENTER_BACKGROUND,
+        SDL_EVENT_WINDOW_FIRST = EVENT_WINDOW_FIRST,
+        SDL_EVENT_WINDOW_LAST = EVENT_WINDOW_LAST,
+        SDL_EVENT_USER = EVENT_USER,
+        SDL_EVENT_LAST = EVENT_LAST,
+    }
+end
+
 --- Each layout's size, alignment and field offsets, to hold against the headers.
 export function layoutinfo(): {[string]: any}
     local result: {[string]: any} = {}

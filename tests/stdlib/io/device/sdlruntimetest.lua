@@ -113,8 +113,14 @@ function M.theEventsSubsystemPumpsAndRoutesAPushedEvent()
     sdlruntime.pump()
     assert(sdlruntime.lifecycle().terminating, "the event watch did not set the flag")
     unroute()
+    -- A second holder keeps the subsystem running past the first release.
+    sdlruntime.acquire(sdl.INIT_EVENTS)
+    assert(sdlruntime.holds(sdl.INIT_EVENTS) == 2)
+    sdlruntime.release(sdl.INIT_EVENTS)
+    assert(sdl.wasinit(sdl.INIT_EVENTS) ~= 0, "the first release stopped a held subsystem")
     sdlruntime.release(sdl.INIT_EVENTS)
     assert(sdlruntime.holds(sdl.INIT_EVENTS) == 0)
+    assert(sdl.wasinit(sdl.INIT_EVENTS) == 0, "the last release left the subsystem running")
 end
 
 return M

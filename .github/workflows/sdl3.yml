@@ -26,6 +26,8 @@ on:
       - 'notices/SDL3-LICENSE.txt'
       - 'tests/tools/toolchain/sdl3pintest.py'
       - '.github/scripts/test-sdl3-conformance.py'
+      - 'native/corebridge/main.c'
+      - 'tests/groups.lua'
       - 'src/nupp/runtime/provider/sdl.nupp'
       - 'src/nupp/runtime/provider/sdlruntime.nupp'
       - 'tests/fixtures/sdl3/**'

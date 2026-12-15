@@ -106,7 +106,13 @@ export function acquire(flags: integer): nil
         sdl.initsubsystem(fresh)
         running = true
         if not watching then
-            sdl.addeventwatch(keeper(), nil)
+            local ok, problem = pcall(sdl.addeventwatch, keeper(), nil)
+            if not ok then
+                -- No holder was counted, so stop what this call started.
+                sdl.quitsubsystem(fresh)
+                running = sdl.wasinit(0) ~= 0
+                error(problem, 0)
+            end
             watching = true
         end
     end
@@ -198,14 +204,16 @@ end
 -- The event each drain reads into, made on the first drain.
 local buffer: sdl.Event? = nil
 
---- Drains SDL3's queue on the main thread: takes the lifecycle flags, then
---- hands each queued event to its source. Answers how many were drained.
+--- Drains SDL3's queue on the main thread: hands each queued event to its
+--- source, then takes the lifecycle flags, so a lifecycle event the pump
+--- gathered shows in this drain. Answers how many events were drained.
 --- With no subsystem running it only takes the flags.
 --- @raises string off the main thread, or what a source raises
 export function pump(): integer
     mainthread("pumping SDL3's events")
-    takelifecycle()
     if not running then
+        takelifecycle()
+
         return 0
     end
     if buffer == nil then
@@ -218,6 +226,7 @@ export function pump(): integer
         drained = (drained + 1) as integer
         dispatch(event)
     end
+    takelifecycle()
 
     return drained
 end
