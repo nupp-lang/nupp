@@ -226,6 +226,18 @@ function artifacts.install(s: artifacts.Session): artifacts.Api
         }
     end
 
+    -- Whether every other open document says what its file on disk says.
+    local function othersSaved(uri: any): boolean
+        local fs = require("nupp.compiler.fs")
+        for other, open in pairs(s.documents) do
+            if other ~= uri and fs.readFile(uriToPath(other)) ~= open.text then
+                return false
+            end
+        end
+
+        return true
+    end
+
     local function resolve(params: any): any
         local uri, doc = documentFor(params)
         local kind = params and params.kind
@@ -239,8 +251,10 @@ function artifacts.install(s: artifacts.Session): artifacts.Api
         s.useRoot(path)
         -- Kept per check result, as `aotRefusals` keeps its refusals: the result is
         -- the same object until the file or an interface it read changes, and the
-        -- listing lowers this module alone, so nothing else can change what it
-        -- lists. Asking again about an unchanged buffer lowers nothing.
+        -- listing lowers this module alone, so asking again about an unchanged
+        -- buffer lowers nothing. The check reads open buffers where the lowering
+        -- reads the disk, so a listing made while another buffer is unsaved is not
+        -- kept: saving that buffer would change the listing and not the check.
         local checked = doc.checkResult
         local kept = doc.artifacts
         if kept == nil or kept.checked ~= checked or kept.text ~= doc.text then
@@ -252,7 +266,7 @@ function artifacts.install(s: artifacts.Session): artifacts.Api
         local built = kept.built[kind]
         if built == nil then
             built = assert(BUILDERS[kind])(doc, path)
-            if checked ~= nil then
+            if checked ~= nil and othersSaved(uri) then
                 kept.built[kind] = built
             end
         end

@@ -1028,6 +1028,9 @@ export function new(rootDir: string, opts: table?): Inc
             and left.nominalEffectFingerprint == right.nominalEffectFingerprint
             and left.deriveInterfaceFingerprint == right.deriveInterfaceFingerprint
             and left.hash == right.hash
+            -- A reader depends on the modules named here, so an alias moved to
+            -- another module's record of the same shape is a change to it.
+            and table.concat(left.reaches or {}, "\0") == table.concat(right.reaches or {}, "\0")
         end
     )
 
@@ -1256,6 +1259,22 @@ export function new(rootDir: string, opts: table?): Inc
     -- Invalidate the disk fallback after an editor/file-watcher event. Open document
     -- overlays remain authoritative until didClose, but creates and deletes still
     -- update project membership underneath the overlay.
+    -- A `.d.nupp` or a `.lua` file answers a `require` without being in the project's
+    -- file list: the resolver finds it by trying paths on disk, which no query
+    -- records. So when one appears or goes away, the names its path could answer are
+    -- resolved again, and an answer that comes out the same stops there.
+    local function resolveAgain(path: string): nil
+        local stem = path:gsub("\\", "/"):gsub("%.d%.nupp$", ""):gsub("%.lua$", ""):gsub("/init$", "")
+        for _, query in ipairs({"moduleInterface", "moduleExports"}) do
+            for name, memo in pairs(q.memo[query] or {}) do
+                local rel = "/" .. (name as string):gsub("%.", "/")
+                if ("/" .. stem):sub(-#rel) == rel then
+                    memo.stale = true
+                end
+            end
+        end
+    end
+
     local function apiDiskChanged(path: string, changeType: integer)
         local existed = diskPaths[path] and true or false
         if changeType == 3 then
@@ -1269,6 +1288,9 @@ export function new(rootDir: string, opts: table?): Inc
         q:clearInput("externalFile", path)
         if existed ~= (diskPaths[path] and true or false) then
             updateProjectFiles()
+        end
+        if changeType ~= 2 and (path:match("%.d%.nupp$") or path:match("%.lua$")) then
+            resolveAgain(path)
         end
     end
 

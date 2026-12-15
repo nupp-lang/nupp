@@ -784,6 +784,89 @@ function M.diskWatcherChangesInvalidateQueriesAndProjectFiles()
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+-- A declaration answers a `require` but is not in the project's file list, so its
+-- arrival and removal reach the modules that name it another way.
+function M.diskWatcherResolvesAnAddedAndDeletedDeclaration()
+    local dir = os.tmpname()
+    os.remove(dir)
+    os.execute("mkdir -p '" .. dir .. "'")
+    local mainPath = dir .. "/main.nupp"
+    local declaredPath = dir .. "/outside.d.nupp"
+
+    local function write(path, text)
+        local f = assert(io.open(path, "wb"))
+        f:write(text)
+        f:close()
+    end
+
+    write(mainPath, 'local outside = require("outside")\nreturn outside.value + 1\n')
+    local inc = incremental.new(dir)
+    assert(#inc.checkFile(mainPath).diags > 0, "the module is missing")
+    write(declaredPath, "local outside: {value: integer}\nreturn outside\n")
+    inc.diskChanged(declaredPath, 1)
+    testAssert.eq(#inc.checkFile(mainPath).diags, 0, "a created declaration answers the require")
+    os.remove(declaredPath)
+    inc.diskChanged(declaredPath, 3)
+    assert(#inc.checkFile(mainPath).diags > 0, "and a deleted one no longer does")
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
+-- An exported alias moved to another module's record of the same shape changes
+-- neither the module's type nor its members, only which module a reader depends on.
+function M.aReaderFollowsAnAliasToAnotherModulesRecord()
+    local dir = os.tmpname()
+    os.remove(dir)
+    os.execute("mkdir -p '" .. dir .. "'")
+
+    local function write(name, text)
+        local f = assert(io.open(dir .. "/" .. name .. ".nupp", "wb"))
+        f:write(text)
+        f:close()
+    end
+
+    local function record(name, field)
+        return "module " .. name .. "\n\nexport record P\n    " .. field .. ": integer\nend\n"
+    end
+
+    local function alias(target)
+        return table.concat(
+            {
+                "module lib",
+                "",
+                'local first = require("first")',
+                'local second = require("second")',
+                "",
+                "export type Alias = " .. target .. ".P",
+                "",
+                "export function one(): integer",
+                "    return 1",
+                "end",
+                "",
+            },
+            "\n"
+        )
+    end
+
+    write("first", record("first", "x"))
+    write("second", record("second", "x"))
+    write("lib", alias("first"))
+    write(
+        "main",
+        'local lib = require("lib")\n\nlocal function read(p: lib.Alias): integer\n    return p.x\nend\n\nreturn read\n'
+    )
+    local mainPath = dir .. "/main.nupp"
+    local inc = incremental.new(dir)
+    testAssert.eq(#inc.checkFile(mainPath).diags, 0, "the project checks")
+    write("lib", alias("second"))
+    inc.diskChanged(dir .. "/lib.nupp", 2)
+    testAssert.eq(#inc.checkFile(mainPath).diags, 0, "and with the alias moved")
+    write("second", record("second", "z"))
+    inc.diskChanged(dir .. "/second.nupp", 2)
+    local diags = inc.checkFile(mainPath).diags
+    testAssert.eq(diags[1] and diags[1].code, "NUPP2004", "the new record's renamed field is reported")
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 function M.diskWatcherPreservesOpenOverlay()
     local dir = os.tmpname()
     os.remove(dir)

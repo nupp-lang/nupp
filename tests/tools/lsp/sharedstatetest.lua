@@ -84,7 +84,9 @@ end
 
 -- Asks `client`, which has not opened the file, for the file's diagnostics,
 -- the references at `line`/`character` and its bytecode, and holds each to a
--- fresh run over the disk. Returns the diagnostics.
+-- fresh run over the disk. Returns the diagnostics. Bytecode stands for every
+-- artifact: the image is written from the same lowering, and what a module
+-- generates is decided by the instructions the listing spells out in full.
 local function agrees(dir, client, name, line, character, label)
     local path = dir .. "/" .. name
     local document = textDocument(path)
@@ -162,6 +164,27 @@ function M.addedDeletedAndRenamedFilesMatchAFreshRun()
 
     os.remove(dir .. "/other.nupp")
     assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "deleted")) ~= "", "a deleted module is missing")
+
+    cli.close()
+    server.close()
+    scratchdir.remove(dir)
+end
+
+-- A declaration answers a `require` without being one of the project's listed
+-- sources, so its arrival, edit and removal are each checked.
+function M.addedEditedAndDeletedDeclarationsMatchAFreshRun()
+    local dir = project({["user.nupp"] = 'local outside = require("outside")\nprint(outside.value + 1)\n'})
+    local server, connect = shared.inProcess(dir)
+    local cli = connect("headers")
+    assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "missing")) ~= "", "a missing module is reported")
+
+    local declared = "local outside: {value: integer}\nreturn outside\n"
+    write(dir, "outside.d.nupp", declared)
+    test.eq(codes(agrees(dir, cli, "user.nupp", nil, nil, "added")), "", "an added declaration is found")
+    write(dir, "outside.d.nupp", (declared:gsub("integer", "string")))
+    assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "edited")) ~= "", "an edited one is read again")
+    os.remove(dir .. "/outside.d.nupp")
+    assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "deleted")) ~= "", "a deleted one is missing")
 
     cli.close()
     server.close()
@@ -355,25 +378,59 @@ function M.anArtifactIsLoweredAgainOnlyWhenItsCheckChanges()
     assert(ok, problem)
 end
 
--- A check abandoned halfway leaves nothing half-recorded behind it.
+-- An editor with an unsaved dependency asks for a file's bytecode, saves the
+-- dependency and asks again: the listing reads the disk, so it changes with the
+-- save although the check, which read the buffer, does not.
+function M.aSavedDependencyReachesAnArtifactAskedForBeforeTheSave()
+    local dir = project()
+    local server, connect = shared.inProcess(dir)
+    local editor = connect("headers")
+    local shapes = text.pathToUri(dir .. "/shapes.nupp")
+    local buffer = SHAPES:gsub("    x: integer", "    w: integer = 0\n    x: integer")
+    local artifact = {textDocument = textDocument(dir .. "/lib.nupp"), kind = "bytecode"}
+
+    editor.notify("textDocument/didOpen", {
+        textDocument = {uri = shapes, languageId = "nupp", version = 1, text = buffer}
+    })
+    editor.notify("textDocument/didOpen", {
+        textDocument = {uri = artifact.textDocument.uri, languageId = "nupp", version = 1, text = LIB}
+    })
+    local before = editor.request("nupp/artifact", artifact).result
+    write(dir, "shapes.nupp", buffer)
+    local after = editor.request("nupp/artifact", artifact).result
+    local wanted = shared.oneShot(dir, dir .. "/lib.nupp", "nupp/artifact", artifact)
+    assert(before.text ~= wanted.text, "the save changes the bytecode")
+    test.eq(after.text, wanted.text, "and the next answer has it")
+
+    editor.close()
+    server.close()
+    scratchdir.remove(dir)
+end
+
+-- A check abandoned halfway leaves nothing half-recorded behind it. The request
+-- is about a declaration whose users the edit made stale, so those are checked
+-- while it is answered, which is the only work a cancellation may abandon.
 function M.aCancellationDuringAnInterfaceRecheckLeavesFreshAnswers()
     local dir = project()
     local main = dir .. "/main.nupp"
     local server, connect = shared.inProcess(dir)
     local agent = connect("lines")
     agrees(dir, agent, "main.nupp", 1, 19, "warm")
+    -- Asked last, so it alone is open and rechecked before the request runs.
+    agrees(dir, agent, "shapes.nupp", 2, 14, "warm")
     write(dir, "shapes.nupp", (SHAPES:gsub("    x: integer", "    z: integer")))
-    local at = {textDocument = textDocument(main), position = {line = 1, character = 19}}
-    local pumped = 0
+    local at = {textDocument = textDocument(dir .. "/shapes.nupp"), position = {line = 2, character = 14}}
+    local asked = false
     local id = agent.send("textDocument/references", at)
-    server.onPump(function()
-        pumped = pumped + 1
-        if pumped == 1 then
+    server.onPump(function(_, answering)
+        if answering and not asked then
+            asked = true
             agent.notify("$/cancelRequest", {id = id})
         end
     end)
     test.eq(agent.answer(id).error.code, served.CANCELLED, "the recheck is cancelled")
     server.onPump(nil)
+    test.eq(server.stats.abandoned, 1, "and a check was abandoned for it")
     assert(codes(agrees(dir, agent, "main.nupp", 1, 19, "after the cancellation")):find("NUPP2004", 1, true))
 
     agent.close()
@@ -416,7 +473,9 @@ function M.evictionsMatchAFreshRun()
         scratchdir.remove(dir .. "/build")
     end
     agrees(dir, agent, "lib.nupp", LIB_LINE, LIB_CHARACTER, "after the disk caches are deleted")
-    test.eq(server.stats.rebuilt, 1, "one rebuild")
+    server.evict()
+    agrees(dir, agent, "main.nupp", 1, 19, "after a rebuild with no disk caches")
+    test.eq(server.stats.rebuilt, 2, "two rebuilds")
 
     agent.close()
     server.close()

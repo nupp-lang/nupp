@@ -199,24 +199,28 @@ end
 -- Every project source on disk now, as a set of the paths the environment
 -- spells them by. The environment lists a project once and keeps the list, so
 -- this walks its roots again, as a fresh run's discovery would: dot
--- directories and the build output are not source.
+-- directories and the build output are not source. The second set is the files
+-- that answer a `require` without being in the environment's list: declarations
+-- and Lua modules.
 local function sources(env)
     local envMod = require("nupp.compiler.project.env")
     local outDir = envMod.outDir(env)
-    local found = {}
+    local found, unlisted = {}, {}
     for _, root in ipairs(env.roots or {}) do
         local listed = fs.listFiles(root, function(name, path)
             return name:sub(1, 1) == "." or fs.normalize(path) == fs.normalize(outDir)
         end)
         for _, path in ipairs(listed) do
-            if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
-                local spelled = path:gsub("\\", "/"):gsub("/+", "/"):gsub("^%./", ""):gsub("/%./", "/")
+            local spelled = path:gsub("\\", "/"):gsub("/+", "/"):gsub("^%./", ""):gsub("/%./", "/")
+            if path:match("%.d%.nupp$") or (path:match("%.lua$") and not ("/" .. path):match("/nupp%.lua$")) then
+                unlisted[spelled] = true
+            elseif path:match("%.nupp$") then
                 found[spelled] = true
             end
         end
     end
 
-    return found
+    return found, unlisted
 end
 
 local function digestOf(value)
@@ -252,14 +256,14 @@ function M.new(options)
     end
     assert(listener, listenProblem)
 
-    local server = {stats = {items = 0, coalesced = 0, cancelled = 0, reconciles = 0, rebuilt = 0}}
+    local server = {stats = {items = 0, coalesced = 0, cancelled = 0, abandoned = 0, reconciles = 0, rebuilt = 0}}
     local connections = {}
     local nextConnection = 0
     local queue = {}
     local interactiveStreak = 0
     local current = nil
     local nextServerId = 0
-    local session, graphs, applied, published, manifests, capabilities
+    local session, graphs, unlisted, applied, published, manifests, capabilities
     local onPump = nil
 
     -- Where this server can be reached.
@@ -271,8 +275,9 @@ function M.new(options)
         return {host = options.listen.host, port = net:listenerport(listener)}
     end
 
-    -- Called at each point long work offers, before reading what arrived; a
-    -- test uses it to have a client act while the work runs.
+    -- Called at each point long work offers, before reading what arrived, with
+    -- the item and whether its request is being answered rather than prepared
+    -- for; a test uses it to have a client act while the work runs.
     function server.onPump(fn)
         onPump = fn
     end
@@ -310,12 +315,18 @@ function M.new(options)
         cancellation = {},
         pump = function()
             if onPump then
-                onPump(current and current.item)
+                onPump(current and current.item, current ~= nil and current.dispatching == true)
             end
             poll()
         end,
         cancelled = function()
-            return current ~= nil and current.dispatching == true and current.cancelled
+            local abandon = current ~= nil and current.dispatching == true and current.cancelled
+            if abandon and not current.abandoned then
+                current.abandoned = true
+                server.stats.abandoned = server.stats.abandoned + 1
+            end
+
+            return abandon
         end,
         cancel = function()
         end,
@@ -329,6 +340,7 @@ function M.new(options)
         end,
         observeGraph = function(graphRoot, inc)
             graphs[graphRoot] = inc
+            unlisted[graphRoot] = select(2, sources(inc.env))
         end,
     }
 
@@ -336,7 +348,7 @@ function M.new(options)
     -- and the last diagnostics it published for each. Built at start and again
     -- after an eviction.
     local function build()
-        graphs, applied, published, manifests = {}, {}, {}, {}
+        graphs, unlisted, applied, published, manifests = {}, {}, {}, {}, {}
         session = lsp.newSession(root, emit, host)
         nextServerId = nextServerId + 1
         -- The capabilities every client is told are the session's own.
@@ -389,7 +401,7 @@ function M.new(options)
                     end
                 end
             end
-            local listed = sources(inc.env)
+            local listed, declarations = sources(inc.env)
             local known = {}
             for _, path in ipairs(inc.projectFiles()) do
                 known[path] = true
@@ -402,6 +414,17 @@ function M.new(options)
                     report(path, 1)
                 end
             end
+            for path in pairs(declarations) do
+                if not unlisted[graphRoot][path] then
+                    report(path, 1)
+                end
+            end
+            for path in pairs(unlisted[graphRoot]) do
+                if not declarations[path] then
+                    report(path, 3)
+                end
+            end
+            unlisted[graphRoot] = declarations
             -- The manifest is not a file a graph reads through its queries: it
             -- was read when the graph was built, so it is compared with what it
             -- held then.

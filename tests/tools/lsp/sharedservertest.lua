@@ -146,13 +146,16 @@ function M.aCancellationStopsOnlyWorkNobodyElseWaitsOn()
     assert(pumped > 0, "the work offered points to read news at")
     same(answer.result, shared.oneShot(dir, main, "textDocument/references", at), "the other client is answered")
 
-    -- Alone, a cancellation stops the work. Fresh state, so it has work to do.
+    -- Alone, a cancellation stops the work. Fresh state and a declaration whose
+    -- users are unchecked, so answering has checks to abandon.
     server.evict()
-    pumped = 0
-    local lone = first.send("textDocument/references", at)
-    server.onPump(function()
-        pumped = pumped + 1
-        if pumped == 1 then
+    test.eq(server.stats.abandoned, 0, "nothing was abandoned while another client waited")
+    local declared = position(dir .. "/lib.nupp", 3, 14)
+    local asked = false
+    local lone = first.send("textDocument/references", declared)
+    server.onPump(function(_, answering)
+        if answering and not asked then
+            asked = true
             first.notify("$/cancelRequest", {id = lone})
         end
     end)
@@ -165,6 +168,7 @@ function M.aCancellationStopsOnlyWorkNobodyElseWaitsOn()
         "and the next request is answered in full"
     )
     assert(server.stats.items > before, "by work of its own")
+    test.eq(server.stats.abandoned, 1, "the lone request's checks were abandoned")
 
     -- A request cancelled before it runs is answered without running.
     local queued = first.together(function()
