@@ -15,6 +15,8 @@ local paths = require("helpers.paths")
 local scratchdir = require("helpers.scratchdir")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local harness = dofile(paths.tests .. "/compiler/pe/codeharness.lua")
+local cases = dofile(paths.tests .. "/compiler/pe/differentialcases.lua")
+local GRAPH_STAGE = cases.GRAPH_STAGE
 local M = {}
 
 local FIELDS, HALT = harness.FIELDS, harness.HALT
@@ -108,42 +110,19 @@ local function agree(s, programs, options, label)
     end
 end
 
+-- Each option set of the shared cases (differentialcases.lua), which the
+-- differential also runs. A cheaper pipeline, a spent budget and a pass left
+-- out change how good the code is, never what it does; and a function is
+-- entered at more than its first instruction.
 function M.test_generated_programs_agree_with_the_interpreter()
     if not harness.arm64() then
         return
     end
     local s = harness.built()
-    local programs = harness.generate(20261211, FULL and 300 or 60)
-    agree(s, programs, nil, "promoted")
-    agree(s, programs, {promote = false}, "in memory")
-    agree(s, programs, {speculate = true}, "speculating")
-    agree(s, programs, {speculate = true, integers = true}, "speculating on integers")
-    -- A cheaper pipeline, a spent budget and a pass left out change how
-    -- good the code is, never what it does.
-    local few = {}
-    for i = 1, 20 do
-        few[i] = programs[i]
+    local generated = harness.generate(GRAPH_STAGE.seed, FULL and GRAPH_STAGE.fullCount or GRAPH_STAGE.count)
+    for _, set in ipairs(GRAPH_STAGE.sets) do
+        agree(s, cases.programsOf(set, generated), set.options, set.label)
     end
-    -- A function is entered at more than its first instruction: each
-    -- generated program again, entered a third and two thirds of the way in.
-    local entered = {}
-    for _, p in ipairs(programs) do
-        local count = #p.code // 16
-        for _, at in ipairs({count // 3, 2 * count // 3}) do
-            if at > 0 and at < count - 1 then
-                local copy = {}
-                for k, v in pairs(p) do
-                    copy[k] = v
-                end
-                copy.entry = at
-                entered[#entered + 1] = copy
-            end
-        end
-    end
-    agree(s, entered, {speculate = true}, "entered in the middle")
-    agree(s, few, {speculate = true, pipeline = "quick"}, "quick")
-    agree(s, few, {speculate = true, budget = {work = 0}}, "no budget")
-    agree(s, few, {speculate = true, budget = {rounds = 1}, disabled = {thread = true}}, "one round, unthreaded")
 end
 
 -- No compiled code at all: every instruction runs its derived handler as the

@@ -18,9 +18,9 @@ in a `Depends on spec:` bullet, so it waits on one spec instead of six.
 `public-api-table-builder` and `public-api-reference` in nupp-api-on-main
 have no gate, as the [landing order](rewrite-nupp.md#landing-order) says.
 
-The `worker-core-channels` phase of workers-and-channels also lands in
-stage 2, but this task does not wait on it: `Depends on spec:` names a whole
-spec, and that spec's `worker-core-checkpoints` phase waits on this one.
+This task does not wait on workers-and-channels. Its `worker-core-channels`
+phase has no gate, and its `worker-core-checkpoints` phase waits on this
+spec.
 
 The task's PR moves this file to `specs/done/planning/` and changes nothing
 else.

@@ -626,6 +626,102 @@ jobs:
           fi
           scripts/author-checks "$@"
 
+  # Each new test case, run on the base commit's compiler with the change's
+  # test files over the base's: a case that passes there tests nothing the
+  # change did. It needs no build of this change, so it starts with the run,
+  # and the base's compiler is the trunk's, restored by its sources' key. The
+  # run is bounded at 15 minutes and lists the cases it did not reach.
+  test-strength:
+    name: Test strength
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+      || github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04-arm
+    # The job's own bound is 15 minutes, from naming the cases to the last
+    # case; this one only catches a step that hangs outside it.
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      - name: Restore the classifier interpreter
+        id: strength-interpreter
+        uses: actions/cache/restore@v4
+        with:
+          path: .nupp-cache/classifier-toolchain
+          key: >-
+            nupp-classifier-luajit-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('scripts/toolchain.pins', 'scripts/toolchain', 'scripts/patches/luajit.patch') }}
+
+      - name: Provide a Lua interpreter
+        env:
+          NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-cache/classifier-toolchain
+        run: |
+          interpreter=$(./scripts/toolchain luajit)
+          echo "$interpreter/bin" >> "$GITHUB_PATH"
+
+      # This runner is ARM64, unlike `classify`, so it saves its own copy;
+      # building LuaJIT costs a minute.
+      - name: Save the classifier interpreter
+        if: steps.strength-interpreter.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: .nupp-cache/classifier-toolchain
+          key: ${{ steps.strength-interpreter.outputs.cache-primary-key }}
+
+      # The change's test files and the runner go aside, since the base has
+      # neither. The 15-minute bound starts here.
+      - name: Name the new cases
+        id: cases
+        run: |
+          set -euo pipefail
+          echo "deadline=$(( $(date +%s) + 900 ))" >> "$GITHUB_OUTPUT"
+          scripts/author-checks HEAD^1 --only "Test strength,Diff coverage" \
+            --list-cases "$RUNNER_TEMP/cases.txt" --summary "$GITHUB_STEP_SUMMARY"
+          if [ -s "$RUNNER_TEMP/cases.txt" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            git diff --name-only --diff-filter=ACMR HEAD^1 HEAD -- tests | tar -cf "$RUNNER_TEMP/tests.tar" -T -
+            cp scripts/test-strength "$RUNNER_TEMP/test-strength"
+          fi
+
+      - name: Check out the base
+        if: steps.cases.outputs.run == 'true'
+        run: git checkout --quiet --detach HEAD^1
+
+      # A base compiler the trunk did not save is built here, inside the
+      # bound, so a cold cache costs this row its answer and not the run.
+      - name: Prepare the base's compiler
+        id: prepare
+        if: steps.cases.outputs.run == 'true'
+        timeout-minutes: 12
+        continue-on-error: true
+        uses: ./.github/actions/prepare
+
+      - name: Run the new cases on the base
+        if: steps.cases.outputs.run == 'true'
+        env:
+          PREPARED: ${{ steps.prepare.outcome }}
+          DEADLINE: ${{ steps.cases.outputs.deadline }}
+        run: |
+          set -euo pipefail
+          left=$(( DEADLINE - $(date +%s) ))
+          if [ "$PREPARED" != success ] || [ "$left" -le 0 ]; then
+            {
+              printf '## Test strength\n\nNot run: the base compiler was not ready inside the 15-minute bound.\n'
+              printf 'Not reached:'
+              while IFS= read -r case; do printf ' `%s`' "$case"; done < "$RUNNER_TEMP/cases.txt"
+              printf '\n'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          tar -xf "$RUNNER_TEMP/tests.tar"
+          sh "$RUNNER_TEMP/test-strength" "$RUNNER_TEMP/cases.txt" "$left" | tee -a "$GITHUB_STEP_SUMMARY"
+
   # The compiler for these sources, once per platform. Every job below runs
   # it, and each used to rebuild it for itself: on a compiler change that was
   # the same six minutes of lowering in every job at once. This job is the one
@@ -966,6 +1062,46 @@ jobs:
           key: >-
             nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-${{
             hashFiles('src/**', 'nupp.lua', 'scripts/toolchain.pins') }}
+
+  # The differential with no skip list (pecappeddifferentialtest): each
+  # chunk and module instance through `functiongraph` and routed, and each
+  # generated program through the graph stage and the interpreter. A PR or
+  # merge group spends 60 s on cases, those of the areas it touches first,
+  # then an order its head seeds, and lists what it did not reach. The
+  # nightly run and a dispatch run every case. It starts once the compiler
+  # is built, beside the integration legs, which take longer.
+  differential:
+    name: Differential
+    needs: [classify, mini-linux, build-linux]
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
+    if: >-
+      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
+      && github.event_name != 'push'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      - name: Prepare the compiler
+        uses: ./.github/actions/prepare
+
+      - name: Run the differential
+        env:
+          NUPP_DIFFERENTIAL_SEED: ${{ github.event.pull_request.head.sha || github.sha }}
+          NUPP_DIFFERENTIAL_BUDGET: "60"
+          NUPP_DIFFERENTIAL_ALL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
+        run: |
+          set -euo pipefail
+          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+          NUPP_DIFFERENTIAL_CHANGED="$RUNNER_TEMP/changed.txt" ./bin/nupp test pecappeddifferentialtest
+
+      - name: Write the differential's summary
+        if: ${{ !cancelled() }}
+        run: tee -a "$GITHUB_STEP_SUMMARY" < build/differential.md || true
 
   # One leg of one platform: its native gates, or a shard of one of its lanes
   # (`.github/scripts/compose-integration-matrix.lua` is the list). A leg
@@ -1934,6 +2070,8 @@ jobs:
     needs:
       - classify
       - author-checks
+      - test-strength
+      - differential
       - mini-linux
       - build-linux
       - build-macos
