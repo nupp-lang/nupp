@@ -48,9 +48,10 @@ numbers, with every process's value, are in `results.json`.
   dependency chain neither may reorder. The JIT is 26x behind both.
 - `sieve`'s jit time is 13% above the interpreter's. The process runs with
   tier-up counting on; the extra is not explained.
-- There is no AOT column. The only ahead-of-time path is `cemit`, which emits
-  the runtime as C (the interpreted column runs on it), not the workload.
-  Guest code is not compiled ahead of time yet
+- There is no AOT column. The interpreted column's runtime is compiled ahead
+  of time to arm64 by Nupp's own backend; `cemit` (the C runtime of
+  `scripts/core-c`) is not on this path, and it emits the runtime, not the
+  workload. Guest code is not compiled ahead of time yet
   (`guest-aot` in `specs/todo/compiler/compiled-tiers.md`), so there is
   nothing native to time. The `@aot` functions the language has run on the
   same bytecode runtime as their callers.
@@ -66,8 +67,8 @@ numbers, with every process's value, are in `results.json`.
   matters more there. `sieve` in C uses bytes, while the Nupp and Lua tables
   hold booleans, which is the representation each language gives.
 - LuaJIT numbers are doubles throughout, C is `int64`/`double`.
-- One machine, one session. Hosted ARM64 numbers come from the `Benchmark
-  suite` workflow and are not in this file.
+- One machine, one session. There is no hosted-runner run: hosted runners
+  are too noisy to time anything.
 
 ## Not measured
 

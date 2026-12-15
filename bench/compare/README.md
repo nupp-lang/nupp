@@ -4,15 +4,15 @@ The same six workloads in four forms, to see where Nupp stands:
 
 | column | what runs |
 | --- | --- |
-| interpreted | `workloads.nupp` as a bundle on the bridge, `NUPP_CORE_JIT` unset. The runtime that interprets it is built ahead of time: `cemit` emits it as C and a C compiler builds it |
+| interpreted | `workloads.nupp` as a bundle on the bridge, `NUPP_CORE_JIT` unset. The interpreter is the bundle runtime, compiled ahead of time to arm64 by Nupp's own backend (`scripts/core-bridge`). `cemit`'s C runtime (`scripts/core-c`) is not on this path |
 | jit | the same bundle with `NUPP_CORE_JIT=1`, after its hot loops tiered up |
 | luajit | `workloads.lua`, the same algorithm as plain Lua (run-time Lua is not a performance goal; this is the reference engine), on the LuaJIT `scripts/toolchain.pins` pins |
 | c | `workloads.c` built with `clang -O2` |
 
 There is no AOT column for guest code: it is not compiled ahead of time yet
 (the `guest-aot` task in `specs/todo/compiler/compiled-tiers.md`). The only
-ahead-of-time path today is `cemit`, which emits the runtime, not the
-workload, as C. So any AOT-against-clang number would be the runtime's, and
+ahead-of-time path for a workload is none: `cemit` emits the runtime, not
+guest code, as C. Any AOT-against-clang number would be the runtime's, and
 would be labeled as that. Add a column when `guest-aot` lands.
 
 The workloads are `sumsq`, `lcg`, `branchy` and `floats` (integer and float
@@ -29,8 +29,8 @@ Time is the process's CPU time in all four columns. `results.json` also holds `j
 process, before its code is published, with tier-up counting on. It is kept to
 compare with `interpreted`, and is not a table column. The JIT runs on ARM64
 only. Do not run this on a pull request: a hosted or shared machine's timings
-are noise to a gate. Run it by hand on a quiet machine; the hosted-runner
-workflow's numbers are labeled as such and are not kept in `results.md`.
+are noise to a gate. Run it by hand on a quiet Linux machine (`run.lua` reads `/proc/loadavg`;
+macOS is untested).
 
 ## Running it
 

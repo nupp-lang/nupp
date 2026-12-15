@@ -11,10 +11,9 @@
 -- `aot` is not a column: guest code is not compiled ahead of time yet
 -- (specs/todo/compiler/compiled-tiers.md, `guest-aot`), and the table says so.
 --
--- Inputs, all from the environment so one script serves the dev desktop and
--- the workflow: BENCH_BRIDGE (nupp-core), BENCH_STAGE (a directory holding
--- program.bundle, kit.bin and lib/, made by stage.lua), BENCH_LUAJIT,
--- BENCH_CC, and optionally BENCH_RUNS (default 5), BENCH_REPS (default 5).
+-- Inputs, all from the environment: BENCH_BRIDGE (nupp-core), BENCH_STAGE (a directory
+-- holding program.bundle, kit.bin and lib/, made by stage.lua), BENCH_LUAJIT, BENCH_CC,
+-- and optionally BENCH_RUNS (default 5), BENCH_REPS (default 5).
 local unpack = unpack or table.unpack
 local here = arg[0]:match("^(.*)/[^/]*$") or "."
 local out = assert(arg[1], "usage: run.lua OUTPUT_DIR")
@@ -47,7 +46,8 @@ end
 os.execute("mkdir -p " .. quote(out))
 -- The Nupp columns need an arm64 host and a staged bundle (stage.lua builds an
 -- aarch64 one); elsewhere only luajit and c run and the table says so.
-local arm64 = first("uname -m"):match("arm64") ~= nil or first("uname -m"):match("aarch64") ~= nil
+local machineName = first("uname -m")
+local arm64 = machineName:match("arm64") ~= nil or machineName:match("aarch64") ~= nil
 local stage = arm64 and env("BENCH_STAGE") or nil
 local luajit, cc = env("BENCH_LUAJIT"), env("BENCH_CC")
 local binary = out .. "/workloads-c"
@@ -243,7 +243,7 @@ local report = {
     "Nupp: " .. machine.nupp,
 }
 if not stage then
-    report[#report + 1] = "interpreted and jit: arm64 host pending (this host is " .. first("uname -m") .. ")."
+    report[#report + 1] = "interpreted and jit: arm64 host pending (this host is " .. machineName .. ")."
 end
 for _, name in ipairs(order) do
     if results[name].jitOff then
