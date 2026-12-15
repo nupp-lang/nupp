@@ -54,7 +54,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
 | [cheap-to-change](../../done/testing/cheap-to-change.md#design) | 1 | Test cost budgets and shared test infrastructure. |
 | [landing-stage-1](landing-stage-1.md#design) | 1 | One task that waits on all of stage 1. Stage 2's first tasks wait on it. |
-| [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. |
+| [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | Any, 2 | Accepted flip, current architecture and runtime follow-ups. Its `math-library-values` phase lands in any stage, and the rest in stage 2. |
 | [core-design-values](../runtime/core-design-values.md#design) | 2 | Value representation. |
 | [core-design-frames-and-calls](../runtime/core-design-frames-and-calls.md#design) | 2 | Frames and calling convention. |
 | [core-design-collector](../runtime/core-design-collector.md#design) | 2 | Collector. |
@@ -62,7 +62,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [nupp-table-memory](../standard-library/nupp-table-memory.md#design) | 2 | `table.fill`, `table.reserve` and capacity inspection. |
 | [landing-stage-2](landing-stage-2.md#design) | 2 | One task that waits on the six stage 2 specs. Stage 3's first tasks wait on it. |
 | [associated-types-adoption](../language/associated-types-adoption.md#design) | 3 | Associated types where the library needs them. |
-| [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | Any, 3 | Public API ownership, landed batches and current follow-ups. Its callers and reference phase has no gate, and its browser checks phase lands in stage 3. |
+| [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | Any, 3 | Public API ownership, landed batches and current follow-ups. Its `public-api-callers-and-reference` phase lands in any stage, and the rest in stage 3. |
 | [nupp-direct-module-exports](../standard-library/nupp-direct-module-exports.md#design) | 3 | Direct declarations for the remaining `export =` namespaces. |
 | [os-filesystem](../standard-library/os-filesystem.md#design) | 3 | Streaming `os.glob`, and the public `os` filesystem functions in the compiler and tools. |
 | [nupp-text-patterns](../standard-library/nupp-text-patterns.md#design) | 3 | Patterns. |
@@ -75,7 +75,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [graphics-surface](../graphics/graphics-surface/graphics-surface.md) | 3 | Native graphics command transport. |
 | [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, and the minimal `io.window`. It has no gate. |
 | [simd-and-wasm-packs](../testing/simd-and-wasm-packs.md#design) | 3 | SIMD and Wasm conformance packs, once the owned backend selects SIMD and a Wasm emitter exists. |
-| [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | 3 | Project dependencies and workspace manifests. |
+| [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | Any, 3 | Project dependencies and workspace manifests. Its `workspaces-boundaries` phase lands in any stage, and the rest in stage 3. |
 | [author-checks](../../done/testing/author-checks.md#design) | Any | Checks that run before review. It has no gate. |
 
 These design records have no tasks of their own. The spec that owns their
@@ -115,6 +115,17 @@ The author-checks spec is in no stage either. It changes only the checks
 that run before review, nothing a stage builds on, so its phases start in
 any stage and no gate waits on it.
 
+Three first phases are in no stage either. `math-library-values` in
+nupp-native-runtime fixes [#296](https://github.com/nupp-lang/nupp/issues/296)
+in the core's `math` value lists, which nothing stage 1 builds touches.
+`workspaces-boundaries` in nupp-workspaces stops the source walk at nested
+manifests, which needs nothing stage 1 or 2 builds.
+`public-api-callers-and-reference` in nupp-api-on-main moves callers to
+`io.cli.table`, which `core-dev` and the pinned seeds already have, and
+documents what `core-dev` ships. The rest of each spec
+stays in its stage: the tasks that wait only on the early phase name its
+gate.
+
 Each stage's first tasks name the stage before it with
 `- Depends on spec:`, through the two gate specs
 [landing-stage-1](landing-stage-1.md) and
@@ -132,11 +143,6 @@ either. It stress-tests the core's worker channels, which are on
 `core-dev` now. Its test keeps running in CI, so it covers the
 partial-evaluation compiler's background compile workers once they land.
 Its `worker-core-checkpoints` phase still waits on landing-stage-2.
-
-The `public-api-callers-and-reference` phase of nupp-api-on-main has no
-gate either. It moves callers to `io.cli.table`, which `core-dev` and the
-pinned seeds already have, and documents what `core-dev` ships. Its
-`public-api-independent-checks` phase still waits on landing-stage-2.
 
 These waits come from the specs themselves, and the stages keep them:
 
@@ -172,6 +178,11 @@ graph TD
   end
   subgraph checks["Author checks, start now"]
     author_checks["author-checks"]
+  end
+  subgraph early["Early phases, start now"]
+    nupp_native_runtime_math["nupp-native-runtime math-library-values phase"]
+    nupp_workspaces_boundaries["nupp-workspaces workspaces-boundaries phase"]
+    nupp_api_on_main_callers["nupp-api-on-main public-api-callers-and-reference phase"]
   end
   subgraph channels["Worker channels, start now"]
     workers_and_channels_channels["workers-and-channels channels phase"]
@@ -234,6 +245,9 @@ graph TD
   stage2 --> spec_landing_stage_2 --> stage3
   partial_evaluation_compiler --> nupp_text_patterns
   workers_and_channels_channels --> workers_and_channels
+  nupp_native_runtime_math --> nupp_native_runtime
+  nupp_workspaces_boundaries --> nupp_workspaces
+  nupp_api_on_main_callers --> nupp_api_on_main
   nupp_native_runtime --> rewrite_nupp
 ```
 
