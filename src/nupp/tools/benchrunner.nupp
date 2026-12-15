@@ -16,7 +16,6 @@ const assert2 = require("assert")
 --- directory, starts children, and merges JSON.
 ---
 --- Called by `nupp bench`.
-const tables = require("nupp.cli.internal.tablebuilder")
 
 const terminal = require("io.cli")
 
@@ -1193,7 +1192,7 @@ local function reportPilot(merged: {any}, forks: integer, failures: {string}): i
     local recommended: integer = statistics.MIN_INTERVAL_SAMPLES
     io.stdout:write(("\nnupp: pilot over %d forks, one shuffled permutation per round\n\n"):format(forks))
     local style = terminal.style(io.stdout)
-    local output = tables.newtable(io.stdout)
+    local output = terminal.table(io.stdout)
         :style(style)
         :column("Benchmark")
         :column("Between-fork CV", "right")
@@ -1254,7 +1253,7 @@ local function formatVerdicts(verdicts: {any}, margin: number, source: string, p
         lines[#lines + 1] = "      changed on this machine between them. Use --against for a causal claim."
     end
     local counts: {[string]: integer} = {}
-    local output = tables.newtable(io.stdout)
+    local output = terminal.table(io.stdout)
         :style(style)
         :column("Benchmark")
         :column("Change", "right")
@@ -1466,7 +1465,7 @@ export function run(options: Options): integer
             return failed and 1 or 0
         end
         local style = terminal.style(io.stdout)
-        local output = tables.newtable(io.stdout):style(style):column("benchmark"):column("file")
+        local output = terminal.table(io.stdout):style(style):column("benchmark"):column("file")
         for _, entry in ipairs(matched) do
             output:row():cell(entry.benchmark.name, style.strong):cell(entry.path, style.faint)
         end
