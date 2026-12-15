@@ -1,0 +1,56 @@
+#!/bin/sh
+# Run each new test case on the base, for CI's Test strength job: a case
+# that passes there tests nothing the change did. Run it in a checkout of
+# the base commit with the change's test files over the base's, after its
+# compiler is prepared.
+#
+#   scripts/test-strength CASES SECONDS
+#
+# CASES lists SUITE/CASE names, one a line, as `scripts/author-checks
+# --list-cases` writes them. SECONDS bounds the whole run: each case gets
+# what is left, and the cases it does not reach are listed. Prints a
+# Markdown table and exits 1 when a case passed on the base.
+set -eu
+[ "$#" -eq 2 ] || { echo "usage: scripts/test-strength CASES SECONDS" >&2; exit 2; }
+cases=$1
+deadline=$(( $(date +%s) + $2 ))
+passed=0
+rows=""
+skipped=""
+while IFS= read -r case; do
+    [ -n "$case" ] || continue
+    left=$(( deadline - $(date +%s) ))
+    if [ "$left" -le 0 ]; then
+        skipped="$skipped $case"
+        continue
+    fi
+    # As scripts/author-checks keeps its bounds: the case runs in a process
+    # group of its own, killed whole once the time left has passed.
+    if perl -e 'my $t = shift; my $pid = fork; die unless defined $pid;
+        if (!$pid) { setpgrp(0, 0); exec @ARGV; exit 127 }
+        setpgrp($pid, $pid); $SIG{ALRM} = sub { kill "KILL", -$pid; exit 142 };
+        alarm $t; waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8);' \
+        "$left" ./bin/nupp test "--case=$case" >/dev/null 2>&1; then
+        rows="$rows
+| \`$case\` | passes on the base: fail |"
+        passed=$((passed + 1))
+    else
+        status=$?
+        if [ "$status" -eq 142 ]; then
+            skipped="$skipped $case"
+        else
+            rows="$rows
+| \`$case\` | fails on the base: pass |"
+        fi
+    fi
+done < "$cases"
+
+printf '## Test strength\n\n| Case | Result |\n| --- | --- |%s\n' "$rows"
+if [ -n "$skipped" ]; then
+    printf '\nNot reached in %s s:%s\n' "$2" "$skipped"
+fi
+if [ "$passed" -gt 0 ]; then
+    printf '\n%d new cases pass on the base. Make each fail there, or mark the line above\n' "$passed"
+    printf 'its function `-- base-passes: REASON`.\n'
+    exit 1
+fi
