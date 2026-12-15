@@ -4148,6 +4148,14 @@ export function isUnitModule(name: string?): boolean
     return name ~= nil and unitModules[name] == true
 end
 
+--- Names `name` a unit module, as `buildUnits` names each module it builds.
+--- A process that works on a unit build's graphs without having built them,
+--- as a program that compiles at run time does on the handler graphs it
+--- carries, says so of their modules with this.
+export function unitModule(name: string): nil
+    unitModules[name] = true
+end
+
 export function owners(catalogue: any): any
     local state = need(catalogs[catalogue], "unissued service catalogue")
     reviewUnchanged(state.review)

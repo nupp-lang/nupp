@@ -29,6 +29,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -832,7 +833,253 @@ static int sealcode (unsigned char *code, size_t bytes) {
 }
 
 /* What nupp_core_code does. */
-enum codeoperation { CODE_MAP, CODE_PROTECT, CODE_FLUSH, CODE_FREE };
+enum codeoperation {
+  CODE_MAP,
+  CODE_PROTECT,
+  CODE_FLUSH,
+  CODE_FREE,
+  CODE_REQUEST,
+  CODE_TAKE,
+  CODE_FORGET,
+  CODE_LOAD,
+  CODE_STORE32,
+  CODE_STORE64
+};
+
+/* The compile requests a thread's running program has made and its compiler
+ * has not taken: each a record Nupp owns (nupp.runtime.core.tiering) and its
+ * bytes. A thread's compiler takes only what that thread's program asked
+ * for. */
+enum { CODE_REQUESTS = 64, CODE_RECORD_BYTES = 256 };
+
+struct coderecord {
+  uintptr_t at;
+  size_t bytes;
+};
+
+static _Thread_local struct coderecord coderequests[CODE_REQUESTS];
+static _Thread_local size_t coderequested;
+
+/* The records this thread's compiler took, which it may answer: the newest
+ * CODE_REQUESTS of them, as many as one queue holds. */
+static _Thread_local struct coderecord codetaken[CODE_REQUESTS];
+static _Thread_local size_t codetakencount;
+
+/* Whether the record `record` lies in the `bytes` at `low`. */
+static int recordwithin (struct coderecord record, uintptr_t low,
+                         uint64_t bytes) {
+  return record.at >= low && record.at - low < bytes;
+}
+
+/* Drops the records in the `bytes` at `low` from the first `*count` of
+ * `records`. */
+static void droprecords (struct coderecord *records, size_t *count,
+                         uintptr_t low, uint64_t bytes) {
+  size_t kept = 0;
+
+  for (size_t at = 0; at < *count; at++) {
+    if (!recordwithin(records[at], low, bytes)) {
+      records[kept++] = records[at];
+    }
+  }
+
+  *count = kept;
+}
+
+/* The pages CODE_MAP answered and CODE_FREE has not unmapped, each with
+ * whether CODE_PROTECT has sealed them. Any thread may map, seal, free or
+ * store, so they are read and changed under a lock. */
+struct codepages {
+  uintptr_t start;
+  size_t bytes;
+  int sealed;
+};
+
+static struct codepages *codepages;
+static size_t codepagecount;
+static size_t codepagecapacity;
+static atomic_flag codepagelock = ATOMIC_FLAG_INIT;
+
+static void lockcodepages (void) {
+  while (
+      atomic_flag_test_and_set_explicit(&codepagelock, memory_order_acquire)) {
+  }
+}
+
+static void unlockcodepages (void) {
+  atomic_flag_clear_explicit(&codepagelock, memory_order_release);
+}
+
+/* Keeps the `bytes` of pages at `start`, which CODE_MAP mapped: 0, or 1
+ * when there is no room to. */
+static int keepcodepages (void *start, size_t bytes) {
+  int failed = 0;
+
+  lockcodepages();
+
+  if (codepagecount == codepagecapacity) {
+    size_t capacity = codepagecapacity ? codepagecapacity * 2 : 16;
+    struct codepages *grown = realloc(codepages, capacity * sizeof(*grown));
+
+    if (grown) {
+      codepages = grown;
+      codepagecapacity = capacity;
+    }
+    else {
+      failed = 1;
+    }
+  }
+
+  if (!failed) {
+    codepages[codepagecount++] = (struct codepages){(uintptr_t)start, bytes, 0};
+  }
+
+  unlockcodepages();
+
+  return failed;
+}
+
+/* Whether the kept pages `pages` overlap the `bytes` at `low`. */
+static int pagesoverlap (struct codepages pages, uintptr_t low, size_t bytes) {
+  return pages.start < low + bytes && low < pages.start + pages.bytes;
+}
+
+/* Seals the kept pages that overlap the `bytes` at `start`, so no store
+ * reaches them again. */
+static void sealcodepages (const void *start, size_t bytes) {
+  lockcodepages();
+
+  for (size_t at = 0; at < codepagecount; at++) {
+    if (pagesoverlap(codepages[at], (uintptr_t)start, bytes)) {
+      codepages[at].sealed = 1;
+    }
+  }
+
+  unlockcodepages();
+}
+
+/* Forgets the kept pages that overlap the `bytes` at `start`, which are
+ * about to be unmapped. */
+static void dropcodepages (const void *start, size_t bytes) {
+  size_t kept = 0;
+
+  lockcodepages();
+
+  for (size_t at = 0; at < codepagecount; at++) {
+    if (!pagesoverlap(codepages[at], (uintptr_t)start, bytes)) {
+      codepages[kept++] = codepages[at];
+    }
+  }
+
+  codepagecount = kept;
+  unlockcodepages();
+}
+
+/* Whether the `width` bytes at `low` lie in `bytes` that start at `start`. */
+static int spanwithin (uintptr_t low, size_t width, uintptr_t start,
+                       size_t bytes) {
+  return low >= start && bytes >= width && low - start <= bytes - width;
+}
+
+/* Stores the low `width` bytes of `word` at `code`: 1, or 0 when they do
+ * not lie wholly in pages CODE_MAP answered and CODE_PROTECT has not
+ * sealed, nor in a record this thread's compiler took. The store is made
+ * under the lock, so no other thread unmaps or seals the pages meanwhile. */
+static uint64_t storecode (void *code, uint64_t word, size_t width) {
+  uintptr_t low = (uintptr_t)code;
+  int allowed = 0;
+
+  if (!code) {
+    return 0;
+  }
+
+  for (size_t at = 0; at < codetakencount && !allowed; at++) {
+    allowed = spanwithin(low, width, codetaken[at].at, codetaken[at].bytes);
+  }
+
+  lockcodepages();
+
+  for (size_t at = 0; at < codepagecount && !allowed; at++) {
+    allowed = !codepages[at].sealed &&
+              spanwithin(low, width, codepages[at].start, codepages[at].bytes);
+  }
+
+  if (allowed) {
+    if (width == sizeof(uint32_t)) {
+      uint32_t narrow = (uint32_t)word;
+
+      memcpy(code, &narrow, sizeof(narrow));
+    }
+    else {
+      memcpy(code, &word, sizeof(word));
+    }
+  }
+
+  unlockcodepages();
+
+  return allowed;
+}
+
+/* The tier-up channel's half of nupp_core_code: nothing here maps, protects
+ * or frees. */
+static uint64_t codechannel (uint64_t operation, void *code, uint64_t bytes) {
+  switch (operation) {
+    case CODE_REQUEST:
+
+      if (!code || !bytes || bytes > CODE_RECORD_BYTES ||
+          coderequested == CODE_REQUESTS) {
+        return 0;
+      }
+
+      coderequests[coderequested++] =
+          (struct coderecord){(uintptr_t)code, (size_t)bytes};
+
+      return 1;
+    case CODE_TAKE: {
+      if (!coderequested) {
+        return 0;
+      }
+
+      struct coderecord first = coderequests[0];
+
+      coderequested--;
+      memmove(coderequests, coderequests + 1,
+              coderequested * sizeof(coderequests[0]));
+
+      if (codetakencount == CODE_REQUESTS) {
+        codetakencount--;
+        memmove(codetaken, codetaken + 1,
+                codetakencount * sizeof(codetaken[0]));
+      }
+
+      codetaken[codetakencount++] = first;
+
+      return (uint64_t)first.at;
+    }
+    case CODE_FORGET:
+      droprecords(coderequests, &coderequested, (uintptr_t)code, bytes);
+      droprecords(codetaken, &codetakencount, (uintptr_t)code, bytes);
+
+      return 1;
+    case CODE_LOAD: {
+      uint64_t word;
+
+      if (!code) {
+        return 0;
+      }
+
+      memcpy(&word, code, sizeof(word));
+
+      return word;
+    }
+    case CODE_STORE32:
+      return storecode(code, bytes, sizeof(uint32_t));
+    case CODE_STORE64:
+      return storecode(code, bytes, sizeof(uint64_t));
+    default:
+      return 0;
+  }
+}
 
 /* Code is published only in a process started with NUPP_CORE_JIT=1: the
  * no-JIT gate, under which nothing past the bundle becomes executable, is
@@ -852,21 +1099,51 @@ static int jitallowed (void) {
  * or for code that is not at a page boundary. The extent is rounded up to
  * whole pages the same way for every operation on one mapping. Nupp owns
  * what goes in the pages and who holds them (nupp.runtime.core.compiledcode).
- */
+ *
+ * The rest are the channel between a running program and the compiler it
+ * carries, refused under the no-JIT gate like the others. CODE_REQUEST
+ * queues the request record of `bytes` (at most CODE_RECORD_BYTES) at `code`
+ * for this thread and answers 1, or 0 when the queue is full; CODE_TAKE
+ * answers the oldest queued record, or 0 for none; CODE_FORGET drops every
+ * queued or taken record in the `bytes` at `code`, which are about to be
+ * unmapped. CODE_LOAD answers the word at `code`, and CODE_STORE32 and
+ * CODE_STORE64 store `bytes` there as a word of that width and answer 1:
+ * how a compiler, which is guest code, reads a request and the bytecode it
+ * names, fills the pages it mapped and answers the request. A load checks
+ * only that `code` is not null. A store is refused, answering 0, unless its
+ * word lies wholly in pages CODE_MAP answered and neither CODE_PROTECT nor
+ * CODE_FREE has reached since, or in one of the newest CODE_REQUESTS
+ * records this thread's CODE_TAKE answered. */
 #ifdef _WIN32
 __declspec(dllexport)
 #endif
 uint64_t nupp_core_code (uint64_t operation, void *code, uint64_t bytes) {
   size_t page;
 
-  if (!jitallowed() || !bytes || bytes > REGION || pagesize(&page)) {
+  if (!jitallowed()) {
+    return 0;
+  }
+
+  if (operation >= CODE_REQUEST) {
+    return codechannel(operation, code, bytes);
+  }
+
+  if (!bytes || bytes > REGION || pagesize(&page)) {
     return 0;
   }
 
   size_t mapped = ((size_t)bytes + page - 1) & ~(page - 1);
 
   if (operation == CODE_MAP) {
-    return (uint64_t)(uintptr_t)mapregion(mapped);
+    void *region = mapregion(mapped);
+
+    if (region && keepcodepages(region, mapped)) {
+      unmap_region(region, mapped);
+
+      return 0;
+    }
+
+    return (uint64_t)(uintptr_t)region;
   }
 
   unsigned char *pages = code;
@@ -877,10 +1154,13 @@ uint64_t nupp_core_code (uint64_t operation, void *code, uint64_t bytes) {
 
   switch (operation) {
     case CODE_PROTECT:
+      sealcodepages(pages, mapped);
+
       return !protectcode(pages, mapped);
     case CODE_FLUSH:
       return !flushcode(pages, mapped);
     case CODE_FREE:
+      dropcodepages(pages, mapped);
       unmap_region(pages, mapped);
 
       return 1;

@@ -262,7 +262,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `worker-core-channels` Core channels and endpoint ownership (**PHASE**)
+- [x] `worker-core-channels` Core channels and endpoint ownership (**PHASE**)
   - A stress test runs the worker channel contract suite on the core with a collection at every allocation and randomized scheduling, covering queue bounds, moved identity, roots and endpoint teardown.
   - Tests show cancellation at checkpoints and endpoints dropped outside their scope, with the expected close and refusal behavior.
 - [ ] `worker-core-checkpoints` Worker state in checkpoints and reload (**PHASE**)

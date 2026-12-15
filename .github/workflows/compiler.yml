@@ -1375,6 +1375,9 @@ jobs:
       # lowering, the allocation account, the statistics and the fork merge rules
       # live in `benchtest`, which the lanes run on every change, because a
       # compiler change can break those without touching anything named above.
+      #
+      # The group also holds `petieruptest`, twenty minutes here, which the
+      # classifier selects through the files only tier-up reads.
       - name: Run the benchmark runner suite
         if: >-
           matrix.kind == 'gates' && runner.os == 'Linux'
