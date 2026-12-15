@@ -446,7 +446,7 @@ current speeds.
 1. **The definitional interpreter is the canonical semantics.** Handlers,
    compiled tiers, exits and the loader's admission tables derive from it.
    [Runtime contracts 5.3](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design)
-   and [frames and calls](../runtime/core-design-frames-and-calls.md#design)
+   and [frames and calls](../../done/runtime/core-design-frames-and-calls.md#design)
    are amended to say so. Equivalence with today's handlers is a migration
    gate, not a permanent obligation.
 2. **The graph stays the only semantic IR.** The core form is desugared
@@ -470,7 +470,7 @@ current speeds.
    bytecode, so it may run in the loader and in a running program.
    The evaluator turns checked core into the persisted graph at build time.
    The source-free loader never runs it: it starts from the persisted graph
-   and catalog, as [frames and calls](../runtime/core-design-frames-and-calls.md#design)
+   and catalog, as [frames and calls](../../done/runtime/core-design-frames-and-calls.md#design)
    requires, and derives bytecode through the one shared graph-to-bytecode
    step, `coregraphexecutable.derive(g, catalog)`. The compiler uses the same
    step, so loader-derived bytecode stays authoritative and cached bytecode
@@ -1034,6 +1034,7 @@ A group is ticked once every task under it is.
 - [ ] `derived-aot-cold-load` Derive authoritative bytecode in the loader (**PHASE**)
   - The loader derives authoritative bytecode with the same evaluator and policy.
   - A cold load with source and checker state absent derives bytecode, slot maps and PC maps from the persisted graph and catalog that match the compiler's byte for byte.
+  - Compiler and loader derivation agree exactly for every admitted operation and CFG case, including parallel-copy cycles, malformed graph mutations and rejected capabilities, as [frames and calls](../../done/runtime/core-design-frames-and-calls.md#persistent-graph-and-bounded-loader) requires.
 - [ ] `pe-comptime` Replace compile-time evaluation with all-known evaluation (**PHASE**)
   - `comptime/` evaluation runs through the evaluator with the current refusals and diagnostics unchanged, including `NUPP2412` for an endless loop and for exceeded helper call depth, and module initializers never run at build time.
   - The same `pairs` loop iterates in sorted order inside a `comptime` block and in insertion order when ordinary runtime code is folded.
