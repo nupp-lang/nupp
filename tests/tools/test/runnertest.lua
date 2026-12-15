@@ -1045,6 +1045,41 @@ return M
     os.execute("rm -rf " .. string.format("%q", dir))
 end
 
+function M.aLaneKeepsTheHandleRegistriesOfTheModulesItKeeps()
+    -- A Nupp lane keeps the modules a piece loaded, so it has to keep the
+    -- handle registries they made too: discarding one after the piece that
+    -- made it left the next piece's handles unknown to `io.type` and
+    -- `io.close`. Three pieces between two workers put two in one worker.
+    local dir = copiedRunner()
+    local suite = [=[
+local M = {}
+local public = require("io")
+function M.handlesAreKnownInEveryPiece()
+    require("io.internal.portablefile")
+    assert(rawget(_G, "__nuppFileHandles") ~= nil, "the file handle registry is gone")
+    local child = assert(public.popen({os.getenv("NUPP_TEST_SH") or "/bin/sh", "-c", "exit 0"}, "r"))
+    test.eq(io.type(child), "file")
+    assert(io.close(child))
+    test.eq(io.type(child), "closed file")
+end
+return M
+]=]
+    for _, name in ipairs({"firstregistrytest", "secondregistrytest", "thirdregistrytest"}) do
+        write(dir .. "/tests/" .. name .. ".lua", 'local test = require("assert")\n' .. suite)
+    end
+
+    local output, invocation = capturedRun(
+        (
+            "cd %q && NUPP_TEST_BUILD=%q %q firstregistrytest secondregistrytest thirdregistrytest "
+            .. "--jobs=2 --json --timings=0 --no-color 2>/dev/null"
+        ):format(dir, dir .. "/build", RUNNER)
+    )
+    local report = decode(output)
+    test.eq(invocation.status, 0, "every piece found its handles" .. evidence(invocation))
+    test.eq(report.passed, 3)
+    os.execute("rm -rf " .. string.format("%q", dir))
+end
+
 function M.nestedRunnerTemporaryNamesStayProcessDistinct()
     local dir = os.tmpname()
     os.remove(dir)
