@@ -1161,7 +1161,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
 
     local function materializedSyntax(node: any, owner: any): nil
         local anchor = need(cst.firstToken(node), "a materialization lacks its source position")
-        local made = {tokens = {}, calls = {}, functions = {}, locals = {}}
+        local made = {tokens = {}, calls = {}, functions = {}, locals = {}, closures = {}}
         p.materializations[node] = made
 
         local function declaration(id: integer, valueType: any): any
@@ -1247,6 +1247,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             if item.tag == "function" or item.tag == "iife" then
                 local syntax = closure(item)
                 made.functions[item] = syntax
+                made.closures[#made.closures + 1] = syntax
                 discover(syntax, owner)
                 return
             end

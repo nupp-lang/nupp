@@ -472,6 +472,112 @@ return Point(x = 2).x
         expected = "number:2"
     },
     {
+        -- operatortest / customaryOperatorsMeanTheClassicOnes: each skips its
+        -- right side as the word it stands for does.
+        name = "customaryOperators",
+        text = [[
+local calls = 0
+local function told(value: any): any
+    calls += 1
+    return value
+end
+local function pick(a: any, b: any): string
+    local both = a && told(b)
+    local either = a || told(b)
+    local out = tostring(both) .. tostring(either) .. tostring(!a) .. tostring(a != b)
+    if !a && b != nil || a == b then
+        out ..= "t"
+    end
+    while !(a && b) || calls > 90 do
+        out ..= "w"
+        break
+    end
+    return out
+end
+return pick(1, 2) .. " " .. pick(nil, 2) .. " " .. pick(false, nil) .. " " .. pick(3, 3) .. " " .. calls
+]],
+        expected = "string:21falsetrue nil2truetruetw falseniltruetruew 33falsefalset 4"
+    },
+    {
+        -- operatortest / compoundNilCoalescingAssign and
+        -- compoundAssignmentEvaluatesThePrefixOnce: the place is evaluated
+        -- once, the value only where the place holds nil, and the place is
+        -- written either way.
+        name = "coalescingAssignment",
+        text = [[
+local log: {string} = {}
+local function say(text: string, value: any): any
+    log[#log + 1] = text
+    return value
+end
+local function fill(value: any): any
+    value ??= say("v", 5)
+    return value
+end
+local writes = 0
+local held: any = setmetatable({}, {
+    __index = function(_: any, key: any): any return key == "has" and 1 or nil end,
+    __newindex = function(_: any, key: any, value: any): nil
+        writes += 1
+        log[#log + 1] = tostring(key) .. "=" .. tostring(value)
+    end
+})
+local first, second, third = fill(nil), fill(false), fill(1)
+say("o", held).has ??= say("no", 2)
+say("o", held)[say("k", "lacks")] ??= say("yes", 3)
+local captured: any = nil
+local function set(): nil
+    captured ??= say("c", 7)
+end
+set()
+set()
+return tostring(first) .. tostring(second) .. tostring(third) .. tostring(captured), writes, table.concat(log, " ")
+]],
+        expected = "string:5false17 number:2 string:v o has=1 o k yes lacks=3 c"
+    },
+    {
+        -- operatortest / safeNavigationAssignmentTargets: a suppressed
+        -- assignment evaluates neither its key nor its value, and the
+        -- receiver is evaluated once.
+        name = "optionalTargets",
+        text = [[
+local log: {string} = {}
+local function say(text: string, value: any): any
+    log[#log + 1] = text
+    return value
+end
+local function write(t: any): string
+    say("r", t)?.x = say("v", 1)
+    say("r", t)?.[say("k", "y")] = say("v", 2)
+    t?.x += 4
+    t?.z ??= say("d", 9)
+    t?.[say("k", "y")] *= 3
+    say("e", nil)
+    if t == nil then
+        return "nil"
+    end
+    return t.x .. "," .. t.y .. "," .. t.z
+end
+local function looped(list: any): integer
+    local count: integer = 0
+    for i = 1, 4 do
+        list[i]?.n += do
+            if i == 3 then
+                continue
+            end
+            yield i
+        end
+        count += 1
+    end
+    return count
+end
+local rows: any = {{n = 1}, nil, {n = 3}, {n = 4}}
+local count = looped(rows)
+return write({}), write(nil), count, rows[1].n + rows[3].n * 10 + rows[4].n * 100, table.concat(log, "")
+]],
+        expected = "string:5,6,9 string:nil number:3 number:832 string:rvrkvdkerre"
+    },
+    {
         -- Dropped owners refilled by one assignment, the last from a call
         -- that ends its list: each stays open to the end of the function.
         name = "refillsOfSeveralOwners",
@@ -511,6 +617,134 @@ end
 return run(nil), run(true), table.concat(log, " ")
 ]],
         expected = "number:7 number:19 string:o1 o2 c1 c2 o3 o4 u3 u4 c4 c3 o1 o2 c1 c2 o3 o4 u3 u4 c4 o5 u5 c5 c3"
+    },
+    {
+        -- A value an optional target receives is the temporary's of the
+        -- assignment, which closes where the target is present; the key and
+        -- the value run in order.
+        name = "optionalTargetsThatReadOwners",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    log[#log + 1] = "o" .. id
+    return R(id = id)
+end
+local function use(borrows r: R): integer
+    log[#log + 1] = "u" .. r.id
+    return r.id
+end
+]],
+        text = [[
+local function run(t: any): any
+    t?.x = use(open(1))
+    t?.[use(open(2))] = use(open(3))
+    t?.x += use(open(4))
+    log[#log + 1] = "|"
+    return t and t.x + t[2]
+end
+return run({}), run(nil), table.concat(log, " ")
+]],
+        expected = "number:8 nil:nil string:o1 u1 c1 o2 u2 o3 u3 c3 c2 o4 u4 c4 | |"
+    },
+    {
+        -- automaticdestructiontest /
+        -- aFieldMovedOnOnePathIsStillDroppedWithTheRecordOnTheOther.
+        name = "dropOfAPartlyMovedOwner",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    return R(id = id)
+end
+local record Pair
+    first: affine(R, close)
+    second: affine(R, close)
+end
+local function consume(takes r: affine(R, close)): nil
+    log[#log + 1] = "t" .. r.id
+    own.drop(r)
+end
+]],
+        text = [[
+local function run(flag: boolean): nil
+    local pair = Pair(first = open(1), second = open(2))
+    if flag then
+        consume(pair.first)
+    end
+    own.drop(pair)
+    log[#log + 1] = "|"
+end
+run(true)
+run(false)
+return table.concat(log, " ")
+]],
+        expected = "string:t1 c1 c2 | c2 c1 |"
+    },
+    {
+        -- comptimetest: compile-time declarations inside a function and a
+        -- nested block, which nothing runs.
+        name = "comptimeDeclarations",
+        text = [[
+@comptime local function double(value: integer): integer
+    return value * 2
+end
+local total: integer = 1
+do
+    @comptime local function addDouble(left: integer, right: integer): integer
+        return left + double(right)
+    end
+    const ANSWER: integer = comptime do
+        return addDouble(2, 20)
+    end
+    total += ANSWER
+end
+return total
+]],
+        expected = "number:43"
+    },
+    {
+        -- ownershiptest: a foreign function declared inside a function, which
+        -- one inside it calls.
+        name = "nestedForeign",
+        text = [[
+cdef function strlen(s: cstring): integer
+local function measure(s: string): integer
+    return strlen(s)
+end
+local function twice(s: string): integer
+    local function inner(): integer
+        return strlen(s) * 2
+    end
+    return inner()
+end
+return measure("abc"), twice("ab")
+]],
+        expected = "number:3 number:4"
+    },
+    {
+        -- comptimetest / materializesAFactoryWithOrdinaryRuntimeInputs: a
+        -- compile-time value that is code, whose closures are not in the
+        -- source.
+        name = "materializedFactory",
+        text = [[
+const build: function(nupp.__MaterializationTestInput): nupp.__MaterializedTest = comptime do
+    return nupp.__materializationTest.factory()
+end
+const made = build({value = 37} as nupp.__MaterializationTestInput)
+return made.value, made.nodes
+]],
+        expected = "number:37 number:1"
     },
     {
         -- vmfornumtest / integerCountersStopBeforeSignedOverflowAndKeepTheirSubtype
