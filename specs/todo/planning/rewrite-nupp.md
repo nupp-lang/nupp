@@ -62,7 +62,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [landing-stage-1](landing-stage-1.md#design) | 1 | One task that waits on all of stage 1. Stage 2's first tasks wait on it. |
 | [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | Any, 2 | Accepted flip, current architecture and runtime follow-ups. Its `math-library-values` phase lands in any stage, and the rest in stage 2. |
 | [core-design-values](../../done/runtime/core-design-values.md#design) | 2 | Value representation. |
-| [core-design-frames-and-calls](../runtime/core-design-frames-and-calls.md#design) | 2 | Frames and calling convention. |
+| [core-design-frames-and-calls](../../done/runtime/core-design-frames-and-calls.md#design) | done | Frames and calling convention. |
 | [core-design-collector](../runtime/core-design-collector.md#design) | 2 | Collector. |
 | [nupp-allocation-elimination](../performance/nupp-allocation-elimination.md#design) | 2 | Allocation and recovery contracts for the performance phase. |
 | [nupp-table-memory](../standard-library/nupp-table-memory.md#design) | 2 | `table.fill`, `table.reserve` and capacity inspection. |
@@ -166,8 +166,6 @@ These waits come from the specs themselves, and the stages keep them:
   stage.
 - `escape-guarded-exit-ready` in nupp-allocation-elimination needs
   `graph-function-compile` from graph-stage.
-- `frame-admission-agreement` checks the loader against the bytecode that
-  `derived-aot` derives.
 - `backend-quality` in nupp-native-runtime measures the owned backend that
   the graph-stage tasks compile through.
 - `target-parity` in nupp-native-runtime records GPU runs on the kernels
