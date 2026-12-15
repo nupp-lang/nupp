@@ -278,6 +278,45 @@ return f(false, false), f(true, false), f(false, true), f(true, true), table.con
         expected = "boolean:true number:4 number:8 number:10 number:13 string:x y 1 2 1 2 1 2 x 2 1 2 1"
     },
     {
+        name = "headerTransfers",
+        -- `break` and `continue` in the test of a `while` or `repeat` are the
+        -- loop's that one stands in.
+        text = [[
+local log = {}
+for i = 1, 3 do
+    while do
+        if i == 1 then continue
+        elseif i == 2 then break end
+        yield false
+    end do
+        log[#log + 1] = "body"
+    end
+    log[#log + 1] = "a" .. i
+end
+for i = 1, 4 do
+    for k = 1, 2 do
+        repeat
+            log[#log + 1] = "r" .. i
+            if i == 4 then break end
+        until do if i == 1 then continue end if i == 2 then break end yield true end
+        log[#log + 1] = "b" .. i
+        do break end
+    end
+end
+local n = 0
+for i = 1, 3 do
+    while do
+        while do if n % 3 == 1 then n = n + 1 break end n = n + 1 yield false end do end
+        yield n < 8
+    end do
+        log[#log + 1] = "c" .. i
+    end
+end
+return table.concat(log, " "), n
+]],
+        expected = "boolean:true string:r1 r1 r2 r3 b3 r4 b4 c1 number:2"
+    },
+    {
         name = "loopGotos",
         -- A goto that continues its loop, one past the end of it, and one out
         -- of two loops, with a capture made on the way.
@@ -944,14 +983,24 @@ return total
         expected = "number:6"
     },
     {
-        -- A foreign function nothing holds as a value, declared before a branch,
-        -- and the layout of a foreign struct.
-        name = "foreignDeclarations",
+        -- The layout of a foreign struct.
+        name = "foreignLayout",
         prelude = [[
 cdef struct Pair
     x: int32
     y: float64
 end
+]],
+        text = [[
+local layouts: {[string]: any} = {Pair = types.layoutof(Pair)}
+return layouts.Pair.size
+]],
+        expected = "number:16"
+    },
+    {
+        -- A foreign function nothing holds as a value, declared before a branch.
+        name = "foreignDeclarations",
+        prelude = [[
 cdef function malloc(size: uint64): voidptr
 cdef function free(takes block: voidptr)
 local score = 0
@@ -960,26 +1009,53 @@ if os.time() > 1 then
 end
 local pointer = malloc(8ULL)
 free(pointer)
-local layouts: {[string]: any} = {Pair = types.layoutof(Pair)}
 ]],
         text = [[
-return score, layouts.Pair.size
+return score
 ]],
-        expected = "number:1 number:16"
+        expected = "number:1"
     },
     {
-        -- A word compared after a value two paths give is still to meet.
+        -- Words compared, joined as text and made floats right after a call in
+        -- a function that holds an owner, whose failure check is still to meet
+        -- the path that goes on.
         name = "heldMerges",
-        text = [[
-local function f(a: uint64, s: string, c: any): string
-    return "v" .. (c and s or "q") .. (a == 1ULL and "y" or "n") .. a .. "z"
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
 end
-local function g(a: uint64, c: any): boolean
-    return (c and 1 or 2) == (a == 7ULL and 1 or 2)
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
 end
-return f(1ULL, "s", nil), f(2ULL, "s", 1), g(7ULL, nil), g(7ULL, 1)
+local function open(id: integer): affine(R, close)
+    return R(id = id)
+end
+local function same(v: uint64): uint64
+    return v
+end
 ]],
-        expected = "string:vqy1z string:vsn2z boolean:false boolean:true"
+        text = [[
+local function compared(a: uint64, b: uint64): string
+    local held = open(1)
+    local out = ""
+    if a >= same(b) then
+        out = "y"
+    end
+    return out .. tostring(same(a) == same(b)) .. held.id
+end
+local function joined(a: uint64, b: uint64): string
+    local held = open(2)
+    return "<" .. a .. same(b) .. ">" .. held.id
+end
+local function divided(a: uint64, b: uint64): number
+    local held = open(3)
+    return a / same(b) + held.id
+end
+local largest = 18446744073709551615ULL
+return compared(1ULL, 2ULL), compared(largest, 2ULL), compared(2ULL, 2ULL), joined(largest, 3ULL), divided(largest, 2ULL), table.concat(log, " ")
+]],
+        expected = "string:false1 string:yfalse1 string:ytrue1 string:<184467440737095516153>2 number:9.223372036854776e18 string:c1 c1 c1 c2 c3"
     },
     {
         -- A path into another module, read through the environment's `require`.

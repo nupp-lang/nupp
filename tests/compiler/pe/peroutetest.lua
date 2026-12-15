@@ -8,6 +8,7 @@ local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
 local coreform = require("nupp.compiler.pe.coreform")
+local corechunk = require("nupp.compiler.vm.corechunk")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local recordfactory = require("helpers.recordfactory")
 local tagged = require("nupp.compiler.vm.taggedprofile")
@@ -378,6 +379,34 @@ function M.aFunctionsRequiresAreItsCheckedSites()
         "evaluate: graph refused: 1 checked require sites have no Require",
         "a site with no Require"
     )
+end
+
+-- A library function called through its value, as a program that carries the
+-- library's values calls one the core does not make itself, is loaded before
+-- the arguments are evaluated, which may load another.
+function M.aLibraryValueIsLoadedBeforeTheArgumentsOfItsCall()
+    local name = "nupp.runtime.libraryvalues"
+    local catalog, problem = corechunk.describeModule(
+        "module "
+        .. name
+        .. "\nexport const functions: {[string]: any} = {\n"
+        .. "    refuse = function(value: any): any\n"
+        .. "        error(string.format(\"got %s\", type(value)), 2)\n    end\n}\n",
+        "libraryvalues.nupp",
+        "@libraryvalues.nupp",
+        "libraryvalues"
+    )
+    assert(catalog, problem)
+    local profile = route.profile(tagged.forVersion(corepiece.VERSION))
+    local functions = 0
+    for _, owner in ipairs(catalog.owners) do
+        if owner.kind == "function" then
+            program.ownerGraph(catalog, owner, profile)
+            test.eq(route.taken(profile, owner), true, tostring(owner.name))
+            functions = functions + 1
+        end
+    end
+    assert(functions >= 1, "the module's function is routed")
 end
 
 -- An initializer's graph loads each checked site's module at the site's

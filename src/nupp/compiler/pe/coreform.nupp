@@ -328,17 +328,70 @@ local function probed(st: any, stats: {any}, node: any, id: integer?, outcome: s
     return out
 end
 
+local function push(out: {any}, stat: any): nil
+    out[#out + 1] = stat
+end
+
 -- A loop's body. A label that ends it is where a `goto` to it from that loop
 -- continues the loop; any other goto leaves a region (`block`).
 local function loopBlock(st: any, body: any): {any}
     local stats = body and body.stats or {}
     local last = stats[#stats]
-    local outer = st.loopLabel
+    local outer, header = st.loopLabel, st.header
     st.loopLabel = last ~= nil and last.kind == "labelStmt" and last.name and last.name.text or false
+    st.header = nil
     local out = block(st, body)
-    st.loopLabel = outer
+    st.loopLabel, st.header = outer, header
 
     return out
+end
+
+-- A `break` or `continue`, `kind`, of the loop around it, written at `at` as
+-- checked `node`. One in the test of a `while` or `repeat` is the loop's that
+-- one stands in: it says so in a variable and leaves the region around the
+-- inner loop, after which the transfer is made (`headed`).
+local function transfer(st: any, out: {any}, at: any, kind: string, node: any): nil
+    local header = st.header
+    if header == nil then
+        push(out, position(at, {kind = kind, node = node}))
+        return
+    end
+    header[kind] = header[kind] or temp(st, nil)
+    push(out, position(at, {kind = "set", var = header[kind], value = const(true)}))
+    push(out, position(at, {kind = "leave", region = header.region, node = node}))
+end
+
+-- The statements of the `while` or `repeat` `make` answers the loop of, whose
+-- test it reads with `test`.
+local function headed(st: any, out: {any}, stat: any, make: function(function(any): any): any): nil
+    local header: any = {region = {kind = "region", body = {}}}
+    local loop = make(function(cond: any): any
+        local outer = st.header
+        st.header = header
+        local e = expression(st, cond)
+        st.header = outer
+
+        return e
+    end)
+    local kinds = {"break", "continue"}
+    for _, kind in ipairs(kinds) do
+        if header[kind] ~= nil then
+            push(out, position(stat, {kind = "bind", vars = {header[kind]}, values = {const(false)}}))
+        end
+    end
+    if header["break"] == nil and header["continue"] == nil then
+        push(out, loop)
+        return
+    end
+    push(header.region.body, loop)
+    push(out, position(stat, header.region))
+    for _, kind in ipairs(kinds) do
+        if header[kind] ~= nil then
+            local leaving: {any} = {}
+            transfer(st, leaving, stat, kind, stat)
+            push(out, position(stat, {kind = "if", test = var(header[kind], nil), yes = leaving, no = {}}))
+        end
+    end
 end
 
 local function expressions(st: any, nodes: {any}?): {any}
@@ -770,10 +823,6 @@ expression = function(st: any, node: any): any
     end
 
     return refuse(node, "expression " .. tostring(kind))
-end
-
-local function push(out: {any}, stat: any): nil
-    out[#out + 1] = stat
 end
 
 -- The place an assignment writes, with its object and key evaluated now.
@@ -1220,7 +1269,7 @@ exitValue = function(st: any, out: {any}, node: any, residual: boolean?): any
         temps[i] = temp(st, i == 1 and operand.type or nil)
     end
     push(out, position(node, {kind = "bind", vars = temps, values = {operand}, node = node}))
-    local exit: any = nil
+    local exit: {any} = {}
     if node.exitKind == "return" then
         -- What the return gives, prepared for the profile's staged return
         -- in a function that holds owners.
@@ -1231,11 +1280,11 @@ exitValue = function(st: any, out: {any}, node: any, residual: boolean?): any
             staged[i] = {kind = "paren", expr = {kind = "nilExpr"}}
         end
         local checked = {kind = "returnStmt", exprs = staged, node.exitToken}
-        exit = position(node.exitToken, {kind = "return", values = values, node = checked, staged = staged})
+        push(exit, position(node.exitToken, {kind = "return", values = values, node = checked, staged = staged}))
     else
-        exit = position(node.exitToken, {kind = node.exitKind})
+        transfer(st, exit, node.exitToken, node.exitKind, nil)
     end
-    push(out, position(node, {kind = "if", test = var(temps[1]), yes = {}, no = {exit}, residual = residual}))
+    push(out, position(node, {kind = "if", test = var(temps[1]), yes = {}, no = exit, residual = residual}))
 
     return var(temps[protected and 2 or 1], node.inferredType)
 end
@@ -1625,23 +1674,25 @@ local function statement(st: any, out: {any}, stat: any): nil
     elseif kind == "ifStmt" then
         conditional(st, out, stat)
     elseif kind == "whileStmt" then
-        local body = {exitWhen(expression(st, stat.cond), false)}
-        for _, s in ipairs(loopBlock(st, stat.body)) do
-            body[#body + 1] = s
-        end
-        push(out, position(stat, {kind = "loop", body = body, step = {}}))
+        headed(st, out, stat, function(test: function(any): any): any
+            local body = {exitWhen(test(stat.cond), false)}
+            for _, s in ipairs(loopBlock(st, stat.body)) do
+                body[#body + 1] = s
+            end
+
+            return position(stat, {kind = "loop", body = body, step = {}})
+        end)
     elseif kind == "repeatStmt" then
-        local body = loopBlock(st, stat.body)
-        -- Its test is in the body's scope, which closes after it.
-        push(
-            out,
-            position(stat, {
+        headed(st, out, stat, function(test: function(any): any): any
+            local body = loopBlock(st, stat.body)
+            -- Its test is in the body's scope, which closes after it.
+            return position(stat, {
                 kind = "loop",
                 body = body,
-                step = {exitWhen(expression(st, stat.cond), true)},
+                step = {exitWhen(test(stat.cond), true)},
                 repeats = true
             })
-        )
+        end)
     elseif kind == "fornumStmt" then
         numericFor(st, out, stat)
     elseif kind == "forinStmt" then
@@ -1692,7 +1743,7 @@ local function statement(st: any, out: {any}, stat: any): nil
         local label = stat.name and stat.name.text
         if label ~= nil and label == st.loopLabel then
             -- `goto continue` to the label ending the loop it stands in.
-            push(out, position(stat, {kind = "continue", node = stat}))
+            transfer(st, out, stat, "continue", stat)
             return
         end
         -- To a label later in a block around it: the innermost such block's.
@@ -1716,9 +1767,9 @@ local function statement(st: any, out: {any}, stat: any): nil
     elseif kind == "breakStmt" then
         -- The checked statement tells a written transfer from the exit a
         -- loop's own test makes.
-        push(out, position(stat, {kind = "break", node = stat}))
+        transfer(st, out, stat, "break", stat)
     elseif kind == "continueStmt" then
-        push(out, position(stat, {kind = "continue", node = stat}))
+        transfer(st, out, stat, "continue", stat)
     elseif kind ~= "emptyStmt" then
         refuse(stat, "statement " .. tostring(kind))
     end
@@ -1879,7 +1930,7 @@ end
 local function defineFunction(st: any, fn: any): any
     local body = fn.node
     st.owner = fn.index
-    st.loopLabel, st.deliver, st.labels = nil, nil, {}
+    st.loopLabel, st.deliver, st.labels, st.header = nil, nil, {}, nil
     unsigned = false
     local params: {integer} = {}
     -- Each parameter's ownership mode, `takes`, `borrows` or `exclusive`: a
@@ -2133,7 +2184,7 @@ end
 -- Every function the chunk holds is numbered already.
 local function initializer(st: any, root: any): any
     st.owner = INITIALIZER
-    st.loopLabel, st.deliver, st.labels = nil, nil, {}
+    st.loopLabel, st.deliver, st.labels, st.header = nil, nil, {}, nil
     st.numbered, st.declared, st.hoisted = {}, {}, {}
     for _, fn in ipairs(st.functions) do
         st.numbered[fn.node] = fn.index
