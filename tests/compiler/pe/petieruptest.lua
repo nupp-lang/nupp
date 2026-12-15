@@ -536,6 +536,9 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
         )
     end
     test.eq(tiered.asked.loaded, 0, "a loaded chunk's loop asks for nothing: " .. tiered.text)
+    -- The compiler's own loops claim most of the header records before
+    -- `nested` runs: both its loops still find one.
+    test.eq(tiered.asked.nested, 2, "nested asks for both its loops: " .. tiered.text)
     test((tiered.answered or 0) >= 7, "the compiler answers the hot loops with code: " .. tiered.text)
     test.eq(tiered.compiled, tiered.answered, "the runtime publishes what the compiler answered: " .. tiered.text)
     test((tiered.entered or 0) > 1000, "later back edges enter the code: " .. tiered.text)

@@ -33,6 +33,7 @@ const guestscope = require("nupp.runtime.core.guestscope")
 const frames = require("nupp.runtime.core.frames")
 const compiled = require("nupp.runtime.core.compiledcode")
 const catalog = require("nupp.runtime.core.guestcatalog")
+const values = require("nupp.runtime.vm.values")
 
 --- The back edges a header takes before it is hot.
 const THRESHOLD: uint64 = 64ULL
@@ -67,8 +68,16 @@ const RECORD_HELD: int64 = 56
 --- The answer of a compiler that will not compile the loop.
 export const REFUSED: uint64 = 1ULL
 
--- The records: a power of two, probed linearly up to PROBES of them.
-const HEADERS: uint64 = 1024ULL
+-- The records: HEADERS of them, 2 to the HEADER_BITS, probed linearly up
+-- to PROBES from where the header's instruction number hashes to. Every
+-- header whose loop takes a back edge claims one, the compiler's own among
+-- them, and a header whose probes are all taken never counts, so the table
+-- is kept sparse: petieruptest's program, which carries the compiler,
+-- claims about 700. The hash spreads the headers, which neighbor one
+-- another in the bytecode and would otherwise fill runs of adjacent
+-- records.
+const HEADER_BITS: uint64 = 13ULL
+const HEADERS: uint64 = 8192ULL
 const PROBES: uint64 = 16ULL
 const DONE: uint64 = 64ULL
 const WAITING: uint64 = 65ULL
@@ -108,7 +117,7 @@ end
 -- are all taken.
 local function headerRecord(s: voidptr, pc: uint64): uint64
     local headers = field(s, native.fieldOffset<guestscope.Tiering>("headers"))
-    local at = (pc >> INSTRUCTION_SHIFT) & (HEADERS - 1ULL)
+    local at = ((pc >> INSTRUCTION_SHIFT) * values.HASH_MULTIPLIER) >> (64ULL - HEADER_BITS)
     local probe: uint64 = 0ULL
     while probe < PROBES do
         local record = headers + ((at + probe) & (HEADERS - 1ULL)) * RECORD_BYTES
