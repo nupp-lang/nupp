@@ -222,7 +222,7 @@ graph TD
     task_progress_report_fields["task-progress-report-fields Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics"]
     task_progress_edge_cases["task-progress-edge-cases Exercise progress reporting edge cases"]
     task_progress_overhead["task-progress-overhead Measure disabled inspection, plain checkpoints, frequent reports, and snapshot reads"]
-    task_progress_coalesced_transport["task-progress-coalesced-transport Implement bounded, coalesced transport in native and browser providers."]
+    task_progress_coalesced_transport["task-progress-coalesced-transport Implement bounded, coalesced transport in the native provider."]
     task_progress_transport_ordering["task-progress-transport-ordering Test progress transport ordering and races"]
     task_progress_separate_state["task-progress-separate-state Verify actual separate-state transport, not only a mocked callback path."]
   end
@@ -244,7 +244,10 @@ graph TD
     fair_queue_policy_errors["fair-queue-policy-errors Test invalid tokens, duplicate selection, throwing hooks and cancellation during policy operations"]
     task_queue_docs["task-queue-docs Document queue accounting and non-preemption, observation freshness, reporting effects, and costs with concrete examples"]
   end
-  spec_landing_stage_2[["spec landing-stage-2"]]
+  subgraph phase_task_progress_browser["task-progress-browser Carry progress reports in the browser"]
+    task_progress_browser_start["task-progress-browser-start Confirm a browser runtime has landed"]
+    task_progress_browser_transport["task-progress-browser-transport Carry progress reports through the browser provider"]
+  end
   task_progress_inspection --> task_progress_report_fields
   task_progress_report_fields --> task_progress_edge_cases
   task_progress_report_fields --> task_progress_overhead
@@ -272,7 +275,8 @@ graph TD
   fair_queue_failure_isolation --> task_queue_docs
   fair_queue_lane_utilization --> task_queue_docs
   fair_queue_policy_errors --> task_queue_docs
-  spec_landing_stage_2 --> task_progress_inspection
+  task_queue_docs --> task_progress_browser_start
+  task_progress_browser_start --> task_progress_browser_transport
 ```
 <!-- /task-graph -->
 
@@ -288,7 +292,6 @@ finished queue.
 
 - [ ] `task-progress-delivery` Expose progress and test separate-state transport (**PHASE**)
   - [ ] `task-progress-inspection` Expose inspectable task and scope state
-    - Depends on spec: `landing-stage-2`
     - Door: one-way: adds public task and scope snapshot fields that applications showing progress read.
     - Task and scope snapshots report the fields in "Task inspection and progress" from existing names, wait descriptions and lifecycle events, and a completed task's final snapshot is kept only through its existing handle.
   - [ ] `task-progress-report-fields` Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics
@@ -300,14 +303,14 @@ finished queue.
     - [ ] `task-progress-overhead` Measure disabled inspection, plain checkpoints, frequent reports, and snapshot reads
       - A benchmark reports disabled inspection, plain checkpoints, frequent reports and snapshot reads on the native core, with a profile of any hot path that regresses.
     - [ ] `task-progress-transport` Implement and verify coalesced worker transport
-      - [ ] `task-progress-coalesced-transport` Implement bounded, coalesced transport in native and browser providers.
+      - [ ] `task-progress-coalesced-transport` Implement bounded, coalesced transport in the native provider.
         - Door: one-way: adds the public observation-cadence option, which applications that poll progress set to trade freshness for transport volume.
-        - Native and browser providers carry the latest report with bounded memory, a configurable cadence and sequence numbers that stop stale reports from overwriting later state.
+        - The native provider carries the latest report with bounded memory, a configurable cadence and sequence numbers that stop stale reports from overwriting later state.
       - [ ] `task-progress-transport-checks` Test worker report transport (**PARALLEL**)
         - [ ] `task-progress-transport-ordering` Test progress transport ordering and races
           - Tests cover delayed polling, stale updates, cancellation races, settlement races, worker failure, full transport queues and observers that never read.
         - [ ] `task-progress-separate-state` Verify actual separate-state transport, not only a mocked callback path.
-          - A test sends reports from a real separate worker state on the native and browser providers, with no mocked callback path.
+          - A test sends reports from a real separate worker state on the native provider, with no mocked callback path.
 - [ ] `fair-queue-design` Gather the queue proposal inputs and build the FIFO queue (**PHASE**)
   - [ ] `task-queue-proposal-inputs` Prepare queue design inputs
     - [ ] `task-queue-baseline` Build measurements and set performance tolerances
@@ -349,3 +352,9 @@ finished queue.
         - Tests cover invalid tokens, duplicate selection, throwing hooks, cancellation during policy operations and bounded starvation of the built-in policies.
   - [ ] `task-queue-docs` Document queue accounting and non-preemption, observation freshness, reporting effects, and costs with concrete examples
     - The task docs describe queue accounting and non-preemption, observation freshness, reporting effects and measured costs with runnable examples.
+- [ ] `task-progress-browser` Carry progress reports in the browser (**PHASE**)
+  - [ ] `task-progress-browser-start` Confirm a browser runtime has landed (**MANUAL**)
+    - `core-dev` builds a browser program that runs the native core, and a person confirms on the phase PR that the browser work may start.
+  - [ ] `task-progress-browser-transport` Carry progress reports through the browser provider
+    - The browser provider carries the latest report with the native provider's memory bound, cadence option and sequence numbers.
+    - A test sends reports from a real separate worker state on the browser provider, with no mocked callback path.

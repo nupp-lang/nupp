@@ -357,6 +357,10 @@ above.
   again for what is left, after deleting the landed PR's local branch and
   review log. Tasks that are only useful together land
   together, and so do tasks too small to be worth a CI run of their own.
+- When several phases are open, take one from the lowest stage of the
+  [landing order](specs/todo/planning/rewrite-nupp.md#landing-order)
+  first. Stages are a priority. Between specs, only a `Depends on spec:`
+  bullet makes a phase wait.
 - Check a spec before you build a phase from it, as the work loop's
   [Check the spec](https://github.com/mtdowling/avoozl/blob/v0.7.7/skill/work-loop/SKILL.md#check-the-spec)
   says.
