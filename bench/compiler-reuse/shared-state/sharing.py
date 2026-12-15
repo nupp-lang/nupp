@@ -959,7 +959,28 @@ def summarize_single(rows, work, scenario):
     return entry
 
 
+def last_attempts(rows):
+    """The rows with only the last attempt of each session's cycles.
+
+    A run stopped inside a session leaves that session's first cycles behind
+    and no session line; the resumed run measures the session again from
+    cycle 1. Only the cycles after a session's last cycle 1 are its own.
+    """
+    starts = {}
+    for index, r in enumerate(rows):
+        if r.get("kind") == "cycle" and r.get("cycle") == 1:
+            starts[(r.get("workload"), r.get("scenario"), r.get("route"), r.get("pair"))] = index
+    kept = []
+    for index, r in enumerate(rows):
+        key = (r.get("workload"), r.get("scenario"), r.get("route"), r.get("pair"))
+        if r.get("kind") == "cycle" and index < starts.get(key, 0):
+            continue
+        kept.append(r)
+    return kept
+
+
 def summarize(rows):
+    rows = last_attempts(rows)
     finished = {tuple(r["key"]) for r in rows if r.get("kind") == "session"}
     results = []
     for work in config["workloads"]:
