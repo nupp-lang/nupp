@@ -153,15 +153,7 @@ for _, w in ipairs(WORKLOADS) do
     io.stderr:write(
         (
             "result %s %d %d %.4f %.4f %.0f %.1f\n"
-        ):format(
-            w[1] as string,
-            n,
-            ops,
-            interpreted * 1e9 / ops,
-            tiered * 1e9 / ops,
-            answer,
-            compile * 1000
-        )
+        ):format(w[1] as string, n, ops, interpreted * 1e9 / ops, tiered * 1e9 / ops, answer, compile * 1000)
     )
 end
 if state ~= nil then

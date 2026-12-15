@@ -4,10 +4,10 @@
 --
 --   nupp run bench/suite/stage.lua STAGE_DIR
 --
--- Prints the bridge to run the bundle with. The construction below is
--- petieruptest's (derived, height, program); it is copied rather than shared
--- so this harness changes no test file.
--- shortcut: a copy of petieruptest's staging, share it when that test moves it into a helper.
+-- Prints the bridge to run the bundle with. The construction below is petieruptest's
+-- (derived, height, program); it is copied rather than shared so this harness changes
+-- no test file. shortcut: a copy of petieruptest's staging, share it when that test
+-- moves it into a helper.
 local fs = require("nupp.compiler.fs")
 local sharedcache = require("nupp.core.sharedcache")
 local guestbuild = require("nupp.core.guestbuild")
@@ -24,6 +24,7 @@ local graphstage = require("nupp.compiler.pe.graphstage")
 local background = require("nupp.compiler.pe.background")
 
 local paths = {root = assert(os.getenv("PWD"), "run from the repository root")}
+
 local function quote(value)
     return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
 end
@@ -279,7 +280,6 @@ local function program(fixture)
 
     return bundle, kit
 end
-
 
 local stageDir = assert(arg[1], "usage: stage.lua STAGE_DIR")
 os.execute("mkdir -p " .. quote(stageDir))
