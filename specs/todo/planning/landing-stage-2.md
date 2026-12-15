@@ -15,6 +15,9 @@ The task waits on every task of the six stage 2 specs, and through them on
 [stage 1](landing-stage-1.md). A first task of a stage 3 spec names this spec
 in a `Depends on spec:` bullet, so it waits on one spec instead of six.
 
+`public-api-table-builder` and `public-api-reference` in nupp-api-on-main
+have no gate, as the [landing order](rewrite-nupp.md#landing-order) says.
+
 This task does not wait on workers-and-channels. Its `worker-core-channels`
 phase has no gate, and its `worker-core-checkpoints` phase waits on this
 spec.
