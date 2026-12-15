@@ -77,6 +77,9 @@ local groups = {
     },
 
     ["gpu"] = {"gputest", "gpudevicetest"},
+    -- The SDL3 device bindings and runtime module, which a live SDL3 library
+    -- turns from skips into conformance.
+    ["device"] = {"sdlbindingstest"},
 
     -- Worker-channel delivery runs in a leg of its own, one suite at a time:
     -- the suites failed when dealt across the shards (19 November). Every
@@ -112,9 +115,7 @@ local groups = {
     -- account, the statistics, the fork merge rules -- stays in `benchtest` and runs on
     -- every change, so what this gates is the cost of starting processes rather than
     -- the cover for anything a compiler change can reach.
-    [
-        "measurement"
-    ] = {
+    ["measurement"] = {
         "benchgpuprocesstest",
         "benchrecordsprocesstest",
         "benchschemaprocesstest",
@@ -240,7 +241,7 @@ rusttoolchaintest toolchaintest
 end
 
 for name in (
-    "compressiontest digestboundarytest eventstest gpudevicetest gputest hashstreamtest portableiocontractstest processcompat_test streamadapterstest"
+    "compressiontest digestboundarytest eventstest gpudevicetest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest streamadapterstest"
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
@@ -776,6 +777,7 @@ packages[
     "integration/templates/contracts/remote"
 ] = {cache = false, reason = "Local Git transport also reads external Git configuration."}
 packages["stdlib/io/gpu"] = {cache = false, reason = "Live GPU capability and driver conformance."}
+packages["stdlib/io/device"] = {cache = false, reason = "Live SDL3 library and device conformance."}
 packages["stdlib/io/net"] = {cache = false, reason = "Live network, TLS and socket-provider conformance."}
 packages["tools/bench"] = {cache = false, reason = "Builds benchmark projects against external pkg-config libraries."}
 packages["tools/packaging"] = {cache = false, reason = "Release and external packaging/toolchain state."}
@@ -863,6 +865,9 @@ projectnativetest/logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches
 )
 requires("core", "the GPU providers, which bind their libraries only on the core", [[
 gpudevicetest
+]])
+requires("core", "the SDL3 device bindings, which bind their library only on the core", [[
+sdlbindingstest
 ]])
 requires(
     "core",

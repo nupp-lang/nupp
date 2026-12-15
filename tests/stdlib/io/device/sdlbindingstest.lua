@@ -1,0 +1,59 @@
+-- The SDL3 bindings: their layouts held to the pinned headers, the 3.4.0
+-- floor, and that loading them opens no SDL3 library. NUPP_SDL3_ABI names
+-- what tests/fixtures/sdl3/abi.c printed from the pinned headers; without it
+-- the layout case is skipped, and NUPP_REQUIRE_SDL3 makes that a failure.
+local assertions = require("assert")
+local json = require("nupp.codec.json.provider")
+local sdl = require("nupp.runtime.provider.sdl")
+
+local M = {}
+
+function M.layoutsMatchThePinnedHeaders()
+    local path = os.getenv("NUPP_SDL3_ABI")
+    if path == nil or path == "" then
+        local required = os.getenv("NUPP_REQUIRE_SDL3")
+        assert(required == nil or required == "", "NUPP_REQUIRE_SDL3 is set and NUPP_SDL3_ABI is not")
+        assertions.suite.skip("NUPP_SDL3_ABI names no header layout probe output")
+    end
+    local file = assert(io.open(path, "rb"))
+    local expected = assert(json.decode(file:read("*a")))
+    file:close()
+    local count = 0
+    for name, actual in pairs(sdl.layoutinfo()) do
+        local wanted = assert(expected[name], "missing header layout " .. name)
+        assert(actual.size == wanted.size, "SDL3 ABI size mismatch: " .. name)
+        assert(actual.alignment == wanted.alignment, "SDL3 ABI alignment mismatch: " .. name)
+        for field, offset in pairs(actual.fields) do
+            assert(wanted.fields[field] == offset, "SDL3 ABI field mismatch: " .. name .. "." .. field)
+        end
+        count = count + 1
+    end
+    assert(count == 4, "expected 4 SDL3 layouts, got " .. count)
+end
+
+function M.theEventUnionHasSdl3sSize()
+    local layout = sdl.layoutinfo().SDL_Event
+    assert(layout.size == 128 and layout.alignment == 8)
+    assert(layout.fields.type == 0 and layout.fields.user == 0)
+end
+
+function M.theVersionFloorIsThreeFourZero()
+    assert(sdl.supported(3004000))
+    assert(sdl.supported(3004022))
+    assert(not sdl.supported(3002012))
+    assert(not sdl.supported(4000000))
+end
+
+-- Loading the bindings opens no SDL3 library. On Linux the process's own
+-- mappings show it.
+function M.aHeadlessProgramLoadsNoSdl3Library()
+    assert(not sdl.isopen())
+    local maps = io.open("/proc/self/maps", "rb")
+    if maps ~= nil then
+        local text = maps:read("*a")
+        maps:close()
+        assert(not text:find("libSDL3", 1, true), "a headless program mapped SDL3")
+    end
+end
+
+return M

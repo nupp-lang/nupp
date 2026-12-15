@@ -1,0 +1,299 @@
+@!internal
+module nupp.runtime.provider.sdl
+
+--[[
+The pinned SDL3 ABI through Nupp's checked native calls: the functions, events
+and layouts the SDL runtime module (`nupp.runtime.provider.sdlruntime`) and the
+minimal window use.
+
+The library is the one `NUPP_SDL3_LIBRARY` names, opened the first time
+[](library) is asked for it and never before, so a program that uses no device
+module needs none. It is opened into the global namespace, where the
+declarations below, which name no library, find it. The declarations assume
+SDL 3.4.0 or newer, which [](library) checks.
+
+`tests/fixtures/sdl3/abi.c` prints each layout below from the pinned headers,
+and the SDL3 conformance check holds [](layoutinfo) to what it prints.
+]]
+
+const WINDOWS = package.config:sub(1, 1) == "\\"
+
+cdef function dlopen(path: voidptr?, mode: int32): voidptr?
+cdef function dlsym(borrows library: voidptr?, name: string): voidptr?
+cdef function dlerror(): cstring?
+
+--- `SDL_CommonEvent`: the fields every event starts with.
+cdef struct SDL_CommonEvent
+    type: uint32
+    reserved: uint32
+    timestamp: uint64
+end
+
+--- `SDL_WindowEvent`.
+cdef struct SDL_WindowEvent
+    type: uint32
+    reserved: uint32
+    timestamp: uint64
+    windowID: uint32
+    data1: int32
+    data2: int32
+end
+
+--- `SDL_UserEvent`: the events a program registers with `SDL_RegisterEvents`.
+cdef struct SDL_UserEvent
+    type: uint32
+    reserved: uint32
+    timestamp: uint64
+    windowID: uint32
+    code: int32
+    data1: voidptr?
+    data2: voidptr?
+end
+
+--- `SDL_Event`, the union every event is read through. Its padding fixes the
+--- size SDL3 promises, 128 bytes.
+cdef union SDL_Event
+    type: uint32
+    common: SDL_CommonEvent
+    window: SDL_WindowEvent
+    user: SDL_UserEvent
+    padding: uint8[128]
+end
+
+export type CommonEvent = SDL_CommonEvent
+export type WindowEvent = SDL_WindowEvent
+export type UserEvent = SDL_UserEvent
+export type Event = SDL_Event
+
+cdef function SDL_GetVersion(): int32
+cdef function SDL_GetError(): cstring?
+cdef function SDL_ClearError(): boolean
+cdef function SDL_SetMainReady()
+cdef function SDL_SetHint(name: string, value: string): boolean
+cdef function SDL_InitSubSystem(flags: uint32): boolean
+cdef function SDL_QuitSubSystem(flags: uint32)
+cdef function SDL_WasInit(flags: uint32): uint32
+cdef function SDL_PumpEvents()
+cdef function SDL_PollEvent(borrows event: voidptr): boolean
+cdef function SDL_WaitEventTimeout(borrows event: voidptr?, timeout: int32): boolean
+cdef function SDL_PushEvent(borrows event: voidptr): boolean
+cdef function SDL_FlushEvents(first: uint32, last: uint32)
+cdef function SDL_RegisterEvents(count: int32): uint32
+cdef function SDL_AddEventWatch(borrows filter: voidptr, borrows userdata: voidptr?): boolean
+cdef function SDL_RemoveEventWatch(borrows filter: voidptr, borrows userdata: voidptr?)
+cdef function SDL_GetCurrentVideoDriver(): cstring?
+cdef function SDL_CreateWindow(title: string, width: int32, height: int32, flags: uint64): voidptr?
+cdef function SDL_DestroyWindow(borrows window: voidptr)
+cdef function SDL_GetWindowID(borrows window: voidptr): uint32
+cdef function SDL_GetWindowProperties(borrows window: voidptr): uint32
+cdef function SDL_GetWindowSize(borrows window: voidptr, borrows width: voidptr, borrows height: voidptr): boolean
+cdef function SDL_GetWindowSizeInPixels(
+    borrows window: voidptr,
+    borrows width: voidptr,
+    borrows height: voidptr
+): boolean
+cdef function SDL_GetWindowPixelDensity(borrows window: voidptr): float
+cdef function SDL_GetWindowDisplayScale(borrows window: voidptr): float
+cdef function SDL_GetPointerProperty(properties: uint32, name: string, borrows fallback: voidptr?): voidptr?
+cdef function SDL_GetNumberProperty(properties: uint32, name: string, fallback: int64): int64
+cdef function SDL_Metal_CreateView(borrows window: voidptr): voidptr?
+cdef function SDL_Metal_DestroyView(borrows view: voidptr)
+cdef function SDL_Metal_GetLayer(borrows view: voidptr): voidptr?
+
+--- `SDL_INIT_*`: the subsystems `SDL_InitSubSystem` starts.
+export const INIT_AUDIO: integer = 0x10
+
+export const INIT_VIDEO: integer = 0x20
+export const INIT_JOYSTICK: integer = 0x200
+export const INIT_GAMEPAD: integer = 0x2000
+export const INIT_EVENTS: integer = 0x4000
+
+--- `SDL_EventType` values the runtime module names.
+export const EVENT_QUIT: integer = 0x100
+
+export const EVENT_TERMINATING: integer = 0x101
+export const EVENT_LOW_MEMORY: integer = 0x102
+export const EVENT_WILL_ENTER_BACKGROUND: integer = 0x103
+export const EVENT_WINDOW_FIRST: integer = 0x202
+export const EVENT_WINDOW_LAST: integer = 0x21a
+export const EVENT_USER: integer = 0x8000
+export const EVENT_LAST: integer = 0xffff
+
+--- The oldest SDL3 the declarations hold for, as `SDL_VERSIONNUM` gives it.
+export const MINIMUM_VERSION: integer = 3004000
+
+-- dlopen's RTLD_NOW, and RTLD_NOW | RTLD_GLOBAL on Darwin and on Linux.
+const OPEN_NOW: int32 = 2
+const OPEN_GLOBAL_DARWIN: int32 = 0xa
+const OPEN_GLOBAL_LINUX: int32 = 0x102
+
+-- Opens `path` where declarations that name no library find it.
+local function openGlobal(path: string): nil
+    -- The Windows bridge supports the glibc mode. On POSIX, Darwin's mode
+    -- means RTLD_DEEPBIND to glibc, so identify Darwin by one of its symbols.
+    local darwin = not WINDOWS and dlsym(dlopen(nil, OPEN_NOW), "mach_absolute_time") ~= nil
+    local name: any = path
+    if dlopen(name, darwin and OPEN_GLOBAL_DARWIN or OPEN_GLOBAL_LINUX) == nil then
+        local why: any = dlerror()
+        error("cannot load the SDL3 library " .. path .. ": " .. tostring(why), 0)
+    end
+end
+
+local opened = false
+
+--- Whether [](library) has opened SDL3 in this process.
+export function isopen(): boolean
+    return opened
+end
+
+--- Whether a `version` from `SDL_GetVersion` is one the declarations hold for.
+export function supported(version: integer): boolean
+    return version >= MINIMUM_VERSION and version < 4000000
+end
+
+--- Opens SDL3 the first time it is asked for and answers its version.
+--- @raises string when the library is not named, does not load or is too old
+export function library(): integer
+    if not opened then
+        local path = os.getenv("NUPP_SDL3_LIBRARY")
+        assert(path ~= nil and path ~= "", "NUPP_SDL3_LIBRARY must name the digest-verified SDL3 library")
+        openGlobal(path as string)
+        opened = true
+    end
+    local version = SDL_GetVersion() as integer
+    if not supported(version) then
+        error(("SDL3 %d is older than the pinned 3.4.0 floor"):format(version), 0)
+    end
+
+    return version
+end
+
+--- SDL3's last error message, or the empty string.
+export function lasterror(): string
+    local message: any = SDL_GetError()
+    if message == nil then
+        return ""
+    end
+
+    return tostring(message)
+end
+
+--- Starts the subsystems `flags` names.
+--- @raises string with SDL3's message when one does not start
+export function initsubsystem(flags: integer): nil
+    if not SDL_InitSubSystem(flags as uint32) then
+        error("SDL3 could not initialize subsystems " .. flags .. ": " .. lasterror(), 0)
+    end
+end
+
+--- Stops the subsystems `flags` names.
+export function quitsubsystem(flags: integer): nil
+    SDL_QuitSubSystem(flags as uint32)
+end
+
+--- The subsystems of `flags` that are running.
+export function wasinit(flags: integer): integer
+    return SDL_WasInit(flags as uint32) as integer
+end
+
+--- Tells SDL3 the process entered through its own `main`.
+export function setmainready(): nil
+    SDL_SetMainReady()
+end
+
+--- Gathers pending input into SDL3's queue.
+export function pumpevents(): nil
+    SDL_PumpEvents()
+end
+
+--- Moves the next queued event into `event`; false when the queue is empty.
+export function pollevent(event: Event): boolean
+    return SDL_PollEvent(event)
+end
+
+--- Adds `event` to SDL3's queue after its watches have seen it.
+--- @raises string with SDL3's message when it is refused
+export function pushevent(event: Event): nil
+    if not SDL_PushEvent(event) then
+        error("SDL3 refused an event: " .. lasterror(), 0)
+    end
+end
+
+--- Drops queued events from `first` to `last`.
+export function flushevents(first: integer, last: integer): nil
+    SDL_FlushEvents(first as uint32, last as uint32)
+end
+
+--- The first of `count` new user event types.
+--- @raises string when SDL3 has none left
+export function registerevents(count: integer): integer
+    local first = SDL_RegisterEvents(count as int32) as integer
+    assert(first ~= 0, "SDL3 has no user event types left")
+
+    return first
+end
+
+--- Installs the C function at `filter` as an event watch.
+--- @raises string with SDL3's message when it is refused
+export function addeventwatch(filter: voidptr, userdata: voidptr?): nil
+    if not SDL_AddEventWatch(filter, userdata) then
+        error("SDL3 refused an event watch: " .. lasterror(), 0)
+    end
+end
+
+--- Removes an event watch [](addeventwatch) installed.
+export function removeeventwatch(filter: voidptr, userdata: voidptr?): nil
+    SDL_RemoveEventWatch(filter, userdata)
+end
+
+--- A new zeroed event of type `kind`, or of type zero.
+export function newevent(kind: integer?): Event
+    local event = SDL_Event()
+    if kind ~= nil then
+        event.type = kind as uint32
+    end
+
+    return event
+end
+
+--- A new user event of type `kind` carrying `code`.
+export function userevent(kind: integer, code: integer): Event
+    local event = newevent(kind)
+    event.user.code = code as int32
+
+    return event
+end
+
+--- The type of `event`.
+export function eventtype(event: Event): integer
+    return event.type as integer
+end
+
+--- The code a user event carries.
+export function usercode(event: Event): integer
+    return event.user.code as integer
+end
+
+-- Every layout, as the target lays it out.
+local layouts: {
+    [string]: any
+} = {
+    SDL_CommonEvent = types.layoutof(SDL_CommonEvent),
+    SDL_WindowEvent = types.layoutof(SDL_WindowEvent),
+    SDL_UserEvent = types.layoutof(SDL_UserEvent),
+    SDL_Event = types.layoutof(SDL_Event),
+}
+
+--- Each layout's size, alignment and field offsets, to hold against the headers.
+export function layoutinfo(): {[string]: any}
+    local result: {[string]: any} = {}
+    for name, value in pairs(layouts) do
+        local fields: {[string]: integer} = {}
+        for _, field in ipairs(value.fields) do
+            fields[field.name] = field.offset
+        end
+        result[name] = {size = value.size, alignment = value.alignment, fields = fields}
+    end
+
+    return result
+end
