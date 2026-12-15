@@ -61,11 +61,20 @@ function M.routedChunksRunAsFunctiongraphsDo()
 end
 
 -- Neither builds a `goto` past the declaration of an owner, which closes
--- where its block ends and so past the label, and each says where.
+-- where its block ends and so past the label, and each says where. What
+-- never runs is refused too: evaluation proves it of the last three, and the
+-- source alone decides.
 function M.aGotoPastAnOwnersDeclarationIsRefused()
-    local catalog = assert(
-        corechunk.describeModule(
-            [[
+    local bodies = {
+        plain = "if a then goto past end local owner = open(1) ::past:: print(1)",
+        dropped = "if a then goto past end local owner = open(1) own.drop(owner) ::past:: print(1)",
+        repeated = "repeat if a then goto past end local owner = open(1) ::past:: until true",
+        returned = "if true then return 2 end if a then goto past end local owner = open(1) ::past:: print(1)",
+        looped = "if a then goto past end while true do return 2 end local owner = open(1) ::past:: print(1)",
+        folded = "local n = 1 if a and n > 16 then goto past end local owner = open(1) ::past:: print(1)"
+    }
+    for name, body in pairs(bodies) do
+        local text = [[
 local record R
     id: integer
 end
@@ -75,41 +84,74 @@ local function open(id: integer): affine(R, close)
     return R(id = id)
 end
 local function passes(a: any): integer
-    do
-        if a then
-            goto past
-        end
-        local owner = open(1)
-        ::past::
-        print("past")
-    end
+do ]]
+            .. body
+            .. [[ end
     return 1
 end
 return passes(nil)
-]],
-            "pechunk-goto.nupp",
-            "@pechunk-goto.nupp",
-            "pechunkgoto"
-        )
-    )
-    local profile = route.profile(tagged.forVersion(VERSION))
-    local seen = 0
-    for _, owner in ipairs(catalog.owners) do
-        if owner.kind == "function" and owner.name == "passes" then
-            seen = seen + 1
-            local built, lowered = pcall(program.ownerGraph, catalog, owner, profile)
-            test.eq(built, false)
-            assert(
-                tostring(lowered):find("a goto skips an owner's declaration at pechunk-goto.nupp:14:", 1, true),
-                lowered
-            )
-            test.eq(
-                route.taken(profile, owner)[1],
-                "evaluate: unsupported goto past an owner's declaration in passes at pechunk-goto.nupp:14:9"
-            )
+]]
+        local catalog = assert(corechunk.describeModule(text, "pechunk-goto.nupp", "@pechunk-goto.nupp", "pechunkgoto"))
+        local column = assert(("do " .. body):find("local owner", 1, true))
+        local profile = route.profile(tagged.forVersion(VERSION))
+        local seen = 0
+        for _, owner in ipairs(catalog.owners) do
+            if owner.kind == "function" and owner.name == "passes" then
+                seen = seen + 1
+                local built, lowered = pcall(program.ownerGraph, catalog, owner, profile)
+                test.eq(built, false, name)
+                assert(tostring(lowered):find("a goto skips an owner's declaration", 1, true), lowered)
+                test.eq(
+                    route.taken(profile, owner)[1],
+                    "core form: unsupported goto past an owner's declaration at 10:" .. column,
+                    name
+                )
+            end
         end
+        test.eq(seen, 1, name)
     end
-    test.eq(seen, 1)
+end
+
+-- `functiongraph` fails on a `continue` written in an operand of a `repeat`
+-- body that then declares an owner ("branch restored a released held-value
+-- handle"), so only the evaluator's answer is held here.
+function M.aContinueInAnOperandBeforeAnOwnerRuns()
+    local case = {
+        name = "operandContinue",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    log[#log + 1] = "o" .. id
+    return R(id = id)
+end
+]],
+        text = [[
+local function f(a: any): string
+    log = {}
+    repeat
+        local sum = 1 + (do
+            if a then
+                continue
+            end
+            yield 1
+        end)
+        local owner = open(sum)
+    until true
+    return table.concat(log, " ")
+end
+return f(true), f(nil)
+]]
+    }
+    local fell = {}
+    local answer = moduleRan(case, route.profile(tagged.forVersion(VERSION)), fell)
+    test.eq(answer, "string: string:o2 c2")
+    test.eq(#fell, 0, table.concat(fell, "\n"))
 end
 
 -- A module instance answers what its fragment says through `functiongraph`,

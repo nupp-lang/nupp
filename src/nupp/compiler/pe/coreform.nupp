@@ -333,12 +333,13 @@ local function push(out: {any}, stat: any): nil
 end
 
 -- A loop's body. A label that ends it is where a `goto` to it from that loop
--- continues the loop; any other goto leaves a region (`block`).
-local function loopBlock(st: any, body: any): {any}
+-- continues the loop; any other goto leaves a region (`block`), as one does in
+-- a `repeats` loop, whose test after the label still sees the body's names.
+local function loopBlock(st: any, body: any, repeats: boolean?): {any}
     local stats = body and body.stats or {}
     local last = stats[#stats]
     local outer, header = st.loopLabel, st.header
-    st.loopLabel = last ~= nil and last.kind == "labelStmt" and last.name and last.name.text or false
+    st.loopLabel = not repeats and last ~= nil and last.kind == "labelStmt" and last.name and last.name.text or false
     st.header = nil
     local out = block(st, body)
     st.loopLabel, st.header = outer, header
@@ -1690,7 +1691,7 @@ local function statement(st: any, out: {any}, stat: any): nil
         end)
     elseif kind == "repeatStmt" then
         headed(st, out, stat, function(test: function(any): any): any
-            local body = loopBlock(st, stat.body)
+            local body = loopBlock(st, stat.body, true)
             -- Its test is in the body's scope, which closes after it.
             return position(stat, {
                 kind = "loop",
@@ -1760,7 +1761,7 @@ local function statement(st: any, out: {any}, stat: any): nil
                 local region = around.regions[label]
                 if region == nil then
                     region = {kind = "region", from = around.at, body = {}}
-                    around.regions[label] = region
+                    around.regions[label], around.jumps[label] = region, around.at
                 end
                 push(out, position(stat, {kind = "leave", region = region, node = stat}))
                 return
@@ -1809,10 +1810,22 @@ local function endRegion(around: any, out: {any}, name: string): nil
     end
 end
 
+-- Whether block statement `stat` declares an owner its block closes.
+local function declaresOwner(stat: any): boolean
+    while stat.kind == "pragmaStmt" and stat.stat ~= nil do
+        stat = stat.stat
+    end
+
+    return stat.automaticOwners ~= nil and (stat.kind == "localStmt" or stat.kind == "localFuncStmt")
+end
+
 -- Appends to `out` what each of block statements `stats` becomes through
 -- `lower`, with the block's labels in reach of every `goto` inside them.
 local function statements(st: any, out: {any}, stats: {any}, lower: function(any, {any}, any): nil): nil
-    local around: any = {places = {}, regions = {}, starts = {}, at = 0}
+    -- `jumps` holds the statement each label's first `goto` is in, and
+    -- `owner` the last statement so far that declares an owner.
+    local around: any = {places = {}, regions = {}, starts = {}, jumps = {}, owner = 0, at = 0}
+    local reached = true
     for i, stat in ipairs(stats) do
         if stat.kind == "labelStmt" and stat.name then
             around.places[stat.name.text] = i
@@ -1837,13 +1850,25 @@ local function statements(st: any, out: {any}, stats: {any}, lower: function(any
     for i, stat in ipairs(stats) do
         around.at, around.starts[i] = i, #out + 1
         if stat.kind == "labelStmt" and stat.name then
+            -- An owner closes where its block ends, so a `goto` that reaches
+            -- its label past the declaration has none to close there. The
+            -- source alone decides it, whatever evaluation proves never runs.
+            local from = around.jumps[stat.name.text]
+            if from ~= nil and around.owner > from then
+                refuse(stats[around.owner], "goto past an owner's declaration")
+            end
+            reached = reached or from ~= nil
             endRegion(around, out, stat.name.text)
+        end
+        if reached and declaresOwner(stat) then
+            around.owner = i
         end
         if st.coverage ~= nil then
             push(out, probe(st, stat, st.coverage.statements[stat]))
         end
         local before = #out
         lower(st, out, stat)
+        reached = reached and not leaves(out, false)
         -- The last statement a checked one became ends it, where a function
         -- that owns values releases the statement's temporaries.
         if #out > before then

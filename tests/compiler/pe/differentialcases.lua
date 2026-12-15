@@ -880,6 +880,80 @@ return calls, kept
         expected = "number:0 number:21"
     },
     {
+        -- A `goto` by the owners a block declares: past one no path reaches,
+        -- past a nested block's, to a label ending a `for` body, and from
+        -- after one.
+        name = "gotosByOwners",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    return R(id = id)
+end
+]],
+        text = [[
+local function unreached(a: any): string
+    do
+        if a then
+            goto past
+        end
+        do
+            return "r"
+        end
+        local owner = open(1)
+        ::past::
+        log[#log + 1] = "u"
+    end
+    return "s"
+end
+local function nested(a: any): nil
+    if a then
+        goto past
+    end
+    do
+        local owner = open(2)
+    end
+    ::past::
+    log[#log + 1] = "n"
+end
+local function ending(a: any): nil
+    for i = 3, 4 do
+        if a and i == 3 then
+            goto last
+        end
+        local owner = open(i)
+        ::last::
+    end
+end
+local function after(a: any): nil
+    local n = 0
+    repeat
+        n = n + 1
+        local owner = open(5)
+        if a then
+            goto past
+        end
+        log[#log + 1] = "a"
+        ::past::
+    until n > 1
+end
+local first, second = unreached(true), unreached(nil)
+nested(true)
+nested(nil)
+ending(true)
+ending(nil)
+after(true)
+after(nil)
+return first, second, table.concat(log, " ")
+]],
+        expected = "string:s string:r string:u n c2 n c4 c3 c4 c5 c5 a c5 a c5"
+    },
+    {
         -- A loop that is a function's first statement and leaves its first
         -- pass: the graph's places start with the first statement's.
         name = "leadingLoop",
