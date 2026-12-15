@@ -376,7 +376,9 @@ end
 -- A loop of `segments` diamonds carrying four values, with a call in
 -- every fourth: many blocks and values live across most of them.
 local function diamonds(segments: integer): string
-    local lines: {string} = {
+    local lines: {
+        string
+    } = {
         "function %large(i64, i64) -> i64 tail {",
         "    sig0 = (i64) -> i64 tail",
         "    fn0 = %callee sig0",
@@ -396,6 +398,7 @@ local function diamonds(segments: integer): string
         lines[
             #lines + 1
         ] = ("block%d(v%d: i64, v%d: i64, v%d: i64, v%d: i64):"):format(b, named[1], named[2], named[3], named[4])
+
         return named
     end
 

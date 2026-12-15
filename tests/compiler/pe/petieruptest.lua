@@ -13,8 +13,10 @@
 -- compiles.
 --
 -- `NUPP_PE_MEASURE=1 ./bin/nupp test petieruptest` also times the loops of
--- tests/compiler/pe/tierup/measure.nupp both ways and writes
--- build/pe-tierup-measure.md. Run it alone on a quiet machine.
+-- tests/compiler/pe/tierup/measure.nupp both ways, with each compile's
+-- time by pass and the allocator's time against code size, and writes
+-- build/pe-tierup-measure.md (bench/jit/results.md records it). Run it
+-- alone on a quiet machine.
 local test = require("assert")
 local paths = require("helpers.paths")
 local fs = require("nupp.compiler.fs")
