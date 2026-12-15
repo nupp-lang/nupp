@@ -122,10 +122,14 @@ Each stage's first tasks name the stage before it with
 no other task of its spec, and every later task of the spec waits on one. A
 gate lets each first task name one spec.
 
-`native-scheduled-task-capture` in nupp-allocation-elimination is the one
-first task of a staged spec with no gate. Its work was already in review when the order was
-set, so it and `scoped-storage-task-stacks`, the task that waits on it, go
-on alongside stage 1.
+Three first tasks of staged specs have no gate, and go on alongside
+stage 1. `native-scheduled-task-capture` in nupp-allocation-elimination
+was already in review when the order was set, so it and
+`scoped-storage-task-stacks`, the task that waits on it, go on.
+`public-api-table-builder` and `public-api-reference` in nupp-api-on-main
+move callers to `io.cli.table`, which `core-dev` and the pinned seeds
+already have, and document what `core-dev` ships, so they need nothing
+stage 1 or 2 builds.
 
 These waits come from the specs themselves, and the stages keep them:
 
