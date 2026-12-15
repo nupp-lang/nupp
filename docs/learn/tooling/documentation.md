@@ -354,11 +354,11 @@ without them.
 ### Checked examples
 
 Every `nupp` fence under `docs/` and in a module's docblocks is checked as a
-file of its own. Lua fences are parsed without running them. A block that is
-not a whole program says so on its fence. `:fragment` marks a step of a
-sequence, a declaration lifted out of its module, or syntax shown in isolation,
-and is not checked. `:refused` marks a program shown for a checker or syntax
-error, and must report one:
+file of its own. Lua fences are parsed. A block that is not a whole program
+says so on its fence. `:fragment` marks a step of a sequence, a declaration
+lifted out of its module, or syntax shown in isolation, and is not checked.
+`:refused` marks a program shown for a checker or syntax error, and must
+report one:
 
 ````markdown
 ```nupp:refused
@@ -366,7 +366,25 @@ local count: integer = "twelve" -- NUPP2001
 ```
 ````
 
-Neither marker changes how the block renders.
+Each Lua fence under `docs/` and in `README.md` also runs on the core, with
+`./bin/nupp run`, and its output is compared with its claims. A claim is a
+`-->` comment and names one line the program prints, in order. Spaces and
+tabs compare as one space, `...` stands for any text, such as an address,
+and a note may follow the claim after ` -- `. A block with no claims prints
+nothing, and a block that shows an error catches it with `pcall`:
+
+````markdown
+```lua
+print(1 + 1, "two")              --> 2 two
+print(tostring({}))              --> table: 0x...
+print(pcall(error, "no"))        --> false no -- error names no place here
+```
+````
+
+`:norun` marks a whole Lua chunk that needs what its page describes, such as
+a project or a value it does not define. It is parsed and not run.
+
+No marker changes how the block renders.
 
 ### Code groups
 
