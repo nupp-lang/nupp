@@ -1,0 +1,47 @@
+# Rebuilds the repository's Spec status tracking issue from the specs and
+# PRs. The repo-setup skill copies it with the default branch and the
+# Avoozl commit whose scripts build the body filled in. A merge, a hold
+# added or removed, and the hourly run, which lets claims age into
+# stale, each start it.
+name: Spec status
+on:
+  push:
+    branches: [core-dev]
+  pull_request:
+    types: [labeled, unlabeled]
+    branches: [core-dev]
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+# One run at a time. A run that starts while one is going waits, and
+# only the newest waiting run is kept.
+concurrency:
+  group: spec-status
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  status:
+    # A PR from a fork gets a read-only token, so leave its labels to
+    # the hourly run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: core-dev
+      - uses: actions/checkout@v4
+        with:
+          repository: mtdowling/avoozl
+          ref: a4631abec480dd19181d377679e6d2d4ecf3b561 # v0.7.7
+          path: .avoozl
+          sparse-checkout: skill/scripts
+          persist-credentials: false
+      - name: Rebuild the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh .avoozl/skill/scripts/internal/status --publish "$GITHUB_REPOSITORY" core-dev

@@ -335,7 +335,7 @@ above.
 
 - Read the skills from a checkout of
   [mtdowling/avoozl](https://github.com/mtdowling/avoozl), under `skill/`,
-  pinned to tag `v0.7.6` (commit `3b2ae6beb`). Don't copy them into
+  pinned to tag `v0.7.7` (commit `a4631abec`). Don't copy them into
   `.agents/skills/`.
 - Every PR a session opens, a phase PR, a small PR or a red base fix,
   lands through the work loop's `land` script, which marks it ready and
@@ -348,7 +348,7 @@ above.
   ready. Each CI run takes about an hour, so a phase lands once, with all
   its tasks.
 - Check a spec before you build a phase from it, as the work loop's
-  [Check the spec](https://github.com/mtdowling/avoozl/blob/v0.7.6/skill/work-loop/SKILL.md#check-the-spec)
+  [Check the spec](https://github.com/mtdowling/avoozl/blob/v0.7.7/skill/work-loop/SKILL.md#check-the-spec)
   says.
 - `core-dev` requires every review thread to be resolved. Once the push
   that fixes a finding is up, reply on its thread and resolve it.

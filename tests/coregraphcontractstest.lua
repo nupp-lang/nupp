@@ -58,6 +58,32 @@ return identity(nil)
     test.eq(signature.result, "value")
 end
 
+-- The requirement is checked at the call and has no runtime form, so a scalar
+-- parameter keeps its scalar signature and a reference one passes as a value.
+function M.selfContainedParametersPassAsTheirPayload()
+    local compiled = source(
+        [[
+local function pick(flag: own.SelfContained<boolean>, pointer: own.SelfContained<voidptr?>): boolean
+    return flag
+end
+return pick(true, nil)
+]]
+    )
+    local output = contracts.normalize(compiled, 8)
+    semantic.semantic(output)
+    local signature = output.signatures[output.catalog[2].signature + 1]
+    test.eq(signature.params[1], "boolean")
+    test.eq(signature.params[2], "value")
+    -- The scalar profile admits no qualifier but this one.
+    local scalar = contracts.normalize(
+        source(
+            "local function identity(value: own.SelfContained<boolean>): boolean return value end\n"
+                .. "return identity(true)"
+        )
+    )
+    test.eq(scalar.signatures[scalar.catalog[2].signature + 1].params[1], "boolean")
+end
+
 local function checkedModules(entryLast, third, fourth)
     local inputs = {
         {name = "core.catalog.main", path = "=core_catalog_main.nupp", text = "return true"},

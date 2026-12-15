@@ -26,7 +26,7 @@ stale-handle rejection and byte-range validation over them. The repository
 has no Rust. Compilation is one route: the partial evaluator builds a graph
 and the Nupp-owned backend emits machine code from it. Generated C is
 scheduled for deletion by the `delete-cemit` task of the
-[compiler plan](../../../todo/compiler/partial-evaluation-compiler.md#tasks).
+[owned runtime plan](../../../todo/compiler/owned-runtime.md#tasks).
 Graphics and presentation remain proposed.
 
 Relationship to other plans:
@@ -35,7 +35,9 @@ Relationship to other plans:
   `core-dev`. This plan adds a graphics path beside the compute path. A
   compute planner would share the device, the buffer type and the provider
   selection with it, and nothing else. Neither blocks the other.
-- The compiler plan's `gpu-map-kernels` task rebuilds the WGSL emitter over
+- The `gpu-map-kernels` task of the
+  [GPU kernel plan](../../../todo/compiler/gpu-kernels.md#tasks),
+  called the compiler plan's below, rebuilds the WGSL emitter over
   the evaluator's graph. That emitter is the shared shader emitter: the
   generated-kernel compute path returns with it, and the typed shader work
   under [Shaders](#shaders) builds on it.
@@ -585,7 +587,7 @@ Two steps add checking on top of it:
    evaluator's graph. This is its own phase after `gpu-map-kernels`.
 
 The shared emitter is the one the compiler plan's
-[`gpu-map-kernels`](../../../todo/compiler/partial-evaluation-compiler.md#tasks)
+[`gpu-map-kernels`](../../../todo/compiler/gpu-kernels.md#tasks)
 task builds. It emits compute entry points first. Vertex and fragment entry
 points are the follow-on phase this section names, and they reuse that
 emitter and its verifier profile.

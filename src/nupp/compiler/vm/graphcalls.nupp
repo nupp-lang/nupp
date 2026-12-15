@@ -181,6 +181,7 @@ invokeScalar = function(t: any): nil
             or t.tag == "affine"
             or t.tag == "borrowed"
             or t.tag == "pinned"
+            or t.tag == "selfcontained"
         ) do
         t = (t.tag == "literal" or t.tag == "constrained") and t.base or t.inner
     end
