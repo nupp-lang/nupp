@@ -95,7 +95,7 @@ The other device milestones have no tasks:
     - The job's output lists the Linux run-time library set the built library loads: the X11, Wayland and decoration libraries.
     - The fetch script never invokes a C compiler or CMake, and a test shows it refuses a Linux archive whose digest differs from the pin.
 - [ ] `device-sdl-runtime` Bind SDL3 and build the SDL runtime module (**PHASE**)
-  - [ ] `device-sdl-linux-publish` Publish the Linux SDL3 library and pin it (**MANUAL**)
+  - [x] `device-sdl-linux-publish` Publish the Linux SDL3 library and pin it (**MANUAL**)
     - Door: one-way: publishes the release asset the SDL3 pins file names for Linux.
     - The SDL3 pins file names, for each Linux target, the URL and SHA-256 of the archive the provisioning job built, and the fetch script installs it on a Linux host after verifying the digest.
   - [ ] `device-sdl-bindings` Declare the SDL3 `cdef` bindings with an ABI probe

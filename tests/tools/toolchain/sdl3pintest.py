@@ -156,6 +156,11 @@ class ProvisionTests(unittest.TestCase):
 
     def test_pinned_records_name_every_digest_and_the_notice(self):
         pins = json.loads((ROOT / "scripts/sdl3.pins.json").read_text())
+        self.assertEqual(sorted(pins["targets"]), ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin",
+                                                    "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"])
+        for target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"):
+            self.assertTrue(pins["targets"][target]["url"].startswith(
+                "https://github.com/nupp-lang/nupp/releases/download/sdl3-3.4.22-linux.1/SDL3-3.4.22-" + target))
         self.assertRegex(pins["commit"], "^[0-9a-f]{40}$")
         for target, record in pins["targets"].items():
             for key in ("sha256", "librarySha256", "headersSha256"):
