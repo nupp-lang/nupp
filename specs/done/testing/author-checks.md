@@ -87,9 +87,10 @@ On the files the change touches:
 - A line the change adds under `specs/` holds no history note:
   "Superseded", "Amended" or "no longer".
 - A task ticked on the base keeps its box, title and acceptance lines.
-  It may move, and a spec may move to `specs/done/`. A phase PR, whose
-  body has a `spec-phase` marker, changes its spec only by ticks and the
-  task graph block.
+  It may move, and a spec may move to `specs/done/`. It may drop a
+  `Depends on spec:` line that names a spec the change deletes. A phase
+  PR, whose body has a `spec-phase` marker, changes its spec only by
+  ticks and the task graph block.
 
 ### The differential
 

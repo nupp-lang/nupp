@@ -409,10 +409,31 @@ local function untickedText(lines)
     return table.concat(out, "\n")
 end
 
---- Ticked tasks keep their box and lines; a phase PR changes its spec only
---- by ticks.
+-- Task `block` without its waits on the specs named in `deleted`.
+local function withoutWaits(block, deleted)
+    local out = {}
+    for _, line in ipairs(change.lines(block)) do
+        local name = line:match("^%s*%- Depends on spec: `([^`]+)`%s*$")
+        if not (name and deleted[name]) then
+            out[#out + 1] = line
+        end
+    end
+
+    return table.concat(out, "\n")
+end
+
+--- Ticked tasks keep their box and lines, but for a wait on a spec the
+--- change deletes, which the graph would refuse; a phase PR changes its spec
+--- only by ticks.
 function M.ticked(c, ctx)
     local problems = {}
+    local deleted = {}
+    for _, file in ipairs(c.files) do
+        local name = not file.path and file.old and file.old:match("^specs/.*/([^/]+)%.md$")
+        if name then
+            deleted[name] = true
+        end
+    end
     local heads = {}
     for _, file in ipairs(c.files) do
         if file.path and file.path:match("^specs/.+%.md$") then
@@ -435,7 +456,7 @@ function M.ticked(c, ctx)
                         problems[
                             #problems + 1
                         ] = ("%s:%d: removes ticked task `%s`"):format(file.old, task.line, task.slug)
-                    elseif now.task.block ~= task.block then
+                    elseif now.task.block ~= task.block and now.task.block ~= withoutWaits(task.block, deleted) then
                         problems[
                             #problems + 1
                         ] = (

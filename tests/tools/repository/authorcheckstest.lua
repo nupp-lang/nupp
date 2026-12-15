@@ -511,6 +511,20 @@ function M.aTickedTaskKeepsItsLinesAndMayMove()
     test.eq(#found.problems, 0, joined(found))
 end
 
+function M.aTickedTaskDropsItsWaitOnlyOnADeletedSpec()
+    local waiting = SPEC:gsub("    %- A works%.", "    - Depends on spec: `gate`\n%0")
+    local base = {["specs/todo/t/s.md"] = waiting, ["specs/todo/g/gate.md"] = "# Gate"}
+    local found = text.ticked(fixture(base, {["specs/todo/t/s.md"] = SPEC}), context())
+    test.eq(#found.problems, 0, joined(found))
+
+    found = text.ticked(fixture(base, {["specs/todo/t/s.md"] = SPEC, ["specs/todo/g/gate.md"] = "# Gate"}), context())
+    test.eq(#found.problems, 1, joined(found))
+
+    local reworded = SPEC:gsub("A works%.", "A works better.")
+    found = text.ticked(fixture(base, {["specs/todo/t/s.md"] = reworded}), context())
+    test.eq(#found.problems, 1, joined(found))
+end
+
 function M.aPhasePrChangesItsSpecOnlyByTicks()
     local ticked = SPEC:gsub("%[ %] `b`", "[x] `b`"):gsub("\ngraph\n", "\ngraph two\n")
     local c = fixture({["specs/todo/t/s.md"] = SPEC}, {["specs/todo/t/s.md"] = ticked})
