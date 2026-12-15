@@ -333,7 +333,7 @@ graph TD
 - [x] `core-main-port-self-contained` Port main's self-contained inputs to core-dev (**PHASE**)
   - Main's `d3aa6fb1b` (Require self-contained inputs for independent resource lifetimes) is ported to core-dev whole, including its type, check, project, library, docs and test parts, and `specs/done/runtime/native-core-landing.md` records it.
   - Required core-dev CI passes on the phase PR's head.
-- [ ] `core-main-port-compiler` Port main's remaining compiler and library changes to core-dev (**PHASE**)
+- [x] `core-main-port-compiler` Port main's remaining compiler and library changes to core-dev (**PHASE**)
   - Each change main made to the rest of `src/` and `tests/compiler/` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
   - Required core-dev CI passes on the phase PR's head.
 - [ ] `core-main-port-tools` Port main's tooling and test runner changes to core-dev (**PHASE**)
