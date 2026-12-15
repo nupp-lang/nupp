@@ -999,7 +999,7 @@ A group is ticked once every task under it is.
   - The evaluator refuses what `functiongraph` refuses in a unit: a pointer used as a truth value, a nil written to a `uint64?` local (refused with its source position, not raised from the builder), and a cast of an un-narrowed `voidptr?`. `peunitstest` holds a fixture for each.
   - `peunitstest` holds a fixture for a scoped unit that makes an owner through a call result, and one that fails its staged-return proof when `builder.finish` copies an operand list; today only `pepublishtest` catches the second.
 - [ ] `derived-aot-units-proofs` Build the units whose proofs record the lowering through the evaluator (**PHASE**)
-  - The final frame producers (`nativeframecontract`), but for the reviewed heap services `units-proofs-heap-services` builds, and the services that keep their operations by block and place (`recordArena`) record what the evaluator emits, so their owners no longer refuse.
+  - The final frame producers (`nativeframecontract`), but for the reviewed heap services `units-proofs-heap-services` builds, and the services that keep their operations by block and place (`recordArena`) record what the evaluator emits, so their owners build through the evaluator.
   - The step function's own handler unit is built by the evaluator with its opcode unknown, and the remaining scalar refusals (a word compared with an integer, a store statement, a `takes` parameter) are closed.
   - The unit route summary records no unit through `functiongraph`.
 - [ ] `units-proofs-heap-services` Build the reviewed heap services through the evaluator (**PHASE**)
