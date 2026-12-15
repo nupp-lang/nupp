@@ -5,6 +5,8 @@ local program = require("program")
 local envMod = require("nupp.compiler.project.env")
 local header = require("nupp.compiler.project.header")
 local incremental = require("nupp.compiler.project.incremental")
+local fs = require("nupp.compiler.fs")
+local scratchdir = require("helpers.scratchdir")
 
 local function diagnosticContaining(diags, text)
     for _, diag in ipairs(diags) do
@@ -16,7 +18,7 @@ end
 
 local function writeFile(path, text)
     local parent = assert(path:match("^(.*)[/\\]"))
-    assert(os.execute("mkdir -p '" .. parent .. "'") == 0)
+    assert(fs.mkdir(parent), "no directory at " .. parent)
     local file = assert(io.open(path, "wb"))
     file:write(text)
     file:close()
@@ -36,14 +38,12 @@ local function qualifiedPaths()
 end
 
 local function withProject(files, callback)
-    local dir = os.tmpname()
-    os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    local dir = scratchdir.make()
     for path, source in pairs(files) do
         writeFile(dir .. "/" .. path, source)
     end
     local ok, result = pcall(callback, dir)
-    os.execute("rm -rf '" .. dir .. "'")
+    scratchdir.remove(dir)
     if not ok then
         error(result, 0)
     end
@@ -713,6 +713,58 @@ function M.anotherProjectsStagedSourcesStayOutsideTheProjectIndex()
             testAssert.eq(#files, 1, "a staged copy is not project source")
             testAssert.eq(files[1], dir .. "/src/lib/thing.nupp")
             testAssert.eq(env.ensureProjectIndex(env).modules["lib.thing"], dir .. "/src/lib/thing.nupp")
+        end
+    )
+end
+
+-- A directory below the root that holds its own manifest is another project:
+-- neither the source walk nor the project index takes its files, whether the
+-- project has no include roots or one of them holds the nested project.
+function M.nestedManifestsBoundTheSourceWalk()
+    withProject(
+        {
+            ["main.nupp"] = "module main\nexport const value: integer = 1\n",
+            ["spike/nupp.lua"] = "return {}\n",
+            ["spike/spike.nupp"] = "module spike\nexport const value: integer = 2\n",
+        },
+        function(dir)
+            local env = envMod.new(dir, {config = {}, cache = false})
+            testAssert.deepeq(envMod.listSourceFiles(env), {dir .. "/main.nupp"}, "no include: the root alone")
+            testAssert.deepeq(envMod.listProjectFiles(env), {dir .. "/main.nupp"})
+            testAssert.eq(env.ensureProjectIndex(env).modules["spike"], nil, "the nested project is not indexed")
+        end
+    )
+    withProject(
+        {
+            ["src/lib/thing.nupp"] = "module lib.thing\nexport const value: integer = 1\n",
+            ["src/lib/spike/nupp.lua"] = "return {}\n",
+            ["src/lib/spike/spike.nupp"] = "module lib.spike.spike\nexport const value: integer = 2\n",
+        },
+        function(dir)
+            local env = envMod.new(dir, {config = qualifiedPaths(), cache = false})
+            local want = {dir .. "/src/lib/thing.nupp"}
+            testAssert.deepeq(envMod.listSourceFiles(env), want, "an include root stops at a nested manifest")
+            testAssert.deepeq(envMod.listProjectFiles(env), want)
+            testAssert.eq(env.ensureProjectIndex(env).modules["lib.spike.spike"], nil)
+        end
+    )
+end
+
+-- An include root is an explicit root: one inside another project is walked
+-- as before, though that project's directory holds a manifest.
+function M.anIncludeRootInsideAnotherProjectIsStillWalked()
+    withProject(
+        {
+            ["model/nupp.lua"] = "return {include = {\"src\"}}\n",
+            ["model/src/shape.nupp"] = "module shape\nexport const value: integer = 1\n",
+            ["app/nupp.lua"] = "return {include = {\"../model/src\"}}\n",
+            ["app/main.nupp"] = "module main\nexport const value: integer = 2\n",
+        },
+        function(dir)
+            local env = envMod.new(dir .. "/app", {config = {include = {"../model/src"}}, cache = false})
+            testAssert.deepeq(envMod.listSourceFiles(env), {dir .. "/model/src/shape.nupp"})
+            local files = envMod.listProjectFiles(env)
+            testAssert.deepeq(files, {dir .. "/app/main.nupp", dir .. "/model/src/shape.nupp"})
         end
     )
 end
