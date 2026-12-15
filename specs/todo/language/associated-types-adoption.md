@@ -176,7 +176,6 @@ graph TD
     associated_projection_diagnostics["associated-projection-diagnostics Explain resolved projections in diagnostics and docs"]
     associated_adoption_review["associated-adoption-review Review associated-type adoption"]
   end
-  spec_landing_stage_2[["spec landing-stage-2"]]
   associated_equality_constraints --> associated_pin_move
   associated_pin_move --> associated_iterable_contract
   associated_pin_move --> associated_simd_reducer
@@ -187,7 +186,6 @@ graph TD
   associated_events_review --> associated_projection_diagnostics
   associated_set_elements --> associated_projection_diagnostics
   associated_projection_diagnostics --> associated_adoption_review
-  spec_landing_stage_2 --> associated_equality_constraints
 ```
 <!-- /task-graph -->
 
@@ -195,7 +193,6 @@ graph TD
 
 - [ ] `associated-foundations` Support equality constraints and move the stage-zero pin (**PHASE**)
   - [ ] `associated-equality-constraints` Support associated-type equality constraints
-    - Depends on spec: `landing-stage-2`
     - Door: one-way: `where` clause equality constraints are new grammar that library signatures such as `zip` and user code will rely on.
     - Test checked projection equalities, mismatched call refusals, interface serialization, editor feedback and formatting.
   - [ ] `associated-pin-move` Move the stage-zero pin to a release with where clauses (**MANUAL**)

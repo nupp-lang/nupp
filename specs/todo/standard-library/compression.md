@@ -41,12 +41,10 @@ graph TD
     codec_browser_delivery["codec-browser-delivery Evaluate browser delivery"]
     codec_zstd["codec-zstd Add zstd if the shared codec contract supports it"]
   end
-  spec_landing_stage_2[["spec landing-stage-2"]]
   codec_differential_coverage --> codec_portable_provider
   codec_throughput --> codec_portable_provider
   codec_portable_provider --> codec_browser_delivery
   codec_browser_delivery --> codec_zstd
-  spec_landing_stage_2 --> codec_portable_provider
 ```
 <!-- /task-graph -->
 
@@ -60,7 +58,6 @@ graph TD
 - [ ] `codec-delivery-options` Evaluate codec alternatives (**PHASE**)
   - [ ] `codec-portable-and-browser` Evaluate a portable provider and browser delivery
     - [ ] `codec-portable-provider` Evaluate a portable Nupp provider
-      - Depends on spec: `landing-stage-2`
       - A portable decoder is added to `PROVIDERS` in `tests/stdlib/bytes/compressiondifferentialtest.lua` and passes every check there with the existing format and ownership behavior. An encoder is added only when the throughput record shows a measured benefit.
       - `bench/compression/README.md` records a run of `bench/compression/throughput.nupp` that compares the portable provider with the native provider on the same workloads.
     - [ ] `codec-browser-delivery` Evaluate browser delivery

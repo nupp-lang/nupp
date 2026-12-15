@@ -829,8 +829,7 @@ GG-1 uses an offscreen target and internal prototypes. D-1's registry, its
 native registration and the lending rule are built in the device track
 (DS-2 and DS-3 in the
 [device design](device-surface.md#milestones)), which lands early: it
-needs only `cdef` FFI and waits on neither GG-1 nor the `landing-stage-2`
-spec. GG-4 builds the `io.gpu` consumer of D-1. D-2 is reflected in GG-3's
+needs only `cdef` FFI and does not wait on GG-1. GG-4 builds the `io.gpu` consumer of D-1. D-2 is reflected in GG-3's
 signatures.
 
 The [todo spec](../../../todo/graphics/graphics-surface/graphics-surface.md#tasks)
@@ -838,8 +837,7 @@ holds the tasks for GG-1. The
 [device track](../../../todo/graphics/device-track.md#tasks) spec holds the
 tasks for DS-1 and DS-2, and no GG-1 task waits on a device task. GG-2
 to GG-8 get tasks after the GG-1 decision,
-because that decision fixes what they build. The first GG-1 task depends on
-the `landing-stage-2` spec.
+because that decision fixes what they build.
 
 - **GG-0.** A host channel exists. `os.host` (`src/os/host.nupp`) lets a
   program send a host request of a kind it named and await the answer, and

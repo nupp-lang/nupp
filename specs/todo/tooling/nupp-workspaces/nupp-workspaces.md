@@ -393,7 +393,6 @@ graph TD
     workspaces_lsp["workspaces-lsp Resolve editor imports through declared dependencies"]
     workspaces_docs["workspaces-docs Document workspaces and project dependencies"]
   end
-  spec_landing_stage_2[["spec landing-stage-2"]]
   workspaces_boundaries --> workspaces_design
   workspaces_design --> workspaces_project_deps
   workspaces_project_deps --> workspaces_interface_store
@@ -405,8 +404,6 @@ graph TD
   workspaces_members --> workspaces_monorepo_fixture
   workspaces_monorepo_fixture --> workspaces_lsp
   workspaces_monorepo_fixture --> workspaces_docs
-  spec_landing_stage_2 --> workspaces_project_deps
-  spec_landing_stage_2 --> workspaces_discovery
 ```
 <!-- /task-graph -->
 
@@ -434,7 +431,6 @@ graph TD
   - [ ] `workspaces-foundations` Build the project model (**PARALLEL**)
     - [ ] `workspaces-project-graph` Resolve project dependencies
       - [ ] `workspaces-project-deps` Add `kind = "project"` dependencies
-        - Depends on spec: `landing-stage-2`
         - Door: one-way: the manifest dependency kind `kind = "project"`
           and the codes `NUPP0007` and `NUPP0008` are public surface that
           smithy-nupp's manifests and tooling will rely on, and no existing
@@ -467,7 +463,6 @@ graph TD
           - A module name defined in both `a` and `c` reports both paths and
             both project names.
     - [ ] `workspaces-discovery` Find the project from any subdirectory
-      - Depends on spec: `landing-stage-2`
       - Door: one-way: `--root DIR` is a new flag on every project command,
         and the nearest-manifest rule changes which root each command picks;
         smithy-nupp's scripts will call commands from member directories,

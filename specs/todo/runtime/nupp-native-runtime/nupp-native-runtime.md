@@ -145,20 +145,23 @@ graph TD
     allocation_fast_path["allocation-fast-path Measure inline allocation fast paths"]
     gc_tuning["gc-tuning Tune the collector after allocation measurements"]
   end
+  subgraph phase_http["http Evaluate a Nupp HTTP/1.1 client and server"]
+    http_client["http-client Evaluate a Nupp HTTP/1.1 client"]
+    http_server["http-server Evaluate a Nupp HTTP/1.1 server"]
+  end
   subgraph phase_runtime_tier_measurements["runtime-tier-measurements Measure frame layouts, backend quality, graph optimizations and result destinations"]
     frame_layouts["frame-layouts Validate frame and task layout changes"]
     backend_quality["backend-quality Measure the owned machine backend"]
     graph_optimizations["graph-optimizations Measure shared graph optimizations"]
     result_destinations["result-destinations Support caller-owned result destinations across tiers"]
   end
-  subgraph phase_http["http Evaluate a Nupp HTTP/1.1 client and server"]
-    http_client["http-client Evaluate a Nupp HTTP/1.1 client"]
-    http_server["http-server Evaluate a Nupp HTTP/1.1 server"]
-  end
   subgraph phase_target_parity["target-parity Verify browser, Wasm, GPU and target-specific delivery"]
     target_parity["target-parity Verify browser, Wasm, GPU and target-specific delivery"]
   end
-  spec_landing_stage_1[["spec landing-stage-1"]]
+  spec_nupp_allocation_elimination[["spec nupp-allocation-elimination"]]
+  spec_owned_runtime[["spec owned-runtime"]]
+  spec_compiled_tiers[["spec compiled-tiers"]]
+  spec_vectors_and_gpu_kernels[["spec vectors-and-gpu-kernels"]]
   math_library_values --> general_ffi
   math_library_values --> root_retirement
   math_library_values --> collector_units
@@ -336,59 +339,25 @@ graph TD
   benchmark_suite --> allocation_fast_path
   generational_gc --> gc_tuning
   allocation_fast_path --> gc_tuning
-  gc_tuning --> frame_layouts
-  gc_tuning --> backend_quality
-  gc_tuning --> graph_optimizations
-  gc_tuning --> result_destinations
-  frame_layouts --> http_client
-  backend_quality --> http_client
-  graph_optimizations --> http_client
-  result_destinations --> http_client
-  frame_layouts --> http_server
-  backend_quality --> http_server
-  graph_optimizations --> http_server
-  result_destinations --> http_server
-  http_client --> target_parity
-  http_server --> target_parity
-  spec_landing_stage_1 --> zero_python
-  spec_landing_stage_1 --> docs_tools
-  spec_landing_stage_1 --> value_layouts
-  spec_landing_stage_1 --> tls
-  spec_landing_stage_1 --> image_identity
-  spec_landing_stage_1 --> memory_stress
-  spec_landing_stage_1 --> task_runtime
-  spec_landing_stage_1 --> reactor
-  spec_landing_stage_1 --> process_file_layers
-  spec_landing_stage_1 --> io_os_library
-  spec_landing_stage_1 --> byte_types
-  spec_landing_stage_1 --> nominal_metadata
-  spec_landing_stage_1 --> schema_roots
-  spec_landing_stage_1 --> shared_resources
-  spec_landing_stage_1 --> io_extensions
-  spec_landing_stage_1 --> number_model
-  spec_landing_stage_1 --> number_model_sized
-  spec_landing_stage_1 --> number_model_fma
-  spec_landing_stage_1 --> records_structs
-  spec_landing_stage_1 --> records_structs_layout
-  spec_landing_stage_1 --> records_structs_writes
-  spec_landing_stage_1 --> lua_library
-  spec_landing_stage_1 --> process_gc_retention_flake
-  spec_landing_stage_1 --> graph_snapshots
-  spec_landing_stage_1 --> event_loop_restore
-  spec_landing_stage_1 --> hot_reload
-  spec_landing_stage_1 --> snapshot_history_branches
-  spec_landing_stage_1 --> cancellation_stale
-  spec_landing_stage_1 --> lsp_rename_latency
-  spec_landing_stage_1 --> benchmark_suite
-  spec_landing_stage_1 --> generational_gc
-  spec_landing_stage_1 --> allocation_fast_path
-  spec_landing_stage_1 --> frame_layouts
-  spec_landing_stage_1 --> backend_quality
-  spec_landing_stage_1 --> graph_optimizations
-  spec_landing_stage_1 --> result_destinations
-  spec_landing_stage_1 --> http_client
-  spec_landing_stage_1 --> http_server
-  spec_landing_stage_1 --> target_parity
+  gc_tuning --> http_client
+  gc_tuning --> http_server
+  http_client --> frame_layouts
+  http_server --> frame_layouts
+  http_client --> backend_quality
+  http_server --> backend_quality
+  http_client --> graph_optimizations
+  http_server --> graph_optimizations
+  http_client --> result_destinations
+  http_server --> result_destinations
+  frame_layouts --> target_parity
+  backend_quality --> target_parity
+  graph_optimizations --> target_parity
+  result_destinations --> target_parity
+  spec_nupp_allocation_elimination --> frame_layouts
+  spec_owned_runtime --> backend_quality
+  spec_compiled_tiers --> graph_optimizations
+  spec_compiled_tiers --> result_destinations
+  spec_vectors_and_gpu_kernels --> target_parity
 ```
 <!-- /task-graph -->
 
@@ -409,79 +378,57 @@ graph TD
   - [x] `io-diagnostics` Finish file-method error coverage
     - Exercise receiver and argument positions for both method and explicit receiver calls. Preserve the published error and resource behavior on each affected platform.
   - [ ] `zero-python` Replace obsolete Python orchestration
-    - Depends on spec: `landing-stage-1`
     - Inventory the Python drivers still invoked by the native workflows. Move needed checks to existing Nupp test commands and retire unreachable drivers after preserving the covered assertions.
   - [ ] `docs-tools` Close remaining native tool and rock-provider gaps
-    - Depends on spec: `landing-stage-1`
     - A test runs each documentation and development tool the native launcher supports, and each passes.
     - A test installs the rocks the repository requires through the pinned LuaRocks path.
 - [ ] `runtime-contracts-values` Close the value, TLS, image and task runtime gaps (**PARALLEL**) (**PHASE**)
   - [ ] `value-layouts` Verify remaining value and packed-table layout contracts
-    - Depends on spec: `landing-stage-1`
     - Exercise exact numeric subtype and equality, reference identity, and packed array switches on the core. Leave the built-in Set work with its owning spec.
   - [ ] `tls` Review the remaining TLS provider contract
-    - Depends on spec: `landing-stage-1`
     - Tests on each supported host show that certificate verification refuses an untrusted certificate, and that asynchronous I/O and cancellation finish with no handle left open. Keep libcurl's bundled TLS behavior with the HTTP transport.
   - [ ] `image-identity` Verify image identity and loader coverage
-    - Depends on spec: `landing-stage-1`
     - Cover code and shape identity, source maps, plugin loading and the preceding pinned image decoder at the actual load and admission boundaries.
   - [ ] `memory-stress` Verify collector retention under stress
-    - Depends on spec: `landing-stage-1`
     - Use collect-at-every-allocation and controlled retention tests, with explicit roots and reproducible workload bounds.
   - [ ] `task-runtime` Close remaining scheduling and supervision contracts
-    - Depends on spec: `landing-stage-1`
     - Check cancellation, protected errors and suspended cleanup across scope exit, timer completion, supervision and restore. Use the current coroutine APIs.
   - [ ] `reactor` Verify supported reactor platform backends
-    - Depends on spec: `landing-stage-1`
     - Exercise readiness, timeouts and completion ordering on kqueue, epoll and Windows with the shipped reactor and native bridge.
 - [ ] `runtime-contracts-process` Close the process, byte and metadata gaps (**PARALLEL**) (**PHASE**)
   - [ ] `process-file-layers` Verify cross-platform process and file cancellation
-    - Depends on spec: `landing-stage-1`
     - Cover cancellation of parked file and process operations, handle teardown and resource bounds on macOS, Linux and Windows.
   - [ ] `io-os-library` Park buffered `io` and `os` operations only when needed
-    - Depends on spec: `landing-stage-1`
     - Buffered reads and writes complete without parking when the buffer can satisfy them, and park only when the host must wait. Tests cover both paths in a task scope.
   - [x] `process-handle-representation` Document process handle identity across the two branches
     - Exercise type, tostring and io.type for open and closed processes on the actual core. Record intended differences in the public reference.
   - [ ] `byte-types` Verify remaining native byte storage cases
-    - Depends on spec: `landing-stage-1`
     - Cover shared backing, moves, retained views and resource ownership using the current byte-type API and the native worker transport.
   - [ ] `nominal-metadata` Verify nominal metadata in retained interfaces
-    - Depends on spec: `landing-stage-1`
     - Exercise reconstructed generic members, effects and instantiated nominal identity across recorded interface reuse.
   - [ ] `schema-roots` Verify schema and prototype roots
-    - Depends on spec: `landing-stage-1`
     - Exercise retained prototypes, weak modes and metamethod roots under collection using the already shipped metatable-freeze behavior.
 - [ ] `runtime-contracts-numbers` Close the shared resource, IO extension and number model gaps (**PARALLEL**) (**PHASE**)
   - [ ] `shared-resources` Extend resource coverage for shared and moved values
-    - Depends on spec: `landing-stage-1`
     - Verify aligned storage, host lifetime and destination identity for supported buffers, userdata and restorable payloads.
   - [ ] `io-extensions` Close remaining stream and reader contracts
-    - Depends on spec: `landing-stage-1`
     - Exercise EOF, errors, partial I/O, process streams and buffer ownership on the public io API.
   - [ ] `number-model` Cover f32 arithmetic semantics
-    - Depends on spec: `landing-stage-1`
     - Inventory the current f32 operations. Tests cover the remaining f32 arithmetic, conversion and comparison results on the core.
   - [ ] `number-model-sized` Cover sized integer arithmetic semantics
-    - Depends on spec: `landing-stage-1`
     - Tests cover the remaining fixed-width integer arithmetic, overflow and conversion results on the core.
   - [ ] `number-model-fma` Cover the number namespace and explicit fma
-    - Depends on spec: `landing-stage-1`
     - Tests cover the sized-number namespace functions and explicit fma, including rounding, on the core.
 - [ ] `runtime-contracts-records` Close the record, Lua difference and retention gaps (**PARALLEL**) (**PHASE**)
   - [ ] `records-structs` Enforce checked record and struct identity and borrowed views
-    - Depends on spec: `landing-stage-1`
     - Follow the [struct-reference design](../../../design/runtime/nupp-native-runtime/struct-references.md). Tests cover identity and borrowed views for records and structs on the core.
   - [ ] `records-structs-layout` Enforce checked record and struct layout and storage
-    - Depends on spec: `landing-stage-1`
     - Follow the [struct-reference](../../../design/runtime/nupp-native-runtime/struct-references.md) and [table](../../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md) designs. Tests cover field layout and storage for records and structs on the core.
   - [ ] `records-structs-writes` Enforce record and struct write rules
-    - Depends on spec: `landing-stage-1`
     - Door: one-way: the checker starts refusing writes it accepts today, so existing programs that make them stop compiling.
     - Tests show the checker and the core refuse the writes the struct-reference design forbids, and allow the others.
   - [ ] `lua-differences-docs` Compare with Lua and record the differences, one task at a time
     - [ ] `lua-library` Close documented Lua-subset library gaps
-      - Depends on spec: `landing-stage-1`
       - Add independent reference Lua 5.5 comparisons for intended compatibility and document Nupp-specific behavior.
     - [ ] `io-os-results` Match Lua results and errors at the `io` and `os` API
       - Door: one-way: changes the results and errors that public `io` and `os` functions return.
@@ -489,75 +436,63 @@ graph TD
     - [ ] `lua-differences` Keep Differences from Lua aligned with the shipped core
       - Document verified language and library differences, including metatable freezing and coroutine behavior.
   - [ ] `process-gc-retention-flake` Recheck process stream lifetime under collection
-    - Depends on spec: `landing-stage-1`
     - Use the existing native process fixtures to reproduce any remaining stream retention failure. Keep the sentinel for a stream that drops its child early.
 ### Snapshots, replacement and resource lifetime
 - [ ] `runtime-snapshot-gaps` Advance snapshots, replacement and resource lifetime (**PARALLEL**) (**PHASE**)
   - [ ] `graph-snapshots` Extend transactional snapshot coverage
-    - Depends on spec: `landing-stage-1`
     - Keep packaged graph save and restore, durable hooks, buffered files, and supervised replace and fork covered.
     - Verify remaining resource rollback and cross-instance identity. Coordinated worker snapshots are owned by the worker plan.
   - [ ] `event-loop-restore` Extend event-loop and resource restoration
-    - Depends on spec: `landing-stage-1`
     - Cover pending events and resource codecs individually, including refusal and rollback when a host resource cannot be restored.
   - [ ] `hot-reload` Extend safe-point hot reload
-    - Depends on spec: `landing-stage-1`
     - Verify invalidation of inlined bodies, layout refusal or migration, and pending task/schema behavior. Retain published safe-point replacement coverage.
   - [ ] `snapshot-history` Build bounded snapshot history and rewind
     - [ ] `snapshot-history-branches` Keep a bounded history of independent branches
-      - Depends on spec: `landing-stage-1`
       - Door: one-way: adds the public history object the Tecs snapshot plan names, whose API doesn't exist yet.
       - Following the Tecs snapshot plan, tests rewind to any retained snapshot on each of two independent branches, and the oldest snapshot past the retention bound is dropped.
     - [ ] `snapshot-history-replay` Replay from a snapshot without repeating external effects
       - Following the Tecs snapshot plan, a replay from a retained snapshot reaches the same state as the first run, and a test shows each external effect happens once.
   - [ ] `cancellation-stale` Reject stale completions across teardown and restore
-    - Depends on spec: `landing-stage-1`
     - Exercise cancellation at checkpoints and stale native completions across worker teardown, restore and replacement.
 ### Latency and performance measurement
 - [ ] `runtime-build-speed` Measure LSP latency and runtime performance (**PARALLEL**) (**PHASE**)
   - [ ] `lsp-rename-latency` Measure compiler-source LSP rename latency
-    - Depends on spec: `landing-stage-1`
     - Measure a rename in a large compiler module with warm semantic state, and retain the edit-set correctness receipt.
   - [ ] `benchmark-suite` Publish a measured native comparison suite
-    - Depends on spec: `landing-stage-1`
     - Pin representative runtimes, workload inputs and reference controls. Report time and memory with the target, host, and settings.
 ### Runtime and compilation experiments
 - [ ] `gc-measure-then-tune` Measure collection and allocation, then tune the collector (**PHASE**)
   - [ ] `gc-measurements` Measure collection and allocation (**PARALLEL**)
     - [ ] `generational-gc` Measure and verify generational collection
-      - Depends on spec: `landing-stage-1`
       - Use the shipped minor and incremental modes. Keep full collection and collect-at-every-allocation as controls. Measure minor collection latency, promotion, remembered sets, and retained memory.
       - The numbers, controls, host and settings are recorded under `docs/evidence/generational-gc/`, and differential tests pass in the minor and incremental modes under collect-at-every-allocation.
     - [ ] `allocation-fast-path` Measure inline allocation fast paths
-      - Depends on spec: `landing-stage-1`
       - Preserve collection accounting, safepoints and slow-path behavior while measuring representative cases.
       - The numbers, cases, host and settings are recorded under `docs/evidence/allocation-fast-path/`, and the collection accounting, safepoint and slow-path tests pass with the fast path on.
   - [ ] `gc-tuning` Tune the collector after allocation measurements
     - Compare pause, throughput and resident memory before adopting tuning or compressed references.
     - The before and after numbers are recorded under `docs/evidence/gc-tuning/`. A change is adopted only when no measured workload gets worse on pause, throughput or resident memory; otherwise the record says why it was not.
+- [ ] `http` Evaluate a Nupp HTTP/1.1 client and server (**PARALLEL**) (**PHASE**)
+  - [ ] `http-client` Evaluate a Nupp HTTP/1.1 client
+    - Protocol, readiness, cancellation and resource tests pass against both the Nupp client and the shipped libcurl client, with the public HTTP surface unchanged, and the comparison is recorded under `docs/evidence/http-client/`.
+  - [ ] `http-server` Evaluate a Nupp HTTP/1.1 server
+    - Protocol, readiness, cancellation and resource tests pass against the Nupp server, with the public HTTP surface unchanged, and the results are recorded under `docs/evidence/http-server/`.
 - [ ] `runtime-tier-measurements` Measure frame layouts, backend quality, graph optimizations and result destinations (**PARALLEL**) (**PHASE**)
   - [ ] `frame-layouts` Validate frame and task layout changes
-    - Depends on spec: `landing-stage-1`
+    - Depends on spec: `nupp-allocation-elimination`
     - Document root tracing and call/return behavior for any scoped or frame-resident storage introduced by the allocation plan.
   - [ ] `backend-quality` Measure the owned machine backend
-    - Depends on spec: `landing-stage-1`
+    - Depends on spec: `owned-runtime`
     - Measure target-specific compile time and code quality against a pinned `clang -O2` on the same graph. This task starts after `delete-cemit`, so clang compiles the C rendering of the graph that `clang-comparison` in [owned-backend-x86-64](../../compiler/owned-backend-x86-64.md#tasks) keeps as a test tool. Parity is the owned backend's goal: a function that runs slower than clang's is recorded as a defect with its cause.
     - The numbers, functions, targets, host and settings are recorded under `docs/evidence/backend-quality/`.
   - [ ] `graph-optimizations` Measure shared graph optimizations
-    - Depends on spec: `landing-stage-1`
+    - Depends on spec: `compiled-tiers`
     - Use paired measurements for frame write-back, typed calls and grouped exits in graph-stage code, built ahead of time and at run time. Preserve recovery at the interpreter boundary.
     - The paired numbers, host and settings are recorded under `docs/evidence/graph-optimizations/`, and the recovery tests at the interpreter boundary pass with each optimization on.
   - [ ] `result-destinations` Support caller-owned result destinations across tiers
-    - Depends on spec: `landing-stage-1`
+    - Depends on spec: `compiled-tiers`
     - Verify rooting, aliasing and rollback of partly constructed results.
-- [ ] `http` Evaluate a Nupp HTTP/1.1 client and server (**PARALLEL**) (**PHASE**)
-  - [ ] `http-client` Evaluate a Nupp HTTP/1.1 client
-    - Depends on spec: `landing-stage-1`
-    - Protocol, readiness, cancellation and resource tests pass against both the Nupp client and the shipped libcurl client, with the public HTTP surface unchanged, and the comparison is recorded under `docs/evidence/http-client/`.
-  - [ ] `http-server` Evaluate a Nupp HTTP/1.1 server
-    - Depends on spec: `landing-stage-1`
-    - Protocol, readiness, cancellation and resource tests pass against the Nupp server, with the public HTTP surface unchanged, and the results are recorded under `docs/evidence/http-server/`.
 - [ ] `target-parity` Verify browser, Wasm, GPU and target-specific delivery (**MANUAL**) (**PHASE**)
-  - Depends on spec: `landing-stage-1`
+  - Depends on spec: `vectors-and-gpu-kernels`
   - Record real browser and GPU runs and explicit SIMD coverage on each claimed target. GPU runs use the map kernels `gpu-map-kernels` rebuilds over the evaluator's graph, and the vectorizer (`graph-vectorize`) is covered beside explicit SIMD.
   - Where a target promises no-codegen delivery, exercise it with executable memory denied. Claim a console ABI only after testing it with its SDK.

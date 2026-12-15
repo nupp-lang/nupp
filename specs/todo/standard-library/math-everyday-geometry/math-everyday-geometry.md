@@ -293,7 +293,6 @@ graph TD
     geometry_tecs_comparison["geometry-tecs-comparison Compare current Tecs geometry against the library"]
     geometry_docs["geometry-docs Document geometry operations and layout contracts"]
   end
-  spec_landing_stage_2[["spec landing-stage-2"]]
   spec_vectors_and_gpu_kernels[["spec vectors-and-gpu-kernels"]]
   geometry_api_layouts --> geometry_conventions
   geometry_controls --> geometry_vectors
@@ -334,8 +333,8 @@ graph TD
   geometry_gpu_prototype --> geometry_tecs_comparison
   geometry_operation_timing --> geometry_docs
   geometry_tecs_comparison --> geometry_docs
-  spec_landing_stage_2 --> geometry_api_layouts
   spec_vectors_and_gpu_kernels --> geometry_simd_native
+  spec_vectors_and_gpu_kernels --> geometry_gpu_prototype
 ```
 <!-- /task-graph -->
 
@@ -358,7 +357,6 @@ report the measurements.
     - The Design section lists, per operation area, what ordinary Nupp expresses, what it materializes and what `@aot` refuses, with the diagnostic code. Operator convenience is listed apart from a missing representation.
 - [ ] `geometry-operation-table` Implement the operation table using ordinary checked Nupp and fixed storage. (**PHASE**)
   - [ ] `geometry-vectors` Implement the vector operations
-    - Depends on spec: `landing-stage-2`
     - Door: one-way: adds the public `math.geometry` namespace with its `f32` and `f64` vector types and operations, which the Tecs camera replacement calls. It starts with the vector row only, and each later row is its own leaf. It is the typed layer over the smaller flat `math.mat4` and `math.vec3` arithmetic in `math-matrix-math.md`, not a second copy of it.
     - `math.geometry` provides the Vectors row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
   - [ ] `geometry-matrices` Implement the matrix operations
@@ -409,8 +407,9 @@ report the measurements.
   - [ ] `geometry-scalar-routes` Exercise the supported scalar library on current native and browser/portable routes
     - The scalar library tests pass on the native and browser/portable routes. Wasm AOT is tested on its own when admitted, not inferred from CPU success.
   - [ ] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
+    - Depends on spec: `vectors-and-gpu-kernels`
     - A GPU transform/dot subset with validated buffer layouts matches the CPU results under its numeric contract, or the subset is refused with a precise unsupported capability.
-    - Kernels are emitted by `gpu-map-kernels` in [vectors-and-gpu-kernels](../../compiler/vectors-and-gpu-kernels.md#tasks), which lands in stage 1 of the landing order, before this stage 3 spec starts. The refusal is for a capability the rebuilt emitters lack, not for their absence.
+    - Kernels are emitted by `gpu-map-kernels` in [vectors-and-gpu-kernels](../../compiler/vectors-and-gpu-kernels.md#tasks). The refusal is for a capability the rebuilt emitters lack, not for their absence.
 - [ ] `geometry-finish` Measure and document the geometry operations (**PHASE**)
   - [ ] `geometry-performance` Measure geometry operations and compare the Tecs control (**PARALLEL**)
     - [ ] `geometry-operation-timing` Measure single operations and long batches

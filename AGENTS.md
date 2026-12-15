@@ -347,6 +347,10 @@ above.
   origin/core-dev` before each checkpoint push; CI runs once it is marked
   ready. Each CI run takes about an hour, so a phase lands once, with all
   its tasks.
+- When several phases are open, take one from the lowest stage of the
+  [landing order](specs/todo/planning/rewrite-nupp.md#landing-order)
+  first. Stages are a priority. Only a `Depends on spec:` bullet makes a
+  phase wait.
 - Check a spec before you build a phase from it, as the work loop's
   [Check the spec](https://github.com/mtdowling/avoozl/blob/v0.7.7/skill/work-loop/SKILL.md#check-the-spec)
   says.

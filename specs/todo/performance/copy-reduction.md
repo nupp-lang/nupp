@@ -42,7 +42,6 @@ graph TD
     byte_path_digest_copies["byte-path-digest-copies Remove measured copies in digest updates"]
     byte_path_retention_audit["byte-path-retention-audit Audit transfer and view retention across concrete endpoints"]
   end
-  spec_landing_stage_2[["spec landing-stage-2"]]
   byte_path_baseline --> byte_path_no_progress_allocations
   byte_path_no_progress_allocations --> byte_path_destination_leases
   byte_path_baseline --> byte_path_http_bodies
@@ -52,14 +51,12 @@ graph TD
   byte_path_http_bodies --> byte_path_retention_audit
   byte_path_codec_output --> byte_path_retention_audit
   byte_path_digest_copies --> byte_path_retention_audit
-  spec_landing_stage_2 --> byte_path_baseline
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
 - [ ] `byte-path-baseline` Measure current native byte paths (**PHASE**)
-  - Depends on spec: `landing-stage-2`
   - Use independent processes and interleaved benchmarks for file, process, network, HTTP, compression and scalar I/O. Record wall time, copies, temporary bytes, no-progress behavior and retained memory.
   - `docs/evidence/byte-paths/README.md` records, for each path, wall time, copies, temporary bytes, no-progress behavior and retained memory, with the benchmark command.
 - [ ] `byte-path-improvements` Improve the byte paths and audit retention (**PHASE**)

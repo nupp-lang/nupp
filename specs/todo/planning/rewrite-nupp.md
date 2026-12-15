@@ -58,30 +58,28 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [edge-keyed-compile-cache](../../done/compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
 | [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
 | [cheap-to-change](../../done/testing/cheap-to-change.md#design) | 1 | Test cost budgets and shared test infrastructure. |
-| [landing-stage-1](landing-stage-1.md#design) | 1 | One task that waits on all of stage 1. Stage 2's first tasks wait on it. |
-| [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | Any, 2 | Accepted flip, current architecture and runtime follow-ups. Its `math-library-values` phase lands in any stage, and the rest in stage 2. |
+| [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. Its `math-library-values` phase lands in any stage, and the rest in stage 2. |
 | [core-design-values](../runtime/core-design-values.md#design) | 2 | Value representation. |
 | [core-design-frames-and-calls](../../done/runtime/core-design-frames-and-calls.md#design) | done | Frames and calling convention. |
 | [core-design-collector](../runtime/core-design-collector.md#design) | 2 | Collector. |
 | [nupp-allocation-elimination](../performance/nupp-allocation-elimination.md#design) | 2 | Allocation and recovery contracts for the performance phase. |
 | [nupp-table-memory](../standard-library/nupp-table-memory.md#design) | 2 | `table.fill`, `table.reserve` and capacity inspection. |
-| [landing-stage-2](landing-stage-2.md#design) | 2 | One task that waits on the six stage 2 specs. Stage 3's first tasks wait on it. |
 | [associated-types-adoption](../language/associated-types-adoption.md#design) | 3 | Associated types where the library needs them. |
-| [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | Any, 3 | Public API ownership, landed batches and current follow-ups. Its callers and reference phase has no gate, and its browser checks phase lands in stage 3. |
+| [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | 3 | Public API ownership, landed batches and current follow-ups. Its callers and reference phase has no gate, and its browser checks phase lands in stage 3. |
 | [nupp-direct-module-exports](../standard-library/nupp-direct-module-exports.md#design) | 3 | Direct declarations for the remaining `export =` namespaces. |
 | [os-filesystem](../standard-library/os-filesystem.md#design) | 3 | Streaming `os.glob`, and the public `os` filesystem functions in the compiler and tools. |
 | [nupp-text-patterns](../standard-library/nupp-text-patterns.md#design) | 3 | Patterns. |
 | [compression](../standard-library/compression.md#design) | 3 | Codec alternatives behind `bytes.compress`. |
-| [math-everyday-geometry](../standard-library/math-everyday-geometry/math-everyday-geometry.md#design) | Any, 3 | Vectors, matrices, quaternions, transforms and bounds in `math.geometry`. Its `geometry-baseline` phase lands in any stage, and the rest in stage 3. |
-| [workers-and-channels](../standard-library/workers-and-channels.md#design) | Any, 3 | Worker and channel contracts the core adopts. Its channels phase has no gate, and its checkpoints phase lands in stage 3. |
+| [math-everyday-geometry](../standard-library/math-everyday-geometry/math-everyday-geometry.md#design) | 3 | Vectors, matrices, quaternions, transforms and bounds in `math.geometry`. Its `geometry-baseline` phase lands in any stage, and the rest in stage 3. |
+| [workers-and-channels](../standard-library/workers-and-channels.md#design) | 3 | Worker and channel contracts the core adopts. |
 | [task-queues-and-progress](../standard-library/task-queues-and-progress.md#design) | 3 | `coroutine.queue` and `coroutine.report`. |
 | [parallel-game-storage](../runtime/parallel-game-storage.md#design) | 3 | Checked partitions and VM-free jobs on the core's worker lanes. |
 | [copy-reduction](../performance/copy-reduction.md#design) | 3 | Fewer copies on the native byte paths. |
 | [graphics-surface](../graphics/graphics-surface/graphics-surface.md) | 3 | Native graphics command transport. |
-| [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, and the minimal `io.window`. It has no gate. |
+| [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, and the minimal `io.window`. |
 | [simd-and-wasm-packs](../testing/simd-and-wasm-packs.md#design) | 3 | SIMD and Wasm conformance packs, once the owned backend selects SIMD and a Wasm emitter exists. |
-| [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | Any, 3 | Project dependencies and workspace manifests. Its `workspaces-boundaries` phase lands in any stage, and the rest in stage 3. |
-| [author-checks](../../done/testing/author-checks.md#design) | Any | Checks that run before review. It has no gate. |
+| [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | 3 | Project dependencies and workspace manifests. Its `workspaces-boundaries` phase lands in any stage, and the rest in stage 3. |
+| [author-checks](../../done/testing/author-checks.md#design) | Any | Checks that run before review. |
 
 These design records have no tasks of their own. The spec that owns their
 work lands them.
@@ -98,58 +96,29 @@ work lands them.
 
 ### Landing order
 
-Work lands in three stages. The core compiler and the work that cuts build
-and CI time go first, then the runtime contracts the compiler emits against
-and the table memory operations, then the language, library, graphics and
-tooling work. Specs in one stage run side by side.
+Stages are a priority, not a gate. When more than one phase is open, take
+one from the lowest stage first. A phase of any stage may start as soon as
+the waits its own spec names are met, and nothing waits for a whole stage.
 
 | Stage | Specs | Why this place |
 | --- | --- | --- |
-| 1 | partial-evaluation-compiler, graph-stage, compiled-tiers, owned-backend-x86-64, owned-runtime, vectors-and-gpu-kernels, shared-incremental-compiler, edge-keyed-compile-cache, ci-reliability-and-speed, cheap-to-change | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
-| 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. nupp-table-memory builds its table operations on the core's table storage, which needs only stage 1. |
-| 3 | The fourteen language, library, concurrency, graphics, tooling and test pack specs, counting workers-and-channels, whose `worker-core-checkpoints` phase stays in stage 3, and math-everyday-geometry, whose phases after `geometry-baseline` do | None of stage 1 or 2 waits on them. |
+| 1 | partial-evaluation-compiler, graph-stage, compiled-tiers, owned-backend-x86-64, owned-runtime, vectors-and-gpu-kernels, shared-incremental-compiler, ci-reliability-and-speed | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
+| 2 | nupp-native-runtime, core-design-values, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune the core that every program runs on. |
+| 3 | The fourteen language, library, concurrency, graphics, tooling and test pack specs | No stage 1 or 2 work needs them. |
 
-The rollout tasks below are release work, so they start now in any stage.
-`rewrite-nupp-runtime` waits on `nupp-native-runtime`.
+The rollout tasks below, device-track and author-checks have no stage.
+Take them whenever someone is free for them. `rewrite-nupp-runtime` waits
+on `nupp-native-runtime`.
 
-The device-track spec is in no stage either. It needs only `cdef` FFI,
-which the wgpu-native provider already uses, so its first task names no
-gate and its phases start in any stage.
+A task names another spec in a `- Depends on spec:` bullet only when it
+needs something that spec builds. `Depends on spec:` waits for the whole
+spec, so a spec that others wait on stays small. These are the waits
+between specs:
 
-The author-checks spec is in no stage either. It changes only the checks
-that run before review, nothing a stage builds on, so its phases start in
-any stage and no gate waits on it.
-
-The `geometry-baseline` phase of math-everyday-geometry is in no stage
-either. It checks a declared API and writes worked examples with today's
-checker, which needs nothing stage 1 or 2 builds. The spec's later phases
-stay in stage 3: `geometry-vectors`, the first task of the next phase,
-names landing-stage-2.
-
-Each stage's first tasks name the stage before it with
-`- Depends on spec:`, through the two gate specs
-[landing-stage-1](landing-stage-1.md) and
-[landing-stage-2](landing-stage-2.md). A first task is a task that waits on
-no other task of its spec, and every later task of the spec waits on one. A
-gate lets each first task name one spec.
-
-`native-scheduled-task-capture` in nupp-allocation-elimination has no gate
-either. Its work was already in review when the order was set, so it and `scoped-storage-task-stacks`, the task that waits on it, go
-on alongside stage 1.
-
-The `worker-core-channels` phase of workers-and-channels has no gate
-either. It stress-tests the core's worker channels, which are on
-`core-dev` now. Its test keeps running in CI, so it covers the
-partial-evaluation compiler's background compile workers once they land.
-Its `worker-core-checkpoints` phase still waits on landing-stage-2.
-
-The `public-api-callers-and-reference` phase of nupp-api-on-main has no
-gate either. It moves callers to `io.cli.table`, which `core-dev` and the
-pinned seeds already have, and documents what `core-dev` ships. Its
-`public-api-independent-checks` phase still waits on landing-stage-2.
-
-These waits come from the specs themselves, and the stages keep them:
-
+- `graph-background-jit` in compiled-tiers, `owned-x86-64`,
+  `owned-runtime-arm64` and `graph-vectorize` need graph-stage, whose code
+  has to beat the interpreter before they start.
+- `owned-runtime-x86-64` and `vector-x86-64` need owned-backend-x86-64.
 - `patterns-static-specialization`, `patterns-dynamic-templates`,
   `patterns-dynamic-specialization`, `patterns-optimization` and
   `patterns-timing` in nupp-text-patterns name
@@ -158,106 +127,40 @@ These waits come from the specs themselves, and the stages keep them:
   stage.
 - `escape-guarded-exit-ready` in nupp-allocation-elimination needs
   `graph-function-compile` from graph-stage.
-- `frame-admission-agreement` and `values-raw-loader-lifetime` check the
-  loader against the bytecode that `derived-aot` derives.
-- `backend-quality` in nupp-native-runtime measures the owned backend that
-  the graph-stage tasks compile through.
 - `target-parity` in nupp-native-runtime records GPU runs on the kernels
   `gpu-map-kernels` rebuilds and covers the vectorizer `graph-vectorize`
   adds, both from vectors-and-gpu-kernels.
 - `geometry-simd-native` in math-everyday-geometry and `simd-packs-start`
   in simd-and-wasm-packs need `simd-native-route` from
-  vectors-and-gpu-kernels, and `backend-quality` in nupp-native-runtime
-  measures through `clang-comparison` from owned-backend-x86-64.
+  vectors-and-gpu-kernels.
+- `backend-quality` in nupp-native-runtime starts after `delete-cemit` in
+  owned-runtime.
+- `graph-optimizations` and `result-destinations` in nupp-native-runtime
+  measure and extend compiled-tiers.
+- `frame-layouts` in nupp-native-runtime covers the storage
+  nupp-allocation-elimination introduces.
+- `geometry-gpu-prototype` in math-everyday-geometry needs
+  `gpu-map-kernels` from vectors-and-gpu-kernels.
 
 ```mermaid
 graph TD
-  subgraph release["Release track, starts now"]
-    rewrite_nupp["rewrite-nupp rollout"]
-  end
-  subgraph device["Device track, starts now"]
-    device_track["device-track"]
-  end
-  subgraph checks["Author checks, start now"]
-    author_checks["author-checks"]
-  end
-  subgraph early["Early phases, start now"]
-    nupp_native_runtime_math["nupp-native-runtime math-library-values phase"]
-    nupp_workspaces_boundaries["nupp-workspaces workspaces-boundaries phase"]
-  end
-  subgraph channels["Worker channels, start now"]
-    workers_and_channels_channels["workers-and-channels channels phase"]
-  end
-  subgraph geometry["Geometry baseline, starts now"]
-    math_everyday_geometry_baseline["math-everyday-geometry baseline phase"]
-  end
-  subgraph stage1["Stage 1: compiler, build and CI speed"]
-    partial_evaluation_compiler["partial-evaluation-compiler"]
-    graph_stage["graph-stage"]
-    compiled_tiers["compiled-tiers"]
-    owned_backend_x86_64["owned-backend-x86-64"]
-    owned_runtime["owned-runtime"]
-    vectors_and_gpu_kernels["vectors-and-gpu-kernels"]
-    shared_incremental_compiler["shared-incremental-compiler"]
-    edge_keyed_compile_cache["edge-keyed-compile-cache"]
-    ci_reliability_and_speed["ci-reliability-and-speed"]
-    cheap_to_change["cheap-to-change"]
-    partial_evaluation_compiler ~~~ shared_incremental_compiler
-    edge_keyed_compile_cache ~~~ ci_reliability_and_speed
-    ci_reliability_and_speed ~~~ cheap_to_change
-  end
-  spec_landing_stage_1[["spec landing-stage-1"]]
-  subgraph stage2["Stage 2: runtime contracts and table memory"]
-    nupp_native_runtime["nupp-native-runtime"]
-    nupp_allocation_elimination["nupp-allocation-elimination"]
-    core_design_values["core-design-values"]
-    core_design_frames_and_calls["core-design-frames-and-calls"]
-    core_design_collector["core-design-collector"]
-    nupp_table_memory["nupp-table-memory"]
-    nupp_native_runtime ~~~ nupp_allocation_elimination
-    core_design_values ~~~ core_design_frames_and_calls
-    core_design_collector ~~~ nupp_table_memory
-  end
-  spec_landing_stage_2[["spec landing-stage-2"]]
-  subgraph stage3["Stage 3: language, library, graphics, tooling and test packs"]
-    subgraph language["Language"]
-      associated_types_adoption["associated-types-adoption"]
-    end
-    subgraph library["Standard library"]
-      nupp_api_on_main["nupp-api-on-main"]
-      nupp_direct_module_exports["nupp-direct-module-exports"]
-      os_filesystem["os-filesystem"]
-      nupp_text_patterns["nupp-text-patterns"]
-      compression["compression"]
-      math_everyday_geometry["math-everyday-geometry"]
-      nupp_api_on_main ~~~ nupp_direct_module_exports ~~~ os_filesystem
-      nupp_text_patterns ~~~ compression ~~~ math_everyday_geometry
-    end
-    subgraph concurrency["Concurrency and data"]
-      workers_and_channels["workers-and-channels checkpoints phase"]
-      task_queues_and_progress["task-queues-and-progress"]
-      parallel_game_storage["parallel-game-storage"]
-      copy_reduction["copy-reduction"]
-      workers_and_channels ~~~ task_queues_and_progress
-      parallel_game_storage ~~~ copy_reduction
-    end
-    subgraph tools["Graphics, tooling and test packs"]
-      graphics_surface["graphics-surface"]
-      nupp_workspaces["nupp-workspaces"]
-      simd_and_wasm_packs["simd-and-wasm-packs"]
-      graphics_surface ~~~ nupp_workspaces ~~~ simd_and_wasm_packs
-    end
-    language ~~~ concurrency
-    library ~~~ tools
-  end
-  stage1 --> spec_landing_stage_1 --> stage2
-  stage2 --> spec_landing_stage_2 --> stage3
-  graph_stage --> compiled_tiers --> nupp_text_patterns
-  graph_stage --> owned_backend_x86_64 --> owned_runtime
+  partial_evaluation_compiler["partial-evaluation-compiler"]
+  graph_stage["graph-stage"] --> compiled_tiers["compiled-tiers"]
+  graph_stage --> owned_backend_x86_64["owned-backend-x86-64"]
+  graph_stage --> owned_runtime["owned-runtime"]
+  graph_stage --> vectors_and_gpu_kernels["vectors-and-gpu-kernels"]
+  owned_backend_x86_64 --> owned_runtime
   owned_backend_x86_64 --> vectors_and_gpu_kernels
-  workers_and_channels_channels --> workers_and_channels
-  math_everyday_geometry_baseline --> math_everyday_geometry
-  nupp_native_runtime --> rewrite_nupp
+  graph_stage --> nupp_allocation_elimination["nupp-allocation-elimination"]
+  nupp_allocation_elimination --> nupp_native_runtime["nupp-native-runtime"]
+  compiled_tiers --> nupp_native_runtime
+  owned_runtime --> nupp_native_runtime
+  vectors_and_gpu_kernels --> nupp_native_runtime
+  graph_stage --> nupp_text_patterns["nupp-text-patterns"]
+  compiled_tiers --> nupp_text_patterns
+  vectors_and_gpu_kernels --> math_everyday_geometry["math-everyday-geometry"]
+  vectors_and_gpu_kernels --> simd_and_wasm_packs["simd-and-wasm-packs"]
+  nupp_native_runtime --> rewrite_nupp["rewrite-nupp rollout's last phase"]
 ```
 
 <!-- task-graph -->

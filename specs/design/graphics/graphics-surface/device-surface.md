@@ -741,8 +741,7 @@ edges) as distinct from the device events they fold.
 
 The device track is separate from the GPU design's GG milestones, and it
 lands early. It needs only `cdef` FFI. It does not wait on the GG-1
-transport decision, and it does not wait on the `landing-stage-2` spec as
-GG-1 does. Its tasks are in a spec of their own, the
+transport decision. Its tasks are in a spec of their own, the
 [device track](../../../todo/graphics/device-track.md#tasks) spec, which
 schedules DS-1 and DS-2 and says what each later milestone waits on.
 

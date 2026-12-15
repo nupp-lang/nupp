@@ -28,10 +28,9 @@ packs wait on two routes that don't exist yet:
 - **The Wasm packs wait on a graph-to-Wasm backend, not yet specified.** Wasm
   is unplanned for now.
 
-The Wasm route has no task in any spec, and the SIMD route ends at
-`simd-native-route` in a stage 1 spec, so this spec is in stage 3 of the
-[landing order](../planning/rewrite-nupp.md#landing-order), and its first
-task waits on [landing-stage-2](../planning/landing-stage-2.md). Each phase
+The Wasm route has no task in any spec. The SIMD route ends at
+`simd-native-route`, so this spec's first task waits on
+[vectors-and-gpu-kernels](../compiler/vectors-and-gpu-kernels.md#tasks). Each phase
 starts with a manual task that a person ticks once its route has landed.
 
 ### The packs
@@ -83,7 +82,7 @@ graph TD
     wasm_semantic_packs["wasm-semantic-packs Run the Wasm semantic packs on a pinned Wasmtime host"]
     wasm_browser_pack["wasm-browser-pack Run the browser delivery pack"]
   end
-  spec_landing_stage_2[["spec landing-stage-2"]]
+  spec_vectors_and_gpu_kernels[["spec vectors-and-gpu-kernels"]]
   simd_packs_start --> simd_pack_manifest
   simd_pack_manifest --> simd_pack_species
   simd_pack_manifest --> simd_pack_operations
@@ -103,7 +102,7 @@ graph TD
   simd_pack_algorithm_differentials --> wasm_packs_start
   wasm_packs_start --> wasm_semantic_packs
   wasm_semantic_packs --> wasm_browser_pack
-  spec_landing_stage_2 --> simd_pack_manifest
+  spec_vectors_and_gpu_kernels --> simd_packs_start
 ```
 <!-- /task-graph -->
 
@@ -111,9 +110,9 @@ graph TD
 
 - [ ] `simd-packs` Lay out and run the SIMD packs on the core (**PHASE**)
   - [ ] `simd-packs-start` Confirm the SIMD routes have landed (**MANUAL**)
+    - Depends on spec: `vectors-and-gpu-kernels`
     - `vector-x86-64` and `simd-native-route` are ticked in `specs/todo/compiler/vectors-and-gpu-kernels.md` (or its copy under `specs/done/`) on `core-dev`, and a person confirms on the phase PR that the SIMD packs may start, as the hold on #746 asked.
   - [ ] `simd-pack-manifest` Lay out the SIMD pack manifest and suite registration
-    - Depends on spec: `landing-stage-2`
     - `tests/integration/simd/` holds one manifest file per pack, and `tests/groups.lua` and `.github/ci-coverage.json` select every `simd*test` suite there, so each pack below adds only its own files under that directory.
   - [ ] `simd-packs-on-core` Run the SIMD obligation packs on the core (**PARALLEL**)
     - [ ] `simd-pack-species` Run the species inventory pack

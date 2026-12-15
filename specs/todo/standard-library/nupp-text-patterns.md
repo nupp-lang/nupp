@@ -402,7 +402,6 @@ graph TD
     patterns_timing["patterns-timing Measure paired timing against corepattern.nupp and Rust regex"]
     patterns_adoption["patterns-adoption Complete Pattern adoption and migrate remaining legacy callers"]
   end
-  spec_landing_stage_2[["spec landing-stage-2"]]
   spec_graph_stage[["spec graph-stage"]]
   spec_compiled_tiers[["spec compiled-tiers"]]
   patterns_syntax --> patterns_parser_ast
@@ -423,7 +422,6 @@ graph TD
   patterns_optimization --> patterns_timing
   patterns_resource_gates --> patterns_timing
   patterns_timing --> patterns_adoption
-  spec_landing_stage_2 --> patterns_syntax
   spec_graph_stage --> patterns_static_specialization
   spec_graph_stage --> patterns_dynamic_templates
   spec_compiled_tiers --> patterns_dynamic_specialization
@@ -436,7 +434,6 @@ graph TD
 
 - [ ] `patterns-core` Freeze the syntax and build the parser, matcher and string APIs (**PHASE**)
   - [ ] `patterns-syntax` Freeze pattern syntax, results and compatibility
-    - Depends on spec: `landing-stage-2`
     - Door: one-way: plain-string `%{` changes meaning for every existing caller of `string.find`, `match`, `gmatch` and `gsub`, and the frozen pattern language is what user code is written in.
     - Every language and result decision has a fixture.
     - Unknown syntax is read the same way by the checker, the static compiler and the runtime parser.

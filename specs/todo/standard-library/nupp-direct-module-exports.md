@@ -46,7 +46,6 @@ graph TD
     direct_export_runtime_rest["direct-export-runtime-rest Reconcile the library and other namespaces"]
     direct_export_guard["direct-export-guard Add a guard for new assembled namespace exports"]
   end
-  spec_landing_stage_2[["spec landing-stage-2"]]
   direct_export_converter --> direct_export_binding_identity
   direct_export_ledger --> direct_export_classification
   direct_export_binding_identity --> direct_export_record_containers
@@ -60,8 +59,6 @@ graph TD
   direct_export_compiler_rest --> direct_export_guard
   direct_export_tools_rest --> direct_export_guard
   direct_export_runtime_rest --> direct_export_guard
-  spec_landing_stage_2 --> direct_export_converter
-  spec_landing_stage_2 --> direct_export_ledger
 ```
 <!-- /task-graph -->
 
@@ -71,13 +68,11 @@ graph TD
   - [ ] `direct-export-preparation` Prepare converter and inventory independently (**PARALLEL**)
     - [ ] `direct-export-tooling` Improve the converter and preserve binding identity
       - [ ] `direct-export-converter` Improve the shared direct-export converter
-        - Depends on spec: `landing-stage-2`
         - Use the same transformation in the LSP action and repository tool. Cover cases that actually remain in the current inventory.
       - [ ] `direct-export-binding-identity` Preserve binding identity across direct export conversion
         - Check recursive functions, nested and generic scopes, captured values and private collisions. Return a precise refusal when identity cannot be preserved.
     - [ ] `direct-export-value-inventory` Refresh and classify the export inventory
       - [ ] `direct-export-ledger` Refresh and reconcile the export ledger
-        - Depends on spec: `landing-stage-2`
         - This spec's `## Remaining file inventory` lists exactly the files under `src/` that still have a line beginning with `export =`, with deleted and already converted files removed.
       - [ ] `direct-export-classification` Classify remaining exported values and providers
         - Each entry in this spec's `## Remaining file inventory` is marked either remaining or retained, and each retained entry names its kind (true alias, mutable or callable value, or dynamic registry), its consumers and the test that protects its identity.

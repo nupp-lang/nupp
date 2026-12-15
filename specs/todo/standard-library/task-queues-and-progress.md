@@ -244,7 +244,6 @@ graph TD
     fair_queue_policy_errors["fair-queue-policy-errors Test invalid tokens, duplicate selection, throwing hooks and cancellation during policy operations"]
     task_queue_docs["task-queue-docs Document queue accounting and non-preemption, observation freshness, reporting effects, and costs with concrete examples"]
   end
-  spec_landing_stage_2[["spec landing-stage-2"]]
   task_progress_inspection --> task_progress_report_fields
   task_progress_report_fields --> task_progress_edge_cases
   task_progress_report_fields --> task_progress_overhead
@@ -272,7 +271,6 @@ graph TD
   fair_queue_failure_isolation --> task_queue_docs
   fair_queue_lane_utilization --> task_queue_docs
   fair_queue_policy_errors --> task_queue_docs
-  spec_landing_stage_2 --> task_progress_inspection
 ```
 <!-- /task-graph -->
 
@@ -288,7 +286,6 @@ finished queue.
 
 - [ ] `task-progress-delivery` Expose progress and test separate-state transport (**PHASE**)
   - [ ] `task-progress-inspection` Expose inspectable task and scope state
-    - Depends on spec: `landing-stage-2`
     - Door: one-way: adds public task and scope snapshot fields that applications showing progress read.
     - Task and scope snapshots report the fields in "Task inspection and progress" from existing names, wait descriptions and lifecycle events, and a completed task's final snapshot is kept only through its existing handle.
   - [ ] `task-progress-report-fields` Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics

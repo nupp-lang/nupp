@@ -26,7 +26,6 @@ graph TD
     graphics_browser_packet["graphics-browser-packet Decode the captured packet in JavaScript"]
     graphics_transport_decision["graphics-transport-decision Record the GG-1 measurements and decision"]
   end
-  spec_landing_stage_2[["spec landing-stage-2"]]
   graphics_transport_control --> graphics_render_bindings
   graphics_render_bindings --> graphics_packet_prototype
   graphics_packet_prototype --> graphics_direct_prototype
@@ -34,14 +33,12 @@ graph TD
   graphics_packet_prototype --> graphics_browser_packet
   graphics_transport_harness --> graphics_transport_decision
   graphics_browser_packet --> graphics_transport_decision
-  spec_landing_stage_2 --> graphics_transport_control
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
-This list schedules GG-1 only. Its first task, `graphics-transport-control`,
-waits on `landing-stage-2`. The later milestones of the GPU design,
+This list schedules GG-1 only. The later milestones of the GPU design,
 GG-2 to GG-8, are deliberately unscheduled until `graphics-transport-decision`
 lands, because that decision fixes what they build. The packet encoder and
 its native replayer are built in every case, since the browser needs the
@@ -56,7 +53,6 @@ The Tecs migration needs the device track before GG-7.
 
 - [ ] `graphics-transport-packet` Pin the fixtures and build the packet encoder and its native replayer (**PHASE**)
   - [ ] `graphics-transport-control` Pin the Tecs frame fixture and a vertex-buffer fixture
-    - Depends on spec: `landing-stage-2`
     - A fixture in this repository holds one named Tecs scene, the Tecs commit it was captured at, and the stored command stream of one representative frame, with its per-frame encoder command count and resource-creation call count recorded separately.
     - The fixture records which Nupp commit and runtime the Tecs control runs on at that Tecs commit.
     - A second, small fixture is a command stream written by hand in the stored form. It draws from a vertex buffer through a vertex buffer layout and `setVertexBuffer`, and records its counts in the same form.
