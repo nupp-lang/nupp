@@ -79,7 +79,7 @@ local groups = {
     ["gpu"] = {"gputest", "gpudevicetest"},
     -- The SDL3 device bindings and runtime module, which a live SDL3 library
     -- turns from skips into conformance.
-    ["device"] = {"sdlbindingstest"},
+    ["device"] = {"sdlbindingstest", "sdlruntimetest"},
 
     -- Worker-channel delivery runs in a leg of its own, one suite at a time:
     -- the suites failed when dealt across the shards (19 November). Every
@@ -241,7 +241,7 @@ rusttoolchaintest toolchaintest
 end
 
 for name in (
-    "compressiontest digestboundarytest eventstest gpudevicetest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest streamadapterstest"
+    "compressiontest digestboundarytest eventstest gpudevicetest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlruntimetest streamadapterstest"
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
@@ -866,9 +866,14 @@ projectnativetest/logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches
 requires("core", "the GPU providers, which bind their libraries only on the core", [[
 gpudevicetest
 ]])
-requires("core", "the SDL3 device bindings, which bind their library only on the core", [[
+requires(
+    "core",
+    "the SDL3 device bindings and the C bridge's lifecycle keeper, which only the core has",
+    [[
 sdlbindingstest
-]])
+sdlruntimetest
+]]
+)
 requires(
     "core",
     "table.pack, warn, load's environment, the failing frame under a handler and unsigned text, which only the core has",

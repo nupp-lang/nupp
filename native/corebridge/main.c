@@ -30,6 +30,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -379,6 +380,54 @@ void nupp_core_keep_text (uint64_t first, LentText text, void *record,
                           void *unused) {
   (void)unused;
   keepcall(record, first, 0, text);
+}
+
+/* SDL3's lifecycle events (`SDL_EVENT_TERMINATING`, `SDL_EVENT_LOW_MEMORY`
+ * and `SDL_EVENT_WILL_ENTER_BACKGROUND`), whose types are consecutive. SDL3
+ * delivers them to an event watch, which may run on another thread, so each
+ * sets its own flag and nothing managed runs. */
+enum { LIFECYCLE_FIRST = 0x101, LIFECYCLE_EVENTS = 3 };
+
+static atomic_int lifecycleflags[LIFECYCLE_EVENTS];
+
+/* The SDL runtime module's event watch, with SDL3's `SDL_EventFilter`
+ * signature: it sets the flag of a lifecycle event and keeps every event. An
+ * event starts with its 32-bit type. */
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
+bool nupp_core_keep_lifecycle (void *userdata, void *event) {
+  (void)userdata;
+  uint32_t type = 0;
+
+  if (event) {
+    memcpy(&type, event, sizeof type);
+  }
+
+  if (type >= LIFECYCLE_FIRST && type - LIFECYCLE_FIRST < LIFECYCLE_EVENTS) {
+    atomic_store_explicit(&lifecycleflags[type - LIFECYCLE_FIRST], 1,
+                          memory_order_release);
+  }
+
+  return true;
+}
+
+/* Clears the lifecycle flags and answers which were set, bit N for the
+ * event of type LIFECYCLE_FIRST + N. */
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
+uint32_t nupp_core_take_lifecycle (void) {
+  uint32_t set = 0;
+
+  for (int index = 0; index < LIFECYCLE_EVENTS; index++) {
+    if (atomic_exchange_explicit(&lifecycleflags[index], 0,
+                                 memory_order_acquire)) {
+      set |= UINT32_C(1) << index;
+    }
+  }
+
+  return set;
 }
 
 #ifndef _WIN32

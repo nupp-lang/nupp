@@ -1,0 +1,239 @@
+@!internal
+module nupp.runtime.provider.sdlruntime
+
+--[[
+The SDL runtime module: the one owner of SDL3's process-wide event queue.
+
+SDL3 has one event queue for the process, and only the main thread may pump
+it. So this module owns three things, and no device module does them itself:
+per-subsystem initialization through `SDL_InitSubSystem` ([](acquire) and
+[](release)), the main-thread pump ([](pump)), and the routing of each drained
+event to the source of the module it belongs to ([](route)). Two modules never
+drain the same queue, and a module needs no other one loaded to get its events.
+
+SDL3 delivers its lifecycle events (terminating, low memory, entering the
+background) to an event watch, which may run on another thread when the
+platform sends them. C cannot enter Nupp, so the watch is the C bridge's keeper
+`nupp_core_keep_lifecycle` (native/corebridge/main.c), which sets one atomic flag
+per event and does nothing else. [](pump) takes the flags on the main thread at
+its next drain, and [](lifecycle) answers them as level state: once set, a flag
+stays set.
+
+SDL3 itself is opened by the first [](acquire), never by loading this module.
+]]
+
+local sdl = require("nupp.runtime.provider.sdl")
+local lanes = require("nupp.runtime.workerlanes")
+
+cdef function dlopen(path: voidptr?, mode: int32): voidptr?
+cdef function dlsym(borrows library: voidptr?, name: string): voidptr?
+cdef function nupp_core_take_lifecycle(): uint32
+cdef function nupp_core_keep_lifecycle(borrows userdata: voidptr?, borrows event: voidptr): boolean
+
+const OPEN_NOW: int32 = 2
+
+--- The function a module's events are handed to. The event is borrowed for
+--- the call: a source copies what it keeps.
+export type Source = function(event: sdl.Event): nil
+
+--- The lifecycle events the platform has sent, as level state.
+export type Lifecycle = {
+    terminating: boolean,
+    lowMemory: boolean,
+    willEnterBackground: boolean
+}
+
+-- Each subsystem bit's holders, and whether SDL3 is running a subsystem.
+local holders: {[integer]: integer} = {}
+local running = false
+local watching = false
+
+-- The event type ranges and the source each is routed to.
+local routes: {{
+    first: integer,
+    last: integer,
+    deliver: Source
+}} = {}
+
+local state: Lifecycle = {terminating = false, lowMemory = false, willEnterBackground = false}
+
+-- The single bits of `flags`, lowest first.
+local function bits(flags: integer): {integer}
+    local result: {integer} = {}
+    local bit: integer = 1
+    while bit <= flags do
+        if flags & bit ~= 0 then
+            result[#result + 1] = bit
+        end
+        bit = (bit << 1) as integer
+    end
+
+    return result
+end
+
+-- Refuses a call that is not on the process main thread.
+local function mainthread(operation: string): nil
+    if lanes.inworker() then
+        error(operation .. " must run on the process main thread, not in a worker", 0)
+    end
+end
+
+-- The address of the bridge's lifecycle keeper.
+local function keeper(): voidptr
+    local found = dlsym(dlopen(nil, OPEN_NOW), "nupp_core_keep_lifecycle")
+    assert(found ~= nil, "the core's C bridge has no SDL3 lifecycle keeper")
+
+    return found as voidptr
+end
+
+--- Starts each subsystem `flags` names that this process does not hold yet,
+--- opening SDL3 and installing the lifecycle keeper the first time.
+--- @raises string off the main thread, or when SDL3 cannot start one
+export function acquire(flags: integer): nil
+    mainthread("starting an SDL3 subsystem")
+    local wanted = bits(flags)
+    local fresh: integer = 0
+    for _, bit in ipairs(wanted) do
+        if (holders[bit] or 0) == 0 then
+            fresh = (fresh | bit) as integer
+        end
+    end
+    if fresh ~= 0 then
+        sdl.library()
+        if not running then
+            sdl.setmainready()
+        end
+        sdl.initsubsystem(fresh)
+        running = true
+        if not watching then
+            sdl.addeventwatch(keeper(), nil)
+            watching = true
+        end
+    end
+    for _, bit in ipairs(wanted) do
+        holders[bit] = (holders[bit] or 0) + 1
+    end
+end
+
+--- Gives back each subsystem `flags` names, stopping one when its last holder
+--- gives it back.
+--- @raises string off the main thread, or for a subsystem that is not held
+export function release(flags: integer): nil
+    mainthread("stopping an SDL3 subsystem")
+    local stopped: integer = 0
+    for _, bit in ipairs(bits(flags)) do
+        local held = holders[bit] or 0
+        assert(held > 0, "SDL3 subsystem " .. bit .. " is not held")
+        holders[bit] = held - 1
+        if held == 1 then
+            stopped = (stopped | bit) as integer
+        end
+    end
+    if stopped ~= 0 then
+        sdl.quitsubsystem(stopped)
+        running = sdl.wasinit(0) ~= 0
+        -- Stopping the events subsystem drops its watches.
+        watching = watching and running
+    end
+end
+
+--- How many holders the subsystem bit `bit` has.
+export function holds(bit: integer): integer
+    return holders[bit] or 0
+end
+
+--- Routes the event types `first` to `last` to `deliver`, and answers the
+--- function that removes the route.
+--- @raises string when the range is empty or overlaps a route
+export function route(first: integer, last: integer, deliver: Source): function(): nil
+    assert(first <= last, ("SDL3 event range %#x..%#x is empty"):format(first, last))
+    for _, existing in ipairs(routes) do
+        if first <= existing.last and existing.first <= last then
+            error(("SDL3 event range %#x..%#x overlaps %#x..%#x"):format(first, last, existing.first, existing.last), 0)
+        end
+    end
+    local entry = {first = first, last = last, deliver = deliver}
+    routes[#routes + 1] = entry
+
+    return function(): nil
+        for index, existing in ipairs(routes) do
+            if existing == entry then
+                table.remove(routes, index)
+
+                return
+            end
+        end
+    end
+end
+
+--- Hands `event` to the source whose range holds its type; false when no
+--- source takes that type.
+export function dispatch(event: sdl.Event): boolean
+    local kind = sdl.eventtype(event)
+    for _, entry in ipairs(routes) do
+        if kind >= entry.first and kind <= entry.last then
+            entry.deliver(event)
+
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Folds the flags the keeper set since the last drain into the level state.
+local function takelifecycle(): nil
+    local set = nupp_core_take_lifecycle() as integer
+    if set & 1 ~= 0 then
+        state.terminating = true
+    end
+    if set & 2 ~= 0 then
+        state.lowMemory = true
+    end
+    if set & 4 ~= 0 then
+        state.willEnterBackground = true
+    end
+end
+
+-- The event each drain reads into, made on the first drain.
+local buffer: sdl.Event? = nil
+
+--- Drains SDL3's queue on the main thread: takes the lifecycle flags, then
+--- hands each queued event to its source. Answers how many were drained.
+--- With no subsystem running it only takes the flags.
+--- @raises string off the main thread, or what a source raises
+export function pump(): integer
+    mainthread("pumping SDL3's events")
+    takelifecycle()
+    if not running then
+        return 0
+    end
+    if buffer == nil then
+        buffer = sdl.newevent()
+    end
+    local event = buffer as sdl.Event
+    sdl.pumpevents()
+    local drained: integer = 0
+    while sdl.pollevent(event) do
+        drained = (drained + 1) as integer
+        dispatch(event)
+    end
+
+    return drained
+end
+
+--- Hands `event` to the lifecycle keeper as SDL3's event watch does, for a
+--- source with no SDL3 watch behind it, such as a deterministic provider.
+--- Like the watch, it only sets a flag, which the next [](pump) takes.
+export function keep(event: sdl.Event): nil
+    nupp_core_keep_lifecycle(nil, event)
+end
+
+--- The lifecycle events the platform has sent so far.
+export function lifecycle(): Lifecycle
+    return {
+        terminating = state.terminating,
+        lowMemory = state.lowMemory,
+        willEnterBackground = state.willEnterBackground,
+    }
+end

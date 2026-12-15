@@ -5,6 +5,7 @@
 local assertions = require("assert")
 local json = require("nupp.codec.json.provider")
 local sdl = require("nupp.runtime.provider.sdl")
+local sdlruntime = require("nupp.runtime.provider.sdlruntime")
 
 local M = {}
 
@@ -44,9 +45,11 @@ function M.theVersionFloorIsThreeFourZero()
     assert(not sdl.supported(4000000))
 end
 
--- Loading the bindings opens no SDL3 library. On Linux the process's own
--- mappings show it.
+-- Loading the bindings and the runtime module, and pumping with nothing
+-- held, opens no SDL3 library. On Linux the process's own mappings show it.
 function M.aHeadlessProgramLoadsNoSdl3Library()
+    assert(sdlruntime.holds(sdl.INIT_EVENTS) == 0)
+    assert(sdlruntime.pump() == 0)
     assert(not sdl.isopen())
     local maps = io.open("/proc/self/maps", "rb")
     if maps ~= nil then
