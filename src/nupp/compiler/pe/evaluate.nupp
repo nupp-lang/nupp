@@ -2469,7 +2469,15 @@ local function guestSequence(ev: any, e: any): any
     elseif guarded ~= nil then
         forget(ev, mark)
         builder.arm(b, guarded, 2)
-        write(ev, e, varSlot(ev, e.value.var), K(nil))
+        -- The operands there take a value of no one kind: one known to be nil
+        -- is refused where they compute on a number.
+        local none = ev.ctx.select(
+            e.node,
+            truth(ev, e, lift(ev, e, K(true))),
+            lift(ev, e, K(false)),
+            lift(ev, e, K(nil))
+        )
+        write(ev, e, varSlot(ev, e.value.var), none)
         builder.join(b, guarded)
     elseif not builder.reachable(b) then
         return rollBack(ev, e)

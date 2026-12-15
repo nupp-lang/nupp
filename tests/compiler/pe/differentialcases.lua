@@ -865,9 +865,20 @@ local function either(n: integer): integer
     end
     return 9
 end
-return one(), either(1), either(2)
+local function added(n: integer): integer
+    for i = 1, 3 do
+        local sum = i + (do
+            if n == 1 then
+                return 6
+            end
+            return 8
+        end)
+    end
+    return 2
+end
+return one(), either(1), either(2), added(1), added(2)
 ]],
-        expected = "number:7 number:4 number:5"
+        expected = "number:7 number:4 number:5 number:6 number:8"
     },
     {
         -- The owners a goto or a yield leaves close on its path, innermost first.
