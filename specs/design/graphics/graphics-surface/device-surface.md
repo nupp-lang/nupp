@@ -383,12 +383,14 @@ When no window is open there is no frame loop to pump from. `SDL_INIT_GAMEPAD`
 and `SDL_INIT_AUDIO` each bring the events subsystem and neither brings
 video ([SDL_InitFlags](https://wiki.libsdl.org/SDL3/SDL_InitFlags)), and
 `SDL_UpdateGamepads` updates pads without the event loop. So while a device
-subsystem is held and no window is open, the SDL runtime module runs its own
-pump task on the main thread's scheduler. It drains at the same point a frame
-would, and between drains it sleeps on a scheduler timer, the same wait the
-window driver uses. When a window opens, the frame loop pumps and the task
-stops; when the last window closes, the task starts again. A program with a
-pad and no window observes pad edges the way a windowed one does.
+subsystem is held and no window is open, the SDL runtime module pumps on the
+main thread's scheduler by itself. Between drains it sleeps on a scheduler
+timer, the same wait the window driver uses. When a window opens, the frame
+loop pumps instead; when the last window closes, the windowless pump starts
+again. A program with a pad and no window observes pad edges the way a
+windowed one does. Tasks have owners (`nupp.tasks` scopes), so what owns the
+windowless pump, such as a scope the device handle a program opens holds, is
+fixed by the gamepad design.
 
 #### One vocabulary: anything can be a source
 
@@ -786,11 +788,11 @@ schedules DS-1 and DS-2 and says what each later milestone waits on.
 - **DS-7.** The audio output device.
 
 DS-6 and DS-7 depend on DS-1 and on no window milestone. Each starts with a
-design spec of its own that fixes its API from the sections above, and the
-windowless pump task of
+design spec of its own that fixes its API from the sections above. The
+windowless pump of
 [One vocabulary and one pump per process](#one-vocabulary-and-one-pump-per-process)
-comes first, since both need it. Terminal input is outside this track and
-has its own spec.
+comes after the gamepad design, which says what owns it. Terminal input is
+outside this track and has its own spec.
 
 ### Enabling work
 
@@ -816,8 +818,8 @@ supports user-package provider discovery.
 
 The owner answered these on 2026-12-15, each with the default proposed.
 
-- **The pump point with no window.** The SDL runtime module runs its own
-  main-thread pump task while a device subsystem is held and no window is
+- **The pump point with no window.** The SDL runtime module pumps on the
+  main thread by itself while a device subsystem is held and no window is
   open, as
   [One vocabulary and one pump per process](#one-vocabulary-and-one-pump-per-process)
   says.

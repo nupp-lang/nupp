@@ -81,7 +81,7 @@ The owner answered the questions the later milestones waited on, on
   `window.events`.
 - DS-6, `io.gamepad`, and DS-7, the audio output device, are scheduled in
   the [device pads and audio](device-pads-audio.md) spec, which starts
-  with the pump task a program with no window needs.
+  with the two device designs.
 
 - [ ] `device-sdl-provisioning` Pin SDL3 and add the Linux provisioning job (**PHASE**)
   - [x] `device-sdl-pin` Pin SDL3 and fetch the upstream Windows and macOS archives
