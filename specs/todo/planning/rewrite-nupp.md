@@ -48,12 +48,13 @@ Each spec with tasks lands, phase by phase, in the stage the
 
 | Member | Stage | Role in the rewrite |
 | --- | --- | --- |
-| [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers, with one route to machine code through the graph stage and the owned backend, and the removal of the opcodes only the legacy emitter used. It holds the design the next five specs share. |
+| [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers, with one route to machine code through the graph stage and the owned backend, and the removal of the opcodes only the legacy emitter used. It holds the design the next six specs share. |
 | [graph-stage](../compiler/graph-stage.md#design) | 1 | Guest functions compiled from their bytecode through the graph stage. |
 | [compiled-tiers](../compiler/compiled-tiers.md#design) | 1 | The background JIT, ahead-of-time guest code, speculation and the JIT goals. |
 | [owned-backend-x86-64](../compiler/owned-backend-x86-64.md#design) | 1 | The owned backend on x86-64, and the comparison with clang. |
 | [owned-runtime](../compiler/owned-runtime.md#design) | 1 | The runtime built by the owned backend, its seed, and the end of generated C. |
-| [vectors-and-gpu-kernels](../compiler/vectors-and-gpu-kernels.md#design) | 1 | Vector operations on both targets, explicit SIMD and GPU map kernels. |
+| [vectorization](../compiler/vectorization.md#design) | 1 | Vector operations on both targets, and explicit SIMD. |
+| [gpu-kernels](../compiler/gpu-kernels.md#design) | 1 | GPU map kernels from the evaluator's graph. |
 | [shared-incremental-compiler](../compiler/shared-incremental-compiler.md#design) | 1 | Self-build baseline, faster cold and incremental builds, and the shared compiler pilots. |
 | [edge-keyed-compile-cache](../../done/compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
 | [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
@@ -102,7 +103,7 @@ the waits its own spec names are met, and nothing waits for a whole stage.
 
 | Stage | Specs | Why this place |
 | --- | --- | --- |
-| 1 | partial-evaluation-compiler, graph-stage, compiled-tiers, owned-backend-x86-64, owned-runtime, vectors-and-gpu-kernels, shared-incremental-compiler, ci-reliability-and-speed | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
+| 1 | partial-evaluation-compiler, graph-stage, compiled-tiers, owned-backend-x86-64, owned-runtime, vectorization, gpu-kernels, shared-incremental-compiler, ci-reliability-and-speed | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
 | 2 | nupp-native-runtime, core-design-values, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune the core that every program runs on. |
 | 3 | The fourteen language, library, concurrency, graphics, tooling and test pack specs | No stage 1 or 2 work needs them. |
 
@@ -129,10 +130,10 @@ between specs:
   `graph-function-compile` from graph-stage.
 - `target-parity` in nupp-native-runtime records GPU runs on the kernels
   `gpu-map-kernels` rebuilds and covers the vectorizer `graph-vectorize`
-  adds, both from vectors-and-gpu-kernels.
+  adds, from gpu-kernels and vectorization.
 - `geometry-simd-native` in math-everyday-geometry and `simd-packs-start`
   in simd-and-wasm-packs need `simd-native-route` from
-  vectors-and-gpu-kernels.
+  vectorization.
 - `backend-quality` in nupp-native-runtime starts after `delete-cemit` in
   owned-runtime.
 - `graph-optimizations` and `result-destinations` in nupp-native-runtime
@@ -140,7 +141,7 @@ between specs:
 - `frame-layouts` in nupp-native-runtime covers the storage
   nupp-allocation-elimination introduces.
 - `geometry-gpu-prototype` in math-everyday-geometry needs
-  `gpu-map-kernels` from vectors-and-gpu-kernels.
+  `gpu-map-kernels` from gpu-kernels.
 
 ```mermaid
 graph TD
@@ -148,18 +149,20 @@ graph TD
   graph_stage["graph-stage"] --> compiled_tiers["compiled-tiers"]
   graph_stage --> owned_backend_x86_64["owned-backend-x86-64"]
   graph_stage --> owned_runtime["owned-runtime"]
-  graph_stage --> vectors_and_gpu_kernels["vectors-and-gpu-kernels"]
+  graph_stage --> vectorization["vectorization"]
   owned_backend_x86_64 --> owned_runtime
-  owned_backend_x86_64 --> vectors_and_gpu_kernels
+  owned_backend_x86_64 --> vectorization
   graph_stage --> nupp_allocation_elimination["nupp-allocation-elimination"]
   nupp_allocation_elimination --> nupp_native_runtime["nupp-native-runtime"]
   compiled_tiers --> nupp_native_runtime
   owned_runtime --> nupp_native_runtime
-  vectors_and_gpu_kernels --> nupp_native_runtime
+  vectorization --> nupp_native_runtime
+  gpu_kernels["gpu-kernels"] --> nupp_native_runtime
   graph_stage --> nupp_text_patterns["nupp-text-patterns"]
   compiled_tiers --> nupp_text_patterns
-  vectors_and_gpu_kernels --> math_everyday_geometry["math-everyday-geometry"]
-  vectors_and_gpu_kernels --> simd_and_wasm_packs["simd-and-wasm-packs"]
+  vectorization --> math_everyday_geometry["math-everyday-geometry"]
+  gpu_kernels --> math_everyday_geometry
+  vectorization --> simd_and_wasm_packs["simd-and-wasm-packs"]
   nupp_native_runtime --> rewrite_nupp["rewrite-nupp rollout's last phase"]
 ```
 

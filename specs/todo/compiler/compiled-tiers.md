@@ -13,16 +13,19 @@ The JIT and ahead-of-time guest code run what the
 the performance goals, what the JIT speculates on, and Decisions 10 to 16.
 
 `graph-regalloc-speed` needs no other spec. It measures the loops
-`petieruptest` compiles, so it is built once
-[#831](https://github.com/nupp-lang/nupp/pull/831) is on `core-dev`. Every
-later phase waits on the graph stage, whose code has to beat the
+`petieruptest` compiles, so `graph-regalloc-speed-start` waits for that test
+to reach `core-dev`. Every later phase waits on the graph stage, whose code has to beat the
 interpreter first. The JIT stays off unless `NUPP_CORE_JIT=1` is set, so
 each phase lands without changing what a program does by default.
+
+`owned-x86-64` may land before or after these phases. A phase that lands
+after it runs its tests on x86-64 as well as ARM64.
 
 <!-- task-graph -->
 ```mermaid
 graph TD
   subgraph phase_graph_regalloc_speed["graph-regalloc-speed Make register allocation grow linearly with code size"]
+    graph_regalloc_speed_start["graph-regalloc-speed-start Confirm the tier-up tests have landed"]
     graph_regalloc_speed_allocator["graph-regalloc-speed-allocator Allocate registers in time about linear in code size"]
   end
   subgraph phase_graph_background_jit["graph-background-jit Compile hot functions in the background"]
@@ -45,6 +48,7 @@ graph TD
     jit_goals["jit-goals Measure the JIT and ahead-of-time code against the performance goals"]
   end
   spec_graph_stage[["spec graph-stage"]]
+  graph_regalloc_speed_start --> graph_regalloc_speed_allocator
   graph_regalloc_speed_allocator --> background_jit
   background_jit --> graph_retire_stitching
   graph_retire_stitching --> guest_aot
@@ -61,6 +65,8 @@ graph TD
 ## Tasks
 
 - [ ] `graph-regalloc-speed` Make register allocation grow linearly with code size (**PHASE**)
+  - [ ] `graph-regalloc-speed-start` Confirm the tier-up tests have landed (**MANUAL**)
+    - `petieruptest` is on `core-dev`, from [#831](https://github.com/nupp-lang/nupp/pull/831), and a person confirms on the phase PR that the phase may start.
   - [ ] `graph-regalloc-speed-allocator` Allocate registers in time about linear in code size
     - `bench/jit/results.md` records the compile time of each pass for each loop `petieruptest` compiles at run time, measured on one host with the compiler running as bytecode, before and after the change.
     - Register allocation (`nupp.compiler.s0.allocate`) takes time about linear in the size of the code it allocates, which a table of allocation time against instruction count in `bench/jit/results.md` shows, and on the `toggle`, `moves`, `branchy`, `sum`, `narrow` and `floats` loops another pass takes the longest.

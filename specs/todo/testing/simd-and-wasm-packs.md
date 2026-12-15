@@ -19,7 +19,7 @@ packs wait on two routes that don't exist yet:
   [E6 SIMD stage](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#e6-simd),**
   which selects NEON and SSE/AVX for the vector family. It is their native
   route, and tasks of the
-  [vectors-and-gpu-kernels](../compiler/vectors-and-gpu-kernels.md#tasks)
+  [vectorization](../compiler/vectorization.md#tasks)
   build it: `graph-vectorize` brings the first vector operations to the
   graph stage and their NEON selection, `vector-x86-64` their SSE2
   selection, `vector-loop-shapes` float lanes and vector stores, and
@@ -30,7 +30,7 @@ packs wait on two routes that don't exist yet:
 
 The Wasm route has no task in any spec. The SIMD route ends at
 `simd-native-route`, so this spec's first task waits on
-[vectors-and-gpu-kernels](../compiler/vectors-and-gpu-kernels.md#tasks). Each phase
+[vectorization](../compiler/vectorization.md#tasks). Each phase
 starts with a manual task that a person ticks once its route has landed.
 
 ### The packs
@@ -82,7 +82,7 @@ graph TD
     wasm_semantic_packs["wasm-semantic-packs Run the Wasm semantic packs on a pinned Wasmtime host"]
     wasm_browser_pack["wasm-browser-pack Run the browser delivery pack"]
   end
-  spec_vectors_and_gpu_kernels[["spec vectors-and-gpu-kernels"]]
+  spec_vectorization[["spec vectorization"]]
   simd_packs_start --> simd_pack_manifest
   simd_pack_manifest --> simd_pack_species
   simd_pack_manifest --> simd_pack_operations
@@ -102,7 +102,7 @@ graph TD
   simd_pack_algorithm_differentials --> wasm_packs_start
   wasm_packs_start --> wasm_semantic_packs
   wasm_semantic_packs --> wasm_browser_pack
-  spec_vectors_and_gpu_kernels --> simd_packs_start
+  spec_vectorization --> simd_packs_start
 ```
 <!-- /task-graph -->
 
@@ -110,8 +110,8 @@ graph TD
 
 - [ ] `simd-packs` Lay out and run the SIMD packs on the core (**PHASE**)
   - [ ] `simd-packs-start` Confirm the SIMD routes have landed (**MANUAL**)
-    - Depends on spec: `vectors-and-gpu-kernels`
-    - `vector-x86-64` and `simd-native-route` are ticked in `specs/todo/compiler/vectors-and-gpu-kernels.md` (or its copy under `specs/done/`) on `core-dev`, and a person confirms on the phase PR that the SIMD packs may start, as the hold on #746 asked.
+    - Depends on spec: `vectorization`
+    - `vector-x86-64` and `simd-native-route` are ticked in `specs/todo/compiler/vectorization.md` (or its copy under `specs/done/`) on `core-dev`, and a person confirms on the phase PR that the SIMD packs may start, as the hold on #746 asked.
   - [ ] `simd-pack-manifest` Lay out the SIMD pack manifest and suite registration
     - `tests/integration/simd/` holds one manifest file per pack, and `tests/groups.lua` and `.github/ci-coverage.json` select every `simd*test` suite there, so each pack below adds only its own files under that directory.
   - [ ] `simd-packs-on-core` Run the SIMD obligation packs on the core (**PARALLEL**)

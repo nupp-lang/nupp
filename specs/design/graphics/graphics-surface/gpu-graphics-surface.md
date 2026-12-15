@@ -36,7 +36,7 @@ Relationship to other plans:
   compute planner would share the device, the buffer type and the provider
   selection with it, and nothing else. Neither blocks the other.
 - The `gpu-map-kernels` task of the
-  [vector and GPU kernel plan](../../../todo/compiler/vectors-and-gpu-kernels.md#tasks),
+  [GPU kernel plan](../../../todo/compiler/gpu-kernels.md#tasks),
   called the compiler plan's below, rebuilds the WGSL emitter over
   the evaluator's graph. That emitter is the shared shader emitter: the
   generated-kernel compute path returns with it, and the typed shader work
@@ -587,7 +587,7 @@ Two steps add checking on top of it:
    evaluator's graph. This is its own phase after `gpu-map-kernels`.
 
 The shared emitter is the one the compiler plan's
-[`gpu-map-kernels`](../../../todo/compiler/vectors-and-gpu-kernels.md#tasks)
+[`gpu-map-kernels`](../../../todo/compiler/gpu-kernels.md#tasks)
 task builds. It emits compute entry points first. Vertex and fragment entry
 points are the follow-on phase this section names, and they reuse that
 emitter and its verifier profile.

@@ -161,7 +161,8 @@ graph TD
   spec_nupp_allocation_elimination[["spec nupp-allocation-elimination"]]
   spec_owned_runtime[["spec owned-runtime"]]
   spec_compiled_tiers[["spec compiled-tiers"]]
-  spec_vectors_and_gpu_kernels[["spec vectors-and-gpu-kernels"]]
+  spec_vectorization[["spec vectorization"]]
+  spec_gpu_kernels[["spec gpu-kernels"]]
   math_library_values --> general_ffi
   math_library_values --> root_retirement
   math_library_values --> collector_units
@@ -357,7 +358,8 @@ graph TD
   spec_owned_runtime --> backend_quality
   spec_compiled_tiers --> graph_optimizations
   spec_compiled_tiers --> result_destinations
-  spec_vectors_and_gpu_kernels --> target_parity
+  spec_vectorization --> target_parity
+  spec_gpu_kernels --> target_parity
 ```
 <!-- /task-graph -->
 
@@ -493,6 +495,7 @@ graph TD
     - Depends on spec: `compiled-tiers`
     - Verify rooting, aliasing and rollback of partly constructed results.
 - [ ] `target-parity` Verify browser, Wasm, GPU and target-specific delivery (**MANUAL**) (**PHASE**)
-  - Depends on spec: `vectors-and-gpu-kernels`
+  - Depends on spec: `vectorization`
+  - Depends on spec: `gpu-kernels`
   - Record real browser and GPU runs and explicit SIMD coverage on each claimed target. GPU runs use the map kernels `gpu-map-kernels` rebuilds over the evaluator's graph, and the vectorizer (`graph-vectorize`) is covered beside explicit SIMD.
   - Where a target promises no-codegen delivery, exercise it with executable memory denied. Claim a console ABI only after testing it with its SDK.

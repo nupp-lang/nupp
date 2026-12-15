@@ -53,8 +53,8 @@ What owning the backend buys:
   slower than `clang -O2`'s: the graph stage's measurement holds each
   workload to that, and a workload that falls behind is a defect to fix,
   in the graph where the difference is one the graph can see. Clang
-  compiles a C rendering of the graph that the partial-evaluation
-  compiler's `clang-comparison` keeps as a test tool outside
+  compiles a C rendering of the graph that `clang-comparison` in
+  [owned-backend-x86-64](../../../todo/compiler/owned-backend-x86-64.md#tasks) keeps as a test tool outside
   `compiler/cemit/`, with the clang version pinned, so the comparison does
   not depend on generated C.
 
@@ -167,8 +167,9 @@ build baseline work has since shortened that cycle.
    [partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design)'s
    Decision 12 adds. Encoding, relocation and patching policy are Nupp.
 8. **Pulled by the partial-evaluation compiler's tasks.** Backend work beyond what exists lands when a
-   [partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#tasks)
-   task needs it: the graph stage's compiled functions, `guest-aot`,
+   task of the
+   [partial-evaluation compiler or the specs split from it](../../../todo/compiler/partial-evaluation-compiler.md#tasks)
+   needs it: the graph stage's compiled functions, `guest-aot`,
    `owned-x86-64`, `graph-vectorize` and `owned-runtime`. The baseline
    prototype answered the earlier question: stitched templates ran no
    faster than the interpreter, so the compiled tier is the graph stage's.
@@ -295,7 +296,7 @@ E4 is `owned-x86-64` in
 [owned-backend-x86-64](../../../todo/compiler/owned-backend-x86-64.md#tasks),
 and E6 is `graph-vectorize`, `vector-x86-64`, `vector-loop-shapes` and
 `simd-native-route` in
-[vectors-and-gpu-kernels](../../../todo/compiler/vectors-and-gpu-kernels.md#tasks).
+[vectorization](../../../todo/compiler/vectorization.md#tasks).
 
 #### E0: Machine IR boundary for the standalone core
 

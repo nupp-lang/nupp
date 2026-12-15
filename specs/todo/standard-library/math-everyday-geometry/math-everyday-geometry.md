@@ -245,10 +245,10 @@ explicit refusals and do not silently change representation. Native code
 for all of it comes from the one route in the
 [partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#tasks),
 and GPU kernels are built by `gpu-map-kernels` in
-[vectors-and-gpu-kernels](../../compiler/vectors-and-gpu-kernels.md#tasks).
-That spec's `graph-vectorize` brings the first integer vector operations,
-its `vector-loop-shapes` float lanes, and its `simd-native-route` compiles explicit `nupp.simd` values to
-them. The batch forms are written with explicit `nupp.simd` values
+[gpu-kernels](../../compiler/gpu-kernels.md#tasks).
+In [vectorization](../../compiler/vectorization.md#tasks), `graph-vectorize` brings the first integer vector operations,
+`vector-loop-shapes` float lanes, and `simd-native-route` compiles explicit
+`nupp.simd` values to them. The batch forms are written with explicit `nupp.simd` values
 (`geometry-simd-batches`) and run on the scalar lane runtime until
 `simd-native-route` lands; `geometry-simd-native` then checks their native
 vector code. No task here adds a kernel or GPU emitter. General
@@ -293,7 +293,8 @@ graph TD
     geometry_tecs_comparison["geometry-tecs-comparison Compare current Tecs geometry against the library"]
     geometry_docs["geometry-docs Document geometry operations and layout contracts"]
   end
-  spec_vectors_and_gpu_kernels[["spec vectors-and-gpu-kernels"]]
+  spec_vectorization[["spec vectorization"]]
+  spec_gpu_kernels[["spec gpu-kernels"]]
   geometry_api_layouts --> geometry_conventions
   geometry_controls --> geometry_vectors
   geometry_conventions --> geometry_vectors
@@ -333,8 +334,8 @@ graph TD
   geometry_gpu_prototype --> geometry_tecs_comparison
   geometry_operation_timing --> geometry_docs
   geometry_tecs_comparison --> geometry_docs
-  spec_vectors_and_gpu_kernels --> geometry_simd_native
-  spec_vectors_and_gpu_kernels --> geometry_gpu_prototype
+  spec_vectorization --> geometry_simd_native
+  spec_gpu_kernels --> geometry_gpu_prototype
 ```
 <!-- /task-graph -->
 
@@ -400,16 +401,16 @@ report the measurements.
     - [ ] `geometry-destination-effects` Verify the destination/batch forms under existing effect checks
       - Destination and batch forms pass the existing effect checks, and no form claims `noalloc` that only an optimized build satisfies.
     - [ ] `geometry-simd-native` Run the geometry batches as native vector code
-      - Depends on spec: `vectors-and-gpu-kernels`
-      - `simd-native-route` is ticked in the [vectors-and-gpu-kernels](../../compiler/vectors-and-gpu-kernels.md#tasks) task list on `core-dev`, or in its copy under `specs/done/`.
+      - Depends on spec: `vectorization`
+      - `simd-native-route` is ticked in the [vectorization](../../compiler/vectorization.md#tasks) task list on `core-dev`, or in its copy under `specs/done/`.
       - A test runs each batch form as compiled code on ARM64 and x86-64 and shows it makes no call into the scalar lane runtime (`src/nupp/compiler/vm/scalarlanes.nupp`) for an operation and width the target selects.
       - Compiled and interpreted runs of each batch form agree bit for bit on the `geometry-batch-edge-cases` inputs, and a benchmark reports each batch form against the scalar operation applied to each element.
   - [ ] `geometry-scalar-routes` Exercise the supported scalar library on current native and browser/portable routes
     - The scalar library tests pass on the native and browser/portable routes. Wasm AOT is tested on its own when admitted, not inferred from CPU success.
   - [ ] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
-    - Depends on spec: `vectors-and-gpu-kernels`
+    - Depends on spec: `gpu-kernels`
     - A GPU transform/dot subset with validated buffer layouts matches the CPU results under its numeric contract, or the subset is refused with a precise unsupported capability.
-    - Kernels are emitted by `gpu-map-kernels` in [vectors-and-gpu-kernels](../../compiler/vectors-and-gpu-kernels.md#tasks). The refusal is for a capability the rebuilt emitters lack, not for their absence.
+    - Kernels are emitted by `gpu-map-kernels` in [gpu-kernels](../../compiler/gpu-kernels.md#tasks). The refusal is for a capability the rebuilt emitters lack, not for their absence.
 - [ ] `geometry-finish` Measure and document the geometry operations (**PHASE**)
   - [ ] `geometry-performance` Measure geometry operations and compare the Tecs control (**PARALLEL**)
     - [ ] `geometry-operation-timing` Measure single operations and long batches
