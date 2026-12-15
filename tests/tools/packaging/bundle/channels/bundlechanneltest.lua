@@ -357,8 +357,8 @@ end
 -- The pull request lane runs a sample of seeds. The nightly run, which
 -- GitHub names `schedule`, sweeps more from a first seed that moves each
 -- day. A run past its cap, in seconds, is killed and fails. On a loaded
--- ARM64 Mac the sample's runs took 5 s and 2 s, and the nightly's about
--- 105 s and 25 s, so each cap is at least ten times its run.
+-- ARM64 Mac the sample's runs took 5 s and 2 s, and the nightly's 90 s
+-- and 47 s, so each cap is at least twelve times its run.
 local NIGHTLY = os.getenv("GITHUB_EVENT_NAME") == "schedule"
 local DAY = os.time() // 86400
 local STRESS_RUNS = NIGHTLY
