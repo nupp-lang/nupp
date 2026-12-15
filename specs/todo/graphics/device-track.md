@@ -98,11 +98,11 @@ The other device milestones have no tasks:
   - [ ] `device-sdl-linux-publish` Publish the Linux SDL3 library and pin it (**MANUAL**)
     - Door: one-way: publishes the release asset the SDL3 pins file names for Linux.
     - The SDL3 pins file names, for each Linux target, the URL and SHA-256 of the archive the provisioning job built, and the fetch script installs it on a Linux host after verifying the digest.
-  - [ ] `device-sdl-bindings` Declare the SDL3 `cdef` bindings with an ABI probe
+  - [x] `device-sdl-bindings` Declare the SDL3 `cdef` bindings with an ABI probe
     - A runtime provider module declares a checked `cdef` function or struct for every SDL3 function, event and layout that the SDL runtime module and the minimal window use.
     - An ABI probe, as `tests/fixtures/wgpu/abi.c` is for wgpu-native, prints every declared layout, and a conformance check holds each to the pinned headers on macOS, Windows and Linux.
     - The library is opened the first time a device module asks for it, and a test shows a headless program loads no SDL3 library.
-  - [ ] `device-sdl-pump` Build the SDL runtime module and the lifecycle keeper
+  - [x] `device-sdl-pump` Build the SDL runtime module and the lifecycle keeper
     - One internal module owns per-subsystem initialization through `SDL_InitSubSystem`, the main-thread pump, and the routing of each drained event to the source of the module it belongs to.
     - A test initializes the events subsystem with no video subsystem, pumps, and routes a pushed event to a registered source.
     - The C bridge has a keeper with SDL3's event watch signature that sets one atomic flag for each of the terminating, low-memory and entering-background events and does nothing else, and a test shows the driver reads a set flag at its next drain.
