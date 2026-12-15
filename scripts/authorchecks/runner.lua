@@ -163,6 +163,18 @@ function M.checks(options)
     for _, entry in ipairs(text.checks()) do
         list[#list + 1] = entry
     end
+    local doors = dofile("scripts/authorchecks/doors.lua")
+    local strength = dofile("scripts/authorchecks/strength.lua")
+    list[#list + 1] = {name = "Doors", bound = 20, check = doors.check}
+    list[#list + 1] = {
+        name = "Test strength",
+        bound = 10,
+        check = function(c, ctx)
+            ctx.listTo = options and options.listCases
+            return strength.check(c, ctx)
+        end,
+    }
+    list[#list + 1] = {name = "Diff coverage", bound = 1, check = strength.coverage}
     if options and options.compiler then
         local duplicates = dofile("scripts/authorchecks/duplicates.lua")
         list[#list + 1] = {name = "Duplicates", bound = 60, check = duplicates.check}

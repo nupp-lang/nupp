@@ -235,6 +235,7 @@ local rules = {
     -- nothing; the classify job checks the lens gate's triggers on every run.
     {"^%.github/workflows/minimal%.yml$", {"automation"}},
     {"^%.github/workflows/lens%-gate%.yml$", {"automation"}},
+    {"^%.github/workflows/spec%-status%.yml$", {"automation"}},
     {"^%.github/scripts/test%-lens%-gate%.py$", {"automation"}},
 
     -- A scheduled job of its own (compile cache verify mode), which no pull
@@ -251,6 +252,7 @@ local rules = {
             [".github/workflows/compile-cache-verify.yml"] = true,
             [".github/workflows/minimal.yml"] = true,
             [".github/workflows/lens-gate.yml"] = true,
+            [".github/workflows/spec-status.yml"] = true,
             [".github/scripts/test-lens-gate.py"] = true,
             [".github/scripts/wgpu-conformance.lua"] = true,
             [".github/scripts/test-wgpu-conformance.py"] = true
