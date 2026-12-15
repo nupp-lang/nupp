@@ -5,6 +5,7 @@
  * Each workload is the same algorithm as workloads.lua and workloads.nupp, on
  * 64-bit integers and doubles. `BENCH_REPS` timed runs follow one untimed
  * run; a line per workload reports the least ns per op and the checksum.
+ * Time is the process's CPU time, as workloads.lua and workloads.nupp take it.
  */
 
 /* clock_gettime. */
@@ -122,7 +123,7 @@ static const struct {
 static double now (void) {
   struct timespec t;
 
-  clock_gettime(CLOCK_MONOTONIC, &t);
+  clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
 
   return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
 }

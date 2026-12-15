@@ -55,12 +55,6 @@ local function shellRun(command)
     return status, (text:gsub("status=%d+%s*$", ""))
 end
 
-local function arm64()
-    local status, text = shellRun("uname -m")
-
-    return status == 0 and (text:match("arm64") or text:match("aarch64")) ~= nil
-end
-
 local function bridge()
     local given = os.getenv("NUPP_CORE_BRIDGE")
     if given then

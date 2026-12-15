@@ -15,6 +15,7 @@
 -- the workflow: BENCH_BRIDGE (nupp-core), BENCH_STAGE (a directory holding
 -- program.bundle, kit.bin and lib/, made by stage.lua), BENCH_LUAJIT,
 -- BENCH_CC, and optionally BENCH_RUNS (default 5), BENCH_REPS (default 5).
+local unpack = unpack or table.unpack
 local here = arg[0]:match("^(.*)/[^/]*$") or "."
 local out = assert(arg[1], "usage: run.lua OUTPUT_DIR")
 local runs = tonumber(os.getenv("BENCH_RUNS")) or 5
@@ -67,26 +68,37 @@ local function note(column, line)
     end
     local row = results[name]
     if not row then
-        row = {n = tonumber(n), ops = tonumber(ops), check = check, ns = {}}
+        row = {n = tonumber(n), ops = tonumber(ops), check = check, ns = {}, all = {}}
         results[name], order[#order + 1] = row, name
     end
     assert(row.check == check, ("%s: checksum %s from %s, expected %s"):format(name, check, column, row.check))
     row.ns[column] = math.min(row.ns[column] or math.huge, tonumber(ns))
+    row.all[column] = row.all[column] or {}
+    table.insert(row.all[column], tonumber(ns))
 end
 
 local function noteNupp(text, jit)
     for line in text:gmatch("[^\n]+") do
-        local name, n, ops, cold, hot, check, compile = line:match(
-            "^result (%S+) (%d+) (%d+) ([%d.]+) ([%d.]+) (%d+) ([%d.]+)"
+        local name, n, ops, cold, hot, answer, final, compile = line:match(
+            "^result (%S+) (%d+) (%d+) ([%d.]+) (%S+) (%d+) (%d+) ([%d.]+)"
         )
         if name then
-            note("interpreted", ("result %s %s %s %s %s"):format(name, n, ops, cold, check))
+            -- Only the process with no JIT times the interpreter: the other
+            -- one interprets with tier-up counting on.
+            note(jit and "jit-cold" or "interpreted", ("result %s %s %s %s %s"):format(name, n, ops, cold, answer))
             if jit then
                 local row = results[name]
-                row.ns.jit = math.min(row.ns.jit or math.huge, tonumber(hot))
-                row.compile = math.min(row.compile or math.huge, tonumber(compile))
-                row.jitRaw = row.jitRaw or {}
-                row.jitRaw[#row.jitRaw + 1] = tonumber(hot)
+                assert(
+                    final == answer,
+                    ("%s: the jit's answer %s differs from the interpreter's %s"):format(name, final, answer)
+                )
+                if hot == "-" then
+                    -- The bridge mapped no code pages: nothing was compiled.
+                    row.jitOff = true
+                else
+                    note("jit", ("result %s %s %s %s %s"):format(name, n, ops, hot, final))
+                    row.compile = math.min(row.compile or math.huge, tonumber(compile))
+                end
             end
         end
         local why = line:match("^tierup refused: (.*)")
@@ -113,8 +125,10 @@ local function bundle(jit)
 end
 
 os.execute(("printf '' > %s/in.bin"):format(quote(stage)))
+local loads = {}
 for run = 1, runs do
     io.stderr:write(("run %d of %d\n"):format(run, runs))
+    loads[#loads + 1] = tonumber(first("cut -d' ' -f1 /proc/loadavg"))
     local s, t = capture(("env BENCH_REPS=%s %s"):format(reps, quote(binary)))
     assert(s == 0, t)
     for line in t:gmatch("[^\n]+") do
@@ -152,7 +166,10 @@ local machine = {
         "sed -n 's/^model name[^:]*: //p;s/^Model name:[ \\t]*//p' /proc/cpuinfo; lscpu | sed -n 's/^Model name:[ \\t]*//p'"
     ),
     cores = first("nproc"),
-    load = first("cut -d' ' -f1-3 /proc/loadavg"),
+    -- One-minute load average before each run, and after the last.
+    loadMin = math.min(unpack(loads)),
+    loadMax = math.max(unpack(loads)),
+    loadEnd = tonumber(first("cut -d' ' -f1 /proc/loadavg")),
     luajit = first(quote(luajit) .. " -v"),
     cc = first(quote(cc) .. " --version"),
     nupp = os.getenv("BENCH_NUPP_REV") or "unknown",
@@ -186,27 +203,43 @@ for _, name in ipairs(order) do
     )
 end
 
+-- Worst over best of the processes' least ns, per column: how far one
+-- process strayed from another, which bounds how much a ratio can be trusted.
+local spread = {"| workload | interpreted | jit | luajit | c -O2 |", "| --- | ---: | ---: | ---: | ---: |",}
+for _, name in ipairs(order) do
+    local cells = {}
+    for _, column in ipairs(COLUMNS) do
+        local all = results[name].all[column]
+        cells[#cells + 1] = all and ("%.2f"):format(math.max(unpack(all)) / math.min(unpack(all))) or "n/a"
+    end
+    spread[#spread + 1] = ("| %s | %s |"):format(name, table.concat(cells, " | "))
+end
+
 local report = {
     "ns per op, least of " .. runs .. " fresh processes, each the least of " .. reps .. " timed runs.",
     "",
     table.concat(lines, "\n"),
     "",
+    "Worst over best of the " .. runs .. " processes, per column:",
+    "",
+    table.concat(spread, "\n"),
+    "",
     (
         "clang compile time of workloads.c: %.0f ms. AOT column: not measured, guest code is not compiled ahead of time yet."
     ):format(cCompile * 1000),
     "",
-    "Machine: "
-    .. machine.cpu
-    .. ", "
-    .. machine.cores
-    .. " cores, "
-    .. machine.host
-    .. ", load at end "
-    .. machine.load,
+    "Machine: " .. machine.cpu .. ", " .. machine.cores .. " cores, " .. machine.host .. (
+        ", one-minute load %.1f to %.1f before the runs, %.1f at the end"
+    ):format(machine.loadMin, machine.loadMax, machine.loadEnd),
     "LuaJIT: " .. machine.luajit,
     "C compiler: " .. machine.cc,
     "Nupp: " .. machine.nupp,
 }
+for _, name in ipairs(order) do
+    if results[name].jitOff then
+        report[#report + 1] = name .. ": jit n/a, the bridge mapped no code pages (NUPP_CORE_JIT=1 had no effect)."
+    end
+end
 if refusals then
     local list = {}
     for why in pairs(refusals) do
@@ -221,7 +254,11 @@ local function json(value, indent)
     if kind == "number" then
         return ("%.6g"):format(value)
     elseif kind ~= "table" then
-        return ("%q"):format(tostring(value)):gsub("\\\n", "\\n")
+        local text = tostring(value):gsub('[%c"\\]', function(c)
+            return ("\\u%04x"):format(c:byte())
+        end)
+
+        return '"' .. text .. '"'
     end
     local keys = {}
     for key in pairs(value) do

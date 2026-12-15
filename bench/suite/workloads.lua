@@ -1,6 +1,7 @@
 -- The suite's workloads as plain Lua for LuaJIT: the same algorithms as
 -- workloads.c and workloads.nupp. LuaJIT numbers are doubles, which hold every
--- value here exactly. BENCH_REPS timed runs follow one untimed run; a line per
+-- value here exactly. Time is os.clock, the process's CPU time, as in the other
+-- two. BENCH_REPS timed runs follow one untimed run; a line per
 -- workload reports the least ns per op and the checksum.
 local function sumsq(n)
     local s = 0

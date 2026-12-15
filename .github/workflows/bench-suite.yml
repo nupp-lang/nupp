@@ -4,8 +4,8 @@ name: Benchmark suite
 # `clang -O2`, on the same workloads (bench/suite). The JIT is ARM64 only, so
 # this runs on a hosted ARM64 runner. It runs by hand and once a week and never
 # on a pull request or a push: hosted-runner timings move too much to gate a
-# change on. The numbers are an artifact to read and, when worth keeping, to
-# copy into bench/suite/results.md.
+# change on. The numbers are an artifact to read, labeled as hosted-runner
+# numbers; the results kept in bench/suite/results.md come from a quiet machine.
 
 on:
   workflow_dispatch:
@@ -71,7 +71,11 @@ jobs:
           BENCH_REPS: ${{ inputs.reps || '5' }}
         run: |
           mkdir -p build/bench-suite
-          "$BENCH_LUAJIT" bench/suite/run.lua build/bench-suite | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Hosted ARM64 runner, shared hardware: timings are noisy"
+            echo
+            "$BENCH_LUAJIT" bench/suite/run.lua build/bench-suite
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the results
         if: always()

@@ -113,6 +113,7 @@ if path ~= nil and tierup.allowed() then
     state = tierup.open(background.decode(text))
 end
 
+-- Process CPU time, as workloads.c and workloads.lua take it.
 -- The least seconds of `reps` runs of `run` at `n`, and the last answer.
 local function best(run: function(integer): number, n: integer): (number, number)
     local least: number = math.huge
@@ -136,7 +137,7 @@ for _, w in ipairs(WORKLOADS) do
         tierup.refuse(state)
     end
     local interpreted, answer = best(run, n)
-    local tiered: number = 0
+    local tiered = "-"
     local compile: number = 0
     local final: number = answer
     if state ~= nil then
@@ -145,15 +146,17 @@ for _, w in ipairs(WORKLOADS) do
         compile = os.clock() - began
         -- The first back edge publishes the code; `warm` is a short run of it.
         run(warm)
-        tiered, final = best(run, n)
+        local least: number = 0
+        least, final = best(run, n)
+        tiered = ("%.4f"):format(least * 1e9 / ops)
     end
     if final == answer then
         agreed = agreed + 1
     end
     io.stderr:write(
         (
-            "result %s %d %d %.4f %.4f %.0f %.1f\n"
-        ):format(w[1] as string, n, ops, interpreted * 1e9 / ops, tiered * 1e9 / ops, answer, compile * 1000)
+            "result %s %d %d %.4f %s %.0f %.0f %.1f\n"
+        ):format(w[1] as string, n, ops, interpreted * 1e9 / ops, tiered, answer, final, compile * 1000)
     )
 end
 if state ~= nil then
