@@ -608,4 +608,16 @@ function M.theAvoozlPinIsReadFromAgentsMd()
     test.eq(avoozl.pin("no pin here"), nil)
 end
 
+-- The pre-push hook runs with GIT_DIR naming the pushing checkout. The fetch
+-- drops it before any git command, or it fetches into that checkout and
+-- moves its HEAD.
+function M.theAvoozlFetchIgnoresTheHooksGitDir()
+    local cmd = avoozl.fetchCommand("build/avoozl/abc", "v1")
+    local unset = cmd:match("^unset ([^&]+) &&")
+    test(unset, cmd)
+    test(unset:find("GIT_DIR", 1, true) and unset:find("GIT_WORK_TREE", 1, true), unset)
+    test(cmd:find("git -C 'build/avoozl/abc' init -q", 1, true), cmd)
+    test(cmd:find("'refs/tags/v1'", 1, true), cmd)
+end
+
 return M
