@@ -1421,8 +1421,11 @@ end
 
 -- The reviewed heap services (`nativeframecontract.buildHeapServices`),
 -- built from a snapshot of the reviewed sources this suite writes: every
--- owner it issues is the evaluator's and verifies.
+-- owner it issues is the evaluator's and verifies. The suite's test build of
+-- the same modules, whose units are tested and not proven, is made first and
+-- loosens nothing of it.
 function M.theReviewedHeapServicesAreTheEvaluators()
+    runtime()
     local snapshot = {version = 1, target = "aarch64-apple-darwin", sources = {}}
     for _, path in ipairs(service.reviewedSources()) do
         snapshot.sources[path] = assert(fs.readFile(paths.root .. "/" .. path))
@@ -1438,6 +1441,7 @@ function M.theReviewedHeapServicesAreTheEvaluators()
     for name, item in pairs(built.resolved) do
         count = count + 1
         test.eq(units.taken(item.owner), true, name .. " is not the evaluator's")
+        test.eq(service.isUnitOwner(item.owner), false, name .. " is not proven")
         local ok, problem = pcall(graph.verify, item.graph)
         assert(ok, name .. ": " .. tostring(problem))
     end

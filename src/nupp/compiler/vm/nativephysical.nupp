@@ -1075,7 +1075,7 @@ export function validateSignature(contract: any): boolean
                 need(
                     argument(descriptor, actual)
                     or borrowedOwner
-                    or held.caller and serviceModule().isUnitModule(held.caller.scope.name)
+                    or held.caller and serviceModule().isUnitOwner(held.caller)
                     or held.heapCalls[index]
                     and serviceModule().validateHeapCallUse(
                         held.heapCalls[index].proof,
@@ -1089,7 +1089,7 @@ export function validateSignature(contract: any): boolean
             elseif checked.tag == "voidptr" then
                 need(
                     call.args.exprs[index].inferredType == checked
-                    or held.caller and serviceModule().isUnitModule(held.caller.scope.name),
+                    or held.caller and serviceModule().isUnitOwner(held.caller),
                     "pointer call argument checked type differs"
                 )
             end
@@ -1739,7 +1739,7 @@ export function arenaCleanupOperand(owner: any, source: any, expression: any, ta
     local origin = acquiredOrigin(owner, source, expression)
     local home = require("nupp.compiler.vm.nativeunit").ownerModule(owner, "nupp.runtime.vm.arena")
     local constructor = home.functions.openWith
-    if service.isUnitModule(owner.scope.name) then
+    if service.isUnitOwner(owner) then
         local unit = require("nupp.compiler.vm.nativeunit")
         constructor = unit.callee(owner, expression)
         need(
