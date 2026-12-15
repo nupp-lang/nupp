@@ -19,7 +19,7 @@ packs wait on two routes that don't exist yet:
   [E6 SIMD stage](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#e6-simd),**
   which selects NEON and SSE/AVX for the vector family. It is their native
   route, and tasks of the
-  [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#tasks)
+  [vectorization](../compiler/vectorization.md#tasks)
   build it: `graph-vectorize` brings the first vector operations to the
   graph stage and their NEON selection, `vector-x86-64` their SSE2
   selection, `vector-loop-shapes` float lanes and vector stores, and
@@ -111,7 +111,7 @@ graph TD
 
 - [ ] `simd-packs` Lay out and run the SIMD packs on the core (**PHASE**)
   - [ ] `simd-packs-start` Confirm the SIMD routes have landed (**MANUAL**)
-    - `vector-x86-64` and `simd-native-route` are ticked in `specs/todo/compiler/partial-evaluation-compiler.md` (or its copy under `specs/done/`) on `core-dev`, and a person confirms on the phase PR that the SIMD packs may start, as the hold on #746 asked.
+    - `vector-x86-64` and `simd-native-route` are ticked in `specs/todo/compiler/vectorization.md` (or its copy under `specs/done/`) on `core-dev`, and a person confirms on the phase PR that the SIMD packs may start, as the hold on #746 asked.
   - [ ] `simd-pack-manifest` Lay out the SIMD pack manifest and suite registration
     - Depends on spec: `landing-stage-2`
     - `tests/integration/simd/` holds one manifest file per pack, and `tests/groups.lua` and `.github/ci-coverage.json` select every `simd*test` suite there, so each pack below adds only its own files under that directory.
