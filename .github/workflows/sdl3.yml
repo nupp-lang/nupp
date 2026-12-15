@@ -41,7 +41,6 @@ jobs:
       - run: python3 tests/tools/toolchain/sdl3pintest.py
 
   fetch:
-    needs: unit
     strategy:
       fail-fast: false
       matrix:
@@ -68,7 +67,6 @@ jobs:
           find "$(dirname "$library")/.." -type f | sort | head -n 20
 
   linux:
-    needs: unit
     strategy:
       fail-fast: false
       matrix:
