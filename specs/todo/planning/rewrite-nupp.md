@@ -150,6 +150,10 @@ either. It stress-tests the core's worker channels, which are on
 compile workers of compiled-tiers once they land.
 Its `worker-core-checkpoints` phase still waits on landing-stage-2.
 
+`values-raw-loader-lifetime` in core-design-values has no gate either.
+It tests the binary chunk loader that is on `core-dev` now, and needs
+nothing stage 1 builds.
+
 These waits come from the specs themselves, and the stages keep them:
 
 - `patterns-static-specialization`, `patterns-dynamic-templates`,
@@ -160,8 +164,8 @@ These waits come from the specs themselves, and the stages keep them:
   stage.
 - `escape-guarded-exit-ready` in nupp-allocation-elimination needs
   `graph-function-compile` from graph-stage.
-- `frame-admission-agreement` and `values-raw-loader-lifetime` check the
-  loader against the bytecode that `derived-aot` derives.
+- `frame-admission-agreement` checks the loader against the bytecode that
+  `derived-aot` derives.
 - `backend-quality` in nupp-native-runtime measures the owned backend that
   the graph-stage tasks compile through.
 - `target-parity` in nupp-native-runtime records GPU runs on the kernels
