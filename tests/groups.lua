@@ -776,6 +776,7 @@ packages[
     "integration/templates/contracts/remote"
 ] = {cache = false, reason = "Local Git transport also reads external Git configuration."}
 packages["stdlib/io/gpu"] = {cache = false, reason = "Live GPU capability and driver conformance."}
+packages["stdlib/io/window"] = {cache = false, reason = "Compiles a C header layout probe with the host compiler."}
 packages["stdlib/io/net"] = {cache = false, reason = "Live network, TLS and socket-provider conformance."}
 packages["tools/bench"] = {cache = false, reason = "Builds benchmark projects against external pkg-config libraries."}
 packages["tools/packaging"] = {cache = false, reason = "Release and external packaging/toolchain state."}
