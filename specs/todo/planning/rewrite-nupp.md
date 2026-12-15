@@ -59,7 +59,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
 | [cheap-to-change](../../done/testing/cheap-to-change.md#design) | 1 | Test cost budgets and shared test infrastructure. |
 | [landing-stage-1](landing-stage-1.md#design) | 1 | One task that waits on all of stage 1. Stage 2's first tasks wait on it. |
-| [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. |
+| [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | Any, 2 | Accepted flip, current architecture and runtime follow-ups. Its `math-library-values` phase lands in any stage, and the rest in stage 2. |
 | [core-design-values](../runtime/core-design-values.md#design) | 2 | Value representation. |
 | [core-design-frames-and-calls](../../done/runtime/core-design-frames-and-calls.md#design) | done | Frames and calling convention. |
 | [core-design-collector](../runtime/core-design-collector.md#design) | 2 | Collector. |
@@ -80,7 +80,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [graphics-surface](../graphics/graphics-surface/graphics-surface.md) | 3 | Native graphics command transport. |
 | [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, and the minimal `io.window`. It has no gate. |
 | [simd-and-wasm-packs](../testing/simd-and-wasm-packs.md#design) | 3 | SIMD and Wasm conformance packs, once the owned backend selects SIMD and a Wasm emitter exists. |
-| [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | 3 | Project dependencies and workspace manifests. |
+| [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | Any, 3 | Project dependencies and workspace manifests. Its `workspaces-boundaries` phase lands in any stage, and the rest in stage 3. |
 | [author-checks](../../done/testing/author-checks.md#design) | Any | Checks that run before review. It has no gate. |
 
 These design records have no tasks of their own. The spec that owns their
@@ -180,6 +180,10 @@ graph TD
   end
   subgraph checks["Author checks, start now"]
     author_checks["author-checks"]
+  end
+  subgraph early["Early phases, start now"]
+    nupp_native_runtime_math["nupp-native-runtime math-library-values phase"]
+    nupp_workspaces_boundaries["nupp-workspaces workspaces-boundaries phase"]
   end
   subgraph channels["Worker channels, start now"]
     workers_and_channels_channels["workers-and-channels channels phase"]
