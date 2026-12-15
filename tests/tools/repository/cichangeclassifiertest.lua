@@ -668,6 +668,7 @@ function M.workLoopStatusWorkflowsDoNotBuildTheCompiler()
     for _, path in ipairs({
         ".github/workflows/minimal.yml",
         ".github/workflows/lens-gate.yml",
+        ".github/workflows/spec-status.yml",
         ".github/scripts/test-lens-gate.py",
     }) do
         local selection = classifier().classify({path})
