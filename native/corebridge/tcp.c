@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Moves bytes through libuv without retaining guest storage.
+ * @brief Moves bytes through libuv and never retains guest storage.
  */
 
 #ifndef _WIN32
