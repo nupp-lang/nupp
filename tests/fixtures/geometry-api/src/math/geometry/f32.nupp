@@ -1,0 +1,91 @@
+module math.geometry.f32
+
+-- The f32 family of the proposed `math.geometry` API: the same types as the
+-- f64 family over binary32 fields, with every arithmetic step rounded to
+-- binary32 through `math.f32`. A `float` field alone would not do that: a
+-- field read widens, and the plain operators compute in binary64. The family
+-- follows the f64 family's names, alias rules and conventions; this example
+-- shows the vector row and the conversions between families.
+
+const f64 = require("math.geometry.f64")
+
+export struct Vec2
+    x: float32
+    y: float32
+end
+
+export struct Vec3
+    x: float32
+    y: float32
+    z: float32
+end
+
+export struct Vec4
+    x: float32
+    y: float32
+    z: float32
+    w: float32
+end
+
+export struct Quat
+    x: float32
+    y: float32
+    z: float32
+    w: float32
+end
+
+export struct Mat3
+    m: float32[9]
+end
+
+export struct Mat4
+    m: float32[16]
+end
+
+export struct Transform3
+    translation: Vec3
+    rotation: Quat
+    scale: Vec3
+end
+
+export struct Aabb2
+    min: Vec2
+    max: Vec2
+end
+
+export struct Aabb3
+    min: Vec3
+    max: Vec3
+end
+
+function Vec3.add(borrows a: Vec3, borrows b: Vec3): Vec3
+    return Vec3(math.f32.add(a.x, b.x), math.f32.add(a.y, b.y), math.f32.add(a.z, b.z))
+end
+
+function Vec3.addInto(exclusive out: Vec3, borrows a: Vec3, borrows b: Vec3): nil
+    out.x, out.y, out.z = math.f32.add(a.x, b.x), math.f32.add(a.y, b.y), math.f32.add(a.z, b.z)
+end
+
+--- Rounds each product and each sum: `(a.x * b.x + a.y * b.y) + a.z * b.z`.
+function Vec3.dot(borrows a: Vec3, borrows b: Vec3): number
+    return math.f32.add(math.f32.add(math.f32.mul(a.x, b.x), math.f32.mul(a.y, b.y)), math.f32.mul(a.z, b.z))
+end
+
+function Vec3.cross(borrows a: Vec3, borrows b: Vec3): Vec3
+    return Vec3(
+        math.f32.sub(math.f32.mul(a.y, b.z), math.f32.mul(a.z, b.y)),
+        math.f32.sub(math.f32.mul(a.z, b.x), math.f32.mul(a.x, b.z)),
+        math.f32.sub(math.f32.mul(a.x, b.y), math.f32.mul(a.y, b.x))
+    )
+end
+
+--- The explicit conversion from the f64 family: each component rounds to
+--- the nearest binary32.
+function Vec3.narrow(borrows v: f64.Vec3): Vec3
+    return Vec3(math.f32.narrow(v.x), math.f32.narrow(v.y), math.f32.narrow(v.z))
+end
+
+--- The explicit conversion to the f64 family, which is exact.
+function Vec3.widen(borrows v: Vec3): f64.Vec3
+    return f64.Vec3(v.x, v.y, v.z)
+end

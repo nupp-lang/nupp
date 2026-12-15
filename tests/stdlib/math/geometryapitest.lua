@@ -1,0 +1,44 @@
+-- The proposed `math.geometry` API, checked before the library is built: the
+-- example in tests/fixtures/geometry-api declares the everyday-geometry
+-- spec's types, families, returned and destination forms and alias rules,
+-- reads back their layouts, and runs the worked examples of its conventions
+-- and exceptional inputs against their expected results.
+local fs = require("nupp.compiler.fs")
+local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/../../..")
+
+local M = {}
+
+local function project()
+    return require("helpers.contractproject").open(ROOT .. "/tests/fixtures/geometry-api")
+end
+
+local SOURCES = {
+    "src/main.nupp",
+    "src/layouts.nupp",
+    "src/math/geometry/f64.nupp",
+    "src/math/geometry/f32.nupp"
+}
+
+function M.apiChecks()
+    local ok, diagnostics = project().check(SOURCES)
+    assert(ok and #diagnostics == 0, diagnostics[1] and diagnostics[1].message)
+end
+
+function M.overlappingDestinationsAreRefused()
+    local ok, diagnostics = project().check({"refused/overlap.nupp"})
+    assert(not ok, "an overlapping destination checks clean")
+    local lines = {}
+    for _, diagnostic in ipairs(diagnostics) do
+        assert(diagnostic.code == "NUPP2607", diagnostic.code .. ": " .. diagnostic.message)
+        lines[diagnostic.range.start.line] = true
+    end
+    for _, line in ipairs({9, 10, 13, 16}) do
+        assert(lines[line], "no NUPP2607 on line " .. line)
+    end
+end
+
+function M.layoutsHold()
+    project().run("src/main.nupp")
+end
+
+return M

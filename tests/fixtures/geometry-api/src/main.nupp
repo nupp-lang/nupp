@@ -1,0 +1,3 @@
+local layouts = require("layouts")
+
+layouts.check()
