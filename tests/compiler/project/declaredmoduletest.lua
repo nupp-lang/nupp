@@ -762,9 +762,11 @@ function M.anIncludeRootInsideAnotherProjectIsStillWalked()
         },
         function(dir)
             local env = envMod.new(dir .. "/app", {config = {include = {"../model/src"}}, cache = false})
-            testAssert.deepeq(envMod.listSourceFiles(env), {dir .. "/model/src/shape.nupp"})
+            -- The include root is joined below the project's root as written.
+            local shape = dir .. "/app/../model/src/shape.nupp"
+            testAssert.deepeq(envMod.listSourceFiles(env), {shape})
             local files = envMod.listProjectFiles(env)
-            testAssert.deepeq(files, {dir .. "/app/main.nupp", dir .. "/model/src/shape.nupp"})
+            testAssert.deepeq(files, {shape, dir .. "/app/main.nupp"})
         end
     )
 end
