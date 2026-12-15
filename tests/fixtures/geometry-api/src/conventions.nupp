@@ -1,0 +1,247 @@
+module conventions
+
+-- Worked examples of the everyday-geometry conventions and of each
+-- exceptional input its numeric contracts name, each with its expected
+-- result. The geometry-api test runs every one of them. Exact results use
+-- `==`; a result through sin, cos, tan or acos is held to 1e-15 absolute.
+
+const f32 = require("math.geometry.f32")
+const f64 = require("math.geometry.f64")
+
+local Vec3, Quat, Mat4, Aabb3 = f64.Vec3, f64.Quat, f64.Mat4, f64.Aabb3
+
+local function near(got: number, want: number, label: string)
+    assert(math.abs(got - want) <= 1e-15, ("%s: want %.17g, got %.17g"):format(label, want, got))
+end
+
+local function vec(v: f64.Vec3, x: number, y: number, z: number, label: string)
+    assert(
+        v.x == x and v.y == y and v.z == z,
+        ("%s: want (%.17g, %.17g, %.17g), got (%.17g, %.17g, %.17g)"):format(label, x, y, z, v.x, v.y, v.z)
+    )
+end
+
+local function vecNear(v: f64.Vec3, x: number, y: number, z: number, label: string)
+    near(v.x, x, label .. ".x")
+    near(v.y, y, label .. ".y")
+    near(v.z, z, label .. ".z")
+end
+
+local function nan(x: number): boolean
+    return x ~= x
+end
+
+local M = {}
+
+--- Column-major storage: a translation sits in `m[12]`, `m[13]` and `m[14]`,
+--- and moves the origin to (1, 2, 3).
+function M.columnMajorTranslation()
+    const t = Mat4.translation(1.0, 2.0, 3.0)
+    assert(t.m[12] == 1.0 and t.m[13] == 2.0 and t.m[14] == 3.0 and t.m[3] == 0.0, "translation column")
+    vec(t:transformPoint(Vec3(0.0, 0.0, 0.0)), 1.0, 2.0, 3.0, "translated origin")
+end
+
+--- `mul(a, b)` applies `b` first: translate-after-scale takes (1, 0, 0) to
+--- (3, 0, 0), and scale-after-translate takes it to (4, 0, 0).
+function M.productAppliesRightFirst()
+    const t, s, p = Mat4.translation(1.0, 0.0, 0.0), Mat4.scale(2.0, 2.0, 2.0), Vec3(1.0, 0.0, 0.0)
+    vec(Mat4.mul(t, s):transformPoint(p), 3.0, 0.0, 0.0, "t * s")
+    vec(Mat4.mul(s, t):transformPoint(p), 4.0, 0.0, 0.0, "s * t")
+end
+
+--- A position has w = 1 and a direction w = 0: translation moves the first
+--- and leaves the second.
+function M.positionsAndDirections()
+    const t = Mat4.translation(5.0, 0.0, 0.0)
+    vec(t:transformPoint(Vec3(1.0, 0.0, 0.0)), 6.0, 0.0, 0.0, "position")
+    vec(t:transformDirection(Vec3(1.0, 0.0, 0.0)), 1.0, 0.0, 0.0, "direction")
+end
+
+--- Right-handed: x cross y is z.
+function M.rightHanded()
+    vec(Vec3.cross(Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0)), 0.0, 0.0, 1.0, "x cross y")
+end
+
+--- Radians, and (x, y, z, w) order: a quarter turn about +Z is
+--- (0, 0, sin(pi / 4), cos(pi / 4)), and takes +X to +Y.
+function M.quaternionOrderAndRadians()
+    const q = Quat.axisAngle(Vec3(0.0, 0.0, 1.0), math.pi / 2.0)
+    near(q.z, math.sqrt(0.5), "q.z")
+    near(q.w, math.sqrt(0.5), "q.w")
+    assert(q.x == 0.0 and q.y == 0.0, "vector part on the axis")
+    vecNear(q:rotate(Vec3(1.0, 0.0, 0.0)), 0.0, 1.0, 0.0, "rotated +X")
+end
+
+--- The camera looks down -Z with depth in [0, 1]: a point at `-near` on
+--- the axis projects to depth 0, one at `-far` to depth 1, and a point
+--- behind the camera has w < 0.
+function M.cameraDepth()
+    local p = Mat4()
+    assert(Mat4.tryPerspectiveInto(p, math.pi / 2.0, 1.0, 0.5, 100.0), "valid perspective")
+    local out = Vec3()
+    assert(Mat4.tryProjectInto(out, p, Vec3(0.0, 0.0, -0.5)), "near point")
+    near(out.z, 0.0, "near depth")
+    assert(Mat4.tryProjectInto(out, p, Vec3(0.0, 0.0, -100.0)), "far point")
+    near(out.z, 1.0, "far depth")
+    const behind = Vec3(0.0, 0.0, 1.0)
+    assert(p.m[3] * behind.x + p.m[7] * behind.y + p.m[11] * behind.z + p.m[15] < 0.0, "behind has w < 0")
+end
+
+--- A zero or non-finite vector does not normalize, and the destination
+--- keeps its value. Scaling first lets huge and subnormal vectors normalize.
+function M.normalizeExceptionalVectors()
+    local out = Vec3(7.0, 8.0, 9.0)
+    assert(not Vec3.tryNormalizeInto(out, Vec3(0.0, 0.0, 0.0)), "zero")
+    assert(not Vec3.tryNormalizeInto(out, Vec3(0.0 / 0.0, 0.0, 0.0)), "NaN")
+    assert(not Vec3.tryNormalizeInto(out, Vec3(math.huge, 0.0, 0.0)), "infinity")
+    vec(out, 7.0, 8.0, 9.0, "unchanged after failures")
+    assert(Vec3.tryNormalize(Vec3(-0.0, 0.0, 0.0)) == nil, "signed zero is zero")
+    vecNear(assert(Vec3.tryNormalize(Vec3(1e300, 1e300, 0.0))), math.sqrt(0.5), math.sqrt(0.5), 0.0, "huge")
+    vec(assert(Vec3.tryNormalize(Vec3(5e-324, 0.0, 0.0))), 1.0, 0.0, 0.0, "subnormal")
+    assert(Vec3.length(Vec3(1e300, 1e300, 0.0)) == 1e300 * math.sqrt(2.0), "length does not overflow")
+end
+
+--- A zero or non-finite quaternion does not normalize. Normalizing keeps
+--- the sign, so `q` and `-q` stay different values for the same rotation.
+function M.normalizeExceptionalQuaternions()
+    local out = Quat(1.0, 2.0, 3.0, 4.0)
+    assert(not Quat.tryNormalizeInto(out, Quat(0.0, 0.0, 0.0, 0.0)), "zero")
+    assert(not Quat.tryNormalizeInto(out, Quat(0.0, 0.0, -math.huge, 1.0)), "infinity")
+    assert(out.x == 1.0 and out.w == 4.0, "unchanged after failures")
+    assert(Quat.tryNormalizeInto(out, Quat(0.0, 0.0, 0.0, -2.0)), "negative w")
+    assert(out.w == -1.0, "the sign is kept")
+    const v = Vec3(1.0, 2.0, 3.0)
+    vec(out:rotate(v), 1.0, 2.0, 3.0, "-identity rotates as identity")
+end
+
+--- A singular matrix does not invert, and the destination keeps its value.
+--- The tolerance is relative to the largest element, so a scaled identity
+--- inverts at any scale, and a near-singular matrix fails only at a
+--- tolerance above its scaled determinant.
+function M.invertExceptionalMatrices()
+    local out = Mat4.identity()
+    local singular = Mat4.identity()
+    singular.m[0] = 0.0
+    assert(not Mat4.tryInverseInto(out, singular, 0.0), "zero column")
+    assert(not Mat4.tryInverseInto(out, Mat4(), 0.0), "zero matrix")
+    local infinite = Mat4.identity()
+    infinite.m[5] = math.huge
+    assert(not Mat4.tryInverseInto(out, infinite, 0.0), "infinite element")
+    assert(out.m[0] == 1.0 and out.m[5] == 1.0, "unchanged after failures")
+    const e = 2.0 ^ -300
+    local small = Mat4()
+    small.m[0], small.m[5], small.m[10], small.m[15] = e, e, e, e
+    const tiny = assert(Mat4.tryInverse(small, 1e-12))
+    assert(tiny.m[0] * e == 1.0 and tiny.m[15] * e == 1.0, "a scaled identity inverts")
+    local thin = Mat4.identity()
+    thin.m[0] = 1e-9
+    assert(Mat4.tryInverse(thin, 1e-12) ~= nil, "above the tolerance")
+    assert(Mat4.tryInverse(thin, 1e-6) == nil, "below the tolerance")
+    const round = assert(Mat4.tryInverse(Mat4.translation(1.0, 2.0, 3.0), 0.0))
+    vec(round:transformPoint(Vec3(1.0, 2.0, 3.0)), 0.0, 0.0, 0.0, "translation inverse")
+end
+
+--- Invalid projection parameters fail and leave the destination as it was.
+function M.invalidProjection()
+    local out = Mat4.identity()
+    const half = math.pi / 2.0
+    assert(not Mat4.tryPerspectiveInto(out, 0.0, 1.0, 0.5, 100.0), "zero field of view")
+    assert(not Mat4.tryPerspectiveInto(out, math.pi, 1.0, 0.5, 100.0), "field of view of pi")
+    assert(not Mat4.tryPerspectiveInto(out, half, 0.0, 0.5, 100.0), "zero aspect")
+    assert(not Mat4.tryPerspectiveInto(out, half, 1.0, 0.0, 100.0), "zero near")
+    assert(not Mat4.tryPerspectiveInto(out, half, 1.0, 5.0, 5.0), "far at near")
+    assert(not Mat4.tryPerspectiveInto(out, half, 1.0, 0.5, math.huge), "infinite far")
+    assert(not Mat4.tryPerspectiveInto(out, 0.0 / 0.0, 1.0, 0.5, 100.0), "NaN field of view")
+    assert(out.m[0] == 1.0 and out.m[11] == 0.0, "unchanged after failures")
+end
+
+--- A point on the camera plane has w = 0: the divide fails, and the
+--- destination keeps its value.
+function M.zeroPerspectiveDivisor()
+    local p = Mat4()
+    assert(Mat4.tryPerspectiveInto(p, math.pi / 2.0, 1.0, 0.5, 100.0), "valid perspective")
+    local out = Vec3(7.0, 8.0, 9.0)
+    assert(not Mat4.tryProjectInto(out, p, Vec3(1.0, 1.0, 0.0)), "w is zero")
+    vec(out, 7.0, 8.0, 9.0, "unchanged")
+end
+
+--- Interpolation takes the shorter arc: from identity toward `-q` it goes
+--- the way it would toward `q`. Equal endpoints answer that endpoint, with
+--- no 0 / 0.
+function M.slerpShortestPath()
+    const id = Quat.identity()
+    const q = Quat.axisAngle(Vec3(0.0, 0.0, 1.0), math.pi / 2.0)
+    const negated = Quat(-q.x, -q.y, -q.z, -q.w)
+    local a, b = Quat(), Quat()
+    Quat.slerpInto(a, id, q, 0.5)
+    Quat.slerpInto(b, id, negated, 0.5)
+    near(a.z, b.z, "same half-turn z")
+    near(a.w, b.w, "same half-turn w")
+    near(a.z, math.sin(math.pi / 8.0), "an eighth turn")
+    Quat.slerpInto(a, q, q, 0.25)
+    assert(not nan(a.w), "equal endpoints")
+    near(a.z, q.z, "equal endpoints z")
+    near(a.w, q.w, "equal endpoints w")
+end
+
+--- Basic arithmetic follows IEEE 754 and raises nothing: opposite
+--- infinities give NaN, and -0 + -0 stays -0.
+function M.ieeeArithmetic()
+    const sum = Vec3.add(Vec3(math.huge, -0.0, 1.0), Vec3(-math.huge, -0.0, 1.0))
+    assert(nan(sum.x), "inf + -inf is NaN")
+    assert(sum.y == 0.0 and 1.0 / sum.y == -math.huge, "-0 + -0 is -0")
+    assert(sum.z == 2.0, "the other component")
+end
+
+--- Bounds are closed: an empty box is not valid, a box grows to hold each
+--- point, and touching boxes overlap.
+function M.bounds()
+    local b = Aabb3.empty()
+    assert(not b:isValid(), "empty")
+    b:expand(Vec3(1.0, 2.0, 3.0))
+    assert(b:isValid() and b.min.x == 1.0 and b.max.z == 3.0, "one point")
+    const other = Aabb3(Vec3(1.0, 2.0, 3.0), Vec3(4.0, 4.0, 4.0))
+    assert(Aabb3.overlaps(b, other), "touching boxes overlap")
+    const merged = Aabb3.merge(b, Aabb3.empty())
+    assert(merged.min.y == 2.0 and merged.max.y == 2.0, "merging the empty box")
+end
+
+--- The f32 family rounds every step to binary32, so its dot product of
+--- (0.1, 0.2, 0.3) with itself differs from the f64 one, and narrowing then
+--- widening a vector rounds each component once.
+function M.precisionFamilies()
+    const wide = f64.Vec3(0.1, 0.2, 0.3)
+    const narrow = f32.Vec3.narrow(wide)
+    assert(narrow.x == math.f32.narrow(0.1), "narrowed component")
+    const d32, d64 = f32.Vec3.dot(narrow, narrow), f64.Vec3.dot(wide, wide)
+    assert(d32 == math.f32.narrow(d32), "a binary32 result")
+    assert(d32 ~= d64, "binary32 and binary64 differ")
+    const back = f32.Vec3.widen(narrow)
+    assert(back.x == narrow.x and back.x ~= wide.x, "widening is exact")
+end
+
+--- Runs every worked example, in order, and answers how many ran.
+export function run(): integer
+    const examples = {
+        M.columnMajorTranslation,
+        M.productAppliesRightFirst,
+        M.positionsAndDirections,
+        M.rightHanded,
+        M.quaternionOrderAndRadians,
+        M.cameraDepth,
+        M.normalizeExceptionalVectors,
+        M.normalizeExceptionalQuaternions,
+        M.invertExceptionalMatrices,
+        M.invalidProjection,
+        M.zeroPerspectiveDivisor,
+        M.slerpShortestPath,
+        M.ieeeArithmetic,
+        M.bounds,
+        M.precisionFamilies
+    }
+    for _, example in ipairs(examples) do
+        example()
+    end
+
+    return #examples
+end

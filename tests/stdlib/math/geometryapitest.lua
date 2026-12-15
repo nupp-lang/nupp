@@ -15,6 +15,7 @@ end
 local SOURCES = {
     "src/main.nupp",
     "src/layouts.nupp",
+    "src/conventions.nupp",
     "src/math/geometry/f64.nupp",
     "src/math/geometry/f32.nupp"
 }
@@ -37,7 +38,7 @@ function M.overlappingDestinationsAreRefused()
     end
 end
 
-function M.layoutsHold()
+function M.layoutsAndWorkedExamplesHold()
     project().run("src/main.nupp")
 end
 

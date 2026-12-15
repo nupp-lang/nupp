@@ -345,14 +345,14 @@ measurement and docs. Each needs the one before: the library is written
 against the checked API, native lowering needs the library, and the docs
 report the measurements.
 
-- [ ] `geometry-baseline` Prepare the geometry design and comparison workloads (**PARALLEL**) (**PHASE**)
+- [x] `geometry-baseline` Prepare the geometry design and comparison workloads (**PARALLEL**) (**PHASE**)
   - [x] `geometry-controls` Retain representative geometry controls
     - Fixtures in this repository reproduce the Tecs camera/transform calculations, scalar dot/cross chains and batch point/bounds transforms with their current outputs.
-  - [ ] `geometry-api-design` Verify proposed layouts and specify conventions
+  - [x] `geometry-api-design` Verify proposed layouts and specify conventions
     - [x] `geometry-api-layouts` Verify the proposed geometry API and layouts
       - Depends on spec: `landing-stage-2`
       - A checked example declares the Design's types, namespace, constructors, destination and returned forms, precision families and alias rules, and `nupp check` accepts it. Any name or signature the checker forces to change is changed in the Design section in the same PR.
-    - [ ] `geometry-conventions` Specify the conventions and exceptional-input behavior above with worked examples
+    - [x] `geometry-conventions` Specify the conventions and exceptional-input behavior above with worked examples
       - Doc tests show each coordinate convention and each exceptional input from the numeric contracts with its expected result.
   - [x] `geometry-expressibility` Record what current Nupp can express, what materializes, and what AOT refuses
     - The Design section lists, per operation area, what ordinary Nupp expresses, what it materializes and what `@aot` refuses, with the diagnostic code. Operator convenience is listed apart from a missing representation.
