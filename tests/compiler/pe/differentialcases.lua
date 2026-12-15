@@ -850,6 +850,25 @@ return nested(3), nested(11), nested(9), nested(7), arm(1), arm(2), arm(3), amon
         expected = "number:30 number:3 number:4 number:0 number:2 number:5 number:1 number:102 number:100"
     },
     {
+        -- A loop that is a function's first statement and leaves its first
+        -- pass: the graph's places start with the first statement's.
+        name = "leadingLoop",
+        prelude = "local log: {string} = {}",
+        text = [[
+local function first(): integer
+    for j = 1, 3 do
+        log[j] = "pass"
+        if true then
+            break
+        end
+    end
+    return #log
+end
+return first(), first()
+]],
+        expected = "number:1 number:1"
+    },
+    {
         -- A `do` or `switch` among other operands that every path leaves.
         name = "leftOperands",
         text = [[

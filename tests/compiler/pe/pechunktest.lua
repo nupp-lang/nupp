@@ -60,6 +60,58 @@ function M.routedChunksRunAsFunctiongraphsDo()
     test.eq(#differing, 0, table.concat(differing, "\n"))
 end
 
+-- Neither builds a `goto` past the declaration of an owner, which closes
+-- where its block ends and so past the label, and each says where.
+function M.aGotoPastAnOwnersDeclarationIsRefused()
+    local catalog = assert(
+        corechunk.describeModule(
+            [[
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+end
+local function open(id: integer): affine(R, close)
+    return R(id = id)
+end
+local function passes(a: any): integer
+    do
+        if a then
+            goto past
+        end
+        local owner = open(1)
+        ::past::
+        print("past")
+    end
+    return 1
+end
+return passes(nil)
+]],
+            "pechunk-goto.nupp",
+            "@pechunk-goto.nupp",
+            "pechunkgoto"
+        )
+    )
+    local profile = route.profile(tagged.forVersion(VERSION))
+    local seen = 0
+    for _, owner in ipairs(catalog.owners) do
+        if owner.kind == "function" and owner.name == "passes" then
+            seen = seen + 1
+            local built, lowered = pcall(program.ownerGraph, catalog, owner, profile)
+            test.eq(built, false)
+            assert(
+                tostring(lowered):find("a goto skips an owner's declaration at pechunk-goto.nupp:14:", 1, true),
+                lowered
+            )
+            test.eq(
+                route.taken(profile, owner)[1],
+                "evaluate: unsupported goto past an owner's declaration in passes at pechunk-goto.nupp:14:9"
+            )
+        end
+    end
+    test.eq(seen, 1)
+end
+
 -- A module instance answers what its fragment says through `functiongraph`,
 -- and the same routed, where the evaluator built each of its owners but
 -- those the fragment says fall: an answer `functiongraph` gave for the

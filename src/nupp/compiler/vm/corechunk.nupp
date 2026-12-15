@@ -685,8 +685,9 @@ end
 -- evaluator builds each owner it supports and `functiongraph` the rest.
 -- tests/compiler/pe/pechunktest.lua lowers chunks both ways, in Lua text
 -- and in module instances, and holds them to the same answers.
-local function profile(): any
-    return route.profile(tagged.forVersion(VERSION))
+-- An edit replaces the functions of a `watched` chunk while it runs.
+local function profile(watched: boolean?): any
+    return route.profile(tagged.forVersion(VERSION), watched)
 end
 
 -- A describer of chunk source: `describe` or `describeModule`.
@@ -720,7 +721,7 @@ local function compiled(
     compilingText = text
     local ok, result, problem = pcall(function(): (any, string?)
         return described(describer, text, display, source, function(catalog: any): any
-            local compiled = program.compile(catalog, profile())
+            local compiled = program.compile(catalog, profile(watched))
             local code = executable.fromChecked(compiled, VERSION, true)
             local bytes = writer.chunk(code)
             if watched then

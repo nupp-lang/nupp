@@ -257,6 +257,22 @@ function M.onlyCallsWithoutEffectsRunAtBuildTime()
     assert(invokes(graphs.greet) >= 1, "say(\"hi\") prints when the program runs, not while it is built")
 end
 
+-- A watched chunk's functions are replaced as it runs, so a loop already
+-- running calls the new one: no function holds what another computed.
+function M.aReplaceableFunctionIsCalledNotComputed()
+    local p = recordfactory.describe({checked()}, NAME)
+    local profile = route.profile(tagged.forVersion(corepiece.VERSION), true)
+    local seen = 0
+    for _, owner in ipairs(p.owners) do
+        if owner.kind == "function" and owner.name == "answer" then
+            seen = seen + 1
+            test.eq(invokes(program.ownerGraph(p, owner, profile)), 1, "twice(21) is called")
+            test.eq(route.taken(profile, owner), true)
+        end
+    end
+    test.eq(seen, 1)
+end
+
 function M.theSummaryCountsEachPath()
     local made = route.summary(NAME, {piece})
     test.eq(made.format, route.FORMAT)

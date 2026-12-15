@@ -2388,12 +2388,14 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     local args = singles(ev, e.args)
     -- A call that makes an owner is made, so its release runs when it does.
     -- Nor is one that computes on `uint64` words, which the interpreter
-    -- would read as signed.
+    -- would read as signed. Where an edit may replace the callee while this
+    -- function runs (`options.replaceable`), every call is made.
     if fn
         and allKnown(args)
         and not anyWord(args)
         and not unsignedFunctions(ev)[fn.index]
         and unobservable(fn)
+        and not ev.options.replaceable
         and not functioncleanup.freshOwner(node)
         and policy.working(ev.spend)
     then
@@ -3769,6 +3771,11 @@ local function region(ev: any, s: any): nil
     ev.regions[s] = at
     local mark = #ev.undo
     exec(ev, s.body)
+    -- A `goto` to the label ending here passed no owner's declaration: the
+    -- owner closes where its block ends, which is past the label.
+    if s.ends and at.depth ~= nil and builder.reachable(b) and (opened(ev) as integer) > (at.depth as integer) then
+        refuse(ev, s, "goto past an owner's declaration")
+    end
     closed(ev, at.depth)
     ev.regions[s] = outer
     builder.jump(b, at.past)

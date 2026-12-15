@@ -139,8 +139,9 @@ end
 
 --- `base`, the tagged profile of the evaluator's graph version (`guest.VERSION`),
 --- with each function owner built by the evaluator where it can be. A profile
---- already routed is its own.
-export function profile(base: any): any
+--- already routed is its own. With `replaceable`, an edit may replace the
+--- module's functions while one runs, so none holds what another computed.
+export function profile(base: any, replaceable: boolean?): any
     if base.routes ~= nil then
         return base
     end
@@ -210,7 +211,7 @@ export function profile(base: any): any
             why = refused[owner.body]
         end
         if why == nil then
-            local ok, g = xpcall(evaluate.ownerGraph, evaluate.fault, core, p, owner, nil)
+            local ok, g = xpcall(evaluate.ownerGraph, evaluate.fault, core, p, owner, {replaceable = replaceable})
             if ok then
                 -- The evaluator's graph meets the gates `functiongraph`'s
                 -- does, or the owner is lowered through `functiongraph`
