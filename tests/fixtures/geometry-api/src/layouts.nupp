@@ -1,0 +1,48 @@
+module layouts
+
+-- The layouts the Design proposes, read back with `types.layoutof`: fields in
+-- declaration order, no padding, no hidden fourth component on a three-float
+-- vector, and quaternion components in (x, y, z, w) order.
+
+const f32 = require("math.geometry.f32")
+const f64 = require("math.geometry.f64")
+
+local function expect(layout: any, size: integer, names: {string}, ctype: string, label: string)
+    assert(layout.size == size, ("%s: want %d bytes, got %d"):format(label, size, layout.size))
+    assert(#layout.fields == #names, label .. ": field count")
+    local offset = 0
+    for index, name in ipairs(names) do
+        local field = layout.fields[index]
+        assert(field.name == name, ("%s: field %d is %s, want %s"):format(label, index, field.name, name))
+        assert(field.offset == offset, ("%s.%s: offset %d, want %d"):format(label, name, field.offset, offset))
+        assert(field.padding == 0, label .. "." .. name .. ": padding")
+        if ctype ~= "" then
+            assert(field.ctype == ctype, ("%s.%s: %s, want %s"):format(label, name, field.ctype, ctype))
+        end
+        offset = offset + field.size
+    end
+end
+
+local XY, XYZ, XYZW = {"x", "y"}, {"x", "y", "z"}, {"x", "y", "z", "w"}
+local M, TRS, BOX = {"m"}, {"translation", "rotation", "scale"}, {"min", "max"}
+
+export function check(): nil
+    expect(types.layoutof(f64.Vec2), 16, XY, "double", "f64.Vec2")
+    expect(types.layoutof(f64.Vec3), 24, XYZ, "double", "f64.Vec3")
+    expect(types.layoutof(f64.Vec4), 32, XYZW, "double", "f64.Vec4")
+    expect(types.layoutof(f64.Quat), 32, XYZW, "double", "f64.Quat")
+    expect(types.layoutof(f64.Mat3), 72, M, "", "f64.Mat3")
+    expect(types.layoutof(f64.Mat4), 128, M, "", "f64.Mat4")
+    expect(types.layoutof(f64.Transform3), 80, TRS, "", "f64.Transform3")
+    expect(types.layoutof(f64.Aabb2), 32, BOX, "", "f64.Aabb2")
+    expect(types.layoutof(f64.Aabb3), 48, BOX, "", "f64.Aabb3")
+    expect(types.layoutof(f32.Vec2), 8, XY, "float", "f32.Vec2")
+    expect(types.layoutof(f32.Vec3), 12, XYZ, "float", "f32.Vec3")
+    expect(types.layoutof(f32.Vec4), 16, XYZW, "float", "f32.Vec4")
+    expect(types.layoutof(f32.Quat), 16, XYZW, "float", "f32.Quat")
+    expect(types.layoutof(f32.Mat3), 36, M, "", "f32.Mat3")
+    expect(types.layoutof(f32.Mat4), 64, M, "", "f32.Mat4")
+    expect(types.layoutof(f32.Transform3), 40, TRS, "", "f32.Transform3")
+    expect(types.layoutof(f32.Aabb2), 16, BOX, "", "f32.Aabb2")
+    expect(types.layoutof(f32.Aabb3), 24, BOX, "", "f32.Aabb3")
+end

@@ -372,3 +372,95 @@ block0(v0: i64):
 
     return "S0 allocation cases passed"
 end
+
+-- A loop of `segments` diamonds carrying four values, with a call in
+-- every fourth: many blocks and values live across most of them.
+local function diamonds(segments: integer): string
+    local lines: {
+        string
+    } = {
+        "function %large(i64, i64) -> i64 tail {",
+        "    sig0 = (i64) -> i64 tail",
+        "    fn0 = %callee sig0",
+        "block0(v0: i64, v1: i64):",
+        "    jump block1(v0, v1, v0, v1)"
+    }
+    local value: integer = 1
+    local block: integer = 1
+
+    local function fresh(): integer
+        value = value + 1
+        return value
+    end
+
+    local function params(b: integer): {integer}
+        local named: {integer} = {fresh(), fresh(), fresh(), fresh()}
+        lines[
+            #lines + 1
+        ] = ("block%d(v%d: i64, v%d: i64, v%d: i64, v%d: i64):"):format(b, named[1], named[2], named[3], named[4])
+
+        return named
+    end
+
+    local x = params(1)
+    for k = 1, segments do
+        local left, right, join = block + 1, block + 2, block + 3
+        block = join
+        local t1, t2 = fresh(), fresh()
+        lines[#lines + 1] = ("    v%d = iadd v%d, v%d"):format(t1, x[1], x[2])
+        if k % 4 == 0 then
+            local called = fresh()
+            lines[#lines + 1] = ("    v%d = call fn0(v%d)"):format(called, t1)
+            t1 = called
+        end
+        lines[#lines + 1] = ("    v%d = icmp ult v%d, v%d"):format(t2, t1, x[3])
+        lines[
+            #lines + 1
+        ] = (
+            "    brif v%d, block%d(v%d, v%d, v%d, v%d), block%d(v%d, v%d, v%d, v%d)"
+        ):format(t2, left, t1, x[2], x[3], x[4], right, x[1], t1, x[3], x[4])
+        local y = params(left)
+        local u = fresh()
+        lines[#lines + 1] = ("    v%d = iadd v%d, v%d"):format(u, y[1], y[4])
+        lines[#lines + 1] = ("    jump block%d(v%d, v%d, v%d, v%d)"):format(join, u, y[2], y[3], y[4])
+        local z = params(right)
+        local w = fresh()
+        lines[#lines + 1] = ("    v%d = isub v%d, v%d"):format(w, z[2], z[3])
+        lines[#lines + 1] = ("    jump block%d(v%d, v%d, v%d, v%d)"):format(join, z[1], w, z[3], z[4])
+        x = params(join)
+    end
+    local q = fresh()
+    lines[#lines + 1] = ("    v%d = icmp ult v%d, v1"):format(q, x[1])
+    lines[
+        #lines + 1
+    ] = ("    brif v%d, block1(v%d, v%d, v%d, v%d), block%d(v%d)"):format(q, x[1], x[2], x[3], x[4], block + 1, x[2])
+    local r = fresh()
+    lines[#lines + 1] = ("block%d(v%d: i64):"):format(block + 1, r)
+    lines[#lines + 1] = ("    return v%d"):format(r)
+    lines[#lines + 1] = "}"
+
+    return table.concat(lines, "\n") .. "\n"
+end
+
+-- Saving, a large function allocates as the checker proves, with as many
+-- registers as a target has and with too few, and the same each time.
+export function large(): string
+    local text = diamonds(200)
+    for _, tiny in ipairs({false, true}) do
+        local t = target(tiny)
+        t.saveAcrossCalls = true
+        for r = 25, 29 do
+            t.preservedInternal[r] = true
+        end
+        local f = parse(text)
+        local a = allocate.run(f, t)
+        assert(check.run(f, t, a))
+        assert(not tiny or a.spillSlots > 0, "S0 allocation: two registers hold every value")
+        local again = allocate.run(parse(text), t)
+        for v, location in ipairs(a.location) do
+            assert(again.location[v] == location, "S0 allocation: the same function allocates differently")
+        end
+    end
+
+    return "S0 allocation of a large function passed"
+end

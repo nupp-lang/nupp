@@ -64,10 +64,10 @@ graph TD
 
 ## Tasks
 
-- [ ] `graph-regalloc-speed` Make register allocation grow linearly with code size (**PHASE**)
-  - [ ] `graph-regalloc-speed-start` Confirm the tier-up tests have landed (**MANUAL**)
+- [x] `graph-regalloc-speed` Make register allocation grow linearly with code size (**PHASE**)
+  - [x] `graph-regalloc-speed-start` Confirm the tier-up tests have landed (**MANUAL**)
     - `petieruptest` is on `core-dev`, from [#831](https://github.com/nupp-lang/nupp/pull/831), and a person confirms on the phase PR that the phase may start.
-  - [ ] `graph-regalloc-speed-allocator` Allocate registers in time about linear in code size
+  - [x] `graph-regalloc-speed-allocator` Allocate registers in time about linear in code size
     - `bench/jit/results.md` records the compile time of each pass for each loop `petieruptest` compiles at run time, measured on one host with the compiler running as bytecode, before and after the change.
     - Register allocation (`nupp.compiler.s0.allocate`) takes time about linear in the size of the code it allocates, which a table of allocation time against instruction count in `bench/jit/results.md` shows, and on the `toggle`, `moves`, `branchy`, `sum`, `narrow` and `floats` loops another pass takes the longest.
     - Each loop's compiled code runs no slower than before the change, and `nupp fixpoint` stays byte-identical.

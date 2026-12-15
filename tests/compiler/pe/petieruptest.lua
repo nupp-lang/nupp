@@ -13,8 +13,10 @@
 -- compiles.
 --
 -- `NUPP_PE_MEASURE=1 ./bin/nupp test petieruptest` also times the loops of
--- tests/compiler/pe/tierup/measure.nupp both ways and writes
--- build/pe-tierup-measure.md. Run it alone on a quiet machine.
+-- tests/compiler/pe/tierup/measure.nupp both ways, with each compile's
+-- time by pass and the allocator's time against code size, and writes
+-- build/pe-tierup-measure.md (bench/jit/results.md records it). Run it
+-- alone on a quiet machine.
 local test = require("assert")
 local paths = require("helpers.paths")
 local fs = require("nupp.compiler.fs")
@@ -564,6 +566,11 @@ function M.measuredLoops()
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"
     }
     local runs = {}
+    -- The plain kit's compiles, the least of the runs: milliseconds by
+    -- loop and pass, the allocator's instructions by loop, and by size of
+    -- synthetic loop its instructions and the allocator's and the whole
+    -- compile's milliseconds.
+    local passes, instructions, sizes, codes = {}, {}, {}, {}
     for _, variant in ipairs({{"plain", {speculate = true}}, {"integers", {speculate = true, integers = true}}}) do
         kit.options = variant[2]
         write(dir .. "/" .. variant[1] .. ".bin", background.encode(kit))
@@ -571,6 +578,25 @@ function M.measuredLoops()
         for _ = 1, 3 do
             local r = run(tool, dir, true, {kit = variant[1] .. ".bin"})
             test.eq(r.status, 0, r.text)
+            if variant[1] == "plain" then
+                for name, count, fields in r.text:gmatch("passes (%S+) (%d+) ([^\n]*)") do
+                    local row = passes[name] or {}
+                    passes[name], instructions[name] = row, tonumber(count)
+                    for pass, ms in fields:gmatch("(%S+)=([%d.]+)") do
+                        row[pass] = math.min(row[pass] or math.huge, tonumber(ms))
+                    end
+                end
+                for name, words, hash in r.text:gmatch("code (%S+) (%d+) (%x+)") do
+                    codes[name] = words .. " words, " .. hash
+                end
+                for count, made, allocation, whole in r.text:gmatch("scale (%d+) (%d+) ([%d.]+) ([%d.]+)") do
+                    local key = tonumber(count)
+                    local size = sizes[key] or {instructions = tonumber(made), allocate = math.huge, whole = math.huge}
+                    size.allocate = math.min(size.allocate, tonumber(allocation))
+                    size.whole = math.min(size.whole, tonumber(whole))
+                    sizes[key] = size
+                end
+            end
             for name, iterations, cold, hot, compile in r.text:gmatch(
                 "measure (%S+) (%d+) ([%d.]+) ([%d.]+) ([%d.]+)"
             ) do
@@ -605,6 +631,65 @@ function M.measuredLoops()
         )
     end
     discard(dir, {"program.bundle", "kit.bin", "plain.bin", "integers.bin", "in.bin", "out.bin"})
+    -- Each pass's milliseconds by loop, the passes that took longest first.
+    local loops, totals, order = {}, {}, {}
+    for name, row in pairs(passes) do
+        loops[#loops + 1] = name
+        for pass, ms in pairs(row) do
+            if totals[pass] == nil then
+                order[#order + 1] = pass
+            end
+            totals[pass] = (totals[pass] or 0) + ms
+        end
+    end
+    table.sort(loops)
+    table.sort(order, function(x, y)
+        return totals[x] > totals[y] or totals[x] == totals[y] and x < y
+    end)
+    local header, rule, counts, longest = {"| pass |"}, {"| --- |"}, {"| instructions |"}, {"| longest |"}
+    local code = {"| code |"}
+    for _, name in ipairs(loops) do
+        header[#header + 1] = " " .. name .. " |"
+        rule[#rule + 1] = " ---: |"
+        counts[#counts + 1] = " " .. instructions[name] .. " |"
+        code[#code + 1] = " " .. (codes[name] or "") .. " |"
+        local top = order[1]
+        for _, pass in ipairs(order) do
+            if (passes[name][pass] or 0) > (passes[name][top] or 0) then
+                top = pass
+            end
+        end
+        longest[#longest + 1] = " " .. top .. " |"
+    end
+    rows[#rows + 1] = ""
+    rows[#rows + 1] = table.concat(header)
+    rows[#rows + 1] = table.concat(rule)
+    rows[#rows + 1] = table.concat(counts)
+    for _, pass in ipairs(order) do
+        local line = {"| " .. pass .. " |"}
+        for _, name in ipairs(loops) do
+            line[#line + 1] = (" %.2f |"):format(passes[name][pass] or 0)
+        end
+        rows[#rows + 1] = table.concat(line)
+    end
+    rows[#rows + 1] = table.concat(longest)
+    rows[#rows + 1] = table.concat(code)
+    rows[#rows + 1] = ""
+    rows[#rows + 1] = "| bytecode instructions | instructions | allocate ms | allocate us per instruction | compile ms |"
+    rows[#rows + 1] = "| ---: | ---: | ---: | ---: | ---: |"
+    local counted = {}
+    for count in pairs(sizes) do
+        counted[#counted + 1] = count
+    end
+    table.sort(counted)
+    for _, count in ipairs(counted) do
+        local size = sizes[count]
+        rows[
+            #rows + 1
+        ] = (
+            "| %d | %d | %.2f | %.2f | %.2f |"
+        ):format(count, size.instructions, size.allocate, size.allocate * 1000 / size.instructions, size.whole)
+    end
     write(REPORT, table.concat(rows, "\n") .. "\n")
     io.stderr:write(table.concat(rows, "\n"), "\n")
     test(#names > 0, "the program measured its loops")

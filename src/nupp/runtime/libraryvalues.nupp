@@ -342,6 +342,37 @@ export const functions: {[string]: any} = {
     ["math.sqrt"] = function(x: number): number
         return math.sqrt(x)
     end,
+    ["math.exp"] = function(x: number): number
+        return math.exp(x)
+    end,
+    ["math.log"] = function(x: number, base: number?): number
+        if base == nil then
+            return math.log(x)
+        end
+
+        return math.log(x, base)
+    end,
+    ["math.sin"] = function(x: number): number
+        return math.sin(x)
+    end,
+    ["math.cos"] = function(x: number): number
+        return math.cos(x)
+    end,
+    ["math.tan"] = function(x: number): number
+        return math.tan(x)
+    end,
+    ["math.asin"] = function(x: number): number
+        return math.asin(x)
+    end,
+    ["math.acos"] = function(x: number): number
+        return math.acos(x)
+    end,
+    ["math.atan"] = function(x: number): number
+        return math.atan(x)
+    end,
+    ["math.fmod"] = function(a: number, b: number): number
+        return math.fmod(a, b)
+    end,
     ["string.upper"] = function(s: string): string
         return string.upper(s)
     end,

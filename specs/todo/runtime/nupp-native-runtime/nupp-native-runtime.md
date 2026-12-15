@@ -394,7 +394,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `math-library-values` Give the core's C-library math functions a value form (**PHASE**)
+- [x] `math-library-values` Give the core's C-library math functions a value form (**PHASE**)
   - Fixes [#296](https://github.com/nupp-lang/nupp/issues/296). The core's `math` table and the compiler's library value and alias lists carry `math.sin`, `math.cos`, `math.tan`, `math.asin`, `math.acos`, `math.atan`, `math.exp`, `math.log` and `math.fmod`, as they carry `math.sqrt`.
   - On the core, `local tan = math.tan` followed by `tan(x)`, and `math.sin(f(x))` where `f(x)` is a call, return the same results as the direct call with a plain operand, in ordinary code and in `@aot`.
   - In-process tests cover each of the nine functions read as a value, called through a local alias and called with a call argument, and each test fails without the fix.
