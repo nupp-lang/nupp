@@ -172,8 +172,9 @@ build baseline work has since shortened that cycle.
    `owned-x86-64`, `graph-vectorize` and `owned-runtime`. The baseline
    prototype answered the earlier question: stitched templates ran no
    faster than the interpreter, so the compiled tier is the graph stage's.
-   `graph-function-compile` is the gate now, and nothing after it starts
-   until its code beats the interpreter.
+   `graph-function-compile` is the gate now: E4, the owned runtime, the
+   vector work and the tiers that run its code wait until that code beats
+   the interpreter.
 
 ### Small
 
@@ -286,10 +287,15 @@ as the starting point. E3 (an owned AOT `runtime.o` and object writers) was
 dropped while generated C built all ahead-of-time code.
 Ahead-of-time code has since come back to this backend without object
 writers: guest code in its bundle (`guest-aot`) and
-the runtime as assembler data (`owned-runtime`), both tracked in the
-partial-evaluation compiler. The live work is E5, pulled by the graph stage.
-E4 is that spec's `owned-x86-64`, and E6 is its `graph-vectorize`,
-`vector-x86-64`, `vector-loop-shapes` and `simd-native-route`.
+the runtime as assembler data (`owned-runtime`), tracked in
+[compiled-tiers](../../../todo/compiler/compiled-tiers.md#tasks) and
+[owned-runtime](../../../todo/compiler/owned-runtime.md#tasks). The live
+work is E5, pulled by the [graph stage](../../../todo/compiler/graph-stage.md#tasks).
+E4 is `owned-x86-64` in
+[owned-backend-x86-64](../../../todo/compiler/owned-backend-x86-64.md#tasks),
+and E6 is `graph-vectorize`, `vector-x86-64`, `vector-loop-shapes` and
+`simd-native-route` in
+[vectors-and-gpu-kernels](../../../todo/compiler/vectors-and-gpu-kernels.md#tasks).
 
 #### E0: Machine IR boundary for the standalone core
 
@@ -433,8 +439,8 @@ practical margins.
   selection or allocation only when it cannot. The line budgets hold.
 - **The parity measurement must not depend on generated C.**
   `cemit.handlergraph` is how the same graph reaches clang, and
-  `delete-cemit` removes it. `clang-comparison` comes before `delete-cemit`
-  in the same phase and keeps the C rendering as a test tool with a pinned
+  `delete-cemit` removes it. `clang-comparison` lands in an earlier spec than
+  `delete-cemit` and keeps the C rendering as a test tool with a pinned
   clang, and `delete-cemit` is accepted only with the clang column still
   reported.
 - **Missing machine patterns can add instructions.** Profile hot compiled code
@@ -466,4 +472,5 @@ practical margins.
 ## Implementation
 
 This spec provides design context. Its implementation work is tracked in the
-[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#tasks).
+[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#tasks)
+and the five specs its Tasks section names.

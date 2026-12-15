@@ -21,8 +21,8 @@ form, partial evaluator, graph stage, Nupp-owned backend. Today generated
 C still builds the runtime, no running program tiers up into compiled code
 and `functiongraph` still lowers what the evaluator refuses. The
 [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
-retires each (`owned-runtime` and `delete-cemit`, `graph-retire-stitching`,
-`derived-aot-delete`).
+and the specs split from it retire each (`owned-runtime` and
+`delete-cemit`, `graph-retire-stitching`, `derived-aot-delete`).
 
 ## Design
 
@@ -35,7 +35,7 @@ core-dev reach core-dev first, one reviewable area per phase, so the
 candidate merge resolves each conflict to the core-dev side. Run the repaired hosted macOS catalog while
 preparing the promotion candidate. Both results inform the owner's
 promotion decision. Explicit SIMD operations stay in the source; the
-partial-evaluation compiler's `graph-vectorize` adds automatic
+vector work's `graph-vectorize` adds automatic
 vectorization beside them.
 
 The legacy lowerer and emitter, the CLIF text lowerer and the kernel and
@@ -48,7 +48,12 @@ Each spec with tasks lands, phase by phase, in the stage the
 
 | Member | Stage | Role in the rewrite |
 | --- | --- | --- |
-| [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers, with one route to machine code through the graph stage and the owned backend, and the removal of the opcodes only the legacy emitter used. |
+| [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers, with one route to machine code through the graph stage and the owned backend, and the removal of the opcodes only the legacy emitter used. It holds the design the next five specs share. |
+| [graph-stage](../compiler/graph-stage.md#design) | 1 | Guest functions compiled from their bytecode through the graph stage. |
+| [compiled-tiers](../compiler/compiled-tiers.md#design) | 1 | The background JIT, ahead-of-time guest code, speculation and the JIT goals. |
+| [owned-backend-x86-64](../compiler/owned-backend-x86-64.md#design) | 1 | The owned backend on x86-64, and the comparison with clang. |
+| [owned-runtime](../compiler/owned-runtime.md#design) | 1 | The runtime built by the owned backend, its seed, and the end of generated C. |
+| [vectors-and-gpu-kernels](../compiler/vectors-and-gpu-kernels.md#design) | 1 | Vector operations on both targets, explicit SIMD and GPU map kernels. |
 | [shared-incremental-compiler](../compiler/shared-incremental-compiler.md#design) | 1 | Self-build baseline, faster cold and incremental builds, and the shared compiler pilots. |
 | [edge-keyed-compile-cache](../../done/compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
 | [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
@@ -100,7 +105,7 @@ tooling work. Specs in one stage run side by side.
 
 | Stage | Specs | Why this place |
 | --- | --- | --- |
-| 1 | partial-evaluation-compiler, shared-incremental-compiler, edge-keyed-compile-cache, ci-reliability-and-speed, cheap-to-change | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
+| 1 | partial-evaluation-compiler, graph-stage, compiled-tiers, owned-backend-x86-64, owned-runtime, vectors-and-gpu-kernels, shared-incremental-compiler, edge-keyed-compile-cache, ci-reliability-and-speed, cheap-to-change | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
 | 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. nupp-table-memory builds its table operations on the core's table storage, which needs only stage 1. |
 | 3 | The fourteen language, library, concurrency, graphics, tooling and test pack specs, counting workers-and-channels, whose `worker-core-checkpoints` phase stays in stage 3 | None of stage 1 or 2 waits on them. |
 
@@ -138,24 +143,22 @@ These waits come from the specs themselves, and the stages keep them:
 - `patterns-static-specialization`, `patterns-dynamic-templates`,
   `patterns-dynamic-specialization`, `patterns-optimization` and
   `patterns-timing` in nupp-text-patterns name
-  partial-evaluation-compiler, since compiled patterns are the matcher
+  graph-stage or compiled-tiers, since compiled patterns are the matcher
   specialized by its evaluator and, for dynamic patterns, by its graph
   stage.
 - `escape-guarded-exit-ready` in nupp-allocation-elimination needs
-  `graph-function-compile` from partial-evaluation-compiler. `Depends on spec:` can
-  only name a whole spec, so the stage 1 gate covers this wait by waiting on
-  all of partial-evaluation-compiler.
+  `graph-function-compile` from graph-stage.
 - `frame-admission-agreement` and `values-raw-loader-lifetime` check the
   loader against the bytecode that `derived-aot` derives.
 - `backend-quality` in nupp-native-runtime measures the owned backend that
   the graph-stage tasks compile through.
 - `target-parity` in nupp-native-runtime records GPU runs on the kernels
   `gpu-map-kernels` rebuilds and covers the vectorizer `graph-vectorize`
-  adds, both from partial-evaluation-compiler.
+  adds, both from vectors-and-gpu-kernels.
 - `geometry-simd-native` in math-everyday-geometry and `simd-packs-start`
   in simd-and-wasm-packs need `simd-native-route` from
-  partial-evaluation-compiler, and `backend-quality` in nupp-native-runtime
-  measures through its `clang-comparison`.
+  vectors-and-gpu-kernels, and `backend-quality` in nupp-native-runtime
+  measures through `clang-comparison` from owned-backend-x86-64.
 
 ```mermaid
 graph TD
@@ -173,6 +176,11 @@ graph TD
   end
   subgraph stage1["Stage 1: compiler, build and CI speed"]
     partial_evaluation_compiler["partial-evaluation-compiler"]
+    graph_stage["graph-stage"]
+    compiled_tiers["compiled-tiers"]
+    owned_backend_x86_64["owned-backend-x86-64"]
+    owned_runtime["owned-runtime"]
+    vectors_and_gpu_kernels["vectors-and-gpu-kernels"]
     shared_incremental_compiler["shared-incremental-compiler"]
     edge_keyed_compile_cache["edge-keyed-compile-cache"]
     ci_reliability_and_speed["ci-reliability-and-speed"]
@@ -227,7 +235,9 @@ graph TD
   end
   stage1 --> spec_landing_stage_1 --> stage2
   stage2 --> spec_landing_stage_2 --> stage3
-  partial_evaluation_compiler --> nupp_text_patterns
+  graph_stage --> compiled_tiers --> nupp_text_patterns
+  graph_stage --> owned_backend_x86_64 --> owned_runtime
+  owned_backend_x86_64 --> vectors_and_gpu_kernels
   workers_and_channels_channels --> workers_and_channels
   nupp_native_runtime --> rewrite_nupp
 ```
