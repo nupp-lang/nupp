@@ -143,12 +143,12 @@ graph TD
   ci_five_times_measure --> ci_docs_routing
   ci_docs_routing --> ci_classifier_coverage
   ci_classifier_coverage --> ci_platform_obligations
+  ci_job_deadlines --> ci_windows_pr_surface
+  ci_regression_thresholds --> ci_windows_pr_surface
+  ci_flake_repairs --> ci_windows_pr_surface
   ci_platform_obligations --> ci_windows_pr_surface
   ci_windows_pr_surface --> ci_windows_pr_label
-  ci_job_deadlines --> ci_windows_arm64_chained_jobs
-  ci_regression_thresholds --> ci_windows_arm64_chained_jobs
-  ci_flake_repairs --> ci_windows_arm64_chained_jobs
-  ci_platform_obligations --> ci_windows_arm64_chained_jobs
+  ci_windows_pr_label --> ci_windows_arm64_chained_jobs
   ci_windows_arm64_chained_jobs --> ci_windows_arm64_compiler
   ci_windows_arm64_compiler --> ci_windows_arm64_matrix
   ci_windows_arm64_matrix --> ci_windows_arm64_gpu
