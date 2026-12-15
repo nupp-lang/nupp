@@ -93,6 +93,16 @@ local function fixture(base, head, renames)
 
         return false
     end
+    c.specs = function()
+        local out = {}
+        for path in pairs(head) do
+            if path:match("^specs/") then
+                out[#out + 1] = path
+            end
+        end
+
+        return out
+    end
     c.mergeBase = "base"
 
     return c
@@ -517,8 +527,17 @@ function M.aTickedTaskDropsItsWaitOnlyOnADeletedSpec()
     local found = text.ticked(fixture(base, {["specs/todo/t/s.md"] = SPEC}), context())
     test.eq(#found.problems, 0, joined(found))
 
-    found = text.ticked(fixture(base, {["specs/todo/t/s.md"] = SPEC, ["specs/todo/g/gate.md"] = "# Gate"}), context())
-    test.eq(#found.problems, 1, joined(found))
+    -- The spec is still there: unchanged, moved, or deleted at one path
+    -- and added at another, as git shows a move it can't pair.
+    for _, case in ipairs({
+        {gate = "specs/todo/g/gate.md"},
+        {gate = "specs/done/g/gate.md", renames = {["specs/todo/g/gate.md"] = "specs/done/g/gate.md"}},
+        {gate = "specs/done/g/gate.md"},
+    }) do
+        local head = {["specs/todo/t/s.md"] = SPEC, [case.gate] = "# Gate"}
+        found = text.ticked(fixture(base, head, case.renames), context())
+        test.eq(#found.problems, 1, joined(found))
+    end
 
     local reworded = SPEC:gsub("A works%.", "A works better.")
     found = text.ticked(fixture(base, {["specs/todo/t/s.md"] = reworded}), context())
