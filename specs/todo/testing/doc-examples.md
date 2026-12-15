@@ -19,8 +19,9 @@ core prints `true`, and `io.popen` is said to give a userdata whose
 A new [author check](../../done/testing/author-checks.md#design), `Doc
 examples`, runs each Lua example on the core and compares what it prints
 with what the page claims it prints. It is a check like the others: a
-hard time bound, a row in the one table, and a failure only for the
-change's own problems.
+hard time bound on each change, a row in the one table, and a failure
+only for the change's own problems. Like the differential, the nightly
+run has no cap and runs every case.
 
 ### The examples
 
@@ -74,23 +75,28 @@ A trailing comment on a line that calls `print` and is not a claim is a
 ### Running
 
 Each block is written to a file of its own under `build/doc-examples/`
-and run with `./bin/nupp run FILE` from the top of the checkout, four
-at a time. Each run has a bound of 15 seconds, and the row a bound of
-120 seconds. A block a bound stopped is listed as not reached.
+and run there with the checkout's `bin/nupp run FILE`, four at a time,
+so an example that writes a file writes it under `build/`. Each run has
+a bound of 15 seconds. A block its own bound stops has hung, and is
+judged as a failing block. On a PR, a merge group and the hook the row
+has a bound of 60 seconds, as the other compiler rows do, and a block
+the row's bound kept from running is listed as not reached.
 
 The check needs the change's compiler, so it is one of the rows that
 `--compiler` adds. The pre-push hook already passes it. In CI it runs in
 the `Documentation and site` job, which `classify` selects for every
 change to `docs/` or a Markdown file and which builds the compiler
-first.
+first. That job checks out two commits, as `Fast checks` does, so the
+check finds the change's base as `HEAD^1`.
 
 ### What a run covers
 
 A PR, a merge group and the hook run the blocks of each page the change
 adds or changes. A failing block that the change added or changed is a
 `fail`. A failing block the change did not touch is a `warn`, since it
-was already on the base. `--all-docs` runs every page and fails on any
-failing block. The nightly run and a dispatch pass it.
+was already on the base. `--all-docs` runs every page, with no row
+bound, and fails on any failing block, hung blocks included. The nightly
+run and a dispatch pass it, so each of them reaches every block.
 
 A change to the core that changes what an untouched example prints is
 found by the nightly run, not by its PR.
@@ -135,9 +141,10 @@ graph TD
   - [ ] `doc-examples-check` Run each Lua example and compare its output with its claims
     - `scripts/authorchecks/docexamples.lua` finds the `lua` blocks of the pages a change adds or changes, skips `:fragment`, `:refused` and `:norun` blocks, runs the rest with `./bin/nupp run`, and compares their output with their `-->` claims, as the design says.
     - A failing block the change added or changed is a `fail`, an untouched one a `warn`, and `--all-docs` runs every page and fails on any failing block.
-    - Each run is bound at 15 s and the row at 120 s, and blocks a bound stopped are listed as not reached.
-    - The `Documentation and site` job runs it on a PR and a merge group, and with `--all-docs` on the nightly run and a dispatch; the pre-push hook runs it through `--compiler`.
-    - `tests/tools/repository/authorcheckstest.lua` covers, in process with a stand-in for the run, a right claim, a wrong claim, an output line no claim names, `...`, a note after a claim, each marker, an untouched failing block and `--all-docs`.
+    - Each run is bound at 15 s, and a block that bound stops is judged as a failing block. On a PR, a merge group and the hook the row is bound at 60 s, and blocks that bound kept from running are listed as not reached. `--all-docs` has no row bound.
+    - Blocks run in `build/doc-examples/`, not at the top of the checkout.
+    - The `Documentation and site` job checks out two commits and runs it on a PR and a merge group, and with `--all-docs` on the nightly run and a dispatch; the pre-push hook runs it through `--compiler`.
+    - `tests/tools/repository/authorcheckstest.lua` covers, in process with a stand-in for the run, a right claim, a wrong claim, an output line no claim names, `...`, a note after a claim, each marker, an untouched failing block, a hung changed block, a block the row's bound did not reach, and `--all-docs`.
   - [ ] `doc-examples-markers` Mark and convert the existing examples
     - Every `lua` block under `docs/` and in `README.md` that cannot run alone has `:norun` or `:fragment`, and `scripts/author-checks --all-docs --only "Doc examples"` passes on the PR's head.
     - The output claims in `docs/learn/language/lua-differences.md` are `-->` claims that match the core.
