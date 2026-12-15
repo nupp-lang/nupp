@@ -385,7 +385,33 @@ export function target(g: any, owner: any, targetGraph: any, targetOwner: any): 
     need(requireOriginal(targetGraph, targetOwner), "authenticated callee required")
 end
 
+--- Takes again the calls `record` kept of `g`, an issued graph still under
+--- construction, once its builder has laid out and renumbered its values
+--- (nupp.compiler.pe.builder): each call's operands and result as the graph
+--- holds them now. The seal `finish` takes then covers the graph as built.
+export function settle(g: any): nil
+    local held = graphs[g]
+    if not held then
+        return
+    end
+    need(current and current.graph == g and held.seal == nil, "settle outside closed construction")
+    for block, entries in pairs(held.calls) do
+        need(g.blocks[block.id] == block, "call block changed")
+        for index, call in pairs(entries) do
+            local args = block.args[index]
+            need(block.op[index] == "NativeLeafCall" and args[1] == call.declaration, "checked callsite changed")
+            call.operands, call.result = copy(args), block.dst[index]
+        end
+    end
+end
+
 export function refuse(g: any, route: string): nil
+    local held = graphs[g]
+    if route == "pruning" and held and held.seal == nil and current and current.graph == g then
+        -- A builder prunes the graph it is building before the seal, and
+        -- `settle` then takes its calls again.
+        return
+    end
     need(
         not graphs[g]
         and g.nativeFinalFrame == nil

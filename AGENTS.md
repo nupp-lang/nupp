@@ -345,8 +345,14 @@ above.
 - CI runs on ready PRs only, not on bare branches or drafts. A draft PR
   runs the focused suites locally with `scripts/test-changed
   origin/core-dev` before each checkpoint push; CI runs once it is marked
-  ready. Each CI run takes about an hour, so a phase lands once, with all
-  its tasks.
+  ready.
+- Land a task once it is useful on its own and green. Don't hold it for
+  the rest of its phase. A phase PR may land with some of the phase's
+  tasks unticked: its review checks the tasks the PR ticks and that
+  `core-dev` works without the rest. The phase stays open, so claim it
+  again for what is left, after deleting the landed PR's local branch and
+  review log. Tasks that are only useful together land
+  together, and so do tasks too small to be worth a CI run of their own.
 - Check a spec before you build a phase from it, as the work loop's
   [Check the spec](https://github.com/mtdowling/avoozl/blob/v0.7.7/skill/work-loop/SKILL.md#check-the-spec)
   says.

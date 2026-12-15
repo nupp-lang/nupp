@@ -1,0 +1,613 @@
+-- Tier-up in a running program (partial-evaluation compiler, Decision 13;
+-- runtime contracts 5.3), through the route code compiled ahead of time
+-- takes. A program that carries tier-up's compiler
+-- (tests/compiler/pe/tierup/hot.nupp, nupp.compiler.pe.tierup) runs on the
+-- bridge as the bundle runtime builds it. With NUPP_CORE_JIT=1 the back
+-- edges of its loops count per header (nupp.runtime.core.tiering), a hot
+-- header queues a request, the program's own compiler answers it with
+-- graph-stage code lowered by the owned backend, and the header's next back
+-- edge publishes that code and enters it. Every loop answers what the
+-- interpreter answers for it, a loop the compiler has no graph for is
+-- refused and stays interpreted, a loop in a function a loaded chunk made
+-- never asks, and without the variable nothing is asked for and nothing
+-- compiles.
+--
+-- `NUPP_PE_MEASURE=1 ./bin/nupp test petieruptest` also times the loops of
+-- tests/compiler/pe/tierup/measure.nupp both ways and writes
+-- build/pe-tierup-measure.md. Run it alone on a quiet machine.
+local test = require("assert")
+local paths = require("helpers.paths")
+local fs = require("nupp.compiler.fs")
+local sharedcache = require("nupp.core.sharedcache")
+local guestbuild = require("nupp.core.guestbuild")
+local shim = require("nupp.core.guestshim")
+local writer = require("nupp.core.guestartifact")
+local transport = require("nupp.core.transportbundle")
+local service = require("nupp.compiler.vm.nativeservice")
+local nativegraph = require("nupp.compiler.vm.nativegraph")
+local corebytecode = require("nupp.compiler.vm.corebytecode")
+local selector = require("nupp.compiler.s0.select")
+local coreform = require("nupp.compiler.pe.coreform")
+local handlers = require("nupp.compiler.pe.handlers")
+local graphstage = require("nupp.compiler.pe.graphstage")
+local background = require("nupp.compiler.pe.background")
+local tierup = require("nupp.compiler.pe.tierup")
+local M = {}
+
+local MEASURE = os.getenv("NUPP_PE_MEASURE") == "1"
+local REPORT = paths.root .. "/build/pe-tierup-measure.md"
+
+local function quote(value)
+    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+end
+
+local function write(path, bytes)
+    local file = assert(io.open(path, "wb"))
+    file:write(bytes)
+    file:close()
+end
+
+local function read(path)
+    local file = io.open(path, "rb")
+    if not file then
+        return nil
+    end
+    local bytes = file:read("a")
+    file:close()
+
+    return bytes
+end
+
+local function shellRun(command)
+    local pipe = assert(io.popen(command .. " 2>&1; echo status=$?"))
+    local text = pipe:read("a")
+    pipe:close()
+    local status = tonumber(text:match("status=(%d+)%s*$"))
+
+    return status, (text:gsub("status=%d+%s*$", ""))
+end
+
+local function arm64()
+    local status, text = shellRun("uname -m")
+
+    return status == 0 and (text:match("arm64") or text:match("aarch64")) ~= nil
+end
+
+local function bridge()
+    local given = os.getenv("NUPP_CORE_BRIDGE")
+    if given then
+        return given
+    end
+    local status, output = shellRun("sh " .. quote(paths.root .. "/scripts/core-bridge"))
+    assert(status == 0, "bridge build failed: " .. output)
+
+    return assert(output:match("([^\r\n]+)\r?\n?$")) .. "/nupp-core"
+end
+
+local SCRATCH = 1048576
+-- The opcodes a compiled loop holds. Every other instruction is an exit to
+-- the interpreter.
+local COMPILED = {
+    "K",
+    "Move",
+    "Nil",
+    "Not",
+    "Add",
+    "Sub",
+    "Mul",
+    "Mod",
+    "Lt",
+    "Le",
+    "Eq",
+    "Jmp",
+    "JmpIf",
+    "JmpIfNot",
+    "GetCell"
+}
+local BRANCHES = {"Jmp", "JmpIf", "JmpIfNot"}
+-- The runtime modules, and the one function, whose leaf graphs are inlined
+-- into the handlers that call them.
+local INLINED = {
+    ["nupp.runtime.core.guestarith"] = true,
+    ["nupp.runtime.core.coreintegers"] = true,
+    ["nupp.runtime.core.guestops.cellHeader"] = true
+}
+
+local function opcode(name)
+    return corebytecode.describe(name).id
+end
+
+local function calleeOf(declaration)
+    return tostring(declaration.moduleName) .. "." .. tostring(declaration.name)
+end
+
+-- Each call `visit` is given of the calls native graph `g` makes: the
+-- callee's declaration.
+local function eachCall(g, visit)
+    for _, b in ipairs(g.blocks) do
+        for at, op in ipairs(b.op) do
+            if op == "NativeLeafCall" or op == "NativeHelperCall" then
+                visit(b.args[at][1])
+            end
+        end
+    end
+end
+
+local runtime
+
+-- The runtime's unit session, the handler graph of each compiled opcode
+-- with its helpers inlined, and what each function those graphs call can do
+-- to memory: one build's work, shared by the tests here.
+local function derived()
+    if runtime then
+        return runtime
+    end
+    local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
+    local build = service.buildUnits(fixtures, roots, handlerRoots)
+    local path = paths.root .. "/src/" .. handlers.STEP_MODULE:gsub("%.", "/") .. ".nupp"
+    local step = coreform.desugar(build.session.tree(handlers.STEP_MODULE).root, path)
+    local made = {}
+
+    local function leaf(declaration)
+        local key = calleeOf(declaration)
+        if made[key] == nil then
+            local ok, g = pcall(function()
+                local module = build.session.module(declaration.moduleName)
+                local owner = module.exports[declaration.name] or module.functions[declaration.name]
+
+                return nativegraph.compile(owner, service.options(build.catalog, owner))
+            end)
+            made[key] = ok and g or false
+        end
+
+        return made[key] or nil
+    end
+
+    local function resolve(declaration)
+        if INLINED[declaration.moduleName] or INLINED[calleeOf(declaration)] then
+            return leaf(declaration)
+        end
+
+        return nil
+    end
+
+    local graphs, effects = {}, {}
+    for _, name in ipairs(COMPILED) do
+        local code = opcode(name)
+        local g = graphstage.inline(handlers.derive(step, code, build).graph, resolve)
+        graphs[code] = g
+        eachCall(g, function(declaration)
+            local key = calleeOf(declaration)
+            if effects[key] == nil then
+                local callee = leaf(declaration)
+                effects[key] = callee and graphstage.summarize(callee) or false
+            end
+        end)
+    end
+
+    local function constants(module)
+        return coreform.exportedConstants(build.session.tree(module).root)
+    end
+
+    runtime = {
+        graphs = graphs,
+        effects = effects,
+        context = constants("nupp.runtime.core.context"),
+        tiering = constants("nupp.runtime.core.tiering")
+    }
+
+    return runtime
+end
+
+-- How far below the context's arena base `code` and what it calls spill, as
+-- the link measures a call chain (nupp.core.link), or nil for a chain that
+-- calls a function the link does not hold.
+local function height(code, functions, seen)
+    if seen[code] ~= nil then
+        return seen[code] or nil
+    end
+    seen[code] = false
+    local frame = code.frameBytes
+    local extent = frame
+    for at, kind in ipairs(code.fixupKind) do
+        if kind == selector.B26 or kind == selector.BL26 then
+            local callee = functions[code.fixupName[at]]
+            local child = callee and height(callee, functions, seen)
+            if not child then
+                return nil
+            end
+            extent = math.max(extent, child + (kind == selector.BL26 and frame or 0))
+        end
+    end
+    seen[code] = extent
+
+    return extent
+end
+
+-- `words`, each four little-endian bytes.
+local function wordBytes(words)
+    local parts = {}
+    for index, word in ipairs(words) do
+        parts[index] = string.char(word & 255, (word >> 8) & 255, (word >> 16) & 255, (word >> 24) & 255)
+    end
+
+    return table.concat(parts)
+end
+
+-- The program at `fixture`, a path under the checkout without its `.nupp`,
+-- as the bundle the bridge runs with the bundle runtime, and the kit its
+-- compiler needs for that runtime (nupp.compiler.pe.tierup): the handler
+-- graphs, and where the linked runtime has what their code calls.
+local function program(fixture, chunk)
+    local case = guestbuild.declareProgram(fixture)
+    -- A chunk compiles before the runtime's selection, as the guest
+    -- runner's do.
+    local chunkProgram = chunk and guestbuild.chunk(paths.root .. "/" .. chunk, guestbuild.version(case))
+    -- As the producer makes a bundle of the bundle runtime
+    -- (nupp.core.guestprogramproducer), with the link kept: the kit names
+    -- places in it.
+    local source = guestbuild.guest(case, "normal", sharedcache.directory("kernels"), false)
+    assert(#source.chunks == 0, "the program carries no binary chunks")
+    local output = shim.build(source, source.selected, SCRATCH)
+    local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
+    local bundle = transport.encode("aarch64", output.entry, wordBytes(output.words), packed.bytes, SCRATCH, 1)
+    local r = derived()
+    local symbols, heights, seen = {}, {}, {}
+    for _, g in pairs(r.graphs) do
+        eachCall(g, function(declaration)
+            local name = calleeOf(declaration)
+            local code = source.selected[name]
+            local at = output.named[name]
+            local spills = code and height(code, source.selected, seen)
+            if at and spills then
+                symbols[name], heights[name] = at, spills
+            end
+        end)
+    end
+    local branches = {}
+    for _, name in ipairs(BRANCHES) do
+        branches[opcode(name)] = true
+    end
+    local jmp = opcode("Jmp")
+    local kit = {
+        graphs = r.graphs,
+        effects = r.effects,
+        units = {handlers.STEP_MODULE},
+        branches = branches,
+        dispatch = r.context.DISPATCH_TABLE.value,
+        templates = r.context.TEMPLATES.value,
+        record = {
+            pc = r.tiering.RECORD_PC.value,
+            code = r.tiering.RECORD_CODE.value,
+            count = r.tiering.RECORD_COUNT.value,
+            context = r.tiering.RECORD_CONTEXT.value,
+            answer = r.tiering.RECORD_ANSWER.value,
+            answerBytes = r.tiering.RECORD_ANSWER_BYTES.value
+        },
+        refused = r.tiering.REFUSED.value,
+        anchor = {opcode = jmp, offset = output.dispatch[jmp + 1]},
+        symbols = symbols,
+        heights = heights,
+        extent = output.callBytes,
+        options = {speculate = true}
+    }
+
+    return bundle, kit, chunkProgram and writer.chunk(chunkProgram, source.scopes)
+end
+
+-- One run of the bundle at `dir`: its status, its result word (nil when it
+-- published none), what it wrote, and the counters it printed (nil when
+-- absent): `compiled` and `entered` are the runtime's, `answered` the
+-- program's compiler's.
+local function run(tool, dir, jit, options)
+    write(dir .. "/in.bin", "")
+    os.remove(dir .. "/out.bin")
+    local status, text = shellRun(
+        (
+            "%s GC_STATS=1 NUPP_TIERUP_KIT=%s NUPP_TIERUP_CHUNK=%s %s %s %s %s %s"
+        ):format(
+            jit and "env NUPP_CORE_JIT=1" or "env -u NUPP_CORE_JIT",
+            quote(dir .. "/" .. (options and options.kit or "kit.bin")),
+            quote(dir .. "/loaded.chunk"),
+            options and options.environment or "",
+            quote(tool),
+            quote(dir .. "/program.bundle"),
+            quote(dir .. "/in.bin"),
+            quote(dir .. "/out.bin")
+        )
+    )
+    local out = read(dir .. "/out.bin")
+    local result
+    if out and #out == 8 then
+        result = 0
+        for at = 8, 1, -1 do
+            result = (result << 8) | out:byte(at)
+        end
+    end
+    local refusals = {}
+    for why in text:gmatch("tierup refused: ([^\n]*)") do
+        refusals[#refusals + 1] = why
+    end
+    local loops = {}
+    local asked = {}
+    for name, count, of in text:gmatch("tierup loops of (%S+) (%d+) of (%d+)") do
+        loops[name], asked[name] = tonumber(count), tonumber(of)
+    end
+
+    return {
+        status = status,
+        result = result,
+        text = text,
+        compiled = tonumber(text:match("gc jitcode (%d+)")),
+        entered = tonumber(text:match("gc jitenter (%d+)")),
+        answered = tonumber(text:match("tierup compiled (%d+)")),
+        refusals = refusals,
+        loops = loops,
+        asked = asked
+    }
+end
+
+local function directory()
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(fs.mkdir(dir))
+
+    return dir
+end
+
+-- A directory that holds `fixture` built: `program.bundle`, `kit.bin`, and
+-- `lib`, where a bundle loads libffi from for its `cdef` calls
+-- (`nupp.runtime.core.foreignabi`). Answers it with the kit.
+local function staged(fixture, chunk)
+    local bundle, kit, chunkBytes = program(fixture, chunk)
+    local dir = directory()
+    write(dir .. "/program.bundle", bundle)
+    write(dir .. "/kit.bin", background.encode(kit))
+    if chunkBytes then
+        write(dir .. "/loaded.chunk", chunkBytes)
+    end
+    local status, output = shellRun("sh " .. quote(paths.root .. "/scripts/native-libraries") .. " libffi")
+    assert(status == 0, "libffi did not build: " .. output)
+    local prefix = assert(output:match("([^\r\n]+)\r?\n?$"))
+    assert(fs.mkdir(dir .. "/lib"))
+    assert(fs.copyFile(prefix .. "/lib/libnuppffi", dir .. "/lib/libnuppffi"), "cannot stage libffi")
+
+    return dir, kit
+end
+
+local function discard(dir, names)
+    for _, name in ipairs(names) do
+        os.remove(dir .. "/" .. name)
+    end
+    os.remove(dir .. "/lib/libnuppffi")
+    os.remove(dir .. "/lib")
+    os.remove(dir)
+end
+
+local function supported()
+    return arm64() and package.config:sub(1, 1) ~= "\\"
+end
+
+-- A program of 16-byte instructions: an opcode, then a branch's signed
+-- displacement in its second word.
+local function instructions(list)
+    local out = {}
+    for i, each in ipairs(list) do
+        local d = (each[2] or 0) & 0xffffffff
+        out[i] = string.char(each[1], 0, 0, 0, d & 255, (d >> 8) & 255, (d >> 16) & 255, d >> 24) .. string.rep("\0", 8)
+    end
+
+    return table.concat(out)
+end
+
+-- The loop a header has is the instructions up to its last back edge.
+function M.aLoopEndsAtItsLastBackEdge()
+    local branches = {[9] = true, [10] = true}
+    -- 0: nop; 1: header; 2: branch back to 1; 3: nop; 4: branch back to 1;
+    -- 5: branch back to 3; 6: branch forward.
+    local code = instructions({{1}, {1}, {10, -2}, {1}, {9, -4}, {9, -3}, {9, 0}})
+    test.eq(tierup.lastBackEdge(code, 7, 1, branches), 4)
+    test.eq(tierup.lastBackEdge(code, 7, 3, branches), 5)
+    test.eq(tierup.lastBackEdge(code, 7, 0, branches), nil, "nothing branches to the first instruction")
+    test.eq(tierup.lastBackEdge(code, 7, 5, branches), nil, "a later header has no edge behind it")
+end
+
+-- A graph loops when a block reaches itself.
+function M.aGraphLoopsWhenABlockReachesItself()
+    local function g(edges)
+        local blocks = {}
+        for i, targets in ipairs(edges) do
+            local list = {}
+            for k, target in ipairs(targets) do
+                list[k] = {target = target, args = {}}
+            end
+            blocks[i] = {term = {kind = #list > 0 and "jump" or "dispatch", edges = list}}
+        end
+
+        return {blocks = blocks}
+    end
+
+    test.eq(tierup.loops(g({{2}, {3}, {}})), false)
+    test.eq(tierup.loops(g({{2, 3}, {4}, {4}, {}})), false, "a join is no loop")
+    test.eq(tierup.loops(g({{2}, {3}, {2}})), true)
+    test.eq(tierup.loops(g({{2}, {2, 3}, {}})), true, "a block that branches to itself")
+end
+
+-- The compiler refuses what it cannot compile soundly, before it maps a
+-- page: a header whose opcode has no graph, a header nothing branches back
+-- to, a call the kit does not place and a frame past the handlers'.
+function M.theCompilerRefusesWhatItDoesNotHold()
+    if not supported() then
+        return
+    end
+    local r = derived()
+    local jmp, move, ret = opcode("Jmp"), opcode("Move"), opcode("Ret")
+    local kit = {
+        graphs = r.graphs,
+        effects = r.effects,
+        branches = {[jmp] = true},
+        dispatch = r.context.DISPATCH_TABLE.value,
+        templates = r.context.TEMPLATES.value,
+        symbols = {},
+        heights = {},
+        extent = 1 << 20,
+        options = {speculate = true}
+    }
+    eachCall(r.graphs[jmp], function(declaration)
+        kit.symbols[calleeOf(declaration)], kit.heights[calleeOf(declaration)] = 0, 64
+    end)
+    local loop = instructions({{move}, {jmp, -2}})
+    local made, why = tierup.compile(kit, loop, 2, 0)
+    test(made ~= nil, "a loop of a move compiles: " .. tostring(why))
+    test.eq(made.last, 1)
+    test(#made.code.words > 0, "it has code")
+
+    local function refusal(code, count, header, with)
+        local changed = {}
+        for k, v in pairs(kit) do
+            changed[k] = v
+        end
+        for k, v in pairs(with or {}) do
+            changed[k] = v
+        end
+        local answer, reason = tierup.compile(changed, code, count, header)
+        test.eq(answer, nil, "refused")
+
+        return reason
+    end
+
+    test.contains(refusal(instructions({{ret}, {jmp, -2}}), 2, 0), "no handler graph")
+    test.contains(refusal(instructions({{move}, {jmp, 0}}), 2, 0), "no back edge")
+    test.contains(refusal(loop, 2, 2), "outside the function")
+    -- Without speculation the back edge's charge is a call in the loop.
+    test.contains(refusal(loop, 2, 0, {symbols = {}, options = {}}), "does not place")
+    test.contains(refusal(loop, 2, 0, {extent = 16, options = {}}), "past the handlers'")
+end
+
+function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
+    if not supported() then
+        return
+    end
+    local dir = staged("tests/compiler/pe/tierup/hot", "tests/compiler/pe/tierup/loaded")
+    local tool = bridge()
+    local interpreted, tiered = run(tool, dir, false), run(tool, dir, true)
+    test.eq(interpreted.status, 0, "interpreted: " .. interpreted.text)
+    test.eq(tiered.status, 0, "tiered: " .. tiered.text)
+    test(interpreted.result ~= nil, "the program answers")
+    test.eq(tiered.result, interpreted.result, "the two ways agree: " .. tiered.text)
+    -- The low bits count the loops whose later runs repeated the first.
+    test.eq(interpreted.result & 15, 13, "every interpreted loop repeats itself")
+    test.eq(tiered.result & 15, 13, "every tiered loop repeats itself: " .. tiered.text)
+    test.eq(interpreted.compiled, nil, "nothing counts without NUPP_CORE_JIT=1")
+    test.eq(interpreted.answered, nil, "nothing is asked for without NUPP_CORE_JIT=1")
+    -- The programs whose loops are of opcodes the kit has graphs for get
+    -- code; the others leave the kit on every turn or at the header, and
+    -- `loaded`'s loop, which a loaded chunk made, never asks.
+    local compiles = {
+        integers = true,
+        floats = true,
+        branches = true,
+        nested = true,
+        early = true,
+        texts = true,
+        counted = true
+    }
+    for _, name in ipairs({
+        "integers",
+        "floats",
+        "branches",
+        "nested",
+        "wraps",
+        "mixed",
+        "early",
+        "calls",
+        "tables",
+        "texts",
+        "counted",
+        "refused",
+        "loaded"
+    }) do
+        local count = tiered.loops[name]
+        test(count ~= nil, name .. " says how many of its loops got code: " .. tiered.text)
+        test.eq(
+            (count or 0) > 0,
+            compiles[name] == true,
+            name .. " gets code only where the kit holds its loop: " .. tiered.text
+        )
+    end
+    test.eq(tiered.asked.loaded, 0, "a loaded chunk's loop asks for nothing: " .. tiered.text)
+    -- The compiler's own loops claim most of the header records before
+    -- `nested` runs: both its loops still find one.
+    test.eq(tiered.asked.nested, 2, "nested asks for both its loops: " .. tiered.text)
+    test((tiered.answered or 0) >= 7, "the compiler answers the hot loops with code: " .. tiered.text)
+    test.eq(tiered.compiled, tiered.answered, "the runtime publishes what the compiler answered: " .. tiered.text)
+    test((tiered.entered or 0) > 1000, "later back edges enter the code: " .. tiered.text)
+    local refused = {}
+    for _, why in ipairs(tiered.refusals) do
+        refused[why] = true
+    end
+    test(refused["the header's opcode has no handler graph"], "a header with no graph is refused: " .. tiered.text)
+    test(refused["no loop is left in the code"], "a loop that leaves on every turn is refused: " .. tiered.text)
+    discard(dir, {"program.bundle", "kit.bin", "loaded.chunk", "in.bin", "out.bin"})
+end
+
+-- The loops of tests/compiler/pe/tierup/measure.nupp, timed interpreted
+-- and tiered up by the program itself. Only under NUPP_PE_MEASURE=1.
+function M.measuredLoops()
+    if not MEASURE or not supported() then
+        return
+    end
+    local dir, kit = staged("tests/compiler/pe/tierup/measure")
+    local tool = bridge()
+    local rows = {
+        "| loop | iterations | interpreted ns | tiered ns | tiered, integers ns | interpreted / tiered | compile ms |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"
+    }
+    local runs = {}
+    for _, variant in ipairs({{"plain", {speculate = true}}, {"integers", {speculate = true, integers = true}}}) do
+        kit.options = variant[2]
+        write(dir .. "/" .. variant[1] .. ".bin", background.encode(kit))
+        local best = {}
+        for _ = 1, 3 do
+            local r = run(tool, dir, true, {kit = variant[1] .. ".bin"})
+            test.eq(r.status, 0, r.text)
+            for name, iterations, cold, hot, compile in r.text:gmatch(
+                "measure (%S+) (%d+) ([%d.]+) ([%d.]+) ([%d.]+)"
+            ) do
+                local row = best[name] or {iterations = tonumber(iterations), cold = math.huge, hot = math.huge}
+                row.cold = math.min(row.cold, tonumber(cold))
+                row.hot = math.min(row.hot, tonumber(hot))
+                row.compile = tonumber(compile)
+                best[name] = row
+            end
+        end
+        runs[variant[1]] = best
+    end
+    local names = {}
+    for name in pairs(runs.plain) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        local plain, integers = runs.plain[name], runs.integers[name]
+        rows[
+            #rows + 1
+        ] = (
+            "| %s | %d | %.2f | %.2f | %.2f | %.2f | %.0f |"
+        ):format(
+            name,
+            plain.iterations,
+            plain.cold,
+            plain.hot,
+            integers and integers.hot or 0,
+            plain.cold / plain.hot,
+            plain.compile
+        )
+    end
+    discard(dir, {"program.bundle", "kit.bin", "plain.bin", "integers.bin", "in.bin", "out.bin"})
+    write(REPORT, table.concat(rows, "\n") .. "\n")
+    io.stderr:write(table.concat(rows, "\n"), "\n")
+    test(#names > 0, "the program measured its loops")
+end
+
+return M

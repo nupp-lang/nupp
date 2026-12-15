@@ -4159,6 +4159,11 @@ end
 -- points the loader somewhere and does not put it back changes where the next
 -- piece's modules come from, which is the same defect wearing a different hat.
 local laneBaseline = nil
+
+-- The globals that hold the handles of io's process and file modules
+-- (io.internal.process, io.internal.portablefile), kept as runtime state is.
+local RUNTIME_REGISTRIES = {__nuppProcessHandles = true, __nuppFileHandles = true}
+
 if queueDir then
     local function copyTable(value)
         local copied = {}
@@ -4214,9 +4219,15 @@ restoreLane = function()
     -- discarding it strands them: the timer kept a source registered in a
     -- suspension state nothing reads any more, and the next suite to sleep was
     -- told no readiness source was registered.
+    --
+    -- The handle registries are the same kind of state. The process and file
+    -- modules make theirs on first use and keep a reference; `io.type` and
+    -- `io.close` find a handle through the global. Discarding it left a lane's
+    -- later process handles unknown to both: `io.type` answered nil, and
+    -- `io.close` refused the handle as not a FILE*.
     local runtimeState = {}
     for key, item in pairs(_G) do
-        if type(key) == "string" and key:sub(1, 18) == "\0nupp:local-state:" then
+        if type(key) == "string" and (key:sub(1, 18) == "\0nupp:local-state:" or RUNTIME_REGISTRIES[key]) then
             runtimeState[key] = item
         end
     end

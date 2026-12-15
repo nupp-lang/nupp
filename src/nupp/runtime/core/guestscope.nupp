@@ -249,12 +249,30 @@ export struct Services
     allocationSites: uint64
     allocationDispatch: uint64
     -- The code tier-up publishes (compiledcode, its owners rooted from the
-    -- heap's opening on), or 0.
+    -- heap's opening on), or 0; and tier-up's state (`tiering`): JIT_UNASKED,
+    -- JIT_OFF, or a mapped Tiering and its mapped bytes, which close unmaps.
     codes: uint64
+    jit: uint64
+    jitbytes: uint64
 end
+
+--- Services.jit before tier-up asks the bridge for the JIT, and once it
+--- found it off (nupp.runtime.core.tiering).
+export const JIT_UNASKED: uint64 = 0ULL
+
+export const JIT_OFF: uint64 = 1ULL
 
 --- The pieces of code tier-up may publish at once.
 export const CODE_SLOTS: uint64 = 256ULL
+
+--- What tier-up keeps (nupp.runtime.core.tiering): how many loops it has
+--- code for and how many back edges entered compiled code, then where its
+--- header records are in its mapping.
+export struct Tiering
+    compiled: uint64
+    entered: uint64
+    headers: uint64
+end
 
 export const FAULT_ARITH: uint64 = 1ULL
 export const FAULT_MODZERO: uint64 = 2ULL
@@ -330,6 +348,8 @@ export function prepare(base: voidptr, bytes: uint64): uint64
     native.store64(services, native.fieldOffset<Services>("allocationSites"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("allocationDispatch"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("codes"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("jit"), JIT_UNASKED)
+    native.store64(services, native.fieldOffset<Services>("jitbytes"), 0ULL)
 
     return native.address(services)
 end
@@ -598,6 +618,14 @@ export function close(services: voidptr): nil
             compiled.freeAll(codes)
             native.store64(services, native.fieldOffset<Services>("codes"), 0ULL)
         end
+        local jit = native.load64(services, native.fieldOffset<Services>("jit"))
+        if jit > JIT_OFF then
+            local t = native.pointer(jit)
+            gcstats.tiering(
+                native.load64(t, native.fieldOffset<Tiering>("compiled")),
+                native.load64(t, native.fieldOffset<Tiering>("entered"))
+            )
+        end
         local metrics = h.allocationMetrics
         if metrics ~= nil then
             local profile = metrics.sites
@@ -623,6 +651,15 @@ export function close(services: voidptr): nil
     native.store64(services, native.fieldOffset<Services>("heap"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("arena"), 0ULL)
     releaseStacks(services)
+    if native.load64(services, native.fieldOffset<Services>("jit")) > JIT_OFF then
+        -- No request still queued names a record of the mapping.
+        compiled.forget(
+            native.load64(services, native.fieldOffset<Services>("jit")),
+            native.load64(services, native.fieldOffset<Services>("jitbytes"))
+        )
+        unmapEntry(services, native.fieldOffset<Services>("jit"))
+    end
+    native.store64(services, native.fieldOffset<Services>("jit"), JIT_UNASKED)
     unmapEntry(services, native.fieldOffset<Services>("calls"))
     unmapEntry(services, native.fieldOffset<Services>("fields"))
     unmapEntry(services, native.fieldOffset<Services>("constants"))

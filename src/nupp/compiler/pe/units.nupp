@@ -2,9 +2,10 @@
 The partial evaluator's lowering of the runtime's native units
 (specs/todo/compiler/partial-evaluation-compiler.md, Migration): every unit
 of the runtime is built by the evaluator, and one it refuses is an error
-that names the unit. Only a unit of a closed final frame construction
-(nupp.compiler.vm.nativeframecontract), whose calls the native profile's
-`emit` keeps for the frame proof, is `functiongraph`'s.
+that names the unit. A unit of a closed final frame construction
+(nupp.compiler.vm.nativeframecontract) is the evaluator's too: the producer
+keeps each call the evaluator emits by its block and place, and takes the
+calls again once the builder has laid the graph out.
 
 A unit is a checked function of a sealed unit session
 (nupp.compiler.vm.nativeunit), lowered with the native profile
@@ -79,7 +80,6 @@ local evaluate = require("nupp.compiler.pe.evaluate")
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graphs = require("nupp.compiler.vm.graph")
-local lower = require("nupp.compiler.vm.lower")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
 local physical = require("nupp.compiler.vm.nativephysical")
@@ -89,11 +89,8 @@ local unit = require("nupp.compiler.vm.nativeunit")
 --- The path a unit the evaluator built took.
 export const EVALUATOR = "evaluator"
 
---- The path a unit of a closed final frame construction took.
+--- The path no unit takes now, which the summary still counts.
 export const FUNCTIONGRAPH = "functiongraph"
-
--- Why the evaluator builds no unit of a closed final frame construction.
-const FINAL_FRAME = "unsupported final frame construction"
 
 --- Bumped when the summary's shape or meaning changes.
 export const FORMAT = "nupp-evaluator-units/1"
@@ -374,7 +371,15 @@ local function recorded(d: any, block: any, op: string, args: any, site: any): n
     if node == nil and site ~= nil and pcall(unit.occurrence, d.owner, site) then
         node = site
     end
-    service.recordArena({g = d.g, block = block}, node or d.owner.body, op, args)
+    if d.records then
+        service.recordArena({g = d.g, block = block}, node or d.owner.body, op, args)
+    end
+    if d.final and node ~= nil then
+        -- A closed final frame construction keeps each call by its block and
+        -- place, as the native profile's `emit` keeps it for `functiongraph`;
+        -- the builder's own operations are no calls.
+        finalframe.record({g = d.g, fn = d.owner, block = block}, node, op, args)
+    end
 end
 
 -- Whether `why`, raised under a hook of the native profile, is the
@@ -491,7 +496,7 @@ local function hooks(d: any): any
         return (written.kind == "name" or written.kind == "dotIndex") and (kind == "int64" or kind == "uint64")
     end
     made.merged = physical.copyValue
-    if d.records then
+    if d.records or d.final then
         made.emitted = function(block: any, op: string, args: any, site: any): nil
             recorded(d, block, op, args, site)
         end
@@ -868,7 +873,6 @@ export function evaluated(owner: any, options: any, profile: any): any
     local abi = options.abi or owner.nativeABI
     need(abi == "leaf" or abi == "handler", "unsupported " .. tostring(abi) .. " ABI unit")
     local handler = abi == "handler"
-    need(not finalframe.issues(owner), FINAL_FRAME)
     -- The native profile lowers no numeric `for`, so `functiongraph` builds
     -- no unit that writes one.
     local counted = numericFor(owner.body, {})
@@ -901,6 +905,9 @@ export function evaluated(owner: any, options: any, profile: any): any
     local d: any = {
         g = g,
         records = records,
+        -- A unit of a closed final frame construction, whose calls the
+        -- producer keeps (`nativeframecontract.record`).
+        final = finalframe.issues(owner),
         handler = handler,
         options = options,
         owners = held.owners,
@@ -974,6 +981,9 @@ export function evaluated(owner: any, options: any, profile: any): any
             if records then
                 service.closeGraph(done)
             end
+            -- The calls a final frame construction kept, as the laid out
+            -- graph holds them, before `finish` seals it.
+            finalframe.settle(done)
             nativegraph.finish({g = done, fn = owner})
         end
     })
@@ -1006,15 +1016,8 @@ end
 --- The graph of unit `owner` under `options` and native `profile`: the
 --- evaluator's. A unit the evaluator refuses is an error that names the
 --- unit and says why, since nothing else builds a unit of the runtime, and
---- what the evaluator raises that is no refusal is raised as it is. A unit
---- of a closed final frame construction is `functiongraph`'s, which raises
---- what it refuses.
+--- what the evaluator raises that is no refusal is raised as it is.
 export function graph(owner: any, options: any, profile: any): any
-    if finalframe.issues(owner) then
-        routes[owner] = "evaluate: " .. FINAL_FRAME
-
-        return lower.functionGraph(owner, options, profile)
-    end
     local ok, g = pcall(evaluated, owner, options, profile)
     if ok then
         routes[owner] = true
