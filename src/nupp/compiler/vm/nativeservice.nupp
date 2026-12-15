@@ -17,43 +17,8 @@ local unmanaged: any = setmetatable({}, {__mode = "k"})
 local managedResults: any = setmetatable({}, {__mode = "k"})
 local managedPlans: any = setmetatable({}, {__mode = "k"})
 local managedRows: any = setmetatable({}, {__mode = "k"})
-local allowed = {
-    ["nupp.runtime.vm.arena"] = true,
-    ["nupp.runtime.vm.allocationsites"] = true,
-    ["nupp.runtime.vm.heap"] = true,
-    ["nupp.runtime.vm.collector"] = true,
-    ["nupp.runtime.vm.marking"] = true,
-    ["nupp.runtime.vm.gcweak"] = true,
-    ["nupp.runtime.vm.gcfinal"] = true,
-    ["nupp.runtime.vm.childwalk"] = true,
-    ["nupp.runtime.vm.objectwalk"] = true,
-    ["nupp.runtime.vm.values"] = true,
-    ["nupp.runtime.vm.objectconstruct"] = true,
-    ["nupp.runtime.vm.backing"] = true,
-    ["nupp.runtime.vm.weakentries"] = true,
-    ["nupp.runtime.vm.weakindex"] = true,
-    ["nupp.runtime.vm.objectweak"] = true,
-    ["nupp.runtime.vm.objecthash"] = true,
-    ["nupp.runtime.vm.objecttable"] = true,
-    ["nupp.runtime.core.pagemappings"] = true,
-    ["nupp.runtime.core.servicescope"] = true,
-    ["nupp.runtime.core.resourcejournal"] = true,
-    ["nupp.runtime.core.hostfiles"] = true,
-    ["nupp.runtime.core.hostpoll"] = true,
-    ["nupp.runtime.core.hostuv"] = true,
-    ["nupp.runtime.core.hostpages"] = true,
-    ["nupp.runtime.core.hostentropy"] = true,
-    ["nupp.runtime.core.hostarguments"] = true,
-    ["nupp.runtime.core.hostclock"] = true,
-    ["nupp.runtime.core.hostprocess"] = true,
-    ["nupp.runtime.core.hostc"] = true,
-    ["nupp.runtime.core.cellservice"] = true,
-    ["nupp.runtime.core.heapentry"] = true,
-    ["nupp.runtime.core.rootentry"] = true,
-    ["nupp.runtime.core.frameroots"] = true,
-    ["nupp.runtime.core.frames"] = true,
-    ["nupp.runtime.core.arena"] = true
-}
+-- The modules of the reviewed service closure, the `paths` below.
+local allowed: {[string]: boolean} = {}
 -- Test units (buildUnits) add their own fixture modules for one build.
 local unitModules: {[string]: boolean} = {}
 local rawOwners = {["nupp.runtime.core.pagemappings"] = true, ["nupp.runtime.core.servicescope"] = true}
@@ -3807,8 +3772,25 @@ local paths = {
     {"nupp.runtime.core.rootentry", "src/nupp/runtime/core/rootentry.nupp"},
     {"nupp.runtime.core.frameroots", "src/nupp/runtime/core/frameroots.nupp"},
     {"nupp.runtime.core.frames", "src/nupp/runtime/core/frames.nupp"},
-    {"nupp.runtime.core.arena", "src/nupp/runtime/core/arena.nupp"}
+    {"nupp.runtime.core.arena", "src/nupp/runtime/core/arena.nupp"},
+    {"nupp.runtime.core.hostpages", "src/nupp/runtime/core/hostpages.nupp"},
+    {"nupp.runtime.core.hostfiles", "src/nupp/runtime/core/hostfiles.nupp"},
+    {"nupp.runtime.core.hostclock", "src/nupp/runtime/core/hostclock.nupp"},
+    {"nupp.runtime.core.hostprocess", "src/nupp/runtime/core/hostprocess.nupp"},
+    {"nupp.runtime.core.hostentropy", "src/nupp/runtime/core/hostentropy.nupp"},
+    {"nupp.runtime.core.hostarguments", "src/nupp/runtime/core/hostarguments.nupp"},
+    {"nupp.runtime.core.hostpoll", "src/nupp/runtime/core/hostpoll.nupp"},
+    {"nupp.runtime.core.hostuv", "src/nupp/runtime/core/hostuv.nupp"},
+    {"nupp.runtime.core.hostc", "src/nupp/runtime/core/hostc.nupp"},
+    {"nupp.runtime.core.corestrings", "src/nupp/runtime/core/corestrings.nupp"},
+    {"nupp.runtime.core.corestorage", "src/nupp/runtime/core/corestorage.nupp"},
+    {"nupp.runtime.core.coreintegers", "src/nupp/runtime/core/coreintegers.nupp"},
+    {"nupp.runtime.core.storage", "src/nupp/runtime/core/storage.nupp"},
+    {"nupp.runtime.core.sharedbacking", "src/nupp/runtime/core/sharedbacking.nupp"}
 }
+for _, source in ipairs(paths) do
+    allowed[source[1]] = true
+end
 local roots = {
     {"nupp.runtime.vm.arena", "open"},
     {"nupp.runtime.vm.arena", "openGrowable"},
@@ -3841,6 +3823,41 @@ local function read(path: string): string
     return text
 end
 
+local function sourceExists(path: string): boolean
+    local file = io.open(path, "rb")
+    if not file then
+        return false
+    end
+    file:close()
+
+    return true
+end
+
+-- Scans `requested` for the runtime modules it requires, transitively. Each
+-- module found that is not yet `seen` is passed to `found` with the module
+-- that requires it; `found` may append it to `requested` to scan it too.
+local function requireClosure(root: string, requested: any, seen: any, found: any): nil
+    local cursor = 1
+    while cursor <= #requested do
+        local text = ""
+        local file = io.open(requested[cursor].path, "rb")
+        if file then
+            text = file:read("*a") or ""
+            file:close()
+        end
+        for name in text:gmatch('require%("(nupp%.runtime%.[%w%.]+)"%)') do
+            if not seen[name] then
+                local candidate = root .. "/src/" .. name:gsub("%.", "/") .. ".nupp"
+                if sourceExists(candidate) then
+                    seen[name] = true
+                    found(name, candidate, requested[cursor].moduleName)
+                end
+            end
+        end
+        cursor = cursor + 1
+    end
+end
+
 local function reviewUnchanged(review: any): nil
     if review.unreviewed then
         return
@@ -3849,6 +3866,27 @@ local function reviewUnchanged(review: any): nil
     for path, text in pairs(review.snapshot.sources) do
         need(read(review.root .. "/" .. path) == text, "reviewed service source changed: " .. path)
     end
+end
+
+local policySources = {
+    "src/nupp/runtime/vm/os.d.nupp",
+    "src/nupp/runtime/vm/intrinsics.d.nupp",
+    "src/nupp/compiler/vm/nativeservice.nupp",
+    "src/nupp/compiler/vm/nativeos.nupp"
+}
+
+--- The checkout paths `build`'s snapshot holds: the reviewed service
+--- modules, then the policy sources.
+export function reviewedSources(): {string}
+    local result = {}
+    for _, source in ipairs(paths) do
+        result[#result + 1] = source[2]
+    end
+    for _, source in ipairs(policySources) do
+        result[#result + 1] = source
+    end
+
+    return result
 end
 
 -- Fixed producer input and fixed source closure, following the existing closed
@@ -3860,17 +3898,18 @@ export function build(): any
     local text = read(path)
     local snapshot = require("nupp.serde.internal.json.values").decode(text)
     need(snapshot.version == 1 and snapshot.target == "aarch64-apple-darwin", "service snapshot version/target")
-    local requested = {}
+    local requested, listed = {}, {}
     for index, source in ipairs(paths) do
         need(snapshot.sources[source[2]] == read(root .. "/" .. source[2]), "service source snapshot differs")
         requested[index] = {moduleName = source[1], path = root .. "/" .. source[2]}
+        listed[source[1]] = true
     end
-    for _, source in ipairs({
-        "src/nupp/runtime/vm/os.d.nupp",
-        "src/nupp/runtime/vm/intrinsics.d.nupp",
-        "src/nupp/compiler/vm/nativeservice.nupp",
-        "src/nupp/compiler/vm/nativeos.nupp"
-    }) do
+    -- The list is the runtime's service closure: a module a listed one
+    -- requires and the list lacks is refused here, by name.
+    requireClosure(root, requested, listed, function(name: string, _: string, by: string): nil
+        error("native service: the reviewed service list lacks " .. name .. ", which " .. by .. " requires", 0)
+    end)
+    for _, source in ipairs(policySources) do
         need(snapshot.sources[source] == read(root .. "/" .. source), "service policy snapshot differs")
     end
     local review = {root = root, path = path, text = text, snapshot = snapshot}
@@ -4053,16 +4092,6 @@ export function buildLinuxX64Startup(): any
     return buildX64Startup(true)
 end
 
-local function sourceExists(path: string): boolean
-    local file = io.open(path, "rb")
-    if not file then
-        return false
-    end
-    file:close()
-
-    return true
-end
-
 -- A test build: the runtime service modules plus caller-supplied fixture
 -- modules, with the given fixture functions as roots. It reviews no snapshot
 -- and is never an executable admission; the core's own code is tested, not
@@ -4088,27 +4117,10 @@ export function buildUnits(fixtures: any, rootNames: any, handlers: {[string]: b
     end
     -- Runtime modules the fixtures require, transitively, join the session so
     -- their functions can be called, under the same test-build checks.
-    local cursor = 1
-    while cursor <= #requested do
-        local text = ""
-        local file = io.open(requested[cursor].path, "rb")
-        if file then
-            text = file:read("*a") or ""
-            file:close()
-        end
-        for name in text:gmatch('require%("(nupp%.runtime%.[%w%.]+)"%)') do
-            if not seen[name] then
-                local relative = name:gsub("%.", "/") .. ".nupp"
-                local candidate = root .. "/src/" .. relative
-                if sourceExists(candidate) then
-                    seen[name] = true
-                    unitModules[name] = true
-                    requested[#requested + 1] = {moduleName = name, path = candidate}
-                end
-            end
-        end
-        cursor = cursor + 1
-    end
+    requireClosure(root, requested, seen, function(name: string, path: string, _: string): nil
+        unitModules[name] = true
+        requested[#requested + 1] = {moduleName = name, path = path}
+    end)
     local verified = unit.session(root, requested, targetTriple or "aarch64-apple-darwin", include, true)
     local entries = {}
     for _, item in ipairs(rootNames) do
