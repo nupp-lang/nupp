@@ -68,7 +68,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [nupp-text-patterns](../standard-library/nupp-text-patterns.md#design) | 3 | Patterns. |
 | [compression](../standard-library/compression.md#design) | 3 | Codec alternatives behind `bytes.compress`. |
 | [math-everyday-geometry](../standard-library/math-everyday-geometry/math-everyday-geometry.md#design) | 3 | Vectors, matrices, quaternions, transforms and bounds in `math.geometry`. |
-| [workers-and-channels](../standard-library/workers-and-channels.md#design) | 2, 3 | Worker and channel contracts the core adopts. Its channels phase lands in stage 2 and its checkpoints phase in stage 3. |
+| [workers-and-channels](../standard-library/workers-and-channels.md#design) | Any, 3 | Worker and channel contracts the core adopts. Its channels phase has no gate, and its checkpoints phase lands in stage 3. |
 | [task-queues-and-progress](../standard-library/task-queues-and-progress.md#design) | 3 | `coroutine.queue` and `coroutine.report`. |
 | [parallel-game-storage](../runtime/parallel-game-storage.md#design) | 3 | Checked partitions and VM-free jobs on the core's worker lanes. |
 | [copy-reduction](../performance/copy-reduction.md#design) | 3 | Fewer copies on the native byte paths. |
@@ -101,7 +101,7 @@ tooling work. Specs in one stage run side by side.
 | Stage | Specs | Why this place |
 | --- | --- | --- |
 | 1 | partial-evaluation-compiler, shared-incremental-compiler, edge-keyed-compile-cache, ci-reliability-and-speed, cheap-to-change | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
-| 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. nupp-table-memory builds its table operations on the core's table storage, which needs only stage 1. The `worker-core-channels` phase of workers-and-channels lands here too, so its channel stress test covers the worker lanes right after stage 1 lands the partial-evaluation compiler's background compile workers. landing-stage-2 does not wait on that phase. |
+| 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. nupp-table-memory builds its table operations on the core's table storage, which needs only stage 1. |
 | 3 | The fourteen language, library, concurrency, graphics, tooling and test pack specs, counting workers-and-channels, whose `worker-core-checkpoints` phase stays in stage 3 | None of stage 1 or 2 waits on them. |
 
 The rollout tasks below are release work, so they start now in any stage.
@@ -126,6 +126,12 @@ gate lets each first task name one spec.
 first task of a staged spec with no gate. Its work was already in review when the order was
 set, so it and `scoped-storage-task-stacks`, the task that waits on it, go
 on alongside stage 1.
+
+The `worker-core-channels` phase of workers-and-channels has no gate
+either. It stress-tests the core's worker channels, which are on
+`core-dev` now. Its test keeps running in CI, so it covers the
+partial-evaluation compiler's background compile workers once they land.
+Its `worker-core-checkpoints` phase still waits on landing-stage-2.
 
 These waits come from the specs themselves, and the stages keep them:
 
@@ -162,6 +168,9 @@ graph TD
   subgraph checks["Author checks, start now"]
     author_checks["author-checks"]
   end
+  subgraph channels["Worker channels, start now"]
+    workers_and_channels_channels["workers-and-channels channels phase"]
+  end
   subgraph stage1["Stage 1: compiler, build and CI speed"]
     partial_evaluation_compiler["partial-evaluation-compiler"]
     shared_incremental_compiler["shared-incremental-compiler"]
@@ -184,7 +193,6 @@ graph TD
     core_design_values ~~~ core_design_frames_and_calls
     core_design_collector ~~~ nupp_table_memory
   end
-  workers_and_channels_channels["workers-and-channels channels phase"]
   spec_landing_stage_2[["spec landing-stage-2"]]
   subgraph stage3["Stage 3: language, library, graphics, tooling and test packs"]
     subgraph language["Language"]
@@ -218,7 +226,6 @@ graph TD
     library ~~~ tools
   end
   stage1 --> spec_landing_stage_1 --> stage2
-  spec_landing_stage_1 --> workers_and_channels_channels
   stage2 --> spec_landing_stage_2 --> stage3
   partial_evaluation_compiler --> nupp_text_patterns
   workers_and_channels_channels --> workers_and_channels
