@@ -390,7 +390,7 @@ graph TD
   - `bench/compiler-reuse/frontend.md` records cold check plus lowering time on the self-build, clean and incremental, before and after the change. The after times are lower than `compiler-build-baseline`'s numbers, and `nupp fixpoint` stays byte-identical.
 - [x] `cold-rebuild` Reduce cold self-build time (**PHASE**)
   - Use the phase profile to reduce repeated setup, lowering, code generation or linking work. Measure against the same empty-cache workload and report progress toward 120 seconds, naming whether the runtime was generated C or owned-backend code and whether the compiler bundle ran as bytecode or as `guest-aot` code.
-  - Work that only speeds up compiling generated C is out of scope: compiled-tiers' `guest-aot` moves the compiler bundle to the owned backend and owned-runtime's `delete-cemit` removes generated C.
+  - Work that only speeds up compiling generated C is out of scope: the partial-evaluation compiler's `guest-aot` moves the compiler bundle to the owned backend and `delete-cemit` removes generated C.
   - Verify the resulting compiler and byte-identical fixpoint from the pinned seed.
 - [x] `shared-compiler-baseline` Run the compiler retention pilot (**PHASE**)
   - Isolate any known baseline defects, including the warm standalone check that accepts an invalid field rename, and use the same compiler algorithms in both routes. Measure direct calls against retained state and record whether the upper bound warrants testing transport.

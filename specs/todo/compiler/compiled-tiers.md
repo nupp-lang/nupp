@@ -63,7 +63,7 @@ graph TD
 - [ ] `graph-regalloc-speed` Make register allocation grow linearly with code size (**PHASE**)
   - [ ] `graph-regalloc-speed-allocator` Allocate registers in time about linear in code size
     - `bench/jit/results.md` records the compile time of each pass for each loop `petieruptest` compiles at run time, measured on one host with the compiler running as bytecode, before and after the change.
-    - Register allocation (`nupp.compiler.s0.allocate`) takes time about linear in the size of the code it allocates, which a table of allocation time against instruction count in `bench/jit/results.md` shows, and on the `toggle`, `moves`, `branchy`, `sum`, `narrow` and `floats` loops it is no longer the pass that takes the longest.
+    - Register allocation (`nupp.compiler.s0.allocate`) takes time about linear in the size of the code it allocates, which a table of allocation time against instruction count in `bench/jit/results.md` shows, and on the `toggle`, `moves`, `branchy`, `sum`, `narrow` and `floats` loops another pass takes the longest.
     - Each loop's compiled code runs no slower than before the change, and `nupp fixpoint` stays byte-identical.
     - Tests of the allocator are direct in-process calls.
 - [ ] `graph-background-jit` Compile hot functions in the background (**PHASE**)
@@ -98,4 +98,4 @@ graph TD
     - Validate on-stack entry, invalidation and recovery.
     - A test enters compiled code at a loop back edge of a running interpreter frame, invalidates it, and recovers to the interpreter at the same pc with the same frame values.
   - [ ] `jit-goals` Measure the JIT and ahead-of-time code against the performance goals
-    - `bench/jit/results.md` records the warmed typed workloads the runtime plan names, JIT-compiled and built ahead of time, beside `clang -O2` builds of the same algorithms and at least one production JIT for a statically typed managed language and one for a dynamic language, each named with its version, and names the cause of each gap against the [performance goals](#performance-goals).
+    - `bench/jit/results.md` records the warmed typed workloads the runtime plan names, JIT-compiled and built ahead of time, beside `clang -O2` builds of the same algorithms and at least one production JIT for a statically typed managed language and one for a dynamic language, each named with its version, and names the cause of each gap against the [performance goals](partial-evaluation-compiler.md#performance-goals).
