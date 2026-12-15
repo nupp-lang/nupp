@@ -118,8 +118,9 @@ jobs:
       - name: Create the pre-release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
         run: |
           ls -l assets
-          gh release create "${{ inputs.release_tag }}" assets/* --repo "$GITHUB_REPOSITORY" --prerelease \
-            --target "$GITHUB_SHA" --title "${{ inputs.release_tag }} (Linux SDL3 library)" \
+          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --prerelease \
+            --target "$GITHUB_SHA" --title "$TAG (Linux SDL3 library)" \
             --notes "SDL3 built from the source archive pinned in scripts/sdl3.pins.json by the SDL3 workflow, run $GITHUB_RUN_ID."
