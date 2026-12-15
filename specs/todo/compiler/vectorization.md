@@ -3,16 +3,13 @@ category: Compiler
 projected: true
 ---
 
-# Vectors and GPU kernels
+# Vectorization
 
 ## Design
 
-This work adds vector operations to the graph stage and the owned backend,
-and rebuilds the GPU kernel emitter. The stages are E6 of the
+This work adds vector operations to the graph stage and the owned backend.
+It is E6 of the
 [owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#e6-simd).
-
-`gpu-map-kernels` reads the evaluator's graph before the graph stage, so it
-needs no other spec.
 
 `graph-vectorize` vectorizes one loop shape on ARM64, after the
 [graph stage](graph-stage.md#design). `vector-x86-64` selects the vector
@@ -21,6 +18,10 @@ operations on x86-64, after the
 float reductions, map loops and the other integer reductions, and
 `simd-native-route` compiles explicit `nupp.simd` values to the same
 operations.
+
+The tests compile a function through the graph stage and run the result
+directly, as `pegraphstagetest` does, so no phase here waits for the JIT or
+for `guest-aot`.
 
 For `graph-vectorize`, the vector operations, their `graph.verify`
 rules in `vm/graphnative.nupp` and their NEON selection in
@@ -37,9 +38,6 @@ graph stage.
 <!-- task-graph -->
 ```mermaid
 graph TD
-  subgraph phase_gpu_map_kernels["gpu-map-kernels Emit GPU map kernels from the core lowering"]
-    gpu_map_kernels["gpu-map-kernels Emit GPU map kernels from the core lowering"]
-  end
   subgraph phase_graph_vectorize["graph-vectorize Vectorize integer reduction loops"]
     graph_vectorize["graph-vectorize Vectorize integer reduction loops"]
   end
@@ -54,7 +52,6 @@ graph TD
   end
   spec_graph_stage[["spec graph-stage"]]
   spec_owned_backend_x86_64[["spec owned-backend-x86-64"]]
-  gpu_map_kernels --> graph_vectorize
   graph_vectorize --> vector_x86_64
   vector_x86_64 --> vector_loop_shapes
   vector_loop_shapes --> simd_native_route
@@ -65,17 +62,6 @@ graph TD
 
 ## Tasks
 
-- [ ] `gpu-map-kernels` Emit GPU map kernels from the core lowering (**PHASE**)
-  - The kernel emitter deleted with the legacy lowerer (`compiler/gpu/`, `vm/kernels.nupp`) is rebuilt as a WGSL emitter over the evaluator's graph of a map kernel, and no path builds a kernel from `functiongraph`.
-  - The emitter emits WGSL only. SPIR-V stays an intake format for modules a user supplies, and nothing emits it.
-  - The emitter reads the evaluator's graph before the graph stage and before `vectorize`, so no pass of either has rewritten it.
-  - Kernel elements are `int32`, `uint32`, `float32`, `bool` and the float vectors of two, three and four lanes. The emitted entry points are compute entry points. Vertex and fragment entry points are the follow-on phase that the [graphics design](../../design/graphics/graphics-surface/gpu-graphics-surface.md#shaders) names.
-  - A verifier profile for the GPU target refuses `int64`, `float64`, tagged values, calls that were not inlined, raises and allocation, each with a diagnostic at the source position, and a test covers each refusal.
-  - The emitted module declares explicit bind groups and one entry point for each stage. The positional slots of `compileGenerated` and `bindKernel` are a compatibility form expressed over those bind groups.
-  - A test runs a generated shader on a device and compares every output element with the kernel's CPU definition.
-  - The counted-loop differential recorded under `bench/wgpu-spike/results/counted-loops/` runs as a test: the cases of `bench/wgpu-spike/typed/counted.nupp`, nested loops and both signed extremes among them, agree with the CPU, its refused forms are positioned refusals, and the loop completion flag stays outside the `continuing` block. The emitter declares one maximum loop nesting depth as a named constant, a test at that depth agrees with the CPU, and a test one level deeper is a positioned refusal.
-  - `gpu-conformance` passes on Linux and Windows.
-  - The [graphics plan](../graphics/graphics-surface/graphics-surface.md) is a consumer: its typed shader interfaces and shader entry points build on this emitter.
 - [ ] `graph-vectorize` Vectorize integer reduction loops (**PHASE**)
   - Depends on spec: `graph-stage`
   - The graph stage has native-only vector operations (load, splat, lane-wise binary and reduction) that `graph.verify` checks, and the owned backend selects them with NEON on ARM64. The pass runs only for a target whose backend selects them.
