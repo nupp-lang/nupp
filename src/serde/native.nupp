@@ -27,6 +27,22 @@ Its input is bounded at 16 MiB, 128 levels of nesting, and a million values.
 The frame is versioned and a reader rejects any version it does not know.
 It needs the native runtime: this module raises on any other host before it
 selects a binding. Use [](serde.json) for data that leaves the machine.
+
+[](encodevalue) and [](decodevalue) save a plain Lua value with no binding, in
+LuaJIT's own binary serialization format and with no frame around it.
+[](encodevalueinto) and [](decodevaluefrom) do the same through a
+[](bytes.Buffer), so values can sit between raw bytes in one stream:
+
+```nupp
+local native = serde.native
+local stream = bytes.Buffer.create()
+native.encodevalueinto({kind = "header", count = 2}, stream)
+stream:put("raw")
+native.encodevalueinto(7, stream)
+assert(native.decodevaluefrom(stream).count == 2)
+assert(stream:get(3) == "raw")
+assert(native.decodevaluefrom(stream) == 7 and #stream == 0)
+```
 ]]
 module serde.native
 
@@ -42,6 +58,7 @@ local numbers = require("nupp.serde.internal.numbers")
 local json = require("nupp.serde.internal.json.values")
 local contexts = require("nupp.serde.internal.context")
 local memos = require("nupp.serde.internal.memo")
+const {type Buffer} = require("nupp.io.internal.bytes")
 
 --- Identifies this codec in a [](serde.Context) it attaches.
 export const identity: table = {}
@@ -479,4 +496,79 @@ end
 --- @raises serde.Error when the frame is malformed or of an unknown version
 export function decodedocument<D>(adapter: core.DocumentAdapter<D>, bytes: string): D
     return defaultCodec:decodedocument(adapter, bytes)
+end
+
+--- Encodes a plain Lua value in LuaJIT's binary serialization format, with no
+--- binding and no frame.
+---
+--- The value may be nil, a boolean, a number, a string, or a table of those with
+--- no metatable. An integer a double cannot hold exactly is written as LuaJIT's
+--- int64. A table shared in two places is written twice, and nesting deeper than
+--- LuaJIT's limit raises, which is also what a cycle does. The bytes are the ones
+--- LuaJIT's `string.buffer` writes for the same value, but for the order of a
+--- table's other keys.
+---
+--- ```nupp
+--- local native = serde.native
+--- local restored = native.decodevalue(native.encodevalue({1, 2, name = "pair"}))
+--- assert(restored[2] == 2 and restored.name == "pair")
+--- ```
+---
+--- @param value the value
+--- @return the encoded bytes
+--- @raises string when the host is not native, or the value holds a function, a
+---     userdata, a thread, a metatable, or nests too deeply
+export function encodevalue(value: any): string
+    requireNativeHost()
+    return wire.encodeplain(value)
+end
+
+--- Decodes bytes [](encodevalue) or LuaJIT's `string.buffer` wrote.
+---
+--- The whole input must be one value. An int64 or uint64 reads as an integer with
+--- its bits. Decoding runs no code from the input, but an input can ask for large
+--- tables and strings, so decode only bytes from a source you trust.
+---
+--- @param bytes the encoded bytes
+--- @return the value
+--- @raises string when the host is not native, or the bytes are empty, malformed,
+---     truncated, hold a complex number, or are followed by trailing bytes
+export function decodevalue(bytes: string): any
+    requireNativeHost()
+    local value, used = wire.decodeplainprefix(bytes)
+    if used ~= #bytes then
+        error("serde.native: trailing bytes after a binary value", 2)
+    end
+
+    return value
+end
+
+--- Appends a plain value's [](encodevalue) bytes to a [](bytes.Buffer).
+---
+--- On failure the buffer is left as it was.
+---
+--- @param value the value
+--- @param buffer the buffer to append to
+--- @raises string under the same conditions as [](encodevalue)
+export function encodevalueinto(value: any, exclusive buffer: Buffer): nil
+    requireNativeHost()
+    buffer:put(wire.encodeplain(value))
+end
+
+--- Decodes one value from the front of a [](bytes.Buffer) and consumes exactly
+--- its bytes, leaving whatever follows for the next read.
+---
+--- @param buffer the buffer holding the value at its front
+--- @return the value
+--- @raises string when the host is not native, or the buffer is empty or does not
+---     start with a complete value; the buffer is then left as it was
+export function decodevaluefrom(exclusive buffer: Buffer): any
+    requireNativeHost()
+    -- shortcut: reads a copy of the buffer's unread bytes, so a stream of many
+    -- values costs the square of its length; read a span in place when one is
+    -- large.
+    local value, used = wire.decodeplainprefix(buffer:tostring())
+    buffer:skip(used)
+
+    return value
 end

@@ -372,6 +372,84 @@ return {first = first, embedded = buffer:tostring()}
     assert(result.first == 'prefix:{"id":7}' and result.embedded == '[{"id":8},{"id":9}]')
 end
 
+-- The expected bytes are what LuaJIT's string.buffer writes for the same value.
+-- A table with several other keys is compared after a round trip, because its
+-- key order is the table's own.
+function M.nativeValuesUseLuaJITsBinaryFormat()
+    local result = run(
+        "serdetest.nativeValuesUseLuaJITsBinaryFormat",
+        imports
+        .. [[
+local native = require("serde.native")
+local value = {1, 2.5, "a\0b", true, nested = {flag = false, big = 9007199254740993LL}}
+local restored: any = native.decodevalue(native.encodevalue(value))
+assert(restored[1] == 1 and restored[2] == 2.5 and restored[3] == "a\0b" and restored[4] == true)
+assert(restored.nested.flag == false and restored.nested.big == 9007199254740993LL)
+const written: any = native.decodevalue("\13\5\1\6\1\0\0\0\7\0\0\0\0\0\0\4\64\35\97\0\98\2\38\110\101\115\116\101\100\9\2\35\98\105\103\16\1\0\0\0\0\0\32\0\36\102\108\97\103\1")
+assert(written[2] == 2.5 and written.nested.flag == false and written.nested.big == 9007199254740993LL)
+assert(native.decodevalue("\17\255\255\255\255\255\255\255\255") == 18446744073709551615ULL)
+const hashed: any = native.decodevalue("\9\2\7\0\0\0\0\0\0\240\63\6\1\0\0\0\7\0\0\0\0\0\0\8\64\6\3\0\0\0")
+assert(hashed[1] == 1 and hashed[3] == 3 and hashed[2] == nil)
+return native.encodevalue({1, 2.5, "a\0b", true, nested = {big = 9007199254740993LL}})
+]]
+    )
+    local expected = "\13\5\1\6\1\0\0\0\7\0\0\0\0\0\0\4\64\35\97\0\98\2\38\110\101\115\116\101\100\9\1\35\98\105\103\16\1\0\0\0\0\0\32\0"
+    assert(result == expected, "the bytes are LuaJIT's own")
+end
+
+function M.nativeValuesInterleaveWithRawBytesInABuffer()
+    local result = run(
+        "serdetest.nativeValuesInterleaveWithRawBytesInABuffer",
+        imports
+        .. [[
+local native = require("serde.native")
+local stream = bytes.Buffer.create()
+native.encodevalueinto({kind = "header", count = 2}, stream)
+stream:put("raw")
+native.encodevalueinto(7, stream)
+native.encodevalueinto("tail", stream)
+const written = stream:tostring()
+assert(native.decodevaluefrom(stream).count == 2)
+assert(stream:get(3) == "raw")
+assert(native.decodevaluefrom(stream) == 7)
+assert(native.decodevaluefrom(stream) == "tail")
+assert(#stream == 0, "each read consumed exactly its value")
+return written
+]]
+    )
+    local tail = "raw\6\7\0\0\0\36tail"
+    assert(#result == 25 + #tail and result:sub(-#tail) == tail, "values and raw bytes share one stream")
+end
+
+function M.nativeValueFailuresLeaveTheirInputs()
+    local result = run(
+        "serdetest.nativeValueFailuresLeaveTheirInputs",
+        imports
+        .. [[
+local native = require("serde.native")
+local function failure(action: function(): any): string
+    local ok, why = pcall(action)
+    assert(not ok, "the call should have raised")
+    return tostring(why)
+end
+const whole = native.encodevalue({1, 2, 3})
+const truncated = bytes.Buffer.create(whole:sub(1, #whole - 1))
+const before = #truncated
+const read, partial = pcall(native.decodevaluefrom, truncated)
+assert(not read and tostring(partial) ~= "")
+assert(#truncated == before, "a failed read leaves the buffer as it was")
+return {
+    unencodable = failure(function(): any return native.encodevalue({print}) end),
+    trailing = failure(function(): any return native.decodevalue(whole .. "x") end),
+    empty = failure(function(): any return native.decodevalue("") end),
+}
+]]
+    )
+    assert(result.unencodable ~= "")
+    assert(result.trailing:find("trailing bytes", 1, true), result.trailing)
+    assert(result.empty:find("empty input", 1, true), result.empty)
+end
+
 function M.bindingsKeepTheirValueType()
     local problems = diagnostics(
         imports
