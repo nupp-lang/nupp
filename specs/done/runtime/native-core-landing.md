@@ -353,9 +353,10 @@ under self-contained inputs.
   no LuaJIT buffer (`71952536a`), so `encodeplain` and `decodeplainprefix`
   in `src/nupp/serde/internal/native/wire.nupp` write and read LuaJIT's
   format in place of main's `binarycodec.decodeprefix`, which is not needed.
-  - The core's integers have no int64 type of their own. One a double holds
-    exactly is written as LuaJIT writes a number, and a wider one as LuaJIT's
-    int64. An int64 or uint64 reads back as an integer with its bits, and a
+  - The core's integers have no int64 type of their own. One within 2^53 of
+    zero is written as LuaJIT writes a number, and a wider one as LuaJIT's
+    int64. A whole number within that range reads back as an integer, but for
+    -0, since the format doesn't tell 3 from 3.0. An int64 or uint64 reads back as an integer with its bits, and a
     complex number, which the core has no value for, is refused.
   - A table's other keys are written in `pairs` order, so the cases compare
     bytes with LuaJIT's for values whose tables have at most one such key and

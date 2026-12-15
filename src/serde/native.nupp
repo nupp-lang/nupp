@@ -501,11 +501,11 @@ end
 --- Encodes a plain Lua value in LuaJIT's binary serialization format, with no
 --- binding and no frame.
 ---
---- The value may be nil, a boolean, a number, a string, or a table of those with
---- no metatable. An integer a double cannot hold exactly is written as LuaJIT's
---- int64. A table shared in two places is written twice, and nesting deeper than
---- LuaJIT's limit raises, which is also what a cycle does. The bytes are the ones
---- LuaJIT's `string.buffer` writes for the same value, but for the order of a
+--- The value may be nil, a boolean, a number, a string, or a table of those with no
+--- metatable. An integer more than 2^53 from zero is written as LuaJIT's int64, which a
+--- table key cannot be. A table shared in two places is written twice, and nesting
+--- deeper than LuaJIT's limit raises, which is also what a cycle does. The bytes are
+--- the ones LuaJIT's `string.buffer` writes for the same value, but for the order of a
 --- table's other keys.
 ---
 --- ```nupp
@@ -517,7 +517,8 @@ end
 --- @param value the value
 --- @return the encoded bytes
 --- @raises string when the host is not native, or the value holds a function, a
----     userdata, a thread, a metatable, or nests too deeply
+---     userdata, a thread, a metatable or a table key more than 2^53 from zero, or
+---     nests too deeply
 export function encodevalue(value: any): string
     requireNativeHost()
     return wire.encodeplain(value)
@@ -525,14 +526,16 @@ end
 
 --- Decodes bytes [](encodevalue) or LuaJIT's `string.buffer` wrote.
 ---
---- The whole input must be one value. An int64 or uint64 reads as an integer with
---- its bits. Decoding runs no code from the input, but an input can ask for large
---- tables and strings, so decode only bytes from a source you trust.
+--- The whole input must be one value. The format doesn't tell `3` from `3.0`, so a
+--- whole number within 2^53 of zero reads as an integer, but for -0. An int64 or uint64
+--- reads as an integer with its bits. Decoding runs no code from the input, but an
+--- input can ask for large tables and strings, so decode only bytes from a source you
+--- trust.
 ---
 --- @param bytes the encoded bytes
 --- @return the value
 --- @raises string when the host is not native, or the bytes are empty, malformed,
----     truncated, hold a complex number, or are followed by trailing bytes
+---     truncated, repeat a table key, hold a complex number, or are followed by trailing bytes
 export function decodevalue(bytes: string): any
     requireNativeHost()
     local value, used = wire.decodeplainprefix(bytes)

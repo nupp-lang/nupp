@@ -390,6 +390,13 @@ assert(written[2] == 2.5 and written.nested.flag == false and written.nested.big
 assert(native.decodevalue("\17\255\255\255\255\255\255\255\255") == 18446744073709551615ULL)
 const hashed: any = native.decodevalue("\9\2\7\0\0\0\0\0\0\240\63\6\1\0\0\0\7\0\0\0\0\0\0\8\64\6\3\0\0\0")
 assert(hashed[1] == 1 and hashed[3] == 3 and hashed[2] == nil)
+assert(native.encodevalue(-0.0) == "\7\0\0\0\0\0\0\0\128", "-0 keeps its sign")
+assert(1 / native.decodevalue(native.encodevalue(-0.0)) == -math.huge)
+for _, whole in ipairs({1765800000000, 2147483648, -2147483648, 9007199254740992, -9007199254740992}) do
+    const back: any = native.decodevalue(native.encodevalue(whole))
+    assert(math.type(back) == "integer" and back == whole, "a whole number reads as an integer")
+end
+assert(math.type(native.decodevalue(native.encodevalue(2.5))) == "float")
 return native.encodevalue({1, 2.5, "a\0b", true, nested = {big = 9007199254740993LL}})
 ]]
     )
@@ -438,16 +445,23 @@ const before = #truncated
 const read, partial = pcall(native.decodevaluefrom, truncated)
 assert(not read and tostring(partial) ~= "")
 assert(#truncated == before, "a failed read leaves the buffer as it was")
+const kept = bytes.Buffer.create("kept")
+assert(not pcall(native.encodevalueinto, {1, {print}}, kept))
+assert(kept:tostring() == "kept", "a failed write leaves the buffer as it was")
 return {
     unencodable = failure(function(): any return native.encodevalue({print}) end),
     trailing = failure(function(): any return native.decodevalue(whole .. "x") end),
     empty = failure(function(): any return native.decodevalue("") end),
+    repeated = failure(function(): any return native.decodevalue("\9\2\33a\1\33a\2") end),
+    slot = failure(function(): any return native.decodevalue("\13\2\1\6\1\0\0\0\6\1\0\0\0\6\2\0\0\0") end),
 }
 ]]
     )
     assert(result.unencodable ~= "")
     assert(result.trailing:find("trailing bytes", 1, true), result.trailing)
     assert(result.empty:find("empty input", 1, true), result.empty)
+    assert(result.repeated:find("duplicate table key", 1, true), result.repeated)
+    assert(result.slot:find("duplicate table key", 1, true), result.slot)
 end
 
 function M.bindingsKeepTheirValueType()

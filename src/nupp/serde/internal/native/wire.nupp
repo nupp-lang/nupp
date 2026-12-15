@@ -162,10 +162,11 @@ end
 -- A plain value (serde.native's `encodevalue`) is written as LuaJIT's
 -- string.buffer writes it, with no frame, so LuaJIT's reader takes it and
 -- its bytes are LuaJIT's where the core can tell. LuaJIT writes a number
--- value that is an int32 other than -0 and -2^31 as INT and a table key
--- always as NUM. The core's integers carry no int64 type of their own: one
--- a double holds exactly is a number, as a LuaJIT `integer` is, and a wider
--- one is LuaJIT's int64. A dense 1..n run is the array part and every other
+-- value that is an int32 other than -0 as INT, though whether -2^31 is INT
+-- varies by how it was made and this writes NUM, and a table key always as
+-- NUM. The core's integers carry no int64 type of their own: one within
+-- 2^53 of zero is a number, as a LuaJIT `integer` is, and a wider one is
+-- LuaJIT's int64. A dense 1..n run is the array part and every other
 -- key the hash part, in `pairs` order.
 local INT64 = 16
 local UINT64 = 17
@@ -188,8 +189,21 @@ local function plainNumber(exclusive buffer: bytes.Buffer, value: number, key: b
         assert(not key, "a table key outside a double's exact range cannot be serialized")
         buffer:put(string.char(INT64), littleEndian(storage.encodeInt64(value as integer)))
     else
-        buffer:put(string.char(FLOAT), littleEndian(storage.encodeFloat64(value + 0.0)))
+        -- Adding 0.0 to a float would turn -0 into 0.
+        local float = math.type(value) == "integer" and value + 0.0 or value
+        buffer:put(string.char(FLOAT), littleEndian(storage.encodeFloat64(float)))
     end
+end
+
+-- A number as the core holds it: an integral one within a double's exact
+-- range is an integer, as INT reads, since the format doesn't tell 3 from
+-- 3.0. -0 stays a float, as no integer is -0.
+local function coreNumber(value: number): number
+    if value % 1 == 0 and value >= -EXACT and value <= EXACT and 1 / value ~= -math.huge then
+        return math.tointeger(value) as integer
+    end
+
+    return value
 end
 
 local writePlain: function(exclusive buffer: bytes.Buffer, value: unknown, depth: integer, key: boolean): nil
@@ -251,7 +265,7 @@ readPlain = function(reader: Reader, depth: integer): unknown
     if tag >= STRING then
         return take(reader, (tag - STRING) as integer)
     elseif tag == FLOAT then
-        return storage.decodeFloat64(littleEndian(take(reader, 8)))
+        return coreNumber(storage.decodeFloat64(littleEndian(take(reader, 8))))
     elseif tag == INTEGER then
         return storage.decodeInt32(littleEndian(take(reader, 4))) as integer
     elseif tag == INT64 or tag == UINT64 then
@@ -281,7 +295,9 @@ readPlain = function(reader: Reader, depth: integer): unknown
         assert(key ~= nil and key == key, "invalid table key")
         -- LuaJIT keys are numbers; an integral one is the slot an integer names.
         local integral = type(key) == "number" and math.tointeger(key) or nil
-        result[integral or key] = readPlain(reader, depth + 1)
+        local slot = integral or key
+        assert(result[slot] == nil, "duplicate table key")
+        result[slot] = readPlain(reader, depth + 1)
     end
 
     return result
