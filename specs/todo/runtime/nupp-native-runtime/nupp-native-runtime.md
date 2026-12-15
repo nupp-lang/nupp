@@ -158,9 +158,9 @@ graph TD
   subgraph phase_target_parity["target-parity Verify browser, Wasm, GPU and target-specific delivery"]
     target_parity["target-parity Verify browser, Wasm, GPU and target-specific delivery"]
   end
+  spec_compiled_tiers[["spec compiled-tiers"]]
   spec_nupp_allocation_elimination[["spec nupp-allocation-elimination"]]
   spec_owned_runtime[["spec owned-runtime"]]
-  spec_compiled_tiers[["spec compiled-tiers"]]
   spec_vectorization[["spec vectorization"]]
   spec_gpu_kernels[["spec gpu-kernels"]]
   math_library_values --> general_ffi
@@ -354,12 +354,12 @@ graph TD
   backend_quality --> target_parity
   graph_optimizations --> target_parity
   result_destinations --> target_parity
-  spec_nupp_allocation_elimination --> frame_layouts
-  spec_nupp_allocation_elimination --> result_destinations
-  spec_owned_runtime --> backend_quality
   spec_compiled_tiers --> hot_reload
   spec_compiled_tiers --> graph_optimizations
   spec_compiled_tiers --> result_destinations
+  spec_nupp_allocation_elimination --> frame_layouts
+  spec_nupp_allocation_elimination --> result_destinations
+  spec_owned_runtime --> backend_quality
   spec_vectorization --> target_parity
   spec_gpu_kernels --> target_parity
 ```
