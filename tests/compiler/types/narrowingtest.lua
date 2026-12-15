@@ -1033,6 +1033,129 @@ function M.aLongCalleeChainReachesItsFinalWrite()
     testAssert.eq(summaries.byKey.f1.captured.x, true, "the first callee reaches the final write")
 end
 
+-- A pair of functions that walk a recursive record through each other write
+-- a path for every way down it, far more than a call site spells out
+-- (`mutation.INDEXED_FROM`). What a call forgets is the same either way:
+-- every path the walk writes, through the binding, through what the
+-- binding was copied from and through each copy of it, and nothing else.
+function M.aCalleeThatWalksARecursiveValueForgetsWhatItsPathsReach()
+    local children = {"left", "right", "a", "b", "c", "d"}
+    local lines = {"local record Node"}
+    for _, child in ipairs(children) do
+        lines[#lines + 1] = "    " .. child .. ": Node"
+    end
+    lines[#lines + 1] = "    value: string?"
+    lines[#lines + 1] = "    tag: string?"
+    lines[#lines + 1] = "    function visit(self): boolean"
+    lines[#lines + 1] = "        self.value = nil"
+    for _, child in ipairs(children) do
+        lines[#lines + 1] = "        self." .. child .. ":revisit()"
+    end
+    lines[#lines + 1] = "        return true"
+    lines[#lines + 1] = "    end"
+    lines[#lines + 1] = "    function revisit(self): boolean"
+    lines[#lines + 1] = "        return self:visit()"
+    lines[#lines + 1] = "    end"
+    lines[#lines + 1] = "end"
+    lines[#lines + 1] = "local step: function(n: Node): boolean"
+    lines[#lines + 1] = "local function walk(n: Node): boolean"
+    lines[#lines + 1] = "    n.value = nil"
+    for _, child in ipairs(children) do
+        lines[#lines + 1] = "    step(n." .. child .. ")"
+    end
+    lines[#lines + 1] = "    return true"
+    lines[#lines + 1] = "end"
+    lines[#lines + 1] = "step = function(n: Node): boolean"
+    lines[#lines + 1] = "    return walk(n)"
+    lines[#lines + 1] = "end"
+    lines[#lines + 1] = "local function more(): boolean"
+    lines[#lines + 1] = "    return false"
+    lines[#lines + 1] = "end"
+    local prelude = table.concat(lines, "\n") .. "\n"
+
+    local parsed = parser.parse(prelude, "test.nupp")
+    testAssert.eq(#parsed.errors, 0, "the walkers parse")
+    local summaries = mutation.prescan(parsed.root)
+    local paths = 0
+    for _ in pairs(summaries.byKey.walk.params[1]) do
+        paths = paths + 1
+    end
+    testAssert.eq(paths >= mutation.INDEXED_FROM, true, "the walk writes more paths than a call spells out")
+    paths = 0
+    for _ in pairs(summaries.byMethod.visit.selfPaths) do
+        paths = paths + 1
+    end
+    testAssert.eq(paths >= mutation.INDEXED_FROM, true, "and so does the method through its receiver")
+
+    -- Whether the narrowing of `path` survives `body`, which holds `CALL`
+    -- where the call goes and `USE` where the narrowed path is read.
+    local function kept(setup, path, call, shape)
+        local body = {}
+        for _, line in ipairs(shape) do
+            body[#body + 1] = (line:gsub("PATH", path):gsub("CALL", call))
+        end
+        local source = prelude .. "local function use(n: Node, o: Node): nil\n" .. setup .. table.concat(
+            body,
+            "\n"
+        ) .. "\nend\n"
+        local found = diagsOf(source)
+        testAssert.eq(
+            found == "" or found:match("^NUPP2001:%d+$") ~= nil,
+            true,
+            "only the read can be refused: " .. found
+        )
+
+        return found == ""
+    end
+
+    local statement = {"    if PATH ~= nil then", "        CALL", "        local s: string = PATH", "    end"}
+    local condition = {"    if PATH ~= nil and CALL then", "        local s: string = PATH", "    end"}
+    local loop = {
+        "    if PATH ~= nil then",
+        "        while more() do",
+        "            local s: string = PATH",
+        "            CALL",
+        "        end",
+        "    end",
+    }
+    for _, call in ipairs({"walk(n)", "n:visit()", "Node.visit(n)", "walk(n = n)"}) do
+        for name, shape in pairs({statement = statement, condition = condition, loop = loop}) do
+            local where = " (" .. call .. ", " .. name .. ")"
+            testAssert.eq(kept("", "n.value", call, shape), false, "the write itself" .. where)
+            testAssert.eq(kept("", "n.tag", call, shape), true, "a field the walk leaves alone" .. where)
+            testAssert.eq(kept("", "n.left.value", call, shape), false, "the write one step down" .. where)
+            testAssert.eq(kept("", "n.left.tag", call, shape), true, "and what it leaves alone there" .. where)
+            testAssert.eq(kept("", "n.left.right.value", call, shape), false, "two steps down" .. where)
+            testAssert.eq(kept("", "n.left.right.tag", call, shape), true, "and beside it" .. where)
+            testAssert.eq(
+                kept("", "n.left.right.a.tag", call, shape),
+                false,
+                "past the depth a path is kept to, anything may have changed" .. where
+            )
+            testAssert.eq(kept("", "o.value", call, shape), true, "another value keeps what it knew" .. where)
+        end
+    end
+    for name, shape in pairs({statement = statement, loop = loop}) do
+        local where = " (" .. name .. ")"
+        testAssert.eq(kept("", "n.value", "walk(n.left)", shape), true, "a walk from a field starts there" .. where)
+        testAssert.eq(kept("", "n.left.value", "walk(n.left)", shape), false, "and writes beneath it" .. where)
+        testAssert.eq(kept("", "n.right.value", "walk(n.left)", shape), true, "not beside it" .. where)
+
+        -- A copy of something the walk reaches speaks for the same table.
+        local copy = "    local m = n.left\n"
+        testAssert.eq(kept(copy, "m.value", "walk(n)", shape), false, "a copy sees the write" .. where)
+        testAssert.eq(kept(copy, "m.tag", "walk(n)", shape), true, "and keeps what was not written" .. where)
+        testAssert.eq(kept(copy, "m.right.value", "walk(n)", shape), false, "beneath the copy too" .. where)
+        testAssert.eq(kept(copy, "m.a.b.c.tag", "walk(n)", shape), false, "to any depth" .. where)
+        testAssert.eq(kept(copy, "n.left.value", "walk(m)", shape), false, "a walk from the copy" .. where)
+        testAssert.eq(kept(copy, "n.left.tag", "walk(m)", shape), true, "writes what it writes" .. where)
+        testAssert.eq(kept(copy, "n.value", "walk(m)", shape), true, "and nothing above the copy" .. where)
+        local whole = "    local m = n\n"
+        testAssert.eq(kept(whole, "m.left.value", "walk(n)", shape), false, "a copy of the value itself" .. where)
+        testAssert.eq(kept(whole, "m.left.tag", "walk(n.left)", shape), true, "reads the same paths" .. where)
+    end
+end
+
 function M.safeCallsCarryEffectsAndInvalidateShape()
     local result = parser.parse(
         [[

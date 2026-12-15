@@ -254,18 +254,15 @@ graph TD
   subgraph phase_worker_core_checkpoints["worker-core-checkpoints Worker state in checkpoints and reload"]
     worker_core_checkpoints["worker-core-checkpoints Worker state in checkpoints and reload"]
   end
-  spec_landing_stage_1[["spec landing-stage-1"]]
   spec_landing_stage_2[["spec landing-stage-2"]]
   worker_core_channels --> worker_core_checkpoints
-  spec_landing_stage_1 --> worker_core_channels
   spec_landing_stage_2 --> worker_core_checkpoints
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
-- [ ] `worker-core-channels` Core channels and endpoint ownership (**PHASE**)
-  - Depends on spec: `landing-stage-1`
+- [x] `worker-core-channels` Core channels and endpoint ownership (**PHASE**)
   - A stress test runs the worker channel contract suite on the core with a collection at every allocation and randomized scheduling, covering queue bounds, moved identity, roots and endpoint teardown.
   - Tests show cancellation at checkpoints and endpoints dropped outside their scope, with the expected close and refusal behavior.
 - [ ] `worker-core-checkpoints` Worker state in checkpoints and reload (**PHASE**)

@@ -37,8 +37,9 @@ ahead-of-time builds and the JIT: the
 [partial-evaluation compiler](partial-evaluation-compiler.md#design)'s
 evaluator, its graph stage and the owned backend. The self-build still
 builds the runtime as generated C and runs the compiler as bytecode on it,
-until that spec's `guest-aot` compiles the compiler bundle through the
-owned backend and `owned-runtime` builds the runtime that way;
+until `guest-aot` in [compiled-tiers](compiled-tiers.md#tasks) compiles
+the compiler bundle through the owned backend and
+[owned-runtime](owned-runtime.md#tasks) builds the runtime that way; its
 `delete-cemit` then removes generated C. Every measurement here names
 whether the runtime was generated C or owned-backend code, and whether the
 compiler bundle ran as bytecode or as `guest-aot` code, and numbers from

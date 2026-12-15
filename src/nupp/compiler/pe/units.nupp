@@ -1,9 +1,11 @@
 --[[
-Which lowering builds each native unit of the runtime: the partial evaluator
-where it supports the unit, `functiongraph` otherwise. This is `route` for
-the runtime's own functions (specs/todo/compiler/partial-evaluation-compiler.md,
-Migration): a unit moves to the evaluator as soon as its constructs do, and
-`functiongraph` is deleted once no unit and no guest owner reaches it.
+The partial evaluator's lowering of the runtime's native units
+(specs/todo/compiler/partial-evaluation-compiler.md, Migration): every unit
+of the runtime is built by the evaluator, and one it refuses is an error
+that names the unit. A unit of a closed final frame construction
+(nupp.compiler.vm.nativeframecontract) is the evaluator's too: the producer
+keeps each call the evaluator emits by its block and place, and takes the
+calls again once the builder has laid the graph out.
 
 A unit is a checked function of a sealed unit session
 (nupp.compiler.vm.nativeunit), lowered with the native profile
@@ -25,24 +27,44 @@ lowers what touches one through the native profile's own hooks
 `assignmentTarget`, `assignTarget`, `returnStatement`), given the operands
 it computed; the builder carries each descriptor with its value. What a
 hook refuses the evaluator refuses, and a built graph the verifier refuses
-is refused too, so `functiongraph` builds every unit whose descriptors the
-builder's layout of values would part from what was issued against them.
+is refused too: a unit whose descriptors the builder's layout of values
+would part from what was issued against them.
 
 A scoped unit that makes an owner holds it by the evaluator's cleanup
 protocol (nupp.compiler.pe.cleanups), which the native profile's cleanup
 variant lowers as it does for `functiongraph`: the owner's release where its
 scope ends, on every return that does not answer it and on the failure edge
 of each call, and the scope's status asked after. A unit that receives an
-owner is `functiongraph`'s, unless the owner is a formal it takes that has
-no terminal, as an owner's own terminal takes it: nothing releases that.
+owner is refused, unless the owner is a formal it takes that has no
+terminal, as an owner's own terminal takes it: nothing releases that.
+
+A service that proves what a unit returns from the operations it lowered
+(an Arena's constructors and the heap's allocators,
+`nativeservice.recordsOperations`) is told of every operation the builder
+appends, under the checked node it is for, as the native profile's `emit`
+tells it of `functiongraph`'s. The evaluator's graph is open while it is
+built, so the service keeps the operations then and proves the staged
+return once the graph is closed (`nativeservice.openGraph`, `closeGraph`),
+where it verifies every graph's return again.
+
+A unit of the handler ABI, the step function among them, takes the six
+handler arguments and ends in a transfer (`transfers`): a dispatch, an
+entry of code at an address, or the failure exit. It is built as a leaf
+unit is, each call of a function of its module a leaf call, with nothing
+known of its instruction, where a derived handler
+(nupp.compiler.pe.handlers) knows the opcode and evaluates the step
+function's helpers in place. A handler that returns a value or falls off
+its end is refused, as `functiongraph` refuses it.
 
 The native profile has no numeric `for`, so `functiongraph` builds no unit
 that writes one, and neither does the evaluator.
 
 The evaluator refuses a unit by raising "evaluate: unsupported ..." (or the
-core form's "core form: unsupported ..."), and `graph` gives only a refused
-unit to `functiongraph`. Anything else the evaluator raises is a fault of
-its own, which `graph` raises as it is.
+core form's "core form: unsupported ..."), which `graph` raises with the
+unit's name: nothing else builds a unit of the runtime. Anything else the
+evaluator raises is a fault of its own, which `graph` raises as it is.
+`peunitstest` compares every unit the evaluator builds with
+`functiongraph`'s unit of the same function, run by run.
 
 `graph` remembers the path each unit took, which a build reads back per unit
 (`taken`) and summarizes (`summary`).
@@ -58,7 +80,6 @@ local evaluate = require("nupp.compiler.pe.evaluate")
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graphs = require("nupp.compiler.vm.graph")
-local lower = require("nupp.compiler.vm.lower")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
 local physical = require("nupp.compiler.vm.nativephysical")
@@ -68,7 +89,7 @@ local unit = require("nupp.compiler.vm.nativeunit")
 --- The path a unit the evaluator built took.
 export const EVALUATOR = "evaluator"
 
---- The path every other unit took.
+--- The path no unit takes now, which the summary still counts.
 export const FUNCTIONGRAPH = "functiongraph"
 
 --- Bumped when the summary's shape or meaning changes.
@@ -180,6 +201,51 @@ export function operands(rules: any, args: any, kinds: {string}): {any}
     return out
 end
 
+const INTRINSICS = "nupp.runtime.vm.intrinsics"
+
+-- The handler ABI's six arguments: pc, the three windows, the context and
+-- the frame.
+const HANDLER_ARGUMENTS = 6
+
+-- A transfer that ends a handler, given `count` pointers.
+local function transfer(kind: string, count: integer): any
+    return primitive(function(rules: any, args: any): any
+        local kinds: {string} = {}
+        for i = 1, count do
+            kinds[i] = "voidptr"
+        end
+
+        return pack({transfer = {kind = kind, args = operands(rules, args, kinds)}})
+    end)
+end
+
+local dispatch = transfer("dispatch", HANDLER_ARGUMENTS)
+local enter = transfer("enter", HANDLER_ARGUMENTS + 1)
+
+local fail = primitive(function(rules: any, args: any): any
+    operands(rules, args, {})
+
+    return pack({transfer = {kind = "nativeFail"}})
+end)
+
+--- The handler ABI's transfer that member `e` of another module names, a
+--- primitive that ends the handler, or nil: to the next instruction's
+--- handler (`dispatch`), to the handler-ABI code at an address (`enter`,
+--- the address before the handler arguments), or out (`fail`).
+export function transfers(e: any): any
+    if e.module ~= INTRINSICS then
+        return nil
+    elseif e.name == "dispatch" then
+        return dispatch
+    elseif e.name == "enter" then
+        return enter
+    elseif e.name == "fail" then
+        return fail
+    end
+
+    return nil
+end
+
 --- The number constants each module `m` requires exports, by module, read
 --- from unit session `session`.
 export function constants(session: any, m: Module): {[string]: any}
@@ -201,8 +267,15 @@ end
 -- a terminator the service registers, for a block of the evaluator's.
 local function context(d: any, rules: any, owner: any, operand: any): (any, any)
     local ctx: any = {g = d.g, fn = owner, options = d.options}
-    ctx.emit = function(_: any, op: string, a: any, kind: string?): integer?
-        return rules.emit(op, a, kind)
+    ctx.emit = function(node: any, op: string, a: any, kind: string?): integer?
+        -- The checked node the lowering emits the operation for, which a
+        -- service that records its operations keeps it under (`recorded`).
+        local outer = d.site
+        d.site = node
+        local value = rules.emit(op, a, kind)
+        d.site = outer
+
+        return value
     end
     ctx.position = function(_: any): integer
         return 0
@@ -284,6 +357,29 @@ local function context(d: any, rules: any, owner: any, operand: any): (any, any)
     end
 
     return ctx, failure
+end
+
+-- Tells the service of operation `op` with operand list `args`, the last
+-- of `block`, where the service records the unit's operations
+-- (`nativeservice.recordArena`, which `functiongraph` reaches through the
+-- native profile's `emit`): under the checked node the native lowering
+-- emitted it for, or the expression the evaluator emitted it for, `site`,
+-- or the unit's body where it has neither, as a constant made for a merge
+-- when the graph is finished.
+local function recorded(d: any, block: any, op: string, args: any, site: any): nil
+    local node = d.site
+    if node == nil and site ~= nil and pcall(unit.occurrence, d.owner, site) then
+        node = site
+    end
+    if d.records then
+        service.recordArena({g = d.g, block = block}, node or d.owner.body, op, args)
+    end
+    if d.final and node ~= nil then
+        -- A closed final frame construction keeps each call by its block and
+        -- place, as the native profile's `emit` keeps it for `functiongraph`;
+        -- the builder's own operations are no calls.
+        finalframe.record({g = d.g, fn = d.owner, block = block}, node, op, args)
+    end
 end
 
 -- Whether `why`, raised under a hook of the native profile, is the
@@ -400,6 +496,11 @@ local function hooks(d: any): any
         return (written.kind == "name" or written.kind == "dotIndex") and (kind == "int64" or kind == "uint64")
     end
     made.merged = physical.copyValue
+    if d.records or d.final then
+        made.emitted = function(block: any, op: string, args: any, site: any): nil
+            recorded(d, block, op, args, site)
+        end
+    end
     -- Whether the unit may take formal `index`: only an owner nothing
     -- releases.
     made.takes = function(index: integer): boolean
@@ -724,6 +825,10 @@ local function externals(d: any): any
                 return lowered(d, rules, args, call)
             end)
         end
+        local ends = d.handler and not e.binding and callee and transfers(e) or nil
+        if ends ~= nil then
+            return ends
+        end
         local found = not e.binding and d.constants[e.module] and d.constants[e.module][e.name]
         if found then
             return {known = true, value = found.value, kind = found.kind ~= "int64" and found.kind or nil}
@@ -766,8 +871,8 @@ export function evaluated(owner: any, options: any, profile: any): any
     need(plain(profile), "unsupported native profile variant")
     local session = need(type(options) == "table" and options.nativeUnit, "unsupported unit outside a unit session")
     local abi = options.abi or owner.nativeABI
-    need(abi == "leaf", "unsupported " .. tostring(abi) .. " ABI unit")
-    need(not finalframe.issues(owner), "unsupported final frame construction")
+    need(abi == "leaf" or abi == "handler", "unsupported " .. tostring(abi) .. " ABI unit")
+    local handler = abi == "handler"
     -- The native profile lowers no numeric `for`, so `functiongraph` builds
     -- no unit that writes one.
     local counted = numericFor(owner.body, {})
@@ -790,10 +895,20 @@ export function evaluated(owner: any, options: any, profile: any): any
     local fn = held.m.byName[owner.name]
     need(fn ~= nil and fn.node == owner.body, "unsupported unit with no core function")
     local g = profile.initialize(owner, options)
-    need(not service.recordsOperations(g), "unsupported service that records its operations")
+    -- A service that records its operations is told of each one the
+    -- builder appends, and proves what it stages once the graph is closed.
+    local records = service.recordsOperations(g)
+    if records then
+        service.openGraph(g)
+    end
     g.source = {path = owner.scope.path, module = owner.scope.name, name = owner.name}
     local d: any = {
         g = g,
+        records = records,
+        -- A unit of a closed final frame construction, whose calls the
+        -- producer keeps (`nativeframecontract.record`).
+        final = finalframe.issues(owner),
+        handler = handler,
         options = options,
         owners = held.owners,
         constants = held.constants,
@@ -815,7 +930,7 @@ export function evaluated(owner: any, options: any, profile: any): any
     end
     local out = evaluate.specialize(held.m, owner.name, {}, {
         profile = "build",
-        abi = "leaf",
+        abi = abi,
         residual = true,
         module = owner.scope.name,
         graph = g,
@@ -834,7 +949,10 @@ export function evaluated(owner: any, options: any, profile: any): any
             scopedLeave(d, rules, owner, node)
         end or nil,
         returns = function(rules: any, value: integer?, node: any, falling: boolean): nil
-            if scoped then
+            if handler then
+                -- A handler ends in a transfer and returns nothing.
+                rules.refuse(falling and "handler that falls off its end" or "return of a handler that is no transfer")
+            elseif scoped then
                 scopedReturn(d, rules, owner, value, node, falling)
             else
                 plainReturn(d, rules, owner, value, node, falling)
@@ -842,8 +960,12 @@ export function evaluated(owner: any, options: any, profile: any): any
         end,
         entry = function(rules: any): nil
             local ctx: any = {g = g, fn = owner}
-            ctx.emit = function(_: any, op: string, a: any, kind: string?): integer?
-                return rules.emit(op, a, kind)
+            ctx.emit = function(node: any, op: string, a: any, kind: string?): integer?
+                d.site = node
+                local value = rules.emit(op, a, kind)
+                d.site = nil
+
+                return value
             end
             ctx.bind = function(_: any, value: integer): nil
                 d.scope = value
@@ -856,6 +978,12 @@ export function evaluated(owner: any, options: any, profile: any): any
             for _, block in ipairs(done.blocks) do
                 block.term.frame = nil
             end
+            if records then
+                service.closeGraph(done)
+            end
+            -- The calls a final frame construction kept, as the laid out
+            -- graph holds them, before `finish` seals it.
+            finalframe.settle(done)
             nativegraph.finish({g = done, fn = owner})
         end
     })
@@ -878,32 +1006,30 @@ end
 local routes: any = setmetatable({}, {__mode = "k"})
 
 -- Whether `why`, raised by `evaluated`, refuses the unit: the evaluator
--- does not support it, which is for `functiongraph` to build. Anything else
--- is a fault in the evaluator's own path.
+-- does not support it. Anything else is a fault in the evaluator's own
+-- path.
 local function refusal(why: any): boolean
     return type(why) == "string"
         and (why:find("^evaluate: unsupported ") ~= nil or why:find("^core form: unsupported ") ~= nil)
 end
 
 --- The graph of unit `owner` under `options` and native `profile`: the
---- evaluator's where it builds the unit, and `functiongraph`'s, which raises
---- what it refuses, where the evaluator refuses it. What the evaluator
---- raises that is no refusal is raised.
+--- evaluator's. A unit the evaluator refuses is an error that names the
+--- unit and says why, since nothing else builds a unit of the runtime, and
+--- what the evaluator raises that is no refusal is raised as it is.
 export function graph(owner: any, options: any, profile: any): any
     local ok, g = pcall(evaluated, owner, options, profile)
     if ok then
         routes[owner] = true
         return g
-    elseif not refusal(g) then
-        error(g, 0)
+    elseif refusal(g) then
+        error("unit " .. owner.scope.name .. "." .. owner.name .. " is not built: " .. (g as string), 0)
     end
-    routes[owner] = g
-
-    return lower.functionGraph(owner, options, profile)
+    error(g, 0)
 end
 
---- What `graph` did with `owner` last: true for the evaluator, why it was
---- not otherwise, nil for an owner it never built.
+--- What `graph` built `owner` with last: true for the evaluator, why it
+--- was not otherwise, nil for an owner it never built.
 export function taken(owner: any): any
     return routes[owner]
 end

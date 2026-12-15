@@ -123,7 +123,12 @@ local groups = {
         "benchhistoryprocesstest",
         "benchpilotprocesstest",
         "benchrunnertest",
-        "benchselectionprocesstest"
+        "benchselectionprocesstest",
+        -- Builds a program that carries the compiler and runs it twice:
+        -- twenty minutes on the Linux runner, which made its shell leg the
+        -- slowest leg of every pull request. The classifier selects the
+        -- group when a tier-up file changes.
+        "petieruptest"
     },
 
     -- The Nupp-authored interpreter core: the lowering, the glue and the object
@@ -185,10 +190,10 @@ parsertest switchtest typedtest binderidentitytest intersectiontest
 narrowingtest narrowtest normalizetest operatortest reflectiontest
 substitutiontest typeleveltest susinstallationtest benchtest
 logtest cliargtest fileviewstest nettest mathnamespacetest
-quaterniontest geometrycontrolstest soatest standardostest spiinterfacetest serdetest
+quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiinterfacetest serdetest
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
 docheadingstest doclinkstest overloaddoctest duplicatestest fmtfuzztest
-fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest
+fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest
 ]]
 ):gmatch("%S+") do

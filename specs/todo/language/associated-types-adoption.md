@@ -9,7 +9,7 @@ projected: true
 
 Status: adoption proposal. The compiler already implements associated types and has checker and tooling coverage. Equality constraints and the conversions below are the proposed work. Related plans:
 [native runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design),
-[Set](nupp-set.md#design).
+[Set](../../done/language/nupp-set.md#design).
 
 ### Why this plan
 

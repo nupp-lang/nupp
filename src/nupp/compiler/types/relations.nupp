@@ -240,9 +240,12 @@ local isA: function(a: Type, b: Type): (boolean, string?)
 -- The subtype pairs a comparison already has under way, so a recursive type does not
 -- unroll forever. Weakly keyed like the answer cache beside it, and emptied by the
 -- comparison that filled it rather than by a generation.
-local assuming: {[any]: {[any]: boolean}} = setmetatable({}, {__mode = "k"}) as {[any]: {[any]: boolean}}
+local assuming: {[any]: {[any]: integer}} = setmetatable({}, {__mode = "k"}) as {[any]: {[any]: integer}}
 local assumptionDepth: integer = 0
-local usedAssumption: boolean = false
+-- Deeper than any comparison nests: the comparison under way leaned on no pair.
+local UNASSUMED: integer = 1073741824
+-- The shallowest pending pair the comparison under way assumed, by its depth.
+local leanedOn: integer = UNASSUMED
 
 ----------------------------------------------------------------------------
 -- Contracts and associated answers
@@ -930,6 +933,9 @@ end
 ----------------------------------------------------------------------------
 
 local function copyable(t: Type, seen: {[Type]: boolean}): boolean
+    if t.tag == "selfcontained" then
+        return copyable(t.inner, seen)
+    end
     if t.tag == "affine" or t.tag == "borrowed" or t.tag == "pinned" then
         return false
     end
@@ -1026,6 +1032,9 @@ local function check(a: Type, b: Type): boolean, string?
     if btag == "never" then
         return false, ("%s is not never; no value is"):format(T.tostring(a))
     end
+    if (btag == "any" or btag == "unknown" or btag == "table") and T.hasSelfContainedInput(a) then
+        return false, "a self-contained input contract cannot be erased into " .. btag
+    end
     if atag == "any" or btag == "any" then
         return true
     end
@@ -1073,6 +1082,14 @@ local function check(a: Type, b: Type): boolean, string?
     end
     if btag == "typevar" then
         return true
+    end
+
+    -- A self-contained input is a stricter caller requirement. In particular,
+    -- callable contravariance cannot erase that requirement through an alias.
+    if btag == "selfcontained" then
+        return atag == "selfcontained" and isA(a.inner, b.inner) or fail(a, b)
+    elseif atag == "selfcontained" then
+        return isA(a.inner, b)
     end
 
     -- Resolving an inherently owned interface normally adds its ownership
@@ -2146,11 +2163,20 @@ isA = function(a: Type, b: Type): boolean, string?
     -- The pair being decided is assumed to hold, which is what makes an
     -- equirecursive comparison terminate: it holds when unrolling forever agrees,
     -- and a member that actually differs still reports itself. An answer that leaned
-    -- on an assumption is not cached, because the assumption belonged to the
-    -- comparison that made it rather than to the pair.
+    -- on a pair still being decided is not cached, because the assumption belongs to
+    -- the comparison that made it rather than to the pair. An answer that leaned on
+    -- its own pair alone is the pair's answer, and is cached: without that, every
+    -- comparison after the first assumption inside one recursive surface is decided
+    -- again each time another member reaches it.
     local pending = assuming[a]
-    if pending ~= nil and pending[b] then
-        usedAssumption = true
+    local held: integer? = nil
+    if pending ~= nil then
+        held = pending[b]
+    end
+    if held ~= nil then
+        if held < leanedOn then
+            leanedOn = held
+        end
         return true
     end
     if pending == nil then
@@ -2158,16 +2184,19 @@ isA = function(a: Type, b: Type): boolean, string?
         assuming[a] = pending
     end
     local outer = assumptionDepth
-    if outer == 0 then
-        usedAssumption = false
-    end
-    pending[b] = true
+    local above = outer == 0 and UNASSUMED or leanedOn
+    leanedOn = UNASSUMED
+    pending[b] = outer + 1
     assumptionDepth = outer + 1
     local ok, why = check(a, b)
     assumptionDepth = outer
     pending[b] = nil
-    if not usedAssumption then
+    local leaned = leanedOn
+    if leaned > outer then
         perA[b] = ok or why or false
+        leanedOn = above
+    else
+        leanedOn = above < leaned and above or leaned
     end
 
     return ok, why

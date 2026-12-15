@@ -2,8 +2,8 @@
 
 A spec is a Markdown plan whose `## Tasks` list names the work and the
 phases it lands in. The
-[Avoozl skills](https://github.com/mtdowling/avoozl/tree/v0.7.5/skill) work
-each phase in one pull request into `core-dev`, and that PR ticks the tasks
+[Avoozl skills](https://github.com/mtdowling/avoozl/tree/v0.7.7/skill) work
+each phase in a pull request into `core-dev`, and that PR ticks the tasks
 it lands.
 
 ```markdown
@@ -34,12 +34,14 @@ and so do the tasks of `device-track`.
 ## Format
 
 A spec uses the list form that the
-[spec-to-prs](https://github.com/mtdowling/avoozl/blob/v0.7.5/skill/spec-to-prs/SKILL.md#read-a-list-form-spec)
+[spec-to-prs](https://github.com/mtdowling/avoozl/blob/v0.7.7/skill/spec-to-prs/SKILL.md#read-a-list-form-spec)
 skill reads. Each leaf is one task, its plain bullets are its acceptance,
 and the list order says which task waits on which.
 
-- Each top-level item ends in `(**PHASE**)` and is one phase: the tasks
-  under it land in one PR, and phases land in list order.
+- Each top-level item ends in `(**PHASE**)` and is one phase. One PR at a
+  time builds it, and phases land in list order. A task that is useful on
+  its own may land before the rest of its phase, as
+  [AGENTS.md](../AGENTS.md#work-loop-sessions) says.
 - A task slug never changes. A new task gets a new slug.
 - `(**PARALLEL**)` on a group lets its tasks run side by side.
 - `(**MANUAL**)` marks a task a person does. The phase PR gets `hold` when
@@ -50,9 +52,9 @@ and the list order says which task waits on which.
 ## Phase PRs
 
 A spec change goes through a spec PR into `core-dev`. Its review by
-[lens-review](https://github.com/mtdowling/avoozl/blob/v0.7.5/skill/lens-review/SKILL.md)
+[lens-review](https://github.com/mtdowling/avoozl/blob/v0.7.7/skill/lens-review/SKILL.md)
 lints each changed spec with the skills' `graph` script.
 After the merge, spec-to-prs opens the draft PR of the spec's first open
 phase, and
-[work-loop](https://github.com/mtdowling/avoozl/blob/v0.7.5/skill/work-loop/SKILL.md)
+[work-loop](https://github.com/mtdowling/avoozl/blob/v0.7.7/skill/work-loop/SKILL.md)
 sessions build it, as [AGENTS.md](../AGENTS.md#work-loop-sessions) says.

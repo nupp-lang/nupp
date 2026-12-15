@@ -181,6 +181,7 @@ invokeScalar = function(t: any): nil
             or t.tag == "affine"
             or t.tag == "borrowed"
             or t.tag == "pinned"
+            or t.tag == "selfcontained"
         ) do
         t = (t.tag == "literal" or t.tag == "constrained") and t.base or t.inner
     end
@@ -986,6 +987,15 @@ local libraryValues: {[string]: boolean} = {
     ["math.ceil"] = true,
     ["math.abs"] = true,
     ["math.sqrt"] = true,
+    ["math.exp"] = true,
+    ["math.log"] = true,
+    ["math.sin"] = true,
+    ["math.cos"] = true,
+    ["math.tan"] = true,
+    ["math.asin"] = true,
+    ["math.acos"] = true,
+    ["math.atan"] = true,
+    ["math.fmod"] = true,
     ["string.upper"] = true,
     ["string.lower"] = true,
     ["string.len"] = true,
@@ -1514,6 +1524,15 @@ const aliasable: {
     ["math.max"] = true,
     ["math.min"] = true,
     ["math.sqrt"] = true,
+    ["math.exp"] = true,
+    ["math.log"] = true,
+    ["math.sin"] = true,
+    ["math.cos"] = true,
+    ["math.tan"] = true,
+    ["math.asin"] = true,
+    ["math.acos"] = true,
+    ["math.atan"] = true,
+    ["math.fmod"] = true,
     ["table.concat"] = true,
     ["table.insert"] = true,
     ["table.remove"] = true,

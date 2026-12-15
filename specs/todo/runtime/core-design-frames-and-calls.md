@@ -50,8 +50,8 @@ boundary preserves the platform's callee-saved registers and alone uses
 native stack storage. Guest call depth is represented by logical arena
 reservations. Handler tail transfers restore their arena base before the
 next handler, so dispatch count does not grow the native stack. The x86-64
-backend (`owned-x86-64` in the
-[partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#tasks))
+backend (`owned-x86-64` in
+[owned-backend-x86-64](../compiler/owned-backend-x86-64.md#tasks))
 assigns the same roles to its own registers.
 
 A handler receives six arguments: PC, tagged window, integer window, float
@@ -95,7 +95,7 @@ value separate from `return nil`, and return arity stays explicit.
 `Frame.resultCount` describes the wanted destination, and
 `State.lastResultCount` records the produced count only on a successful
 return. Zero-capture creation keeps a fresh instance handle distinct from
-the logical target ID (see [core values](core-design-values.md#design)).
+the logical target ID (see [core values](../../done/runtime/core-design-values.md#design)).
 The loader refuses unsupported operations and capabilities, physical
 pointers, unknown effects and variadic signatures before publication. It
 recomputes effects for admitted operations and acyclic calls instead of

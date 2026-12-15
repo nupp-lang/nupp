@@ -40,7 +40,7 @@ evidence show whether an allocation disappeared.
 3. **Semantic analysis stays in the Nupp graph.** Object identity, field
    uses, escape, effects and recovery are graph facts before lowering. The
    machine IR of the
-   [owned backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design)
+   [owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design)
    is a CPU representation. No second semantic IR or Rust service is added.
    The [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
    produces graphs this plan's passes consume; its core form is desugared
@@ -391,7 +391,7 @@ one before it, and A0 picks the candidates every pass starts from.
     - [ ] `escape-recovery-at-exits` Recover virtual objects at guarded native exits
       - [ ] `escape-guarded-exit-ready` Confirm a guarded native exit runs in a real workload (**MANUAL**)
         - Depends on spec: `landing-stage-1`
-        - `graph-function-compile` in the [partial-evaluation plan](../compiler/partial-evaluation-compiler.md) is checked on core-dev, and a guarded exit in native Core returns to the interpreter's current body, resume point and live values in a workload that executes it.
+        - `graph-function-compile` in the [graph stage plan](../compiler/graph-stage.md#tasks) is checked on core-dev, and a guarded exit in native Core returns to the interpreter's current body, resume point and live values in a workload that executes it.
       - [ ] `escape-recovery-recipes` Add recovery recipes for virtual objects and unboxed values
         - Each recipe is checked against the current body, resume point and live-value map, every exit is forced in tests, and an allocating recovery does not recursively deoptimize.
     - [x] `escape-suspension-materialization` Materialize before suspension/checkpoint/debugger inspection whenever those interfaces require concrete objects
@@ -428,7 +428,7 @@ one before it, and A0 picks the candidates every pass starts from.
     - Refused cases name their reason (aliasing, identity use, layout, field order), and results and errors match the non-reusing build in every tier.
   - [ ] `allocation-reuse-consumers` Evaluate independent reuse consumers (**PARALLEL**)
     - [x] `allocation-operator-reuse` Reuse owned operands in operators and compound assignment
-      - `a = a | b` on a uniquely owned set dead after the operation updates `a` in place ([Set plan](../language/nupp-set.md#design) decision 7), compound assignment does the same, and a loop growing a set or map this way allocates nothing per step.
+      - `a = a | b` on a uniquely owned set dead after the operation updates `a` in place ([Set plan](../../done/language/nupp-set.md#design) decision 7), compound assignment does the same, and a loop growing a set or map this way allocates nothing per step.
     - [x] `allocation-struct-in-place` Verify consumed structs update in place
       - A test shows a struct whose source is consumed is updated in place by move semantics, with no new allocation.
     - [ ] `allocation-functional-updates` Measure recursive functional updates against in-place versions

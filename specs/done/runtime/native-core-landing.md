@@ -211,8 +211,8 @@ resolve nothing there of their own.
 - [`d3aa6fb1b`](https://github.com/nupp-lang/nupp/commit/d3aa6fb1b2ddca72a0c70d5e000b5fc08951042b)
   Require self-contained inputs for independent resource lifetimes. Its
   `interfaceimage` decode case and `interfaceimagetest` case need its type
-  and check changes, so `core-main-port-self-contained` ports the whole
-  commit.
+  and check changes, so it is ported whole, as
+  [Self-contained inputs](#self-contained-inputs) records.
 
 #### Compiler check changes
 
@@ -276,6 +276,34 @@ under other compiler project changes.
   `noSuspendBuiltinCallsStillPublishNoSuspend` returns `number`, because
   core-dev's `math.floor` returns `number`
   (`src/nupp/compiler/decls/lua.d.nupp`).
+
+#### Self-contained inputs
+
+[`d3aa6fb1b`](https://github.com/nupp-lang/nupp/commit/d3aa6fb1b2ddca72a0c70d5e000b5fc08951042b)
+Require self-contained inputs for independent resource lifetimes. Ported
+whole: its type, check, project, library, docs and test parts, with every
+test case it adds.
+
+- Its `src/nupp/compiler/lua/methodslots.nupp` and
+  `src/nupp/compiler/lua/typewitness.nupp` hunks are ported to
+  `src/nupp/compiler/check/methodslots.nupp` and
+  `src/nupp/compiler/typewitness.nupp`, where core-dev carries those
+  modules, and the `interfaceimagetest` case reads `methodslots` there.
+- Core-dev's interface image schema is 15 and its reflection schema 7, one
+  past core-dev's own, as main moves each by one. The
+  `fieldcodecmaterializetest` case keeps core-dev's `int64` field.
+- Core-dev's VM reads checked signatures, where main's Lua generator did
+  not. The graph contracts (`scalar` in
+  `src/nupp/compiler/vm/coregraphcontracts.nupp`) and graph calls
+  (`invokeScalar` and `sameValue` in `src/nupp/compiler/vm/graphcalls.nupp`)
+  pass a self-contained type as its payload, since the requirement is
+  checked at the call and has no runtime form.
+  `coregraphcontractstest/selfContainedParametersPassAsTheirPayload`
+  covers it.
+- `logtest/everyPathCallRunsFromAModule` declares `module amb` and
+  exports its function. On core-dev a fragment without module syntax runs
+  as a body whose results are `...any` (`tests/program.lua`), and a
+  function with a self-contained input cannot be erased into `any`.
 
 ## Tasks
 

@@ -482,6 +482,7 @@ function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers()
         records[module.name], checked[module.name] = {keyFacts = facts}, facts
     end
     local asked = {}
+
     local function request(requests)
         local answers = {}
         for lane, work in pairs(requests) do
@@ -495,8 +496,10 @@ function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers()
             end
             answers[lane] = {ok = true, facts = facts}
         end
+
         return answers
     end
+
     local read = parallelcheck.readFacts(plan, records, owners, request)
     table.sort(asked)
     testAssert.deepeq(
@@ -513,6 +516,7 @@ function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers()
     fingerprint.coreCompilerIdentity = function()
         return identity() or "core\0test"
     end
+
     local function keys(read)
         local coordinator = keyedSession(sources)
         local observed = assert(
@@ -532,6 +536,7 @@ function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers()
 
         return made, images, coordinator.made
     end
+
     local oldKeys, oldImages, oldMade = keys(nil)
     local newKeys, newImages, newMade = keys(read)
     fingerprint.coreCompilerIdentity = identity
@@ -551,6 +556,7 @@ function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers()
         if answers[2] and answers[2].facts["pieces.declared"] then
             answers[2].facts["pieces.declared"].interface = "other"
         end
+
         return answers
     end
     asked = {}
@@ -1070,6 +1076,71 @@ function M.workerAndInterfaceFailuresFallBackWithoutPublishingPartialState()
     testAssert.eq(report.timing.parallel.mode, "parallel", "a restarted worker keeps the check parallel")
     testAssert.eq(report.timing.parallel.retries, 1, "the stopped worker was retried once")
     testAssert.eq(state, serialState, "restarted worker records")
+
+    assert(os.remove(directory, true))
+end
+
+-- A worker asks, for each library a checked module may load, whether the
+-- build can carry it, and that reads everything the library reaches. The
+-- answers it has are kept by library, so libraries that reach the same ones
+-- read them once, and each answer is the one a lone question gets.
+function M.aLibraryAModuleMayLoadIsReadOnceForEveryModuleThatReachesIt()
+    local guestbuild = require("nupp.core.guestbuild")
+    local parser = require("nupp.compiler.syntax.parser")
+    local directory = os.tmpname()
+    assert(os.remove(directory))
+    -- `good` and `shared` reach each other; `bad` reaches them and a host
+    -- module nothing answers, and `viabad` reaches `bad`.
+    write(directory .. "/src/lib/good.nupp", 'local shared = require("lib.shared")\nreturn {}\n')
+    write(directory .. "/src/lib/shared.nupp", 'local good = require("lib.good")\nreturn {}\n')
+    write(
+        directory .. "/src/lib/bad.nupp",
+        'local shared = require("lib.shared")\nlocal host = require("nupp.vm.nohostanswersthis")\nreturn {}\n'
+    )
+    write(directory .. "/src/lib/viabad.nupp", 'local bad = require("lib.bad")\nreturn {}\n')
+    write(directory .. "/src/lib/other.nupp", 'local shared = require("lib.shared")\nreturn {}\n')
+
+    local function reached(names, known)
+        local source = "-- @requires-dynamically " .. names .. "\nreturn {}\n"
+        local parsed = parser.parse(source, directory .. "/src/asks.nupp")
+        testAssert.eq(#parsed.errors, 0)
+
+        return table.concat(
+            guestbuild.retainedRequests(directory, {parsed = parsed}, "src/asks", true, false, {}, known),
+            " "
+        )
+    end
+
+    for _, names in ipairs({
+        "lib.good, lib.bad, lib.viabad, lib.other",
+        "lib.bad, lib.good, lib.other, lib.viabad",
+        "lib.viabad, lib.other, lib.shared, lib.bad",
+        "lib.shared, lib.viabad",
+    }) do
+        local alone = {}
+        for name in names:gmatch("[%w%.]+") do
+            local found = reached(name, {})
+            if found ~= "" then
+                alone[#alone + 1] = found
+            end
+        end
+        local known = {}
+        testAssert.eq(reached(names, known), table.concat(alone, " "), names)
+        testAssert.eq(reached(names, known), table.concat(alone, " "), names .. " again")
+    end
+
+    local known = {}
+    testAssert.eq(reached("lib.bad", known), "")
+    testAssert.eq(known["src/lib/bad"], false)
+    testAssert.eq(known["src/lib/shared"], nil, "an answer that leaned on the library being read is not kept")
+    testAssert.eq(reached("lib.other", known), "src/lib/other")
+    testAssert.eq(known["src/lib/shared"], true)
+    testAssert.eq(known["src/lib/good"], true)
+    -- What is known is not read again.
+    assert(os.remove(directory .. "/src/lib/shared.nupp"))
+    assert(os.remove(directory .. "/src/lib/good.nupp"))
+    write(directory .. "/src/lib/third.nupp", 'local shared = require("lib.shared")\nreturn {}\n')
+    testAssert.eq(reached("lib.third, lib.viabad", known), "src/lib/third")
 
     assert(os.remove(directory, true))
 end

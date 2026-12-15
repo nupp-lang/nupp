@@ -1593,6 +1593,10 @@ end
 local arenaRows: any = setmetatable({}, {__mode = "k"})
 local arenaPlans: any = setmetatable({}, {__mode = "k"})
 
+-- Graphs being built in open form (`openGraph`): a value is used in any
+-- block its definition dominates, and no block has its parameters yet.
+local openGraphs: any = setmetatable({}, {__mode = "k"})
+
 local function arenaHome(item: any): any
     if item.scope.name ~= "nupp.runtime.vm.arena" then
         return nil
@@ -1648,6 +1652,10 @@ local function arenaValueKey(g: any, value: integer, active: any?): string
     error("native service: Arena constructor value has no definition", 0)
 end
 
+local function arenaStoreKeys(g: any, args: any): any
+    return {arenaValueKey(g, args[1]), arenaValueKey(g, args[2]), arenaValueKey(g, args[3])}
+end
+
 --- Whether `recordArena` keeps the operations of service graph `g`, by the
 --- block and place the native profile emits them at.
 export function recordsOperations(g: any): boolean
@@ -1669,10 +1677,10 @@ export function recordArena(ctx: any, node: any, op: string, args: any): nil
         managedRows[ctx.g] = list
         local keys, fixed = {}, {}
         for index, value in ipairs(args) do
-            if type(value) == "number" then
-                keys[index] = arenaValueKey(ctx.g, value)
-            else
+            if type(value) ~= "number" then
                 fixed[index] = value
+            elseif not openGraphs[ctx.g] then
+                keys[index] = arenaValueKey(ctx.g, value)
             end
         end
         list[
@@ -1697,10 +1705,73 @@ export function recordArena(ctx: any, node: any, op: string, args: any): nil
     arenaRows[ctx.g] = rows
     local record = {node = node, block = ctx.block, at = #ctx.block.op, op = op, args = args}
     if op == "NativeStore" and args[4].field then
-        record.store = {arenaValueKey(ctx.g, args[1]), arenaValueKey(ctx.g, args[2]), arenaValueKey(ctx.g, args[3])}
+        if not openGraphs[ctx.g] then
+            record.store = arenaStoreKeys(ctx.g, args)
+        end
         record.access = args[4].field
     end
     rows[#rows + 1] = record
+end
+
+--- Says `g`, a service graph with no operation yet, is built in open form:
+--- a value is used wherever its definition dominates, and the blocks get
+--- their parameters when the graph is closed. Until `closeGraph`,
+--- `recordArena` keeps each operation without the provenance of its
+--- operands, which block parameters spell, and a return is staged without
+--- its Arena or managed-result proof, which walks them.
+export function openGraph(g: any): nil
+    need(graphs[g] ~= nil and #g.blocks == 0, "open graph must be an issued graph with no block")
+    need(arenaRows[g] == nil and managedRows[g] == nil and unmanaged[g] == nil, "open graph already records")
+    openGraphs[g] = true
+end
+
+--- Closes open graph `g`, whose blocks now have their parameters and whose
+--- operations hold the operand lists `recordArena` was given: every kept
+--- operation gets the provenance of its operands as they now stand. The
+--- proofs a staged return deferred run where every graph's are verified
+--- again (`verifyScope`), over this closed form.
+export function closeGraph(g: any): nil
+    need(openGraphs[g] == true, "graph is not open")
+    openGraphs[g] = nil
+    for _, row in ipairs(managedRows[g] or {}) do
+        need(
+            g.blocks[row.block.id] == row.block
+            and row.block.op[row.at] == row.op
+            and row.block.args[row.at] == row.args,
+            "managed source operation changed while its graph was open"
+        )
+        for index, value in ipairs(row.args) do
+            if type(value) == "number" then
+                row.keys[index] = arenaValueKey(g, value)
+            end
+        end
+    end
+    for _, row in ipairs(arenaRows[g] or {}) do
+        need(
+            g.blocks[row.block.id] == row.block
+            and row.block.op[row.at] == row.op
+            and row.block.args[row.at] == row.args,
+            "Arena source operation changed while its graph was open"
+        )
+        if row.access then
+            row.store = arenaStoreKeys(g, row.args)
+        end
+        if row.offsetDescriptor then
+            row.offsetOperands = {arenaValueKey(g, row.args[1]), arenaValueKey(g, row.args[2])}
+        end
+    end
+end
+
+--- The operations `recordArena` kept of service graph `g`, in the order
+--- they were emitted: the checked node and the operation of each. A
+--- detached list to compare two lowerings by, which authorizes nothing.
+export function recordedOperations(g: any): any
+    local out = {}
+    for _, row in ipairs(managedRows[g] or arenaRows[g] or {}) do
+        out[#out + 1] = {node = row.node, op = row.op}
+    end
+
+    return out
 end
 
 local function arenaRow(g: any, node: any, op: string): any
@@ -1763,7 +1834,9 @@ export function arenaOffset(ctx: any, node: any, value: integer): nil
     local row = arenaRow(ctx.g, node, "PointerOffset")
     need(row.block.dst[row.at] == value, "Arena offset result differs")
     row.offsetDescriptor, row.offsetType = descriptor, node.inferredType
-    row.offsetOperands = {arenaValueKey(ctx.g, row.args[1]), arenaValueKey(ctx.g, row.args[2])}
+    if not openGraphs[ctx.g] then
+        row.offsetOperands = {arenaValueKey(ctx.g, row.args[1]), arenaValueKey(ctx.g, row.args[2])}
+    end
     ctx.g.nativePhysical.values[value] = descriptor
 end
 
@@ -2771,7 +2844,9 @@ export function unmanagedReturn(ctx: any, stage: any?): any
             "Arena return lacks its physical source"
         )
         arena = arenaRecipe(ctx, stage.node, source)
-        verifyArenaRecipe(g, arena, value)
+        if not openGraphs[g] then
+            verifyArenaRecipe(g, arena, value)
+        end
         arenaProof = {}
         arenaPlans[arenaProof] = arena
         local view = physical.arenaReturnView(ctx.fn, source, stage.node, arenaProof)
@@ -2784,7 +2859,9 @@ export function unmanagedReturn(ctx: any, stage: any?): any
         local physical = require("nupp.compiler.vm.nativephysical")
         local source = need(g.nativePhysical.values[value], "managed return lacks its physical source")
         managed = managedRecipe(ctx, stage, source)
-        verifyManagedRecipe(g, managed, value)
+        if not openGraphs[g] then
+            verifyManagedRecipe(g, managed, value)
+        end
         managedProof = {}
         managedPlans[managedProof] = managed
         local view = physical.managedReturnView(ctx.fn, source, stage.node, managedProof)
@@ -2936,6 +3013,7 @@ local function returnReachability(g: any): (any, any)
 end
 
 local function verifyReturnTails(g: any, item: any, origin: any): nil
+    need(not openGraphs[g], "open graph was not closed")
     local plans = unmanaged[g] or {}
     local covered = {}
     local canReturn, predecessors = returnReachability(g)
@@ -4068,6 +4146,14 @@ end
 -- name the reviewed runtime callers accept these callers instead.
 export function isUnitModule(name: string?): boolean
     return name ~= nil and unitModules[name] == true
+end
+
+--- Names `name` a unit module, as `buildUnits` names each module it builds.
+--- A process that works on a unit build's graphs without having built them,
+--- as a program that compiles at run time does on the handler graphs it
+--- carries, says so of their modules with this.
+export function unitModule(name: string): nil
+    unitModules[name] = true
 end
 
 export function owners(catalogue: any): any

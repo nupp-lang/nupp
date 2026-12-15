@@ -10,8 +10,7 @@ projected: true
 The accepted runtime runs on [`core-dev`](https://github.com/nupp-lang/nupp/tree/b0b437c80307f3096088327b9a77b3abe4f27331).
 Nupp compiles the core to C and a native C toolchain builds it on all five
 bootstrap targets. That is the runtime's build until the owned backend
-builds it (`owned-runtime` in the
-[partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#tasks)),
+builds it (the [owned runtime](../../compiler/owned-runtime.md#tasks) spec),
 and generated C is then deleted. Nupp `main` at
 [`07a2b3160`](https://github.com/nupp-lang/nupp/tree/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6) still has
 the Rust workspace. The [rewrite epic](../../planning/rewrite-nupp.md#tasks)
@@ -47,7 +46,7 @@ owns self-build and frontend speed work.
   and the JIT: source, core form, the partial evaluator, the
   [graph stage](../../compiler/partial-evaluation-compiler.md#graph-stage)
   and the
-  [owned backend](../../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design).
+  [owned backend](../../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design).
   The legacy lowerer and emitter, the CLIF text lowerer and the kernel and
   GPU emitters are deleted. Still in the tree until their tasks land:
   `functiongraph`, for the runtime's native units and for functions the
@@ -86,6 +85,9 @@ implementation against the shipped client.
 <!-- task-graph -->
 ```mermaid
 graph TD
+  subgraph phase_math_library_values["math-library-values Give the core's C-library math functions a value form"]
+    math_library_values["math-library-values Give the core's C-library math functions a value form"]
+  end
   subgraph phase_runtime_contracts_tooling["runtime-contracts-tooling Close the FFI, parity and tooling contract gaps"]
     general_ffi["general-ffi Finish native FFI coverage"]
     root_retirement["root-retirement Verify root accounting and retirement"]
@@ -116,7 +118,6 @@ graph TD
     number_model["number-model Cover f32 arithmetic semantics"]
     number_model_sized["number-model-sized Cover sized integer arithmetic semantics"]
     number_model_fma["number-model-fma Cover the number namespace and explicit fma"]
-    math_library_values["math-library-values Give the core's C-library math functions a value form"]
   end
   subgraph phase_runtime_contracts_records["runtime-contracts-records Close the record, Lua difference and retention gaps"]
     records_structs["records-structs Enforce checked record and struct identity and borrowed views"]
@@ -158,6 +159,12 @@ graph TD
     target_parity["target-parity Verify browser, Wasm, GPU and target-specific delivery"]
   end
   spec_landing_stage_1[["spec landing-stage-1"]]
+  math_library_values --> general_ffi
+  math_library_values --> root_retirement
+  math_library_values --> collector_units
+  math_library_values --> io_diagnostics
+  math_library_values --> zero_python
+  math_library_values --> docs_tools
   general_ffi --> value_layouts
   root_retirement --> value_layouts
   collector_units --> value_layouts
@@ -260,36 +267,26 @@ graph TD
   byte_types --> number_model_fma
   nominal_metadata --> number_model_fma
   schema_roots --> number_model_fma
-  process_file_layers --> math_library_values
-  io_os_library --> math_library_values
-  process_handle_representation --> math_library_values
-  byte_types --> math_library_values
-  nominal_metadata --> math_library_values
-  schema_roots --> math_library_values
   shared_resources --> records_structs
   io_extensions --> records_structs
   number_model --> records_structs
   number_model_sized --> records_structs
   number_model_fma --> records_structs
-  math_library_values --> records_structs
   shared_resources --> records_structs_layout
   io_extensions --> records_structs_layout
   number_model --> records_structs_layout
   number_model_sized --> records_structs_layout
   number_model_fma --> records_structs_layout
-  math_library_values --> records_structs_layout
   shared_resources --> records_structs_writes
   io_extensions --> records_structs_writes
   number_model --> records_structs_writes
   number_model_sized --> records_structs_writes
   number_model_fma --> records_structs_writes
-  math_library_values --> records_structs_writes
   shared_resources --> lua_library
   io_extensions --> lua_library
   number_model --> lua_library
   number_model_sized --> lua_library
   number_model_fma --> lua_library
-  math_library_values --> lua_library
   lua_library --> io_os_results
   io_os_results --> lua_differences
   shared_resources --> process_gc_retention_flake
@@ -297,7 +294,6 @@ graph TD
   number_model --> process_gc_retention_flake
   number_model_sized --> process_gc_retention_flake
   number_model_fma --> process_gc_retention_flake
-  math_library_values --> process_gc_retention_flake
   records_structs --> graph_snapshots
   records_structs_layout --> graph_snapshots
   records_structs_writes --> graph_snapshots
@@ -398,6 +394,10 @@ graph TD
 
 ## Tasks
 
+- [x] `math-library-values` Give the core's C-library math functions a value form (**PHASE**)
+  - Fixes [#296](https://github.com/nupp-lang/nupp/issues/296). The core's `math` table and the compiler's library value and alias lists carry `math.sin`, `math.cos`, `math.tan`, `math.asin`, `math.acos`, `math.atan`, `math.exp`, `math.log` and `math.fmod`, as they carry `math.sqrt`.
+  - On the core, `local tan = math.tan` followed by `tan(x)`, and `math.sin(f(x))` where `f(x)` is a call, return the same results as the direct call with a plain operand, in ordinary code and in `@aot`.
+  - In-process tests cover each of the nine functions read as a value, called through a local alias and called with a call argument, and each test fails without the fix.
 - [ ] `runtime-contracts-tooling` Close the FFI, parity and tooling contract gaps (**PARALLEL**) (**PHASE**)
   - [x] `general-ffi` Finish native FFI coverage
     - Verify current native calls for stack arguments, narrow integer extension, small aggregates, callbacks, and Apple variadics.
@@ -468,10 +468,6 @@ graph TD
   - [ ] `number-model-fma` Cover the number namespace and explicit fma
     - Depends on spec: `landing-stage-1`
     - Tests cover the sized-number namespace functions and explicit fma, including rounding, on the core.
-  - [ ] `math-library-values` Give the core's C-library math functions a value form
-    - Fixes [#296](https://github.com/nupp-lang/nupp/issues/296). The core's `math` table and the compiler's library value and alias lists carry `math.sin`, `math.cos`, `math.tan`, `math.asin`, `math.acos`, `math.atan`, `math.exp`, `math.log` and `math.fmod`, as they carry `math.sqrt`.
-    - On the core, `local tan = math.tan` followed by `tan(x)`, and `math.sin(f(x))` where `f(x)` is a call, return the same results as the direct call with a plain operand, in ordinary code and in `@aot`.
-    - In-process tests cover each of the nine functions read as a value, called through a local alias and called with a call argument, and each test fails without the fix.
 - [ ] `runtime-contracts-records` Close the record, Lua difference and retention gaps (**PARALLEL**) (**PHASE**)
   - [ ] `records-structs` Enforce checked record and struct identity and borrowed views
     - Depends on spec: `landing-stage-1`
@@ -545,7 +541,7 @@ graph TD
     - Document root tracing and call/return behavior for any scoped or frame-resident storage introduced by the allocation plan.
   - [ ] `backend-quality` Measure the owned machine backend
     - Depends on spec: `landing-stage-1`
-    - Measure target-specific compile time and code quality against a pinned `clang -O2` on the same graph. This task starts after `delete-cemit`, so clang compiles the C rendering of the graph that the partial-evaluation compiler's `clang-comparison` keeps as a test tool. Parity is the owned backend's goal: a function that runs slower than clang's is recorded as a defect with its cause.
+    - Measure target-specific compile time and code quality against a pinned `clang -O2` on the same graph. This task starts after `delete-cemit`, so clang compiles the C rendering of the graph that `clang-comparison` in [owned-backend-x86-64](../../compiler/owned-backend-x86-64.md#tasks) keeps as a test tool. Parity is the owned backend's goal: a function that runs slower than clang's is recorded as a defect with its cause.
     - The numbers, functions, targets, host and settings are recorded under `docs/evidence/backend-quality/`.
   - [ ] `graph-optimizations` Measure shared graph optimizations
     - Depends on spec: `landing-stage-1`

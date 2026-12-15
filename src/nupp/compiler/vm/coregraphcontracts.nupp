@@ -76,17 +76,22 @@ local function empty(value: any, description: string): nil
 end
 
 local function scalar(value: any, numeric: boolean, dynamic: boolean?): string
-    -- An owned value passes as the value it owns, and a literal, const or
-    -- refined one as its base type's.
-    while dynamic
-        and value
+    -- A self-contained value passes as its payload in every profile: the
+    -- requirement is checked at the call and has no runtime form. An owned
+    -- value passes as the value it owns, and a literal, const or refined one
+    -- as its base type's.
+    while value
         and (
-            value.tag == "affine"
-            or value.tag == "borrowed"
-            or value.tag == "pinned"
-            or value.tag == "literal"
-            or value.tag == "constrained"
-            or value.tag == "const"
+            value.tag == "selfcontained"
+            or dynamic
+            and (
+                value.tag == "affine"
+                or value.tag == "borrowed"
+                or value.tag == "pinned"
+                or value.tag == "literal"
+                or value.tag == "constrained"
+                or value.tag == "const"
+            )
         ) do
         value = (value.tag == "literal" or value.tag == "constrained") and value.base or value.inner
     end

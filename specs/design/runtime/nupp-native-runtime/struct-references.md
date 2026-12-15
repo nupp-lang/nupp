@@ -3,17 +3,20 @@ repo: nupp
 category: Language
 ---
 
-# Design: LuaJIT struct semantics with safer references
+# Design: struct semantics with safer references
 
 ## Design
 
-The reference, assignment, identity and checked foreign-lifetime rules are the core design. LuaJIT-specific storage and conformance sections describe the legacy main baseline. Check core behavior against the language contract and current fixtures.
+The reference, assignment, identity and checked foreign-lifetime rules
+below are the native core's struct design. They start from LuaJIT's struct
+semantics, which Nupp inherited. The core, not LuaJIT, runs Nupp programs:
+check core behavior against this contract and the current fixtures.
 
-Status: adopted design; implementation and migration remain open
+Status: adopted design; implementation and migration remain open in the
+[native runtime](../../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#tasks)'s
+`records-structs` tasks.
 
 Date: 2026-10-19
-
-Source baseline: `codegen-experiment` at `a6a5d00a2`
 
 Related: [runtime contracts](nupp-runtime-contracts.md#design) 1.2, 2.2, 2.9,
 4.2, 7.2; runtime plan G04 (removed);
@@ -21,7 +24,8 @@ Related: [runtime contracts](nupp-runtime-contracts.md#design) 1.2, 2.2, 2.9,
 
 ### Decision
 
-Keep LuaJIT's combination of Lua object semantics and C-layout storage.
+Keep the combination of Lua object semantics and C-layout storage that
+Nupp inherited from LuaJIT.
 Reduce the surprises with named construction, managed nullable references,
 rooted interior views, consistent struct identity in table keys, and
 checked foreign lifetimes.
@@ -82,25 +86,26 @@ turning every struct field into a pointer.
 
 Managed classification is transitive through embedded structs and fixed
 arrays. A managed struct retains physical inline fields but is refused at
-the C ABI and as a species. Its reference slots use VM representation,
-not C pointer representation. Copying an embedded managed struct copies
+the C ABI and as a species. Its reference slots use the core's tagged
+value representation, not C pointer representation. Copying an embedded managed struct copies
 its contents and reference values, without recursively copying their
 targets. Bulk copies must carry references and apply destination barriers.
 Recursive by-value layouts remain invalid; a reference breaks the cycle.
 
 ### Nullable fields and interior references
 
-On the VM, an optional managed slot is a 64-bit `Value`, including on
-32-bit Wasm. Nil is `Value::NIL`, not zero bits. `int32?` stores a numeric
+On the core, an optional managed slot is an eight-byte tagged value
+([core values](../../../done/runtime/core-design-values.md#design)), including
+on 32-bit Wasm. Nil is the tagged nil, not zero bits. `int32?` stores a numeric
 value or nil without a separate allocation; exact wide values follow
 contract 1.2. Managed layouts describe their own slot sizes and reference
 maps. No presence bits or managed fields are added to C structs.
 
 A managed reference can target a standalone object, a physical array
 element or an embedded field. Interior references retain their owner;
-`p.next = arr[i]` is admitted in v1. Existing VM storage views
-(`make_view`) provide a path without collector lookup
-of an object header from an interior address.
+`p.next = arr[i]` is admitted in v1. A storage view carries its owner and
+offset, so the collector never looks up an object header from an interior
+address.
 
 Rooting does not authorize access after an explicit arena reset, resource
 release or other invalidation. Existing loan rules still apply to borrowed
@@ -148,7 +153,7 @@ keys[b] = nil
 assert(keys[a] == nil)
 ```
 
-This deliberately fixes LuaJIT's cdata-wrapper key behavior. LuaJIT already
+This deliberately departs from LuaJIT's cdata-wrapper key behavior. LuaJIT
 compares the referenced location for default struct `==`, but its raw table
 keys compare wrappers. In Nupp, built-in raw identity for struct values,
 including `rawequal`, identifies the storage place. Typed and erased keys,
@@ -179,13 +184,11 @@ this plan. The ordinary-table struct-key fix is required now on its own.
 
 Support `new T(field = value, ...)` for records and structs. Evaluate
 supplied expressions exactly once in written order before initializing
-their destinations. The Lua generator emits struct bindings in list order
-today (`gen.nupp:7742`); removing the rejection at `calls.nupp:1890`
-alone would misplace reordered named arguments.
+their destinations, and place each in its named field, not in argument
+order.
 
-Both lowerings must preserve evaluation, roots and the copy/reference
-distinction. Fill omitted positions explicitly in a positional ctype call.
-Cover an omitted first field, reversed fields, defaults, unions and copy
+The lowering must preserve evaluation, roots and the copy/reference
+distinction. Cover an omitted first field, reversed fields, defaults, unions and copy
 construction. Apply the existing record argument-mixing policy; changing
 that policy is outside this task.
 
@@ -201,7 +204,8 @@ Managed initialization follows representation: numeric and boolean fields
 receive zero values, optional fields receive nil, and required managed
 references need arguments or declared defaults (`NUPP2208`). Apply this
 recursively to embedded managed fields. Initialize traced slots before GC
-can see them; raw zero-fill alone does not initialize optional VM values.
+can see them; raw zero-fill alone does not initialize optional tagged
+values.
 Constructor failure must leave neither invalid roots nor leaked retention.
 
 ### Foreign pointers stay explicit
@@ -215,11 +219,12 @@ optionals such as `int32?` remain refused with `NUPP2201`.
 `import-c` keeps faithful declarations and adds safe wrappers where counts,
 ownership and other contracts are established. Do not infer a string,
 array or retention contract from a pointer alone. Keep the existing
-nullability-review policy. `out point: Point**` retains its levels; VM out
-lowering already removes the output-slot level (`metadata.nupp:228`).
+nullability-review policy. `out point: Point**` retains its levels; the out
+lowering, not the declaration, removes the output-slot level.
 
 Refuse unrooted escaping conversions from structs to raw addresses
-(`NUPP2623`). This closes the LuaJIT lifetime exposure while preserving
+(`NUPP2623`). This closes the lifetime exposure of raw FFI addresses while
+preserving
 call-scoped `borrows`/`exclusive`, explicit retained pinned handles and
 `@unsafe`. Check aliases and interior views as well as direct `new`
 expressions.
@@ -237,9 +242,9 @@ release retention; only the declared release operation does. Retention
 must cover every foreign use. It does not make a managed struct's layout
 C-compatible: the exposed storage must independently satisfy the ABI.
 
-Keep VM pointer-field ephemeron rooting (`write_pointer`). Test it with the target reachable only through the holder,
-separately from testing that a retained handle outlives its holder. The
-VM behavior is not evidence that LuaJIT raw pointers retain targets.
+Root a pointer field's target through its holder. Test it with the target reachable only
+through the holder, separately from testing that a retained handle outlives
+its holder.
 
 Postfix `*` remains valid in `cdef`, `extern`, `.d.nupp` and `@unsafe`.
 `NUPP2624` reports other written uses, initially as a migration warning.
@@ -248,65 +253,52 @@ an alias too. Ordinary replacements include managed references, spans,
 contracted outputs and opaque handles. No new `Address<T>` is required;
 add it only if its contract improves on the permitted unsafe `T*` form.
 
-### Backend work
+### Runtime work
 
-The VM needs managed storage descriptors with slot kinds, offsets and
+The core needs managed storage descriptors with slot kinds, offsets and
 composed reference maps. Construction, typed/untyped stores and bulk copy
 must enforce the same field contracts. The verifier must reject treating
 traced slots as raw bytes or bypassing required stores. Layout identity
-includes representations and trace metadata; stale images, native code
+includes representations and trace metadata; stale images, compiled code
 and snapshots must be rejected or migrated deliberately.
 
-LuaJIT plain physical payloads remain cdata and keep their C layout.
-Language-visible struct handles must also meet the identity and rooting
-contracts. Managed structs need an owning representation containing
-physical payload and strong Lua references. An
-owner wrapper with payload and reference storage, plus owner-retaining
-views, is the starting implementation candidate. Embedded copies carry
-reference slots as well as bytes. A global weak-key side table is not
-accepted by analogy with VM ephemerons: self-references and cycles must
-be collectible on the actual pinned LuaJIT. Prove the concrete
-representation before claiming bootstrap support.
+Managed structs need an owning representation containing physical payload
+and strong references. An owner with payload and reference storage, plus
+owner-retaining views, is the starting implementation candidate. Embedded
+copies carry reference slots as well as bytes. A global weak-key side table
+is not accepted as the identity mechanism: self-references and cycles must
+be collectible.
 
-The VM must implement built-in struct identity consistently in comparison,
-key hashing and collision checks, across the interpreter, JIT, AOT and
-typed/untyped paths. Existing storage views already carry owner and offset
-(`make_view`); the current raw `Value` hash
-cannot by itself identify different wrappers as one key.
-Use shared identity primitives for insertion, lookup, deletion, raw access,
-iteration and restoration. Keep the stored key as a usable struct reference,
-not an exposed integer hash or synthetic owner/offset tuple.
-
-On a retained LuaJIT backend, an `__eq` method alone is insufficient because
-raw tables ignore it. Before declaring support, prove either backend raw
-identity/hash support for Nupp struct handles or canonical handles that make
-all same-place views share raw identity. A canonicalization scheme must cover
-standalone/interior aliases, nested paths and exposed raw operations without
-merging access permissions or leaking owners. Rewriting only typed `t[k]`
-accesses, or replacing keys by hash integers, does not satisfy the contract.
-Raw foreign pointers retain their separate FFI contract; do not infer an
-owner or merge allocation lifetimes from a numeric address alone.
+The core must implement built-in struct identity consistently in
+comparison, key hashing and collision checks, in the interpreter, in
+compiled code built ahead of time and at run time, and on typed and untyped
+paths. A raw value hash cannot by itself identify different views of one
+place as one key. Use shared identity primitives for insertion, lookup,
+deletion, raw access, iteration and restoration. Keep the stored key as a
+usable struct reference, not an exposed integer hash or synthetic
+owner/offset tuple. Raw foreign pointers retain their separate FFI
+contract; do not infer an owner or merge allocation lifetimes from a
+numeric address alone.
 
 Automatic rooting of escaping interior views is a Nupp improvement over
-raw FFI references and must work on the bootstrap backend. Provably bounded
-views can keep their existing cheaper path. Compiler sources adopt new
-managed-field forms only after the published stage zero can lower and run
-them correctly.
+raw FFI references. Provably bounded views can keep their cheaper path.
+Compiler sources adopt new managed-field forms only after the published
+stage zero can lower and run them correctly.
 
 ### Landing order
 
 1. **Escaping address-of:** focused checker fix and tests, preserving
-   valid call borrows, retained handles and VM pointer-field rooting.
-2. **Named construction:** both lowerings, defaults and zero-fill,
+   valid call borrows and retained handles, with pointer fields rooting their targets.
+2. **Named construction:** the lowering, defaults and zero-fill,
    evaluation-order tests, positional lint and quick fix. Independent of
    managed-field implementation.
 3. **Lua slot versus physical slot conformance:** audit record stores
    against amended contracts 2.2 and 2.9; coordinate with G04. Earlier
    scoped acceptance does not establish completion of this design.
 4. **Managed fields, views and identity keys:** checker admission,
-   default/raw identity, ordinary-table hashing and lookup on every VM tier
-   and the retained bootstrap backend, lifecycle and serialization tests.
-   Prove the bootstrap identity path before relying on it. Add `NUPP2624`
+   default/raw identity, ordinary-table hashing and lookup in the
+   interpreter and in compiled code, lifecycle and serialization tests.
+   Prove the stage-zero identity path before relying on it. Add `NUPP2624`
    as a warning with usable replacements. A custom Map is not a gate.
 5. **Release and pin:** validate, publish working support, then update
    the stage-zero tag and digest and run fixpoint from the new pin.
@@ -315,8 +307,7 @@ them correctly.
    declarations and negative tests; promote `NUPP2624` after migration.
    Recount the earlier 55-use/33-file inventory semantically.
 
-These documents record design decisions, not completed implementation.
-Compiler work still uses isolated worktrees and the repository's checks.
+This document records design decisions, not completed implementation.
 
 ### Acceptance
 
@@ -340,9 +331,9 @@ Compiler work still uses isolated worktrees and the repository's checks.
   omitted; nil reads return nil; invalid dereferences fail normally.
 - Incremental GC survives construction, overwrite, embedded managed
   copy and bulk copy. Checkpoints and worker transfer preserve shared
-  graphs and reject unsupported foreign addresses. Use the LuaJIT oracle
-  for unchanged behavior; assert Nupp's deliberate struct raw-identity and
-  table-key improvements against this contract instead.
+  graphs and reject unsupported foreign addresses. Assert unchanged
+  behavior against the existing fixtures, and Nupp's deliberate struct
+  raw-identity and table-key improvements against this contract.
 - Repeated views, nested paths to the same place, and standalone/interior
   aliases agree under default `==`, `rawequal` and ordinary table lookup.
   Different locations with identical contents remain different keys;
@@ -363,8 +354,8 @@ Compiler work still uses isolated worktrees and the repository's checks.
   targets. Managed layouts are marked non-C and refused at the ABI.
   Imported signatures preserve pointer depth, qualification and ABI;
   keep emitted-declaration fixtures unchanged for unchanged inputs.
-- Run conformance on LuaJIT and VM interpreter, JIT and AOT, including
-  Wasm at its supported scope. Pin migration requires actual bootstrap
+- Run conformance in the interpreter and in compiled code, ahead of time
+  and at run time, including Wasm at its supported scope. Pin migration requires actual bootstrap
   execution and fixpoint, not only syntax acceptance.
 - Use `@noalloc` for effects and counters/timings for cost. Assigning
   an existing object and constructing one are separate tests. Measure
@@ -382,9 +373,8 @@ Update the language reference, records-and-structs page, diagnostic examples
 and LSP field inspection together. Explain the destination rule with the
 table above and show copying, aliasing and owner lifetime in one example.
 Explain default identity equality and ordinary struct keys with the example
-above, including the distinction from declared `__eq`. Distinguish existing
-LuaJIT behavior from the managed-reference and struct-key improvements that
-still need implementation. Keep the optional custom Map out of this work.
+above, including the distinction from declared `__eq`. Note where Nupp's
+struct keys and managed references differ from LuaJIT's. Keep the optional custom Map out of this work.
 
 Sources: [Lua object semantics](https://www.lua.org/manual/5.1/manual.html#2.2),
 [LuaJIT FFI conversions](https://luajit.org/ext_ffi_semantics.html#convert),
