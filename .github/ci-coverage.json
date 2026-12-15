@@ -95,6 +95,28 @@
         }
       ]
     },
+    "test-strength": {
+      "platforms": ["linux"],
+      "selectedBy": "always",
+      "steps": [
+        {
+          "name": "Run the new cases on the base",
+          "guarantees": ["each new test case fails on the base commit, or says why it may pass there"]
+        }
+      ]
+    },
+    "differential": {
+      "platforms": ["linux"],
+      "selectedBy": "always",
+      "steps": [
+        {
+          "name": "Run the differential",
+          "guarantees": [
+            "chunks and module instances answer the same through functiongraph and routed, and generated programs the same through the graph stage and the interpreter, with every skip listed"
+          ]
+        }
+      ]
+    },
     "mini-linux": {
       "platforms": ["linux"],
       "selectedBy": "always",

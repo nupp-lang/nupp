@@ -376,9 +376,11 @@ repo/
 <!-- task-graph -->
 ```mermaid
 graph TD
+  subgraph phase_workspaces_boundaries["workspaces-boundaries Stop at nested manifests"]
+    workspaces_boundaries["workspaces-boundaries Stop at nested manifests"]
+  end
   subgraph phase_workspaces_model["workspaces-model Build the workspace project model"]
     workspaces_design["workspaces-design Record the workspace design decisions"]
-    workspaces_boundaries["workspaces-boundaries Stop at nested manifests"]
     workspaces_project_deps["workspaces-project-deps Add kind = project dependencies"]
     workspaces_interface_store["workspaces-interface-store Store dependency interfaces"]
     workspaces_visibility["workspaces-visibility Enforce import visibility across projects"]
@@ -392,23 +394,32 @@ graph TD
     workspaces_docs["workspaces-docs Document workspaces and project dependencies"]
   end
   spec_landing_stage_2[["spec landing-stage-2"]]
-  workspaces_design --> workspaces_boundaries
-  workspaces_boundaries --> workspaces_project_deps
+  workspaces_boundaries --> workspaces_design
+  workspaces_design --> workspaces_project_deps
   workspaces_project_deps --> workspaces_interface_store
   workspaces_interface_store --> workspaces_visibility
-  workspaces_boundaries --> workspaces_discovery
+  workspaces_design --> workspaces_discovery
   workspaces_visibility --> workspaces_test_deps
   workspaces_discovery --> workspaces_test_deps
   workspaces_test_deps --> workspaces_members
   workspaces_members --> workspaces_monorepo_fixture
   workspaces_monorepo_fixture --> workspaces_lsp
   workspaces_monorepo_fixture --> workspaces_docs
-  spec_landing_stage_2 --> workspaces_boundaries
+  spec_landing_stage_2 --> workspaces_project_deps
+  spec_landing_stage_2 --> workspaces_discovery
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
+- [ ] `workspaces-boundaries` Stop at nested manifests (**PHASE**)
+  - The source walk and the project index skip any subdirectory that
+    holds its own `nupp.lua`. Tests cover an outer project with no
+    `include` and one whose include root contains a nested project.
+  - An include root inside another project, such as `../model/src`, is
+    still walked as before.
+  - This repository's root build and check source sets are unchanged,
+    or the PR lists each file that leaves them and why.
 - [ ] `workspaces-model` Build the workspace project model (**PHASE**)
   - [x] `workspaces-design` Record the workspace design decisions
     - A `design.md` beside this spec resolves D1 to D6, including the D3
@@ -420,18 +431,10 @@ graph TD
     - It describes how the new keys ship under the pinned-image rule in R9.
     - Each example under Design direction is either confirmed or rewritten to
       match the decision, including real codes in place of `NUPPxxxx`.
-  - [ ] `workspaces-boundaries` Stop at nested manifests
-    - Depends on spec: `landing-stage-2`
-    - The source walk and the project index skip any subdirectory that
-      holds its own `nupp.lua`. Tests cover an outer project with no
-      `include` and one whose include root contains a nested project.
-    - An include root inside another project, such as `../model/src`, is
-      still walked as before.
-    - This repository's root build and check source sets are unchanged,
-      or the PR lists each file that leaves them and why.
   - [ ] `workspaces-foundations` Build the project model (**PARALLEL**)
     - [ ] `workspaces-project-graph` Resolve project dependencies
       - [ ] `workspaces-project-deps` Add `kind = "project"` dependencies
+        - Depends on spec: `landing-stage-2`
         - Door: one-way: the manifest dependency kind `kind = "project"`
           and the codes `NUPP0007` and `NUPP0008` are public surface that
           smithy-nupp's manifests and tooling will rely on, and no existing
@@ -464,6 +467,7 @@ graph TD
           - A module name defined in both `a` and `c` reports both paths and
             both project names.
     - [ ] `workspaces-discovery` Find the project from any subdirectory
+      - Depends on spec: `landing-stage-2`
       - Door: one-way: `--root DIR` is a new flag on every project command,
         and the nearest-manifest rule changes which root each command picks;
         smithy-nupp's scripts will call commands from member directories,
