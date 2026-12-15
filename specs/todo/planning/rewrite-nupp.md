@@ -120,7 +120,8 @@ nupp-native-runtime fixes [#296](https://github.com/nupp-lang/nupp/issues/296)
 in the core's `math` value lists, which nothing stage 1 builds touches.
 `workspaces-boundaries` in nupp-workspaces stops the source walk at nested
 manifests, which needs nothing stage 1 or 2 builds. The rest of each spec
-stays in its stage: the next phase's first tasks name its gate.
+stays in its stage: the tasks that wait only on the early phase name its
+gate.
 
 Each stage's first tasks name the stage before it with
 `- Depends on spec:`, through the two gate specs
