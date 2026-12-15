@@ -22,9 +22,9 @@ graph TD
     device_sdl_linux_build["device-sdl-linux-build Build the Linux SDL3 library in a provisioning job"]
   end
   subgraph phase_device_sdl_runtime["device-sdl-runtime Bind SDL3 and build the SDL runtime module"]
-    device_sdl_linux_publish["device-sdl-linux-publish Publish the Linux SDL3 library and pin it"]
     device_sdl_bindings["device-sdl-bindings Declare the SDL3 cdef bindings with an ABI probe"]
     device_sdl_pump["device-sdl-pump Build the SDL runtime module and the lifecycle keeper"]
+    device_sdl_linux_publish["device-sdl-linux-publish Publish the Linux SDL3 library and pin it"]
   end
   subgraph phase_device_minimal_window["device-minimal-window Build the minimal io.window on SDL3"]
     device_window_frames["device-window-frames Add io.window with the deterministic test provider"]
@@ -33,10 +33,10 @@ graph TD
     device_window_run["device-window-run Run the SDL3 window on macOS, Windows, X11 and Wayland"]
   end
   device_sdl_pin --> device_sdl_linux_build
-  device_sdl_linux_build --> device_sdl_linux_publish
-  device_sdl_linux_publish --> device_sdl_bindings
+  device_sdl_linux_build --> device_sdl_bindings
   device_sdl_bindings --> device_sdl_pump
-  device_sdl_pump --> device_window_frames
+  device_sdl_pump --> device_sdl_linux_publish
+  device_sdl_linux_publish --> device_window_frames
   device_window_frames --> device_surface_registry
   device_surface_registry --> device_window_sdl
   device_window_sdl --> device_window_run
