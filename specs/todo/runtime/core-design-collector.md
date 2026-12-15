@@ -120,8 +120,9 @@ to be zero and retains its descriptor identity. The allocating-service scope
 exclusively forbids legacy task registration; closing rechecks this invariant.
 The unchanged collector must never enter its packed task walker for this core.
 The source adapter is composed in the integration branch and passes the
-combined source check. It has no production caller yet; combined cell/closure
-collection-at-every-allocation acceptance remains pending.
+combined source check. `cellservice.construct`, entered from `heapentry.run`,
+is its first caller; combined cell/closure collection-at-every-allocation
+acceptance remains pending.
 
 The entry owner provisions root-vector capacity before guest execution. A
 publication refuses insufficient capacity without growing the vector or
@@ -255,11 +256,10 @@ bits; `initialized` reaches `shadeValue`, which dereferences owned children.
 Add dead-slot and foreign-Heap input refusals to the constructor contract.
 
 Gray-stack failure needs an explicit transaction rule before this caller runs.
-`marking.shadeValue` currently colors a child GRAY before `heap.grayPush`, whose
-pool growth can fail before enqueueing it. Keeping roots and mappings alive
-does not repair that missing gray entry. Make enqueue/color publication
-failure-atomic in the actual Nupp algorithm. That alone does not permit resume:
-`markSome` may already have popped a parent before scanning its children fails.
+`marking.shadeValue` now enqueues a child with `heap.grayPush` before coloring
+it GRAY, so a refused pool growth leaves no unqueued gray object. That alone
+does not permit resume: `markSome` may already have popped a parent before
+scanning its children fails.
 For the first constructor, every collector-service error leaves the Heap terminal
 until teardown unless the entire interrupted scan is recovered. Do not resume
 collection with either half-published state.
@@ -279,7 +279,8 @@ allocation before publication, a branch bypassing initialization, stale result
 scope/serial, premature close and failure cleanup. The native workload must
 then prove the cell/closure cycle, barrier mutation, root removal, reclamation
 and reuse under collect-at-every-allocation, normal and forced-spill modes.
-This review adds no managed-result implementation or native acceptance.
+`cellservice.construct` implements the cell case; this acceptance is still
+pending.
 
 <!-- task-graph -->
 ```mermaid
@@ -311,11 +312,11 @@ graph TD
 ## Tasks
 
 - [ ] `collector-independent-boundaries` Verify independent collector boundaries (**PARALLEL**) (**PHASE**)
-  - [ ] `collector-typed-ops` Cover typed header and pointer operations
-    - [ ] `collector-header-ops` Add checked writes, Header uint8/uint32 loads/stores and their exact loaded representation
+  - [x] `collector-typed-ops` Cover typed header and pointer operations
+    - [x] `collector-header-ops` Add checked writes, Header uint8/uint32 loads/stores and their exact loaded representation
       - Depends on spec: `landing-stage-1`
       - Add checked writes, Header uint8/uint32 loads/stores and their exact loaded representation. Derive layout/width/sign from checked Nupp types; the uint64 raw-local proof does not close these forms.
-    - [ ] `collector-typed-pointers` Preserve typed pointer results across lowering
+    - [x] `collector-typed-pointers` Preserve typed pointer results across lowering
       - Carry pointer-result INTERNAL signatures, retaining checked pointee and nullability contracts through source, graph and owned sink. A machine pointer class alone must not authorize dereferencing a different physical type.
   - [ ] `collector-root-ownership` Check safepoint roots and closure code ownership
     - [ ] `collector-safepoint-effects` Define final-core allocation/safepoint effects and root publication/recovery
@@ -324,17 +325,17 @@ graph TD
     - [ ] `collector-closure-ownership` Bind closure function identity to retained, traced code/image ownership.
       - Bind closure function identity to retained, traced code/image ownership.
       - A collector unit under `tests/core/units/nupp/core/` drops every root but a closure, collects, and shows the closure's code/image owner retained and traced until the closure itself is reclaimed.
-  - [ ] `collector-page-mapping` Validate page mapping and collector backing growth
+  - [x] `collector-page-mapping` Validate page mapping and collector backing growth
     - Depends on spec: `landing-stage-1`
     - Bind only map/unmap/page-size through checked Nupp bridge adapters; test the current bridge and collector backing path. Existing allocator and gray/root backing growth need real nullable/failure paths. Audit `pageRound` and `wordsGrow` overflow and failure atomicity before publication.
-  - [ ] `collector-linked-borrows` Verify linked borrowed collector operations
-    - [ ] `collector-linked-session` Add one checked project session for the native linked unit before imported borrowed calls
+  - [x] `collector-linked-borrows` Verify linked borrowed collector operations
+    - [x] `collector-linked-session` Add one checked project session for the native linked unit before imported borrowed calls
       - Depends on spec: `landing-stage-1`
       - Add one checked project session for the native linked unit before imported borrowed calls. Current front.checked reparses modules in separate environments; use project.incremental.checkFile results/exports instead. Bind each call's exported member definition to exports.valueDefs and the exact extracted owner; matching module/member names or nominal keys do not establish identity.
-    - [ ] `collector-target-context` Share one validated physical target context among linked physical leaf graphs
+    - [x] `collector-target-context` Share one validated physical target context among linked physical leaf graphs
       - Share one validated physical target context among linked physical leaf graphs. Keep physical.same strict; target names/fingerprints alone grant no source or borrow authority. Handler/managed admission remains separately gated.
-    - [ ] `collector-word-access` Prove unchanged wordAt/setWordAt through a closed checked caller in normal
+    - [x] `collector-word-access` Prove unchanged wordAt/setWordAt through a closed checked caller in normal
       - Prove unchanged wordAt/setWordAt through a closed checked caller in normal and forced-spill modes, keeping raw unsafe access separate from borrowed access.
-    - [ ] `collector-borrowed-fields` Extend permissions to borrowed pointer fields at the checked collector call boundaries
+    - [x] `collector-borrowed-fields` Extend permissions to borrowed pointer fields at the checked collector call boundaries
       - Extend permissions to borrowed pointer fields at the checked collector call boundaries
       - The checked collector callers that read borrowed pointer fields compile, and a refusal test rejects the same field access without the borrowed-field permission.
