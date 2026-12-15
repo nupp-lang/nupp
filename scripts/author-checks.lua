@@ -1,0 +1,78 @@
+-- The author checks: the checks a change can pass before review, each under
+-- a hard time bound, as one table. specs/todo/testing/author-checks.md is
+-- the design; `scripts/author-checks` is how it is run.
+--
+--   scripts/author-checks [BASE] [--head COMMIT] [--body FILE] [--summary FILE]
+--       [--compiler] [--only CHECK]
+--
+-- BASE (default origin/core-dev) is the branch the change merges into. The
+-- change runs from its merge base to COMMIT, as the pre-push hook checks
+-- each commit it pushes, or to the working tree without --head. --body is
+-- the PR body, which only CI has. --summary appends the table to FILE as
+-- well, as CI's job summary. --compiler adds the rows that need ./bin/nupp,
+-- and --only CHECK runs the one row of that name. The exit status is 1 when
+-- a row fails, 2 on a usage error or a base with no merge base, and 0
+-- otherwise: `warn` and `not run` rows inform.
+--
+-- Plain Lua 5.1 with no dependencies, so it runs under LuaJIT before any
+-- compiler is built, and under `./bin/nupp run` on a checkout.
+
+local runner = dofile("scripts/authorchecks/runner.lua")
+local change = dofile("scripts/authorchecks/change.lua")
+
+local USAGE = "usage: scripts/author-checks [BASE] [--head COMMIT] [--body FILE] [--summary FILE]"
+    .. " [--compiler] [--only CHECK]\n"
+
+local options = {base = "origin/core-dev"}
+local args = arg or {}
+local i = 1
+while i <= #args do
+    local value = args[i]
+    if value == "--body" or value == "--summary" or value == "--head" then
+        options[value:sub(3)] = args[i + 1]
+        i = i + 1
+    elseif value == "--compiler" then
+        options.compiler = true
+    elseif value == "--only" then
+        options.only = args[i + 1]
+        options.compiler = true
+        i = i + 1
+    elseif value:sub(1, 1) == "-" then
+        io.stderr:write(USAGE)
+        os.exit(2)
+    else
+        options.base = value
+    end
+    i = i + 1
+end
+
+local c, problem = change.fromGit(options.base, options.head)
+if not c then
+    io.stderr:write("author checks: " .. problem .. "\n")
+    os.exit(2)
+end
+if options.body then
+    c.body = change.readFile(options.body)
+end
+
+local checks = runner.checks({compiler = options.compiler})
+if options.only then
+    local kept = {}
+    for _, entry in ipairs(checks) do
+        if entry.name:lower() == options.only:lower() then
+            kept[#kept + 1] = entry
+        end
+    end
+    checks = kept
+end
+local rows = runner.run(c, checks)
+local text = runner.render(rows)
+io.stdout:write(text)
+if options.summary then
+    local handle = io.open(options.summary, "ab")
+    if handle then
+        handle:write(text)
+        handle:close()
+    end
+end
+os.exit(runner.failed(rows) and 1 or 0)

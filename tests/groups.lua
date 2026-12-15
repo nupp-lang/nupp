@@ -188,7 +188,7 @@ logtest cliargtest fileviewstest nettest mathnamespacetest
 quaterniontest geometrycontrolstest soatest standardostest spiinterfacetest serdetest
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
 docheadingstest doclinkstest overloaddoctest duplicatestest fmtfuzztest
-fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest
+fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest
 ]]
 ):gmatch("%S+") do
