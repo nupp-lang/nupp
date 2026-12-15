@@ -102,7 +102,7 @@ tooling work. Specs in one stage run side by side.
 | --- | --- | --- |
 | 1 | partial-evaluation-compiler, shared-incremental-compiler, edge-keyed-compile-cache, ci-reliability-and-speed, cheap-to-change | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
 | 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. nupp-table-memory builds its table operations on the core's table storage, which needs only stage 1. The `worker-core-channels` phase of workers-and-channels lands here too, so its channel stress test covers the worker lanes right after stage 1 lands the partial-evaluation compiler's background compile workers. landing-stage-2 does not wait on that phase. |
-| 3 | The fourteen language, library, concurrency, graphics, tooling and test pack specs, counting workers-and-channels, whose `worker-core-checkpoints` phase stays in stage 3 | None of stage 1 or 2 waits on them. |
+| 3 | The fourteen language, library, concurrency, graphics, tooling and test pack specs, counting workers-and-channels, whose `worker-core-checkpoints` phase stays in stage 3, and math-everyday-geometry, whose phases after `geometry-baseline` do | None of stage 1 or 2 waits on them. |
 
 The rollout tasks below are release work, so they start now in any stage.
 `rewrite-nupp-runtime` waits on `nupp-native-runtime`.
@@ -129,7 +129,8 @@ no other task of its spec, and every later task of the spec waits on one. A
 gate lets each first task name one spec.
 
 `native-scheduled-task-capture` in nupp-allocation-elimination is the one
-first task of a staged spec with no gate. Its work was already in review when the order was
+first task of a staged spec with no gate, besides the geometry baseline's
+`geometry-api-layouts` above. Its work was already in review when the order was
 set, so it and `scoped-storage-task-stacks`, the task that waits on it, go
 on alongside stage 1.
 

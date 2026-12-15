@@ -19,6 +19,11 @@ The `worker-core-channels` phase of workers-and-channels also lands in
 stage 2, but this task does not wait on it: `Depends on spec:` names a whole
 spec, and that spec's `worker-core-checkpoints` phase waits on this one.
 
+The `geometry-baseline` phase of math-everyday-geometry lands in no stage,
+and this task does not wait on it. That spec names this one on
+`geometry-vectors`, the first task of its next phase, so its later phases
+still wait on stage 2.
+
 The task's PR moves this file to `specs/done/planning/` and changes nothing
 else.
 
