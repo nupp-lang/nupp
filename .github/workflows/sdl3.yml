@@ -141,6 +141,18 @@ jobs:
             --work "$RUNNER_TEMP/work" --output "$RUNNER_TEMP/out"
           printf 'SDL3_ARCHIVE=%s\n' "$(ls "$RUNNER_TEMP"/out/*.zip)" >> "$GITHUB_ENV"
 
+      - name: Name the Windows test shells
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          bash_path=$(command -v bash)
+          sh_path=$(dirname "$bash_path")/sh.exe
+          test -f "$sh_path"
+          {
+            echo "NUPP_TEST_BASH=$(cygpath -w "$bash_path")"
+            echo "NUPP_TEST_SH=$(cygpath -w "$sh_path")"
+          } >> "$GITHUB_ENV"
+
       - name: Hold the bindings to the pinned headers and run the device suites
         shell: bash
         run: python3 .github/scripts/test-sdl3-conformance.py ${SDL3_ARCHIVE:+--archive "$SDL3_ARCHIVE"}
