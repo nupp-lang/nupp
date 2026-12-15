@@ -3,7 +3,7 @@
 -- the design; `scripts/author-checks` is how it is run.
 --
 --   scripts/author-checks [BASE] [--head COMMIT] [--body FILE] [--summary FILE]
---       [--compiler] [--only CHECK] [--list-cases FILE]
+--       [--compiler] [--only CHECK] [--list-cases FILE] [--all-docs]
 --
 -- BASE (default origin/core-dev) is the branch the change merges into. The
 -- change runs from its merge base to COMMIT, as the pre-push hook checks
@@ -12,6 +12,8 @@
 -- well, as CI's job summary. --compiler adds the rows that need ./bin/nupp,
 -- and --only CHECK[,CHECK] runs the rows of those names. --list-cases writes the
 -- change's new test cases to FILE, one a line, for CI's Test strength job.
+-- --all-docs runs the Doc examples of every page, not only those the change
+-- touches, as the nightly run does.
 -- The exit status is 1 when a row fails, 2 on a usage error or a base with
 -- no merge base, and 0 otherwise: `warn` and `not run` rows inform.
 --
@@ -22,7 +24,7 @@ local runner = dofile("scripts/authorchecks/runner.lua")
 local change = dofile("scripts/authorchecks/change.lua")
 
 local USAGE = "usage: scripts/author-checks [BASE] [--head COMMIT] [--body FILE] [--summary FILE]"
-    .. " [--compiler] [--only CHECK] [--list-cases FILE]\n"
+    .. " [--compiler] [--only CHECK] [--list-cases FILE] [--all-docs]\n"
 
 local options = {base = "origin/core-dev"}
 local args = arg or {}
@@ -37,6 +39,8 @@ while i <= #args do
         i = i + 1
     elseif value == "--compiler" then
         options.compiler = true
+    elseif value == "--all-docs" then
+        options.allDocs = true
     elseif value == "--only" then
         options.only = args[i + 1]
         options.compiler = true

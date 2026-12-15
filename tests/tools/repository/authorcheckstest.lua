@@ -14,6 +14,7 @@ local markdown = dofile("scripts/authorchecks/markdown.lua")
 local duplicates = dofile("scripts/authorchecks/duplicates.lua")
 local avoozl = dofile("scripts/authorchecks/avoozl.lua")
 local json = dofile("scripts/authorchecks/json.lua")
+local docexamples = dofile("scripts/authorchecks/docexamples.lua")
 
 local M = {}
 
@@ -739,6 +740,141 @@ function M.newCasesAreFoundAndAMarkedOneIsNoted()
     test.eq(found.notRun, nil)
     test(found.notes[#found.notes]:find("touches only tests", 1, true))
     test(strength.coverage().notRun:find("no diff coverage yet", 1, true))
+end
+
+-- A context whose runs come from `outputs`, one per example in order: a
+-- string is what a run printed, a table a whole run, and false a run its
+-- bound stopped. It records what it skipped.
+local function docContext(outputs, allDocs)
+    local ctx = context()
+    ctx.allDocs = allDocs
+    ctx.listPages = function()
+        return "docs/page.md\nsrc/a.nupp\n"
+    end
+    ctx.skipped = {}
+    ctx.skip = function(what)
+        ctx.skipped[#ctx.skipped + 1] = what
+    end
+    ctx.runBlocks = function(_, examples)
+        ctx.examples = examples
+        local runs = {}
+        for i = 1, #examples do
+            local out = outputs[i]
+            if type(out) == "string" then
+                runs[i] = {status = 0, out = out, err = ""}
+            elseif out then
+                runs[i] = out
+            end
+        end
+
+        return runs
+    end
+
+    return ctx
+end
+
+local function page(...)
+    return table.concat({...}, "\n") .. "\n"
+end
+
+function M.aDocExampleClaimMatchesWhatTheCorePrints()
+    local doc = page("# Page", "", "```lua", "print(1 + 1)  --> 2", "```")
+    local c = fixture({}, {["docs/page.md"] = doc})
+    local found = docexamples.check(c, docContext({"2\n"}))
+    test.eq(joined(found), "")
+    found = docexamples.check(c, docContext({"3\n"}))
+    test.eq(joined(found), "docs/page.md:3: line 4 claims `2`, and the core printed `3`")
+    -- An output line no claim names fails, and so does a claim nothing printed.
+    found = docexamples.check(c, docContext({"2\nextra\n"}))
+    test(joined(found):find("printed `extra`, which no claim names", 1, true), joined(found))
+    found = docexamples.check(c, docContext({""}))
+    test(joined(found):find("nothing more was printed", 1, true), joined(found))
+    -- A run that raises fails with its first line of standard error.
+    found = docexamples.check(c, docContext({{status = 1, out = "", err = "nupp: x.lua:1: boom\nstack\n"}}))
+    test.eq(joined(found), "docs/page.md:3: exited 1: nupp: x.lua:1: boom")
+end
+
+function M.aDocClaimComparesSpacesLooselyAndTakesDotsAndNotes()
+    local claims = docexamples.claims({
+        line = 10,
+        body = {
+            "print(a, b)       --> 1 two",
+            "print(tostring({})) --> table: 0x... -- an address",
+            "print(debug.traceback(co, 'where'))  --> where",
+            "--> stack traceback:",
+            "print(x) -- 1 here",
+        },
+    })
+    test.eq(#claims, 4)
+    test.eq(claims[2].text, "table: 0x...")
+    test.eq(claims[4].line, 14)
+    test.eq(docexamples.compare(claims, "1\ttwo\ntable: 0x10ef84fc0\nwhere\nstack traceback:\n"), nil)
+    test(docexamples.compare(claims, "1\ttwo\nfile (0x1)\nwhere\nstack traceback:\n"))
+    test(docexamples.matches("a.b (x)", "a.b (x)"), "punctuation is literal")
+    test(not docexamples.matches("a.b", "axb"), "a dot is a dot")
+end
+
+function M.aMarkedDocBlockDoesNotRunAndAnUnmarkedOneDoes()
+    local doc = page(
+        "```lua:fragment",
+        "x = {",
+        "```",
+        "```lua:refused",
+        "local n: integer = 1",
+        "```",
+        "```lua:norun [task.lua]",
+        "return run(path)",
+        "```",
+        "````markdown",
+        "```lua",
+        "print(1)",
+        "```",
+        "````",
+        "```lua [nupp.lua]",
+        "return {include = {'src'}}",
+        "```",
+        "```nupp",
+        "print(1)",
+        "```"
+    )
+    local c = fixture({}, {["docs/page.md"] = doc})
+    local ctx = docContext({""})
+    local found = docexamples.check(c, ctx)
+    test.eq(joined(found), "")
+    test.eq(#ctx.examples, 1)
+    test.eq(ctx.examples[1].block.line, 15)
+    test(found.notes[#found.notes]:find("1 blocks run, 3 marked blocks skipped", 1, true), found.notes[#found.notes])
+    -- A page the change does not touch is not run, and nothing is not a pass
+    -- of a run.
+    local other = fixture({["docs/page.md"] = doc, ["src/a.nupp"] = "x\n"}, {
+        ["docs/page.md"] = doc,
+        ["src/a.nupp"] = "y\n"
+    })
+    test(docexamples.check(other, docContext({})).notes[1]:find("no Lua example", 1, true))
+end
+
+function M.anUntouchedFailingDocBlockWarnsUnlessEveryPageRuns()
+    local base = page("```lua", "print(1) --> 1", "```", "", "```lua", "print(2) --> 2", "```")
+    local head = base:gsub("print%(2%) %-%-> 2", "print(3) --> 3")
+    local c = fixture({["docs/page.md"] = base}, {["docs/page.md"] = head})
+    local found = docexamples.check(c, docContext({"0\n", "3\n"}))
+    test.eq(#found.problems, 0)
+    test.eq(#found.warnings, 1)
+    test(found.warnings[1]:find("did not touch", 1, true), found.warnings[1])
+    found = docexamples.check(c, docContext({"0\n", "3\n"}, true))
+    test.eq(#found.problems, 1)
+    -- A run its bound stopped is not reached, and the row says so.
+    local ctx = docContext({"1\n", false})
+    found = docexamples.check(c, ctx)
+    test.eq(joined(found), "")
+    test.eq(ctx.skipped[1], "docs/page.md:5")
+end
+
+function M.aCommentBesideAPrintThatIsNoClaimWarns()
+    local c = fixture({}, {["README.md"] = page("```lua", "print(next(t) == nil)  -- false here", "```")})
+    local found = docexamples.check(c, docContext({"true\n"}))
+    test(joined(found):find("which no claim names", 1, true), joined(found))
+    test(found.warnings[1]:find("README.md:2: a comment beside a print", 1, true), found.warnings[1])
 end
 
 function M.theAvoozlPinIsReadFromAgentsMd()

@@ -225,7 +225,7 @@ Qualified access is lazy at the module boundary, not at every field access. Each
 selected module becomes one hidden direct import in the containing Lua chunk,
 and repeated source accesses reuse it:
 
-```lua
+```lua:norun
 local __nuppModule = require("bytes.span")
 return __nuppModule.fromcarray(pointer, count)
 ```

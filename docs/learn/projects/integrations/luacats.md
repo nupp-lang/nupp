@@ -103,7 +103,7 @@ dialect spellings are translated.
 `@cast` adds an explicit checker assertion without changing the Lua value.
 
 ::: code-group
-```lua [payload.lua]
+```lua:norun [payload.lua]
 ---@type string, integer
 local name, count = "Ada", 1
 
@@ -162,7 +162,7 @@ Every `@overload` signature joins the parameter-and-return signature as an
 intersection. Calls are checked against the complete overload set.
 
 ::: code-group
-```lua [normalize.lua]
+```lua:norun [normalize.lua]
 local legacy = require("legacy")
 
 ---@overload fun(value: string): integer
