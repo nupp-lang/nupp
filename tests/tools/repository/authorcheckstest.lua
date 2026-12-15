@@ -68,7 +68,7 @@ local function fixture(base, head, renames)
                 file.added[#file.added + 1] = {line = n, text = b[n]}
             end
             for n = first, lastA do
-                file.removed[#file.removed + 1] = {line = n, text = a[n]}
+                file.removed[#file.removed + 1] = {line = n, at = lastB >= first and first or first - 1, text = a[n]}
             end
             files[#files + 1] = file
         end
@@ -173,6 +173,7 @@ function M.aDiffNamesAddedAndRemovedLinesAtTheirOwnNumbers()
     test.eq(#files, 4)
     test.eq(files[1].removed[1].text, "-- a comment the change removes")
     test.eq(files[1].removed[1].line, 3)
+    test.eq(files[1].removed[1].at, 3)
     test.eq(files[1].added[1].text, "++ not a header")
     test.eq(files[1].added[2].line, 4)
     test.eq(files[2].status, "R")
@@ -874,6 +875,11 @@ function M.anUntouchedFailingDocBlockWarnsUnlessEveryPageRuns()
     -- A changed block its own bound stopped has hung, and fails.
     found = docexamples.check(c, docContext({"1\n", {hung = true}}))
     test.eq(joined(found), "docs/page.md:5: ran past its 15 s bound")
+    -- A change that only removes a line from a block changes the block.
+    local before = page("```lua", "local x = 1", "x = 2", "print(x) --> 2", "```")
+    local after = page("```lua", "local x = 1", "print(x) --> 2", "```")
+    found = docexamples.check(fixture({["docs/page.md"] = before}, {["docs/page.md"] = after}), docContext({"1\n"}))
+    test.eq(joined(found), "docs/page.md:1: line 3 claims `2`, and the core printed `1`")
     -- A page with a known failure warns, even under --all-docs.
     docexamples.KNOWN["docs/page.md"] = "a reason"
     found = docexamples.check(c, docContext({"0\n", "3\n"}, true))

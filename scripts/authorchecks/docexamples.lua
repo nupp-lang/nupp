@@ -127,6 +127,10 @@ function M.examples(c, pages)
                 for n = block.line, block.last do
                     touched = touched or added[n] == true
                 end
+                -- A line the change removed from the block changes it too.
+                for _, entry in ipairs(file and file.removed or {}) do
+                    touched = touched or (entry.at ~= nil and entry.at >= block.line and entry.at <= block.last)
+                end
                 local claims, loose = M.claims(block)
                 for _, n in ipairs(loose) do
                     unclaimed[
@@ -211,7 +215,12 @@ local function runFiles(ctx, names, killer)
     if ctx.allDocs then
         change.command(cmd)
     else
-        ctx.run(cmd)
+        local _, _, stopped = ctx.run(cmd)
+        -- Each run has a process group of its own, which the row's kill does
+        -- not reach, so the runs still going are killed by their file's path.
+        if stopped then
+            change.command("pkill -KILL -f " .. change.quote(change.command("pwd -P"):gsub("%s+$", "") .. "/" .. dir))
+        end
     end
     local runs = {}
     for i, name in ipairs(names) do
