@@ -96,9 +96,10 @@ end
 
 -- hotreloadtest / sessionReportsStructuralChangesAsRestartRequired and
 -- cliWatchCommitsAndKeepsTheLastGoodGeneration: a watched chunk's top
--- level is another once it declares another binding, though nothing reads
--- the binding and a lowering leaves no instruction for it; and it is the
--- same one where only a function's body changed.
+-- level is another once it declares another binding or gives one another
+-- value, though nothing reads the binding and a lowering leaves no
+-- instruction for it; and it is the same one where only a function's body
+-- changed or a local nothing reads was renamed.
 function M.aTopLevelDeclarationChangesTheWatchedChunk()
     local function top(text)
         local compiled, problem = corechunk.compileWatched(text, "pechunkwatched.nupp", nil, "pechunkwatched")
@@ -114,7 +115,23 @@ function M.aTopLevelDeclarationChangesTheWatchedChunk()
     local before = "local function value(): integer return 1 end\nreturn value"
     local base = top(before)
     test.eq(top("local function value(): integer return 2 end\nreturn value"), base, "a body changed")
-    assert(top("local added: integer = 2\n" .. before) ~= base, "a declaration nothing reads was added")
+    local added = top("local added: integer = 2\n" .. before)
+    assert(added ~= base, "a declaration nothing reads was added")
+    assert(top("local added: integer = 3\n" .. before) ~= added, "the value of a local nothing reads was edited")
+    test.eq(top("local other: integer = 2\n" .. before), added, "a local nothing reads was renamed")
+    test.eq(top("-- about it\nlocal  added: integer = 2\n" .. before), added, "a comment was added")
+
+    -- A value reached through another local nothing reads, and one assigned.
+    local chained = top("local a = 1\nlocal b = a + 1\n" .. before)
+    assert(top("local a = 4\nlocal b = a + 1\n" .. before) ~= chained, "a value another local is made from was edited")
+    test.eq(top("local c = 1\nlocal d = c + 1\n" .. before), chained, "two locals nothing reads were renamed")
+    local assigned = top("local a = 1\na = 2\n" .. before)
+    assert(top("local a = 1\na = 3\n" .. before) ~= assigned, "a value assigned to a local nothing reads was edited")
+    test.eq(top("local c = 1\nc = 2\n" .. before), assigned, "an assigned local was renamed")
+
+    -- A function an unread local holds is that function's change alone.
+    local holds = top("local f = function(): integer return 1 end\n" .. before)
+    test.eq(top("local f = function(): integer return 5 end\n" .. before), holds, "a held function's body changed")
 end
 
 -- A chunk's inventory names what keeps it from compiling: nothing, for
