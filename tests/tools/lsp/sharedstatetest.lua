@@ -246,6 +246,8 @@ end
 
 -- Two editors with different unsaved text in one file, and an agent reading
 -- the disk between them: each sees its own bytes and nobody else's.
+--
+-- base-passes: it tests the pilot's server, which lives in tests/
 function M.twoConflictingEditorOverlaysEachMatchAFreshRun()
     local dir = project()
     local main = dir .. "/main.nupp"
@@ -301,6 +303,8 @@ end
 -- CLI, LSP and MCP asking about one file at once, while the editor's buffer
 -- differs from the disk: the editor is answered over its buffer, the other
 -- two over the disk, and only the two disk questions share an answer.
+--
+-- base-passes: it tests the pilot's server, which lives in tests/
 function M.simultaneousClientsWithAnUnsavedBufferMatchAFreshRun()
     local dir = project()
     local main = dir .. "/main.nupp"
@@ -381,6 +385,8 @@ end
 -- An editor with an unsaved dependency asks for a file's bytecode, saves the
 -- dependency and asks again: the listing reads the disk, so it changes with the
 -- save although the check, which read the buffer, does not.
+--
+-- base-passes: the base keeps no artifact, so none goes stale there
 function M.aSavedDependencyReachesAnArtifactAskedForBeforeTheSave()
     local dir = project()
     local server, connect = shared.inProcess(dir)
@@ -410,6 +416,8 @@ end
 -- A check abandoned halfway leaves nothing half-recorded behind it. The request
 -- is about a declaration whose users the edit made stale, so those are checked
 -- while it is answered, which is the only work a cancellation may abandon.
+--
+-- base-passes: it tests the pilot's server, which lives in tests/
 function M.aCancellationDuringAnInterfaceRecheckLeavesFreshAnswers()
     local dir = project()
     local main = dir .. "/main.nupp"
@@ -461,6 +469,8 @@ end
 
 -- Retained state dropped, and the disk caches under it deleted: answers are
 -- rebuilt, not lost or stale.
+--
+-- base-passes: it tests the pilot's server, which lives in tests/
 function M.evictionsMatchAFreshRun()
     local dir = project()
     local server, connect = shared.inProcess(dir)
@@ -484,6 +494,8 @@ end
 
 -- A client of another compiler is refused; an editor that leaves takes its
 -- buffer with it; a restarted server answers as the first one did.
+--
+-- base-passes: it tests the pilot's server, which lives in tests/
 function M.compilerReplacementAndRestartsMatchAFreshRun()
     local dir = project()
     local main = dir .. "/main.nupp"

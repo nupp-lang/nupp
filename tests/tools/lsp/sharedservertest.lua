@@ -46,6 +46,7 @@ end
 
 local M = {}
 
+-- base-passes: it tests the pilot's server, which lives in tests/
 function M.cliLspAndMcpClientsAtOnceGetTheOneShotAnswers()
     local dir = project()
     local main = dir .. "/main.nupp"
@@ -98,6 +99,7 @@ function M.cliLspAndMcpClientsAtOnceGetTheOneShotAnswers()
     scratchdir.remove(dir)
 end
 
+-- base-passes: it tests the pilot's server, which lives in tests/
 function M.aMalformedMessageIsAnsweredAndTheConnectionGoesOn()
     local dir = project()
     local server, connect = serve(dir)
@@ -119,6 +121,8 @@ end
 -- A cancellation read while the work runs answers the client that sent it.
 -- The work goes on while another client waits on the same answer, and stops
 -- once nobody does.
+--
+-- base-passes: it tests the pilot's server, which lives in tests/
 function M.aCancellationStopsOnlyWorkNobodyElseWaitsOn()
     local dir = project()
     local main = dir .. "/main.nupp"
