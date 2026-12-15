@@ -68,10 +68,10 @@ graph TD
 
 ## Tasks
 
-- [ ] `public-api-callers-and-reference` Move the table builder callers and update the API reference (**PARALLEL**) (**PHASE**)
+- [x] `public-api-callers-and-reference` Move the table builder callers and update the API reference (**PARALLEL**) (**PHASE**)
   - [x] `public-api-table-builder` Move eligible CLI table builder callers to the public constructor
     - Compiler and tool callers that the pinned compiler can build use the public `io.cli.table` constructor, and one table builder implementation remains.
-  - [ ] `public-api-reference` Update the public API reference for shipped behavior
+  - [x] `public-api-reference` Update the public API reference for shipped behavior
     - The API reference's examples and its Differences from Lua section match `core-dev`, and behavior not yet shipped is described only in its owning spec.
 - [ ] `public-api-independent-checks` Verify independent public API surfaces (**PARALLEL**) (**PHASE**)
   - [ ] `public-api-browser-lookup` Verify declaration lookup in the embedded browser compiler

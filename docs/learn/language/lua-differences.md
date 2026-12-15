@@ -28,11 +28,8 @@ end)
 ```
 
 Lua 5.5 does the opposite: an error raised by a `__close` method replaces the
-error that was unwinding. The Rust VM wraps both in a table,
-`{primary = ..., suppressed = {...}}`, that prints as the string form does.
-The native runtime cannot make the function that table would print through
-when it lands the error, so it keeps the failure the program raised, which
-is the one it is most likely to test for.
+error that was unwinding. The native runtime keeps the failure the program
+raised, which is the one it is most likely to test for.
 
 ### Messages that do not name the variable
 
@@ -140,8 +137,7 @@ next call would have let it through:
 
 ```lua
 local weak = setmetatable({}, {__mode = "k"})
-weak[{}] = true
-assert(next(weak) ~= nil)       -- next's key stays in a temporary
+weak[{}] = true                 -- the new key stays in a temporary
 collectgarbage("collect")
 print(next(weak) == nil)        -- false here; Lua may print true
 ```
@@ -217,8 +213,8 @@ assert(made.x == 3)           -- read by name, through the declaration
 
 Two structs with the same layout in two modules are two types, because the
 id names the declaration, not the layout. Code that knows a struct's static
-type reads its fields at their offsets and never looks at the id. Where the
-Rust VM's structs (LuaJIT FFI cdata) behave differently:
+type reads its fields at their offsets and never looks at the id. Where a
+struct behaves differently from LuaJIT FFI cdata:
 
 - Lua reads and writes a scalar field by name: a number, an integer or a
   boolean. A nested struct, a fixed array, a vector, a pointer or a bitfield
@@ -237,5 +233,4 @@ Rust VM's structs (LuaJIT FFI cdata) behave differently:
   module and its place there), which is what stays the same from one build to
   the next. A module run twice in one process with a changed struct layout
   keeps one id for both, so `is` answers true for values of either, and Lua
-  reads them through the later layout. The Rust VM refuses the second
-  declaration as a conflicting native struct declaration.
+  reads them through the later layout.
