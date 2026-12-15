@@ -3,6 +3,13 @@
 These add to the lens-review brief. Where one conflicts with it, the brief
 wins.
 
+## Phase PRs
+
+A phase PR may leave some of its phase's tasks unticked, as
+[AGENTS.md](../AGENTS.md#work-loop-sessions) says. Hold it to the tasks it
+ticks, and check that the base works without the rest. An unticked task is
+no finding unless a ticked one needs it.
+
 ## Author checks
 
 The author checks run before review, so a review spends itself on what no

@@ -218,14 +218,81 @@ derived handler graph with the instruction known, and:
 
 No rule names a guest opcode. It has no recovery records beyond the
 written-back window, and takes "calls the runtime" and `options.integers`
-as its only profiles. `graphstage.emit` lowers the graph through the owned
+as its only profiles. A call is taken to leave the value window as it
+found it, which holds for the calls of the handlers measured below;
+`options.reread` reads every promoted slot again after a call that could
+write one, for a compile of opcodes whose calls nobody has held to that. `graphstage.emit` lowers the graph through the owned
 backend unchanged, straight to machine code: a dispatch goes through the
 context's table, and a call of a runtime function is bound by name where
 `graphstage.place` puts the code. `pegraphemittest` pins that entry, and
 `pegraphstagetest` holds its code to the interpreter's derived handlers on
-generated programs. Only tests and the background compile service
-(`nupp.compiler.pe.background`) call it: nothing yet publishes its code
-into a running program.
+generated programs. Tests, the background compile service
+(`nupp.compiler.pe.background`) and tier-up's compiler
+(`nupp.compiler.pe.tierup`) call it.
+
+#### In a running program
+
+`nupp.compiler.pe.tierup` is the same route as guest code: a program that
+requires it carries the graph stage and the owned backend, and compiles
+its own hot loops behind `NUPP_CORE_JIT=1` (Decision 13). It works from a
+kit: the derived handler graphs of the opcodes it compiles, with their
+helpers inlined, and where the link put each function their code calls.
+No build step produces a kit, so only a program handed one tiers up, and
+`petieruptest` is the one place that makes one, from the bundle it links.
+It makes a kit for `K`, `Move`,
+`Nil`, `Not`, `Add`, `Sub`, `Mul`, `Mod`, `Lt`, `Le`, `Eq`, `Jmp`,
+`JmpIf`, `JmpIfNot` and `GetCell`, builds a program of thirteen loops
+with the compiler in it, and runs it on the bridge with and without the
+variable. The two runs give one answer. The loops of seven of the
+programs are compiled, published and entered from their back edges, and
+the program names them; a loop that calls, indexes a table or leaves
+through a library call on every turn is refused and stays interpreted;
+a loop in a function a loaded binary chunk made never asks (Decision
+16); and without the variable nothing is asked for.
+
+Nanoseconds per iteration of seven source loops in such a program, the
+least of 3 runs of 3,000,000 iterations, Apple M5 Pro, with other work
+on the machine. The interpreter is the derived handlers through the owned
+backend, as the bundle runtime has them. "Integers" is `options.integers`.
+Compile time is one loop's, the compiler running as bytecode.
+
+| loop | interpreted | tiered up | tiered up, integers | interpreted / tiered up | compile ms |
+| --- | --- | --- | --- | --- | --- |
+| toggle | 9.67 | 3.25 | 2.34 | 2.98 | 438 |
+| moves | 10.95 | 3.27 | 2.28 | 3.35 | 560 |
+| branchy | 13.10 | 3.96 | 3.12 | 3.31 | 379 |
+| sum | 12.82 | 4.34 | 2.55 | 2.95 | 351 |
+| sums | 73.10 | 67.22 | 76.09 | 1.09 | 510 |
+| narrow | 15.90 | 4.95 | 3.04 | 3.22 | 516 |
+| floats | 18.60 | 6.52 | 17.15 | 2.85 | 487 |
+
+These loops are Nupp source, so they are longer than the bytecode loops
+of the same names below and their times do not compare with those. `sums`
+carries its second sum past 48 bits after about 93,000 turns, and every
+turn from there makes a heap integer (`coreintegers.make`): under
+`NUPP_ALLOCATION_STATS=1` the program counts 5.81 million of them, one a
+turn over the loop's two timed runs. `narrow` is `sums` with a second
+value that stays under 48 bits, so the boxing turn costs about 57
+nanoseconds interpreted and 62 tiered up, and it is what `sums` spends
+its time on either way. `floats` under `options.integers` leaves to the
+interpreter at each float operand.
+
+The bundle's entry sets `context.TEMPLATES` in every context, so without
+the variable each context's first back edge after an entry calls
+`tiering.backEdge` once, which asks the bridge once for the entry's
+services and clears the word. A run does not show that call: a program
+of one eight-turn loop, one process a run, takes 3.82 ms at the least
+and 4.46 ms at the median of 1,500 runs, and 3.81 ms and 4.45 ms with
+the entry's store replaced by a no-op in the same bundle.
+
+What tier-up does not do yet: no build step produces a kit, so no program
+outside `petieruptest` tiers up; the compiler runs on the task that polls it
+and not on a worker; a request is answered on the lane that made it; a
+loop holding a call, a table access or a library call exits at it; no
+profile picks `options.integers`; loading code invalidates no compiled
+loop; a header whose 16 slots in the 1,024 header records are all held
+by other headers never counts, and in a program that carries the
+compiler its loops take many of them; and only ARM64 has a backend.
 
 #### Against clang
 
@@ -461,16 +528,34 @@ current speeds.
     interpreter (`baseline-measure`).
 12. **The bridge publishes code.** One bridge export maps, write-protects,
     flushes and frees compiled code, amending the owned backend's
-    Decision 7. The JIT is opt-in; the no-JIT gate stays the default, and
-    compiled code has an arena owner the collector traces.
+    Decision 7. The same export carries the requests for code: it queues
+    the record a hot header asks with, hands the oldest to the program's
+    compiler, forgets those of a scope that closes, and loads and stores
+    the words that compiler reads a request and fills its pages with. A
+    load takes any address but null. A store reaches only pages the
+    export mapped that it has not yet write-protected or freed, and the
+    request records the compiler took, and is refused anywhere else. The
+    JIT is opt-in; the no-JIT gate stays the default and refuses every
+    operation of the export, and compiled code has an arena owner the
+    collector traces.
 13. **Tier-up follows contracts 5.3.** Per-loop-header back-edge counters in
     `Jmp` request compilation and the frame driver enters compiled code.
     A compiled function uses the handler ABI, reads its operands from the
     frame windows, and exits by writing live slots and returning the exit pc
-    to the handler. Tier-up compiles nothing until
-    `graph-retire-stitching`: the handlers keep the call that will count
-    (`tiering.backEdge`), which counts nothing yet, and a hot header goes on
-    interpreting. From then on the code entered is graph-stage code. The counter
+    to the handler. A hot header queues a request that names its function's
+    bytecode, and holds the function's closure. The compiler the program
+    carries (`pe/tierup.nupp`: the graph stage and the owned backend as
+    guest code) answers it with code for the loop, which is the
+    instructions from the header to its last back edge, and the header's
+    next back edge publishes the code and enters it. An instruction whose
+    opcode that compiler has no handler graph for is an exit to the
+    interpreter. A loop is refused, and stays interpreted, when its header
+    is such an instruction, when it leaves on every turn, when it calls a
+    function the runtime's link does not place, and when its frame does not
+    fit the handlers'. A program that carries no compiler leaves its hot
+    headers waiting, and they go on interpreting. The compiler runs on the
+    task that polls it, between two runs of a loop; the worker that polls
+    is `graph-retire-stitching`'s. The counter
     may take the derived `Jmp`, `JmpIf` and `JmpIfNot` handlers past `residual-graphs`' gate of one instruction over
     the shipped handler. Only the counter's own instructions are exempt, and
     they are measured and reported. Every other handler, and every other
@@ -679,9 +764,6 @@ graph TD
   subgraph phase_units_proofs_heap_services["units-proofs-heap-services Build the reviewed heap services through the evaluator"]
     units_proofs_heap_services["units-proofs-heap-services Build the reviewed heap services through the evaluator"]
   end
-  subgraph phase_graph_regalloc_speed["graph-regalloc-speed Make register allocation grow linearly with code size"]
-    graph_regalloc_speed_allocator["graph-regalloc-speed-allocator Allocate registers in time about linear in code size"]
-  end
   subgraph phase_derived_aot_delete["derived-aot-delete Lower every function through the evaluator and delete functiongraph"]
     derived_aot_delete["derived-aot-delete Lower every function through the evaluator and delete functiongraph"]
   end
@@ -696,60 +778,6 @@ graph TD
   end
   subgraph phase_pe_comptime["pe-comptime Replace compile-time evaluation with all-known evaluation"]
     pe_comptime["pe-comptime Replace compile-time evaluation with all-known evaluation"]
-  end
-  subgraph phase_graph_stage["graph-stage Compile a guest function through the graph stage and the owned backend"]
-    pe_tier_experiments_start["pe-tier-experiments-start Confirm the tier experiments may start"]
-    graph_specializer["graph-specializer Specialize native graphs"]
-    graph_function_compile["graph-function-compile Compile a guest function from its bytecode"]
-  end
-  subgraph phase_graph_background_jit["graph-background-jit Compile hot functions in the background"]
-    background_jit["background-jit Compile hot functions in the background"]
-  end
-  subgraph phase_graph_retire_stitching["graph-retire-stitching Tier up through the graph stage and delete copy-and-patch"]
-    graph_retire_stitching["graph-retire-stitching Tier up through the graph stage and delete copy-and-patch"]
-  end
-  subgraph phase_graph_vectorize["graph-vectorize Vectorize integer reduction loops"]
-    graph_vectorize["graph-vectorize Vectorize integer reduction loops"]
-  end
-  subgraph phase_guest_aot["guest-aot Compile guest functions ahead of time"]
-    guest_aot["guest-aot Compile guest functions ahead of time"]
-  end
-  subgraph phase_owned_x86_64["owned-x86-64 Build the x86-64 backend"]
-    owned_x86_64["owned-x86-64 Build the x86-64 backend"]
-  end
-  subgraph phase_owned_runtime_arm64["owned-runtime-arm64 Build the ARM64 runtime through the owned backend"]
-    owned_runtime_arm64["owned-runtime-arm64 Build the ARM64 runtime through the owned backend"]
-  end
-  subgraph phase_owned_runtime_x86_64["owned-runtime-x86-64 Build the x86-64 runtime through the owned backend"]
-    owned_runtime_x86_64["owned-runtime-x86-64 Build the x86-64 runtime through the owned backend"]
-  end
-  subgraph phase_owned_runtime["owned-runtime Publish a seed built without generated C and delete generated C"]
-    clang_comparison["clang-comparison Keep the clang -O2 comparison outside generated C"]
-    owned_runtime_accept["owned-runtime-accept Accept the owned runtime's measured difference"]
-    owned_runtime_seed["owned-runtime-seed Publish a core seed built without generated C"]
-    delete_cemit["delete-cemit Delete generated C"]
-  end
-  subgraph phase_gpu_map_kernels["gpu-map-kernels Emit GPU map kernels from the core lowering"]
-    gpu_map_kernels["gpu-map-kernels Emit GPU map kernels from the core lowering"]
-  end
-  subgraph phase_vector_x86_64["vector-x86-64 Select the vector operations on x86-64"]
-    vector_x86_64["vector-x86-64 Select the vector operations on x86-64"]
-  end
-  subgraph phase_vector_loop_shapes["vector-loop-shapes Vectorize float reductions, map loops and the other integer reductions"]
-    vector_loop_shapes["vector-loop-shapes Vectorize float reductions, map loops and the other integer reductions"]
-  end
-  subgraph phase_simd_native_route["simd-native-route Compile explicit nupp.simd values to the vector operations"]
-    simd_native_route["simd-native-route Compile explicit nupp.simd values to the vector operations"]
-  end
-  subgraph phase_pe_specialization["pe-specialization Speculate on call targets, keep run-time Lua interpreted and fuse generators"]
-    call_target_speculation["call-target-speculation Speculate on call targets in typed code"]
-    plugin_invalidation["plugin-invalidation Invalidate compiled code when loaded code breaks its assumptions"]
-    runtime_lua_interpreted["runtime-lua-interpreted Keep Lua loaded at run time in the interpreter"]
-    generator_fusion["generator-fusion Fuse generators through inlining and escape analysis"]
-  end
-  subgraph phase_osr_background_jit["osr-background-jit Enter compiled code on the stack and measure the JIT goals"]
-    osr_entry["osr-entry Enter compiled code on the stack"]
-    jit_goals["jit-goals Measure the JIT and ahead-of-time code against the performance goals"]
   end
   pe_core_form --> pe_builder
   pe_builder --> pe_scalar_semantics
@@ -793,40 +821,28 @@ graph TD
   pe_region_merges --> derived_aot_units_pointers
   derived_aot_units_pointers --> derived_aot_units_proofs
   derived_aot_units_proofs --> units_proofs_heap_services
-  units_proofs_heap_services --> graph_regalloc_speed_allocator
-  graph_regalloc_speed_allocator --> derived_aot_delete
+  units_proofs_heap_services --> derived_aot_delete
   derived_aot_delete --> cfg_consumer_contracts
   cfg_consumer_contracts --> cfg_retire_legacy_lowering
   cfg_retire_legacy_lowering --> derived_aot_cold_load
   derived_aot_cold_load --> pe_comptime
-  pe_comptime --> pe_tier_experiments_start
-  pe_tier_experiments_start --> graph_specializer
-  graph_specializer --> graph_function_compile
-  graph_function_compile --> background_jit
-  background_jit --> graph_retire_stitching
-  graph_retire_stitching --> graph_vectorize
-  graph_vectorize --> guest_aot
-  guest_aot --> owned_x86_64
-  owned_x86_64 --> owned_runtime_arm64
-  owned_runtime_arm64 --> owned_runtime_x86_64
-  owned_runtime_x86_64 --> clang_comparison
-  clang_comparison --> owned_runtime_accept
-  owned_runtime_accept --> owned_runtime_seed
-  owned_runtime_seed --> delete_cemit
-  delete_cemit --> gpu_map_kernels
-  gpu_map_kernels --> vector_x86_64
-  vector_x86_64 --> vector_loop_shapes
-  vector_loop_shapes --> simd_native_route
-  simd_native_route --> call_target_speculation
-  call_target_speculation --> plugin_invalidation
-  plugin_invalidation --> runtime_lua_interpreted
-  runtime_lua_interpreted --> generator_fusion
-  generator_fusion --> osr_entry
-  osr_entry --> jit_goals
 ```
 <!-- /task-graph -->
 
 ## Tasks
+
+This spec's tasks build the evaluator and move every lowering onto it. Six
+specs build the rest of this design, so that each can land beside the
+others:
+
+| Spec | Tasks |
+| --- | --- |
+| [graph-stage](graph-stage.md#tasks) | `graph-specializer`, `graph-function-compile` |
+| [compiled-tiers](compiled-tiers.md#tasks) | `graph-regalloc-speed`, `background-jit`, `graph-retire-stitching`, `guest-aot`, and the call-target, plugin, generator, on-stack entry and JIT goal tasks |
+| [owned-backend-x86-64](owned-backend-x86-64.md#tasks) | `clang-comparison`, `owned-x86-64` |
+| [owned-runtime](owned-runtime.md#tasks) | `owned-runtime-arm64`, `owned-runtime-x86-64`, `owned-runtime-accept`, `owned-runtime-seed`, `delete-cemit` |
+| [gpu-kernels](gpu-kernels.md#tasks) | `gpu-map-kernels` |
+| [vectorization](vectorization.md#tasks) | `graph-vectorize`, `vector-x86-64`, `vector-loop-shapes`, `simd-native-route` |
 
 ### Evaluator foundation
 
@@ -856,12 +872,9 @@ The compiler, the stitched baseline and the derived interpreter need only
 the evaluator foundation, so they run side by side. The compiler's last
 steps are one phase each after `pe-tiers`, since each is one PR: the unit
 routes (`derived-aot-units-pointers`, `derived-aot-units-proofs`,
-`units-proofs-heap-services`), the
-register allocator's compile time (`graph-regalloc-speed`), the
-deletion of `functiongraph` (`derived-aot-delete`), the loader
-(`derived-aot-cold-load`) and compile-time evaluation (`pe-comptime`). The
-graph-stage phases and the Specialized JIT tasks follow them, since phases
-land in order.
+`units-proofs-heap-services`), the deletion of `functiongraph`
+(`derived-aot-delete`), the loader (`derived-aot-cold-load`) and
+compile-time evaluation (`pe-comptime`).
 
 The stitched baseline (`pe-baseline-track`) is built and closed. Compiled
 code is the graph stage's (Decision 10), and the tree holds no templates
@@ -871,11 +884,12 @@ slugs and their issues do.
 Of what the closed track built, the tree holds this:
 
 - No runtime carries templates or stitches at run time, which is what
-  `baseline-runtime-templates` and `baseline-tier` built. A hot loop stays
-  in the interpreter, with or without `NUPP_CORE_JIT=1`: the back edges of
-  `Jmp`, `JmpIf` and `JmpIfNot` keep the call to their counter
-  (`runtime/core/tiering.nupp`), which counts nothing and holds no state,
-  and tier-up compiles nothing until `graph-retire-stitching`.
+  `baseline-runtime-templates` and `baseline-tier` built. The back edges
+  of `Jmp`, `JmpIf` and `JmpIfNot` keep their counter
+  (`runtime/core/tiering.nupp`), and behind `NUPP_CORE_JIT=1` a hot header
+  asks the program's own compiler for graph-stage code (Decision 13). A
+  program that carries no compiler stays in the interpreter, as every
+  program does without the variable.
 - No stitcher and no code templates exist, in the compiler process or in a
   runtime, which is what `baseline-stitch` built. `baseline-measure`'s
   measurements of them cannot be run again.
@@ -998,26 +1012,20 @@ A group is ticked once every task under it is.
   - The unit route summary records no `without a native kind`, `physical pointer value`, `cast from` or `function-body binding` refusal.
   - The evaluator refuses what `functiongraph` refuses in a unit: a pointer used as a truth value, a nil written to a `uint64?` local (refused with its source position, not raised from the builder), and a cast of an un-narrowed `voidptr?`. `peunitstest` holds a fixture for each.
   - `peunitstest` holds a fixture for a scoped unit that makes an owner through a call result, and one that fails its staged-return proof when `builder.finish` copies an operand list; today only `pepublishtest` catches the second.
-- [ ] `derived-aot-units-proofs` Build the units whose proofs record the lowering through the evaluator (**PHASE**)
+- [x] `derived-aot-units-proofs` Build the units whose proofs record the lowering through the evaluator (**PHASE**)
   - The final frame producers (`nativeframecontract`), but for the reviewed heap services `units-proofs-heap-services` builds, and the services that keep their operations by block and place (`recordArena`) record what the evaluator emits, so their owners build through the evaluator.
   - The step function's own handler unit is built by the evaluator with its opcode unknown, and the remaining scalar refusals (a word compared with an integer, a store statement, a `takes` parameter) are closed.
   - The unit route summary records no unit through `functiongraph`.
 - [ ] `units-proofs-heap-services` Build the reviewed heap services through the evaluator (**PHASE**)
   - The reviewed source list in `nupp.compiler.vm.nativeservice` names every module the runtime's current service closure reaches, so the reviewed catalog builds.
   - `peunitstest` builds the reviewed heap services (`nativeframecontract.buildHeapServices`) from a snapshot the test writes in process, and every owner it issues is the evaluator's and verifies.
-- [ ] `graph-regalloc-speed` Make register allocation grow linearly with code size (**PHASE**)
-  - [ ] `graph-regalloc-speed-allocator` Allocate registers in time about linear in code size
-    - `bench/jit/results.md` records the compile time of each pass for each loop `petieruptest` compiles at run time, measured on one host with the compiler running as bytecode, before and after the change.
-    - Register allocation (`nupp.compiler.s0.allocate`) takes time about linear in the size of the code it allocates, which a table of allocation time against instruction count in `bench/jit/results.md` shows, and on the `toggle`, `moves`, `branchy`, `sum`, `narrow` and `floats` loops it is no longer the pass that takes the longest.
-    - Each loop's compiled code runs no slower than before the change, and `nupp fixpoint` stays byte-identical.
-    - Tests of the allocator are direct in-process calls.
 - [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph` (**PHASE**)
   - Every user function and every native unit of the runtime lowers through the evaluator and no route refuses.
   - A watched chunk reports the top level changed when the value of a top-level local nothing reads is edited, as the `functiongraph` build did, and reports no change for a rename of one.
   - `vm/functiongraph.nupp`, `vm/lower.nupp`, `programgraph`'s fallback to `functiongraph.compile` and `nativegraph.compile` are deleted.
   - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
 - [ ] `cfg-consumer-contracts` Reconcile remaining graph consumer contracts (**PHASE**)
-  - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer's contract belongs to the partial-evaluation compiler's `gpu-map-kernels`, which builds it over the evaluator's graph.
+  - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer's contract belongs to [gpu-kernels](gpu-kernels.md#tasks)' `gpu-map-kernels`, which builds it over the evaluator's graph.
   - `docs/evidence/graph-consumer-contracts/` lists each resume/recovery and retained cache consumer difference and its resolution, and a test per consumer covers each resolved difference.
 - [ ] `cfg-retire-legacy-lowering` Remove the opcodes and handlers only the legacy emitter used (**PHASE**)
   - Door: one-way: removing legacy-only opcode handlers and admission entries makes the runtime reject images that use those instructions.
@@ -1029,152 +1037,3 @@ A group is ticked once every task under it is.
 - [ ] `pe-comptime` Replace compile-time evaluation with all-known evaluation (**PHASE**)
   - `comptime/` evaluation runs through the evaluator with the current refusals and diagnostics unchanged, including `NUPP2412` for an endless loop and for exceeded helper call depth, and module initializers never run at build time.
   - The same `pairs` loop iterates in sorted order inside a `comptime` block and in insertion order when ordinary runtime code is folded.
-
-### Graph stage and one compile path
-
-`graph-function-compile` is the gate: no later phase starts until its code
-beats the interpreter. Each phase below is one PR. `gpu-map-kernels` needs
-only the evaluator's graph, and it comes after `owned-runtime` so that
-removing generated C does not wait on it.
-
-`graph-vectorize` vectorizes one loop shape on ARM64. The rest of the
-vector work is the three phases at the end of this list:
-`vector-x86-64` selects the vector operations on x86-64 and so follows
-`owned-x86-64`, `vector-loop-shapes` adds float reductions, map loops and
-the other integer reductions, and `simd-native-route` compiles explicit
-`nupp.simd` values to the same operations. They come after
-`gpu-map-kernels` so that removing generated C does not wait on them.
-
-The owned backend is held to `clang -O2` on the same graph. The C
-rendering of a graph that clang compiles is `cemit.handlergraph` until
-`clang-comparison` keeps one as a test tool outside `compiler/cemit/`;
-`delete-cemit` follows it in the same phase, so the comparison is never
-without a home.
-
-`pe-tier-experiments-start` is the owner's hold on the phases after it.
-The hold is lifted and those phases are open. They are the tier
-experiments (#588 to #594): a typed function is the graph stage's with
-type facts, and no phase builds on stitched code.
-
-These phases extend what #781 left in the tree rather than rebuild
-it. For `graph-specializer`, the passes in `pe/graph*.nupp` run from
-`pe/graphstage.nupp`, without the builder, the policy or the
-specialization cache, and `s0/inline.nupp` is still present. For
-`graph-function-compile`, `compose` in `pe/graphstage.nupp` composes
-graphs and `pegraphstagetest` checks that generated programs agree
-with the interpreter; safepoints, entry and exit records, the scalar
-corpus through the stage, an exit forced at every instruction boundary
-and the bench record are still to build.
-
-For `graph-vectorize`, the vector operations, their `graph.verify`
-rules in `vm/graphnative.nupp` and their NEON selection in
-`s0/select.nupp` exist, covered by `nativegraphcontracttest`,
-`s0selectiontest` and `s0arm64test`. The pass is `pe/vectorize.nupp`,
-covered by `pevectorizetest`, and `test_sums_of_an_array_are_vectorized`
-runs the `wsum` programs with the pass on and off; the table under
-Against clang records `wsum` at 1.00. The `full` pipeline's `vectorize`
-stage does not yet ask the target, `pegraphstagetest` does not yet run
-its generated programs with `vectorize` disabled, and the scalar corpus
-(`tests/compiler/pe/corpus/scalar.nupp`) does not yet go through the
-graph stage.
-
-- [ ] `graph-stage` Compile a guest function through the graph stage and the owned backend (**PHASE**)
-  - [x] `pe-tier-experiments-start` Confirm the tier experiments may start (**MANUAL**)
-    - A person ticks this task on the phase PR once the owner lets the tier experiments start.
-  - [ ] `graph-specializer` Specialize native graphs
-    - Folding, branch pruning, inlining of known callees and promotion of frame window slots run over native graphs through the builder, the policy and the specialization cache, and every output passes `graph.verify`.
-    - Derived handlers and runtime functions lowered through the owned backend on ARM64 go through it first, agree with the generated-C runtime on the full suite, and no handler compiles to more instructions than before.
-    - `s0/inline.nupp` is deleted.
-  - [ ] `graph-function-compile` Compile a guest function from its bytecode
-    - A function's handler graphs are specialized on its instructions and composed into one native graph with a safepoint wherever the interpreter charges and the frame window written back at each exit.
-    - The scalar corpus and generated programs agree with the interpreter, with an exit forced at every instruction boundary in turn.
-    - On `bench/vm/workloads.bench.nupp` the compiled code is faster than the interpreter, by the paired `--against` protocol, and `bench/jit/results.md` records compile time per instruction by pass.
-- [ ] `graph-background-jit` Compile hot functions in the background (**PHASE**)
-  - [ ] `background-jit` Compile hot functions in the background
-    - Validate publication. Measure scheduling cost and generated code separately.
-    - A test compiles hot functions off the running task, publishes them while the program runs, and the program's results match the no-JIT run.
-    - `bench/jit/results.md` records scheduling cost and generated code size as separate tables.
-    - A tier-up compile runs through `nupp.compiler.pe.backgroundservice`, and the task whose loop asked is held for under 0.1 ms per request.
-- [ ] `graph-retire-stitching` Tier up through the graph stage and delete copy-and-patch (**PHASE**)
-  - Door: one-way: the tier-up kit that `NUPP_TIERUP_KIT` names has a data shape a program reads at run time, which kits built elsewhere will rely on.
-  - Door: one-way: `CODE_MAP` answers 0 when its page list cannot grow, and callers will rely on that answer.
-  - A hot loop tiers up into graph-stage code behind `NUPP_CORE_JIT=1`, agrees with the interpreter, and nothing compiles without the variable.
-  - `pe/codetemplate.nupp` and `pe/stitch.nupp` are deleted, with the template modules that only they used.
-- [ ] `graph-vectorize` Vectorize integer reduction loops (**PHASE**)
-  - The graph stage has native-only vector operations (load, splat, lane-wise binary and reduction) that `graph.verify` checks, and the owned backend selects them with NEON on ARM64. The pass runs only for a target whose backend selects them.
-  - A `vectorize` pass after `rotate` rewrites an innermost counted loop that reduces a contiguous integer array with a wrapping sum into a vector loop and a scalar remainder, and leaves every other loop as it was.
-  - The scalar corpus and generated programs agree with the interpreter with the pass on and off, and a `wsum` workload in `pegraphstagetest` is no slower than `clang -O2` on the same graph.
-- [ ] `guest-aot` Compile guest functions ahead of time (**PHASE**)
-  - Door: one-way: adds compiled code to the persisted bundle format, which a shipped loader must keep reading.
-  - A bundle carries compiled code for its functions, the loader checks its key and maps it, and a cold load with the code absent or stale runs interpreted with the same results.
-  - The compiler bundle is compiled this way: self-build time and the backend's time per machine instruction both drop, and `nupp fixpoint` is byte-identical.
-- [ ] `owned-x86-64` Build the x86-64 backend (**PHASE**)
-  - The owned backend's stage E4 passes on Linux x64 and Windows x64.
-- [ ] `owned-runtime-arm64` Build the ARM64 runtime through the owned backend (**PHASE**)
-  - The runtime's native graphs go through the graph stage and the owned backend, linked as assembler data by the platform linker, and the full suite passes on macOS, Linux and Windows ARM64.
-  - `docs/evidence/backend-quality/` records the VM workloads and self-build time against the generated-C runtime, and names the cause of each one that is slower.
-- [ ] `owned-runtime-x86-64` Build the x86-64 runtime through the owned backend (**PHASE**)
-  - The runtime's native graphs go through the graph stage and the owned backend on Linux x64 and Windows x64, linked as assembler data, and the full suite passes there.
-  - `docs/evidence/backend-quality/` records the same measurements for x86-64.
-- [ ] `owned-runtime` Publish a seed built without generated C and delete generated C (**PHASE**)
-  - [ ] `clang-comparison` Keep the `clang -O2` comparison outside generated C
-    - A C rendering of a native graph lives under `tests/` or `bench/` as a tool that only tests and benchmarks load: it requires no module under `compiler/cemit/`, and no module under `src/` requires it.
-    - `scripts/toolchain.pins` names the clang version the comparison uses, and the measurement refuses to report a clang number from any other version.
-    - `pegraphstagetest` compiles its measured loops (`toggle`, `moves`, `branchy`, `sum`, `sums`, `cells` and `wsum`) with that `clang -O2` from the rendering of the same graph the owned backend compiles, without requiring `nupp.compiler.cemit.handlergraph`, and reports owned backend, clang and their ratio for each loop.
-    - `docs/evidence/backend-quality/` records each loop through `cemit.handlergraph` and through the rendering in one paired run, and the two clang numbers agree within the run's margin.
-  - [ ] `owned-runtime-accept` Accept the owned runtime's measured difference (**MANUAL**)
-    - A person ticks this task on the phase PR once the owner accepts the differences from the generated-C runtime that `docs/evidence/backend-quality/` records.
-  - [ ] `owned-runtime-seed` Publish a core seed built without generated C (**MANUAL**)
-    - Door: one-way: publishes the core seed release that `scripts/toolchain.pins` names.
-    - The `STAGE0_CORE_URL_*` lines in `scripts/toolchain.pins` name a core seed whose runtime the owned backend built, and its first stage builds with no generated C.
-  - [ ] `delete-cemit` Delete generated C
-    - Door: one-way: removes `scripts/core-c` and the `--c-runtime` option of `scripts/core-bridge`, and the generated-C runtime that seeds before `owned-runtime-seed` build with.
-    - `compiler/cemit/`, `scripts/core-c` and the `--c-runtime` bridge option are gone, and `nupp fixpoint` is byte-identical from the new seed.
-    - With `compiler/cemit/` gone, `pegraphstagetest` still compiles its measured loops with the pinned `clang -O2` from `clang-comparison`'s C rendering of the same graph and reports the clang column for each.
-- [ ] `gpu-map-kernels` Emit GPU map kernels from the core lowering (**PHASE**)
-  - The kernel emitter deleted with the legacy lowerer (`compiler/gpu/`, `vm/kernels.nupp`) is rebuilt as a WGSL emitter over the evaluator's graph of a map kernel, and no path builds a kernel from `functiongraph`.
-  - The emitter emits WGSL only. SPIR-V stays an intake format for modules a user supplies, and nothing emits it.
-  - The emitter reads the evaluator's graph before the graph stage and before `vectorize`, so no pass of either has rewritten it.
-  - Kernel elements are `int32`, `uint32`, `float32`, `bool` and the float vectors of two, three and four lanes. The emitted entry points are compute entry points. Vertex and fragment entry points are the follow-on phase that the [graphics design](../../design/graphics/graphics-surface/gpu-graphics-surface.md#shaders) names.
-  - A verifier profile for the GPU target refuses `int64`, `float64`, tagged values, calls that were not inlined, raises and allocation, each with a diagnostic at the source position, and a test covers each refusal.
-  - The emitted module declares explicit bind groups and one entry point for each stage. The positional slots of `compileGenerated` and `bindKernel` are a compatibility form expressed over those bind groups.
-  - A test runs a generated shader on a device and compares every output element with the kernel's CPU definition.
-  - The counted-loop differential recorded under `bench/wgpu-spike/results/counted-loops/` runs as a test: the cases of `bench/wgpu-spike/typed/counted.nupp`, nested loops and both signed extremes among them, agree with the CPU, its refused forms are positioned refusals, and the loop completion flag stays outside the `continuing` block. The emitter declares one maximum loop nesting depth as a named constant, a test at that depth agrees with the CPU, and a test one level deeper is a positioned refusal.
-  - `gpu-conformance` passes on Linux and Windows.
-  - The [graphics plan](../graphics/graphics-surface/graphics-surface.md) is a consumer: its typed shader interfaces and shader entry points build on this emitter.
-- [ ] `vector-x86-64` Select the vector operations on x86-64 (**PHASE**)
-  - The owned backend's x86-64 target selects the graph stage's vector operations (load, splat, lane-wise binary and reduction) with SSE2, each form has golden encoding data, and the Win64 C boundary saves the vector registers its convention names.
-  - The `vectorize` pass runs on x86-64, and the scalar corpus and generated programs agree with the interpreter with the pass on and off on Linux x64 and Windows x64.
-  - `pegraphstagetest`'s `wsum` on x86-64 is no slower than the pinned `clang -O2` on the same graph, measured through `clang-comparison`'s rendering, and `docs/evidence/backend-quality/` records the run.
-- [ ] `vector-loop-shapes` Vectorize float reductions, map loops and the other integer reductions (**PHASE**)
-  - The graph stage's vector operations gain float64 lanes and a store that `graph.verify` checks, and the owned backend selects them on ARM64 and x86-64.
-  - The `vectorize` pass rewrites an innermost counted loop that stores an element-wise result of contiguous arrays into a contiguous array. It proves the destination does not overlap a source or guards on it at loop entry, and a test with overlapping arrays gets the scalar loop's result.
-  - It rewrites integer reductions by wrapping sum over 8, 16 and 32-bit elements and by `and`, `or`, `xor`, minimum and maximum.
-  - It rewrites a float64 sum only where a named relaxation contract permits reassociation. Without one the loop stays scalar, and a test shows its result is bit-identical with the pass on and off.
-  - The scalar corpus and generated programs agree with the interpreter with the pass on and off, with empty arrays, lengths that leave a remainder, NaN and signed zero among the cases.
-  - `pegraphstagetest` has one workload for each shape, and each is no slower than the pinned `clang -O2` on the same graph through `clang-comparison`'s rendering.
-- [ ] `simd-native-route` Compile explicit `nupp.simd` values to the vector operations (**PHASE**)
-  - Operations on explicit `nupp.simd` values reach the graph stage as its vector operations, for the integer and float lanes the standard surface declares, and the owned backend selects them on ARM64 and x86-64.
-  - Compiled code calls the scalar lane runtime (`src/nupp/compiler/vm/scalarlanes.nupp`) only for an operation or width the target does not select. A test lists those and shows that compiled code for every other operation makes no such call.
-  - Compiled and interpreted runs of the suites under `tests/integration/simd/` agree bit for bit, and the interpreter keeps the scalar lane runtime.
-  - A float operation is never reassociated or contracted unless a named relaxation contract permits it, and a test compares lane results with the scalar operations in their documented order.
-
-### Specialized JIT
-
-- [ ] `pe-specialization` Speculate on call targets, keep run-time Lua interpreted and fuse generators (**PHASE**)
-  - [ ] `call-target-speculation` Speculate on call targets in typed code
-    - A typed call site, interface site or method call whose profile shows one or a few targets compiles to guarded direct calls that the graph stage inlines, and a failed guard takes the dynamic call or exits to the interpreter.
-    - Values typed `any` and Lua compiled at build time get no tag, shape or metamethod guards, and `bench/jit/results.md` records guard counts by kind on a typed corpus and a Lua corpus.
-  - [ ] `plugin-invalidation` Invalidate compiled code when loaded code breaks its assumptions
-    - A compiled function records the call targets it assumed or inlined. A test under `nupp run --watch` hot-reloads one of them at `debug.reload.poll()`: the compiled function is invalidated, frames running it exit to the interpreter at the same pc with the same values, and the function compiles again once it is hot.
-    - A hot reload that replaces no recorded target invalidates nothing.
-  - [ ] `runtime-lua-interpreted` Keep Lua loaded at run time in the interpreter
-    - Chunks from `load`, `loadstring`, `loadfile` and `dofile` run interpreted under `NUPP_CORE_JIT=1`, their hot loops request no compilation, and their results match the no-JIT run.
-  - [ ] `generator-fusion` Fuse generators through inlining and escape analysis
-    - Compare yielded values, cleanup and suspension under fused and unfused execution.
-- [ ] `osr-background-jit` Enter compiled code on the stack and measure the JIT goals (**PHASE**)
-  - [ ] `osr-entry` Enter compiled code on the stack
-    - Validate on-stack entry, invalidation and recovery.
-    - A test enters compiled code at a loop back edge of a running interpreter frame, invalidates it, and recovers to the interpreter at the same pc with the same frame values.
-  - [ ] `jit-goals` Measure the JIT and ahead-of-time code against the performance goals
-    - `bench/jit/results.md` records the warmed typed workloads the runtime plan names, JIT-compiled and built ahead of time, beside `clang -O2` builds of the same algorithms and at least one production JIT for a statically typed managed language and one for a dynamic language, each named with its version, and names the cause of each gap against the [performance goals](#performance-goals).

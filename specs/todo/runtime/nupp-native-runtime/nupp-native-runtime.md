@@ -10,8 +10,7 @@ projected: true
 The accepted runtime runs on [`core-dev`](https://github.com/nupp-lang/nupp/tree/b0b437c80307f3096088327b9a77b3abe4f27331).
 Nupp compiles the core to C and a native C toolchain builds it on all five
 bootstrap targets. That is the runtime's build until the owned backend
-builds it (`owned-runtime` in the
-[partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#tasks)),
+builds it (the [owned runtime](../../compiler/owned-runtime.md#tasks) spec),
 and generated C is then deleted. Nupp `main` at
 [`07a2b3160`](https://github.com/nupp-lang/nupp/tree/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6) still has
 the Rust workspace. The [rewrite epic](../../planning/rewrite-nupp.md#tasks)
@@ -542,7 +541,7 @@ graph TD
     - Document root tracing and call/return behavior for any scoped or frame-resident storage introduced by the allocation plan.
   - [ ] `backend-quality` Measure the owned machine backend
     - Depends on spec: `landing-stage-1`
-    - Measure target-specific compile time and code quality against a pinned `clang -O2` on the same graph. This task starts after `delete-cemit`, so clang compiles the C rendering of the graph that the partial-evaluation compiler's `clang-comparison` keeps as a test tool. Parity is the owned backend's goal: a function that runs slower than clang's is recorded as a defect with its cause.
+    - Measure target-specific compile time and code quality against a pinned `clang -O2` on the same graph. This task starts after `delete-cemit`, so clang compiles the C rendering of the graph that `clang-comparison` in [owned-backend-x86-64](../../compiler/owned-backend-x86-64.md#tasks) keeps as a test tool. Parity is the owned backend's goal: a function that runs slower than clang's is recorded as a defect with its cause.
     - The numbers, functions, targets, host and settings are recorded under `docs/evidence/backend-quality/`.
   - [ ] `graph-optimizations` Measure shared graph optimizations
     - Depends on spec: `landing-stage-1`
