@@ -372,12 +372,6 @@ local function selectBody(
     return table.concat(pieces), entryBytes, unwind
 end
 
-export function select(f: ir.Function, systemV: boolean?): string
-    local code = selectBody(f, true, nil, nil, systemV)
-
-    return code
-end
-
 -- The caller and symbol must already have been bound by the checked graph
 -- sink. Only the packet entry allocates a native frame.
 export function selectCall(

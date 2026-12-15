@@ -3,27 +3,8 @@ module nupp.core.win64leaf
 local unit = require("nupp.compiler.vm.nativeunit")
 local sink = require("nupp.compiler.s0.nativegraph")
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
-local bundle = require("nupp.core.transportbundle")
 
 const TARGET = "x86_64-pc-windows-msvc"
-
--- Explicit standalone entry. The build checks the source for this target
--- before emitting a regular Core bundle. Managed guests use their own shim.
-export function build(
-    root: string,
-    include: {string},
-    moduleName: string,
-    path: string,
-    name: string,
-    target: string?
-): string
-    local architecture = target or TARGET
-    local checked = unit.session(root, {{moduleName = moduleName, path = path}}, architecture, include)
-    local owner = assert(checked.module(moduleName).exports[name], "x64 leaf: expected an exported function")
-    local code = sink.x64Leaf(owner)
-
-    return bundle.encode(architecture, 0, code, "", 0, 1)
-end
 
 -- The Win64 object writer binds the entry extent and unwind to the same code.
 export function buildCall(
