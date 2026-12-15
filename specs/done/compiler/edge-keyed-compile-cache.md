@@ -135,7 +135,8 @@ Lowering reads things the checker does not. Each is recorded as an edge:
   specialization cache keys on body and same-module callee identity, which
   is not a record edge, so a body it reads from another module is recorded
   as one.
-- Compiled code kept with a chunk (that spec's `guest-aot`). It is derived
+- Compiled code kept with a chunk (`guest-aot` in
+  [compiled-tiers](../../todo/compiler/compiled-tiers.md#tasks)). It is derived
   from the chunk's graph by the graph stage and the owned backend, which are
   compiler code, so the compiler edge covers it.
 - Compile-time code and generators. Their inputs are external inputs, and
