@@ -103,6 +103,10 @@ graph TD
     ci_classifier_coverage["ci-classifier-coverage Maintain affected-surface classifier coverage"]
     ci_platform_obligations["ci-platform-obligations Verify retained platform and fixpoint obligations"]
   end
+  subgraph phase_ci_windows_pr_subset["ci-windows-pr-subset Run the runtime, bridge, process and bundle Windows legs on pull requests"]
+    ci_windows_pr_surface["ci-windows-pr-surface Run the Windows subset on a pull request that reaches the windows-pr surface"]
+    ci_windows_pr_label["ci-windows-pr-label Let a ci:windows label ask for the Windows subset on any pull request"]
+  end
   subgraph phase_ci_windows_arm64["ci-windows-arm64 Run the Windows CI legs on ARM64"]
     ci_windows_arm64_chained_jobs["ci-windows-arm64-chained-jobs Keep each Windows ARM64 job under GitHub's 6-hour limit"]
     ci_windows_arm64_compiler["ci-windows-arm64-compiler Build the Windows ARM64 compiler on windows-11-arm from the seed"]
@@ -139,6 +143,8 @@ graph TD
   ci_five_times_measure --> ci_docs_routing
   ci_docs_routing --> ci_classifier_coverage
   ci_classifier_coverage --> ci_platform_obligations
+  ci_platform_obligations --> ci_windows_pr_surface
+  ci_windows_pr_surface --> ci_windows_pr_label
   ci_job_deadlines --> ci_windows_arm64_chained_jobs
   ci_regression_thresholds --> ci_windows_arm64_chained_jobs
   ci_flake_repairs --> ci_windows_arm64_chained_jobs
@@ -213,6 +219,16 @@ graph TD
         - Exercise compiler, runtime, browser, GPU, packaging, toolchain, test-harness and workflow changes through the current classifier.
     - [x] `ci-platform-obligations` Verify retained platform and fixpoint obligations
       - `.github/ci-coverage.json` maps each classifier boundary (compiler sources, runtime, native C, toolchain and release packaging) to the platform and byte-identical fixpoint jobs it requires, and `.github/scripts/validate-ci-coverage.lua` fails when a boundary has no such job.
+- [ ] `ci-windows-pr-subset` Run the runtime, bridge, process and bundle Windows legs on pull requests (**PHASE**)
+  - [x] `ci-windows-pr-surface` Run the Windows subset on a pull request that reaches the `windows-pr` surface
+    - The classifier's `windows-pr` surface covers the runtime, the C bridge, child processes and bundles, as the `macos-platform` surface does for macOS. `classifier.forPullRequest` keeps `windows-integration` for a pull request that reaches it, and for no other pull request or task-branch push.
+    - A pull request that keeps it runs only the legs `compose-integration-matrix.lua` marks `pr` (the native gates, preflight, runner, worker channels, process and bundle cases), not the whole Windows matrix. The merge queue, trunk pushes and the nightly run keep the full Windows matrix.
+    - `required-ci` waits on those legs through the classifier's selection, and no ruleset changes.
+    - `cichangeclassifiertest` calls the classifier and the composer directly and fails when the keep is removed.
+  - [ ] `ci-windows-pr-label` Let a `ci:windows` label ask for the Windows subset on any pull request
+    - A pull request with the `ci:windows` label runs the same marked legs whatever paths it changes, as `ci:macos` asks for the macOS suite on a pull request. AGENTS.md names the label beside `ci:macos` and says which paths run the subset without it.
+    - The `pr` marks sit on leg definitions and no leg title or id names an architecture, so the `ci-windows-arm64-matrix` entry carries the same subset without renaming a leg.
+    - `cichangeclassifiertest` covers a labeled pull request that changes no `windows-pr` path.
 - [ ] `ci-windows-arm64` Run the Windows CI legs on ARM64 (**PHASE**)
   - [ ] `ci-windows-arm64-chained-jobs` Keep each Windows ARM64 job under GitHub's 6-hour limit
     - The Windows ARM64 seed build, which runs past the limit in run [47966592829](https://github.com/nupp-lang/nupp/actions/runs/47966592829), is split into chained jobs that pass their output on as artifacts.
