@@ -12,7 +12,8 @@ gamepad and the audio output device, beside the
 [GPU graphics surface](gpu-graphics-surface.md#design), which covers
 rendering.
 
-Date: 2026-09-20
+Date: 2026-09-20. The owner's answers to its open questions are dated
+2026-12-15 and are listed under [Decisions taken](#decisions-taken).
 
 Source baseline: Nupp `31825753`, Tecs `282df34a`. Line counts for Tecs
 name the commit they were taken at.
@@ -381,8 +382,13 @@ frame), without a shared bus.
 When no window is open there is no frame loop to pump from. `SDL_INIT_GAMEPAD`
 and `SDL_INIT_AUDIO` each bring the events subsystem and neither brings
 video ([SDL_InitFlags](https://wiki.libsdl.org/SDL3/SDL_InitFlags)), and
-`SDL_UpdateGamepads` updates pads without the event loop. Where the pump
-point is for a program with a pad and no window is an open question.
+`SDL_UpdateGamepads` updates pads without the event loop. So while a device
+subsystem is held and no window is open, the SDL runtime module runs its own
+pump task on the main thread's scheduler. It drains at the same point a frame
+would, and between drains it sleeps on a scheduler timer, the same wait the
+window driver uses. When a window opens, the frame loop pumps and the task
+stops; when the last window closes, the task starts again. A program with a
+pad and no window observes pad edges the way a windowed one does.
 
 #### One vocabulary: anything can be a source
 
@@ -514,9 +520,11 @@ as SDL3 reports them, which follow the user's scroll setting as the DOM's
 wheel deltas do, with the flag beside them. The provider does not multiply,
 and a program that wants the physical direction of the wheel applies the
 flag itself. SDL3 does not say whether the source counted lines or pixels.
-The browser provider converts the DOM's `deltaMode` into that shape and
-reports the flag as not flipped, and the conversion factor is an open
-question.
+The event carries the unit of its amounts beside them, so no conversion
+factor is fixed in the API. The SDL3 provider reports SDL3's own unit, and
+the browser provider reports the DOM's `deltaMode` (pixels, lines or pages)
+with the amounts as the DOM gives them and the flag as not flipped. A
+program that scrolls by lines or by pixels reads the unit.
 
 #### Touch
 
@@ -585,7 +593,8 @@ no video subsystem.
   ([hint](https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS)).
   The provider sets the hint, so a windowed program receives pad input
   while unfocused. `tecs-gamepad` has no focus test, so this keeps what
-  Tecs does today. Whether a program can turn it off is an open question.
+  Tecs does today. A program cannot turn it off; a switch is added when a
+  program asks for one.
 - **Hotplug is required.** SDL3 says applications should always support
   it ([CategoryGamepad](https://wiki.libsdl.org/SDL3/CategoryGamepad)), and
   the slot table is how.
@@ -641,10 +650,12 @@ move is an adapter and not a renamed function:
 That keeps the mixer and its latency and removes cpal from playback. The
 Tecs migration plan has to carry the adapter and the one bound symbol.
 
-The push form has two properties its design must state: the lead time of
-audio it keeps queued, and what is heard when the pushing task falls
-behind, for example across a frame that parks for seconds. Both are open
-questions.
+The push form keeps a configurable lead time of queued audio, with a
+default its design states. When the pushing task falls behind, for example
+across a frame that parks for seconds, the device plays silence, and the
+underrun is level state on the device that the program reads. Recording
+moves to SDL3 audio streams with playback, in the same milestone, so
+`tecs-audio` drops cpal entirely.
 
 In scope with no API fixed here: playback streams, recording streams
 (`SDL_GetAudioStreamData` reads one), device enumeration, and device change
@@ -710,7 +721,7 @@ keyboard, pointer, touch and text input, `io.gamepad`, and the SDL3 audio
 device. Its Rust wgpu renderer stays, built as a shared library that is
 lent the surface `io.window` registered (the
 [GPU design's D-1](gpu-graphics-surface.md#lending-the-surface-to-a-foreign-renderer)),
-as the GPU design's open question 8 assumes.
+as the owner confirmed for the GPU design's question 8.
 None of this depends on the GG-1 transport decision.
 
 **Second, at GG-7, the renderer.** `io.gpu` takes the surface lease and the
@@ -725,7 +736,7 @@ The Rust crates are under `tecs/native/rust`. Line counts are at Tecs
 | `winit-host`: embedding glue (`bridge.rs`, `sdk.rs`; about 1,600 lines) | goes with the host, since Tecs is a Nupp program and not a Rust host | device step |
 | `winit-host`: renderer (about 12,000 lines) and its render tests (3,568 lines) | kept as a shared library that is lent the surface, then replaced by `io.gpu` | GG-7 |
 | `tecs-gamepad` (gilrs; 1,418 lines at the baseline commit) | replaced whole by `io.gamepad` | device step |
-| `tecs-audio`: device, capture, enumeration and reopen code over cpal (about 1,900 of 10,081 source lines) | replaced by SDL3 audio streams; the capture code goes only if recording moves too, which is an open question | device step |
+| `tecs-audio`: device, capture, enumeration and reopen code over cpal (about 1,900 of 10,081 source lines) | replaced by SDL3 audio streams, capture included, since recording moves to SDL3 with playback | device step |
 | `tecs-audio`: mixer and render code | stays Rust, because it runs on the realtime audio thread where Nupp code cannot | stays |
 | `tecs-audio-abi`, `tecs-ui` (taffy), `tecs-assets`, `physics` (rapier2d), `build-support`, `example-assets` | untouched by this plan | stays |
 
@@ -766,16 +777,20 @@ schedules DS-1 and DS-2 and says what each later milestone waits on.
   Acceptance is a shared-library renderer presenting a frame into the
   window on macOS, Windows, X11 and Wayland. This is the first presented
   frame of the device track.
-- **DS-4.** Window control.
-- **DS-5.** Windowed keyboard, pointer, touch and text input.
+  The lease is a method on the window, one lease per window.
+- **DS-4.** Window control, with the API the window design's
+  [Window control](window-design.md#window-control) section gives.
+- **DS-5.** Windowed keyboard, pointer, touch and text input, under
+  `io.window` through `window.events`.
 - **DS-6.** `io.gamepad`.
 - **DS-7.** The audio output device.
 
-DS-6 and DS-7 depend on DS-1 and on no window milestone. Each also waits
-on the answer to the open question of where the pump point is for a
-program with no window, because DS-1's pump has only the frame loop to run
-from until that is answered. Terminal input is outside this track and has
-its own spec.
+DS-6 and DS-7 depend on DS-1 and on no window milestone. Each starts with a
+design spec of its own that fixes its API from the sections above, and the
+windowless pump task of
+[One vocabulary and one pump per process](#one-vocabulary-and-one-pump-per-process)
+comes first, since both need it. Terminal input is outside this track and
+has its own spec.
 
 ### Enabling work
 
@@ -797,24 +812,39 @@ Follow the `io.gpu` split between a public facade and runtime provider
 binding. Use `package.providers` and `package.select` where a device API
 supports user-package provider discovery.
 
+### Decisions taken
+
+The owner answered these on 2026-12-15, each with the default proposed.
+
+- **The pump point with no window.** The SDL runtime module runs its own
+  main-thread pump task while a device subsystem is held and no window is
+  open, as
+  [One vocabulary and one pump per process](#one-vocabulary-and-one-pump-per-process)
+  says.
+- **Gamepad and audio APIs.** Each gets a design spec of its own. The
+  gamepad keeps the slot table, forwarded edges and queried levels, and
+  pad input reaches a windowed program while it is unfocused, with no
+  switch. The audio device is a push stream with a configurable lead time
+  and silence on underrun, reported as a level, and recording moves to
+  SDL3 with playback.
+- **Where windowed input lives.** Keyboard and pointer are under
+  `io.window`, through `window.events`. `io.gamepad` is a module of its
+  own. The wheel event carries its unit beside its amounts.
+- **The surface lease (GPU design question 6).** A method on the window,
+  one lease per window.
+- **Tecs's renderer (GPU design question 8).** Confirmed: Tecs's Rust
+  renderer draws into an `io.window` window before `io.gpu` can render.
+- **Window control.** A small set (title, size, fullscreen and cursor
+  capture), specified in the window design.
+- **The driver's wait.** A scheduler sleep between `SDL_PollEvent` drains,
+  not a blocking `SDL_WaitEventTimeout`. Whether a bare `nupp run` process
+  opens a window on macOS is tested first.
+
 ### Open questions
 
-- The loop questions (the driver's wait, a packaged entry point on macOS,
-  a mobile provider) are listed once, in the
+- The remaining loop questions (a mobile provider, a display with no
+  refresh rate) are listed once, in the
   [window design](window-design.md#open-questions).
-- Where is the pump point for a program that uses `io.gamepad` or the audio
-  device and opens no window?
-- Can a windowed program ask not to receive pad input while it is
-  unfocused? The provider's default is to deliver it.
-- Do keyboard and pointer live under an `io.input` module or under
-  `io.window`? `io.gamepad` is beside either.
-- What does the Nupp push audio device promise for lead time, and what is
-  heard on an underrun across a parked frame?
-- Does recording move to SDL3 with playback, so that `tecs-audio` drops
-  cpal entirely?
-- What factor converts the DOM's `deltaMode` lines and pages into SDL3's
-  wheel amount? And does Tecs need the distinction between pixel and line
-  deltas that its host reports today, for trackpad scrolling?
 - Can a browser audio ring buffer use shared storage and a `bytes.span`
   view across the Wasm boundary?
 

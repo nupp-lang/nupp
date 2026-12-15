@@ -1,0 +1,50 @@
+---
+category: Graphics
+projected: true
+---
+
+# Device pads and audio
+
+The [device design](../../design/graphics/graphics-surface/device-surface.md)
+describes `io.gamepad` and the audio output device, which are built on SDL3
+and need no window. This spec schedules DS-6 and DS-7 of its
+[device track](../../design/graphics/graphics-surface/device-surface.md#milestones),
+with the answers the owner gave on 2026-12-15
+([Decisions taken](../../design/graphics/graphics-surface/device-surface.md#decisions-taken)).
+DS-1 and DS-2 are in the [device track](device-track.md) spec.
+
+<!-- task-graph -->
+<!-- /task-graph -->
+
+## Tasks
+
+Every task here needs the SDL runtime module of `device-sdl-pump` and no
+window. The first phase gives a program with no window a pump point, which
+both devices need. Each device then gets a design spec that fixes its API
+from the device design's sections, and the gamepad is built from its design.
+The audio device's build is scheduled when its design lands, because the
+design fixes the stream API it builds.
+
+- [ ] `device-windowless-pump` Pump SDL3 with no window open (**PHASE**)
+  - [ ] `device-pump-task` Run the SDL runtime module's own pump task while no window is open
+    - While a device subsystem is held and no window is open, the SDL runtime module runs one pump task on the main thread's scheduler. It drains as `pump()` does, and between drains it sleeps on a scheduler timer.
+    - A test on the deterministic scheduler shows the task drains a pushed event while another task on the main thread makes progress, and that it stops when the last subsystem is released.
+    - A test shows that a frame loop that pumps stops the task, and that the task starts again when no frame loop pumps.
+- [ ] `device-gamepad-design` Fix the `io.gamepad` API (**PHASE**)
+  - [ ] `device-gamepad-api` Write the gamepad design
+    - `specs/design/graphics/graphics-surface/gamepad-design.md` gives the public `io.gamepad` module: the slot table, the typed edge events a program observes through `events` addressed by slot, and the level queries for axes and buttons.
+    - It states that pad input reaches a windowed program while it is unfocused, with no switch, and that the native provider forwards SDL3's events and queries SDL3 for levels.
+    - It names the deterministic test provider the build tests against, and the rumble, sensor and LED calls it leaves for later.
+- [ ] `device-gamepad` Build `io.gamepad` on SDL3 (**PHASE**)
+  - [ ] `device-gamepad-slots` Add `io.gamepad` with the deterministic test provider
+    - Door: one-way: adds the public `io.gamepad` module the gamepad design gives.
+    - On the deterministic provider, tests show a pad added takes the lowest free slot, a removed pad frees its slot, and a pad added after it takes that slot.
+    - On the deterministic provider, tests show a button and an axis change arrive as typed events at the slot's address and that the level queries answer the last value.
+  - [ ] `device-gamepad-sdl` Drive `io.gamepad` from SDL3
+    - The SDL3 provider initializes the gamepad subsystem through the SDL runtime module, opens each pad on `SDL_EVENT_GAMEPAD_ADDED`, closes it on `SDL_EVENT_GAMEPAD_REMOVED`, and sets `SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS`.
+    - With SDL3 and no pad attached, a test shows `io.gamepad` initializes with no video subsystem and reports no pads, and a program that uses no pad keeps SDL3 out of its package closure.
+- [ ] `device-audio-design` Fix the audio output API (**PHASE**)
+  - [ ] `device-audio-api` Write the audio output design
+    - `specs/design/graphics/graphics-surface/audio-design.md` gives the push stream: how a Nupp task queues samples, the configurable lead time and its default, and the underrun level a program reads, which is silence on the device.
+    - It gives the native fill function path for a mixer that runs on the realtime thread, as the device design describes for Tecs.
+    - It covers recording streams on SDL3 with playback, device enumeration and the device change events, and names the deterministic test provider.

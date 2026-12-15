@@ -13,7 +13,8 @@ state a surface cannot be configured without. Keyboard, pointer, touch,
 text input, gamepad and audio are separate designs. Their API shape is
 theirs to settle. Their native provider is SDL3, as it is here.
 
-Date: 2026-09-20
+Date: 2026-09-20. Window control and the driver's wait were settled by
+the owner on 2026-12-15.
 
 Source baseline: Tecs `282df34a`. Citations into `tecs/` name files at that
 commit unless they name another.
@@ -84,9 +85,11 @@ events to each device module. The
 [device design](device-surface.md#one-vocabulary-and-one-pump-per-process)
 describes it.
 
-What is open is narrow: how the driver waits without blocking the other
-tasks on the main thread, and whether macOS needs a packaged entry point.
-The [open questions](#open-questions) list each. Frames stop while the
+Between drains the driver sleeps on a scheduler timer, so the other tasks
+on the main thread keep running, as
+[Occlusion and suspension](#occlusion-and-suspension) says. What is open is
+whether macOS needs a packaged entry point, which the
+[open questions](#open-questions) list. Frames stop while the
 user drags or resizes a window on some systems, and
 [Window drag and resize](#window-drag-and-resize) states that as accepted
 behavior.
@@ -301,7 +304,9 @@ that must continue while unseen belongs in a task beside the frame loop.
 That task keeps running only if the driver's wait yields to the scheduler.
 `SDL_WaitEventTimeout` blocks the main thread for its timeout
 ([SDL_WaitEventTimeout](https://wiki.libsdl.org/SDL3/SDL_WaitEventTimeout)),
-so the form of that wait is an open question.
+so the driver does not use it: between `SDL_PollEvent` drains it sleeps on a
+scheduler timer, which the owner chose on 2026-12-15, at the cost of waking
+on that timer.
 
 The minimal `Window` has no `occluded`, `minimized` or `focused` field.
 Those are level state in the [window control](#window-control) scope.
@@ -447,20 +452,47 @@ lease first.
 ### Window control
 
 The minimal window opens, reports size and scale, and closes. A program
-such as Tecs needs more of a window than that, and SDL3 supplies it. This
-is a second scope, named here so that the minimal window does not grow by
-accident, and designed after the minimal window presents a frame.
+such as Tecs needs more of a window than that, and SDL3 supplies it. Window
+control is a second scope, so that the minimal window does not grow by
+accident. It is the small set the owner chose on 2026-12-15: the title, the
+size, fullscreen and cursor capture.
 
-In scope for window control, with no API fixed here:
+```nupp
+--- How the cursor is held by a window: free, kept inside it, or hidden and
+--- reporting relative motion. Tecs's `none`, `confined` and `locked`.
+export type CursorCapture = "none" | "confined" | "locked"
 
-- requests after `open`: title, size, position, visibility, resizable and
-  borderless fullscreen;
-- level state: focused, visible, minimized, maximized, fullscreen and
-  occluded;
-- cursor visibility and confinement; and
-- the refresh rate of the window's display.
+export interface Window
+    --- Whether the window covers its display, as the driver last saw it.
+    readonly fullscreen: boolean
 
-Two properties of SDL3 shape that design. A request is a request: a
+    --- The cursor capture the driver last applied.
+    readonly cursorCapture: CursorCapture
+end
+
+--- Asks the platform to show `title`. Ignored where there is no title bar.
+export function setTitle(self: Window, title: string): nil
+
+--- Asks for a logical size. The window says what it got, through `width`,
+--- `height` and `revision`, on a later frame.
+export function requestSize(self: Window, width: integer, height: integer): nil
+
+--- Asks for borderless fullscreen on the window's display, or to leave it.
+--- `fullscreen` changes when the platform confirms, on a later frame.
+export function requestFullscreen(self: Window, wanted: boolean): nil
+
+--- Asks for a cursor capture mode; `cursorCapture` changes on a later frame.
+export function requestCursorCapture(self: Window, mode: CursorCapture): nil
+```
+
+On SDL3 the four map onto `SDL_SetWindowTitle`, `SDL_SetWindowSize` (with
+the same content-scale rule as `open`), `SDL_SetWindowFullscreen` with no
+display mode, and no grab, `SDL_SetWindowMouseGrab` or
+`SDL_SetWindowRelativeMouseMode`. Position, visibility, resizability, the
+focused, minimized, maximized and occluded levels, and the display's
+refresh rate are not in this set; each is added when a program needs it.
+
+Two properties of SDL3 shape this design. A request is a request: a
 fullscreen change is asynchronous on some systems and is confirmed by an
 event, so fullscreen is level state the driver updates and not a setter
 that has taken effect when it returns
@@ -597,16 +629,12 @@ device.
 
 ### Open questions
 
-- How does the driver wait without stopping the other tasks on the main
-  thread? Between frames, and while a window is occluded, the driver must
-  sleep and still drain SDL3's queue. A blocking `SDL_WaitEventTimeout`
-  stops the scheduler for its timeout. A scheduler sleep between
-  `SDL_PollEvent` drains does not, at the cost of waking on a timer.
 - Can a windowed Nupp program be a bare `nupp run` process on macOS, or
   does it need a packaged entry point? SDL3's macOS notes require a bundle
   for a distributable application and say nothing against a bare executable
-  ([README-macos](https://wiki.libsdl.org/SDL3/README-macos)), so this
-  needs a test and not a design change.
+  ([README-macos](https://wiki.libsdl.org/SDL3/README-macos)). The owner's
+  answer is to test it first; a packaged entry point is designed only if the
+  test fails.
 - Does the macOS acquire thread of the Tecs pacer move into the driver? A
   frame body that acquires on the main thread can block there in
   `nextDrawable`. The GPU design records the same risk for GG-4.

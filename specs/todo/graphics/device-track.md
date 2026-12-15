@@ -57,33 +57,31 @@ needs the track before GG-7.
   source archive in a provisioning job and publishes it. Publishing is a
   person's step, `device-sdl-linux-publish`.
 - DS-2 is the phase `device-minimal-window`. It adds no public lease or
-  lending operation, because where those operations live is open question
-  6 of the [GPU design](../../design/graphics/graphics-surface/gpu-graphics-surface.md).
+  lending operation; DS-3 adds the lease as a method on the window, as
+  the owner answered open question 6 of the
+  [GPU design](../../design/graphics/graphics-surface/gpu-graphics-surface.md).
   A person runs the window on the four systems in `device-window-run`,
   because the repository has no display server for X11 or Wayland in CI.
-- The window design's
-  [open questions](../../design/graphics/graphics-surface/window-design.md#open-questions)
-  on the form of the driver's wait and on a bare `nupp run` process on
-  macOS stay open, and DS-2 answers neither. The frame clock already
-  requires that other tasks run while the driver waits, and DS-2 tests
-  that requirement. The wait DS-2 uses is provisional until the owner
-  answers, and `device-window-run` records which wait it is and what the
-  macOS run found.
+- Between drains the driver sleeps on a scheduler timer, as the owner
+  chose for the window design's
+  [platform driver](../../design/graphics/graphics-surface/window-design.md#platform-driver).
+  DS-2 tests that other tasks on the main thread run while the driver
+  waits, and `device-window-run` records what a bare `nupp run` process
+  does on macOS, which the owner asked to have tested first.
 
-The other device milestones have no tasks:
+The owner answered the questions the later milestones waited on, on
+2026-12-15. They have no tasks in this spec yet:
 
-- DS-3, lending the surface to a foreign renderer, waits on open
-  questions 6 and 8 of the GPU design: where the lease and lending
-  operations live, and whether Tecs's Rust renderer draws into an
-  `io.window` window before `io.gpu` can render.
-- DS-4, window control, waits on the window design fixing a
-  window-control API, which it does not have yet. DS-5, windowed input,
-  waits on the device design's open question of whether keyboard and
-  pointer live under an `io.input` module or under `io.window`. Each
-  gets tasks when its design answers.
-- DS-6, `io.gamepad`, and DS-7, the audio output device, wait on the open
-  question of where the pump point is for a program with no window, and
-  on their own API designs.
+- DS-3, lending the surface to a foreign renderer, through a lease that
+  is a method on the window. The owner confirmed that Tecs's Rust
+  renderer draws into an `io.window` window before `io.gpu` can render.
+- DS-4, window control, with the API of the window design's
+  [Window control](../../design/graphics/graphics-surface/window-design.md#window-control)
+  section. DS-5, windowed input, under `io.window` through
+  `window.events`.
+- DS-6, `io.gamepad`, and DS-7, the audio output device, are scheduled in
+  the [device pads and audio](device-pads-audio.md) spec, which starts
+  with the pump task a program with no window needs.
 
 - [ ] `device-sdl-provisioning` Pin SDL3 and add the Linux provisioning job (**PHASE**)
   - [x] `device-sdl-pin` Pin SDL3 and fetch the upstream Windows and macOS archives
@@ -95,9 +93,6 @@ The other device milestones have no tasks:
     - The job's output lists the Linux run-time library set the built library loads: the X11, Wayland and decoration libraries.
     - The fetch script never invokes a C compiler or CMake, and a test shows it refuses a Linux archive whose digest differs from the pin.
 - [ ] `device-sdl-runtime` Bind SDL3 and build the SDL runtime module (**PHASE**)
-  - [ ] `device-sdl-linux-publish` Publish the Linux SDL3 library and pin it (**MANUAL**)
-    - Door: one-way: publishes the release asset the SDL3 pins file names for Linux.
-    - The SDL3 pins file names, for each Linux target, the URL and SHA-256 of the archive the provisioning job built, and the fetch script installs it on a Linux host after verifying the digest.
   - [ ] `device-sdl-bindings` Declare the SDL3 `cdef` bindings with an ABI probe
     - A runtime provider module declares a checked `cdef` function or struct for every SDL3 function, event and layout that the SDL runtime module and the minimal window use.
     - An ABI probe, as `tests/fixtures/wgpu/abi.c` is for wgpu-native, prints every declared layout, and a conformance check holds each to the pinned headers on macOS, Windows and Linux.
@@ -106,6 +101,9 @@ The other device milestones have no tasks:
     - One internal module owns per-subsystem initialization through `SDL_InitSubSystem`, the main-thread pump, and the routing of each drained event to the source of the module it belongs to.
     - A test initializes the events subsystem with no video subsystem, pumps, and routes a pushed event to a registered source.
     - The C bridge has a keeper with SDL3's event watch signature that sets one atomic flag for each of the terminating, low-memory and entering-background events and does nothing else, and a test shows the driver reads a set flag at its next drain.
+  - [ ] `device-sdl-linux-publish` Publish the Linux SDL3 library and pin it (**MANUAL**)
+    - Door: one-way: publishes the release asset the SDL3 pins file names for Linux.
+    - The SDL3 pins file names, for each Linux target, the URL and SHA-256 of the archive the provisioning job built, and the fetch script installs it on a Linux host after verifying the digest.
 - [ ] `device-minimal-window` Build the minimal `io.window` on SDL3 (**PHASE**)
   - [ ] `device-window-frames` Add `io.window` with the deterministic test provider
     - Door: one-way: adds the public `io.window` module with `open`, `OpenOptions`, `Window`, `nextFrame`, `frames` and `close`, as the window design gives them.
