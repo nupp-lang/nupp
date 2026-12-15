@@ -56,9 +56,9 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [vectorization](../compiler/vectorization.md#design) | 1 | Vector operations on both targets, and explicit SIMD. |
 | [gpu-kernels](../compiler/gpu-kernels.md#design) | 1 | GPU map kernels from the evaluator's graph. |
 | [shared-incremental-compiler](../compiler/shared-incremental-compiler.md#design) | 1 | Self-build baseline, faster cold and incremental builds, and the shared compiler pilots. |
-| [edge-keyed-compile-cache](../../done/compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
+| [edge-keyed-compile-cache](../../done/compiler/edge-keyed-compile-cache.md#design) | done | Check records and core module chunks kept by what each check read. |
 | [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
-| [cheap-to-change](../../done/testing/cheap-to-change.md#design) | 1 | Test cost budgets and shared test infrastructure. |
+| [cheap-to-change](../../done/testing/cheap-to-change.md#design) | done | Test cost budgets and shared test infrastructure. |
 | [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. |
 | [core-design-values](../../done/runtime/core-design-values.md#design) | done | Value representation. |
 | [core-design-frames-and-calls](../../done/runtime/core-design-frames-and-calls.md#design) | done | Frames and calling convention. |
@@ -139,6 +139,8 @@ yet, start with a manual task instead.
   owned-runtime.
 - `graph-optimizations` and `result-destinations` in nupp-native-runtime
   measure and extend compiled-tiers.
+- `hot-reload` in nupp-native-runtime verifies the invalidation of inlined
+  bodies that `plugin-invalidation` in compiled-tiers builds.
 - `frame-layouts` and `result-destinations` in nupp-native-runtime cover
   the storage and the result destinations nupp-allocation-elimination
   introduces.

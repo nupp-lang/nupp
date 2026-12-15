@@ -357,6 +357,7 @@ graph TD
   spec_nupp_allocation_elimination --> frame_layouts
   spec_nupp_allocation_elimination --> result_destinations
   spec_owned_runtime --> backend_quality
+  spec_compiled_tiers --> hot_reload
   spec_compiled_tiers --> graph_optimizations
   spec_compiled_tiers --> result_destinations
   spec_vectorization --> target_parity
@@ -448,6 +449,7 @@ graph TD
   - [ ] `event-loop-restore` Extend event-loop and resource restoration
     - Cover pending events and resource codecs individually, including refusal and rollback when a host resource cannot be restored.
   - [ ] `hot-reload` Extend safe-point hot reload
+    - Depends on spec: `compiled-tiers`
     - Verify invalidation of inlined bodies, layout refusal or migration, and pending task/schema behavior. Retain published safe-point replacement coverage.
   - [ ] `snapshot-history` Build bounded snapshot history and rewind
     - [ ] `snapshot-history-branches` Keep a bounded history of independent branches

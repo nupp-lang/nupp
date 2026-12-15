@@ -829,8 +829,8 @@ GG-1 uses an offscreen target and internal prototypes. D-1's registry, its
 native registration and the lending rule are built in the device track
 (DS-2 and DS-3 in the
 [device design](device-surface.md#milestones)), which lands early: it
-needs only `cdef` FFI and does not wait on GG-1. GG-4 builds the `io.gpu` consumer of D-1. D-2 is reflected in GG-3's
-signatures.
+needs only `cdef` FFI and does not wait on GG-1. GG-4 builds the `io.gpu`
+consumer of D-1. D-2 is reflected in GG-3's signatures.
 
 The [todo spec](../../../todo/graphics/graphics-surface/graphics-surface.md#tasks)
 holds the tasks for GG-1. The
