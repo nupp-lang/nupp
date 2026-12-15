@@ -16,6 +16,7 @@ const assert2 = require("assert")
 --- directory, starts children, and merges JSON.
 ---
 --- Called by `nupp bench`.
+
 const terminal = require("io.cli")
 
 local json = require("serde.json")

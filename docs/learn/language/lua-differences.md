@@ -136,10 +136,14 @@ that only such a temporary still holds can survive a collection that Lua's
 next call would have let it through:
 
 ```lua
-local weak = setmetatable({}, {__mode = "k"})
-weak[{}] = true                 -- the new key stays in a temporary
+local weak = setmetatable({}, {__mode = "v"})
+local function fill()
+    weak[1] = {}
+    return weak[1]
+end
+local count = #{fill()}         -- fill's result stays in a temporary
 collectgarbage("collect")
-print(next(weak) == nil)        -- false here; Lua may print true
+print(weak[1] == nil)           -- false here; Lua prints true
 ```
 
 Lua makes no promise either way. A test that waits for a value to go asks
@@ -164,32 +168,26 @@ Fill a metatable before the first `setmetatable` that uses it.
 
 ## Process handles
 
-`io.popen` returns a full userdata that `io.type` names `"file"` while the
-process runs and `"closed file"` once `close` has waited for it, as Lua's
-does. Its `tostring` names the child instead of an address: `file (process
-PID)` while it runs, where Lua prints `file (0x...)`, and `file (closed)`
-after, as Lua does:
+`io.popen` returns a table, where Lua's returns a full userdata. `io.type`
+names it `"file"` until `close` has waited for the process and
+`"closed file"` after, as Lua's does. Its `tostring` is a table's address,
+whether the process runs or not, where Lua prints `file (0x...)` and then
+`file (closed)`:
 
 ```lua
 local p = io.popen("true")
-print(type(p), io.type(p))      -- userdata  file
-print(tostring(p))              -- file (process 4242); Lua: file (0x...)
+print(type(p), io.type(p))      -- table  file; Lua: userdata  file
+print(tostring(p))              -- table: 0x...; Lua: file (0x...)
 p:close()
-print(io.type(p), tostring(p))  -- closed file  file (closed)
+print(io.type(p))               -- closed file
 ```
 
-The name says which child the handle runs, which an address doesn't.
+Ask `io.type` whether a value is a file, rather than `type` or `tostring`.
 
 `communicate`, which Lua's handles don't have, waits for the process to
 end and closes the handle's streams, but leaves the handle itself open.
-After it, the native runtime's `io.type` already says `"closed file"`,
-while `tostring` still names the process and `close` still works: it
-returns at once, with how the process ended.
-
-Outside the native runtime, the `io` library's process handle is a full
-userdata only on a host that has `newproxy`; on any other host it is a
-table. There `io.type` names it `"file"` until `close`, even after
-`communicate`.
+After it, `io.type` still says `"file"` and `close` still works: it returns
+at once, with how the process ended.
 
 ## Structs
 

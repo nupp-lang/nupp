@@ -9,7 +9,6 @@ module nupp.tools.cli.lints
 
 const terminal = require("io.cli")
 
-local cliModule = require("io.cli")
 local report = require("nupp.tools.cli.report")
 
 local REPORT_SCHEMA = {
@@ -139,7 +138,7 @@ end
 ---     nupp lints
 ---     nupp lints --json
 @cli("lints")
-@derive(cliModule.command)
+@derive(terminal.command)
 local record Lints
     --- Select the report representation.
     @cli(value = "FORMAT", constantaliases = {json = "json", text = "text"})
