@@ -676,6 +676,9 @@ graph TD
   subgraph phase_derived_aot_units_proofs["derived-aot-units-proofs Build the units whose proofs record the lowering through the evaluator"]
     derived_aot_units_proofs["derived-aot-units-proofs Build the units whose proofs record the lowering through the evaluator"]
   end
+  subgraph phase_units_proofs_heap_services["units-proofs-heap-services Build the reviewed heap services through the evaluator"]
+    units_proofs_heap_services["units-proofs-heap-services Build the reviewed heap services through the evaluator"]
+  end
   subgraph phase_graph_regalloc_speed["graph-regalloc-speed Make register allocation grow linearly with code size"]
     graph_regalloc_speed_allocator["graph-regalloc-speed-allocator Allocate registers in time about linear in code size"]
   end
@@ -789,7 +792,8 @@ graph TD
   baseline_tier --> derived_aot_units_pointers
   pe_region_merges --> derived_aot_units_pointers
   derived_aot_units_pointers --> derived_aot_units_proofs
-  derived_aot_units_proofs --> graph_regalloc_speed_allocator
+  derived_aot_units_proofs --> units_proofs_heap_services
+  units_proofs_heap_services --> graph_regalloc_speed_allocator
   graph_regalloc_speed_allocator --> derived_aot_delete
   derived_aot_delete --> cfg_consumer_contracts
   cfg_consumer_contracts --> cfg_retire_legacy_lowering
@@ -851,7 +855,8 @@ graph TD
 The compiler, the stitched baseline and the derived interpreter need only
 the evaluator foundation, so they run side by side. The compiler's last
 steps are one phase each after `pe-tiers`, since each is one PR: the unit
-routes (`derived-aot-units-pointers`, `derived-aot-units-proofs`), the
+routes (`derived-aot-units-pointers`, `derived-aot-units-proofs`,
+`units-proofs-heap-services`), the
 register allocator's compile time (`graph-regalloc-speed`), the
 deletion of `functiongraph` (`derived-aot-delete`), the loader
 (`derived-aot-cold-load`) and compile-time evaluation (`pe-comptime`). The
@@ -994,9 +999,12 @@ A group is ticked once every task under it is.
   - The evaluator refuses what `functiongraph` refuses in a unit: a pointer used as a truth value, a nil written to a `uint64?` local (refused with its source position, not raised from the builder), and a cast of an un-narrowed `voidptr?`. `peunitstest` holds a fixture for each.
   - `peunitstest` holds a fixture for a scoped unit that makes an owner through a call result, and one that fails its staged-return proof when `builder.finish` copies an operand list; today only `pepublishtest` catches the second.
 - [ ] `derived-aot-units-proofs` Build the units whose proofs record the lowering through the evaluator (**PHASE**)
-  - The final frame producers (`nativeframecontract`) and the services that keep their operations by block and place (`recordArena`) record what the evaluator emits, so their owners no longer refuse.
+  - The final frame producers (`nativeframecontract`), but for the reviewed heap services `units-proofs-heap-services` builds, and the services that keep their operations by block and place (`recordArena`) record what the evaluator emits, so their owners build through the evaluator.
   - The step function's own handler unit is built by the evaluator with its opcode unknown, and the remaining scalar refusals (a word compared with an integer, a store statement, a `takes` parameter) are closed.
   - The unit route summary records no unit through `functiongraph`.
+- [ ] `units-proofs-heap-services` Build the reviewed heap services through the evaluator (**PHASE**)
+  - The reviewed source list in `nupp.compiler.vm.nativeservice` names every module the runtime's current service closure reaches, so the reviewed catalog builds.
+  - `peunitstest` builds the reviewed heap services (`nativeframecontract.buildHeapServices`) from a snapshot the test writes in process, and every owner it issues is the evaluator's and verifies.
 - [ ] `graph-regalloc-speed` Make register allocation grow linearly with code size (**PHASE**)
   - [ ] `graph-regalloc-speed-allocator` Allocate registers in time about linear in code size
     - `bench/jit/results.md` records the compile time of each pass for each loop `petieruptest` compiles at run time, measured on one host with the compiler running as bytecode, before and after the change.
