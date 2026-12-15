@@ -1,17 +1,19 @@
-# Benchmark suite
+# Nupp comparison
 
 The same six workloads in four forms, to see where Nupp stands:
 
 | column | what runs |
 | --- | --- |
-| interpreted | `workloads.nupp` as a bundle on the bridge, `NUPP_CORE_JIT` unset |
+| interpreted | `workloads.nupp` as a bundle on the bridge, `NUPP_CORE_JIT` unset. The runtime that interprets it is built ahead of time: `cemit` emits it as C and a C compiler builds it |
 | jit | the same bundle with `NUPP_CORE_JIT=1`, after its hot loops tiered up |
-| luajit | `workloads.lua` on the LuaJIT `scripts/toolchain.pins` pins |
+| luajit | `workloads.lua`, the same algorithm as plain Lua (run-time Lua is not a performance goal; this is the reference engine), on the LuaJIT `scripts/toolchain.pins` pins |
 | c | `workloads.c` built with `clang -O2` |
 
-There is no AOT column: guest code is not compiled ahead of time yet (the
-`guest-aot` task in `specs/todo/compiler/compiled-tiers.md`). Add one when it
-lands.
+There is no AOT column for guest code: it is not compiled ahead of time yet
+(the `guest-aot` task in `specs/todo/compiler/compiled-tiers.md`). The only
+ahead-of-time path today is `cemit`, which emits the runtime, not the
+workload, as C. So any AOT-against-clang number would be the runtime's, and
+would be labeled as that. Add a column when `guest-aot` lands.
 
 The workloads are `sumsq`, `lcg`, `branchy` and `floats` (integer and float
 loops), `fib` (calls) and `sieve` (a table). Each checksum must agree in every
@@ -33,16 +35,18 @@ workflow's numbers are labeled as such and are not kept in `results.md`.
 ## Running it
 
 ```sh
-./bin/nupp run bench/suite/stage.lua build/bench-stage   # prints the bridge path
+./bin/nupp run bench/compare/stage.lua build/bench-stage   # prints the bridge path
 sh scripts/toolchain luajit                              # prints the LuaJIT prefix
 BENCH_BRIDGE=<bridge> BENCH_STAGE=build/bench-stage \
 BENCH_LUAJIT=<prefix>/bin/luajit BENCH_CC=clang \
-  <prefix>/bin/luajit bench/suite/run.lua build/bench-suite
+  <prefix>/bin/luajit bench/compare/run.lua build/bench-compare
 ```
 
-It writes `results.md` and `results.json` there. The `Benchmark suite`
-workflow does the same on a hosted ARM64 runner, by hand or weekly.
+It writes `results.md` and `results.json` there. On a host that is not arm64
+the Nupp columns are skipped and the table says "arm64 host pending".
 `results.md` in this directory is the last measured run kept in the repository.
+There is no workflow: hosted runners are too noisy to time anything, so runs
+are made by hand on a quiet host.
 
 ## Limits
 

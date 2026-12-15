@@ -1,8 +1,8 @@
--- Stages the suite's Nupp program for run.lua: builds bench/suite/workloads.nupp
+-- Stages the suite's Nupp program for run.lua: builds bench/compare/workloads.nupp
 -- as a bundle with the tier-up kit, the way tests/compiler/pe/petieruptest.lua
 -- builds its programs, and writes it, the kit and libffi to a directory.
 --
---   nupp run bench/suite/stage.lua STAGE_DIR
+--   nupp run bench/compare/stage.lua STAGE_DIR
 --
 -- Prints the bridge to run the bundle with. The construction below is petieruptest's
 -- (derived, height, program); it is copied rather than shared so this harness changes
@@ -277,7 +277,7 @@ end
 
 local stageDir = assert(arg[1], "usage: stage.lua STAGE_DIR")
 os.execute("mkdir -p " .. quote(stageDir))
-local bundle, kit = program("bench/suite/workloads")
+local bundle, kit = program("bench/compare/workloads")
 write(stageDir .. "/program.bundle", bundle)
 write(stageDir .. "/kit.bin", background.encode(kit))
 local status, output = shellRun("sh " .. quote(paths.root .. "/scripts/native-libraries") .. " libffi")

@@ -1,7 +1,7 @@
 module nupp.core.benchsuiteworkloads
 
 -- The suite's workloads as typed Nupp: the same algorithms as workloads.c and
--- workloads.lua. Run by bench/suite/run.lua as a bundle on the bridge, as
+-- workloads.lua. Run by bench/compare/run.lua as a bundle on the bridge, as
 -- tests/compiler/pe/tierup/measure.nupp runs, and timed in the program.
 --
 -- Without NUPP_TIERUP_KIT (or without NUPP_CORE_JIT=1) every run is the

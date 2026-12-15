@@ -1,6 +1,6 @@
-# Benchmark suite results
+# Comparison results
 
-First measured run of `bench/suite` (see its [README](README.md)); the raw
+First measured run of `bench/compare` (see its [README](README.md)); the raw
 numbers, with every process's value, are in `results.json`.
 
 - Nupp: `core-dev` at `7ca449f0b` plus this suite. Interpreted and jit are the
@@ -48,7 +48,9 @@ numbers, with every process's value, are in `results.json`.
   dependency chain neither may reorder. The JIT is 26x behind both.
 - `sieve`'s jit time is 13% above the interpreter's. The process runs with
   tier-up counting on; the extra is not explained.
-- There is no AOT column. Guest code is not compiled ahead of time yet
+- There is no AOT column. The only ahead-of-time path is `cemit`, which emits
+  the runtime as C (the interpreted column runs on it), not the workload.
+  Guest code is not compiled ahead of time yet
   (`guest-aot` in `specs/todo/compiler/compiled-tiers.md`), so there is
   nothing native to time. The `@aot` functions the language has run on the
   same bytecode runtime as their callers.

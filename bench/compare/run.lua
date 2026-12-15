@@ -1,6 +1,6 @@
 -- Runs the suite and writes one table per run, as markdown and JSON.
 --
---   luajit bench/suite/run.lua OUTPUT_DIR
+--   luajit bench/compare/run.lua OUTPUT_DIR
 --
 -- Columns, each the least ns per op over RUNS fresh processes, each of which
 -- takes the least of BENCH_REPS runs inside:
@@ -45,7 +45,10 @@ local function first(command)
 end
 
 os.execute("mkdir -p " .. quote(out))
-local stage = env("BENCH_STAGE")
+-- The Nupp columns need an arm64 host and a staged bundle (stage.lua builds an
+-- aarch64 one); elsewhere only luajit and c run and the table says so.
+local arm64 = first("uname -m"):match("arm64") ~= nil or first("uname -m"):match("aarch64") ~= nil
+local stage = arm64 and env("BENCH_STAGE") or nil
 local luajit, cc = env("BENCH_LUAJIT"), env("BENCH_CC")
 local binary = out .. "/workloads-c"
 
@@ -124,7 +127,9 @@ local function bundle(jit)
     )
 end
 
-os.execute(("printf '' > %s/in.bin"):format(quote(stage)))
+if stage then
+    os.execute(("printf '' > %s/in.bin"):format(quote(stage)))
+end
 local loads = {}
 for run = 1, runs do
     io.stderr:write(("run %d of %d\n"):format(run, runs))
@@ -139,12 +144,14 @@ for run = 1, runs do
     for line in t:gmatch("[^\n]+") do
         note("luajit", line)
     end
-    s, t = capture(bundle(false))
-    assert(s == 0, "interpreted run failed: " .. t)
-    noteNupp(t, false)
-    s, t = capture(bundle(true))
-    assert(s == 0, "jit run failed: " .. t)
-    noteNupp(t, true)
+    if stage then
+        s, t = capture(bundle(false))
+        assert(s == 0, "interpreted run failed: " .. t)
+        noteNupp(t, false)
+        s, t = capture(bundle(true))
+        assert(s == 0, "jit run failed: " .. t)
+        noteNupp(t, true)
+    end
 end
 
 local refusals = results.refusals
@@ -235,6 +242,9 @@ local report = {
     "C compiler: " .. machine.cc,
     "Nupp: " .. machine.nupp,
 }
+if not stage then
+    report[#report + 1] = "interpreted and jit: arm64 host pending (this host is " .. first("uname -m") .. ")."
+end
 for _, name in ipairs(order) do
     if results[name].jitOff then
         report[#report + 1] = name .. ": jit n/a, the bridge mapped no code pages (NUPP_CORE_JIT=1 had no effect)."
