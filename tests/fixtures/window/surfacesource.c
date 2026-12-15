@@ -17,8 +17,9 @@
 #define FIELD(F) printf("\"" #F "\":%zu", offsetof(NativeSurfaceSourceV1, F))
 
 int main (void) {
-  printf("{\"NativeSurfaceSourceV1\":{\"size\":%zu,\"alignment\":%zu,\"fields\":{",
-         sizeof(NativeSurfaceSourceV1), _Alignof(NativeSurfaceSourceV1));
+  printf(
+      "{\"NativeSurfaceSourceV1\":{\"size\":%zu,\"alignment\":%zu,\"fields\":{",
+      sizeof(NativeSurfaceSourceV1), _Alignof(NativeSurfaceSourceV1));
   FIELD(version);
   putchar(',');
   FIELD(platform);

@@ -45,6 +45,11 @@ local lanes = require("nupp.runtime.workerlanes")
 export type OpenOptions = types.OpenOptions
 export type Window = types.Window
 
+--- Closes the window. The affine terminal `open` names, so it consumes: a closed
+--- window is not a value. May suspend, so a pending frame drains and is not
+--- abandoned.
+export const close = types.close
+
 --- Opens the window, raising when the platform cannot supply one.
 --- @raises string when called from a worker, or when no provider can present
 export function open(options: OpenOptions?): affine(Window, types.close)

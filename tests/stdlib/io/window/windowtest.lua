@@ -230,7 +230,7 @@ function M.closingTheWindowWithTheLeaseHeldDefersDestructionUntilTheLeaseIsRelea
     local win = window.open({})
     local lease = surfaces.acquire()
     assert2(lease ~= nil)
-    require("nupp.window.types").close(win)
+    window.close(win)
     assert2(win.closed)
     assert2(surfaces.acquire() == nil, "close makes the source unavailable to new leases")
     assert2(#display.display.destroyed == 0, "the lease still holds the handles")
@@ -244,26 +244,50 @@ function M.closingTheWindowWithNoLeaseDestroysTheViewThenTheWindow()
     local display = deterministic.create(true, 1.0, surfaces.WIN32)
     local installation = registry.register(display)
     local win = window.open({})
-    require("nupp.window.types").close(win)
+    window.close(win)
     local destroyed = display.display.destroyed
     assert2(#destroyed == 2 and destroyed[1] == "view" and destroyed[2] == "window")
     assert2(surfaces.acquire() == nil)
     installation:close()
 end
 
--- NUPP_SURFACESOURCE_ABI names what tests/fixtures/window/surfacesource.c printed
--- from native/include/nuppsurfacesource.h; NUPP_REQUIRE_SURFACESOURCE makes its
--- absence a failure.
-function M.theNativeSurfaceSourceLayoutMatchesItsHeader()
+-- The probe is the one process this suite starts: the question is what a C
+-- compiler says about native/include/nuppsurfacesource.h. NUPP_SURFACESOURCE_ABI
+-- names output already printed from it, and without that or a C compiler
+-- (NUPP_CC, cc or gcc) the case is skipped; NUPP_REQUIRE_SURFACESOURCE makes
+-- that a failure.
+local function probeOutput()
     local path = os.getenv("NUPP_SURFACESOURCE_ABI")
-    if path == nil or path == "" then
-        local required = os.getenv("NUPP_REQUIRE_SURFACESOURCE")
-        assert2(required == nil or required == "", "NUPP_REQUIRE_SURFACESOURCE is set and NUPP_SURFACESOURCE_ABI is not")
-        assert2.suite.skip("NUPP_SURFACESOURCE_ABI names no header layout probe output")
+    if path ~= nil and path ~= "" then
+        local file = assert(io.open(path, "rb"))
+        local text = file:read("*a")
+        file:close()
+        return text
     end
-    local file = assert(io.open(path, "rb"))
-    local expected = assert(json.decode(file:read("*a")))
-    file:close()
+    local binary = os.tmpname()
+    for _, compiler in ipairs({os.getenv("NUPP_CC") or "cc", "gcc"}) do
+        local built = os.execute(("%s -std=c11 -Inative/include tests/fixtures/window/surfacesource.c -o '%s' 2>/dev/null"):format(compiler, binary))
+        if built == 0 or built == true then
+            local pipe = assert(io.popen("'" .. binary .. "'"))
+            local text = pipe:read("*a")
+            pipe:close()
+            os.remove(binary)
+            return text
+        end
+    end
+    os.remove(binary)
+
+    return nil
+end
+
+function M.theNativeSurfaceSourceLayoutMatchesItsHeader()
+    local text = probeOutput()
+    if text == nil then
+        local required = os.getenv("NUPP_REQUIRE_SURFACESOURCE")
+        assert2(required == nil or required == "", "NUPP_REQUIRE_SURFACESOURCE is set and no probe output or C compiler is available")
+        assert2.suite.skip("no header layout probe output and no C compiler")
+    end
+    local expected = assert(json.decode(text))
     local wanted = expected.NativeSurfaceSourceV1
     local actual = nativesource.layoutinfo().NativeSurfaceSourceV1
     assert2(actual.size == wanted.size and actual.alignment == wanted.alignment, "size or alignment differs")
