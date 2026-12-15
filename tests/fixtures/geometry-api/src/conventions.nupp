@@ -55,6 +55,21 @@ function M.positionsAndDirections()
     const t = Mat4.translation(5.0, 0.0, 0.0)
     vec(t:transformPoint(Vec3(1.0, 0.0, 0.0)), 6.0, 0.0, 0.0, "position")
     vec(t:transformDirection(Vec3(1.0, 0.0, 0.0)), 1.0, 0.0, 0.0, "direction")
+    vec(Mat4.scale(2.0, 1.0, 1.0):transformDirection(Vec3(1.0, 0.0, 0.0)), 2.0, 0.0, 0.0, "not normalized")
+end
+
+--- A normal transforms by the inverse transpose. Under a non-uniform scale
+--- the matrix itself turns the normal of the plane x = y off the plane's
+--- tangent, and the inverse transpose keeps them perpendicular.
+function M.normalsUseTheInverseTranspose()
+    const m = Mat4.scale(2.0, 1.0, 1.0)
+    const tangent = m:transformDirection(Vec3(1.0, 1.0, 0.0))
+    const normal = Vec3(1.0, -1.0, 0.0)
+    assert(Vec3.dot(m:transformDirection(normal), tangent) == 3.0, "the matrix itself")
+    const inverse = assert(Mat4.tryInverse(m, 0.0))
+    const n = Mat4.transpose(inverse):transformDirection(normal)
+    vec(n, 0.5, -1.0, 0.0, "inverse transpose")
+    assert(Vec3.dot(n, tangent) == 0.0, "still perpendicular")
 end
 
 --- Right-handed: x cross y is z.
@@ -93,6 +108,7 @@ function M.normalizeExceptionalVectors()
     local out = Vec3(7.0, 8.0, 9.0)
     assert(not Vec3.tryNormalizeInto(out, Vec3(0.0, 0.0, 0.0)), "zero")
     assert(not Vec3.tryNormalizeInto(out, Vec3(0.0 / 0.0, 0.0, 0.0)), "NaN")
+    assert(not Vec3.tryNormalizeInto(out, Vec3(1.0, 0.0, 0.0 / 0.0)), "a later NaN")
     assert(not Vec3.tryNormalizeInto(out, Vec3(math.huge, 0.0, 0.0)), "infinity")
     vec(out, 7.0, 8.0, 9.0, "unchanged after failures")
     assert(Vec3.tryNormalize(Vec3(-0.0, 0.0, 0.0)) == nil, "signed zero is zero")
@@ -107,6 +123,7 @@ function M.normalizeExceptionalQuaternions()
     local out = Quat(1.0, 2.0, 3.0, 4.0)
     assert(not Quat.tryNormalizeInto(out, Quat(0.0, 0.0, 0.0, 0.0)), "zero")
     assert(not Quat.tryNormalizeInto(out, Quat(0.0, 0.0, -math.huge, 1.0)), "infinity")
+    assert(not Quat.tryNormalizeInto(out, Quat(1.0, 0.0, 0.0, 0.0 / 0.0)), "NaN")
     assert(out.x == 1.0 and out.w == 4.0, "unchanged after failures")
     assert(Quat.tryNormalizeInto(out, Quat(0.0, 0.0, 0.0, -2.0)), "negative w")
     assert(out.w == -1.0, "the sign is kept")
@@ -127,6 +144,7 @@ function M.invertExceptionalMatrices()
     local infinite = Mat4.identity()
     infinite.m[5] = math.huge
     assert(not Mat4.tryInverseInto(out, infinite, 0.0), "infinite element")
+    assert(not Mat4.tryInverseInto(out, singular, -1.0), "negative tolerance")
     assert(out.m[0] == 1.0 and out.m[5] == 1.0, "unchanged after failures")
     const e = 2.0 ^ -300
     local small = Mat4()
@@ -182,6 +200,19 @@ function M.slerpShortestPath()
     assert(not nan(a.w), "equal endpoints")
     near(a.z, q.z, "equal endpoints z")
     near(a.w, q.w, "equal endpoints w")
+    -- Just above NLERP_ABOVE the linear path turns at most its stated
+    -- 1.1e-6 radians from the arc: `b` turns 2h about +Z, so the arc at `t`
+    -- turns 2th. The error peaks near t = 0.21 and t = 0.79.
+    const h = math.acos(0.99951)
+    const sh = math.sin(h)
+    const ch = math.cos(h)
+    const close = Quat(0.0, 0.0, sh, ch)
+    for _, t in ipairs({0.21, 0.79}) do
+        Quat.slerpInto(a, id, close, t)
+        const z = a.z
+        const angle = 2.0 * math.asin(z)
+        assert(math.abs(angle - 2.0 * t * h) <= 1.1e-6, "nlerp error at the threshold")
+    end
 end
 
 --- Basic arithmetic follows IEEE 754 and raises nothing: opposite
@@ -226,6 +257,7 @@ export function run(): integer
         M.columnMajorTranslation,
         M.productAppliesRightFirst,
         M.positionsAndDirections,
+        M.normalsUseTheInverseTranspose,
         M.rightHanded,
         M.quaternionOrderAndRadians,
         M.cameraDepth,

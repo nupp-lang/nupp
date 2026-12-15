@@ -79,8 +79,12 @@ local function finite(x: number): boolean
 end
 
 -- The largest magnitude of four components, the scale robust normalization
--- divides by first so the squares neither overflow nor underflow.
+-- divides by first so the squares neither overflow nor underflow. A NaN in
+-- any component answers NaN, which `math.max` alone would drop.
 local function largest(x: number, y: number, z: number, w: number): number
+    if x ~= x or y ~= y or z ~= z or w ~= w then
+        return 0.0 / 0.0
+    end
     return math.max(math.abs(x), math.abs(y), math.abs(z), math.abs(w))
 end
 
@@ -189,11 +193,26 @@ function Mat4.mul(borrows a: Mat4, borrows b: Mat4): Mat4
     return out
 end
 
+function Mat4.transpose(borrows a: Mat4): Mat4
+    local out = Mat4()
+    for c = 0, 3 do
+        for r = 0, 3 do
+            out.m[4 * c + r] = a.m[4 * r + c]
+        end
+    end
+
+    return out
+end
+
 --- Fails when the matrix has a non-finite element or is singular for
 --- `tolerance`: when `abs(det) <= tolerance * s ^ 4`, with `s` the largest
 --- element magnitude, so the test does not change when the matrix is scaled.
---- `tolerance = 0` fails only an exactly singular matrix.
+--- `tolerance = 0` fails only an exactly singular matrix, and a negative or
+--- NaN tolerance fails every matrix.
 function Mat4.tryInverseInto(exclusive out: Mat4, borrows a: Mat4, tolerance: number): boolean
+    if not (tolerance >= 0.0) then
+        return false
+    end
     const m = a.m
     local s = 0.0
     for i = 0, 15 do
@@ -289,7 +308,8 @@ function Quat.identity(): Quat
     return Quat(0.0, 0.0, 0.0, 1.0)
 end
 
---- `a * b`, which rotates by `b` first.
+--- `a * b`, which rotates by `b` first. Each component sums its four
+--- products left to right, in the order written.
 function Quat.mulInto(exclusive out: Quat, borrows a: Quat, borrows b: Quat): nil
     out.x, out.y, out.z, out.w = a.w
         * b.x
@@ -367,7 +387,8 @@ function Quat.rotate(borrows q: Quat, borrows v: Vec3): Vec3
 end
 
 --- Above this cosine `slerp` takes the normalized linear path, which is
---- within 1e-12 of the arc there and has no 0 / 0.
+--- has no 0 / 0. Its rotation there is at most 1.1e-6 radians from the
+--- arc's, which is 5.1e-7 radians of quaternion arc.
 export const NLERP_ABOVE = 0.9995
 
 --- Unit `a` to unit `b` along the shorter arc: when `dot(a, b) < 0` it goes
