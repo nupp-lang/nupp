@@ -261,6 +261,7 @@ flags() {
         scripts/c-libraries/libffiprobe.c) echo "-isystem $(libffi)" ;;
         scripts/c-libraries/libyamlprobe.c) echo "-isystem $(libyaml)/include" ;;
         tests/fixtures/wgpu/abi.c) echo "-isystem $(wgpu)" ;;
+        tests/fixtures/window/surfacesource.c) echo "-I$ROOT/native/include" ;;
         *) echo "" ;;
     esac
 }
