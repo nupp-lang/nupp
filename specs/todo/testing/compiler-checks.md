@@ -33,7 +33,7 @@ adding one, not a target:
   so a check that slowed to nothing is not a pass.
 - The PR that adds a check gives its measured time from three CI runs. A
   check any of them shows over 60 s is made smaller or is not added.
-- There is no longer form for the nightly run. A check that needs one to
+- The nightly run has no extended form of a check. One that needs it to
   be useful does not fit this spec.
 - The checks run beside each other after `build-linux`, each in a leg of
   its own, and only when a change touches the compiler, the runtime or
