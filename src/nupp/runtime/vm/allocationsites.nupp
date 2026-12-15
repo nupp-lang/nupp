@@ -68,20 +68,23 @@ export function current(borrows sites: Sites*): Operation* borrows (sites)
     end
 end
 
-export function operation(borrows allocation: Site*): Operation* borrows (allocation)
-    @unsafe do
-        local address = native.address(allocation as voidptr)
-        local offset = native.word(native.fieldOffset<Site>("operation"))
-
-        return borrowFrom(native.pointer(address + offset) as Operation*, allocation)
-    end
+-- The operation of the site at `address`. The ledger's own walks hold a
+-- site by its address, which no borrow can be rooted in.
+local function operationAt(address: uint64): Operation*
+    return @unsafe native.pointer(address + native.word(native.fieldOffset<Site>("operation"))) as Operation*
 end
 
-local function copy(target: voidptr, source: voidptr, bytes: uint64): nil
-    local at: int64 = 0
-    while native.word(at) < bytes do
-        native.store64(target, at, native.load64(source, at))
-        at = at + 8
+export function operation(borrows allocation: Site*): Operation* borrows (allocation)
+    return @unsafe borrowFrom(operationAt(native.address(allocation as voidptr)), allocation)
+end
+
+local function copy(target: uint64, source: uint64, bytes: uint64): nil
+    @unsafe do
+        local at: int64 = 0
+        while native.word(at) < bytes do
+            native.store64(native.pointer(target), at, native.load64(native.pointer(source), at))
+            at = at + 8
+        end
     end
 end
 
@@ -101,7 +104,7 @@ local function lookup(
         while match == 0ULL do
             local address = rows + index * native.sizeOf<Site>()
             local found = native.pointer(address) as Site*
-            local site = operation(found)
+            local site = operationAt(address)
             if site.record == 0ULL
                 or site.record == owner and site.functionId == functionId and site.pc == pc and found.kind == kind
             then
@@ -128,10 +131,11 @@ local function grow(sites: Sites*): boolean
         local index: uint64 = 0ULL
         while index < sites.capacity do
             local previous = row(sites, index)
-            local site = operation(previous)
+            local address = native.address(previous as voidptr)
+            local site = operationAt(address)
             if site.record ~= 0ULL then
                 local same = lookup(fresh, capacity, site.record, site.functionId, site.pc, previous.kind)
-                copy(native.pointer(same), previous as voidptr, native.sizeOf<Site>())
+                copy(same, address, native.sizeOf<Site>())
             end
             index = index + 1ULL
         end
@@ -169,7 +173,7 @@ end
 export function reserve(sites: Sites*, kind: uint64): uint64
     @unsafe do
         local base = native.address(sites as voidptr)
-        local active = current(sites)
+        local active = native.pointer(base + native.word(native.fieldOffset<Sites>("current"))) as Operation*
         local owner = active.record
         if owner == 0ULL then
             return base + native.word(native.fieldOffset<Sites>("outside"))
@@ -183,12 +187,12 @@ export function reserve(sites: Sites*, kind: uint64): uint64
         end
         local address = lookup(sites.rows, sites.capacity, owner, active.functionId, active.pc, kind)
         local found = native.pointer(address) as Site*
-        local site = operation(found)
+        local site = operationAt(address)
         if site.record == 0ULL then
             if sites.sealed then
                 return lost
             end
-            copy(site as voidptr, active as voidptr, native.sizeOf<Operation>())
+            copy(native.address(site as voidptr), native.address(active as voidptr), native.sizeOf<Operation>())
             found.kind = kind
             sites.count = sites.count + 1ULL
         end

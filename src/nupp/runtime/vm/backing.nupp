@@ -41,11 +41,10 @@ export function wordBackingTake(owner: heap.Heap*, capacity: uint64): uint64
             local at = native.index(class * native.sizeOf<heap.ArrayPoolSlot>())
             local poolAddress = native.load64(native.pointer(owner.arrayPools), at)
             if poolAddress == 0ULL then
-                local pool = arena.wordPool(owner.grayPool.arena, room * 8ULL + wordBackingPrefix())
-                if pool == nil then
+                poolAddress = arena.wordPool(owner.grayPool.arena, room * 8ULL + wordBackingPrefix())
+                if poolAddress == 0ULL then
                     return 0ULL
                 end
-                poolAddress = native.address(pool as voidptr)
                 native.store64(native.pointer(owner.arrayPools), at, poolAddress)
             end
             return arena.takeWordBacking(native.pointer(poolAddress) as arena.WordPool*)
