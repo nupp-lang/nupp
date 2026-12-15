@@ -874,6 +874,12 @@ function M.anUntouchedFailingDocBlockWarnsUnlessEveryPageRuns()
     -- A changed block its own bound stopped has hung, and fails.
     found = docexamples.check(c, docContext({"1\n", {hung = true}}))
     test.eq(joined(found), "docs/page.md:5: ran past its 15 s bound")
+    -- A page with a known failure warns, even under --all-docs.
+    docexamples.KNOWN["docs/page.md"] = "a reason"
+    found = docexamples.check(c, docContext({"0\n", "3\n"}, true))
+    docexamples.KNOWN["docs/page.md"] = nil
+    test.eq(joined(found), "")
+    test(found.warnings[1]:find("known failure: a reason", 1, true), found.warnings[1])
 end
 
 function M.aCommentBesideAPrintThatIsNoClaimWarns()
