@@ -9,8 +9,8 @@ projected: true
 
 The shipped core executes calls, returns and suspended frames. The
 [admission boundary](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/runtime/core/chunkadmission.nupp)
-checks instruction operands and register windows. The open tasks cover
-admission capacities, native derivation and agreement between admission
+checks instruction operands and register windows. Its tasks covered
+admission capacities, native publication and agreement between admission
 and execution.
 
 ### Frames and arenas
@@ -51,7 +51,7 @@ native stack storage. Guest call depth is represented by logical arena
 reservations. Handler tail transfers restore their arena base before the
 next handler, so dispatch count does not grow the native stack. The x86-64
 backend (`owned-x86-64` in the
-[partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#tasks))
+[partial-evaluation compiler](../../todo/compiler/partial-evaluation-compiler.md#tasks))
 assigns the same roles to its own registers.
 
 A handler receives six arguments: PC, tagged window, integer window, float
@@ -95,7 +95,7 @@ value separate from `return nil`, and return arity stays explicit.
 `Frame.resultCount` describes the wanted destination, and
 `State.lastResultCount` records the produced count only on a successful
 return. Zero-capture creation keeps a fresh instance handle distinct from
-the logical target ID (see [core values](core-design-values.md#design)).
+the logical target ID (see [core values](../../todo/runtime/core-design-values.md#design)).
 The loader refuses unsupported operations and capabilities, physical
 pointers, unknown effects and variadic signatures before publication. It
 recomputes effects for admitted operations and acyclic calls instead of
@@ -112,7 +112,7 @@ immutable graph and catalog used by execution.
 Admission is two physical implementations of the same rules: the compiler
 and the native loader. Both are generated from canonical definitions, not
 from image claims or a handwritten table. Once the
-[partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
+[partial-evaluation compiler](../../todo/compiler/partial-evaluation-compiler.md#design)
 derives the lowering, the canonical definitions are its definitional
 interpreter. The evaluator stops at the persisted graph; the loader and the
 compiler both derive bytecode from it through the one shared
@@ -146,7 +146,7 @@ evaluation order and roots across allocation or suspension.
 Root ranges, allowed windows and physical layouts are validated together.
 Raw inputs with malformed layout metadata or stale addresses are refused
 before results are published. The
-[native runtime acceptance](../../done/runtime/native-core-landing.md#native-runtime-landing)
+[native runtime acceptance](native-core-landing.md#native-runtime-landing)
 records whole-runtime coverage.
 
 ### Scalar cursor bounds
@@ -165,22 +165,19 @@ graph TD
   subgraph phase_frame_admission_agreement["frame-admission-agreement Verify agreement between admission and execution"]
     frame_admission_agreement["frame-admission-agreement Verify agreement between admission and execution"]
   end
-  spec_landing_stage_1[["spec landing-stage-1"]]
   frame_instruction_capacities --> frame_admission_agreement
   frame_native_publication --> frame_admission_agreement
-  spec_landing_stage_1 --> frame_admission_agreement
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
-- [ ] `frame-admission-boundaries` Verify independent admission and publication boundaries (**PARALLEL**) (**PHASE**)
+- [x] `frame-admission-boundaries` Verify independent admission and publication boundaries (**PARALLEL**) (**PHASE**)
   - [x] `frame-instruction-capacities` Verify raw instruction admission capacities
     - Keep trusted checked-source derivation separate from raw loading. Exercise malformed operands, register windows and bounded output before publication.
     - The native loader derives encoded operand and register-window capacities itself.
   - [x] `frame-native-publication` Validate native derivation and publication
     - Keep executable catalog lifetime tied to validated views, exact output size and accepted entry identity.
-- [ ] `frame-admission-agreement` Verify agreement between admission and execution (**PHASE**)
-  - Depends on spec: `landing-stage-1`
+- [x] `frame-admission-agreement` Verify agreement between admission and execution (**PHASE**)
   - Use normal and forced-spill guests for accepted boundaries and adversarial refusals. Cover wrapped offsets in any scalar cursor calculation used to prove a span access. Preserve observable output on a refusal.
-  - Compiler and native derivation agree exactly for every admitted operation and CFG case, including parallel-copy cycles, malformed graph mutations and rejected capabilities.
+  - Exact agreement between compiler and loader derivation is `derived-aot-cold-load`'s acceptance in the [partial-evaluation compiler](../../todo/compiler/partial-evaluation-compiler.md#tasks): the loader does not derive bytecode until it lands.

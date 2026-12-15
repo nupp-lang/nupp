@@ -179,6 +179,52 @@ function M.test_a_sum_is_entered_through_a_vector_loop()
     end
 end
 
+-- What `g` does summing from `from` to `bound`: its answer, or "refused"
+-- where it reads outside the array or runs past the step limit.
+local function outcome(g, from, bound)
+    local ok, value = pcall(answer, g, from, bound)
+    return ok and value or "refused"
+end
+
+-- The guard's room and the offset it starts at are worked out in 64 bits.
+-- Starts and bounds at the ends of that width wrap the room or the byte
+-- offset, and the vector loop answers what the scalar loop answers there,
+-- reading nothing the scalar loop would not: an index of 2^61 is the
+-- array's first word again, and 2^60 is no word of it.
+function M.test_a_wrapped_cursor_reads_what_the_scalar_loop_reads()
+    local MAX, MIN = math.maxinteger, math.mininteger
+    local WRAP, HALF = 1 << 61, 1 << 60
+    local cases = {
+        {MAX - 1, MAX},
+        {MAX - 9, MAX},
+        {0, MAX},
+        {MIN, MAX},
+        {MIN, MIN + 9},
+        {MAX, MIN},
+        {WRAP, WRAP + 9},
+        {WRAP, WRAP + WORDS},
+        {WRAP - 1, WRAP + 9},
+        {HALF, HALF + 9},
+        {WRAP + WORDS - 9, WRAP + WORDS}
+    }
+    for _, shape in ipairs({{}, {bottom = true}, {multiplied = true}}) do
+        local label = next(shape) or "plain"
+        local scalar, g = summing(shape), summing(shape)
+        test.eq(vectorized(g), 1, label .. ": taken")
+        -- The wrapped start reads the array's words, so the case is a sum.
+        test.eq(outcome(scalar, WRAP, WRAP + 9), answer(scalar, 0, 9), label .. ": wrapped start")
+        test.eq(outcome(scalar, HALF, HALF + 9), "refused", label .. ": no word at 2^60")
+        for _, case in ipairs(cases) do
+            local from, bound = case[1], case[2]
+            test.eq(
+                outcome(g, from, bound),
+                outcome(scalar, from, bound),
+                ("%s: from %d to %d"):format(label, from, bound)
+            )
+        end
+    end
+end
+
 function M.test_any_other_loop_is_left()
     local refused = {
         {step = 2},
