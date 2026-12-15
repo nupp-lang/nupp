@@ -1,0 +1,174 @@
+module nupp.core.benchsuiteworkloads
+
+-- The suite's workloads as typed Nupp: the same algorithms as workloads.c and
+-- workloads.lua. Run by bench/suite/run.lua as a bundle on the bridge, as
+-- tests/compiler/pe/tierup/measure.nupp runs, and timed in the program.
+--
+-- Without NUPP_TIERUP_KIT (or without NUPP_CORE_JIT=1) every run is the
+-- interpreter's and `tiered` repeats nothing. With them, each workload runs
+-- BENCH_REPS times interpreted, which makes its loop headers hot and queues
+-- their requests; the program's own compiler then answers them, timed as
+-- `compile`; one short run publishes the code; and BENCH_REPS more runs
+-- enter it where it has some.
+local background = require("nupp.compiler.pe.background")
+local tierup = require("nupp.compiler.pe.tierup")
+
+local function sumsq(n: integer): number
+    local s: integer = 0
+    for i = 1, n do
+        s = (s + i * i) % 1000003
+    end
+
+    return s
+end
+
+local function lcg(n: integer): number
+    local x: integer = 1
+    local s: integer = 0
+    for _ = 1, n do
+        x = (x * 75 + 74) % 65537
+        s = s + x
+    end
+
+    return s
+end
+
+local function branchy(n: integer): number
+    local a: integer = 0
+    local b: integer = 0
+    local c: integer = 0
+    for i = 1, n do
+        if i % 3 == 0 then
+            a = a + i
+        elseif i % 5 == 0 then
+            b = b + 1
+        else
+            c = c + 2
+        end
+    end
+
+    return a + b * 7 + c
+end
+
+local function floats(n: integer): number
+    local s: number = 0.5
+    for i = 1, n do
+        s = s + i * 0.25
+    end
+
+    return s
+end
+
+local function fibonacci(n: integer): integer
+    if n < 2 then
+        return n
+    end
+
+    return fibonacci(n - 1) + fibonacci(n - 2)
+end
+
+local function fib(n: integer): number
+    return fibonacci(n)
+end
+
+local function sieve(n: integer): number
+    local composite: {boolean} = {}
+    for i = 1, n do
+        composite[i] = false
+    end
+    local count: integer = 0
+    for i = 2, n do
+        if not composite[i] then
+            count = count + 1
+            local j: integer = i * i
+            while j <= n do
+                composite[j] = true
+                j = j + i
+            end
+        end
+    end
+
+    return count
+end
+
+local WORKLOADS: {
+    {any}
+} = {
+    {"sumsq", sumsq, 3000000, 3000000, 100},
+    {"lcg", lcg, 3000000, 3000000, 100},
+    {"branchy", branchy, 3000000, 3000000, 100},
+    {"floats", floats, 3000000, 3000000, 100},
+    {"fib", fib, 30, 2692537, 10},
+    {"sieve", sieve, 2000000, 2000000, 100}
+}
+
+local reps: integer = tonumber(os.getenv("BENCH_REPS") or "5") as integer
+
+local state: any = nil
+local path = os.getenv("NUPP_TIERUP_KIT")
+if path ~= nil and tierup.allowed() then
+    local file = assert(io.open(path as string, "rb"))
+    local text = file:read("a") as string
+    file:close()
+    state = tierup.open(background.decode(text))
+end
+
+-- The least seconds of `reps` runs of `run` at `n`, and the last answer.
+local function best(run: function(integer): number, n: integer): (number, number)
+    local least: number = math.huge
+    local answer: number = 0
+    for _ = 1, reps do
+        local began = os.clock()
+        answer = run(n)
+        least = math.min(least, os.clock() - began)
+    end
+
+    return least, answer
+end
+
+local agreed: integer = 0
+for _, w in ipairs(WORKLOADS) do
+    local run = w[2] as function(integer): number
+    local n = w[3] as integer
+    local ops = w[4] as number
+    local warm = w[5] as integer
+    if state ~= nil then
+        tierup.refuse(state)
+    end
+    local interpreted, answer = best(run, n)
+    local tiered: number = 0
+    local compile: number = 0
+    local final: number = answer
+    if state ~= nil then
+        local began = os.clock()
+        tierup.poll(state)
+        compile = os.clock() - began
+        -- The first back edge publishes the code; `warm` is a short run of it.
+        run(warm)
+        tiered, final = best(run, n)
+    end
+    if final == answer then
+        agreed = agreed + 1
+    end
+    io.stderr:write(
+        (
+            "result %s %d %d %.4f %.4f %.0f %.1f\n"
+        ):format(
+            w[1] as string,
+            n,
+            ops,
+            interpreted * 1e9 / ops,
+            tiered * 1e9 / ops,
+            answer,
+            compile * 1000
+        )
+    )
+end
+if state ~= nil then
+    for _, why in ipairs(state.refusals) do
+        io.stderr:write("tierup refused: ", why as string, "\n")
+    end
+    io.stderr:write("tierup compiled ", tostring(state.compiled), "\n")
+end
+
+export = agreed

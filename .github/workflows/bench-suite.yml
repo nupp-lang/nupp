@@ -1,0 +1,83 @@
+name: Benchmark suite
+
+# Nupp interpreted and JIT-compiled (NUPP_CORE_JIT=1) beside LuaJIT and
+# `clang -O2`, on the same workloads (bench/suite). The JIT is ARM64 only, so
+# this runs on a hosted ARM64 runner. It runs by hand and once a week and never
+# on a pull request or a push: hosted-runner timings move too much to gate a
+# change on. The numbers are an artifact to read and, when worth keeping, to
+# copy into bench/suite/results.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Fresh processes per column; the least is reported.
+        default: "7"
+      reps:
+        description: Timed runs inside each process; the least is reported.
+        default: "5"
+  schedule:
+    - cron: "0 6 * * 0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  suite:
+    name: ARM64 Linux
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Prepare the compiler
+        uses: ./.github/actions/prepare
+        with:
+          save: "false"
+
+      - name: Install clang
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+          clang --version
+
+      - name: Build the pinned LuaJIT
+        shell: bash
+        run: |
+          luajit=$(sh scripts/toolchain luajit | tail -n 1)
+          luajit="$luajit/bin/luajit"
+          echo "BENCH_LUAJIT=$luajit" >> "$GITHUB_ENV"
+          "$luajit" -v
+
+      - name: Stage the Nupp program
+        shell: bash
+        run: |
+          bridge=$(./bin/nupp run bench/suite/stage.lua "$RUNNER_TEMP/stage" | tail -n 1)
+          echo "BENCH_BRIDGE=$bridge" >> "$GITHUB_ENV"
+          echo "BENCH_STAGE=$RUNNER_TEMP/stage" >> "$GITHUB_ENV"
+          echo "BENCH_NUPP_REV=$GITHUB_SHA" >> "$GITHUB_ENV"
+
+      - name: Run the suite
+        shell: bash
+        env:
+          BENCH_CC: clang
+          BENCH_RUNS: ${{ inputs.runs || '7' }}
+          BENCH_REPS: ${{ inputs.reps || '5' }}
+        run: |
+          mkdir -p build/bench-suite
+          "$BENCH_LUAJIT" bench/suite/run.lua build/bench-suite | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-suite-${{ github.sha }}
+          path: build/bench-suite
+          if-no-files-found: warn
+          retention-days: 90
