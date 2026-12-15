@@ -67,7 +67,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [os-filesystem](../standard-library/os-filesystem.md#design) | 3 | Streaming `os.glob`, and the public `os` filesystem functions in the compiler and tools. |
 | [nupp-text-patterns](../standard-library/nupp-text-patterns.md#design) | 3 | Patterns. |
 | [compression](../standard-library/compression.md#design) | 3 | Codec alternatives behind `bytes.compress`. |
-| [math-everyday-geometry](../standard-library/math-everyday-geometry/math-everyday-geometry.md#design) | 3 | Vectors, matrices, quaternions, transforms and bounds in `math.geometry`. |
+| [math-everyday-geometry](../standard-library/math-everyday-geometry/math-everyday-geometry.md#design) | Any, 3 | Vectors, matrices, quaternions, transforms and bounds in `math.geometry`. Its `geometry-baseline` phase lands in any stage, and the rest in stage 3. |
 | [workers-and-channels](../standard-library/workers-and-channels.md#design) | 2, 3 | Worker and channel contracts the core adopts. Its channels phase lands in stage 2 and its checkpoints phase in stage 3. |
 | [task-queues-and-progress](../standard-library/task-queues-and-progress.md#design) | 3 | `coroutine.queue` and `coroutine.report`. |
 | [parallel-game-storage](../runtime/parallel-game-storage.md#design) | 3 | Checked partitions and VM-free jobs on the core's worker lanes. |
@@ -115,6 +115,12 @@ The author-checks spec is in no stage either. It changes only the checks
 that run before review, nothing a stage builds on, so its phases start in
 any stage and no gate waits on it.
 
+The `geometry-baseline` phase of math-everyday-geometry is in no stage
+either. It checks a declared API and writes worked examples with today's
+checker, which needs nothing stage 1 or 2 builds. The spec's later phases
+stay in stage 3: `geometry-vectors`, the first task of the next phase,
+names landing-stage-2.
+
 Each stage's first tasks name the stage before it with
 `- Depends on spec:`, through the two gate specs
 [landing-stage-1](landing-stage-1.md) and
@@ -161,6 +167,9 @@ graph TD
   end
   subgraph checks["Author checks, start now"]
     author_checks["author-checks"]
+  end
+  subgraph geometry["Geometry baseline, starts now"]
+    math_everyday_geometry_baseline["math-everyday-geometry baseline phase"]
   end
   subgraph stage1["Stage 1: compiler, build and CI speed"]
     partial_evaluation_compiler["partial-evaluation-compiler"]
@@ -222,6 +231,7 @@ graph TD
   stage2 --> spec_landing_stage_2 --> stage3
   partial_evaluation_compiler --> nupp_text_patterns
   workers_and_channels_channels --> workers_and_channels
+  math_everyday_geometry_baseline --> math_everyday_geometry
   nupp_native_runtime --> rewrite_nupp
 ```
 

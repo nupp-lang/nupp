@@ -333,7 +333,7 @@ graph TD
   geometry_gpu_prototype --> geometry_tecs_comparison
   geometry_operation_timing --> geometry_docs
   geometry_tecs_comparison --> geometry_docs
-  spec_landing_stage_2 --> geometry_api_layouts
+  spec_landing_stage_2 --> geometry_vectors
   spec_partial_evaluation_compiler --> geometry_simd_native
 ```
 <!-- /task-graph -->
@@ -350,7 +350,6 @@ report the measurements.
     - Fixtures in this repository reproduce the Tecs camera/transform calculations, scalar dot/cross chains and batch point/bounds transforms with their current outputs.
   - [ ] `geometry-api-design` Verify proposed layouts and specify conventions
     - [ ] `geometry-api-layouts` Verify the proposed geometry API and layouts
-      - Depends on spec: `landing-stage-2`
       - A checked example declares the Design's types, namespace, constructors, destination and returned forms, precision families and alias rules, and `nupp check` accepts it. Any name or signature the checker forces to change is changed in the Design section in the same PR.
     - [ ] `geometry-conventions` Specify the conventions and exceptional-input behavior above with worked examples
       - Doc tests show each coordinate convention and each exceptional input from the numeric contracts with its expected result.
@@ -358,6 +357,7 @@ report the measurements.
     - The Design section lists, per operation area, what ordinary Nupp expresses, what it materializes and what `@aot` refuses, with the diagnostic code. Operator convenience is listed apart from a missing representation.
 - [ ] `geometry-operation-table` Implement the operation table using ordinary checked Nupp and fixed storage. (**PHASE**)
   - [ ] `geometry-vectors` Implement the vector operations
+    - Depends on spec: `landing-stage-2`
     - Door: one-way: adds the public `math.geometry` namespace with its `f32` and `f64` vector types and operations, which the Tecs camera replacement calls. It starts with the vector row only, and each later row is its own leaf. It is the typed layer over the smaller flat `math.mat4` and `math.vec3` arithmetic in `math-matrix-math.md`, not a second copy of it.
     - `math.geometry` provides the Vectors row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
   - [ ] `geometry-matrices` Implement the matrix operations
