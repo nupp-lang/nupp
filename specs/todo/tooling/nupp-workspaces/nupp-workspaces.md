@@ -412,7 +412,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `workspaces-boundaries` Stop at nested manifests (**PHASE**)
+- [x] `workspaces-boundaries` Stop at nested manifests (**PHASE**)
   - The source walk and the project index skip any subdirectory that
     holds its own `nupp.lua`. Tests cover an outer project with no
     `include` and one whose include root contains a nested project.
