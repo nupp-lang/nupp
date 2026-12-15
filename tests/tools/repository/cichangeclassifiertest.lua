@@ -901,8 +901,8 @@ end
 -- Gating a suite narrows coverage, so the argument that it is safe has to be
 -- checkable. `benchrunnertest` runs only when a change reaches the `measurement`
 -- surface, and that is sound only while two things hold: every input that can
--- change what the suite answers reaches that surface, and the suite is the only
--- thing gated behind it.
+-- change what the suite answers reaches that surface, and nothing else is gated
+-- behind it but the process packages and `petieruptest`.
 function M.everyBenchmarkRunnerInputReachesTheMeasurementSurface()
     local surfacesOf = classifier().surfacesOf
     for _, path in ipairs({
@@ -921,6 +921,32 @@ function M.everyBenchmarkRunnerInputReachesTheMeasurementSurface()
             ("%s can change what the benchmark runner answers, so it must select measurement"):format(path)
         )
     end
+end
+
+-- `petieruptest` is gated the same way, so every file only tier-up reads
+-- has to reach the surface.
+function M.everyTierUpInputReachesTheMeasurementSurface()
+    local surfacesOf = classifier().surfacesOf
+    for _, path in ipairs({
+        "src/nupp/compiler/pe/tierup.nupp",
+        "src/nupp/runtime/core/tiering.nupp",
+        "src/nupp/runtime/core/compiledcode.nupp",
+        "tests/compiler/pe/petieruptest.lua",
+        "tests/compiler/pe/tierup/hot.nupp",
+        "src/nupp/compiler/pe/graphstage.nupp",
+        "src/nupp/compiler/vm/nativeservice.nupp",
+        "native/corebridge/main.c",
+        "src/nupp/core/guestshim.nupp",
+        "src/nupp/runtime/core/guestscope.nupp",
+    }) do
+        test(surfacesOf(path).measurement, ("%s can change what petieruptest answers"):format(path))
+    end
+end
+
+-- A run with no paths, the nightly run or a dispatch, has no diff to narrow,
+-- so it runs the measurement group and with it `petieruptest`.
+function M.aRunWithNoPathsSelectsTheMeasurementSurface()
+    test(classifier().classify({}).surfaces.measurement, "the nightly run and a dispatch run petieruptest")
 end
 
 -- The budget suite compiles benchmark sources and holds what those compile to, so a
@@ -956,10 +982,11 @@ function M.gatingTheRunnerSuiteDoesNotGateTheRestOfTheBenchSurface()
         benchhistoryprocesstest = true,
         benchpilotprocesstest = true,
         benchselectionprocesstest = true,
+        petieruptest = true,
     }
-    test.eq(#gated, 9, "all independent process packages retain their measurement gate")
+    test.eq(#gated, 10, "all independent process packages retain their measurement gate")
     for _, name in ipairs(gated) do
-        test(expected[name], name .. " should cover the benchmark process boundary")
+        test(expected[name], name .. " should be a gated process package or the tier-up run")
         expected[name] = nil
     end
     test(next(expected) == nil, "every process package is gated")

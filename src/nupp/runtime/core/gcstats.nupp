@@ -1,6 +1,7 @@
 module nupp.runtime.core.gcstats
 
--- `GC_STATS` writes the heap's collection counters at guest close.
+-- `GC_STATS` writes the heap's collection counters at guest close, and
+-- tier-up's where it ran (`tiering`).
 -- `NUPP_ALLOCATION_STATS=1` enables per-kind and collector counters.
 -- `NUPP_ALLOCATION_SITES=1` also reports the operations allocating objects.
 -- Each line has the form `gc NAME VALUE`. A leaf has no data, so each
@@ -112,6 +113,24 @@ local function line(buffer: voidptr, name: uint64, value: uint64): nil
             rest = rest // BASE
         until rest == 0ULL
         local _ = write(STDERR, native.offset(buffer, native.index(digit)), DIGITS_END + 1ULL - digit)
+    end
+end
+
+--- Under `GC_STATS`, how many functions tier-up compiled and how many back
+--- edges entered their code, as `gc jitcode N` and `gc jitenter N`.
+export function tiering(compiled: uint64, entered: uint64): nil
+    @unsafe do
+        local buffer = calloc(LINE_BYTES, 1ULL)
+        if native.address(buffer) == 0ULL then
+            return
+        end
+        native.store64(buffer, 0, VARIABLE)
+        native.store8(buffer, 8, 0ULL)
+        if native.address(getenv(buffer)) ~= 0ULL then
+            line(buffer, 0x65646f6374696aULL, compiled) -- jitcode
+            line(buffer, 0x7265746e6574696aULL, entered) -- jitenter
+        end
+        free(buffer)
     end
 end
 
