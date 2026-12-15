@@ -350,7 +350,8 @@ above.
   the rest of its phase. A phase PR may land with some of the phase's
   tasks unticked: its review checks the tasks the PR ticks and that
   `core-dev` works without the rest. The phase stays open, so claim it
-  again for what is left. Tasks that are only useful together land
+  again for what is left, after deleting the landed PR's local branch and
+  review log. Tasks that are only useful together land
   together, and so do tasks too small to be worth a CI run of their own.
 - Check a spec before you build a phase from it, as the work loop's
   [Check the spec](https://github.com/mtdowling/avoozl/blob/v0.7.7/skill/work-loop/SKILL.md#check-the-spec)
