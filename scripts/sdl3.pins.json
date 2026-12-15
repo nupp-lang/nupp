@@ -48,7 +48,11 @@
       "format": "dmg",
       "frameworkGlob": "*.xcframework/macos-*/SDL3.framework",
       "libraryMember": "Versions/A/SDL3",
-      "library": "lib/libSDL3.dylib"
+      "library": "lib/libSDL3.dylib",
+      "librarySha256": "e044f364e4ad7b607fdbf8c020fbdc086ad5208e195f34b9c0c5cf6cc2795385",
+      "librarySize": 5279968,
+      "headersSha256": "d6cb1d64b23c56527a8e8b1c6f95c6a0f91bc3c0757de6b35240fe344210d931",
+      "headerCount": 75
     },
     "x86_64-apple-darwin": {
       "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.dmg",
@@ -57,7 +61,11 @@
       "format": "dmg",
       "frameworkGlob": "*.xcframework/macos-*/SDL3.framework",
       "libraryMember": "Versions/A/SDL3",
-      "library": "lib/libSDL3.dylib"
+      "library": "lib/libSDL3.dylib",
+      "librarySha256": "e044f364e4ad7b607fdbf8c020fbdc086ad5208e195f34b9c0c5cf6cc2795385",
+      "librarySize": 5279968,
+      "headersSha256": "d6cb1d64b23c56527a8e8b1c6f95c6a0f91bc3c0757de6b35240fe344210d931",
+      "headerCount": 75
     }
   },
   "notices": {

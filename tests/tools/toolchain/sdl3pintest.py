@@ -187,6 +187,12 @@ class LinuxBuildTests(unittest.TestCase):
         library.write_bytes(b"\0libX11.so.6\0libwayland-client.so.0\0libSDL3.so.0\0libdecor-0.so.0\0not a library.so\0")
         self.assertEqual(builder.runtime_libraries(library), ["libX11.so.6", "libdecor-0.so.0", "libwayland-client.so.0"])
 
+    def test_glibc_floor_is_the_newest_symbol_version_compared_as_numbers(self):
+        listing = "0 g DF .text 0 GLIBC_2.9 a\n0 g DF .text 0 (GLIBC_2.38) b\n0 g DF .text 0 GLIBC_2.4 c\n"
+        shown = type("Shown", (), {"stdout": listing})()
+        with patch.object(builder.subprocess, "run", return_value=shown):
+            self.assertEqual(builder.glibc_floor(self.root / "library"), "2.38")
+
     def test_archive_bytes_depend_only_on_the_inputs(self):
         prefix = self.root / "prefix"
         (prefix / "lib").mkdir(parents=True)

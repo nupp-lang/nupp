@@ -65,6 +65,13 @@ def needed(library):
     return sorted(re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", shown))
 
 
+def glibc_floor(library):
+    """The newest glibc symbol version the library needs, so a host older than it is known to fail."""
+    shown = subprocess.run(["objdump", "-T", str(library)], check=True, capture_output=True, text=True).stdout
+    versions = {tuple(int(part) for part in found.split(".")) for found in re.findall(r"GLIBC_([0-9.]+)", shown)}
+    return ".".join(str(part) for part in max(versions)) if versions else None
+
+
 def build(source, work, pins):
     """Configure, build and install. Returns the installed prefix."""
     spec = pins["build"]
@@ -141,7 +148,7 @@ def main():
         "version": pins["version"], "commit": pins["commit"], "target": args.target,
         "archive": archive.name, "sha256": digest(archive), "size": archive.stat().st_size,
         "library": LIBRARY, "librarySha256": digest(library), "librarySize": library.stat().st_size,
-        "needed": needed(library), "loadedAtRunTime": loaded,
+        "needed": needed(library), "glibcMinimum": glibc_floor(library), "loadedAtRunTime": loaded,
     }
     (args.output / f"SDL3-{pins['version']}-{args.target}.json").write_text(json.dumps(record, indent=2) + "\n")
     print(json.dumps(record, indent=2))
