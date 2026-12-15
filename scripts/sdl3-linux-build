@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Build the Linux SDL3 shared library from the pinned source archive.
+
+This is the provisioning job's step. It needs a C compiler, CMake, Ninja and
+the X11, Wayland and decoration development packages, and a user's machine
+never runs it: `scripts/sdl3` fetches what this publishes and compiles nothing.
+"""
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+import time
+import zipfile
+
+ROOT = Path(__file__).resolve().parent.parent
+
+LIBRARY = "lib/libSDL3.so.0"
+NOTICE = "SDL3-LICENSE.txt"
+
+# What the video backends open at run time. The library names them as strings,
+# so the built binary says which it loads, and a build that dropped one of these
+# (its development package was missing) is refused, not shipped.
+REQUIRED_RUNTIME = ["libX11.so.6", "libXext.so.6", "libwayland-client.so.0", "libxkbcommon.so.0", "libdecor-0.so.0"]
+SONAME = re.compile(rb"lib[A-Za-z0-9_+-]+\.so(?:\.[0-9]+)+")
+
+
+def digest(path):
+    value = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            value.update(block)
+    return value.hexdigest()
+
+
+def run(command, **options):
+    print("+", " ".join(str(part) for part in command), flush=True)
+    subprocess.run(command, check=True, **options)
+
+
+def extract_source(archive, pins, directory):
+    """Unpack the source archive after its digest matches the pin."""
+    source = pins["source"]
+    found = digest(archive)
+    if found != source["sha256"]:
+        raise ValueError(f"source archive digest {found}, expected {source['sha256']}; refusing it")
+    with tarfile.open(archive) as package:
+        package.extractall(directory, filter="data")
+    return directory / source["prefix"]
+
+
+def runtime_libraries(library):
+    """Every shared-library name the built library carries as a string."""
+    names = {name.decode() for name in SONAME.findall(library.read_bytes())}
+    return sorted(name for name in names if not name.startswith("libSDL3"))
+
+
+def needed(library):
+    shown = subprocess.run(["readelf", "-d", str(library)], check=True, capture_output=True, text=True).stdout
+    return sorted(re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", shown))
+
+
+def build(source, work, pins):
+    """Configure, build and install. Returns the installed prefix."""
+    spec = pins["build"]
+    flags = f"-g0 -ffile-prefix-map={source}=SDL3 -ffile-prefix-map={work}=build"
+    environment = dict(os.environ, SOURCE_DATE_EPOCH=str(spec["sourceDateEpoch"]), CFLAGS=flags, CXXFLAGS=flags,
+                       LDFLAGS="-Wl,--build-id=none", TZ="UTC", LC_ALL="C")
+    prefix = work / "prefix"
+    run(["cmake", "-S", str(source), "-B", str(work / "build"), "-G", "Ninja", *spec["cmakeArgs"],
+         f"-DCMAKE_INSTALL_PREFIX={prefix}"], env=environment)
+    run(["cmake", "--build", str(work / "build")], env=environment)
+    run(["cmake", "--install", str(work / "build")], env=environment)
+    return prefix
+
+
+def write_archive(path, prefix, license_text, epoch):
+    """One zip with a fixed order, timestamp and mode, so equal inputs give equal bytes."""
+    date = tuple(time.gmtime(epoch))[:6]
+    library = prefix / "lib/libSDL3.so.0"
+    members = {LIBRARY: library.resolve().read_bytes(), "notices/" + NOTICE: license_text}
+    for header in sorted((prefix / "include/SDL3").glob("*.h")):
+        members["include/SDL3/" + header.name] = header.read_bytes()
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as package:
+        for name in sorted(members):
+            info = zipfile.ZipInfo(name, date)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = (0o755 if name == LIBRARY else 0o644) << 16
+            package.writestr(info, members[name], compresslevel=9)
+    return members
+
+
+def smoke(library):
+    """Load the library and start the video subsystem on the dummy driver."""
+    os.environ["SDL_VIDEODRIVER"] = "dummy"
+    sdl = ctypes.CDLL(str(library))
+    sdl.SDL_GetVersion.restype = ctypes.c_int
+    sdl.SDL_GetCurrentVideoDriver.restype = ctypes.c_char_p
+    version = sdl.SDL_GetVersion()
+    if not sdl.SDL_Init(0x20):
+        raise ValueError("SDL_Init(video) failed on the dummy driver")
+    driver = sdl.SDL_GetCurrentVideoDriver()
+    sdl.SDL_Quit()
+    return version, driver.decode() if driver else None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", choices=["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"])
+    parser.add_argument("--source-archive", type=Path, required=True)
+    parser.add_argument("--work", type=Path, required=True, help="an empty directory to build in")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    pins = json.loads((ROOT / "scripts/sdl3.pins.json").read_text())
+    if args.work.exists() and any(args.work.iterdir()):
+        raise ValueError(f"{args.work} is not empty")
+    args.work.mkdir(parents=True, exist_ok=True)
+    args.output.mkdir(parents=True, exist_ok=True)
+    source = extract_source(args.source_archive, pins, args.work / "source")
+    prefix = build(source, args.work, pins)
+    library = (prefix / "lib/libSDL3.so.0").resolve()
+    loaded = runtime_libraries(library)
+    missing = [name for name in REQUIRED_RUNTIME if name not in loaded]
+    if missing:
+        raise ValueError(f"the build does not load {', '.join(missing)}: its development packages are missing")
+    version, driver = smoke(library)
+    major, minor, micro = (int(part) for part in pins["version"].split("."))
+    if version != major * 1000000 + minor * 1000 + micro:
+        raise ValueError(f"the library reports version {version}, not {pins['version']}")
+    if driver != "dummy":
+        raise ValueError(f"the video subsystem started the {driver} driver, not dummy")
+    notice = (ROOT / "notices" / NOTICE).read_bytes()
+    archive = args.output / f"SDL3-{pins['version']}-{args.target}.zip"
+    write_archive(archive, prefix, notice, pins["build"]["sourceDateEpoch"])
+    record = {
+        "version": pins["version"], "commit": pins["commit"], "target": args.target,
+        "archive": archive.name, "sha256": digest(archive), "size": archive.stat().st_size,
+        "library": LIBRARY, "librarySha256": digest(library), "librarySize": library.stat().st_size,
+        "needed": needed(library), "loadedAtRunTime": loaded,
+    }
+    (args.output / f"SDL3-{pins['version']}-{args.target}.json").write_text(json.dumps(record, indent=2) + "\n")
+    print(json.dumps(record, indent=2))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as problem:
+        sys.exit(f"sdl3-linux-build: {problem}")

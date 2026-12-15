@@ -1,0 +1,66 @@
+{
+  "version": "3.4.22",
+  "tag": "release-3.4.22",
+  "commit": "4efb4a0d95e8187a77f2574d197e6843e483c5bf",
+  "source": {
+    "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz",
+    "sha256": "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427",
+    "size": 15668511,
+    "prefix": "SDL3-3.4.22"
+  },
+  "build": {
+    "sourceDateEpoch": 1796143581,
+    "cmakeArgs": [
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DSDL_SHARED=ON",
+      "-DSDL_STATIC=OFF",
+      "-DSDL_TESTS=OFF",
+      "-DSDL_EXAMPLES=OFF",
+      "-DSDL_INSTALL_TESTS=OFF",
+      "-DSDL_X11=ON",
+      "-DSDL_X11_SHARED=ON",
+      "-DSDL_WAYLAND=ON",
+      "-DSDL_WAYLAND_SHARED=ON",
+      "-DSDL_WAYLAND_LIBDECOR=ON",
+      "-DSDL_WAYLAND_LIBDECOR_SHARED=ON",
+      "-DSDL_KMSDRM=OFF",
+      "-DSDL_UNIX_CONSOLE_BUILD=OFF"
+    ]
+  },
+  "targets": {
+    "x86_64-pc-windows-msvc": {
+      "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-devel-3.4.22-VC.zip",
+      "sha256": "8e2abf2c6a0d91593b1cc9af6da5368f916da7fc8defae1bb1921247ba30954b",
+      "size": 16959273,
+      "format": "zip",
+      "root": "SDL3-3.4.22/",
+      "libraryMember": "lib/x64/SDL3.dll",
+      "library": "lib/SDL3.dll",
+      "librarySha256": "6cffcf8abea2d0368ac7685e1e9bdf02a4f8d02bc33f623801f5898de70c9aa1",
+      "librarySize": 2876416,
+      "headersSha256": "cd47c1297ec420493a572b74f82afc3b2c4a0734ea7c22f1f67cd1c98b779bc2",
+      "headerCount": 86
+    },
+    "aarch64-apple-darwin": {
+      "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.dmg",
+      "sha256": "9f5e89a9280b25ed82fc74f647d56fc75e5aac10da3e79851db43c9725365231",
+      "size": 28602568,
+      "format": "dmg",
+      "frameworkGlob": "*.xcframework/macos-*/SDL3.framework",
+      "libraryMember": "Versions/A/SDL3",
+      "library": "lib/libSDL3.dylib"
+    },
+    "x86_64-apple-darwin": {
+      "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.dmg",
+      "sha256": "9f5e89a9280b25ed82fc74f647d56fc75e5aac10da3e79851db43c9725365231",
+      "size": 28602568,
+      "format": "dmg",
+      "frameworkGlob": "*.xcframework/macos-*/SDL3.framework",
+      "libraryMember": "Versions/A/SDL3",
+      "library": "lib/libSDL3.dylib"
+    }
+  },
+  "notices": {
+    "SDL3-LICENSE.txt": "1c040b8271b37e5076359f8fd54240e371114112924d2df81ef87c7d6a1dfdfd"
+  }
+}

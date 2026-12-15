@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Fetch the pinned SDL3 library and matched headers; compile nothing."""
+import argparse
+import hashlib
+import io
+import json
+import os
+from pathlib import Path, PurePosixPath
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+
+# How long a producer whose rename lost waits for the winner to be complete.
+WINNER_WAIT_TRIES = 40
+WINNER_WAIT_SECONDS = 0.25
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Windows on ARM runs x64 programs under emulation, and the runtime that loads
+# this library is x64 there, so an ARM64 Windows host takes the x64 build.
+EMULATED_HOSTS = {("Windows", "arm64"): "x86_64"}
+
+HEADER_DIRECTORY = "include/SDL3/"
+
+
+def host_target():
+    system = platform.system()
+    machine = platform.machine().lower()
+    arch = EMULATED_HOSTS.get((system, machine)) or {
+        "arm64": "aarch64", "aarch64": "aarch64", "amd64": "x86_64", "x86_64": "x86_64"}.get(machine)
+    suffix = {"Darwin": "apple-darwin", "Linux": "unknown-linux-gnu", "Windows": "pc-windows-msvc"}.get(system)
+    if not arch or not suffix:
+        raise ValueError(f"SDL3 has no pinned binary for {system}/{machine}")
+    return f"{arch}-{suffix}"
+
+
+def digest_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        value = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            value.update(block)
+        return value.hexdigest()
+
+
+def headers_digest(files):
+    """One digest for the header tree: each header's digest and path, sorted."""
+    lines = sorted(f"{value}  {name}" for name, value in files.items() if name.startswith(HEADER_DIRECTORY))
+    return digest_bytes("\n".join(lines).encode())
+
+
+def valid(directory, record):
+    """Whether the installed directory is exactly what the record pins."""
+    try:
+        files = json.loads((directory / "receipt.json").read_text())["files"]
+        if any(digest(directory / name) != expected for name, expected in files.items()):
+            return False
+        return (files.get(record["library"]) == record["librarySha256"]
+                and headers_digest(files) == record["headersSha256"])
+    except (OSError, ValueError, KeyError):
+        return False
+
+
+def cache_home():
+    if os.environ.get("NUPP_TOOLCHAIN_DIR"):
+        return Path(os.environ["NUPP_TOOLCHAIN_DIR"])
+    try:
+        found = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"], capture_output=True, text=True)
+    except OSError:
+        return ROOT / "build/toolchain"
+    if found.returncode == 0:
+        common = Path(found.stdout.strip())
+        if not common.is_absolute():
+            common = ROOT / common
+        return common.resolve().parent / ".nupp-cache/toolchain"
+    return ROOT / "build/toolchain"
+
+
+def cached_archive(archive, record):
+    """The verified bytes of an archive already in the cache, or None."""
+    for _ in range(WINNER_WAIT_TRIES):
+        try:
+            payload = archive.read_bytes()
+        except FileNotFoundError:
+            return None
+        except PermissionError:
+            # Windows: another producer is replacing it right now.
+            time.sleep(WINNER_WAIT_SECONDS)
+            continue
+        return payload if digest_bytes(payload) == record["sha256"] else None
+    return None
+
+
+def publish_archive(archive, payload, namespace):
+    """Keep the archive for later runs. A concurrent producer publishing the
+    same verified bytes first is not a failure."""
+    with tempfile.NamedTemporaryFile(dir=namespace, delete=False) as stream:
+        pending = Path(stream.name)
+        stream.write(payload)
+    try:
+        pending.replace(archive)
+    except OSError:
+        pass
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def safe(name):
+    relative = PurePosixPath(name)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError("invalid pinned archive path")
+    return name
+
+
+def from_zip(payload, record):
+    """The library and headers of a zip, as installed paths and bytes."""
+    root = record.get("root", "")
+    found = {}
+    with zipfile.ZipFile(io.BytesIO(payload)) as package:
+        found[record["library"]] = package.read(safe(root + record["libraryMember"]))
+        for name in package.namelist():
+            if name.startswith(root + HEADER_DIRECTORY) and name.endswith(".h"):
+                found[safe(name[len(root):])] = package.read(name)
+    return found
+
+
+def from_disk_image(payload, record):
+    """The framework's library and headers from a macOS disk image. Only a
+    Mac can mount one, so this runs there and nowhere else."""
+    with tempfile.TemporaryDirectory(prefix=".sdl3-dmg-") as temporary:
+        image = Path(temporary) / "image.dmg"
+        mount = Path(temporary) / "mount"
+        mount.mkdir()
+        image.write_bytes(payload)
+        subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-noverify", "-mountpoint", str(mount), str(image)],
+                       check=True, capture_output=True)
+        try:
+            frameworks = sorted(mount.glob(record["frameworkGlob"]))
+            if len(frameworks) != 1:
+                raise ValueError(f"SDL3 disk image has {len(frameworks)} frameworks matching {record['frameworkGlob']}")
+            framework = frameworks[0]
+            found = {record["library"]: (framework / record["libraryMember"]).read_bytes()}
+            headers = framework / "Headers"
+            for header in sorted(headers.rglob("*.h")):
+                found[HEADER_DIRECTORY + header.relative_to(headers).as_posix()] = header.read_bytes()
+            return found
+        finally:
+            subprocess.run(["hdiutil", "detach", str(mount), "-force"], check=False, capture_output=True)
+
+
+EXTRACTORS = {"zip": from_zip, "dmg": from_disk_image}
+
+
+def measure(target, pins, payload):
+    """The digests a record pins, for the archive in `payload`. Run it when a
+    pin moves; the result goes into scripts/sdl3.pins.json."""
+    record = pins["targets"][target]
+    contents = EXTRACTORS[record["format"]](payload, record)
+    files = {name: digest_bytes(data) for name, data in contents.items()}
+    return {"librarySha256": files[record["library"]], "librarySize": len(contents[record["library"]]),
+            "headersSha256": headers_digest(files), "headerCount": sum(name.startswith(HEADER_DIRECTORY) for name in files)}
+
+
+def provision(target, cache, source, offline):
+    pins = json.loads((ROOT / "scripts/sdl3.pins.json").read_text())
+    if target not in pins["targets"]:
+        raise ValueError(f"SDL3 has no pinned binary for {target}")
+    record = pins["targets"][target]
+    namespace = cache / "sdl3" / pins["version"]
+    destination = namespace / f"{target}-{record['sha256'][:16]}"
+    if valid(destination, record):
+        return destination / record["library"]
+    if destination.exists():
+        raise ValueError(f"corrupt SDL3 cache entry: {destination}; refusing to load it")
+    namespace.mkdir(parents=True, exist_ok=True)
+    asset = record["url"].rsplit("/", 1)[1]
+    archive = namespace / asset
+    # Extraction reads verified bytes held here, never the shared archive a
+    # concurrent producer may be replacing.
+    payload = cached_archive(archive, record)
+    if payload is None:
+        candidate = source / asset if source else None
+        if candidate and candidate.is_file():
+            payload = candidate.read_bytes()
+        elif offline:
+            raise ValueError(f"offline: provide the pinned {asset} in NUPP_HOST_SOURCE_DIR")
+        else:
+            base = os.environ.get("NUPP_HOST_SOURCE_BASE_URL")
+            url = base.rstrip("/") + "/" + asset if base else record["url"]
+            print(f"SDL3: fetching {asset}", file=sys.stderr)
+            with urllib.request.urlopen(url, timeout=90) as response:
+                payload = response.read()
+        found = digest_bytes(payload)
+        if found != record["sha256"]:
+            raise ValueError(f"SDL3 digest {found}, expected {record['sha256']}; refusing archive")
+        publish_archive(archive, payload, namespace)
+    with tempfile.TemporaryDirectory(prefix=".sdl3-", dir=namespace) as temporary:
+        staging = Path(temporary)
+        contents = EXTRACTORS[record["format"]](payload, record)
+        files = {}
+        for name, data in contents.items():
+            output = staging / safe(name)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(data)
+            files[name] = digest_bytes(data)
+        if files.get(record["library"]) != record["librarySha256"]:
+            raise ValueError("SDL3 library does not match its pinned digest")
+        if headers_digest(files) != record["headersSha256"]:
+            raise ValueError("SDL3 headers do not match their pinned digest")
+        for name, expected in pins["notices"].items():
+            notice = ROOT / "notices" / name
+            if digest(notice) != expected:
+                raise ValueError(f"SDL3 notice drift: {name}")
+            output = staging / "notices" / name
+            output.parent.mkdir(exist_ok=True)
+            shutil.copyfile(notice, output)
+            files["notices/" + name] = expected
+        (staging / "receipt.json").write_text(json.dumps(
+            {"version": pins["version"], "target": target, "archiveSha256": record["sha256"], "files": files}, indent=2) + "\n")
+        # A concurrent identical producer may win. Never replace a valid winner.
+        if valid(destination, record):
+            return destination / record["library"]
+        try:
+            staging.rename(destination)
+        except OSError:
+            # Windows refuses the rename while another producer's rename of the
+            # same destination is still in flight, before its winner is whole.
+            for _ in range(WINNER_WAIT_TRIES):
+                if valid(destination, record):
+                    break
+                time.sleep(WINNER_WAIT_SECONDS)
+            else:
+                raise
+    return destination / record["library"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", nargs="?")
+    parser.add_argument("--cache", type=Path, default=cache_home())
+    parser.add_argument("--measure", type=Path, metavar="ARCHIVE", help="print the digests the target's record pins, from this archive")
+    args = parser.parse_args()
+    if args.measure:
+        pins = json.loads((ROOT / "scripts/sdl3.pins.json").read_text())
+        print(json.dumps(measure(args.target or host_target(), pins, args.measure.read_bytes()), indent=2))
+        return
+    source = os.environ.get("NUPP_HOST_SOURCE_DIR")
+    offline = os.environ.get("NUPP_HOST_OFFLINE", "").lower() in {"1", "true", "yes", "on"}
+    print(provision(args.target or host_target(), args.cache, Path(source) if source else None, offline))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, subprocess.CalledProcessError) as problem:
+        sys.exit(f"SDL3: {problem}")

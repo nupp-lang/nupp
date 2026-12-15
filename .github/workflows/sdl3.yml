@@ -1,0 +1,127 @@
+name: SDL3
+# Builds the Linux SDL3 library from the pinned source archive, and checks that
+# the pinned Windows, macOS and Linux libraries install. Publishing is a
+# manual dispatch with `publish` set: it attaches the two Linux archives to a
+# pre-release of this repository, and the pins file then names their URL and
+# digest.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the built Linux archives as a pre-release
+        type: boolean
+        default: false
+      release_tag:
+        description: Tag of the pre-release to create when publishing
+        type: string
+        default: ''
+  push:
+    branches: [core-dev]
+    paths: &inputs
+      - '.github/workflows/sdl3.yml'
+      - 'scripts/sdl3'
+      - 'scripts/sdl3-linux-build'
+      - 'scripts/sdl3.pins.json'
+      - 'notices/SDL3-LICENSE.txt'
+      - 'tests/tools/toolchain/sdl3pintest.py'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: *inputs
+permissions:
+  contents: read
+concurrency:
+  group: sdl3-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/core-dev' }}
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 tests/tools/toolchain/sdl3pintest.py
+
+  fetch:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2022, target: x86_64-pc-windows-msvc}
+          - {runner: macos-15, target: aarch64-apple-darwin}
+          - {runner: macos-15-intel, target: x86_64-apple-darwin}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Print the digests the archive gives
+        shell: bash
+        run: |
+          url=$(python3 -c "import json; print(json.load(open('scripts/sdl3.pins.json'))['targets']['${{ matrix.target }}']['url'])")
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/archive" "$url"
+          python3 scripts/sdl3 --measure "$RUNNER_TEMP/archive" ${{ matrix.target }}
+      - name: Fetch the pinned library
+        shell: bash
+        run: |
+          library=$(python3 scripts/sdl3 ${{ matrix.target }})
+          echo "$library"
+          ls -l "$library"
+          find "$(dirname "$library")/.." -type f | sort | head -n 20
+
+  linux:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu}
+          - {runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the build tools and the video development packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config binutils \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libgl-dev libgles-dev \
+            libdrm-dev libgbm-dev libudev-dev libdbus-1-dev libasound2-dev libpulse-dev libpipewire-0.3-dev
+      - name: Download the pinned source archive
+        run: |
+          url=$(python3 -c "import json; print(json.load(open('scripts/sdl3.pins.json'))['source']['url'])")
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/source.tar.gz" "$url"
+      - name: Build twice and compare
+        run: |
+          python3 scripts/sdl3-linux-build ${{ matrix.target }} --source-archive "$RUNNER_TEMP/source.tar.gz" \
+            --work "$RUNNER_TEMP/a" --output "$RUNNER_TEMP/out"
+          python3 scripts/sdl3-linux-build ${{ matrix.target }} --source-archive "$RUNNER_TEMP/source.tar.gz" \
+            --work "$RUNNER_TEMP/b" --output "$RUNNER_TEMP/again"
+          cmp "$RUNNER_TEMP"/out/*.zip "$RUNNER_TEMP"/again/*.zip
+          cat "$RUNNER_TEMP"/out/*.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: sdl3-${{ matrix.target }}
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && inputs.release_tag != '' && github.ref == 'refs/heads/core-dev'
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: assets
+          pattern: sdl3-*
+          merge-multiple: true
+      - name: Create the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l assets
+          gh release create "${{ inputs.release_tag }}" assets/* --repo "$GITHUB_REPOSITORY" --prerelease \
+            --target "$GITHUB_SHA" --title "${{ inputs.release_tag }} (Linux SDL3 library)" \
+            --notes "SDL3 built from the source archive pinned in scripts/sdl3.pins.json by the SDL3 workflow, run $GITHUB_RUN_ID."
