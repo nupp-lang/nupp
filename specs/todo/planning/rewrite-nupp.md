@@ -76,7 +76,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, and the minimal `io.window`. It has no gate. |
 | [simd-and-wasm-packs](../testing/simd-and-wasm-packs.md#design) | 3 | SIMD and Wasm conformance packs, once the owned backend selects SIMD and a Wasm emitter exists. |
 | [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | Any, 3 | Project dependencies and workspace manifests. Its `workspaces-boundaries` phase lands in any stage, and the rest in stage 3. |
-| [author-checks](../testing/author-checks.md#design) | Any | Checks that run before review. It has no gate. |
+| [author-checks](../../done/testing/author-checks.md#design) | Any | Checks that run before review. It has no gate. |
 
 These design records have no tasks of their own. The spec that owns their
 work lands them.

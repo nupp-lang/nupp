@@ -1,18 +1,19 @@
 -- The author checks: the checks a change can pass before review, each under
--- a hard time bound, as one table. specs/todo/testing/author-checks.md is
+-- a hard time bound, as one table. specs/done/testing/author-checks.md is
 -- the design; `scripts/author-checks` is how it is run.
 --
 --   scripts/author-checks [BASE] [--head COMMIT] [--body FILE] [--summary FILE]
---       [--compiler] [--only CHECK]
+--       [--compiler] [--only CHECK] [--list-cases FILE]
 --
 -- BASE (default origin/core-dev) is the branch the change merges into. The
 -- change runs from its merge base to COMMIT, as the pre-push hook checks
 -- each commit it pushes, or to the working tree without --head. --body is
 -- the PR body, which only CI has. --summary appends the table to FILE as
 -- well, as CI's job summary. --compiler adds the rows that need ./bin/nupp,
--- and --only CHECK runs the one row of that name. The exit status is 1 when
--- a row fails, 2 on a usage error or a base with no merge base, and 0
--- otherwise: `warn` and `not run` rows inform.
+-- and --only CHECK[,CHECK] runs the rows of those names. --list-cases writes the
+-- change's new test cases to FILE, one a line, for CI's Test strength job.
+-- The exit status is 1 when a row fails, 2 on a usage error or a base with
+-- no merge base, and 0 otherwise: `warn` and `not run` rows inform.
 --
 -- Plain Lua 5.1 with no dependencies, so it runs under LuaJIT before any
 -- compiler is built, and under `./bin/nupp run` on a checkout.
@@ -21,7 +22,7 @@ local runner = dofile("scripts/authorchecks/runner.lua")
 local change = dofile("scripts/authorchecks/change.lua")
 
 local USAGE = "usage: scripts/author-checks [BASE] [--head COMMIT] [--body FILE] [--summary FILE]"
-    .. " [--compiler] [--only CHECK]\n"
+    .. " [--compiler] [--only CHECK] [--list-cases FILE]\n"
 
 local options = {base = "origin/core-dev"}
 local args = arg or {}
@@ -30,6 +31,9 @@ while i <= #args do
     local value = args[i]
     if value == "--body" or value == "--summary" or value == "--head" then
         options[value:sub(3)] = args[i + 1]
+        i = i + 1
+    elseif value == "--list-cases" then
+        options.listCases = args[i + 1]
         i = i + 1
     elseif value == "--compiler" then
         options.compiler = true
@@ -55,11 +59,11 @@ if options.body then
     c.body = change.readFile(options.body)
 end
 
-local checks = runner.checks({compiler = options.compiler})
+local checks = runner.checks(options)
 if options.only then
     local kept = {}
     for _, entry in ipairs(checks) do
-        if entry.name:lower() == options.only:lower() then
+        if ("," .. options.only:lower() .. ","):find("," .. entry.name:lower() .. ",", 1, true) then
             kept[#kept + 1] = entry
         end
     end
