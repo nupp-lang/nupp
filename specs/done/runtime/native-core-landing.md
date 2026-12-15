@@ -305,6 +305,91 @@ test case it adds.
   as a body whose results are `...any` (`tests/program.lua`), and a
   function with a self-contained input cannot be erased into `any`.
 
+#### Other compiler and library changes
+
+These are main's commits in the rest of `src/` and `tests/compiler/`. Main's
+merges `872c73c2e`, `9cc0d1d47`, `94a189096` and `066abea37` resolve nothing
+there of their own. The parts of
+[`7519e4f0d`](https://github.com/nupp-lang/nupp/commit/7519e4f0d4a990e30b9e2dc22af8e9f9b9050d80),
+[`c9a50386c`](https://github.com/nupp-lang/nupp/commit/c9a50386c3569595688436a21446ee56f267999f)
+and
+[`9f234f819`](https://github.com/nupp-lang/nupp/commit/9f234f819b983672b43a495afbe5060a77cdae06)
+in `src/nupp/compiler/syntax/cst.nupp`, `src/nupp/compiler/lua/gen.nupp` and
+`tests/compiler/interop/cdeftest.lua` are recorded under logical native
+libraries: `d3afb9f40` carries the `cst.CdefFunc` fields, and the generator
+and `cdeftest` parts are not needed.
+[`e839d52c0`](https://github.com/nupp-lang/nupp/commit/e839d52c0ff7169f5964e8040f8f2252ad89a36a)
+and
+[`f77edc0b2`](https://github.com/nupp-lang/nupp/commit/f77edc0b2e184c05f80eb9a3730ff145081c6812)
+are recorded under other compiler project changes;
+[`519555066`](https://github.com/nupp-lang/nupp/commit/519555066717aa224a428f6b7645cfb690e494ae),
+[`3c40f1d6b`](https://github.com/nupp-lang/nupp/commit/3c40f1d6b20fe07403be232a1e181445210afc82),
+[`465fce8f2`](https://github.com/nupp-lang/nupp/commit/465fce8f2e639acdbdb31747f9c110b7077295a6)
+and
+[`064e5970d`](https://github.com/nupp-lang/nupp/commit/064e5970d764671d1416e948a2595eca99a0f2a7)
+under compiler check changes; and
+[`d3aa6fb1b`](https://github.com/nupp-lang/nupp/commit/d3aa6fb1b2ddca72a0c70d5e000b5fc08951042b)
+under self-contained inputs.
+
+- [`e3f3108bf`](https://github.com/nupp-lang/nupp/commit/e3f3108bff5f6125b3d71eeb13ecb1712a313063)
+  Read derive data and initializers through types.reflect. Ported whole,
+  with its docs, its `derivereflect_consumer` fixture and
+  `derivepublicprovidertest/aPackageReadsItsDeriveDataThroughReflection`.
+  Core-dev's helper names its own `customderive` fixture, beside which the
+  new one is listed.
+- [`44cce23ef`](https://github.com/nupp-lang/nupp/commit/44cce23ef856a7c71bee34d557f96d379115d9db)
+  Save plain values through serde.native without a binding. Ported, with
+  its docs and its three `serdetest` cases. Core-dev's serde.native writes
+  no LuaJIT buffer (`71952536a`), so `encodeplain` and `decodeplainprefix`
+  in `src/nupp/serde/internal/native/wire.nupp` write and read LuaJIT's
+  format in place of main's `binarycodec.decodeprefix`, which is not needed.
+  - The core's integers have no int64 type of their own. One a double holds
+    exactly is written as LuaJIT writes a number, and a wider one as LuaJIT's
+    int64. An int64 or uint64 reads back as an integer with its bits, and a
+    complex number, which the core has no value for, is refused.
+  - A table's other keys are written in `pairs` order, so the cases compare
+    bytes with LuaJIT's for values whose tables have at most one such key and
+    read LuaJIT's own bytes for the others.
+  - `decodevaluefrom` reads a copy of the buffer's unread bytes, as core-dev's
+    `bytes.Buffer` publishes no borrowed span a decoder can walk.
+- [`442730082`](https://github.com/nupp-lang/nupp/commit/4427300821e7bf89d443da76f5b9916894ab881b)
+  Load debug.log on the first warning instead of in every module. Not
+  needed. Its generator and managed runtime parts serve the Lua generator's
+  per-module `debug.log` prologue, which core-dev does not emit. The core
+  carries `warn` as a library value of `nupp.runtime.luawarn`
+  (`graphcalls.libraryModule`), which a program carries only when it names
+  `warn` (`readswarn` in `src/nupp/core/guestbuild.nupp`). Core-dev does not
+  carry the `perfbudgettest` case it removes.
+- [`77e9dabf7`](https://github.com/nupp-lang/nupp/commit/77e9dabf7fbc20c7cec65ccabb8457e9fb51c46b)
+  Keep optimized warning startup independent of runtime storage. Its
+  `src/nupp/runtime/managed.nupp` part edits the `installWarn` that
+  `442730082` added, so it is not needed either.
+- [`100d7cdf1`](https://github.com/nupp-lang/nupp/commit/100d7cdf115ab30481cc4c5ff90ab9dcdc65f13d)
+  Start a checkout from cmd.exe and CreateProcess on Windows. Its
+  `src/nupp/compiler/process.nupp` part is not needed. On core-dev every
+  compiler runs through `scripts/core-cli`, which exports
+  `NUPP_CORE_RUNTIME` and `NUPP_CORE_COMPILER`, and `coreArgs` starts a
+  checkout's `bin/nupp` on that pair on every platform, so no compiler hands
+  the shell script to `CreateProcess`. Its `bin/`, `tests/run.lua` and
+  `clitest` parts belong to `core-main-port-tools`, and its docs and
+  `.gitattributes` parts to `core-main-port-platform-ci`.
+- [`f6c480bac`](https://github.com/nupp-lang/nupp/commit/f6c480bacc6cfd1e1dec2321cb4417e9be1d2b6f)
+  Name native-only AOT units by the host's default tier. Not needed: it
+  edits `aotnativeonlytest` and `aotvectorfieldtest`, which
+  [`68f4d7f08`](https://github.com/nupp-lang/nupp/commit/68f4d7f0856e08cf276b4f86c946a40c511bb5bc)
+  removed from core-dev with the LLVM CPU AOT backend.
+- [`a46d44e74`](https://github.com/nupp-lang/nupp/commit/a46d44e7413fb7350a6fe9662430000a8eab84b4)
+  Give a stamped Windows hello world its own size ceiling. Not needed:
+  core-dev's `perfbudgettest/aStampedHelloWorldStaysSmall` holds every host
+  to 6 MiB, above its 4 MB x64 Windows binary.
+- [`a692bac4a`](https://github.com/nupp-lang/nupp/commit/a692bac4a07397d319a7064fb3bb3b61a7d3383e)
+  Use the canonical launcher path in the external derive test. Not needed:
+  core-dev's `deriveexternalprovidertest` already starts `NUPP` as given.
+- [`8ebbf1d07`](https://github.com/nupp-lang/nupp/commit/8ebbf1d07c502a56a0456e79add365768100e1b9)
+  Document Nupp C interfaces with Doxygen comments, and its revert
+  [`07a2b3160`](https://github.com/nupp-lang/nupp/commit/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6).
+  Not needed: together they change no file.
+
 ## Tasks
 
 - [x] `combined-acceptance` Whole-core acceptance (**MANUAL**)
