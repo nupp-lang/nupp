@@ -4033,8 +4033,10 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
                 or value
             if made.kind == "call" then
                 ev.guestCall(ev, made, true)
-            elseif made.kind == "lowered" and (made.hook == "safeCall" or made.hook == "methodCall") then
-                -- An optional call made for its effect.
+            elseif made.kind == "lowered"
+                and (made.hook == "safeCall" or made.hook == "methodCall" or made.hook == "statementCall")
+            then
+                -- An optional call or a log site, made for its effect.
                 guest.lower(ev, "statementCall", made.node)
             else
                 evalList(ev, {value})

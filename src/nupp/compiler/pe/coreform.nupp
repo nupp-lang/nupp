@@ -1663,6 +1663,12 @@ local function statement(st: any, out: {any}, stat: any): nil
     elseif kind == "callStmt" and stat.expr.kind == "orExitExpr" then
         -- `f() or return` run for its exit alone.
         exitValue(st, out, stat.expr)
+    elseif kind == "callStmt" and stat.expr.kind == "call" and stat.expr.logIntrinsic ~= nil then
+        -- `debug.log.debug(...)` evaluates its arguments where the level is
+        -- on, which the profile's log site tests before it asks for them.
+        namedarguments.normalize(stat.expr)
+        local site = lowered(st, stat.expr, "statementCall", stat.expr.args.exprs or {})
+        push(out, position(stat, {kind = "eval", value = site, node = stat.expr}))
     elseif kind == "callStmt" then
         push(out, position(stat, {kind = "eval", value = expression(st, stat.expr)}))
     elseif kind == "returnStmt" then

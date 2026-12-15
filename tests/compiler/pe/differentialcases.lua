@@ -850,6 +850,36 @@ return nested(3), nested(11), nested(9), nested(7), arm(1), arm(2), arm(3), amon
         expected = "number:30 number:3 number:4 number:0 number:2 number:5 number:1 number:102 number:100"
     },
     {
+        -- A log call evaluates its arguments only where its level is on.
+        name = "filteredLogs",
+        prelude = [[
+local calls: integer = 0
+local function costly(n: integer): integer
+    calls = calls + n
+    return calls
+end
+]],
+        text = [[
+local kept = 1
+debug.log.debug("%d", costly(1))
+debug.log.debug("%d", do
+    kept = 5
+    yield costly(2)
+end)
+for i = 1, 2 do
+    debug.log.debug("%d", do
+        if i == 1 then
+            break
+        end
+        yield costly(4)
+    end)
+    kept = kept + 10
+end
+return calls, kept
+]],
+        expected = "number:0 number:21"
+    },
+    {
         -- A loop that is a function's first statement and leaves its first
         -- pass: the graph's places start with the first statement's.
         name = "leadingLoop",
