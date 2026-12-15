@@ -15,7 +15,8 @@ stage 2 spec names this spec in a `Depends on spec:` bullet, so it waits on
 one spec instead of five.
 
 `native-scheduled-task-capture` in nupp-allocation-elimination, and
-`scoped-storage-task-stacks` after it, have no gate, as the
+`scoped-storage-task-stacks` after it, have no gate, nor does
+`values-raw-loader-lifetime` in core-design-values, as the
 [landing order](rewrite-nupp.md#landing-order) says.
 
 The task's PR moves this file to `specs/done/planning/` and changes nothing

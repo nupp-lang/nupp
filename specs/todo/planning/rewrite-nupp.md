@@ -122,10 +122,12 @@ Each stage's first tasks name the stage before it with
 no other task of its spec, and every later task of the spec waits on one. A
 gate lets each first task name one spec.
 
-`native-scheduled-task-capture` in nupp-allocation-elimination is the one
-first task of a staged spec with no gate. Its work was already in review when the order was
-set, so it and `scoped-storage-task-stacks`, the task that waits on it, go
-on alongside stage 1.
+Two first tasks of staged specs have no gate, and go on alongside
+stage 1. `native-scheduled-task-capture` in nupp-allocation-elimination
+was already in review when the order was set, so it and
+`scoped-storage-task-stacks`, the task that waits on it, go on.
+`values-raw-loader-lifetime` in core-design-values tests the binary chunk
+loader that is on `core-dev` now, and needs nothing stage 1 builds.
 
 These waits come from the specs themselves, and the stages keep them:
 
@@ -139,8 +141,8 @@ These waits come from the specs themselves, and the stages keep them:
   `graph-function-compile` from partial-evaluation-compiler. `Depends on spec:` can
   only name a whole spec, so the stage 1 gate covers this wait by waiting on
   all of partial-evaluation-compiler.
-- `frame-admission-agreement` and `values-raw-loader-lifetime` check the
-  loader against the bytecode that `derived-aot` derives.
+- `frame-admission-agreement` checks the loader against the bytecode that
+  `derived-aot` derives.
 - `backend-quality` in nupp-native-runtime measures the owned backend that
   the graph-stage tasks compile through.
 - `target-parity` in nupp-native-runtime records GPU runs on the kernels
