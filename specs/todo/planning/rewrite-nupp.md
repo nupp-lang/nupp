@@ -67,7 +67,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [nupp-table-memory](../standard-library/nupp-table-memory.md#design) | 2 | `table.fill`, `table.reserve` and capacity inspection. |
 | [landing-stage-2](landing-stage-2.md#design) | 2 | One task that waits on the six stage 2 specs. Stage 3's first tasks wait on it. |
 | [associated-types-adoption](../language/associated-types-adoption.md#design) | 3 | Associated types where the library needs them. |
-| [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | 3 | Public API ownership, landed batches and current follow-ups. |
+| [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | Any, 3 | Public API ownership, landed batches and current follow-ups. Its callers and reference phase has no gate, and its browser checks phase lands in stage 3. |
 | [nupp-direct-module-exports](../standard-library/nupp-direct-module-exports.md#design) | 3 | Direct declarations for the remaining `export =` namespaces. |
 | [os-filesystem](../standard-library/os-filesystem.md#design) | 3 | Streaming `os.glob`, and the public `os` filesystem functions in the compiler and tools. |
 | [nupp-text-patterns](../standard-library/nupp-text-patterns.md#design) | 3 | Patterns. |
@@ -142,6 +142,11 @@ either. It stress-tests the core's worker channels, which are on
 `core-dev` now. Its test keeps running in CI, so it covers the
 partial-evaluation compiler's background compile workers once they land.
 Its `worker-core-checkpoints` phase still waits on landing-stage-2.
+
+The `public-api-callers-and-reference` phase of nupp-api-on-main has no
+gate either. It moves callers to `io.cli.table`, which `core-dev` and the
+pinned seeds already have, and documents what `core-dev` ships. Its
+`public-api-independent-checks` phase still waits on landing-stage-2.
 
 These waits come from the specs themselves, and the stages keep them:
 
