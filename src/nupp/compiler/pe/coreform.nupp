@@ -153,6 +153,16 @@ local BINARY: {
 
 local UNARY: {[string]: boolean} = {["-"] = true, ["not"] = true, ["#"] = true, ["~"] = true}
 
+-- The customary spellings of the operators Lua writes another way.
+const CUSTOMARY: {[string]: string} = {["&&"] = "and", ["||"] = "or", ["!"] = "not", ["!="] = "~="}
+
+--- The operator checked `unop` or `binop` `node` applies, as Lua spells it.
+export function operator(node: any): string
+    local text = node.op.text
+
+    return CUSTOMARY[text] or text
+end
+
 -- Where a desugaring that tolerates refusals collects them for the function
 -- it is reading, or nil when a refusal raises.
 local collected: {string}? = nil
@@ -461,9 +471,10 @@ end
 
 -- `a ?? b` is `let t = a in cond(t == nil, b, t)`, `b` evaluated only when
 -- `a` is nil. The test is marked as the coalescing one, which a guest graph
--- makes as the tagged profile's `isNil`.
-local function coalesce(st: any, node: any): any
-    local lhs = expression(st, node.lhs)
+-- makes as the tagged profile's `isNil`. `target` is the place `a` names,
+-- where `a ??= b` reads it.
+local function coalesce(st: any, node: any, target: any): any
+    local lhs = target or expression(st, node.lhs)
     local t = temp(st, lhs.type)
     local test = position(node, {kind = "binop", op = "==", lhs = var(t, lhs.type), rhs = const(nil)})
     test.nilTest, test.node = true, node
@@ -478,11 +489,11 @@ local function coalesce(st: any, node: any): any
 end
 
 local function binary(st: any, node: any): any
-    local op = node.op.text
+    local op = operator(node)
     if op == "and" or op == "or" then
         return logical(st, node, op)
     elseif op == "??" then
-        return coalesce(st, node)
+        return coalesce(st, node, nil)
     end
     if op == "~=" then
         local equal = expressionNode(node, {
@@ -735,7 +746,7 @@ expression = function(st: any, node: any): any
     elseif kind == "binop" then
         return binary(st, node)
     elseif kind == "unop" then
-        local op = node.op.text
+        local op = operator(node)
         if not UNARY[op] then
             refuse(node, "operator " .. op)
         end
@@ -804,8 +815,10 @@ expression = function(st: any, node: any): any
     elseif kind == "istring" then
         return interpolated(st, node)
     elseif kind == "comptimeExpr" then
-        -- The value the checker computed, which the profile makes.
-        return lowered(st, node, "comptime", {})
+        -- The value the checker computed, which the profile makes, with the
+        -- closures of one it materialized as code.
+        local made = st.materializations and st.materializations[node]
+        return lowered(st, node, "comptime", made and made.closures or {})
     elseif kind == "sendableSite" or kind == "sendableExport" then
         return sendable(st, node)
     elseif kind == "switchExpr" or kind == "doExpr" and node.body ~= nil then
@@ -834,7 +847,9 @@ end
 -- row's index (`rowField`), which the access reads or writes through the
 -- view's methods (`nupp.compiler.vm.columnaraccess`): the row itself is
 -- never read.
-local function place(st: any, out: {any}, node: any, stable: boolean, held: boolean?): any
+-- `receiver` is the object of an indexed place, where it is evaluated
+-- already (`whenPresent`).
+local function place(st: any, out: {any}, node: any, stable: boolean, held: boolean?, receiver: any?): any
     local kind = node.kind
     if kind == "name" then
         local target = name(st, node)
@@ -856,9 +871,9 @@ local function place(st: any, out: {any}, node: any, stable: boolean, held: bool
     if rowField then
         object, key = expression(st, node.obj.obj), expression(st, node.obj.expr)
     elseif kind == "dotIndex" then
-        object, key = expression(st, node.obj), const(node.name.text)
+        object, key = receiver or expression(st, node.obj), const(node.name.text)
     elseif kind == "bracketIndex" then
-        object, key = expression(st, node.obj), expression(st, node.expr)
+        object, key = receiver or expression(st, node.obj), expression(st, node.expr)
     else
         refuse(node, "assignment target " .. tostring(kind))
     end
@@ -906,15 +921,43 @@ local function write(out: {any}, target: any, value: any): nil
     end
 end
 
+-- `assign` with the plain place optional target `node` (`t?.name`, `t?.[k]`)
+-- names and its object, where the object is present: where it is nil, neither
+-- the key nor the value is evaluated. Any other target is assigned as it is.
+local function whenPresent(st: any, out: {any}, node: any, assign: function({any}, any, any): nil): nil
+    if node.kind ~= "safeIndex" and node.kind ~= "safeBracket" then
+        assign(out, node, nil)
+        return
+    end
+    local object = expression(st, node.obj)
+    local t = temp(st, object.type)
+    push(out, {kind = "bind", vars = {t}, values = {object}})
+    local absent = position(node, {kind = "binop", op = "==", lhs = var(t, object.type), rhs = const(nil)})
+    absent.nilTest, absent.node = true, node
+    local plain: any = {}
+    for key, value in pairs(node) do
+        plain[key] = value
+    end
+    plain.kind = node.kind == "safeIndex" and "dotIndex" or "bracketIndex"
+    local stats: {any} = {}
+    assign(stats, plain, var(t, object.type))
+    -- It is a statement of its own, whose temporaries end with it.
+    stats[#stats].ends = true
+    local present = position(node, {kind = "unop", op = "not", operand = absent})
+    push(out, position(node, {kind = "if", test = present, yes = stats, no = {}}))
+end
+
 local function assignment(st: any, out: {any}, stat: any): nil
     if #stat.targets == 1 and #stat.exprs == 1 then
-        local target = place(st, out, stat.targets[1], false)
-        write(out, target, expression(st, stat.exprs[1]))
-        if target.kind == "var" then
-            -- The checked assignment, which a tier that binds a name
-            -- through a lowering profile binds it by.
-            out[#out].node = stat
-        end
+        whenPresent(st, out, stat.targets[1], function(into: {any}, node: any, receiver: any): nil
+            local target = place(st, into, node, false, nil, receiver)
+            write(into, target, expression(st, stat.exprs[1]))
+            if target.kind == "var" then
+                -- The checked assignment, which a tier that binds a name
+                -- through a lowering profile binds it by.
+                into[#into].node = stat
+            end
+        end)
         return
     end
     -- Every target's place, then every value, then the writes, the last
@@ -946,23 +989,45 @@ local function assignment(st: any, out: {any}, stat: any): nil
     end
 end
 
--- `t op= v` is `t = t op v`, with `t`'s object and key evaluated once.
+-- `t op= v` is `t = t op v`, with `t`'s object and key evaluated once, and
+-- `t ??= v` is `t = t ?? v`, which writes `t` either way.
 local function compound(st: any, out: {any}, stat: any): nil
     local op = stat.op.text:sub(1, -2)
-    if not BINARY[op] then
+    if not BINARY[op] and op ~= "??" then
         refuse(stat, "compound operator " .. stat.op.text)
     end
-    local target = place(st, out, stat.target, true)
-    local value = expression(st, stat.value)
-    -- The operation the checker inferred for the statement is the checked
-    -- binop a tier lowers.
-    local operation = expressionNode(stat.compoundOperation or stat, {
-        kind = "binop",
-        op = op,
-        lhs = target,
-        rhs = value
-    })
-    write(out, target, operation)
+    whenPresent(st, out, stat.target, function(into: {any}, node: any, receiver: any): nil
+        local target = place(st, into, node, true, nil, receiver)
+        if op == "??" then
+            -- The checker infers no operation for it: this is the node it
+            -- would be written as.
+            local made = stat.compoundOperation
+                or {
+                    kind = "binop",
+                    op = {text = "??"},
+                    lhs = stat.target,
+                    rhs = stat.value,
+                    inferredType = stat.target.inferredType,
+                    stat.target,
+                    stat.value
+                }
+            write(into, target, coalesce(st, made, target))
+            return
+        end
+        local value = expression(st, stat.value)
+        -- The operation the checker inferred for the statement is the checked
+        -- binop a tier lowers.
+        write(
+            into,
+            target,
+            expressionNode(stat.compoundOperation or stat, {
+                kind = "binop",
+                op = op,
+                lhs = target,
+                rhs = value
+            })
+        )
+    end)
 end
 
 -- Leaves `region` after each `yield` to `deliver`'s switch or `do` in `stats`
@@ -1622,8 +1687,9 @@ end
 
 local function statement(st: any, out: {any}, stat: any): nil
     local kind = stat.kind
-    if kind == "typeAlias" then
-        -- A local type alias declares a type only.
+    if kind == "typeAlias" or graphcalls.erased(stat) then
+        -- A local type alias declares a type only, and a compile-time
+        -- declaration is one nothing runs.
         return
     elseif declaration(st, out, stat) then
         return
@@ -1632,13 +1698,17 @@ local function statement(st: any, out: {any}, stat: any): nil
     elseif kind == "assignStmt" and #stat.targets == 1 and onlyChosen(stat.exprs) then
         -- `x = switch ... end` or `x = do ... end`: the target's place, held
         -- from before its statements run, then they, then the write.
-        local target = place(st, out, stat.targets[1], true, true)
         local chosen = onlyChosen(stat.exprs)
-        write(out, target, var(chosenInto(st, out, chosen), chosen.inferredType))
+        whenPresent(st, out, stat.targets[1], function(into: {any}, node: any, receiver: any): nil
+            local target = place(st, into, node, true, true, receiver)
+            write(into, target, var(chosenInto(st, into, chosen), chosen.inferredType))
+        end)
     elseif kind == "assignStmt" and #stat.targets == 1 and #stat.exprs == 1 and stat.exprs[1].kind == "orExitExpr" then
         -- `x = e or return`: the target's place, the or-exit, the write.
-        local target = place(st, out, stat.targets[1], true)
-        write(out, target, exitValue(st, out, stat.exprs[1]))
+        whenPresent(st, out, stat.targets[1], function(into: {any}, node: any, receiver: any): nil
+            local target = place(st, into, node, true, nil, receiver)
+            write(into, target, exitValue(st, into, stat.exprs[1]))
+        end)
     elseif kind == "assignStmt" then
         -- `const t.x = v` among them: a field the checker holds constant,
         -- stored as any other is.
@@ -2271,8 +2341,17 @@ end
 --- it, in source order.
 --- `sites`, in a coverage build that instruments the module, are its
 --- numbered sites (`nupp.compiler.coverage`), each counted where it stands.
-export function desugar(root: any, filename: string, refused: {[any]: {string}}?, sites: any?): Module
+--- `materializations` are the program's, by `comptime` node: the closures of
+--- the code each stands for, which are no part of the chunk's syntax.
+export function desugar(
+    root: any,
+    filename: string,
+    refused: {[any]: {string}}?,
+    sites: any?,
+    materializations: any?
+): Module
     local st = newState()
+    st.materializations = materializations
     st.filename = filename
     st.coverage = sites
     for _, part in ipairs(root.blocks) do

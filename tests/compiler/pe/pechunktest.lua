@@ -7,6 +7,8 @@ local test = require("assert")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local program = require("nupp.compiler.vm.programgraph")
 local route = require("nupp.compiler.pe.route")
+local executable = require("nupp.compiler.vm.coregraphexecutable")
+local writer = require("nupp.compiler.vm.coreartifact")
 local M = {}
 
 local cases = dofile(require("helpers.paths").tests .. "/compiler/pe/differentialcases.lua")
@@ -124,6 +126,42 @@ function M.moduleInstancesRunToTheirRecordedAnswers()
         end
     end
     test.eq(#differing, 0, table.concat(differing, "\n"))
+end
+
+-- A script's `...` is the command's arguments, which its initializer reads
+-- from the copy its opening makes.
+function M.aScriptReadsItsArguments()
+    local text = [[
+local first, second = ...
+local all = {...}
+local count = select("#", ...)
+local last = first
+for _, value in ipairs({...}) do
+    last = value
+end
+return tostring(first) .. tostring(second) .. #all .. count .. tostring(last) .. tostring((...))
+]]
+
+    local function answer(profile, given)
+        local catalog = assert(
+            corechunk.describeModule(text, "pechunk-script.nupp", "@pechunk-script.nupp", "pechunkscript", true)
+        )
+        local compiled = program.compile(catalog, profile)
+        local chunk = writer.chunk(executable.fromChecked(compiled, VERSION, true))
+        local held = rawget(_G, "arg")
+        rawset(_G, "arg", given)
+        local ok, value = pcall(function()
+            return assert(load(chunk, "@pechunk-script.nupp", "b"))
+        end)
+        rawset(_G, "arg", held)
+        assert(ok, value)
+
+        return value
+    end
+
+    for expected, given in pairs({ab33ca = {"a", "b", "c"}, nilnil00nilnil = {}}) do
+        test.eq(answer(route.profile(), given), expected)
+    end
 end
 
 -- hotreloadtest / sessionReportsStructuralChangesAsRestartRequired and

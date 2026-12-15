@@ -43,6 +43,7 @@ module nupp.compiler.pe.cleanups
 
 local builder = require("nupp.compiler.pe.builder")
 local construction = require("nupp.compiler.vm.construction")
+local coreform = require("nupp.compiler.pe.coreform")
 local cst = require("nupp.compiler.syntax.cst")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graph = require("nupp.compiler.vm.graph")
@@ -192,7 +193,7 @@ local function unsupported(node: any, conditional: boolean, unit: boolean?): str
         and not (node.automaticOwnerReinit.field ~= nil and functioncleanup.source(node).kind == "nilExpr")
     then
         return "owner reinitialized from a " .. tostring(functioncleanup.source(node).kind)
-    elseif node.ownerCleanupGuards ~= nil then
+    elseif unit and node.ownerCleanupGuards ~= nil then
         return "drop of a partly moved owner"
     elseif node.affineInitializer and kind ~= "localFuncStmt" then
         return "closure that owns, bound by a " .. tostring(kind)
@@ -331,9 +332,10 @@ export function refusal(p: any, owner: any, unit: boolean?): string?
         end
         if kind == "block" then
             inner = false
-        elseif kind == "binop" and LOGICAL[node.op and node.op.text or ""]
+        elseif kind == "binop" and LOGICAL[node.op and coreform.operator(node) or ""]
             or kind == "ternary"
             or kind == "switchExpr"
+            or kind == "compoundAssign" and node.op.text == "??="
             or CONTROL[kind]
         then
             inner = true
@@ -1111,6 +1113,10 @@ export function start(ev: any, profile: any, owner: any, unit: boolean?): nil
         end
         if not argument or node.ownerType == nil then
             return false
+        end
+        if node.ownerCleanupGuards ~= nil then
+            -- No record of the fields it still holds.
+            error("evaluate: unsupported drop of a partly moved owner the function does not hold", 0)
         end
         local value = ctx.expression(given, "tagged")
         if not builder.reachable(b) then

@@ -252,7 +252,9 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     -- The pack of extra arguments of a variadic function: its parameter
     -- after the fixed ones, which every block reads.
     ctx.varargPack = function(): integer
-        if ev.pack == nil then
+        if ev.pack == nil and ev.chunkPack ~= nil then
+            return ev.storage(ev.chunkPack)
+        elseif ev.pack == nil then
             return refuse("`...` outside a variadic function")
         end
 

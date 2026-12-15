@@ -205,7 +205,14 @@ export function profile(options: {
             problem = "core form: the module was not parsed"
         else
             local sites = coverage.sites(module.parsed.root)
-            local ok, result = pcall(coreform.desugar, module.parsed.root, module.path, refused, sites)
+            local ok, result = pcall(
+                coreform.desugar,
+                module.parsed.root,
+                module.path,
+                refused,
+                sites,
+                p.materializations
+            )
             if ok then
                 core = result
             else
