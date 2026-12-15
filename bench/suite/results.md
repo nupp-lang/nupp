@@ -7,7 +7,7 @@ numbers, with every process's value, are in `results.json`.
   bundle runtime on the C bridge, in the `nupp-dev` container, with
   `NUPP_CORE_JIT` unset and set to 1.
 - Host: Neoverse-V1 (AWS Graviton3 class), 32 cores, Linux 6.12 aarch64,
-  2026-12-15 about 18:10 to 18:17 UTC. The one-minute load average was 2.9
+  2026-12-15, the run ending at 17:52:57 UTC (`results.json` `date`). The one-minute load average was 2.9
   to 3.8 before the seven runs and 3.3 after them. That is a quiet machine for
   one process at a time, not an idle one.
 - LuaJIT: 2.1.1785763465, the revision `scripts/toolchain.pins` pins (built by
@@ -60,9 +60,6 @@ numbers, with every process's value, are in `results.json`.
   of 1.00 to 1.07 in every column, except 1.14 for LuaJIT `fib` and 1.06 for
   interpreted `floats`. The ratios above are meaningful to about that much
   within this run.
-- An earlier run on the same machine under load 25 to 27 gave the same
-  compiled-column numbers within 3% and interpreted `branchy` 79 against 78.5
-  here. That run's numbers are not kept.
 - `c -O2` is under 4 ns per op on every workload, and the loop overhead
   matters more there. `sieve` in C uses bytes, while the Nupp and Lua tables
   hold booleans, which is the representation each language gives.

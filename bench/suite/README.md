@@ -23,7 +23,9 @@ least of `BENCH_REPS` timed runs. The JIT column also reports the compile time
 of the program's own compiler (running as bytecode) for all of a workload's
 loops.
 
-Time is the process's CPU time in all four columns. The JIT runs on ARM64
+Time is the process's CPU time in all four columns. `results.json` also holds `jit-cold`: the interpreted runs inside the JIT
+process, before its code is published, with tier-up counting on. It is kept to
+compare with `interpreted`, and is not a table column. The JIT runs on ARM64
 only. Do not run this on a pull request: a hosted or shared machine's timings
 are noise to a gate. Run it by hand on a quiet machine; the hosted-runner
 workflow's numbers are labeled as such and are not kept in `results.md`.
