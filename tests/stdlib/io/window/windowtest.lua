@@ -5,6 +5,9 @@ local deterministic = require("nupp.window.deterministic")
 local registry = require("nupp.window.registry")
 local lanes = require("nupp.runtime.workerlanes")
 local tasks = require("coroutine")
+local surfaces = require("nupp.window.surfaces")
+local nativesource = require("nupp.window.nativesource")
+local json = require("nupp.codec.json.provider")
 
 local M = {}
 
@@ -178,6 +181,98 @@ function M.openFromAWorkerRaises()
     lanes.inworker = inworker
     installation:close()
     assert2(not ok and tostring(problem):find("main thread", 1, true), tostring(problem))
+end
+
+local function source(platform)
+    return surfaces.Source(platform, 1, 2, 3, "test")
+end
+
+function M.aSourceIsRegisteredLeasedAndReleasedWithEveryRetainPaired()
+    local destroyed = {}
+    local registration = surfaces.register(source(surfaces.XLIB), {
+        destroyView = function()
+            destroyed[#destroyed + 1] = "view"
+        end,
+        destroyWindow = function()
+            destroyed[#destroyed + 1] = "window"
+        end,
+    })
+    local lease = surfaces.acquire()
+    assert2(lease ~= nil and lease.source.platform == surfaces.XLIB and lease.source.window == 3)
+    assert2(surfaces.acquire() == nil, "a second lease is refused while the first is held")
+    lease:close()
+    local again = surfaces.acquire()
+    assert2(again ~= nil, "a released source can be leased again")
+    again:close()
+    assert2(#destroyed == 0, "nothing is destroyed while the window is registered")
+    registration:unregister()
+    local retains, releases = surfaces.counts(registration)
+    assert2(retains == 3 and releases == 3, retains .. " retains, " .. releases .. " releases")
+    assert2(destroyed[1] == "view" and destroyed[2] == "window" and #destroyed == 2)
+    assert2(surfaces.acquire() == nil, "an unregistered source is not leased")
+end
+
+function M.registrationRejectsAnUnknownPlatformAndASecondSource()
+    local noop = {destroyWindow = function() end}
+    rejects(function()
+        surfaces.register(source(99), noop)
+    end, "unknown platform tag")
+    local registration = surfaces.register(source(surfaces.WAYLAND), noop)
+    rejects(function()
+        surfaces.register(source(surfaces.METAL), noop)
+    end, "already registered")
+    registration:unregister()
+end
+
+function M.closingTheWindowWithTheLeaseHeldDefersDestructionUntilTheLeaseIsReleased()
+    local display = deterministic.create(true, 1.0, surfaces.METAL)
+    local installation = registry.register(display)
+    local win = window.open({})
+    local lease = surfaces.acquire()
+    assert2(lease ~= nil)
+    require("nupp.window.types").close(win)
+    assert2(win.closed)
+    assert2(surfaces.acquire() == nil, "close makes the source unavailable to new leases")
+    assert2(#display.display.destroyed == 0, "the lease still holds the handles")
+    lease:close()
+    local destroyed = display.display.destroyed
+    assert2(#destroyed == 2 and destroyed[1] == "view" and destroyed[2] == "window", table.concat(destroyed, ","))
+    installation:close()
+end
+
+function M.closingTheWindowWithNoLeaseDestroysTheViewThenTheWindow()
+    local display = deterministic.create(true, 1.0, surfaces.WIN32)
+    local installation = registry.register(display)
+    local win = window.open({})
+    require("nupp.window.types").close(win)
+    local destroyed = display.display.destroyed
+    assert2(#destroyed == 2 and destroyed[1] == "view" and destroyed[2] == "window")
+    assert2(surfaces.acquire() == nil)
+    installation:close()
+end
+
+-- NUPP_SURFACESOURCE_ABI names what tests/fixtures/window/surfacesource.c printed
+-- from native/include/nuppsurfacesource.h; NUPP_REQUIRE_SURFACESOURCE makes its
+-- absence a failure.
+function M.theNativeSurfaceSourceLayoutMatchesItsHeader()
+    local path = os.getenv("NUPP_SURFACESOURCE_ABI")
+    if path == nil or path == "" then
+        local required = os.getenv("NUPP_REQUIRE_SURFACESOURCE")
+        assert2(required == nil or required == "", "NUPP_REQUIRE_SURFACESOURCE is set and NUPP_SURFACESOURCE_ABI is not")
+        assert2.suite.skip("NUPP_SURFACESOURCE_ABI names no header layout probe output")
+    end
+    local file = assert(io.open(path, "rb"))
+    local expected = assert(json.decode(file:read("*a")))
+    file:close()
+    local wanted = expected.NativeSurfaceSourceV1
+    local actual = nativesource.layoutinfo().NativeSurfaceSourceV1
+    assert2(actual.size == wanted.size and actual.alignment == wanted.alignment, "size or alignment differs")
+    local count = 0
+    for field, offset in pairs(wanted.fields) do
+        assert2(actual.fields[field] == offset, "field differs: " .. field)
+        count = count + 1
+    end
+    assert2(count == 9)
 end
 
 return M

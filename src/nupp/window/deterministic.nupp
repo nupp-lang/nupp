@@ -18,6 +18,7 @@ module nupp.window.deterministic
 
 local contracts = require("nupp.window.contracts")
 local pump = require("nupp.window.pump")
+local surfaces = require("nupp.window.surfaces")
 local types = require("nupp.window.types")
 
 const DEFAULT_WIDTH = 800
@@ -43,6 +44,9 @@ export record Window is contracts.MutableWindow
     --- The frame protocol, shared with every provider.
     pump: pump.Pump
 
+    --- The surface registration, while the window has one.
+    registration: surfaces.Registration?
+
     --- Frame times the display has scheduled, taken one per poll of a wait.
     scheduled: {number}
 
@@ -63,6 +67,11 @@ export record Window is contracts.MutableWindow
 
     function shutdown(borrows self): nil
         self.closed = true
+        local registration = self.registration
+        if registration ~= nil then
+            self.registration = nil
+            registration:unregister()
+        end
     end
 end
 
@@ -72,6 +81,13 @@ export record Display
     window: Window?
     canPresent: boolean
     openScale: number
+
+    --- The platform tag of the surface source each window registers, or nil to
+    --- register none.
+    platform: integer?
+
+    --- What the platform handles were told, in order: "view" and "window".
+    destroyed: {string}
 end
 
 local function openWindow(borrows display: Display, options: types.OpenOptions): affine(types.Window, types.close)
@@ -90,6 +106,27 @@ local function openWindow(borrows display: Display, options: types.OpenOptions):
         pump = pump.Pump(),
         scheduled = {}
     )
+    local platform = display.platform
+    if platform ~= nil then
+        local destroyed = display.destroyed
+        window.registration = surfaces.register(
+            surfaces.Source(
+                platform = platform,
+                handle0 = 0x1000,
+                handle1 = 0x2000,
+                window = 7,
+                label = "deterministic"
+            ),
+            {
+                destroyView = || -> do
+                    destroyed[#destroyed + 1] = "view"
+                end,
+                destroyWindow = || -> do
+                    destroyed[#destroyed + 1] = "window"
+                end,
+            }
+        )
+    end
     display.window = window
 
     return @unsafe own.adopt<affine(types.Window, types.close)>(window)
@@ -151,10 +188,16 @@ export record Deterministic is contracts.Provider
     end
 end
 
---- A deterministic provider. `canPresent` and `openScale` are set here so one
---- test can offer a provider that cannot present, or a display with a scale.
-export function create(canPresent: boolean?, openScale: number?): Deterministic
-    local display = Display(canPresent = canPresent ?? true, openScale = openScale ?? 1.0)
+--- A deterministic provider. `canPresent`, `openScale` and `platform` are set
+--- here so one test can offer a provider that cannot present, a display with a
+--- scale, or windows that register a surface source.
+export function create(canPresent: boolean?, openScale: number?, platform: integer?): Deterministic
+    local display = Display(
+        canPresent = canPresent ?? true,
+        openScale = openScale ?? 1.0,
+        platform = platform,
+        destroyed = {}
+    )
 
     local function open(options: types.OpenOptions): affine(types.Window, types.close)
         return openWindow(display, options)
