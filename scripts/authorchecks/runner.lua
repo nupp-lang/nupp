@@ -178,6 +178,16 @@ function M.checks(options)
     if options and options.compiler then
         local duplicates = dofile("scripts/authorchecks/duplicates.lua")
         list[#list + 1] = {name = "Duplicates", bound = 60, check = duplicates.check}
+        local docexamples = dofile("scripts/authorchecks/docexamples.lua")
+        list[#list + 1] = {
+            name = "Doc examples",
+            -- --all-docs reaches every block, bounded only by its job.
+            bound = options.allDocs and math.huge or 60,
+            check = function(c, ctx)
+                ctx.allDocs = options.allDocs
+                return docexamples.check(c, ctx)
+            end,
+        }
     end
 
     return list

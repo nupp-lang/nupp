@@ -138,7 +138,7 @@ graph TD
 ## Tasks
 
 - [ ] `doc-examples` Run the documentation's Lua examples before review (**PHASE**)
-  - [ ] `doc-examples-check` Run each Lua example and compare its output with its claims
+  - [x] `doc-examples-check` Run each Lua example and compare its output with its claims
     - `scripts/authorchecks/docexamples.lua` finds the `lua` blocks of the pages a change adds or changes, skips `:fragment`, `:refused` and `:norun` blocks, runs the rest with `./bin/nupp run`, and compares their output with their `-->` claims, as the design says.
     - A failing block the change added or changed is a `fail`, an untouched one a `warn`, and `--all-docs` runs every page and fails on any failing block.
     - Each run is bound at 15 s, and a block that bound stops is judged as a failing block. On a PR, a merge group and the hook the row is bound at 60 s, and blocks that bound kept from running are listed as not reached. `--all-docs` has no row bound.
@@ -149,7 +149,7 @@ graph TD
     - Every `lua` block under `docs/` and in `README.md` that cannot run alone has `:norun` or `:fragment`, and `scripts/author-checks --all-docs --only "Doc examples"` passes on the PR's head.
     - The output claims in `docs/learn/language/lua-differences.md` are `-->` claims that match the core.
     - `docs/learn/tooling/documentation.md` describes `:norun` and the `-->` claims beside `:fragment` and `:refused`.
-  - [ ] `doc-examples-review-rules` Tell review what the row owns
+  - [x] `doc-examples-review-rules` Tell review what the row owns
     - `.github/review.md` lists `Doc examples` among the compiler rows, says a passing row means review does not run the examples again, and says review runs them by hand when the row failed, did not run or is missing.
   - [ ] `doc-examples-measure` Measure the check
     - The PR body gives the row's measured seconds in the hook on this repository's Mac, with `--all-docs` there, and in the PR's own `Documentation and site` job.
