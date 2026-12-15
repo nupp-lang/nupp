@@ -65,7 +65,7 @@ graph TD
 ## Tasks
 
 - [ ] `graph-regalloc-speed` Make register allocation grow linearly with code size (**PHASE**)
-  - [ ] `graph-regalloc-speed-start` Confirm the tier-up tests have landed (**MANUAL**)
+  - [x] `graph-regalloc-speed-start` Confirm the tier-up tests have landed (**MANUAL**)
     - `petieruptest` is on `core-dev`, from [#831](https://github.com/nupp-lang/nupp/pull/831), and a person confirms on the phase PR that the phase may start.
   - [ ] `graph-regalloc-speed-allocator` Allocate registers in time about linear in code size
     - `bench/jit/results.md` records the compile time of each pass for each loop `petieruptest` compiles at run time, measured on one host with the compiler running as bytecode, before and after the change.
