@@ -12,9 +12,14 @@ local function explicit(): string?
 end
 
 -- What the facts file read last holds, and its path (empty for no target).
+-- The dispatch is decoded when it is first asked for, and the bytes digested
+-- once for each digest: a build that reuses everything needs one digest and
+-- no decoding.
 local resolved: string? = nil
 local facts: string? = nil
+local decoded = false
 local dispatch: {string}? = nil
+local digested: {[any]: string} = {}
 
 local function resolve(): nil
     local path = explicit()
@@ -26,40 +31,53 @@ local function resolve(): nil
     if resolved == (path or "") then
         return
     end
-    resolved, facts, dispatch = path or "", nil, nil
-    if path == nil then
-        return
+    resolved, facts, decoded, dispatch, digested = path or "", nil, false, nil, {}
+    if path ~= nil then
+        facts = require("nupp.compiler.fs").readFile(path)
     end
-    local bytes = require("nupp.compiler.fs").readFile(path)
-    if bytes == nil then
-        return
+end
+
+local function dispatched(): {string}?
+    resolve()
+    if not decoded then
+        decoded = true
+        if facts ~= nil then
+            local codec = require("nupp.compiler.project.nativeplaincodec")
+            local ok, held = pcall(codec.decode, facts)
+            if ok and type(held) == "table" and type(held.dispatch) == "table" then
+                dispatch = held.dispatch
+            end
+        end
     end
-    local codec = require("nupp.compiler.project.nativeplaincodec")
-    local ok, held = pcall(codec.decode, bytes)
-    if ok and type(held) == "table" and type(held.dispatch) == "table" then
-        facts, dispatch = bytes, held.dispatch
-    end
+
+    return dispatch
 end
 
 export function supports(name: string, opcode: integer): boolean
     if paired() then
         return true
     end
-    resolve()
+    local names = dispatched()
 
-    return dispatch ~= nil and dispatch[opcode + 1] == name
+    return names ~= nil and names[opcode + 1] == name
 end
 
--- The immutable package identity already includes installed runtime facts.
--- An explicitly selected target may differ from the running package.
+-- The runtime code is derived for, as a key holds it: the content of its
+-- facts, however they were named. A compiler's identity does not name the
+-- runtime attached to it, so an installed one is digested too.
 export function cacheInput(digest: function(string): string): string
     if paired() then
         return "paired"
     end
-    if explicit() ~= nil then
-        resolve()
-        return facts and digest(facts) or "no-dispatch"
+    resolve()
+    if facts == nil then
+        return "no-facts"
+    end
+    local known = digested[digest]
+    if known == nil then
+        known = digest(facts)
+        digested[digest] = known
     end
 
-    return "installed"
+    return known
 end

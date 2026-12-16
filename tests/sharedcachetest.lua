@@ -39,9 +39,45 @@ function M.test_a_selection_answers_only_for_the_runtime_it_was_derived_for()
             withVariables({NUPP_CORE_SELF_BUILD_TARGET = "1"}, function()
                 test.eq(selectioncache.lookup(paths.root, parts), nil, "another runtime's dispatch misses")
             end)
+            -- A runtime named only by where it is, as an installed one is.
+            withVariables({NUPP_CORE_RUNTIME = home .. "/runtime"}, function()
+                test.eq(selectioncache.lookup(paths.root, parts), nil, "a runtime without facts misses")
+                assert(selectioncache.keep(paths.root, parts, {programs = {{codeHex = "01"}}}, {version = 9}))
+                test.eq(selectioncache.lookup(paths.root, parts).programs[1].codeHex, "01")
+            end)
+            test.eq(selectioncache.lookup(paths.root, parts).programs[1].codeHex, "00", "each has its own")
         end
     )
     os.execute("rm -rf '" .. home .. "'")
+end
+
+-- A piece's key names its runtime as the derivation reads it: as it is when it
+-- is asked for, not as it was when the process first asked.
+function M.test_kept_pieces_follow_the_runtime_they_are_derived_for()
+    local piecestore = require("nupp.core.piecestore")
+    local home = os.tmpname()
+    os.remove(home)
+    assert(fs.writeFile(home .. "/other/catalog-facts", "another runtime's facts"))
+    withVariables(
+        {NUPP_CACHE_HOME = home, NUPP_CORE_SELF_BUILD_TARGET = false, NUPP_CORE_RUNTIME_FACTS = false},
+        function()
+            piecestore.remember(paths.root, "record", {made = "here"})
+            local kept = piecestore.recall(paths.root, "record")
+            if kept == nil then
+                test.suite.skip("needs a compiler that can name itself")
+            end
+            withVariables({NUPP_CORE_RUNTIME = home .. "/other/runtime"}, function()
+                test.eq(piecestore.recall(paths.root, "record"), nil, "another runtime's facts miss")
+                piecestore.remember(paths.root, "record", {made = "there"})
+                test.eq(piecestore.recall(paths.root, "record").made, "there")
+            end)
+            withVariables({NUPP_CORE_RUNTIME_FACTS = home .. "/other/catalog-facts"}, function()
+                test.eq(piecestore.recall(paths.root, "record").made, "there", "the same facts by another name")
+            end)
+            test.eq(piecestore.recall(paths.root, "record").made, "here")
+        end
+    )
+    os.remove(home, true)
 end
 
 return M
