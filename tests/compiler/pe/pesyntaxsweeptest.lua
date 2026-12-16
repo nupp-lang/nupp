@@ -18,7 +18,8 @@ local UNSUPPORTED = {
     "owning temporary in a condition",
     -- `pcall` of a function literal whose closure takes an owner of it.
     "a transfer of an owner the function does not hold",
-    "a type test against tarray"
+    "a type test against tarray",
+    "numeric for step must be a number"
 }
 
 -- An optional call last in these is built twice, which refuses the whole
@@ -279,6 +280,58 @@ function M.statementsSayTheSameInEveryBlock()
     end
     report(refused, differing)
     assert(tried > 300, "the slice holds " .. tried .. " pairs")
+end
+
+-- A statement that makes an owner closes it before the next statement runs, in
+-- a `do` expression and in a switch's arm as anywhere: it says there what it
+-- says alone, and what the next says after it. Every place holds one such
+-- operand, an or-exit that stays among them, in one of the four surroundings.
+function M.ownersCloseBeforeTheNextStatement()
+    local refused, differing, tried = {}, {}, 0
+    local class, slices, all = sweep.CLASSES.int, {}, {}
+    local plain = sweep.ORDERED[1]
+    for g, group in ipairs(sweep.groups()) do
+        local taken = 0
+        for _, entry in ipairs(group.entries) do
+            local wanted = false
+            if group.name == "statement plain" then
+                wanted = entry.name:find("^owner") ~= nil
+            elseif group.className == "int" and entry.owner and not entry.leaves and not CONDITIONAL[group.place] then
+                taken = taken + 1
+                wanted = ALL or (taken + g) % 8 == 0
+            end
+            if wanted then
+                entry.group = group
+                all[#all + 1] = entry
+                for s = 2, #sweep.ORDERED do
+                    if ALL or group.statements or s == (g // 8 + g) % 4 + 2 then
+                        slices[s] = slices[s] or {}
+                        table.insert(slices[s], entry)
+                    end
+                end
+            end
+        end
+    end
+    for index, said in pairs(answers(all, plain, class, refused)) do
+        all[index].alone = said
+    end
+    for s, entries in pairs(slices) do
+        for index, said in pairs(answers(entries, sweep.ORDERED[s], class, refused)) do
+            local entry = entries[index]
+            if said and entry.alone then
+                tried = tried + 1
+                if said ~= entry.alone then
+                    differing[
+                        #differing + 1
+                    ] = (
+                        "%s in %s @%s: %s for %s"
+                    ):format(entry.name, entry.group.name, sweep.ORDERED[s][1], said, entry.alone)
+                end
+            end
+        end
+    end
+    report(refused, differing)
+    assert(tried > 100, "the slice holds " .. tried .. " pairs")
 end
 
 return M
