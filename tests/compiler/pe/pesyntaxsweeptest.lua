@@ -242,7 +242,6 @@ end
 
 -- A third of the kinds of statement in each kind of block, another in the next,
 -- say what they do alone.
--- base-passes: the deleted lowering built what the evaluator refused
 function M.statementsSayTheSameInEveryBlock()
     local refused, differing, tried = {}, {}, 0
     local class, alone = sweep.CLASSES.int, nil
