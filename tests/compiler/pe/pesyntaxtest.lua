@@ -114,6 +114,75 @@ function M.pluckedPathsAreReadOnce()
     test.eq(graphops.count(graphops.named(built, NAME).pluckedPath, "GetIdx"), 3)
 end
 
+-- What each named function requires, calls, reads and writes. The counts are
+-- those of a second lowering of the fixture, since deleted, which made 16
+-- library calls and 12 reads in `handled` and one call in `knownSwitch`, and
+-- the same of every other. A function with no counts here fails.
+function M.functionsCallAsRecorded()
+    local expected = {
+        add = "0 0 0 0 0",
+        aliased = "0 0 0 0 0",
+        area = "0 0 0 0 0",
+        boxed = "0 1 1 2 0",
+        checked = "0 0 1 1 0",
+        close = "0 0 0 1 0",
+        counted = "0 1 1 3 0",
+        crcStep = "0 5 0 0 0",
+        decoded = "0 4 0 0 0",
+        dedented = "0 0 0 0 0",
+        described = "0 5 0 0 0",
+        discard = "0 0 2 3 0",
+        exits = "0 0 2 1 0",
+        folded = "0 0 0 0 0",
+        generated = "0 1 1 3 0",
+        growing = "0 0 0 0 2",
+        grown = "0 0 1 2 0",
+        guarded = "0 0 0 0 0",
+        halved = "0 1 0 0 0",
+        handled = "0 7 1 4 1",
+        interpolated = "0 6 0 0 0",
+        knownSwitch = "0 0 0 0 0",
+        labelled = "0 1 0 2 1",
+        leadingZeros = "0 6 0 0 0",
+        lookup = "0 0 0 2 0",
+        named = "0 1 0 0 2",
+        namedArea = "0 0 1 0 0",
+        nestedYields = "0 0 0 0 0",
+        nextKey = "0 0 0 0 0",
+        noted = "0 1 0 0 0",
+        odds = "0 0 0 0 0",
+        operands = "0 0 5 0 0",
+        placed = "0 0 0 4 2",
+        plucked = "0 0 1 2 0",
+        pluckedPath = "0 0 1 3 0",
+        pragmas = "0 0 0 0 0",
+        reassigned = "0 0 1 0 0",
+        runs = "0 0 1 1 0",
+        safeCalled = "0 0 1 0 0",
+        safeClosed = "0 0 1 1 0",
+        safeComputed = "0 0 1 1 0",
+        safeEffects = "0 0 2 1 0",
+        safeField = "0 0 0 1 0",
+        safeKey = "0 0 0 1 0",
+        safeResults = "0 0 1 0 0",
+        safeSummed = "0 0 1 1 0",
+        shortened = "0 0 2 0 0",
+        sign = "0 0 0 0 0",
+        skipped = "0 0 1 1 0",
+        squares = "0 2 0 1 1",
+        step = "0 0 0 0 0",
+        sum = "0 0 0 2 0",
+        summed = "0 0 0 1 0",
+        tally = "0 0 0 3 0",
+        yielded = "0 0 0 0 0"
+    }
+    local graphs = graphops.named(built, NAME)
+    for name in pairs(graphs) do
+        assert(expected[name] or name:find("^<"), name .. " has no recorded counts")
+    end
+    graphops.hold(graphs, {"Require", "LibCall", "invoke", "GetIdx", "SetIdx"}, expected)
+end
+
 -- What each construct among other operands becomes.
 function M.operandsAreStagedInOrder()
     local graphs = graphops.named(built, NAME)

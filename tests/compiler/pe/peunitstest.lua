@@ -1,12 +1,12 @@
--- The runtime's native units built by the partial evaluator
--- (nupp.compiler.pe.units): every unit of the runtime's service closure is
--- lowered through `units.graph`, which the evaluator builds, verifies and
--- selects under the owned backend. Every unit runs on the backend's
--- reference interpreter, and the units of this suite's own answer what
--- their source says, worked out here. A unit the evaluator refuses is an
--- error that names it.
+-- The runtime's native units built by the partial evaluator (nupp.compiler.pe.units):
+-- every unit of the runtime's service closure is lowered through `units.graph`, which
+-- the evaluator builds, verifies and selects under the owned backend. Every unit runs
+-- on the backend's reference interpreter and answers as recorded (`ANSWERS`), and the
+-- units of this suite's own answer what their source says, worked out here. A unit the
+-- evaluator refuses is an error that names it.
 local test = require("assert")
 local paths = require("helpers.paths")
+local unitanswers = require("helpers.unitanswers")
 local graph = require("nupp.compiler.vm.graph")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
@@ -129,7 +129,7 @@ local function runtime()
     local resolved = {}
     local builtOwners = {}
     local unbuilt = {}
-    for _, owner in ipairs(owners) do
+    for number, owner in ipairs(owners) do
         local name = owner.scope.name .. "." .. owner.name
         owner.nativeABI = handlers[name] and "handler" or "leaf"
         local options = service.options(built.catalog, owner)
@@ -140,7 +140,7 @@ local function runtime()
         end
         builtOwners[#builtOwners + 1] = owner
         resolved[name] = {graph = units.graph(owner, options, profile), owner = owner, options = options}
-        resolved[name].profile = profile
+        resolved[name].profile, resolved[name].number = profile, number
         ::continue::
     end
     made = {built = built, owners = builtOwners, resolved = resolved}
@@ -257,9 +257,12 @@ local VARIANTS, POLICIES = 8, 4
 local FAILING = 4
 local FAILING_VARIANTS = {1, 5}
 
--- The steps a run is given, and the steps a unit is given where no run of it
--- ended within those: a loop over the whole image ends at its bounds.
-local FUEL, LONG_FUEL = 20000, 2000000
+-- The steps a run is given, and the steps it is given again where it did not
+-- end within those: a loop over the whole image ends at its bounds. A run that
+-- ends in neither is recorded as reaching no end. Of the runs recorded as
+-- ending only in the second, `LONG_RUNS` of a unit are made again: they take
+-- longer than all the others together.
+local FUEL, LONG_FUEL, LONG_RUNS = 20000, 200000, 2
 
 -- The memory below the stack a run left, as the bytes it changed in `base`,
 -- in address order.
@@ -277,6 +280,13 @@ local function written(bytes, base)
 
     return table.concat(changed, " ")
 end
+
+-- The helper a unit raises through, and by the machine of a unit its number in
+-- the catalog, which the third argument of that helper is. A trace has `self`
+-- for it, since a unit the runtime gains numbers those after it again; the
+-- number of another unit stays and is a difference.
+local RAISE = "nupp.runtime.core.servicescope.fail"
+local numbers = setmetatable({}, {__mode = "k"})
 
 -- What `machine` does given the arguments of `variant`, with every call it makes
 -- answering by `policy` (zero, one, an address that moves on with each call, or a word
@@ -298,6 +308,9 @@ local function behaviour(machine, variant, policy, base, fuel, status)
                 words[index] = word >= STACK and word < BYTES and "stack" or tostring(word)
             end
             local callee = import ~= 0 and machine.importNames[import] or "indirect " .. address
+            if callee == RAISE and passed[3] == numbers[machine] then
+                words[3] = "self"
+            end
             trace[#trace + 1] = callee .. "(" .. table.concat(words, ",") .. ")"
             if fails == #trace then
                 failed = true
@@ -320,14 +333,11 @@ local function behaviour(machine, variant, policy, base, fuel, status)
     end
     local word = result.word >= STACK and result.word < BYTES and "stack" or tostring(result.word)
 
-    return table.concat(
-        {
-            "status " .. result.status,
-            "result " .. word .. " " .. result.word2,
-            table.concat(trace, " "),
-            written(memory.bytes, base.bytes)
-        },
-        "\n"
+    return unitanswers.answer(
+        result.status,
+        word .. " " .. result.word2,
+        table.concat(trace, " "),
+        written(memory.bytes, base.bytes)
     ), result, failed
 end
 
@@ -335,25 +345,70 @@ local function selected(r, name, g)
     local owner = r.resolved[name].owner
     local context = r.built.session.module("nupp.runtime.core.context")
 
-    return sink.compilerGraph(g, owner.name, owner, r.resolved, owner.nativeABI == "handler" and context or nil).machine
+    local machine = sink.compilerGraph(
+        g,
+        owner.name,
+        owner,
+        r.resolved,
+        owner.nativeABI == "handler" and context or nil
+    ).machine
+    numbers[machine] = r.resolved[name].number
+
+    return machine
 end
 
--- Every unit runs: over each memory image, each set of arguments and each way
--- its callees answer, at least one run of it ends, at a return, a transfer, a
--- failed load or a trap, and no run reaches an instruction the interpreter
--- does not have. What the runtime's units answer is the language's to show:
--- every program of the suite runs on them.
-function M.everyUnitRunsToAnEnd()
+-- What the units' runs are held to, and the command that records it again:
+--
+--     NUPP_PE_RECORD_UNITS=1 ./bin/nupp test --case=peunitstest/everyUnitAnswersAsRecorded
+--
+-- The answers were recorded from the units `functiongraph` built of the same
+-- functions, a second lowering, before it was deleted. The command records a
+-- unit again where it has no answers or answers otherwise, drops one that is
+-- gone, leaves the rest as they were, and fails with the list of what it
+-- changed. What it records is what the evaluator's unit does, marked so in the
+-- file, so run it only for a unit whose source or whose callee's, layout or
+-- constants changed, and read each difference against that change first.
+local ANSWERS = paths.root .. "/tests/compiler/pe/unitanswers.txt.gz"
+local RECORD = os.getenv("NUPP_PE_RECORD_UNITS") == "1"
+
+-- The units with no recorded answer, each with why.
+local WORKED = "functiongraph refused a test written with `not`; aNegatedNilTestGuardsTheReadPastIt works its answers out"
+local UNRECORDED = {
+    [FIXTURE .. ".negatedAbsentNext"] = WORKED,
+    [FIXTURE .. ".negatedPresentNext"] = WORKED,
+    [FIXTURE .. ".twiceNegatedNext"] = WORKED,
+    [FIXTURE .. ".negatedAbsentThird"] = WORKED,
+    [FIXTURE .. ".negatedPresentParameter"] = WORKED,
+    [FIXTURE .. ".negatedAbsentParameter"] = WORKED,
+    [FIXTURE .. ".mergedNegated"] = WORKED
+}
+
+-- Every unit answers as recorded: the same status and result, the same calls
+-- with the same arguments in the same order, and the same memory, for each set
+-- of arguments and each way its callees answer, over each memory image. A
+-- failed load or a trap is an end, and a run that ends where the record's does
+-- not, or the other way about, is a difference. A unit with no record fails.
+-- A branch none of the runs reaches is not held here.
+function M.everyUnitAnswersAsRecorded()
+    local recorded = unitanswers.read(ANSWERS)
     local r = runtime()
-    local ran, endless = 0, {}
-    -- Runs that answered, runs that made a call, runs that made more than
-    -- one, and runs that left memory changed.
-    local answered, calling, several, storing = 0, 0, 0, 0
+    local differing, changed, endless, unrecorded, seen = {}, {}, {}, {}, {}
+    local ran, unended = 0, 0
+    -- Runs that made a call, runs that made more than one, and runs that left
+    -- memory changed.
+    local calling, several, storing = 0, 0, 0
     -- Runs in which a call failed while the scope's backing was not retained.
     local failing = 0
     for _, owner in ipairs(r.owners) do
         local name = owner.scope.name .. "." .. owner.name
         local machine = selected(r, name, r.resolved[name].graph)
+        local expected = recorded[name]
+        seen[name] = true
+        if UNRECORDED[name] then
+            assert(expected == nil, name .. " has a recorded answer: take it off the list of those with none")
+        elseif expected == nil then
+            unrecorded[#unrecorded + 1] = name
+        end
         -- Each run: its memory, arguments and callee policy.
         local each = {}
         for _, memory in ipairs(IMAGES) do
@@ -372,31 +427,119 @@ function M.everyUnitRunsToAnEnd()
                 end
             end
         end
-        local ended = 0
+        local ended, runs, long, difference = 0, {}, {}, nil
+        local longer = 0
         for _, run in ipairs(each) do
-            local did, result, failed = behaviour(machine, run[2], run[3], run[1], nil, status)
+            local memory, variant, policy = run[1], run[2], run[3]
+            local key = memory.name .. " " .. variant .. " " .. policy
+            local wanted = expected and expected.runs[key]
+            local did, result, failed = behaviour(machine, variant, policy, memory, nil, status)
+            local skipped = false
+            if did == nil and wanted ~= unitanswers.UNENDED then
+                longer = longer + (expected and expected.long[key] and 1 or 0)
+                skipped = longer > LONG_RUNS and expected ~= nil and expected.long[key] == true
+                if not skipped then
+                    did, result, failed = behaviour(machine, variant, policy, memory, LONG_FUEL, status)
+                    long[key] = did ~= nil or nil
+                end
+            end
             assert(result.status ~= oracle.UNSUPPORTED, name .. " holds an instruction the interpreter does not have")
+            runs[key] = did or unitanswers.UNENDED
+            if expected ~= nil and difference == nil and not skipped and runs[key] ~= wanted then
+                -- The first run of a unit that differs says how.
+                difference = (
+                    "%s(%s), callees answering by policy %d, memory of %s [%s]: expected [%s], got [%s]"
+                ):format(
+                    name,
+                    table.concat(arguments(machine.nparams[1], variant), ", "),
+                    policy,
+                    memory.name,
+                    key,
+                    wanted and unitanswers.describe(wanted, runs[key]) or "a record of this run",
+                    unitanswers.describe(runs[key], wanted or "")
+                )
+            end
             if did ~= nil then
                 ended = ended + 1
                 failing = failing + (failed and 1 or 0)
-                answered = answered + (result.status == oracle.OK and 1 or 0)
-                calling = calling + (did:find("^[^\n]*\n[^\n]*\n[^\n]") and 1 or 0)
-                local made = select(2, did:match("^[^\n]*\n[^\n]*\n([^\n]*)"):gsub("%(", ""))
+                local _, made = did:match("^[^\n]*\n[^\n]*\n([^\n]*)"):gsub("%(", "")
+                calling = calling + (made > 0 and 1 or 0)
                 several = several + (made > 1 and 1 or 0)
                 storing = storing + (did:find("\n[^\n]+$") and 1 or 0)
+            else
+                unended = unended + 1
             end
         end
-        if ended == 0 and behaviour(machine, 1, 1, IMAGES[1], LONG_FUEL) == nil then
+        if ended == 0 then
             endless[#endless + 1] = name
         end
         ran = ran + ended
+        if expected ~= nil then
+            for key in pairs(expected.runs) do
+                if runs[key] == nil then
+                    difference = difference or name .. " has a recorded run no longer made: " .. key
+                end
+            end
+        end
+        differing[#differing + 1] = difference
+        if difference or expected == nil and not UNRECORDED[name] then
+            changed[#changed + 1] = difference or name .. " had no recorded answer"
+            if RECORD then
+                for _, run in ipairs(each) do
+                    local key = run[1].name .. " " .. run[2] .. " " .. run[3]
+                    if runs[key] == unitanswers.UNENDED and not long[key] then
+                        local did = behaviour(machine, run[2], run[3], run[1], LONG_FUEL, status)
+                        runs[key], long[key] = did or unitanswers.UNENDED, did ~= nil or nil
+                    end
+                end
+            end
+            recorded[name] = {by = "evaluator", runs = runs, long = long}
+        end
     end
+    local gone = {}
+    for name in pairs(recorded) do
+        if not seen[name] then
+            gone[#gone + 1] = name
+        end
+    end
+    for name in pairs(UNRECORDED) do
+        assert(seen[name], name .. " is listed as having no recorded answer and is no unit")
+    end
+    table.sort(gone)
+    test.eq(#endless, 0, "units that ran to no end: " .. table.concat(endless, ", "))
+    if RECORD then
+        for _, name in ipairs(gone) do
+            recorded[name] = nil
+            changed[#changed + 1] = name .. " is gone"
+        end
+        if #changed > 0 then
+            unitanswers.write(ANSWERS, recorded)
+            error("recorded " .. #changed .. " units again; read each change:\n" .. table.concat(changed, "\n"), 0)
+        end
+    end
+    local problems = {}
+    if #differing > 0 then
+        problems[
+            1
+        ] = #differing .. " units do not answer as recorded:\n" .. table.concat(
+            differing,
+            "\n",
+            1,
+            math.min(#differing, 20)
+        )
+    end
+    if #unrecorded > 0 then
+        problems[#problems + 1] = "units with no recorded answer: " .. table.concat(unrecorded, ", ")
+    end
+    if #gone > 0 then
+        problems[#problems + 1] = "recorded units that are gone: " .. table.concat(gone, ", ")
+    end
+    assert(#problems == 0, table.concat(problems, "\n"))
     print(
         (
-            "peunitstest: %d units over %d runs that ended; %d answered, %d made a call, %d changed memory"
-        ):format(#r.owners, ran, answered, calling, storing)
+            "peunitstest: %d units over %d runs that ended and %d that did not; %d made a call, %d changed memory"
+        ):format(#r.owners, ran, unended, calling, storing)
     )
-    test.eq(#endless, 0, "units that ran to no end: " .. table.concat(endless, ", "))
     -- A scoped unit is run past its first status check: a run that makes a
     -- call often makes another.
     assert(storing > 0, "no run changed memory")
