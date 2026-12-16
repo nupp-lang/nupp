@@ -10,7 +10,7 @@ describes `io.gamepad` and the audio output device, which are built on SDL3
 and need no window. This spec writes the designs DS-6 and DS-7 of its
 [device track](../../design/graphics/graphics-surface/device-surface.md#milestones)
 start with. The `io.gamepad` build and the windowless pump are the
-`device-gamepad` phase of the [device track](device-track.md) spec, which
+`device-gamepad` phase of the [device track](../../todo/graphics/device-track.md) spec, which
 waits on this one; the audio build is scheduled once its design lands.
 
 <!-- task-graph -->

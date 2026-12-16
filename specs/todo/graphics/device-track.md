@@ -79,7 +79,7 @@ needs the track before GG-7.
   driver waits, and `device-window-run` records what a bare `nupp run`
   process does on macOS.
 - DS-6 is the phase `device-gamepad`. It waits on the
-  [device pads and audio](device-pads-audio.md) spec, which writes the
+  [device pads and audio](../../done/graphics/device-pads-audio.md) spec, which writes the
   gamepad and audio designs, and it builds the windowless pump with
   `io.gamepad`. It comes after `device-minimal-window` because the pump's
   test needs the frame loop; the list form also makes it wait on
