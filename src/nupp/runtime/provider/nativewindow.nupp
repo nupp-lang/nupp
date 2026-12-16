@@ -207,7 +207,7 @@ local function sourcefor(tag: integer, handle: voidptr, title: string): (surface
 end
 
 -- Creates, reads and registers the window once video is running.
-local function build(options: types.OpenOptions): Native
+local function build(options: types.OpenOptions): (Native?, any, boolean)
     local tag = platformtag(video.currentdriver())
     local title = options.title ?? "Nupp"
     -- On Windows and X11 SDL3's units are device pixels, so a logical request is
@@ -226,6 +226,9 @@ local function build(options: types.OpenOptions): Native
     if handle == nil then
         error("io.window: SDL3 could not create a window: " .. sdl.lasterror(), 0)
     end
+    -- What a failure after the source exists has to undo, in reverse order.
+    local view: voidptr? = nil
+    local registration: surfaces.Registration? = nil
     local ok, window = pcall(function(): Native
         local pixelWidth, pixelHeight = video.pixelsize(handle)
         local scale = video.displayscale(handle)
@@ -248,14 +251,16 @@ local function build(options: types.OpenOptions): Native
             deadline = now,
             last = now
         )
-        local source, view = sourcefor(tag, handle, title)
-        made.registration = surfaces.register(source, {
-            destroyView = view ~= nil and (|| -> video.destroymetalview(view)) or nil,
+        local source, metal = sourcefor(tag, handle, title)
+        view = metal
+        registration = surfaces.register(source, {
+            destroyView = metal ~= nil and (|| -> video.destroymetalview(metal)) or nil,
             destroyWindow = || -> do
                 video.destroywindow(handle)
                 sdlruntime.release(sdl.INIT_VIDEO)
             end,
         })
+        made.registration = registration
         made.unroute = sdlruntime.route(sdl.EVENT_WINDOW_FIRST, sdl.EVENT_WINDOW_LAST, function(event: sdl.Event): nil
             if event.window.windowID as integer == made.id then
                 made:handle_event(sdl.eventtype(event))
@@ -265,19 +270,35 @@ local function build(options: types.OpenOptions): Native
         return made
     end)
     if not ok then
+        if registration ~= nil then
+            -- The registry destroys the view, then the window, and releases the
+            -- video subsystem once, so the caller must not release it again.
+            registration:unregister()
+
+            return nil, window, true
+        end
+        if view ~= nil then
+            video.destroymetalview(view)
+        end
         video.destroywindow(handle)
         error(window, 0)
     end
 
-    return window
+    return window, nil, false
 end
 
 local function open(options: types.OpenOptions): affine(types.Window, types.close)
     sdlruntime.acquire(sdl.INIT_VIDEO)
-    local ok, window = pcall(build, options)
+    local ok, window, problem, released = pcall(build, options)
     if not ok then
         sdlruntime.release(sdl.INIT_VIDEO)
         error(window, 0)
+    end
+    if window == nil then
+        if not released then
+            sdlruntime.release(sdl.INIT_VIDEO)
+        end
+        error(problem, 0)
     end
 
     return @unsafe own.adopt<affine(types.Window, types.close)>(window)
