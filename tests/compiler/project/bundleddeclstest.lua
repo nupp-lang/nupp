@@ -942,6 +942,38 @@ function M.movedPrivateBundledSourcesKeepFileAndTreePrivacyDistinct()
     assert(ok, problem)
 end
 
+-- A test build's key lists every carried file, and the first build in a fresh
+-- checkout writes this cache: counted as carried, it moved the key of the build
+-- that wrote it, which was then never reused.
+function M.aBuildCacheUnderTheLibraryIsNotCarried()
+    local fs = require("nupp.compiler.fs")
+    local bundled = require("nupp.compiler.bundled")
+    local root = os.tmpname()
+    os.remove(root)
+    local original = bundled.sourceDirectory
+    local originalEmbedded = package.preload["nupp.embedded"]
+    local ok, problem = pcall(function()
+        assert(fs.writeFile(root .. "/src/kept/init.nupp", "return 1\n"))
+        assert(fs.writeFile(root .. "/src/.nupp/build/cache/type-functions.buf", "cache"))
+        package.preload["nupp.embedded"] = nil
+        bundled.sourceDirectory = function()
+            return root .. "/src"
+        end
+        local originalDir = bundled.moduleDir
+        bundled.moduleDir = function()
+            return root .. "/src/nupp/compiler"
+        end
+        local listed, found = pcall(require("nupp.compiler.bundledlist").list, "/")
+        bundled.moduleDir = originalDir
+        assert(listed, found)
+        testAssert.eq(table.concat(found, "\n"), "/kept/init.nupp")
+    end)
+    package.preload["nupp.embedded"] = originalEmbedded
+    bundled.sourceDirectory = original
+    os.remove(root, true)
+    assert(ok, problem)
+end
+
 function M.retiredUtilRootIsNotCarriedButItsPrivateOwnersRemain()
     local env = envMod.new("/private/tmp/nupp-retired-util-consumer", {
         memoryOnly = true,
