@@ -3063,6 +3063,14 @@ local function loopWrites(ev: any, s: any): any
     return out
 end
 
+-- Whether anything has written core variable `n`, so a block here can read
+-- it. A foreign function nothing holds as a value has its declaration and no
+-- write, and neither has a binding the module holds that the core form does not
+-- declare: each use of one is the profile's read of it.
+local function written(ev: any, n: integer): boolean
+    return ev.slots[n] ~= nil and not ev.unvalued[n]
+end
+
 -- Whether every variable a loop reads from outside it is known, so the loop
 -- computes entirely at evaluation time.
 local function static(ev: any, s: any): boolean
@@ -3078,6 +3086,9 @@ local function static(ev: any, s: any): boolean
     for _, n in ipairs(facts.outside) do
         -- A capture is a cell or value the function's entry read: unknown.
         if ev.tagged and captured(ev, n) then
+            return false
+        end
+        if not written(ev, n) then
             return false
         end
         local x = read(ev, varSlot(ev, n))
@@ -3456,7 +3467,7 @@ local function knownLoop(ev: any, s: any): boolean
     end
     for _, n in ipairs(loopFacts(ev, s.desugared[2]).outside) do
         if not bound[n] then
-            if ev.tagged and captured(ev, n) or not isKnown(read(ev, varSlot(ev, n))) then
+            if not written(ev, n) or ev.tagged and captured(ev, n) or not isKnown(read(ev, varSlot(ev, n))) then
                 return false
             end
         end
@@ -4242,7 +4253,7 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.nullTests, ev.writtenNots = {}, {}
     ev.rolled, ev.planned, ev.regions = {}, {}, {}
-    ev.wanted = {}
+    ev.wanted, ev.unvalued = {}, {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     local b = builder.new(g, {

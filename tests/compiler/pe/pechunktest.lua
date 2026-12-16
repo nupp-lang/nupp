@@ -338,6 +338,67 @@ function M.moduleInstancesRunToTheirRecordedAnswers()
     test.eq(#differing, 0, table.concat(differing, "\n"))
 end
 
+-- Code at a module's top level that calls a foreign function, by its shape, and
+-- what it adds to `out`. Nothing holds the function as a value, so a loop that
+-- asks whether it can run at build time must not read one.
+local FOREIGN = {
+    {"a numeric for", "for i = 1, 2 do add(abs(-i)) end", "1 2"},
+    {"a for that never runs", "for i = 1, 0 do add(abs(-i)) end add(abs(-7))", "7"},
+    {"a step", "for i = 3, 1, -2 do add(abs(-i)) end", "3 1"},
+    {"a limit it gives", "for i = 1, abs(-2) do add(i) end", "1 2"},
+    {"nested loops", "for i = 1, 2 do for j = 1, 2 do add(abs(-i * 10 - j)) end end", "11 12 21 22"},
+    {"an if in a loop", "for i = 1, 3 do if i == 2 then add(abs(-i)) end end", "2"},
+    {"after a continue", "for i = 1, 3 do if i == 2 then continue end add(abs(-i)) end", "1 3"},
+    {"after a break", "for i = 1, 3 do if i == 2 then break end add(abs(-i)) end", "1"},
+    {"after an if", "if #out > 0 then add(0) end for i = 1, 2 do add(abs(-i)) end", "1 2"},
+    {"first in an arm", "if #out > 0 then add(abs(-9)) end for i = 1, 2 do add(abs(-i)) end add(abs(-5))", "1 2 5"},
+    {
+        "a goto past a loop",
+        "do if #out > 0 then goto done end for i = 1, 2 do add(abs(-i)) end ::done:: end add(abs(-3))",
+        "1 2 3"
+    },
+    {"a goto out of a loop", "do for i = 1, 3 do add(abs(-i)) if i == 2 then goto done end end ::done:: end", "1 2"},
+    {"a while", "local n = 0 while n < 2 do n = n + 1 add(abs(-n)) end", "1 2"},
+    {"a repeat", "local n = 0 repeat n = n + 1 for i = 1, 2 do add(abs(-n * 10 - i)) end until n == 2", "11 12 21 22"},
+    {"a generic for", "for _, v in ipairs({-4, -5}) do for i = 1, 1 do add(abs(v as int32)) end end", "4 5"},
+    {"a closure", "for i = 1, 2 do local f = function(): any return abs(-i) end add(f()) end", "1 2"},
+    {"a loop in a closure", "local f = function(): nil for i = 1, 2 do add(abs(-i)) end end f()", "1 2"},
+    {"a loop in a function", "local function f(): nil for i = 1, 2 do add(abs(-i)) end end f()", "1 2"},
+    {"two functions", "for i = 1, 2 do add(abs(-i)) add(toupper(96 + i)) end", "1 65 2 66"},
+    {"a loop that leaves the module", "if abs(-1) == 1 then for i = 1, 2 do add(abs(-i)) end end", "1 2"}
+}
+
+function M.aForeignFunctionIsCalledFromEveryShapeOfTopLevelCode()
+    local differing = {}
+
+    local function check(name, text, expected)
+        local answer = moduleRan({
+            name = "foreignShapes",
+            prelude = [[
+cdef function abs(n: int32): int32
+cdef function toupper(n: int32): int32
+local out: {string} = {}
+local function add(value: any): nil
+    out[#out + 1] = tostring(value)
+end
+]]
+            .. text
+            .. "\n",
+            text = "return table.concat(out, ' ')"
+        })
+        if answer ~= "string:" .. expected then
+            differing[#differing + 1] = name .. ": " .. answer .. " for " .. expected
+        end
+    end
+
+    for _, shape in ipairs(FOREIGN) do
+        check(shape[1], shape[2], shape[3])
+        -- The same past a return the module might have taken.
+        check(shape[1] .. ", after a return", "if #out > 0 then return nil end\n" .. shape[2], shape[3])
+    end
+    test.eq(#differing, 0, table.concat(differing, "\n"))
+end
+
 -- A script's `...` is the command's arguments, which its initializer reads
 -- from the copy its opening makes.
 function M.aScriptReadsItsArguments()
