@@ -215,6 +215,7 @@ local function operandsAnswerAlike(className, surroundings, spread, stride)
 end
 
 -- Integers: every place that takes one, in one of three surroundings.
+-- base-passes: the deleted lowering built what the evaluator refused
 function M.integersAnswerAlikeWhereverTheyStand()
     local tried = operandsAnswerAlike("int", {module = true, topLoop = true, ["function"] = true}, 3, 48)
     assert(tried > 250, "the slice holds " .. tried .. " pairs")
