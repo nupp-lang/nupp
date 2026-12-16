@@ -36,8 +36,11 @@ adding one, not a target:
 - The nightly run has no extended form of a check. One that needs it to
   be useful does not fit this spec.
 - The checks run beside each other after `build-linux`, each in a leg of
-  its own, and only when a change touches the compiler, the runtime or
-  the tests they read.
+  its own that `required-ci` waits on, and only when a change touches the
+  compiler, the runtime or the tests they read.
+- Each check is one file under `tests/compiler/checks/`, which holds its
+  command, its floor and the paths that select it. CI makes a leg of each
+  file, so adding a check edits no shared list.
 
 Times today, from merge queue run
 [49553287922](https://github.com/nupp-lang/nupp/actions/runs/49553287922):
@@ -61,7 +64,8 @@ removes. The random programs below replace the job.
 
 - The nightly run's macOS core guest legs fail because
   `tests/core/guests/inventory.json` lacks cases that pass, such as
-  `guest:peCasts:normal`, and because `unit:harness` fails. Those legs
+  `guest:peCasts:normal`, because `unit:harness` fails, and because cases
+  it does list, such as `guest:loaddataprobe`, went missing. Those legs
   are the only place CI runs the whole guest catalog, `loadhostile`
   included.
 - `pedifferentialtest` starts at seed 1 in every run, so CI has only ever
@@ -80,7 +84,8 @@ gains:
   a call;
 - `uint64` values and literals above the largest int64;
 - native units whose variables and fields are 8 to 64 bits wide, signed
-  and unsigned, and are written from more than one width.
+  and unsigned, and are written from more than one width, or as a Boolean
+  and then an integer through `and` and `or`.
 
 The Lua twin renders an owner as a `<close>` local whose `__close` logs
 the same id, and a move clears its flag. Lua then says independently
@@ -94,8 +99,8 @@ listed as refused. A fault raised inside the compiler always fails.
 
 On a pull request the first seed comes from the head commit, so each push
 runs new programs, and the report prints it. A merge group runs the
-committed corpus and the pull request's own seed, so the queue never
-fails on a program the pull request did not run. A failure is shrunk and
+committed corpus only, so the queue never fails on a program the pull
+request did not run. A failure is shrunk and
 printed as a corpus file. An old bug a new seed finds is fixed or is
 skipped with a written reason, as `differentialskips.lua` does today.
 
@@ -108,13 +113,15 @@ in [#781](https://github.com/nupp-lang/nupp/pull/781) and the faults in
 
 ### Each pass, before and after
 
-The check makes small random native graphs, runs each with
-`graphrun.lua`, applies one pass of the graph stage, or the owned
-backend's rewrite of a native graph, and runs it again. The answer and
-the memory must match. The graphs include blocks that branch to
-themselves, a store after the load a pass carries, and words with bits
-set above a mask. Both miscompiles of #781 that were found only by
-reading have those shapes. Seeds work as they do for programs.
+The check makes small random native graphs and runs each with
+`graphrun.lua`. For the graph stage it applies one pass and runs the
+graph again. The owned backend's rewrites happen inside lowering and
+leave machine IR, so for those it lowers the graph and runs the result
+with `src/nupp/compiler/s0/oracle.nupp`. The answer and the memory must
+match. The graphs include blocks that branch to themselves, a store after
+the load a pass carries, and words with bits set above a mask. Both
+miscompiles of #781 that were found only by reading have those shapes.
+Seeds work as they do for programs.
 
 ### Warm against cold
 
@@ -130,9 +137,12 @@ import, at one to three modules' distance from the reader. Both bugs of
 `loadhostile` alters one chunk, so it says nothing of an opcode that
 chunk lacks, and it runs only on the nightly Mac. A suite on Linux loads
 chunks that between them hold every opcode `chunkadmission` admits. For
-each operand it tries the values just inside and just outside its bound.
-Each altered chunk is refused, or it runs and the program goes on. An
-admitted opcode with no chunk fails by name, so a new opcode cannot land
+each operand whose bound admission can check, the value one past it must
+make `load` answer nil and "bad binary format". A chunk with the value
+just inside must load. It then runs in a child process, where it may
+finish, raise, or end as an invalid program, and nothing else: memory
+on both sides of the stacks and arrays it was given holds a pattern that
+must be unchanged. An admitted opcode with no chunk fails by name, so a new opcode cannot land
 without one. The forged heap header of
 [#796](https://github.com/nupp-lang/nupp/pull/796) was such an opcode.
 
@@ -157,7 +167,8 @@ check most likely not to fit, and the first task is to find out.
 
 ### Smaller rows
 
-These join `scripts/author-checks`, need no compiler and take seconds:
+These join `scripts/author-checks` and need no compiler. Each has a bound
+of 60 s in its runner, as every check here does:
 
 - **Processes.** A test line the change adds that calls `os.execute` or
   `io.popen` needs `-- process: REASON` above it.
@@ -173,27 +184,56 @@ These join `scripts/author-checks`, need no compiler and take seconds:
 Before review ends, the bugs go back. Each of these is put into a scratch
 branch alone, and the named check must fail: one each from #720, #728,
 #796, #806 and #814, and the two stale checks of #808 and three
-miscompiles of #781. A check that misses its bug is not done.
+miscompiles of #781. When the branch check landed, the untested branches
+of #831 and #852 go back too. A check that misses its bug is not done.
 
-After that a PR that changes only the compiler, the runtime, build
-tooling and their tests needs no review. A review stays required for:
+After that a workflow posts `review` as passed, with "No review needed",
+on a PR whose every changed path, both names of a rename included, is on
+a list of paths that need none: the compiler, the runtime, build tooling
+and their tests. A path on no list needs a review. These need one even
+where they sit under a listed folder:
 
-- a change to a check itself: `scripts/authorchecks/`, the generators,
-  the skip lists, the floors, the classifier or `compiler.yml`. Six of
-  the last 21 findings were faults in new checks;
-- a change to what the loader admits from a chunk a program made;
-- a spec PR, and a PR that opens a one-way door.
+- what decides a PR may land: `.github/`, `.githooks/`,
+  `scripts/author-checks`, `scripts/author-checks.lua`,
+  `scripts/authorchecks/`, `tests/compiler/checks/`, the generators,
+  `graphrun.lua`, the corpus, the skip lists and the pin of the reference
+  Lua. Six of the last 21 findings were faults in new checks;
+- what the loader admits from a chunk a program made: `chunkadmission`,
+  `guestloader`, `chunkopcodesgen` and the handlers of an opcode that
+  indexes memory;
+- surfaces the `Doors` row cannot see: command line flags, `nupp.lua`
+  keys, and the image, snapshot and bundle formats;
+- `AGENTS.md`, `nupp.lua`, specs other than a phase PR's ticks, and every
+  other path.
 
-The ruleset keeps its `review` context, so it does not change. A workflow
-posts `review` as passed, with "No review needed" and the reason, when no
-changed path is on that list and the `Doors` row flagged nothing. The
-list is read from the base commit, so a PR cannot take itself off it.
+A PR also needs a review when the door finder finds any public change,
+named or not, or when its body has `## One-way doors`. The `Doors` row
+itself passes a door that is named, so its result is not enough.
+
+The workflow decides whether code lands without a reader, so a PR must
+not be able to change its answer:
+
+- It runs from the base branch's copy, on `pull_request_target`, with
+  `statuses: write` and read access to contents and pull requests, and no
+  secrets. It reads the PR's file list and text through the API and never
+  checks out or runs the PR's code.
+- It acts only on a PR into `core-dev`, from a branch of this repository.
+  A fork's PR needs a review.
+- It decides again when the head, the base or the body changes. When the
+  answer changes to needing a review, it posts `review` as pending over
+  its own earlier pass.
+- It never replaces a `review` a reviewer posted on that commit.
+- A status belongs to a commit, so it posts nothing when another open PR
+  has the same head.
+
+The ruleset keeps its `review` context and does not change.
 
 What these checks do not catch reliably: the missing collector root and
 the Windows stack memory of
 [#775](https://github.com/nupp-lang/nupp/pull/775), the library pin of
 #781, a false claim in prose or a benchmark write-up, and a task that was
-the wrong one to build.
+the wrong one to build. When the branch check does not fit in 60 s, they
+also miss most behavior no test holds, and review ends all the same.
 
 ### Doors this spec opens
 
@@ -247,15 +287,15 @@ graph TD
 
 - [ ] `compiler-checks-ready` Make the checks that exist run, vary and fit (**PHASE**)
   - [ ] `compiler-checks-nightly` Make the nightly core guest legs pass
-    - `tests/core/guests/inventory.json` lists every guest case that passes, and `unit:harness` passes or is listed with its reason.
+    - `tests/core/guests/inventory.json` lists every guest case the harness runs, no listed case is missing from a run, and `unit:harness` and `guest:harness` pass.
     - The eight `macOS arm64 / core guests` legs pass on a dispatched run, linked from the PR body.
   - [ ] `compiler-checks-seeds` Run new programs and the reference interpreter
-    - On a pull request `pedifferentialtest` takes its first seed from the head commit and prints it. A merge group runs the committed corpus and the pull request's seed.
-    - CI sets `NUPP_LUA_REFERENCE` to a Lua 5.5 pinned by digest, and the suite fails in CI when the reference does not run.
+    - On a pull request `pedifferentialtest` takes its first seed from the head commit and prints it. A merge group runs the committed corpus.
+    - The Linux arm64 leg sets `NUPP_LUA_REFERENCE` to a Lua 5.5 pinned by digest, and fails when the reference does not run. Other hosts skip it, as today.
   - [ ] `compiler-checks-limit` Hold a check to 60 s of wall time
     - One runner starts each check, stops it at 60 s from the start of its command, prints what it did not reach, and fails it under its floor of cases.
-    - The checks run in legs after `build-linux`, `required-ci` requires them, and `cichangeclassifiertest` and `.github/ci-coverage.json` cover them.
-    - The random programs run in the first leg, the `Differential` job is removed, and every chunk, module instance and graph-stage program it ran still runs in `pechunktest` or `pegraphstagetest`.
+    - CI makes one leg after `build-linux` of each file under `tests/compiler/checks/`, and `required-ci` requires every leg the change selects. `cichangeclassifiertest` and `.github/ci-coverage.json` cover the job, and a test adds a check by adding a file alone.
+    - The random programs run in the first leg, the `Differential` job is removed, and every chunk, module instance and graph-stage program it ran still runs in `pechunktest` or `pegraphstagetest`. `pedifferentialtest` leaves the ordinary lanes on Linux arm64, and `.github/review.md` names the new legs in place of the job.
     - A test covers the stop, the list and the floor in process, with a stand-in clock.
     - The PR body gives the leg's time in three CI runs, each at most 60 s.
 - [ ] `compiler-checks-generated` Compare generated programs, graphs, edits and chunks (**PHASE**)
@@ -264,28 +304,32 @@ graph TD
       - `generator.lua` makes each construct the design lists, and the Lua twin logs the same closes in the same order.
       - A fault inside the compiler fails, and a refusal fails unless its construct is listed as refused.
       - The PR body gives the check's time in three CI runs, each at most 60 s, and the number of programs each ran.
+      - It is a file under `tests/compiler/checks/`, and its leg is required.
     - [ ] `compiler-checks-passes` Run random graphs before and after each pass
-      - Every pass `graphpasses` runs and the owned backend's native graph rewrites are each applied alone, on graphs of the shapes the design lists.
+      - Every pass `graphpasses` runs is applied alone, and the owned backend's lowering is compared through its oracle, on graphs of the shapes the design lists.
       - The PR body gives the check's time in three CI runs, each at most 60 s, and the number of graphs each ran.
+      - It is a file under `tests/compiler/checks/`, and its leg is required.
     - [ ] `compiler-checks-warm` Compare a warm check with a fresh one after random edits
       - Each kind of edit the design lists runs at one, two and three modules' distance, in process.
       - The PR body gives the check's time in three CI runs, each at most 60 s, and the number of edits each ran.
+      - It is a file under `tests/compiler/checks/`, and its leg is required.
     - [ ] `compiler-checks-hostile` Load altered chunks that hold every admitted opcode
       - The suite reads the admitted opcodes from the generated opcode table and fails by name on one no chunk holds.
-      - Each operand is tried at its bound and one past it, on Linux.
+      - One past each bound admission checks is refused as a bad binary format, and a chunk at the bound loads and ends in one of the ways the design lists with the guard patterns unchanged, on Linux.
       - The PR body gives the check's time in three CI runs, each at most 60 s.
+      - It is a file under `tests/compiler/checks/`, and its leg is required.
 - [ ] `compiler-checks-change` Check what a change adds and deletes (**PHASE**)
   - [ ] `compiler-checks-reach` Fail a changed branch no test takes
     - The PR body gives the time to compile and run `src/nupp/compiler/pe/evaluate.nupp` and `src/nupp/compiler/s0/allocate.nupp` with counters. When either cannot fit in 60 s, the check is not added, and the design records the times.
     - When it fits, `authorcheckstest` covers a side no case took, both markers and a change with no branch, and three CI runs take at most 60 s each.
   - [ ] `compiler-checks-rows` Add the processes, exports, deleted names and deleted cases rows
     - `authorcheckstest` covers each row with a fixture that passes, one that fails and one whose problem is on the base.
-    - The PR body gives each row's seconds.
+    - The PR body gives each row's time in three CI runs, each at most 60 s.
 - [ ] `compiler-checks-end-review` Prove the checks and stop requiring review (**PHASE**)
   - [ ] `compiler-checks-old-bugs` Put the old bugs back
-    - `docs/evidence/compiler-checks/README.md` lists each bug the design names, the branch that puts it back, the check that failed, its seed and its seconds.
+    - `docs/evidence/compiler-checks/README.md` lists each bug the design names, the patch that puts it back, kept beside the list, the check that failed, its seed and its seconds.
     - Every listed bug fails its check in at least nine of ten runs with different seeds.
   - [ ] `compiler-checks-review-paths` Require review only where the design keeps it
-    - A workflow passes `review` on a PR that changes none of the reviewed paths and whose `Doors` row flagged nothing, and reads the list from the base commit.
-    - A test covers a compiler-only change, each kind of reviewed path, and a PR that edits the list.
+    - The workflow passes `review` only as the design says: from the base's copy, on listed paths alone, with no public change found and no doors heading, and never over a reviewer's status.
+    - A test of its decision covers a compiler-only change, each kind of reviewed path, a path on no list, a rename out of a reviewed path, an edit to the workflow itself, a named door, a fork, another base branch, a shared head, and an edited body.
     - `AGENTS.md` and `.github/review.md` say which PRs need a review.
