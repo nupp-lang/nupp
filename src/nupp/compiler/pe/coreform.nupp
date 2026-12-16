@@ -1735,9 +1735,14 @@ local function statement(st: any, out: {any}, stat: any): nil
         return
     elseif kind == "localStmt" then
         locals(st, out, stat)
-    elseif kind == "assignStmt" and #stat.targets == 1 and onlyChosen(stat.exprs) then
+    elseif kind == "assignStmt"
+        and #stat.targets == 1
+        and onlyChosen(stat.exprs)
+        and not stat.exprs[1].fillsConstructorField
+    then
         -- `x = switch ... end` or `x = do ... end`: the target's place, held
-        -- from before its statements run, then they, then the write.
+        -- from before its statements run, then they, then the write. An owner
+        -- a constructor stores passes from the expression as a value.
         local chosen = onlyChosen(stat.exprs)
         whenPresent(st, out, stat.targets[1], function(into: {any}, node: any, receiver: any): nil
             local target = place(st, into, node, true, true, receiver)

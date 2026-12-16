@@ -202,9 +202,9 @@ local function chosen(node: any): boolean
 end
 
 -- Adds to `handed` the `do` and `switch` expressions checked `node`, a call,
--- always takes the owners of. A resume takes its own only where it can run.
+-- always takes the owners of, or releases where it cannot.
 local function hands(node: any, handed: {[any]: boolean}): nil
-    if node.kind ~= "call" and node.kind ~= "methodCall" or node.coroutineIntrinsic ~= nil then
+    if node.kind ~= "call" and node.kind ~= "methodCall" then
         return
     end
 
@@ -609,7 +609,7 @@ end
 --- The parameters function body `body` takes, each held from its entry: the checker has
 --- the body discharge them, so a raise before that is what releases one, or a return
 --- past an operand that moves one and did not run. `params` are its parameters and
---- `value` reads one by index.
+--- `value` reads one by index. The fields a constructor fills hold nothing yet.
 export function parameters(ev: any, body: any, params: {any}, value: function(integer): integer): nil
     for _, owner in ipairs(body.takenParameters or {}) do
         for index, param in ipairs(params) do
@@ -627,6 +627,10 @@ export function parameters(ev: any, body: any, params: {any}, value: function(in
                 break
             end
         end
+    end
+    for _, held in ipairs(body.constructorFields or {}) do
+        local none = ev.cleanups.profile.missingLocal(ev.ctx, body, nil)
+        register(ev, held.target, held, held.type, none, true)
     end
 end
 
@@ -1061,10 +1065,8 @@ export function ret(ev: any, node: any, falling: boolean, value: integer?): nil
             -- A record the body takes apart is discharged field by field, which
             -- the checker has every return do, and not by its own cleanup.
             builder.write(ev.b, entry.flag, {known = true, value = false})
-        elseif entry.owner.stored then
-            -- What a constructor put in its instance is the instance's once the
-            -- constructor returns. Until then a raise leaves no instance to
-            -- close it.
+        elseif entry.owner.constructorField then
+            -- What a constructor stored is the instance's once it returns.
             builder.write(ev.b, entry.flag, {known = true, value = false})
         end
     end
@@ -1116,10 +1118,27 @@ local function moves(
     elseif reinit ~= nil then
         reinits[functioncleanup.source(node)] = false
     elseif node.fillsConstructorField then
-        reinits[functioncleanup.source(node)] = false
+        local held = node.fillsConstructorField
+        if held.type ~= nil then
+            into[held], refilled[held] = true, true
+        end
+        reinits[functioncleanup.source(node)] = held.type ~= nil and held or false
     end
     for _, child in ipairs(node.kind == "block" and node.stats or node) do
         moves(child, into, refilled, reinits, chosen, drops)
+    end
+end
+
+-- Calls `visit` for each fresh owner call `node` gives what it calls.
+local function eachGiven(node: any, visit: function(any): nil): nil
+    local exprs = node.args and node.args.exprs or {}
+    local taken = modes(node) or {}
+    for index, argument in ipairs(exprs) do
+        local source = functioncleanup.source(argument)
+        local spreading = index == #exprs and graph.coreLibraryCall(node) and graph.spreadsLast(node)
+        if source and freshOwner(source) and not spreading and taken[index] == "takes" then
+            visit(source)
+        end
     end
 end
 
@@ -1218,6 +1237,23 @@ export function start(ev: any, profile: any, owner: any, unit: boolean?): nil
                 end
             end
         end
+    end
+    -- Before a call sure to raise without taking anything: the fresh owners it
+    -- was made for have no other holder, and are released. One a name holds
+    -- stays its own.
+    ctx.refuseCall = function(node: any): nil
+        eachGiven(node, function(source: any): nil
+            local entry = state.byOwner[source.statementOwner or source]
+            if entry ~= nil and builder.reachable(b) then
+                drop(ev, entry, node)
+            end
+        end)
+    end
+    -- Where the ways past the two above meet.
+    ctx.settleCall = function(node: any): nil
+        eachGiven(node, function(source: any): nil
+            settled(ev, source)
+        end)
     end
     -- A closure that takes a capture: what the capture's cleanup is, and
     -- the owner it takes, which is the closure's from here.

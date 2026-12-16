@@ -2673,6 +2673,12 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 cleanupToken(owner.body, taken.type, taken.token or cst.firstToken(node) or cst.firstToken(owner.body))
             end
         end
+        -- A constructor releases what it stored where it raises.
+        if node == owner.body.body and owner.body.constructorFields then
+            for _, held in ipairs(owner.body.constructorFields) do
+                cleanupToken(held.target, held.type, cst.firstToken(held.target))
+            end
+        end
         if functioncleanup.freshOwner(node) then
             local anchor = need(cst.firstToken(node), "temporary cleanup lacks a source anchor")
             cleanupToken(node, node.inferredType, anchor)

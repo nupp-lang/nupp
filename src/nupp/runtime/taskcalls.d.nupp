@@ -22,7 +22,8 @@ local record taskcalls
     --- The running task, or nil.
     current: function(): any
 
-    --- A task's record, and setting it to `record`.
+    --- A task's record, and setting it to `record`. Setting a function's to a
+    --- coroutine it holds says that calling the function resumes that one.
     data: function(task: any): any
 
     setdata: function(task: any, record: any): any

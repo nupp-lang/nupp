@@ -150,6 +150,33 @@ local record Opened
         close(self.h)
     end
 end
+-- Ones whose constructors raise once they have stored theirs.
+local record StoresFresh
+    h: affine(H, close)
+    constructor(self): affine(StoresFresh, StoresFresh.fin)
+        self.h = open(1)
+        fail("stored")
+    end
+    function fin(takes self): nil
+        close(self.h)
+    end
+end
+local record StoresLocal
+    a: affine(H, close)
+    b: affine(H, close)
+    constructor(self): affine(StoresLocal, StoresLocal.fin)
+        do
+            local o = open(1)
+            self.a = o
+        end
+        self.b = do yield open(2) end
+        fail("stored")
+    end
+    function fin(takes self): nil
+        close(self.a)
+        close(self.b)
+    end
+end
 local record Moved
     h: affine(H, close)
     constructor(self): affine(Moved, Moved.fin)
@@ -229,9 +256,61 @@ function M.anOwnerGivenToACoroutineClosesOnce()
         {
             "dies",
             co .. "for i = 1, 2 do say(coroutine.resume(co, open(i))) end",
-            "o1 u1 c1 true 1 o2 false cannot resume dead coroutine c2"
+            "o1 u1 c1 true 1 o2 c2 false cannot resume dead coroutine"
         },
-        {"wrapped", "local w = coroutine.wrap(eat) say(w(open(1)))", "o1 u1 c1 1"}
+        {"wrapped", "local w = coroutine.wrap(eat) say(w(open(1)))", "o1 u1 c1 1"},
+        {"wrappedProtected", "local w = coroutine.wrap(eat) say(pcall(w, open(1)))", "o1 u1 c1 true 1"},
+        {"wrappedRaises", "local w = coroutine.wrap(early) say(pcall(w, open(1)))", "o1 c1 false early"},
+        {
+            "deadOnOnePath",
+            co .. "coroutine.close(co) local ok = yes ? coroutine.resume(co, do yield open(1) end) : true say(ok)",
+            "o1 c1 false"
+        }
+    })
+end
+
+-- A wrapped function whose coroutine is dead, running or normal raises and
+-- takes nothing.
+function M.anOwnerAWrappedCoroutineCannotTakeClosesOnce()
+    local dead = "local w = coroutine.wrap(shut) w(open(1)) "
+    local why = "cannot resume dead coroutine"
+    -- `@` is called in a coroutine that is `w`'s own, or that one's resumer.
+    local inside = "local w: any = nil local function body(takes h: affine(H, close)): integer"
+        .. " local v: function(takes h: affine(H, close)): integer = w @ return eat(h) end"
+        .. " const made = coroutine.wrap(body) w = made say(made(open(1)))"
+    local running = inside:gsub("@", "say((pcall(v, open(2))))")
+    local normal = inside:gsub(
+        "@",
+        "const inner = coroutine.wrap(function(): integer say((pcall(v, open(2)))) return 0 end) inner()"
+    )
+    closeOnce({
+        {"fresh", dead .. "say(pcall(w, open(2)))", "o1 c1 o2 c2 false " .. why},
+        {"named", dead .. "local o = open(2) say(pcall(w, o)) say('after')", "o1 c1 o2 false " .. why .. " after c2"},
+        {"yielded", dead .. "say(pcall(w, do yield open(2) end))", "o1 c1 o2 c2 false " .. why},
+        {"onOnePath", dead .. "say((yes ? pcall(w, do yield open(2) end) : true))", "o1 c1 o2 c2 false"},
+        {"handled", dead .. "say((xpcall(w, handler, open(2))))", "o1 c1 o2 c2 h false"},
+        {"direct", dead .. "say((pcall(function(): any local o = open(2) return w(o) end)))", "o1 c1 o2 c2 false"},
+        {"generic", dead .. "say((pcall(function(): any return run(w, open(2)) end)))", "o1 c1 o2 c2 false"},
+        {
+            "through",
+            dead
+            .. "local function g(f: function(takes h: affine(H, close)): integer,"
+            .. " takes h: affine(H, close)): integer return f(h) end"
+            .. " say((pcall(function(): any return g(w, open(2)) end)))",
+            "o1 c1 o2 c2 false"
+        },
+        {
+            "startsADeadOne",
+            dead .. "local co = coroutine.create(w) say((coroutine.resume(co, open(2))))",
+            "o1 c1 o2 c2 false"
+        },
+        {
+            "again",
+            "local w = coroutine.wrap(shut) for i = 1, 3 do say((pcall(w, open(i)))) end",
+            "o1 c1 true o2 c2 false o3 c3 false"
+        },
+        {"running", running, "o1 o2 c2 false u1 c1 1"},
+        {"normal", normal, "o1 o2 c2 false u1 c1 1"}
     })
 end
 
@@ -313,7 +392,17 @@ function M.anOwnerGivenToAConstructorClosesOnce()
             "o1 c1 false n"
         },
         {"opens", "local b = Opened() say('after')", "o1 built after c1"},
-        {"moves", "local b = Moved() say('after')", "o1 built after c1"}
+        {"moves", "local b = Moved() say('after')", "o1 built after c1"},
+        {
+            "raisesWithAFreshOne",
+            "say(pcall(function(): any local b = StoresFresh() return 1 end))",
+            "o1 c1 false stored"
+        },
+        {
+            "raisesWithMoved",
+            "say(pcall(function(): any local b = StoresLocal() return 1 end))",
+            "o1 o2 c2 c1 false stored"
+        }
     })
 end
 

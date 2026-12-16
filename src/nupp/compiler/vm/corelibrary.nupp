@@ -642,6 +642,10 @@ local subjectrows: {Subject} = {
             {name = "COROUTINE_CREATE", id = 75, text = "NAME_CREATE", call = "coroutine.create", min = 1, max = 1},
             {name = "COROUTINE_RESUME", id = 76, text = "NAME_RESUME", packs = "coroutine.resume"},
             {name = "COROUTINE_YIELD", id = 77, text = "NAME_YIELD", packs = "coroutine.yield"},
+            -- With true after it, it answers whether a resume of the coroutine,
+            -- or a call of the function, it is given gets to run it: not where
+            -- the coroutine, or the one a wrapped function resumes, is dead,
+            -- running or normal.
             {name = "COROUTINE_STATUS", id = 78, text = "NAME_STATUS", call = "coroutine.status", min = 1, max = 1},
             {name = "COROUTINE_WRAP", id = 79, text = "NAME_WRAP", call = "coroutine.wrap", min = 1, max = 1},
             {name = "COROUTINE_RUNNING", id = 80, text = "TEXT_RUNNING", packs = "coroutine.running"},
@@ -969,7 +973,8 @@ local grouprows: {Group} = {
         -- its park answered with a value; parking the running task; the
         -- running task; a task's record, and setting it; the monotonic clock
         -- in milliseconds; waiting some milliseconds; and installing the
-        -- threads' shared metatable and the function closing a task.
+        -- threads' shared metatable and the function closing a task. The
+        -- record of a function is the coroutine it wraps, which is only set.
         name = "TASK",
         call = "TASKS",
         modules = {"taskcalls"},

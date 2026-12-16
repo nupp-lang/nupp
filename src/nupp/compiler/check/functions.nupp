@@ -1262,6 +1262,7 @@ export function install(c: state.Checker): state.StatHandlers
         -- Such a parameter is the body's from the call on: one the body has not
         -- discharged when it raises is released there, as a local owner is.
         body.takenParameters = nil
+        body.constructorFields = nil
 
         local function holds(name: string, token: any): nil
             local entry = c.scope.vars[name]
@@ -1302,7 +1303,7 @@ export function install(c: state.Checker): state.StatHandlers
             end
         end
         c.constructorFieldStack[#c.constructorFieldStack + 1] = body.constructorOwner
-            and {owner = body.constructorOwner, assigned = {}}
+            and {owner = body.constructorOwner, body = body, assigned = {}}
             or false
         body.partitionResults = nil
         body.partitionReturnSeen = {}

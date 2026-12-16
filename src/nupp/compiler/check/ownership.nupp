@@ -125,8 +125,9 @@ export type Ops = {
     --- Lets a non-retaining call keep a produced owner through its full statement.
     expireTemporaryAfterStatement: function(node: any): nil,
 
-    --- Records that an expression just moved fills a field of the instance a constructor builds.
-    storeConstructorField: function(expr: any): nil,
+    --- Records that an expression just moved fills a field of the instance constructor
+    --- `body` builds.
+    storeConstructorField: function(body: any, target: any, expr: any, t: any): nil,
 
     --- Records that an owned temporary was moved, bound, returned, or reported.
     markTemporaryConsumed: function(node: any): nil,
@@ -1384,23 +1385,20 @@ export function install(c: state.Checker): Ops
         end
     end
 
-    -- `expr`, just moved, fills a field of the instance a constructor builds. A
-    -- parameter it is stays the body's until the constructor returns; any other
-    -- owner is the instance's from here.
-    function own.storeConstructorField(expr)
-        local source = expr
-        while source and (source.kind == "paren" or source.kind == "castExpr") do
-            source = source.expr
-        end
-        if source == nil then
+    -- `expr`, an owner just moved, fills `target`, a field of the instance that
+    -- constructor `body` builds. The body still holds what it stored until it
+    -- returns: where it raises, no instance is left to close it.
+    function own.storeConstructorField(body, target, expr, t)
+        if expr == nil then
             return
         end
-        local moved = source.automaticOwnerMove
-        if moved and moved.parameter then
-            moved.stored = true
-        else
-            expr.fillsConstructorField = true
+        local held: any = {constructorField = true, target = target}
+        if t.tag == "affine" and #(t.cleanups or {}) > 0 then
+            held.type = t
+            body.constructorFields = body.constructorFields or {}
+            body.constructorFields[#body.constructorFields + 1] = held
         end
+        expr.fillsConstructorField = held
     end
 
     function own.moveExpression(expr, t, reason, expectedKind, allowPartial)

@@ -106,7 +106,7 @@ interface cst.Hints
     automaticOwnerMove: any
     automaticOwnerMoves: any
     automaticOwnerReinit: any
-    fillsConstructorField: boolean?
+    fillsConstructorField: any
 
     --- Owned expression results retained through a full statement for cleanup.
     statementCleanupOwners: any
@@ -655,6 +655,8 @@ interface cst.Hints
     --- The owner of each consuming parameter whose type names a terminal, which
     --- the body releases where it raises before discharging it.
     takenParameters: any
+
+    constructorFields: any
 
     --- Capability state transported by a `preserves` result, per result slot.
     --- This call is a statement, so a named capability preserved through an ignored

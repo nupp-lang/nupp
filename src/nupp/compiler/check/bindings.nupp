@@ -1357,7 +1357,7 @@ export function install(c: state.Checker): state.StatHandlers
                         constructor.assigned[field] = true
                         if et and ownershipKind(et) then
                             moveExpression(written, et, "constructor field initialization", ownershipKind(et))
-                            c.own.storeConstructorField(written)
+                            c.own.storeConstructorField(constructor.body, target, written, et)
                             partialReinit = true
                         end
                     elseif et == T.nil_
