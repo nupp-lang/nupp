@@ -653,8 +653,8 @@ tests. Exceeding one triggers a design review before more code lands.
 The evaluator is the only lowering from source to graphs. It builds every
 user function, every module initializer and every native unit of the
 runtime, the units of a closed final frame construction among them, and no
-route falls back to another. Generated C still builds the runtime's
-handlers and images until `delete-cemit` lands.
+route falls back to another. Generated C (`compiler/cemit`) still builds the
+runtime until `delete-cemit` lands.
 
 A construct the evaluator refuses is a compile error that names the
 function, the construct and its place. A unit of the runtime it refuses is
