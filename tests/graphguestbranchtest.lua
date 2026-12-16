@@ -317,6 +317,7 @@ return choose(true, false)
     test.eq(g.nparams, 2)
 end
 
+-- base-passes: it held the shape of a deleted graph profile
 function M.fallingOffANilFunctionReturnsNilAsAWrittenOneDoes()
     local complete = accept(
         [[

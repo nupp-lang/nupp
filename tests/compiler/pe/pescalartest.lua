@@ -209,6 +209,7 @@ local REFUSED = {
 
 local measured = {}
 
+-- base-passes: only its comparison with `functiongraph` is gone
 function M.everyScalarFunctionAgreesWithInterpretation()
     local compared = 0
     for _, name in ipairs(scalar.order) do
@@ -260,6 +261,7 @@ local function bounded(name, entry, label, base, other, waived)
     end
 end
 
+-- base-passes: the sizes `functiongraph` gave are now recorded
 function M.noGraphIsLargerOrSlowerThanRecorded()
     if next(measured) == nil then
         M.everyScalarFunctionAgreesWithInterpretation()

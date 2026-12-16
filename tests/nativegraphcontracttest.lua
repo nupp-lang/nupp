@@ -927,6 +927,7 @@ local function recoveringGraph()
     return g, entry, ready, failed, declaration, frame, windows
 end
 
+-- base-passes: only the deleted support ABI's part is gone
 function M.normalReturnRecoveryCreatesFreshOwnedWindows()
     local g, _, ready, _, _, frame, windows = recoveringGraph()
     local slot = constant(g, ready, "0")

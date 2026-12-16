@@ -190,6 +190,7 @@ function M.noCoreModuleReachesFrozenLowering()
     assert(#found == 0, "the core reaches the frozen toolchain:\n  " .. table.concat(found, "\n  "))
 end
 
+-- base-passes: only the part on the deleted `vm.lower` is gone
 function M.theCoreBoundaryReadingRejectsFrozenImports()
     local function count(text)
         return #coreReaches(text, "src/nupp/runtime/core/example.nupp")
