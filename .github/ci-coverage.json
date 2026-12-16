@@ -19,7 +19,8 @@
       "(`classifier.forPullRequest`): the Linux checks. macOS, Windows and the",
       "fixpoint run in the merge queue, which tests the commit it would land, and",
       "on trunk pushes, the nightly run and a dispatch. A pull request that",
-      "reaches the `windows-pr` surface (runtime, C bridge, process, bundle) also",
+      "reaches the `windows-pr` surface (runtime, C bridge, process, bundle), or has",
+      "the `ci:windows` label, also",
       "runs the Windows legs marked `pr` in compose-integration-matrix.lua, and",
       "`required-ci` waits on them because the selection names `windows-integration`."
     ],
