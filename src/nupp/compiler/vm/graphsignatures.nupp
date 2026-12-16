@@ -269,7 +269,7 @@ end
 
 export const nativeFloatKinds = {float32 = true, float64 = true}
 
-local terminators = {Jmp = true, JmpIf = true, JmpIfNot = true, Ret = true, RetN = true}
+local terminators = {Jmp = true, JmpIf = true, JmpIfNot = true, Ret = true}
 
 local macros = {Closure = true, MathFloor = true, LibCall = true, Destroy = true}
 

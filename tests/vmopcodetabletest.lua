@@ -23,7 +23,6 @@ local GUEST = {
     "JmpIf",
     "JmpIfNot",
     "Mod",
-    "RetN",
     "Require",
     "CallK",
     "Ret",
@@ -32,7 +31,6 @@ local GUEST = {
     "SetIdx",
     "Not",
     "Len",
-    "PCall",
     "NewClosure",
     "NewCell",
     "GetCell",
@@ -102,6 +100,17 @@ function M.theTableHoldsTheGuestsOpcodesAndNativeArithmetic()
     for _, name in ipairs(NATIVE) do
         test.eq(ids[name], nil, name)
     end
+    -- An opcode with operands of the core's own has its recipe and no row,
+    -- so nothing here says otherwise.
+    for name, id in pairs(bytecode.coreOnly()) do
+        test(id >= 244, name)
+        test.eq(opcodes.describe(name), nil, name .. " has a row beside its recipe")
+        ids[name] = nil
+    end
+    for _, name in ipairs(GUEST) do
+        ids[name] = nil
+    end
+    test.eq(next(ids), nil, "an id with neither a row nor a recipe of its own")
     test.eq(opcodes.byName.CallK.flow, "next")
     test.eq(opcodes.byName.Jmp.flow, "jump")
     test.eq(opcodes.byName.JmpIf.flow, "branch")

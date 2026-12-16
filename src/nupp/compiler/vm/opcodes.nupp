@@ -6,8 +6,9 @@ bytecode, defined once: the class of each operand, which register operands an
 instruction defines and which it reads, and how control leaves it. Graph
 signatures (nupp.compiler.vm.graphsignatures) derive from this table, and the
 core's byte recipes (nupp.compiler.vm.corebytecode) are held to it. An
-opcode's id is the recipes', never its place here. Operations the table does
-not hold are the graph's own, which graphsignatures spells.
+opcode's id is the recipes', never its place here. An opcode only the core
+has, such as RetN or PCall, is spelled by its recipe alone, and an operation
+only a graph has by graphsignatures.
 
 An operand is spelled `CLASS[:MODE]`:
 
@@ -33,8 +34,6 @@ The formulas:
               frame's varargs, 64 appends the last call's results
   fixedmax1   `fixed`, at least one
   callargs    `fixed`, plus the eight result registers a 64 flag appends
-  callargs1   `callargs` plus one
-  retn        the values a return names: a 128 flag adds eight; at least one
 
 Flow is `next` (falls through), `branch` (may take its jump operand, else
 falls through), `jump` (always takes it) or `stop` (leaves the function).
@@ -72,7 +71,6 @@ local ROWS: {{string}} = {
     {"JmpIf", "branch", "v j"},
     {"JmpIfNot", "branch", "v j"},
     {"Mod", "next", "v:def v v"},
-    {"RetN", "stop", "v:check n", "v:uses@1+0:2:retn"},
     {"Require", "next", "v:def k"},
     {"CallK", "next", "fn v v:def n n", "v:check@3+1:4:fixedmax1 v:check@3+1:5:minus1 v:uses@3+1:4:callargs",},
     {"Ret", "stop", "v"},
@@ -81,7 +79,6 @@ local ROWS: {{string}} = {
     {"SetIdx", "next", "v v v"},
     {"Not", "next", "v:def v"},
     {"Len", "next", "v:def v"},
-    {"PCall", "next", "v:def n", "v:uses@1+1:2:callargs1"},
     {"NewClosure", "next", "v:def fn v:check n", "v:uses@3+1:4:n"},
     {"NewCell", "next", "v:def v"},
     {"GetCell", "next", "v:def v"},

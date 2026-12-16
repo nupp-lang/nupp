@@ -718,12 +718,6 @@ function M.coreRefusesCanonicalImplicitWindows()
                 return {fid, value, 0, 1}
             end
         },
-        {
-            "PCall",
-            function(fid, value)
-                return {0}
-            end
-        },
     }
     for _, case in ipairs(cases) do
         local catalog, graphs = closureGraphs()
