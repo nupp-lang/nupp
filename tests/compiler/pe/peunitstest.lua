@@ -165,6 +165,7 @@ end
 
 -- The closure is the runtime's own: every function it is entered at is one
 -- of the units built.
+-- base-passes: only the deleted route summary's count is gone
 function M.everyRuntimeEntryIsAmongTheUnitsBuilt()
     local r = runtime()
     assert(#r.roots > 0, "the runtime is entered nowhere")
@@ -399,8 +400,8 @@ local UNRECORDED = {
 
 -- The units are held to their record in `PARTS` cases, each short. A unit and
 -- its record belong to the part its name gives, so every unit, every recorded
--- unit and every name in `UNRECORDED` is in exactly one, and the loop below
--- `answerAsRecorded` makes a case of each part.
+-- unit and every name in `UNRECORDED` is in exactly one. Each part has its case
+-- below, which this file checks as it loads.
 local PARTS = 8
 
 local function partOf(name)
@@ -581,10 +582,43 @@ local function answerAsRecorded(part)
     assert(several * 3 > calling, "only " .. several .. " of " .. calling .. " calling runs made a second call")
 end
 
+function M.unitsAnswerAsRecorded1()
+    answerAsRecorded(1)
+end
+
+-- base-passes: the base answers as recorded too
+function M.unitsAnswerAsRecorded2()
+    answerAsRecorded(2)
+end
+
+-- base-passes: the base answers as recorded too
+function M.unitsAnswerAsRecorded3()
+    answerAsRecorded(3)
+end
+
+function M.unitsAnswerAsRecorded4()
+    answerAsRecorded(4)
+end
+
+function M.unitsAnswerAsRecorded5()
+    answerAsRecorded(5)
+end
+
+function M.unitsAnswerAsRecorded6()
+    answerAsRecorded(6)
+end
+
+-- base-passes: the base answers as recorded too
+function M.unitsAnswerAsRecorded7()
+    answerAsRecorded(7)
+end
+
+function M.unitsAnswerAsRecorded8()
+    answerAsRecorded(8)
+end
+
 for part = 1, PARTS do
-    M["unitsAnswerAsRecorded" .. part] = function()
-        answerAsRecorded(part)
-    end
+    assert(M["unitsAnswerAsRecorded" .. part], "no case holds part " .. part)
 end
 
 -- Unit `name`, which the evaluator builds, selected.
@@ -1071,6 +1105,7 @@ end
 -- A unit of the handler ABI ends in its transfers, a call of its that fails
 -- leaves by the failure exit, and each opcode its instruction holds does its
 -- own arm. The step function is one, run for every byte an opcode can be.
+-- base-passes: only its comparison with `functiongraph` is gone
 function M.aHandlerIsBuiltAndEndsInItsTransfers()
     local r = runtime()
     local item = r.resolved[FIXTURE .. ".stepped"]
@@ -1249,6 +1284,7 @@ end
 -- of 32 bits; and a pointer to a struct of the frame assigned another's address, alone
 -- and beside another value.
 -- Every unit that is not refused so is named.
+-- base-passes: only its comparison with `functiongraph` is gone
 function M.whatAUnitMayNotDoIsRefusedWhereItIsWritten()
     local r = runtime()
     local problems = {}
