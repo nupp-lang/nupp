@@ -184,6 +184,34 @@ local rules = {
     {"^NOTICE%.md$", {"native"}},
     {"^notices/", {"native"}},
 
+    -- The code a Windows runner can answer differently from a Linux one: the
+    -- runtime, the C bridge, child processes and bundles. A pull request that
+    -- touches these keeps a small Windows subset (`classifier.forPullRequest`)
+    -- instead of finding the failure first in the merge queue.
+    {"^native/corebridge/", {"windows-pr"}, except = {"%.md$"}},
+    {"^scripts/core%-bridge", {"windows-pr"}},
+    {"^tests/core/[^/]*%.c$", {"windows-pr"}},
+    {"^tests/core/catalog%-process", {"windows-pr"}},
+    {
+        "^src/nupp/runtime/",
+        {"windows-pr"},
+        {
+            ["src/nupp/runtime/provider/wgpu.nupp"] = true,
+            ["src/nupp/runtime/provider/wgpumemory.nupp"] = true,
+            ["src/nupp/runtime/provider/gpudevice.nupp"] = true,
+            ["src/nupp/runtime/provider/gpucosts.nupp"] = true
+        }
+    },
+    {"^src/nupp/core/", {"windows-pr"}},
+    {"^src/io/internal/process/", {"windows-pr"}},
+    {"^src/nupp/compiler/process%.nupp$", {"windows-pr"}},
+    {"^src/nupp/compiler/bundled", {"windows-pr"}},
+    {"^tests/stdlib/io/process/", {"windows-pr"}},
+    {"^tests/processargumenttest%.lua$", {"windows-pr"}},
+    {"^tests/compiler/project/contracts/process/", {"windows-pr"}},
+    {"^tests/helpers/bundlefixture%.lua$", {"windows-pr"}},
+    {"^tests/tools/packaging/bundle/", {"windows-pr"}},
+
     {"^templates/", {"packaging"}},
     {"^editors/", {"editors"}},
 
@@ -428,6 +456,9 @@ function classifier.classify(paths)
         select(jobs, "macos-integration", why, reasons)
         select(jobs, "windows-integration", why, reasons)
     end
+    if surfaces["windows-pr"] then
+        select(jobs, "windows-integration", "runtime, bridge, process or bundle code changed", reasons)
+    end
     -- The core's regression step runs only on macOS ARM64, the one target the
     -- core runs on before the flip; the macOS leg composer adds it when the
     -- selection names the `core` surface.
@@ -505,14 +536,19 @@ classifier.pullRequestJobs = {"docs-site", "fast-checks", "linux-integration", "
 --- macOS, Windows and the fixpoint are left to the merge queue, the trunk and
 --- the nightly run. The fixpoint is also held locally before a compiler change
 --- is pushed (AGENTS.md). `macos` keeps the full macOS suite a `[ci macos]`
---- commit or a `ci:macos` label asked for.
-function classifier.forPullRequest(selection, macos)
+--- commit or a `ci:macos` label asked for. `windows` keeps the Windows subset
+--- (`prLegs` in compose-integration-matrix.lua) for a change that reaches the
+--- `windows-pr` surface; it is for pull requests, not task-branch pushes.
+function classifier.forPullRequest(selection, macos, windows)
     local kept = {}
     for _, name in ipairs(classifier.pullRequestJobs) do
         kept[name] = true
     end
     if macos then
         kept["macos-integration"] = true
+    end
+    if windows and selection.surfaces["windows-pr"] then
+        kept["windows-integration"] = true
     end
     for _, name in ipairs(classifier.jobs) do
         if selection.jobs[name] and not kept[name] then
@@ -610,7 +646,7 @@ if invokedDirectly then
         classifier.linuxOnly(selection)
     end
     if os.getenv("NUPP_CI_PR_PROFILE") == "true" then
-        classifier.forPullRequest(selection, macos == "full")
+        classifier.forPullRequest(selection, macos == "full", os.getenv("NUPP_CI_WINDOWS_PR") == "true")
     end
     if os.getenv("NUPP_CI_QUEUE_COVERED") == "true" then
         classifier.forQueueCovered(selection)

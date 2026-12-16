@@ -1068,6 +1068,67 @@ function M.aSuiteOnlyChangeRunsItsSuitesBesideTheGates()
     )
 end
 
+-- A pull request that changes the runtime, the C bridge, processes or bundles
+-- keeps a Windows subset; any other pull request leaves Windows to the queue.
+function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChanges()
+    local ci = classifier()
+    local reached = {
+        "src/nupp/runtime/core/tiering.nupp",
+        "native/corebridge/main.c",
+        "tests/core/bridgecontracts.c",
+        "src/io/internal/process/init.nupp",
+        "src/nupp/core/transportbundle.nupp",
+        "tests/tools/packaging/bundle/delivery/bundletest.lua",
+    }
+    for _, path in ipairs(reached) do
+        local selection = ci.forPullRequest(ci.classify({path}), false, true)
+        test(selection.jobs["windows-integration"], path .. " should keep the Windows subset")
+        test(not selection.jobs["gpu-windows"], path .. " keeps no GPU leg")
+        test(not selection.jobs["macos-integration"], path .. " leaves macOS to the queue")
+        test(not selection.jobs["fixpoint"], path .. " leaves the fixpoint to the queue")
+        test(
+            ci.encode(selection):find('"windows-integration":true', 1, true),
+            "required-ci waits on the Windows legs for " .. path
+        )
+        local task = ci.forPullRequest(ci.classify({path}), false, false)
+        test(not task.jobs["windows-integration"], path .. " keeps no Windows leg on a task-branch push")
+    end
+    for _, path in ipairs({
+        "src/nupp/compiler/check/callexpr.nupp",
+        "native/corebridge/README.md",
+        "src/nupp/runtime/provider/wgpu.nupp",
+        "docs/index.md",
+    }) do
+        local selection = ci.forPullRequest(ci.classify({path}), false, true)
+        test(not selection.jobs["windows-integration"], path .. " leaves Windows to the queue")
+    end
+
+    -- The subset is the legs marked for it, and the queue's run stays whole.
+    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    local windows
+    for _, platform in ipairs(composer.platforms) do
+        if platform.key == "windows" then
+            windows = platform
+        end
+    end
+    local full = composer.compose(windows, false, false)
+    local subset = composer.compose(windows, false, false, true)
+    local titles = {}
+    test(#subset < #full + 1 and #subset > 0)
+    for _, entry in ipairs(subset) do
+        titles[entry.name:gsub("^Windows x64 / ", ""):gsub(" %d+/%d+$", "")] = true
+    end
+    for _, title in ipairs({"native gates", "native preflight", "runner", "worker channels", "process", "bundle cases"}) do
+        test(titles[title], "the subset runs " .. title)
+    end
+    for _, entry in ipairs(full) do
+        test(not entry.select:find("processtest", 1, true), "the queue's run has no pull-request-only leg")
+    end
+    for _, entry in ipairs(subset) do
+        test(not entry.name:find("shared", 1, true) and not entry.name:find("isolated", 1, true), entry.name)
+    end
+end
+
 function M.localBatchSelectionUsesTheCiSurfaceUnion()
     local localPolicy = dofile("scripts/test-selection.lua")
     test(localPolicy.select({"src/nupp/compiler/check/callexpr.nupp"}).all)

@@ -22,8 +22,8 @@ check can find. Read their rows for the commit under review:
   the PR body for the body rows.
 - Once CI has run on the commit, the job logs and summaries of its
   `Compiler matrix` run hold the rest: `Author checks` (the same rows, with
-  the PR body), `Fast checks` (Duplicates), `Differential` and `Test
-  strength`. Read a log with
+  the PR body), `Fast checks` (Duplicates), `Documentation and site` (Doc
+  examples), `Differential` and `Test strength`. Read a log with
   `gh run view RUN --repo nupp-lang/nupp --job JOB --log`.
 
 Use each row this way:
@@ -36,6 +36,11 @@ Use each row this way:
 - **Doors.** The row only flags that something public changed. Whether a
   flagged change is a one-way door, and whether its door is named, is
   still the review's.
+- **Doc examples.** A `pass` means each Lua example of the pages the PR
+  changes ran on the core and printed what its `-->` claims say, so don't
+  run those examples again. When the row failed, did not run or is
+  missing, run them by hand. A `nupp` example's stated output, and a
+  `:norun` block, are still the review's.
 - **Differential.** It runs the cases it lists and no others. Cases under
   "Not reached", "Skipped and failing" and each skip's reason are the
   review's to weigh, and so is a wrong result no case covers.

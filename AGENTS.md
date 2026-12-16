@@ -270,6 +270,10 @@ on `PATH` or uses the executable named by `CBMC`. See
   summarizes the run. A path no rule classifies selects the general jobs.
   A pull request or task-branch run keeps only the Linux checks; macOS,
   Windows and the fixpoint run in the merge queue on the commit it lands.
+  A pull request that changes the runtime, the C bridge, processes or bundles
+  also runs a Windows subset (legs marked `pr` in
+  `.github/scripts/compose-integration-matrix.lua`), and `required-ci` waits
+  on it.
   The trunk push of a commit whose queue run passed keeps only the compiler
   builds, fast checks and fixpoint receipt that save the trunk's caches.
   The C proofs run only when a covered C source or header changes.
@@ -353,6 +357,10 @@ above.
   again for what is left, after deleting the landed PR's local branch and
   review log. Tasks that are only useful together land
   together, and so do tasks too small to be worth a CI run of their own.
+- When several phases are open, take one from the lowest stage of the
+  [landing order](specs/todo/planning/rewrite-nupp.md#landing-order)
+  first. Stages are a priority. Between specs, only a `Depends on spec:`
+  bullet makes a phase wait.
 - Check a spec before you build a phase from it, as the work loop's
   [Check the spec](https://github.com/mtdowling/avoozl/blob/v0.7.7/skill/work-loop/SKILL.md#check-the-spec)
   says.

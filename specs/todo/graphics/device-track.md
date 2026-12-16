@@ -48,9 +48,9 @@ graph TD
 This list schedules DS-1 and DS-2 of the device track.
 
 **The device track lands early.** It needs only `cdef` FFI, which the
-wgpu-native provider already uses, so none of its tasks depends on the
-`landing-stage-2` spec or on `graphics-transport-decision` in the graphics
-surface spec. The Tecs migration needs the track before GG-7.
+wgpu-native provider already uses, so none of its tasks depends on
+`graphics-transport-decision` in the graphics surface spec. The Tecs migration
+needs the track before GG-7.
 
 - DS-1 is the phases `device-sdl-provisioning` and `device-sdl-runtime`.
   SDL publishes no Linux binary, so Nupp builds its own from the pinned
@@ -86,11 +86,11 @@ The other device milestones have no tasks:
   on their own API designs.
 
 - [ ] `device-sdl-provisioning` Pin SDL3 and add the Linux provisioning job (**PHASE**)
-  - [ ] `device-sdl-pin` Pin SDL3 and fetch the upstream Windows and macOS archives
+  - [x] `device-sdl-pin` Pin SDL3 and fetch the upstream Windows and macOS archives
     - An SDL3 pins file modeled on `scripts/wgpu-native.pins.json` names one SDL3 release, 3.4.0 or newer, and pins the upstream Windows archive, the upstream macOS disk image and the source archive by SHA-256.
     - A fetch script installs the Windows and macOS libraries with their headers after it verifies each download against its pin. It compiles nothing, and it serves a verified cached copy when offline.
     - SDL3's zlib license notice is under `notices/`, and the pin's record gives the version, the digest per target and the library size.
-  - [ ] `device-sdl-linux-build` Build the Linux SDL3 library in a provisioning job
+  - [x] `device-sdl-linux-build` Build the Linux SDL3 library in a provisioning job
     - A provisioning job verifies the pinned source archive against its digest, builds the SDL3 shared library with a C compiler and CMake for each Linux target the pins file names, with X11 and Wayland video support, and uploads the library, its headers and the license notice as one archive with its SHA-256.
     - The job's output lists the Linux run-time library set the built library loads: the X11, Wayland and decoration libraries.
     - The fetch script never invokes a C compiler or CMake, and a test shows it refuses a Linux archive whose digest differs from the pin.

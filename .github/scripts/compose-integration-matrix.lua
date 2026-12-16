@@ -44,6 +44,18 @@ local function caseLeg(title, suites, shards)
     return {kind = "lane", title = title, select = "--case-shards=" .. suites, shards = shards, jobs = 1}
 end
 
+--- Marks a leg the pull request's Windows subset runs. A pull request that
+--- changes the runtime, the C bridge, processes or bundles runs these and
+--- leaves the rest to the merge queue (`classifier.forPullRequest`). The
+--- subset is the native gates (which run the bridge contracts), the
+--- preflight, runner and worker-channel legs, the process suites and the
+--- bundle cases, so it ends no later than the queue's slowest of those legs.
+local function pr(leg)
+    leg.pr = true
+
+    return leg
+end
+
 --- A leg with its own deadline in minutes. Each deadline is twice the leg's
 --- healthy p99, and at least five minutes past its longest healthy run,
 --- rounded up to five (docs/evidence/ci-job-deadlines/README.md).
@@ -196,17 +208,30 @@ composer.platforms = {
             -- Deal its independent cases into the existing case jobs.
             deadline(30, lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2, false, WINDOWS_SHELL_CASES)),
             deadline(65, caseLeg("shell cases", WINDOWS_SHELL_CASES, 7)),
-            deadline(50, {kind = "gates", title = "native gates"}),
-            {
+            deadline(50, pr({kind = "gates", title = "native gates"})),
+            pr({
                 kind = "lane",
                 title = "native preflight",
                 select = "--group=windows-preflight --exclude=runnertest",
                 shards = 2,
                 jobs = 2,
                 timeout = 15
-            },
-            deadline(15, {kind = "lane", title = "runner", select = "--case-shards=runnertest", shards = 2, jobs = 2}),
-            deadline(45, {kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1}),
+            }),
+            deadline(15, pr({kind = "lane", title = "runner", select = "--case-shards=runnertest", shards = 2, jobs = 2})),
+            deadline(45, pr({kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1})),
+            -- Child processes are what Windows answers differently. The
+            -- lanes run these suites too; this leg is only the pull request's
+            -- early answer.
+            deadline(
+                20,
+                pr({
+                    kind = "lane",
+                    title = "process",
+                    select = "processtest processfiletest processnativetest processargumenttest projectprocesstest",
+                    jobs = 2,
+                    prOnly = true
+                })
+            ),
             -- A changed compiler took 37 minutes to build on this runner.
             -- The three lanes then took 102, 79 and 79 runner-minutes. Deal
             -- those suites across jobs targeting 15-18 minutes of work each.
@@ -224,17 +249,21 @@ composer.platforms = {
             },
             -- The isolated bundle suite once occupied two workers for over
             -- an hour. Its cases each own their fixtures and can run apart.
-            deadline(60, {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 8, jobs = 2}),
+            deadline(60, pr({kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 8, jobs = 2})),
         },
     },
 }
 
 --- Every leg of one platform, one entry per job. A leg marked `fullOnly` is
 --- left out unless `full` is true, and one marked `coreOnly` unless `full` or
---- `core` is.
-function composer.compose(platform, full, core)
+--- `core` is. `subset` keeps only the legs marked `pr` (a pull request's
+--- Windows subset); otherwise a leg marked `prOnly` is left out.
+function composer.compose(platform, full, core, subset)
     local entries = {}
     for _, leg in ipairs(platform.legs) do
+        if (subset and not leg.pr) or (leg.prOnly and not subset) then
+            goto continue
+        end
         if leg.fullOnly and not full then
             goto continue
         end
@@ -393,8 +422,14 @@ if invokedDirectly then
     for _, platform in ipairs(composer.platforms) do
         local legs = {}
         if selected[platform.key] then
+            local subset = platform.key == "windows" and os.getenv("NUPP_CI_WINDOWS_PR") == "true"
             legs = #suites > 0 and composer.changedSuites(platform, suites, groups)
-                or composer.compose(platform, os.getenv("MACOS_FULL") == "true", os.getenv("SELECTED_CORE") == "true")
+                or composer.compose(
+                    platform,
+                    os.getenv("MACOS_FULL") == "true",
+                    os.getenv("SELECTED_CORE") == "true",
+                    subset
+                )
         end
         local lines = (
             "%s-legs=%s\nbuild-%s=%s\n"

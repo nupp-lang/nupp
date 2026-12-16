@@ -37,11 +37,12 @@ export function prepare(base: voidptr, bytes: uint64): uint64
 end
 
 local function reclaimsWordSlab(borrows a: arena.Arena*): boolean
-    local words = arena.wordPool(a, 131072ULL)
-    if words == nil then
+    local pool = arena.wordPool(a, 131072ULL)
+    if pool == 0ULL then
         return false
     end
     @unsafe do
+        local words = native.pointer(pool) as arena.WordPool*
         local first = arena.takeWordBacking(words)
         local second = arena.takeWordBacking(words)
         if first == 0ULL or second == 0ULL then
