@@ -33,6 +33,7 @@ local builder = require("nupp.compiler.pe.builder")
 local cache = require("nupp.compiler.pe.cache")
 local cleanups = require("nupp.compiler.pe.cleanups")
 local construction = require("nupp.compiler.vm.construction")
+local cst = require("nupp.compiler.syntax.cst")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graph = require("nupp.compiler.vm.graph")
 local guest = require("nupp.compiler.pe.guest")
@@ -4583,16 +4584,21 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     local rolled: any = {}
     local count: integer = 0
     while true do
+        rolled.lowering = nil
         local ok, made = xpcall(guestGraph, fault, m, p, owner, options, rolled)
         if ok then
             return made
         elseif type(made) ~= "table" then
-            -- A refusal that names no place names the statement being built.
+            -- A refusal that names no place names the node being lowered, or
+            -- else the statement being built.
+            local token: any = rolled.lowering and cst.firstToken(rolled.lowering)
             local at = rolled.builder
-            if not made:find(" at %S*%d+:%d+") and at ~= nil and (at.line or 0) > 0 then
+            local line = token and token.line or at and at.line or 0
+            if line > 0 and not made:find(" at %S*%d+:%d+") then
                 local what, frames = made:match("^(.-)( %[pe/[^%]]*%])$")
                 local path = tostring(owner.scope.path)
-                made = string.format("%s at %s:%d:%d%s", what or made, path, at.line, at.col, frames or "")
+                local column = token and token.col or at.col
+                made = string.format("%s at %s:%d:%d%s", what or made, path, line, column, frames or "")
             end
             error(made, 0)
         end

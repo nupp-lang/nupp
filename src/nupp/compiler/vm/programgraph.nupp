@@ -4021,25 +4021,6 @@ export function ownerGraph(p: any, owner: any, profile: any): any
     return g
 end
 
-export function functionGraph(p: any, owner: any, profile: any): any
-    verify(p)
-    need(p.owners[owner.id + 1] == owner, "foreign function owner")
-    for _, item in ipairs(p.unresolved) do
-        need(item.owner ~= owner.id, "unresolved executable reference " .. item.location)
-    end
-    for _, reference in ipairs(p.externalReferences) do
-        need(reference.owner ~= owner.id, "external execution bindings are not established")
-    end
-    for _, intrinsic in ipairs(p.intrinsics) do
-        need(
-            intrinsic.owner ~= owner.id or executable(intrinsic.node),
-            "intrinsic execution is not established: " .. intrinsic.operation
-        )
-    end
-
-    return ownerGraph(p, owner, profile)
-end
-
 local function explicitOperands(op: string): nil
     local described = opcodes.describe(op)
     if described then

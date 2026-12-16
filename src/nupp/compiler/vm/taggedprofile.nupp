@@ -48,6 +48,7 @@ local libraryCall = taggedcalls.libraryCall
 local qualifiedvalue = taggedvalues.qualifiedvalue
 local librarypack = taggedcalls.librarypack
 local need = taggedvalues.need
+local refuseUnless = taggedvalues.refuseUnless
 local numericFor = taggedstatements.numericFor
 local ordinaryCaptures = taggedvalues.ordinaryCaptures
 local ownership = taggedcalls.ownership
@@ -382,7 +383,7 @@ local function setup(fn: any, options: any): any
     if fn.node.kind ~= "constructorDecl" and fn.signature.retPack.alternatives then
         graph.validatesignature(fn.signature)
     else
-        need(
+        refuseUnless(
             fn.node.kind == "constructorDecl" or #fn.signature.rets <= graph.MAX_RESULTS,
             "a function returns at most sixteen results"
         )
@@ -392,7 +393,7 @@ local function setup(fn: any, options: any): any
     for index, parameter in ipairs(params) do
         -- A `...` last is the hidden pack parameter, named or not.
         local pack = parameter.vararg and index == #params
-        need(
+        refuseUnless(
             -- `takes`, `borrows` and `exclusive` are ownership facts the
             -- checker settled: the core passes the value.
             (parameter.name and not parameter.vararg or pack) and not parameter.constTok,
@@ -643,7 +644,7 @@ export function switchCase(ctx: any, value: any, subject: integer, kind: string)
 end
 
 export function unary(ctx: any, node: any, expected: string?): integer
-    need(catalog(ctx).byNode[node] ~= nil, "nonliteral unary operations are unsupported")
+    refuseUnless(catalog(ctx).byNode[node] ~= nil, "nonliteral unary operations are unsupported")
     return literal(ctx, node, expected)
 end
 
@@ -922,9 +923,9 @@ end
 local function erasedPattern(ctx: any, stat: any): nil
     local source = need(stat.patternSource, "pattern lacks checked source")
     local item = requireSite(ctx, source)
-    need(item.typeOnly and #stat.pattern > 0, "runtime destructuring is unsupported")
+    refuseUnless(item.typeOnly and #stat.pattern > 0, "runtime destructuring is unsupported")
     for _, entry in ipairs(stat.pattern) do
-        need(entry.typeOnly ~= nil, "mixed runtime destructuring is unsupported")
+        refuseUnless(entry.typeOnly ~= nil, "mixed runtime destructuring is unsupported")
     end
 end
 
@@ -937,14 +938,14 @@ export function erasedStatement(ctx: any, stat: any, physicalStructs: boolean?):
         -- they are constructed. Methods in its body are stored on the table its
         -- name holds (`recordValue`).
         -- A record's type parameters erase: its instances hold values.
-        need(
+        refuseUnless(
             stat.declKind == "record" or physicalStructs and stat.declKind == "struct",
             "unsupported record declaration: " .. tostring(
                 stat.declKind
             ) .. " " .. tostring(stat.name and stat.name.text)
         )
         for _, entry in ipairs(stat.entries or {}) do
-            need(
+            refuseUnless(
                 entry.kind == "fieldDecl" or entry.kind == "inlineMethod" or entry.kind == "constructorDecl"
                 -- A metamethod declaration is a contract; the record's table
                 -- holds whatever fulfills it.
@@ -966,7 +967,7 @@ export function erasedStatement(ctx: any, stat: any, physicalStructs: boolean?):
     end
     -- A `cdef function` declares what its calls call (taggedforeign), and a
     -- `cdef struct` the layout its instances have (taggedstructs).
-    need(
+    refuseUnless(
         stat.kind == "moduleStmt" or stat.kind == "typeAlias" or stat.kind == "cdefFunc" or stat.kind == "cdefStruct",
         "unsupported erased statement"
     )
@@ -1255,17 +1256,13 @@ export function hooks(keepRecords: boolean?): any
             and definition.arguments == "typed"
             and target ~= nil
             and node.semanticAnnotationTarget == target
+        refuseUnless(
+            pragmas[name or ""] == true or derived or declared or custom,
+            "unsupported annotation @" .. tostring(name) .. " of this statement"
+        )
         need(
-            (pragmas[name or ""] == true or derived or declared or custom)
-            and definition
-            and definition.name == name
-            and (name ~= "deprecated" or definition.builtin == true),
-            "only a checked @unsafe, @aot, @allow, @nosuspend, @noalloc, @noraise, @deprecated, @cli, @debug, @event, "
-            .. "@syntax, "
-            .. "lowered @derive, or checked custom annotation is admitted, not @"
-            .. tostring(
-                name
-            )
+            definition and definition.name == name and (name ~= "deprecated" or definition.builtin == true),
+            "an annotation lacks its checked definition: @" .. tostring(name)
         )
     end
     profile.binary = function(ctx: any, node: any, expected: string?): integer?
@@ -1310,7 +1307,7 @@ export function hooks(keepRecords: boolean?): any
             and tail.kind == "fieldItem"
             and (tail.value.kind == "vararg" or graph.expandsResults(tail.value))
         for index, field in ipairs(node.fields) do
-            need(
+            refuseUnless(
                 field.value == nil or field.value.kind ~= "vararg" or appends and index == #node.fields,
                 "`...` among other table entries"
             )
@@ -1450,7 +1447,10 @@ export function hooks(keepRecords: boolean?): any
             end) as integer
         end
         if declared then
-            need(callsite and type(callsite.recordFields) == "table", "only plain struct construction is admitted")
+            refuseUnless(
+                callsite and type(callsite.recordFields) == "table",
+                "only plain struct construction is admitted"
+            )
             local nodes, names, defaults = {}, {}, {}
             for _, binding in ipairs(callsite.recordFields) do
                 if binding.node then
@@ -1474,7 +1474,7 @@ export function hooks(keepRecords: boolean?): any
             localrecord.decline(ctx.g, node, "constructor call")
             return construct(ctx, node, origin) as integer
         end
-        need(
+        refuseUnless(
             origin and callsite and not callsite.constructorEntry and type(callsite.recordFields) == "table",
             "only plain record construction is admitted"
         )
@@ -1603,7 +1603,7 @@ export function hooks(keepRecords: boolean?): any
             local plain = slot == nil
                 and (keyedByName(node.obj.inferredType) or catalog(ctx).chunk)
                 and node.name ~= nil
-            need(field ~= nil or slot ~= nil or plain, "only record and table field assignment is admitted")
+            refuseUnless(field ~= nil or slot ~= nil or plain, "only record and table field assignment is admitted")
             local object = ctx.expression(node.obj, "tagged")
             if object == nil then
                 return {receiver = 0, kind = "tagged"}
@@ -1623,7 +1623,7 @@ export function hooks(keepRecords: boolean?): any
                 valueType = rhs and rhs.inferredType
             }
         end
-        need(node.kind == "bracketIndex", "only keyed assignment targets are admitted")
+        refuseUnless(node.kind == "bracketIndex", "only keyed assignment targets are admitted")
         local access = catalog(ctx).indexedByNode[node]
         if access ~= nil or indexedaccess.write(node) ~= nil then
             need(access ~= nil and access.writing, "indexed span lacks its issued setter")
@@ -1707,7 +1707,7 @@ export function hooks(keepRecords: boolean?): any
         -- `for k, v in pairs(t)`: a state table {t, key, k, v} the next
         -- step advances, leaving the pair at keys 3 and 4.
         if #stat.exprs == 1 and source.kind == "call" and source.resolvedGlobal == "pairs" then
-            need(#(source.args.exprs or {}) == 1 and #stat.names <= 2, "pairs takes one table")
+            refuseUnless(#(source.args.exprs or {}) == 1 and #stat.names <= 2, "pairs takes one table")
             local t = ctx.expression(source.args.exprs[1], "tagged")
             if t == nil then
                 return nil
@@ -1729,12 +1729,12 @@ export function hooks(keepRecords: boolean?): any
         -- iterator, a wrapped coroutine's included; the loop leaves at a
         -- nil first result.
         if graph.genericiterator(stat) then
-            need(#stat.names >= 1 and #stat.names <= 16, "a generic for names one to sixteen values")
+            refuseUnless(#stat.names >= 1 and #stat.names <= 16, "a generic for names one to sixteen values")
             local values: any = nil
             if #stat.exprs == 1 and graph.expandsResults(source) then
                 values = profile.callResults(ctx, source, 3)
             else
-                need(#stat.exprs <= 3, "a generic for takes at most three values")
+                refuseUnless(#stat.exprs <= 3, "a generic for takes at most three values")
                 local kinds = {}
                 for index = 1, #stat.exprs do
                     kinds[index] = "tagged"
@@ -1764,7 +1764,7 @@ export function hooks(keepRecords: boolean?): any
                 end
             }
         end
-        need(
+        refuseUnless(
             #stat.exprs == 1
             and source.kind == "call"
             and source.resolvedGlobal == "ipairs"
@@ -2235,7 +2235,7 @@ export function hooks(keepRecords: boolean?): any
             ctx.release(held)
             return values
         end
-        need(node.kind == "call" and node.runtimeLoader ~= "require", "only plain calls spread their results")
+        refuseUnless(node.kind == "call" and node.runtimeLoader ~= "require", "only plain calls spread their results")
 
         return invoke(ctx, node, true, true, count)
     end
@@ -2337,7 +2337,7 @@ export function hooks(keepRecords: boolean?): any
             for index = 1, #stat.exprs - 1 do
                 fixed[index], kinds[index] = stat.exprs[index], "tagged"
             end
-            need(#fixed <= 16, "a return gives at most sixteen results")
+            refuseUnless(#fixed <= 16, "a return gives at most sixteen results")
             local values = ctx.operands(fixed, kinds)
             if values == nil then
                 return
@@ -2360,7 +2360,7 @@ export function hooks(keepRecords: boolean?): any
             for index = 1, #stat.exprs - 1 do
                 fixed[index], kinds[index] = stat.exprs[index], "tagged"
             end
-            need(#fixed <= 16, "a return gives at most sixteen results")
+            refuseUnless(#fixed <= 16, "a return gives at most sixteen results")
             local operands = ctx.operands(fixed, kinds)
             if operands == nil then
                 return
@@ -2395,7 +2395,7 @@ export function hooks(keepRecords: boolean?): any
         if #stat.exprs == 1 and not spread then
             return returnStatement(ctx, stat)
         end
-        need(#stat.exprs + (spread or 1) - 1 <= 16, "a return gives at most sixteen results")
+        refuseUnless(#stat.exprs + (spread or 1) - 1 <= 16, "a return gives at most sixteen results")
         local held = {}
         for index, expr in ipairs(stat.exprs) do
             if index < #stat.exprs or not spread then
@@ -2516,7 +2516,7 @@ export function hooks(keepRecords: boolean?): any
         end
         -- `require` of a computed name: the module the image holds by it.
         if graph.dynamicRequire(node) then
-            need(#(node.args.exprs or {}) == 1, "require takes one module name")
+            refuseUnless(#(node.args.exprs or {}) == 1, "require takes one module name")
             return libraryCall(ctx, node, corelibrary.id("MODULE_REQUIRE"), node.args.exprs)
         end
         if node.runtimeLoader == "require" then
@@ -2525,11 +2525,11 @@ export function hooks(keepRecords: boolean?): any
         -- `carray(T, n)` allocates n of struct T; T names a layout, not a
         -- value the program reads.
         if node.carrayElem then
-            local declared = need(
+            local declared = refuseUnless(
                 taggedstructs.allocated(node.carrayElem.inferredType),
                 "carray allocates an array of a struct"
             )
-            local count = ctx.expression(need(node.args.exprs[2], "carray takes a count"), "tagged")
+            local count = ctx.expression(refuseUnless(node.args.exprs[2], "carray takes a count"), "tagged")
             if count == nil then
                 return nil
             end
@@ -2570,11 +2570,11 @@ export function hooks(keepRecords: boolean?): any
             -- assert(v [, message]): v, its one result here, or the
             -- message raised.
             local count = #(node.args.exprs or {})
-            need(count >= 1 and count <= 2, "assert takes a value and an optional message")
+            refuseUnless(count >= 1 and count <= 2, "assert takes a value and an optional message")
             return libraryCall(ctx, node, corelibrary.id("ASSERT"), node.args.exprs)
         elseif library == "tonumber" then
             local count = #(node.args.exprs or {})
-            need(count == 1 or count == 2, "tonumber takes a value and an optional base")
+            refuseUnless(count == 1 or count == 2, "tonumber takes a value and an optional base")
             return libraryCall(
                 ctx,
                 node,
@@ -2587,14 +2587,14 @@ export function hooks(keepRecords: boolean?): any
             -- error(value [, level]): a string value gets the position the
             -- level names.
             local count = #(node.args.exprs or {})
-            need(count >= 1 and count <= 2, "error takes a value and an optional level")
+            refuseUnless(count >= 1 and count <= 2, "error takes a value and an optional level")
             return libraryCall(ctx, node, corelibrary.id("ERROR"), node.args.exprs)
         elseif library == "select" then
             -- select over the pack: "#" reads its count at key 0.
             -- So is a call's results, last, as an open call's pack, and
             -- any other values, packed in order.
             local args = node.args.exprs or {}
-            need(#args >= 1, "select takes an index")
+            refuseUnless(#args >= 1, "select takes an index")
             local first = args[1]
             local pooled = catalog(ctx).byNode[first]
             if pooled and pooled.kind == "str" and pooled.bytes == "#" then
@@ -2640,7 +2640,7 @@ export function hooks(keepRecords: boolean?): any
                 rawset = {corelibrary.id("RAWSET"), 3}
             }
             local form: {integer} = need(spec[library as string], "metatable library call")
-            need(#(node.args.exprs or {}) == form[2], tostring(library) .. " argument count is not admitted")
+            refuseUnless(#(node.args.exprs or {}) == form[2], tostring(library) .. " argument count is not admitted")
             return libraryCall(ctx, node, form[1], node.args.exprs)
         elseif library == "string.format" then
             return libraryCall(ctx, node, corelibrary.id("STRING_FORMAT"), node.args.exprs or {})
@@ -2649,7 +2649,7 @@ export function hooks(keepRecords: boolean?): any
         elseif library == "math.random" then
             -- Without arguments a placeholder nil selects a floating draw.
             local args = node.args.exprs or {}
-            need(#args <= 2, "math.random takes at most two arguments")
+            refuseUnless(#args <= 2, "math.random takes at most two arguments")
             if #args == 0 then
                 local none = ctx.emit(node, "Nil", {}, "tagged")
                 return ctx.emit(node, "LibCall", {corelibrary.id("MATH_RANDOM_FLOAT"), none}, "tagged") as integer
@@ -2658,23 +2658,23 @@ export function hooks(keepRecords: boolean?): any
         elseif library == "table.sort" then
             -- Without a comparator the sort step compares with `<` itself.
             local count = #(node.args.exprs or {})
-            need(count == 1 or count == 2, "table.sort takes a table and an optional comparator")
+            refuseUnless(count == 1 or count == 2, "table.sort takes a table and an optional comparator")
             if count == 2 then
                 return sortWith(ctx, node)
             end
             return libraryCall(ctx, node, corelibrary.id("TABLE_SORT"), node.args.exprs)
         elseif library == "type" then
-            need(#(node.args.exprs or {}) == 1, "type takes one value")
+            refuseUnless(#(node.args.exprs or {}) == 1, "type takes one value")
             return libraryCall(ctx, node, corelibrary.id("TYPE"), node.args.exprs)
         elseif library == "os.getenv" then
-            need(#(node.args.exprs or {}) == 1, "os.getenv takes one name")
+            refuseUnless(#(node.args.exprs or {}) == 1, "os.getenv takes one name")
             return libraryCall(ctx, node, corelibrary.id("OS_GETENV"), node.args.exprs)
         elseif library == "hostcalls.collector" then
-            need(#(node.args.exprs or {}) == 1, "hostcalls.collector takes its struct word count")
+            refuseUnless(#(node.args.exprs or {}) == 1, "hostcalls.collector takes its struct word count")
             return libraryCall(ctx, node, corelibrary.id("FOREIGN_COLLECTOR"), node.args.exprs)
         elseif library == "os.monotonic" or library == "hostcalls.arguments" then
             -- No arguments: a placeholder nil is the call's one value.
-            need(#(node.args.exprs or {}) == 0, tostring(library) .. " takes no arguments")
+            refuseUnless(#(node.args.exprs or {}) == 0, tostring(library) .. " takes no arguments")
             local none = ctx.emit(node, "Nil", {}, "tagged")
             local id = library == "os.monotonic" and corelibrary.id("OS_MONOTONIC") or corelibrary.id("HOST_ARGUMENTS")
             return ctx.emit(node, "LibCall", {id, none}, "tagged") as integer
@@ -2682,7 +2682,7 @@ export function hooks(keepRecords: boolean?): any
             -- The file calls are one library call, the operation first.
             local spec = need(corelibrary.operation(library), "file call")
             local args = node.args.exprs or {}
-            need(#args == spec.arguments, tostring(library) .. " argument count is not admitted")
+            refuseUnless(#args == spec.arguments, tostring(library) .. " argument count is not admitted")
             local evaluated = taggedOperands(ctx, args)
             if evaluated == nil then
                 return nil
@@ -2697,7 +2697,7 @@ export function hooks(keepRecords: boolean?): any
             -- collectgarbage(opt, ...): without an option, "collect";
             -- "param" takes a name and a value.
             local args = node.args.exprs or {}
-            need(#args <= 3, "collectgarbage takes an option and two arguments")
+            refuseUnless(#args <= 3, "collectgarbage takes an option and two arguments")
             if #args == 0 then
                 local none = ctx.emit(node, "Nil", {}, "tagged")
                 return landed(
@@ -2716,7 +2716,7 @@ export function hooks(keepRecords: boolean?): any
             local key = ctx.emit(node, "K", {pool(ctx, "int64", "1")}, "tagged")
             return ctx.emit(node, "GetIdx", {pack, key}, "tagged") as integer
         elseif library == "coroutine.isyieldable" then
-            need(#(node.args.exprs or {}) == 0, "coroutine.isyieldable takes no arguments")
+            refuseUnless(#(node.args.exprs or {}) == 0, "coroutine.isyieldable takes no arguments")
             local none = ctx.emit(node, "Nil", {}, "tagged")
             return ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_ISYIELDABLE"), none}, "tagged") as integer
         elseif library == "string.char" and #(node.args.exprs or {}) > 1 then
@@ -2724,7 +2724,7 @@ export function hooks(keepRecords: boolean?): any
             -- out-of-range byte is reported as the first argument.
             local args = node.args.exprs
             local last = args[#args]
-            need(
+            refuseUnless(
                 last.kind ~= "vararg" and not graph.expandsResults(last),
                 "string.char cannot spread its last argument yet"
             )
@@ -2797,10 +2797,10 @@ export function hooks(keepRecords: boolean?): any
         elseif stringSpec(library) then
             local spec: {integer} = need(stringSpec(library), "string library call")
             local count = #(node.args.exprs or {})
-            need(count >= spec[2] and count <= spec[3], tostring(library) .. " argument count is not admitted")
+            refuseUnless(count >= spec[2] and count <= spec[3], tostring(library) .. " argument count is not admitted")
             return libraryCall(ctx, node, spec[1], node.args.exprs)
         elseif library == "math.floor" then
-            need(#(node.args.exprs or {}) == 1, "math.floor takes one number")
+            refuseUnless(#(node.args.exprs or {}) == 1, "math.floor takes one number")
             local operand = ctx.expression(node.args.exprs[1], "tagged")
             if operand == nil then
                 return nil
@@ -2833,7 +2833,10 @@ export function hooks(keepRecords: boolean?): any
             local key = ctx.emit(node, "K", {pool(ctx, "int64", "1")}, "tagged")
             return ctx.emit(node, "GetIdx", {pack, key}, "tagged") as integer
         end
-        need(library == "string.format" or stringSpec(library) ~= nil, "only string library method calls are admitted")
+        refuseUnless(
+            library == "string.format" or stringSpec(library) ~= nil,
+            "only string library method calls are admitted"
+        )
         local arguments = {node.obj}
         for _, argument in ipairs(node.args.exprs or {}) do
             arguments[#arguments + 1] = argument
@@ -2842,7 +2845,10 @@ export function hooks(keepRecords: boolean?): any
             return libraryCall(ctx, node, corelibrary.id("STRING_FORMAT"), arguments)
         end
         local spec: {integer} = need(stringSpec(library), "string library call")
-        need(#arguments >= spec[2] and #arguments <= spec[3], tostring(library) .. " argument count is not admitted")
+        refuseUnless(
+            #arguments >= spec[2] and #arguments <= spec[3],
+            tostring(library) .. " argument count is not admitted"
+        )
 
         return libraryCall(ctx, node, spec[1], arguments)
     end
@@ -3012,7 +3018,7 @@ export function exportStatement(ctx: any, stat: any): nil
 end
 
 export function returnStatement(ctx: any, stat: any): nil
-    need(#stat.exprs <= 1, "multiple results are unsupported")
+    refuseUnless(#stat.exprs <= 1, "multiple results are unsupported")
     local value = stat.exprs[1] and ctx.expression(stat.exprs[1], "tagged") or nil
     ctx.block.term = {kind = "return", value = value, edges = {}, pos = ctx.position(stat)}
     ctx.block = nil

@@ -197,7 +197,7 @@ own.drop(borrowed)
                 found[capture.mode] = capture
                 test.eq(capture.ownership.outer.definition, capture.definition)
                 assert(capture.storage == "value" or capture.storage == "cell")
-                local lowered = program.functionGraph(p, f, route.profile())
+                local lowered = program.ownerGraph(p, f, route.profile())
                 assert(#lowered.blocks > 0, "checked taking and borrowing captures lower together")
             end
         end
@@ -253,12 +253,6 @@ return answer
     refuses(
         function()
             program.compile(p, route.profile())
-        end,
-        "intrinsic execution is not established"
-    )
-    refuses(
-        function()
-            program.functionGraph(p, owner(p, "answer"), route.profile())
         end,
         "intrinsic execution is not established: drop"
     )
@@ -319,7 +313,7 @@ return Point
             found[f.node.kind] = f
             test.eq(f.node.body, f.body)
             test.eq(f.parent, 0)
-            local g = program.functionGraph(p, f, route.profile())
+            local g = program.ownerGraph(p, f, route.profile())
             test.eq(g.programOwner, f.id)
             test.eq(g.nparams, #f.body.params)
         end
@@ -391,7 +385,7 @@ local function answer(): integer return first() end
 return answer
 ]]
     )
-    local g = program.functionGraph(p, owner(p, "answer"), residual())
+    local g = program.ownerGraph(p, owner(p, "answer"), residual())
     local called = invoked(g)
     test.eq(#called, 1)
     -- It is called through the value its name holds, not composed with.
@@ -410,7 +404,7 @@ local function answer(): integer return box.first() end
 return answer
 ]]
     )
-    local g = program.functionGraph(p, owner(p, "answer"), residual())
+    local g = program.ownerGraph(p, owner(p, "answer"), residual())
     local called = invoked(g)
     test.eq(#called, 1)
     test.eq(called[1].contract.dynamic, true)
@@ -521,7 +515,7 @@ end
 return answer
 ]]
     )
-    local g = program.functionGraph(p, owner(p, "answer"), route.profile())
+    local g = program.ownerGraph(p, owner(p, "answer"), route.profile())
     graph.verify(g)
     test.eq(g.programOwner, owner(p, "answer").id)
     test.eq(g.native, nil)
@@ -967,7 +961,7 @@ return answer
 end
 
 function M.deprecationStillRequiresCheckedBuiltinIdentity()
-    for _, mutation in ipairs({
+    for index, mutation in ipairs({
         function(node)
             node.annotationDefinition = nil
         end,
@@ -989,7 +983,7 @@ function M.deprecationStillRequiresCheckedBuiltinIdentity()
             function()
                 program.compile(p, route.profile())
             end,
-            "only a checked @unsafe"
+            index == 4 and "unsupported annotation @unrecognized" or "an annotation lacks its checked definition"
         )
     end
 end
@@ -1078,7 +1072,7 @@ function M.unsafeStillRequiresItsCheckedAnnotationDefinition()
         function()
             program.compile(program.describe({input}, input.name), route.profile())
         end,
-        "only a checked @unsafe"
+        "an annotation lacks its checked definition"
     )
 end
 
@@ -1680,7 +1674,7 @@ end
 return answer
 ]]
     )
-    local g = program.functionGraph(p, owner(p, "answer"), route.profile())
+    local g = program.ownerGraph(p, owner(p, "answer"), route.profile())
     local made = defining(g, g.blocks[1].term.value)
     test.eq(made.op, "K")
     test.eq(g.constants[made.args[1] + 1].value, "7")

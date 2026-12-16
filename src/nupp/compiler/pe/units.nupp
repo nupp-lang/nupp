@@ -245,8 +245,8 @@ export function constants(session: any, m: Module): {[string]: any}
     return out
 end
 
--- The function of its own module that `call`, in a unit no session holds,
--- names by its checked declaration.
+-- The function of its own module that `call`, in a unit no session holds
+-- (`options.checked`), names by its checked declaration.
 local function unsealed(d: any, call: any): any
     if call.kind ~= "call" or call.obj.kind ~= "name" then
         return nil
@@ -879,8 +879,11 @@ end
 export function evaluated(owner: any, options: any, profile: any): any
     need(plain(profile), "unsupported native profile variant")
     unit.authorize(owner, options)
-    -- A unit session reads each checked module; `options.checked` reads them for
-    -- a function that no session holds.
+    -- A unit session reads each checked module. No build of the runtime gives
+    -- `options.checked`, which reads them for a function no session holds: the
+    -- tests of what the native profile refuses change one checked fact of such a
+    -- function, where a session refuses the changed function itself
+    -- (`nativeunit.authorize`).
     local session = need(
         type(options) == "table" and (options.nativeUnit or options.checked),
         "unsupported unit outside a unit session"

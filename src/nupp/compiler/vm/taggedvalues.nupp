@@ -34,8 +34,22 @@ export function landed(ctx: any, node: any, result: any): any
     return ctx.afterCall(node, result, status)
 end
 
+-- Holds the rules to what they take as given. A failure is the compiler's own
+-- fault, which the message's position in the compiler says
+-- (`nupp.compiler.pe.route`).
 export function need(ok: any, message: string): any
     assert(ok, "tagged graph: " .. message)
+    return ok
+end
+
+-- Refuses a construct a checked program may hold and the rules do not lower:
+-- `message` says what they take, and the refusal that it is not supported.
+export function refuseUnless(ok: any, message: string): any
+    if not ok then
+        local plain = message:find("unsupported", 1, true) ~= nil
+        error("tagged graph: " .. (plain and "" or "unsupported: ") .. message, 0)
+    end
+
     return ok
 end
 

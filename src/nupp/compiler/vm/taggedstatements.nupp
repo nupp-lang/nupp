@@ -16,6 +16,7 @@ local cleanupGraphs = taggedvalues.cleanupGraphs
 local integerType = taggedvalues.integerType
 local libraryCall = taggedcalls.libraryCall
 local need = taggedvalues.need
+local refuseUnless = taggedvalues.refuseUnless
 local numberType = taggedvalues.numberType
 local numericType = taggedvalues.numericType
 local ordering = taggedvalues.ordering
@@ -33,7 +34,7 @@ const DIRECTION: integer = 4
 
 -- Typed scalar operators use exactly the library operation public calls use.
 export function scalar(ctx: any, node: any, identity: string, arguments: any, signed: boolean?): integer?
-    local entry = need(corelibrary.scalar(identity), "unsupported checked scalar operator")
+    local entry = refuseUnless(corelibrary.scalar(identity), "unsupported checked scalar operator")
     local result = libraryCall(ctx, node, entry.id, arguments)
     if result == nil or not signed then
         return result
@@ -484,7 +485,7 @@ local function ordinaryBinary(ctx: any, node: any, expected: string?): integer?
         local equal = ctx.emit(node, "Eq", operands, "tagged")
         return ctx.emit(node, "Not", {equal}, "tagged")
     end
-    local op = need(arithmetic[operation] or ordering[operation], "unsupported numeric operator")
+    local op = refuseUnless(arithmetic[operation] or ordering[operation], "unsupported numeric operator")
     if not arithmetic[operation] then
         need(typeKind(node.inferredType) == "boolean", "boolean result required")
     end
@@ -530,7 +531,7 @@ local function stepSign(ctx: any, stat: any, unsigned: boolean): integer?
         return (unsigned or known > 0) and 1 or -1
     end
     if constant == nil or constant.kind ~= "int64" and constant.kind ~= "num" then
-        need(unsigned or numericType(stat.step.inferredType), "numeric for step must be a number")
+        refuseUnless(unsigned or numericType(stat.step.inferredType), "numeric for step must be a number")
         return nil
     end
     local value = need(tonumber(constant.text), "numeric for step literal")
@@ -573,13 +574,13 @@ export function numericFor(ctx: any, stat: any): any
     end
     local integerMode = unsigned or integerType(startType) and (stat.step == nil or integerType(stat.step.inferredType))
     local runtimeMode = not integerMode and (numericType(startType) or typeKind(startType) == "any")
-    need(
+    refuseUnless(
         integerMode or runtimeMode or numberType(startType) and typeKind(startType) == "float64",
         "numeric for needs a statically integer or float initial value"
     )
     -- A limit of no static number type is checked as the loop starts.
     local dynamicLimit = typeKind(stat.stop.inferredType) == "any"
-    need(unsigned or dynamicLimit or numericType(stat.stop.inferredType), "numeric for limit must be a number")
+    refuseUnless(unsigned or dynamicLimit or numericType(stat.stop.inferredType), "numeric for limit must be a number")
     local nodes = {stat.start, stat.stop}
     if stat.step then
         nodes[3] = stat.step
@@ -915,7 +916,10 @@ export function cleanupProfile(base: any): any
             elseif type(value) == "string" then
                 return ctx.emit(node, "K", {pool(ctx, "str", value)}, "tagged") as integer
             end
-            need(type(value) == "number" and value % 1 == 0, "an activation test compares a boolean, string or integer")
+            refuseUnless(
+                type(value) == "number" and value % 1 == 0,
+                "an activation test compares a boolean, string or integer"
+            )
 
             return ctx.emit(node, "K", {pool(ctx, "int64", string.format("%d", value))}, "tagged") as integer
         end
@@ -1071,7 +1075,7 @@ export function cleanupProfile(base: any): any
                 fixed[#fixed + 1], kinds[#kinds + 1] = expr, "tagged"
             end
         end
-        need(#fixed <= 16, "a return gives at most sixteen results")
+        refuseUnless(#fixed <= 16, "a return gives at most sixteen results")
         local values = {}
         if #fixed > 0 then
             values = ctx.operands(fixed, kinds)
@@ -1111,13 +1115,13 @@ export function cleanupProfile(base: any): any
             end
             if spreads then
                 values[#values + 1] = tail
-                need(#values <= 17, "a return gives at most sixteen results")
+                refuseUnless(#values <= 17, "a return gives at most sixteen results")
                 return {values = values, spread = true}
             end
             for _, value in ipairs(tail) do
                 values[#values + 1] = value
             end
-            need(#values <= 16, "a return gives at most sixteen results")
+            refuseUnless(#values <= 16, "a return gives at most sixteen results")
         end
 
         return {values = values}

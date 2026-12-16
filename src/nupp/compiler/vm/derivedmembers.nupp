@@ -14,6 +14,7 @@ local values = require("nupp.compiler.vm.taggedvalues")
 local calls = require("nupp.compiler.vm.graphcalls")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local need = values.need
+local refuseUnless = values.refuseUnless
 
 local function constant(ctx: any, node: any, kind: string, value: any): integer
     return ctx.emit(node, "K", {values.pool(ctx, kind, value)}, "tagged")
@@ -23,7 +24,7 @@ end
 local function ordered(value: any): {any}
     local keys: {any} = {}
     for key in pairs(value) do
-        need(type(key) == "string" or math.type(key) == "integer", "derived data has a key main cannot render")
+        refuseUnless(type(key) == "string" or math.type(key) == "integer", "derived data has a key main cannot render")
         keys[#keys + 1] = key
     end
     table.sort(keys, function(left: any, right: any): boolean
@@ -52,7 +53,7 @@ data = function(ctx: any, node: any, value: any): integer
     elseif kind == "nil" then
         return ctx.emit(node, "Nil", {}, "tagged")
     end
-    need(kind == "table", "derived data holds a " .. kind)
+    refuseUnless(kind == "table", "derived data holds a " .. kind)
     local held = ctx.hold(ctx.emit(node, "NewTable", {}, "tagged"))
     for _, key in ipairs(ordered(value)) do
         local item = ctx.hold(data(ctx, node, value[key]))

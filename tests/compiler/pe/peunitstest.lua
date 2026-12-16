@@ -100,7 +100,21 @@ local CONSTRUCTS = {"nupp.runtime.core.cellservice.construct", "nupp.runtime.cor
 
 local made
 
--- Every unit of the runtime lowered once, as the unit runner lowers it.
+-- What `resolved` holds of a unit: its graph is lowered where it is first
+-- read, and kept, so a case pays only for the units it reads.
+local Item = {
+    __index = function(item, key)
+        if key ~= "graph" then
+            return nil
+        end
+        local g = units.graph(item.owner, item.options, item.profile)
+        item.graph = g
+
+        return g
+    end
+}
+
+-- Every unit of the runtime, as the unit runner lowers it.
 local function runtime()
     if made ~= nil then
         return made
@@ -139,8 +153,7 @@ local function runtime()
             goto continue
         end
         builtOwners[#builtOwners + 1] = owner
-        resolved[name] = {graph = units.graph(owner, options, profile), owner = owner, options = options}
-        resolved[name].profile, resolved[name].number = profile, number
+        resolved[name] = setmetatable({owner = owner, options = options, profile = profile, number = number}, Item)
         ::continue::
     end
     made = {built = built, owners = builtOwners, resolved = resolved}
@@ -151,7 +164,7 @@ local function runtime()
 end
 
 -- The closure is the runtime's own: every function it is entered at is one
--- of the units built, and none is refused (`units.graph` raises).
+-- of the units built.
 function M.everyRuntimeEntryIsAmongTheUnitsBuilt()
     local r = runtime()
     assert(#r.roots > 0, "the runtime is entered nowhere")
@@ -160,6 +173,7 @@ function M.everyRuntimeEntryIsAmongTheUnitsBuilt()
     end
 end
 
+-- Every unit is built: one the evaluator refuses raises as its graph is read.
 function M.evaluatedUnitsVerifyAndSelect()
     local r = runtime()
     local context = r.built.session.module("nupp.runtime.core.context")
@@ -359,7 +373,7 @@ end
 
 -- What the units' runs are held to, and the command that records it again:
 --
---     NUPP_PE_RECORD_UNITS=1 ./bin/nupp test --case=peunitstest/everyUnitAnswersAsRecorded
+--     NUPP_PE_RECORD_UNITS=1 ./bin/nupp test peunitstest
 --
 -- The answers were recorded from the units `functiongraph` built of the same
 -- functions, a second lowering, before it was deleted. The command records a
@@ -383,17 +397,32 @@ local UNRECORDED = {
     [FIXTURE .. ".mergedNegated"] = WORKED
 }
 
--- Every unit answers as recorded: the same status and result, the same calls
+-- The units are held to their record in `PARTS` cases, each short. A unit and
+-- its record belong to the part its name gives, so every unit, every recorded
+-- unit and every name in `UNRECORDED` is in exactly one, and the loop below
+-- `answerAsRecorded` makes a case of each part.
+local PARTS = 8
+
+local function partOf(name)
+    local sum = 0
+    for at = 1, #name do
+        sum = (sum * 31 + name:byte(at)) % 1000003
+    end
+
+    return sum % PARTS + 1
+end
+
+-- Every unit of `part` answers as recorded: the same status and result, the same calls
 -- with the same arguments in the same order, and the same memory, for each set
 -- of arguments and each way its callees answer, over each memory image. A
 -- failed load or a trap is an end, and a run that ends where the record's does
 -- not, or the other way about, is a difference. A unit with no record fails.
 -- A branch none of the runs reaches is not held here.
-function M.everyUnitAnswersAsRecorded()
+local function answerAsRecorded(part)
     local recorded = unitanswers.read(ANSWERS)
     local r = runtime()
     local differing, changed, endless, unrecorded, seen = {}, {}, {}, {}, {}
-    local ran, unended = 0, 0
+    local held, ran, unended = 0, 0, 0
     -- Runs that made a call, runs that made more than one, and runs that left
     -- memory changed.
     local calling, several, storing = 0, 0, 0
@@ -401,6 +430,10 @@ function M.everyUnitAnswersAsRecorded()
     local failing = 0
     for _, owner in ipairs(r.owners) do
         local name = owner.scope.name .. "." .. owner.name
+        if partOf(name) ~= part then
+            goto continue
+        end
+        held = held + 1
         local machine = selected(r, name, r.resolved[name].graph)
         local expected = recorded[name]
         seen[name] = true
@@ -495,15 +528,16 @@ function M.everyUnitAnswersAsRecorded()
             end
             recorded[name] = {by = "evaluator", runs = runs, long = long}
         end
+        ::continue::
     end
     local gone = {}
     for name in pairs(recorded) do
-        if not seen[name] then
+        if partOf(name) == part and not seen[name] then
             gone[#gone + 1] = name
         end
     end
     for name in pairs(UNRECORDED) do
-        assert(seen[name], name .. " is listed as having no recorded answer and is no unit")
+        assert(partOf(name) ~= part or seen[name], name .. " is listed as having no recorded answer and is no unit")
     end
     table.sort(gone)
     test.eq(#endless, 0, "units that ran to no end: " .. table.concat(endless, ", "))
@@ -537,14 +571,20 @@ function M.everyUnitAnswersAsRecorded()
     assert(#problems == 0, table.concat(problems, "\n"))
     print(
         (
-            "peunitstest: %d units over %d runs that ended and %d that did not; %d made a call, %d changed memory"
-        ):format(#r.owners, ran, unended, calling, storing)
+            "peunitstest: part %d, %d units over %d runs that ended and %d that did not; %d made a call, %d changed memory"
+        ):format(part, held, ran, unended, calling, storing)
     )
     -- A scoped unit is run past its first status check: a run that makes a
     -- call often makes another.
     assert(storing > 0, "no run changed memory")
     assert(failing > 0, "no run had a call fail")
     assert(several * 3 > calling, "only " .. several .. " of " .. calling .. " calling runs made a second call")
+end
+
+for part = 1, PARTS do
+    M["unitsAnswerAsRecorded" .. part] = function()
+        answerAsRecorded(part)
+    end
 end
 
 -- Unit `name`, which the evaluator builds, selected.

@@ -1,5 +1,5 @@
 -- The recorded answers of the runtime's units, which
--- `peunitstest/everyUnitAnswersAsRecorded` holds every unit to: what each
+-- `peunitstest/unitsAnswerAsRecorded` holds every unit to: what each
 -- run of a unit answered, the calls it made and the memory it changed.
 --
 -- The record is gzipped text. After its first line, each unit is a line

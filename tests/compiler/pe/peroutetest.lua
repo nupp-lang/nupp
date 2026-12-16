@@ -229,6 +229,37 @@ function M.anUnsupportedConstructIsACompileErrorAtItsPlace()
     )
 end
 
+-- A construct the checker takes and a lowering rule does not is refused at the
+-- node the rule lowers, as not supported: the program is at no fault the
+-- compiler knows, and nor is the compiler.
+function M.aConstructARuleDoesNotLowerIsNotAFaultOfTheCompiler()
+    test.eq(
+        refused(
+            [[
+cdef struct perouteBuffer
+    size: uint64
+end
+cdef function peroute_free(takes buffer: perouteBuffer*)
+cdef function peroute_create(size: uint64): affine(perouteBuffer*, peroute_free)
+
+local buffer = peroute_create(4096)
+print(buffer.size)
+]],
+            "perouteowned"
+        ),
+        "cannot compile the top level of module `perouteowned`: "
+        .. "unsupported foreign call that passes or returns an owner at perouteowned.nupp:7:16"
+    )
+    test.eq(
+        refused(
+            "local count = 0\n@effects(external = true)\ncdef function peroute_probe(): int32\nreturn count",
+            "perouteeffects"
+        ),
+        "cannot compile the top level of module `perouteeffects`: "
+        .. "unsupported annotation @effects of this statement at perouteeffects.nupp:2:1"
+    )
+end
+
 -- The message for each way an owner is refused: by the core form or the
 -- evaluator, which give a place, by a lowering rule that gives the chunk with
 -- it, and by one that gives none, whose place is the function's own. What is

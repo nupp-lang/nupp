@@ -159,7 +159,7 @@ export const result = swapped(2) + withLiveAlias(2)
 
     local function tables(name)
         local owner = program.select(catalog, moduleName, name)
-        local graph = program.functionGraph(catalog, owner, route.profile({keepRecords = true}))
+        local graph = program.ownerGraph(catalog, owner, route.profile({keepRecords = true}))
         local allocations = 0
         local rawWrites = 0
         local rawSet = require("nupp.compiler.vm.corelibrary").id("RAWSET")

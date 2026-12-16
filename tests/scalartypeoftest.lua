@@ -79,7 +79,7 @@ local function compile(module)
         if owner.scope.name == module.name
             or owner.scope.name == projection.MODULE and (owner.kind == "module" or owner.name == projection.MEMBER)
         then
-            graphs[#graphs + 1] = program.functionGraph(described, owner, route.profile())
+            graphs[#graphs + 1] = program.ownerGraph(described, owner, route.profile())
         end
     end
 

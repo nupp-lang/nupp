@@ -339,14 +339,19 @@ export function constant(ctx: any, value: any, kind: string?): integer
 end
 
 --- Lowers checked `node` through the profile's `hook`, with the graph values
---- `prepared` holds for some of its operands.
+--- `prepared` holds for some of its operands. A rule that refuses leaves the
+--- innermost such node in `ev.rolled.lowering`, whose place the refusal names
+--- (`evaluate.ownerGraph`).
 export function lower(ev: any, hook: string, node: any, prepared: any?, ...: any): any
     local held = ev.prepared
     for at, value in pairs(prepared or {}) do
         held[at] = value
     end
     local chosen = ev.profile or profile(ev.options.keepRecords)
+    local outer = ev.rolled.lowering
+    ev.rolled.lowering = node
     local result = chosen[hook](ev.ctx, node, ...)
+    ev.rolled.lowering = outer
     for at in pairs(prepared or {}) do
         held[at] = nil
     end
