@@ -131,7 +131,8 @@ end]]},
 -- Operands. `classes` limits one to the classes it has a value of; `varargs`
 -- reads the `...` of the function around it; `differs` is one that is not the
 -- class's plain value in every place, by its value, its count of values or how
--- its operators bind there. One that `leaves` may end the code around it.
+-- its operators bind there. One that `leaves` may end the code around it. An
+-- `owner` one makes an owner.
 M.OPERANDS = {
     {"literal", "$V"},
     {"paren", "($V)"},
@@ -252,11 +253,11 @@ M.OPERANDS = {
     {"nil", "nil", classes = {int = true}, differs = true, leaves = true},
     {"nilCast", "nil as any", classes = {int = true}, differs = true, leaves = true},
     {"unsafe", "@unsafe held", classes = {int = true}},
-    {"borrowedOwner", "use(open(3))", classes = {int = true}, differs = true},
-    {"lentByOwner", "lend(open(3))", differs = true},
-    {"lentCast", "lend(open(3)) as any", differs = true},
-    {"movedOwner", "consume(open(3))", classes = {int = true}, differs = true},
-    {"castOwner", "use(open(3)) as any", classes = {int = true}, differs = true},
+    {"borrowedOwner", "use(open(3))", classes = {int = true}, differs = true, owner = true},
+    {"lentByOwner", "lend(open(3))", differs = true, owner = true},
+    {"lentCast", "lend(open(3)) as any", differs = true, owner = true},
+    {"movedOwner", "consume(open(3))", classes = {int = true}, differs = true, owner = true},
+    {"castOwner", "use(open(3)) as any", classes = {int = true}, differs = true, owner = true},
     {"exitReturn", "dyn() or return", classes = {int = true, str = true}, differs = true, leaves = true},
     {"exitBreak", "dyn() or break", classes = {int = true, str = true}, differs = true, leaves = true},
     {"exitContinue", "none() or continue", classes = {int = true, str = true}, differs = true, leaves = true},
@@ -368,7 +369,7 @@ M.PLACES = {
     {"assignedSafeKey", "box?.[$E] = 1 say(1)"},
     {"assignedDiscard", "_ = $E say(1)"},
     {"compound", "local a: $T = held a += $E say(a)", classes = number},
-    {"compoundField", "shape.n += $E say(shape.n)", classes = {int = true}},
+    {"compoundField", "shape.n = 1 shape.n += $E say(shape.n)", classes = {int = true}},
     {"compoundKey", "slots[3] = 1 slots[$E] += 1 say(slots[3])", classes = {int = true}, odd = true},
     {"compoundConcat", "local a: string = 'z' a ..= $E say(a)", classes = {str = true}},
     {"compoundCoalesce", "local a: any = nil a ??= $E say(a)"},
@@ -584,7 +585,8 @@ end
 --- The pairs as groups of entries a program can hold together: each operand
 --- of a class in one place, and each statement in one block. An entry has its
 --- `name`, its `code` on one line, whether it reads `...`, and what its operand
---- and its place say of it (`differs`, `leaves`, `odd`).
+--- and its place say of it (`differs`, `leaves`, `odd`). A `narrow` group's place
+--- takes no integer.
 function M.groups()
     local out = {}
     for _, className in ipairs(M.CLASS_ORDER) do
@@ -603,7 +605,8 @@ function M.groups()
                             code = fill(place[2], values),
                             varargs = operand.varargs and not place[1]:find("^returned"),
                             differs = operand.differs,
-                            leaves = operand.leaves
+                            leaves = operand.leaves,
+                            owner = operand.owner
                         }
                     end
                 end
@@ -611,10 +614,12 @@ function M.groups()
                     #out + 1
                 ] = {
                     name = className .. " " .. place[1],
+                    place = place[1],
                     class = class,
                     className = className,
                     entries = entries,
-                    odd = place.odd
+                    odd = place.odd,
+                    narrow = place.classes ~= nil and not place.classes.int
                 }
             end
         end

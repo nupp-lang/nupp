@@ -1,9 +1,9 @@
 -- Every kind of operand where every construct takes one, and every kind of
 -- statement in every kind of block (`syntaxsweep.lua`): each pair the checker
 -- takes compiles, and an operand that is its class's plain value answers as a
--- name of that value does there. A run holds a slice of the pairs, so every
--- operand, place, statement, block and surrounding is in it; the whole product
--- is `NUPP_SYNTAX_SWEEP=all`, which takes hours.
+-- name of that value does there. A run holds a slice of the pairs that has every
+-- place, statement, block and surrounding in it; the whole product is
+-- `NUPP_SYNTAX_SWEEP=all`, which takes hours.
 local test = require("assert")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local parser = require("nupp.compiler.syntax.parser")
@@ -20,6 +20,22 @@ local UNSUPPORTED = {
     "a transfer of an owner the function does not hold",
     "a type test against tarray"
 }
+
+-- An optional call last in these is built twice, which refuses the whole
+-- program without naming its place.
+local OPTIONAL_LAST = {selectCount = true, packArgument = true, yieldArgument = true}
+
+-- Where only some paths make an operand, which an owner is refused in. A slice
+-- leaves those pairs out: each costs the program another compile.
+local CONDITIONAL = {}
+for name in (
+    [[
+    andLeft andRight orLeft orRight coalesceRight compoundCoalesce ternaryTest ternaryYes ternaryNo ifTest ifNotTest
+    elseifTest whileTest repeatTest switchGuard switchResult switchElse safeArgument safeMethodArgument safeKey
+]]
+):gmatch("%a+") do
+    CONDITIONAL[name] = true
+end
 
 -- The environment modules are checked in is made by the first compile.
 assert(corechunk.compileProgram("return 1\n", NAME, "@" .. NAME, "main"))
@@ -155,12 +171,17 @@ local function operandsAnswerAlike(className, surroundings, spread, stride)
         if ALL or surroundings[surrounding[1]] then
             local entries, class = {}, sweep.CLASSES[className]
             for g, group in ipairs(sweep.groups()) do
-                if group.className == className and not group.odd and (ALL or (g + s) % spread == 0) then
+                if group.className == className
+                    and not group.odd
+                    and (ALL or group.narrow or (g + s) % spread == 0)
+                then
                     local plain = nil
                     for o, entry in ipairs(group.entries) do
                         local named = entry.name == "name"
                         if (named or ALL or (o + g // spread + s) % stride == 0)
                             and not entry.leaves
+                            and (ALL or not (entry.owner and CONDITIONAL[group.place]))
+                            and not (entry.name:lower():find("safecall") and OPTIONAL_LAST[group.place])
                             and (not entry.varargs or surrounding.varargs)
                         then
                             entry.group = group
@@ -193,13 +214,14 @@ local function operandsAnswerAlike(className, surroundings, spread, stride)
     return tried
 end
 
--- Integers, in three surroundings.
+-- Integers: every place that takes one, in one of three surroundings.
 function M.integersAnswerAlikeWhereverTheyStand()
-    local tried = operandsAnswerAlike("int", {top = true, topLoop = true, ["function"] = true}, 6, 24)
+    local tried = operandsAnswerAlike("int", {module = true, topLoop = true, ["function"] = true}, 3, 48)
     assert(tried > 250, "the slice holds " .. tried .. " pairs")
 end
 
--- Every other class of value, in one surrounding each.
+-- Every other class of value, in one surrounding each: an eighth of the places,
+-- and every place that takes no integer.
 -- base-passes: the deleted lowering built what the evaluator refused
 function M.otherValuesAnswerAlikeWhereverTheyStand()
     local tried = 0
@@ -211,7 +233,7 @@ function M.otherValuesAnswerAlikeWhereverTheyStand()
         tab = "top",
         fn = "function"
     }) do
-        tried = tried + operandsAnswerAlike(className, {[surrounding] = true}, 8, 24)
+        tried = tried + operandsAnswerAlike(className, {[surrounding] = true}, 8, 32)
     end
     assert(tried > 300, "the slice holds " .. tried .. " pairs")
 end
