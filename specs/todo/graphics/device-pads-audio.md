@@ -29,7 +29,7 @@ Each design fixes its device's API from the device design's sections, and
 the two do not wait on each other.
 
 - [ ] `device-pad-audio-designs` Fix the gamepad and audio output APIs (**PARALLEL**) (**PHASE**)
-  - [ ] `device-gamepad-api` Write the gamepad design
+  - [x] `device-gamepad-api` Write the gamepad design
     - `specs/design/graphics/graphics-surface/gamepad-design.md` gives the public `io.gamepad` module: the slot table, the typed edge events a program observes through `events` addressed by slot, and the level queries for axes and buttons.
     - It states that pad input reaches a windowed program while it is unfocused, with no switch, and that the native provider forwards SDL3's events and queries SDL3 for levels.
     - It names the deterministic test provider the build tests against, and the rumble, sensor and LED calls it leaves for later.
