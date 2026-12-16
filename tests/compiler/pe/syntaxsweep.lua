@@ -267,6 +267,14 @@ M.OPERANDS = {
     {"lentCast", "lend(open(3)) as any", differs = true, owner = true},
     {"movedOwner", "consume(open(3))", classes = {int = true}, differs = true, owner = true},
     {"castOwner", "use(open(3)) as any", classes = {int = true}, differs = true, owner = true},
+    {"yieldedOwner", "use(do yield open(3) end)", classes = {int = true}, differs = true, owner = true},
+    {
+        "switchedOwner",
+        "consume(switch one() do case 1 -> open(3) else -> open(4) end)",
+        classes = {int = true},
+        differs = true,
+        owner = true
+    },
     {"ownerOrReturn", "(peek(open(3)) or return)", differs = true, owner = true, exits = true},
     {"ownerOrBreak", "(peek(open(3)) or break)", differs = true, owner = true, exits = true},
     {"ownerOrContinue", "(peek(open(3)) or continue)", differs = true, owner = true, exits = true},

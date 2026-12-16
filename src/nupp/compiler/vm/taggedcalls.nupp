@@ -399,7 +399,7 @@ local function beforeresume(ctx: any, node: any, thread: any): nil
     local status = ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_STATUS"), ctx.readHeld(thread)}, "tagged")
     local suspended = ctx.emit(node, "K", {pool(ctx, "str", "suspended")}, "tagged")
     ctx.when(node, ctx.emit(node, "Eq", {status, suspended}, "tagged"), function(inner: any, at: any): nil
-        inner.beforeCall(at)
+        inner.beforeCall(at, true)
     end)
 end
 
@@ -667,10 +667,14 @@ export function construct(ctx: any, node: any, origin: any, instantiate: any?): 
     if pack == nil then
         padOmitted(ctx, call, args, contract.callSignature)
     end
-    local first: integer = ctx.readHeld(instance)
-    table.insert(args, 1, first)
     local value = ctx.readHeld(callee)
     ctx.release(callee)
+    -- What the constructor takes is its own from here.
+    if cleanupGraphs[ctx.g] then
+        value, args, pack = beforecall(ctx, call, value, args, pack)
+    end
+    local first: integer = ctx.readHeld(instance)
+    table.insert(args, 1, first)
     -- In a function that owns affine values a constructor's error lands at
     -- its call, as any call's does, and takes the failure path there.
     landed(ctx, call, ctx.invoke(call, value, args, contract, false, pack))

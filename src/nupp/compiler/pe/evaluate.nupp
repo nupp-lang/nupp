@@ -2472,8 +2472,8 @@ end
 
 -- A `switch`, `do` or or-exit expression among other operands: its statements,
 -- run where it stands, then its value. An owner an arm or a `yield` gives
--- passes to that value (`delivered`), which no temporary holds; the one a
--- protected call's or-exit gives does.
+-- passes to that value (`delivered`), which a temporary holds until what
+-- receives it takes it, as one holds what a protected call's or-exit gives.
 local function guestSequence(ev: any, e: any): any
     local b = ev.b
     local mark = #ev.undo
@@ -2514,7 +2514,7 @@ local function guestSequence(ev: any, e: any): any
     end
 
     local value = eval(ev, e.value)
-    if ev.cleanups ~= nil and e.node ~= nil and e.node.kind == "orExitExpr" and functioncleanup.freshOwner(e.node) then
+    if ev.cleanups ~= nil and e.node ~= nil and functioncleanup.freshOwner(e.node) then
         return owned(ev, e.node, lift(ev, e, value))
     end
 

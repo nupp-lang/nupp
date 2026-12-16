@@ -126,6 +126,41 @@ local function unpacked(takes c: Case): integer
     end
     return fail("unpacked")
 end
+-- A record whose constructor takes an owner, which its own cleanup closes.
+local record Box
+    h: affine(H, close)
+    n: integer
+    constructor(self, takes h: affine(H, close), n: integer): affine(Box, Box.fin)
+        self.h = h
+        self.n = n > 0 and n or fail("box")
+    end
+    function fin(takes self): nil
+        log[#log + 1] = "b" .. self.n
+        close(self.h)
+    end
+end
+-- Ones whose constructors open theirs.
+local record Opened
+    h: affine(H, close)
+    constructor(self): affine(Opened, Opened.fin)
+        self.h = open(1)
+        log[#log + 1] = "built"
+    end
+    function fin(takes self): nil
+        close(self.h)
+    end
+end
+local record Moved
+    h: affine(H, close)
+    constructor(self): affine(Moved, Moved.fin)
+        local o = open(1)
+        self.h = o
+        log[#log + 1] = "built"
+    end
+    function fin(takes self): nil
+        close(self.h)
+    end
+end
 ]]
 
 -- Each of `cases`, a name, the body of a function and what it logs, in a
@@ -265,6 +300,77 @@ function M.aRaiseClosesTheFieldsTheFunctionStillHolds()
         {"firstProtected", pair .. "say(pcall(first, p))", "o1 o2 c1 c2 false first"},
         {"closesItself", "local c = Case(h = open(1)) say(pcall(unpacked, c))", "o1 u1 c1 empty false unpacked"}
     })
+end
+
+function M.anOwnerGivenToAConstructorClosesOnce()
+    closeOnce({
+        {"fresh", "local b = Box(open(1), 5) say(b.n)", "o1 5 b5 c1"},
+        {"named", "local o = open(1) local b = Box(o, 5) say(b.n)", "o1 5 b5 c1"},
+        {"raisesHolding", "say(pcall(function(): any local b = Box(open(1), 0) return b.n end))", "o1 c1 false box"},
+        {
+            "argumentRaises",
+            "say(pcall(function(): any local b = Box(open(1), fail('n')) return b.n end))",
+            "o1 c1 false n"
+        },
+        {"opens", "local b = Opened() say('after')", "o1 built after c1"},
+        {"moves", "local b = Moved() say('after')", "o1 built after c1"}
+    })
+end
+
+function M.anOwnerGivenAsAPositionalFieldClosesOnce()
+    closeOnce({
+        {"fresh", "local p = Pair(open(1), open(2)) say('after')", "o1 o2 after c2 c1"},
+        {"yielded", "local p = Pair(open(1), do yield open(2) end) say('after')", "o1 o2 after c2 c1"}
+    })
+end
+
+-- An owner a `do` or `switch` expression gives is its statement's until what
+-- receives it takes it, as one a call gives is.
+function M.anOwnerAnExpressionGivesClosesOnce()
+    local given = {
+        yielded = "do yield open(2) end",
+        moved = "do local o = open(2) yield o end",
+        onOnePath = "do if yes then yield open(2) end yield open(3) end",
+        switched = "switch #log do case 9 -> open(3) else -> open(2) end",
+        nested = "do yield switch #log do case 9 -> open(3) else -> open(2) end end"
+    }
+    local uses = {
+        {"lent", "say(use(@)) say('after')", "o2 u2 2 c2 after"},
+        {"lentAlone", "use(@) say('after')", "o2 u2 c2 after"},
+        {"lentTwice", "say(use(open(1)) + use(@))", "o1 u1 o2 u2 3 c2 c1"},
+        {"lentInALoop", "for i = 1, 2 do use(@) end", "o2 u2 c2 o2 u2 c2"},
+        {
+            "lentAndRaises",
+            "local function g(borrows h: H, n: integer): integer return n end"
+            .. " say(pcall(function(): any return g(@, fail('g')) end))",
+            "o2 c2 false g"
+        },
+        {"returnedFrom", "local function g(): integer return use(@) end say(g())", "o2 u2 c2 2"},
+        {"taken", "say(eat(@))", "o2 u2 c2 2"},
+        {"takenProtected", "say(pcall(early, @))", "o2 c2 false early"},
+        {
+            "takenAndRaises",
+            "local function g(takes h: affine(H, close), n: integer): integer own.drop(h) return n end"
+            .. " say(pcall(function(): any return g(@, fail('g')) end))",
+            "o2 c2 false g"
+        },
+        {"takenOnOnePath", "say(yes ? eat(@) : 0) say(yes ? 0 : eat(@))", "o2 u2 c2 2 0"},
+        {"takenInATest", "if eat(@) == 2 then say('after') end", "o2 u2 c2 after"},
+        {"bound", "local o = @ say(use(o))", "o2 u2 2 c2"},
+        {"boundAmongOthers", "local o, n = @, 5 say(use(o), n)", "o2 u2 2 5 c2"},
+        {"refilled", "local o = open(1) own.drop(o) o = @ say(use(o))", "o1 c1 o2 u2 2 c2"},
+        {"refilledAmongOthers", "local o, n = open(1), 0 own.drop(o) o, n = @, 4 say(n)", "o1 c1 o2 4 c2"},
+        {"returned", "local function g(): affine(H, close) return @ end say(use(g()))", "o2 u2 2 c2"},
+        {"field", "local p = Pair(a = open(1), b = @) say('after')", "o1 o2 after c2 c1"},
+        {"constructor", "local b = Box(@, 5) say(b.n)", "o2 5 b5 c2"}
+    }
+    local cases = {}
+    for name, text in pairs(given) do
+        for _, use in ipairs(uses) do
+            cases[#cases + 1] = {name .. " " .. use[1], (use[2]:gsub("@", text)), use[3]}
+        end
+    end
+    closeOnce(cases)
 end
 
 -- Nothing says what an untyped function does with an owner a call hands it, or

@@ -47,6 +47,8 @@ export function affine(t: any): any
 end
 
 -- A fresh result needs a temporary until a local, field or argument takes it.
+-- So does what a `do` or `switch` expression gives, which took over the
+-- obligation of what an arm or a `yield` gave it.
 -- A plain construction acquires its obligation at the receiving site.
 export function freshOwner(node: any): boolean
     return node.inferredType ~= nil
@@ -54,6 +56,8 @@ export function freshOwner(node: any): boolean
         and (
             node.kind == "call" and not construction.bare(node)
             or node.kind == "orExitExpr" and node.orExitProtected
+            or node.kind == "switchExpr"
+            or node.kind == "doExpr" and node.body ~= nil
             or node.kind == "funcExpr" and #(node.body.takenCaptures or {}) > 0
         )
 end

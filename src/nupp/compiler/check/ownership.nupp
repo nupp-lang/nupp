@@ -125,6 +125,9 @@ export type Ops = {
     --- Lets a non-retaining call keep a produced owner through its full statement.
     expireTemporaryAfterStatement: function(node: any): nil,
 
+    --- Records that an expression just moved fills a field of the instance a constructor builds.
+    storeConstructorField: function(expr: any): nil,
+
     --- Records that an owned temporary was moved, bound, returned, or reported.
     markTemporaryConsumed: function(node: any): nil,
 
@@ -1378,6 +1381,25 @@ export function install(c: state.Checker): Ops
         node = temporaryNode(node)
         if node then
             node.temporaryConsumed = true
+        end
+    end
+
+    -- `expr`, just moved, fills a field of the instance a constructor builds. A
+    -- parameter it is stays the body's until the constructor returns; any other
+    -- owner is the instance's from here.
+    function own.storeConstructorField(expr)
+        local source = expr
+        while source and (source.kind == "paren" or source.kind == "castExpr") do
+            source = source.expr
+        end
+        if source == nil then
+            return
+        end
+        local moved = source.automaticOwnerMove
+        if moved and moved.parameter then
+            moved.stored = true
+        else
+            expr.fillsConstructorField = true
         end
     end
 
