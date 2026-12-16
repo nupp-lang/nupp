@@ -2941,7 +2941,7 @@ local function loopFacts(ev: any, s: any): any
                 expression(st.test)
                 statements(st.yes)
                 statements(st.no)
-            elseif kind == "continue" then
+            elseif kind == "break" or kind == "continue" then
                 outward = outward or st.out ~= nil
             elseif kind == "region" then
                 statements(st.body)
@@ -3111,7 +3111,7 @@ local function leadingTest(ev: any, s: any): any
         return nil
     end
     local leaves = function(stats: {any}): boolean
-        return #stats == 1 and stats[1].kind == "break"
+        return #stats == 1 and stats[1].kind == "break" and stats[1].out == nil
     end
     if #first.yes == 0 and leaves(first.no) then
         return {stay = true, node = first}
@@ -3816,9 +3816,9 @@ local function region(ev: any, s: any): nil
     ev.regions[s] = at
     local mark = #ev.undo
     exec(ev, s.body)
-    -- A `goto` to the label ending here passed no owner's declaration: the
-    -- owner closes where its block ends, which is past the label.
-    if s.ends and at.depth ~= nil and builder.reachable(b) and (opened(ev) as integer) > (at.depth as integer) then
+    -- A `goto` to a label its block passes went past no owner's declaration:
+    -- the owner closes where its block ends, which is past the label.
+    if s.passes and at.depth ~= nil and builder.reachable(b) and (opened(ev) as integer) > (at.depth as integer) then
         refuse(ev, s, "goto past an owner's declaration")
     end
     closed(ev, at.depth)

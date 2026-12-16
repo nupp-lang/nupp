@@ -300,7 +300,7 @@ local function loop(f: any, s: any): integer
     local charge = f.state.charge
     while true do
         local signal = exec(f, s.body)
-        if signal == CONTINUE and f.outer > 0 then
+        if (signal == CONTINUE or signal == BREAK) and f.outer > 0 then
             -- It is of a loop around this one.
             f.outer = f.outer - 1
             return signal
@@ -308,7 +308,7 @@ local function loop(f: any, s: any): integer
             return signal == BREAK and NORMAL or signal
         end
         signal = exec(f, s.step)
-        if signal == CONTINUE and f.outer > 0 then
+        if (signal == CONTINUE or signal == BREAK) and f.outer > 0 then
             f.outer = f.outer - 1
             return signal
         elseif signal ~= NORMAL and signal ~= CONTINUE then
@@ -386,6 +386,7 @@ exec = function(f: any, stats: {any}): integer
             f.leaving = s.region
             return LEAVE
         elseif kind == "break" then
+            f.outer = s.out or 0
             return BREAK
         elseif kind == "continue" then
             f.outer = s.out or 0
