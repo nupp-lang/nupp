@@ -476,8 +476,8 @@ function M.aTopLevelDeclarationChangesTheWatchedChunk()
 end
 
 -- A reload publishes a body only when its implementation changed, so that holds all the
--- body does, and not where it is written. base-passes: the manifest already held this;
--- the case records it for the evidence page
+-- body does, and not where it is written.
+-- base-passes: the manifest already held this; the case records it for the evidence page
 function M.aWatchedBodysImplementationHoldsWhatItDoes()
     local function body(text)
         local whole = "local function one(x: any): any return x end\nlocal function two(x: any): any return x end\n"
