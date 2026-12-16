@@ -46,6 +46,37 @@ export function nullSlot(p: voidptr): uint64
     return native.load64(q, 0)
 end
 
+-- Two pointers that may be nil, equal where both are nil or both are one
+-- address, and one that may be beside one that may not.
+export function sameLoads(p: voidptr): uint64
+    local a: voidptr? = native.loadPointer(p, 0)
+    local b: voidptr? = native.loadPointer(p, 8)
+    if a == b then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
+export function differentLoads(p: voidptr): uint64
+    local a: voidptr? = native.loadPointer(p, 0)
+    local b: voidptr? = native.loadPointer(p, 8)
+    if a ~= b then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
+export function sameAsPresent(p: voidptr): uint64
+    local a: voidptr? = native.loadPointer(p, 0)
+    if p == a then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
 local function second(p: voidptr): voidptr
     return native.loadPointer(p, 8)
 end

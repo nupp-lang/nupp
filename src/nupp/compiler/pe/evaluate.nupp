@@ -795,9 +795,26 @@ local function wordPair(ev: any, a: any, b: any): (any, any)
     return a, b
 end
 
+-- `a` and `b` where both are native pointers and either may be nil: each as the
+-- pointer, null where nil, so comparing the words compares the values.
+local function pointerPair(ev: any, a: any, b: any): (any, any)
+    if ev.tagged or not (isOptional(a) or isOptional(b)) then
+        return a, b
+    end
+    local pa, pb = isOptional(a) and a.some or a, isOptional(b) and b.some or b
+    if kindOf(ev, pa) ~= "voidptr" or kindOf(ev, pb) ~= "voidptr" then
+        return a, b
+    end
+
+    return pa, pb
+end
+
 -- `a op b` for a comparison.
 local function compare(ev: any, node: any, op: string, a: any, b: any): any
     a, b = wordPair(ev, a, b)
+    if op == "==" then
+        a, b = pointerPair(ev, a, b)
+    end
     local word = words(ev, a, b)
     if word ~= nil then
         if isKnown(a) and isKnown(b) then
@@ -927,6 +944,9 @@ local INVERSE: {[string]: string} = {["=="] = "~=", ["<"] = ">=", ["<="] = ">", 
 -- `not (a op b)`, which is how the core form spells `~=`: the inverse
 -- comparison where there is one, rather than a comparison and its negation.
 local function compareNot(ev: any, node: any, op: string, a: any, b: any): any
+    if op == "==" then
+        a, b = pointerPair(ev, a, b)
+    end
     if not (isKnown(a) and isKnown(b)) and not isOptional(a) and not isOptional(b) then
         local ka, kb = kindOf(ev, a), kindOf(ev, b)
         if ka == kb
