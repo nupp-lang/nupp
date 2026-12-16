@@ -1007,7 +1007,7 @@ A group is ticked once every task under it is.
 - [x] `units-proofs-heap-services` Build the reviewed heap services through the evaluator (**PHASE**)
   - The reviewed source list in `nupp.compiler.vm.nativeservice` names every module the runtime's current service closure reaches, so the reviewed catalog builds.
   - `peunitstest` builds the reviewed heap services (`nativeframecontract.buildHeapServices`) from a snapshot the test writes in process, and every owner it issues is the evaluator's and verifies.
-- [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph` (**PHASE**)
+- [x] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph` (**PHASE**)
   - Every user function and every native unit of the runtime lowers through the evaluator and no route refuses.
   - A watched chunk reports the top level changed when the value of a top-level local nothing reads is edited, as the `functiongraph` build did, and reports no change for a rename of one.
   - `vm/functiongraph.nupp`, `vm/lower.nupp`, `programgraph`'s fallback to `functiongraph.compile` and `nativegraph.compile` are deleted.
