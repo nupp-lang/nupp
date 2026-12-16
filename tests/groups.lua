@@ -79,7 +79,7 @@ local groups = {
     ["gpu"] = {"gputest", "gpudevicetest"},
     -- The SDL3 device bindings and runtime module, which a live SDL3 library
     -- turns from skips into conformance.
-    ["device"] = {"sdlbindingstest", "sdlruntimetest"},
+    ["device"] = {"gamepadtest", "sdlbindingstest", "sdlruntimetest"},
 
     -- Worker-channel delivery runs in a leg of its own, one suite at a time:
     -- the suites failed when dealt across the shards (19 November). Every
@@ -245,7 +245,7 @@ for name in (
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
-for name in ("pooltest structpooltest randomtest nuppsuitetest windowtest"):gmatch("%S+") do
+for name in ("pooltest structpooltest randomtest nuppsuitetest windowtest gamepadtest"):gmatch("%S+") do
     scopes[name] = "component"
 end
 scopes.serdecheckcontracttest = "component"

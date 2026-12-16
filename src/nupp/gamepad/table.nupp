@@ -1,0 +1,130 @@
+@!internal
+
+--[[
+The slot table every gamepad provider fills.
+
+Nupp owns the slots, whatever the provider: a slot is an integer from 1, a pad
+that is added takes the lowest free one, and a pad that is removed frees its
+slot for a pad added later. A provider calls [](Table.add), [](Table.remove),
+[](Table.press) and [](Table.move) as the platform reports; each changes the
+table and emits the typed event at the slot's address on [](Table.events).
+]]
+module nupp.gamepad.table
+
+local events = require("events")
+local types = require("nupp.gamepad.types")
+
+--- One pad in its slot. Its level queries ask the provider.
+export record Entry is types.Pad
+    slot: integer
+    name: string
+
+    --- The provider's answer for an axis.
+    readAxis: function(which: types.Axis): number
+
+    --- The provider's answer for a button.
+    readButton: function(which: types.Button): boolean
+
+    function axis(borrows self, which: types.Axis): number
+        return self.readAxis(which)
+    end
+
+    function button(borrows self, which: types.Button): boolean
+        return self.readButton(which)
+    end
+end
+
+--- The slots, and the bus that carries their events.
+export record Slots
+    events: events.MessageBus<integer>
+    entries: {[integer]: Entry}
+
+    --- Adds a pad in the lowest free slot and emits `Connected`.
+    function add(
+        self,
+        name: string,
+        readAxis: function(which: types.Axis): number,
+        readButton: function(which: types.Button): boolean
+    ): Entry
+        local slot: integer = 1
+        while self.entries[slot] ~= nil do
+            slot = slot + 1
+        end
+        local entry = Entry(slot = slot, name = name, readAxis = readAxis, readButton = readButton)
+        self.entries[slot] = entry
+        self.events:emit(slot, types.Connected, slot = slot, name = name)
+
+        return entry
+    end
+
+    --- Frees `slot` and emits `Disconnected`. Nothing happens for a free slot.
+    function remove(self, slot: integer): nil
+        if self.entries[slot] == nil then
+            return
+        end
+        self.entries[slot] = nil
+        self.events:emit(slot, types.Disconnected, slot = slot)
+    end
+
+    --- Emits a button edge for the pad in `slot`, if there is one.
+    function press(self, slot: integer, button: types.Button, down: boolean): nil
+        if self.entries[slot] == nil then
+            return
+        end
+        if down then
+            self.events:emit(slot, types.ButtonDown, slot = slot, button = button)
+        else
+            self.events:emit(slot, types.ButtonUp, slot = slot, button = button)
+        end
+    end
+
+    --- Emits an axis change for the pad in `slot`, if there is one.
+    function move(self, slot: integer, axis: types.Axis, value: number): nil
+        if self.entries[slot] == nil then
+            return
+        end
+        self.events:emit(slot, types.AxisMoved, slot = slot, axis = axis, value = value)
+    end
+end
+
+--- The open subsystem a program holds: the slots, and what the provider
+--- releases when it closes.
+export record Handle is types.Pads
+    events: events.MessageBus<integer>
+    slotTable: Slots
+
+    --- What closing the handle releases, or nil.
+    release: (function(): nil)?
+
+    function get(borrows self, slot: integer): types.Pad?
+        return self.slotTable.entries[slot]
+    end
+
+    function slots(borrows self): {integer}
+        local result: {integer} = {}
+        for slot in pairs(self.slotTable.entries) do
+            result[#result + 1] = slot
+        end
+        table.sort(result)
+
+        return result
+    end
+
+    function close(takes self): nil
+        local release = self.release
+        if release ~= nil then
+            self.release = nil
+            release()
+        end
+    end
+end
+
+--- An empty slot table.
+export function create(): Slots
+    return Slots(events = events.MessageBus(), entries = {})
+end
+
+--- The handle for `slots`. `release` runs once when the handle closes.
+export function open(slots: Slots, release: (function(): nil)?): Handle
+    return Handle(events = slots.events, slotTable = slots, release = release)
+end

@@ -1,0 +1,7 @@
+@!internal
+module nupp.runtime.bindings.gamepad
+
+local contracts = require("nupp.gamepad.contracts")
+
+--- The native gamepad provider the build binds, or nil where there is none.
+export const provider: contracts.Provider? = nil

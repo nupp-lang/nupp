@@ -1,0 +1,100 @@
+@!internal
+
+--[[
+The deterministic gamepad provider: pads that test code adds, removes and moves.
+
+[](install) makes `io.gamepad.open` use it for the rest of the process. The test
+then adds and removes pads and moves their buttons and axes through the
+[](Controller), which runs the same slot table and events the SDL3 provider
+does. A level query answers the last value the test gave it.
+]]
+module io.gamepad.internal.testprovider
+
+local table2 = require("nupp.gamepad.table")
+local types = require("nupp.gamepad.types")
+local registry = require("nupp.gamepad.registry")
+
+--- The levels one pad holds.
+export record Levels
+    axes: {[types.Axis]: number}
+    buttons: {[types.Button]: boolean}
+end
+
+--- What a test steers: the table of the pads `open` answered most recently.
+export record Controller
+    --- The slots the latest `open` made, or nil before one.
+    slotTable: table2.Slots?
+
+    levels: {[integer]: Levels}
+
+    --- The slots the latest `open` made.
+    --- @raises string before any `open` has run
+    function opened(self): table2.Slots
+        local held = self.slotTable
+        if held == nil then
+            error("io.gamepad.internal.testprovider: no io.gamepad.open has run", 3)
+        end
+
+        return held
+    end
+
+    --- Adds a pad and answers the slot it took.
+    function add(self, name: string): integer
+        local held = self:opened()
+        local levels = Levels(axes = {}, buttons = {})
+        local entry = held:add(name, |which| -> levels.axes[which] ?? 0.0, |which| -> levels.buttons[which] ?? false)
+        self.levels[entry.slot] = levels
+
+        return entry.slot
+    end
+
+    --- Removes the pad in `slot`.
+    function remove(self, slot: integer): nil
+        self.levels[slot] = nil
+        self:opened():remove(slot)
+    end
+
+    --- Holds `button` down on the pad in `slot`.
+    function press(self, slot: integer, button: types.Button): nil
+        local levels = self.levels[slot]
+        if levels ~= nil then
+            levels.buttons[button] = true
+        end
+        self:opened():press(slot, button, true)
+    end
+
+    --- Lets `button` up on the pad in `slot`.
+    function release(self, slot: integer, button: types.Button): nil
+        local levels = self.levels[slot]
+        if levels ~= nil then
+            levels.buttons[button] = false
+        end
+        self:opened():press(slot, button, false)
+    end
+
+    --- Moves `axis` of the pad in `slot` to `value`.
+    function move(self, slot: integer, axis: types.Axis, value: number): nil
+        local levels = self.levels[slot]
+        if levels ~= nil then
+            levels.axes[axis] = value
+        end
+        self:opened():move(slot, axis, value)
+    end
+end
+
+--- Makes `io.gamepad.open` use the deterministic provider for the rest of the
+--- process, and answers the controller that steers it.
+export function install(): Controller
+    local controller = Controller(levels = {})
+    registry.install({
+        open = function(): table2.Handle
+            local slots = table2.create()
+            controller.slotTable = slots
+            controller.levels = {}
+
+            return table2.open(slots, nil)
+        end,
+    })
+
+    return controller
+end
