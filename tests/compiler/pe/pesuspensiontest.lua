@@ -102,11 +102,8 @@ end
 -- the coroutine's body rather than inlined into it, in the evaluator's graph
 -- as in functiongraph's.
 function M.parkingCallsStayCalls()
-    local lowered = byName(
-        program.compile(recordfactory.describe({base, extension, checked()}, NAME), tagged.forVersion(8))
-    )
+    local lowered = byName(program.compile(recordfactory.describe({base, extension, checked()}, NAME), tagged.forVersion(8)))
     local mine = byName(built)
-
     local function calls(g)
         local n = 0
         for _, block in ipairs(g.blocks) do
@@ -115,7 +112,6 @@ function M.parkingCallsStayCalls()
 
         return n
     end
-
     local found = 0
     for name, g in pairs(mine) do
         if lowered[name] ~= nil then
