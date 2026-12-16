@@ -1241,6 +1241,8 @@ function M.aScopedUnitKeepsItsOwnerWhereItsBackingIsRetained()
     local r = runtime()
     test.eq(released(r, "ownerHeldToReturn", {appendString = 0}, nil, true), "guestheap open1 appendString finish -> 0")
     test.eq(released(r, "twoOwners", nil, nil, true), "guestheap open1 open2 appendString -> 0")
+    -- Nor where a call fails while the first owner is held.
+    test.eq(released(r, "twoOwners", nil, "open2", true), "guestheap open1 open2 -> 0")
 end
 
 -- A unit that holds owners prepares its failure before it releases them:
