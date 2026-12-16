@@ -2470,13 +2470,6 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     return pack(guestTyped(ev, owned(ev, node, guest.lower(ev, "call", node, prepared, nil)), e.type))
 end
 
--- What operands after expression `e` take where no path runs them: a value of no
--- one kind, as one known to be nil is refused where they compute on a number or
--- pass it to a parameter.
-local function unreached(ev: any, e: any): any
-    return ev.ctx.select(e.node, truth(ev, e, lift(ev, e, K(true))), lift(ev, e, K(false)), lift(ev, e, K(nil)))
-end
-
 -- A `switch`, `do` or or-exit expression among other operands: its statements,
 -- run where it stands, then its value. An owner an arm or a `yield` gives
 -- passes to that value (`delivered`), which no temporary holds; the one a
@@ -2500,22 +2493,21 @@ local function guestSequence(ev: any, e: any): any
     elseif guarded ~= nil then
         forget(ev, mark)
         builder.arm(b, guarded, 2)
-        write(ev, e, varSlot(ev, e.value.var), unreached(ev, e))
+        -- The operands there take a value of no one kind: one known to be nil
+        -- is refused where they compute on a number.
+        local none = ev.ctx.select(
+            e.node,
+            truth(ev, e, lift(ev, e, K(true))),
+            lift(ev, e, K(false)),
+            lift(ev, e, K(nil))
+        )
+        write(ev, e, varSlot(ev, e.value.var), none)
         builder.join(b, guarded)
     elseif not builder.reachable(b) then
         return rollBack(ev, e)
     end
 
     local value = eval(ev, e.value)
-    if e.node ~= nil
-        and e.node.kind == "orExitExpr"
-        and not e.node.orExitProtected
-        and isKnown(value)
-        and not numeric.truthy(value.value)
-    then
-        -- Its exit is always taken.
-        return unreached(ev, e)
-    end
     if ev.cleanups ~= nil and e.node ~= nil and e.node.kind == "orExitExpr" and functioncleanup.freshOwner(e.node) then
         return owned(ev, e.node, lift(ev, e, value))
     end

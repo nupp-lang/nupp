@@ -1120,8 +1120,10 @@ return around(), table.concat(log, " ")
         .. " | o1 o2 h c2 o3 o4 c4 b4 c3 m c1 a o1 o5 c5 k5 c1 n o6 o7 s7 c7 c6"
     },
     {
-        -- An or-exit always taken, as a method's argument of a checked type.
-        name = "argumentsThatAlwaysExit",
+        -- Operands and arguments the build knows to be nil where the checker saw
+        -- a number: one raises when it runs, if it does, and an or-exit always
+        -- taken never computes.
+        name = "operandsKnownToBeNil",
         prelude = [[
 local function none(): any
     return nil
@@ -1133,6 +1135,10 @@ local record H
     end
 end
 local h = H(v = 1)
+local function raised(f: any): string
+    local ok, why = pcall(f)
+    return (tostring(why):gsub("^.-:%d+: ", ""))
+end
 ]],
         text = [[
 local log = ""
@@ -1146,9 +1152,16 @@ local function run(n: integer): any
     end
     return h:twice((none() or return))
 end
-return run(1), run(3), log
+return run(1), run(3), log,
+    raised(|| -> 1 < none()),
+    raised(|| -> none() - h.v),
+    raised(|| -> h.v * (true as any as integer)),
+    raised(|| -> h:twice(nil as any as integer))
 ]],
-        expected = "nil:nil nil:nil string:1123"
+        expected = "nil:nil nil:nil string:1123 string:attempt to compare number with nil"
+        .. " string:attempt to perform arithmetic on a nil value"
+        .. " string:attempt to perform arithmetic on a boolean value"
+        .. " string:bad argument #2 (number expected, got nil)"
     },
     {
         -- vmfornumtest / integerCountersStopBeforeSignedOverflowAndKeepTheirSubtype
