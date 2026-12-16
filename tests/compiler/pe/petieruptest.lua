@@ -675,7 +675,9 @@ function M.measuredLoops()
     rows[#rows + 1] = table.concat(longest)
     rows[#rows + 1] = table.concat(code)
     rows[#rows + 1] = ""
-    rows[#rows + 1] = "| bytecode instructions | instructions | allocate ms | allocate us per instruction | compile ms |"
+    rows[
+        #rows + 1
+    ] = "| bytecode instructions | instructions | allocate ms | allocate us per instruction | compile ms |"
     rows[#rows + 1] = "| ---: | ---: | ---: | ---: | ---: |"
     local counted = {}
     for count in pairs(sizes) do

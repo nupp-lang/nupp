@@ -34,8 +34,7 @@ block 1
   v9:voidptr = NativePointer(v8)
   dispatch v9 p2 p3 p4 p5 p6]],
         carried = 0,
-        calls = {
-        },
+        calls = {},
         c = [[
 NUPP_HANDLER uint64_t shipped_Move (void *v1, void *v2, void *v3, void *v4, void *v5, void *v6) {
   (void)v1;
@@ -91,8 +90,7 @@ block 1
   v7:voidptr = NativePointer(v6)
   dispatch v7 p2 p3 p4 p5 p6]],
         carried = 0,
-        calls = {
-        },
+        calls = {},
         c = [[
 NUPP_HANDLER uint64_t shipped_Nil (void *v1, void *v2, void *v3, void *v4, void *v5, void *v6) {
   (void)v1;
@@ -170,8 +168,7 @@ block 3
   v19:boolean = NativeICmp(v18, v17, ==)
   jump ->2]],
         carried = 10,
-        calls = {
-        },
+        calls = {},
         c = [[
 NUPP_HANDLER uint64_t shipped_Not (void *v1, void *v2, void *v3, void *v4, void *v5, void *v6) {
   (void)v1;
@@ -466,10 +463,8 @@ block 23
   v131:boolean = NativeICmp(v130, v129, ==)
   jump ->2]],
         carried = 104,
-        calls = {
-            {"nupp.runtime.core.guestops.charge", [[
-{}]]},
-        },
+        calls = {{"nupp.runtime.core.guestops.charge", [[
+{}]]},},
         c = [[
 uint64_t guestops_charge (void *, void *, void *, void *);
 NUPP_HANDLER uint64_t shipped_JmpIf (void *v1, void *v2, void *v3, void *v4, void *v5, void *v6) {
@@ -1277,10 +1272,8 @@ block 22
 block 23
   jump ->16]],
         carried = 104,
-        calls = {
-            {"nupp.runtime.core.guestops.charge", [[
-{}]]},
-        },
+        calls = {{"nupp.runtime.core.guestops.charge", [[
+{}]]},},
         c = [[
 uint64_t guestops_charge (void *, void *, void *, void *);
 NUPP_HANDLER uint64_t shipped_JmpIfNot (void *v1, void *v2, void *v3, void *v4, void *v5, void *v6) {
@@ -1974,12 +1967,9 @@ block 6
   v35:voidptr = NativePointer(v34)
   dispatch v35 p2 p3 p4 p5 p6]],
         carried = 20,
-        calls = {
-            {"nupp.runtime.core.guestops.cellHeader", [[
-{}]]},
-            {"nupp.runtime.core.guestops.fail", [[
-{}]]},
-        },
+        calls = {{"nupp.runtime.core.guestops.cellHeader", [[
+{}]]}, {"nupp.runtime.core.guestops.fail", [[
+{}]]},},
         c = [[
 uint64_t guestops_cellHeader (uint64_t);
 void guestops_fail (void *, void *, void *, uint64_t, void *);

@@ -54,7 +54,9 @@ end
 local inputs = checked()
 -- The entry module's piece as the real build makes it, routed.
 local piece
-for _, made in ipairs(corepiece.compile(recordfactory.describe(inputs, ENTRY.name), tagged.forVersion(corepiece.VERSION))) do
+for _, made in ipairs(
+    corepiece.compile(recordfactory.describe(inputs, ENTRY.name), tagged.forVersion(corepiece.VERSION))
+) do
     if made.module.name == ENTRY.name then
         piece = made
     end
@@ -87,6 +89,7 @@ end
 -- All-known interpretation of the core form answers what the core runs.
 function M.interpretationAnswersTheFixture()
     local core = coreform.desugar(inputs[2].parsed.root, ENTRY.path)
+
     local function run(name, ...)
         local results = interpret.run(core, name, table.pack(...))
         return table.unpack(results, 1, results.n)

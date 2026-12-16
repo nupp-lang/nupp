@@ -578,6 +578,74 @@ return write({}), write(nil), count, rows[1].n + rows[3].n * 10 + rows[4].n * 10
         expected = "string:5,6,9 string:nil number:3 number:832 string:rvrkvdkerre"
     },
     {
+        -- Loops of known bounds around calls that are made, not computed:
+        -- each is left a loop, so one checked call is one call site.
+        name = "loopsThatCall",
+        prelude = [[
+local count: integer = 0
+local function bump(): nil
+    count += 1
+end
+local function add(by: integer): integer
+    count += by
+    return count
+end
+local function square(value: integer): integer
+    return value * value
+end
+local function checked(value: integer): integer
+    if value == 2 then
+        error("two", 0)
+    end
+    return value
+end
+]],
+        text = [[
+local function skips(a: any): nil
+    for i = 1, 3 do
+        bump()
+    end
+    if a then
+        goto done
+    end
+    bump()
+    ::done::
+end
+local function denies(a: any): any
+    for i = 1, 2 do
+        for j = 1, 2 do
+            bump()
+        end
+    end
+    return !a
+end
+local function negates(a: any): string
+    local total: integer = 0
+    for i = 1, 2 do
+        total += square(i) + add(i)
+    end
+    for i = 1, 2 do
+        total += square(i)
+    end
+    return tostring(not a) .. total
+end
+local function raises(): integer
+    local total: integer = 0
+    for i = 1, 3 do
+        total += checked(i)
+    end
+    return total
+end
+skips(1)
+skips(nil)
+local denied = denies(1)
+local negated = negates(nil)
+local ok, why = pcall(raises)
+return denied, negated, ok, why, count
+]],
+        expected = "boolean:false string:true36 boolean:false string:two number:14"
+    },
+    {
         -- Dropped owners refilled by one assignment, the last from a call
         -- that ends its list: each stays open to the end of the function.
         name = "refillsOfSeveralOwners",

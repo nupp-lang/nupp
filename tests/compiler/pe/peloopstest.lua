@@ -1,9 +1,9 @@
--- Numeric and generic loops over values not known until run time, through
--- the partial evaluator: every function owner of the core guest fixture is
--- built by the evaluator, the tagged profile settling each loop's mode,
--- direction and end tests, or how it iterates; the program verifies whole, its loops are no larger than
--- functiongraph's, and interpretation of its core form answers what the core
--- runs (tests/core/guests/run.lua, cases peLoops and peLoopsLowered).
+-- Numeric and generic loops over values not known until run time, through the partial
+-- evaluator: every function owner of the core guest fixture is built by the evaluator,
+-- the tagged profile settling each loop's mode, direction and end tests, or how it
+-- iterates; the program verifies whole, its loops are no larger than functiongraph's,
+-- and interpretation of its core form answers what the core runs
+-- (tests/core/guests/run.lua, cases peLoops and peLoopsLowered).
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -107,7 +107,10 @@ function M.loopsAreNoLargerThanFunctiongraphs()
         "falling",
         "leaping"
     }) do
-        assert(size(mine[name]) <= size(lowered[name]), name .. ": " .. size(mine[name]) .. " > " .. size(lowered[name]))
+        assert(
+            size(mine[name]) <= size(lowered[name]),
+            name .. ": " .. size(mine[name]) .. " > " .. size(lowered[name])
+        )
     end
 end
 
@@ -140,7 +143,10 @@ function M.knownStepsLeaveOneDirection()
     local lowered = byName(program.compile(recordfactory.describe({checked()}, NAME), tagged.forVersion(8)))
     local mine = byName(built)
     for _, name in ipairs({"strided", "falling", "leaping"}) do
-        assert(size(mine[name]) < size(lowered[name]), name .. ": " .. size(mine[name]) .. " >= " .. size(lowered[name]))
+        assert(
+            size(mine[name]) < size(lowered[name]),
+            name .. ": " .. size(mine[name]) .. " >= " .. size(lowered[name])
+        )
     end
 end
 

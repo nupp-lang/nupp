@@ -48,7 +48,8 @@ binds `var` to a closure of `fn`. `classes` names the records a block declares,
 before its first statement. A `region` is the statements of its `body`,
 and a `leave` in them, at any depth, goes to the end of the `region` it names:
 a `goto` to a label later in an enclosing block, or a `yield` before the end
-of the block it gives a value for. An `if` marked `residual` is made as a
+of the block it gives a value for. A `continue` is of the loop around it, or of
+the one `out` loops further out: a `goto` to the label ending its body. An `if` marked `residual` is made as a
 branch even where its test is known. A `call`,
 `prim` or `vararg` that ends an expression list supplies all its results, as
 in Lua, unless it is `single`, as a parenthesized one is.
@@ -342,17 +343,13 @@ local function push(out: {any}, stat: any): nil
     out[#out + 1] = stat
 end
 
--- A loop's body. A label that ends it is where a `goto` to it from that loop
--- continues the loop; any other goto leaves a region (`block`), as one does in
--- a `repeats` loop, whose test after the label still sees the body's names.
-local function loopBlock(st: any, body: any, repeats: boolean?): {any}
-    local stats = body and body.stats or {}
-    local last = stats[#stats]
-    local outer, header = st.loopLabel, st.header
-    st.loopLabel = not repeats and last ~= nil and last.kind == "labelStmt" and last.name and last.name.text or false
+-- A loop's body. A label that ends it is where a `goto` to it continues the
+-- loop, as a `continue` does: the test of a `repeat` still sees the body's names.
+local function loopBlock(st: any, body: any): {any}
+    local header = st.header
     st.header = nil
-    local out = block(st, body)
-    st.loopLabel, st.header = outer, header
+    local out = block(st, body, true)
+    st.header = header
 
     return out
 end
@@ -379,7 +376,9 @@ local function headed(st: any, out: {any}, stat: any, make: function(function(an
     local loop = make(function(cond: any): any
         local outer = st.header
         st.header = header
+        st.labels[#st.labels + 1] = {tests = true}
         local e = expression(st, cond)
+        st.labels[#st.labels] = nil
         st.header = outer
 
         return e
@@ -1114,13 +1113,14 @@ local function settleYields(stats: {any}, deliver: any): {any}
 end
 
 -- The statements of block `body`, whose `yield`s give a value to `deliver`.
--- A `goto` cannot leave it: what is computed around its value would be left
--- half done.
+-- A `goto` leaves it only to continue a loop around it, as a `continue` does.
 local function yielding(st: any, body: any, deliver: any): {any}
-    local outer, around = st.deliver, st.labels
-    st.deliver, st.labels = deliver, {}
+    local outer = st.deliver
+    st.deliver = deliver
+    st.labels[#st.labels + 1] = {yields = true}
     local out = settleYields(block(st, body), deliver)
-    st.deliver, st.labels = outer, around
+    st.labels[#st.labels] = nil
+    st.deliver = outer
     local region: any = {kind = "region", body = out}
     if leaveYields(out, true, deliver, region) then
         return {position(body, region)}
@@ -1761,7 +1761,7 @@ local function statement(st: any, out: {any}, stat: any): nil
         end)
     elseif kind == "repeatStmt" then
         headed(st, out, stat, function(test: function(any): any): any
-            local body = loopBlock(st, stat.body, true)
+            local body = loopBlock(st, stat.body)
             -- Its test is in the body's scope, which closes after it.
             return position(stat, {
                 kind = "loop",
@@ -1817,17 +1817,21 @@ local function statement(st: any, out: {any}, stat: any): nil
         push(out, position(stat, {kind = "pragma", node = stat}))
         statement(st, out, stat.stat)
     elseif kind == "gotoStmt" then
+        -- The label is the innermost of its name in the blocks around it.
         local label = stat.name and stat.name.text
-        if label ~= nil and label == st.loopLabel then
-            -- `goto continue` to the label ending the loop it stands in.
-            transfer(st, out, stat, "continue", stat)
-            return
-        end
-        -- To a label later in a block around it: the innermost such block's.
+        local loops: integer = 0
+        local yields = false
         for i = #st.labels, 1, -1 do
             local around = st.labels[i]
-            local at = label and around.places[label]
-            if at ~= nil and at > around.at then
+            local at = label and around.places and around.places[label]
+            yields = yields or around.yields == true
+            if at ~= nil and around.loop and at > around.last then
+                -- `goto continue`, to the label ending a loop's body.
+                push(out, position(stat, {kind = "continue", node = stat, out = loops > 0 and loops or nil}))
+                return
+            elseif at ~= nil and (yields or at <= around.at) then
+                break
+            elseif at ~= nil then
                 local region = around.regions[label]
                 if region == nil then
                     region = {kind = "region", from = around.at, body = {}}
@@ -1835,6 +1839,9 @@ local function statement(st: any, out: {any}, stat: any): nil
                 end
                 push(out, position(stat, {kind = "leave", region = region, node = stat}))
                 return
+            end
+            if around.loop or around.tests then
+                loops += 1
             end
         end
         refuse(stat, "goto to a label that does not follow it in an enclosing block")
@@ -1890,15 +1897,19 @@ local function declaresOwner(stat: any): boolean
 end
 
 -- Appends to `out` what each of block statements `stats` becomes through
--- `lower`, with the block's labels in reach of every `goto` inside them.
-local function statements(st: any, out: {any}, stats: {any}, lower: function(any, {any}, any): nil): nil
-    -- `jumps` holds the statement each label's first `goto` is in, and
-    -- `owner` the last statement so far that declares an owner.
-    local around: any = {places = {}, regions = {}, starts = {}, jumps = {}, owner = 0, at = 0}
+-- `lower`, with the block's labels in reach of every `goto` inside them. They
+-- are a loop's body where `loop` says so.
+local function statements(st: any, out: {any}, stats: {any}, lower: function(any, {any}, any): nil, loop: boolean?): nil
+    -- `jumps` holds the statement each label's first `goto` is in, `owner`
+    -- the last statement so far that declares an owner, and `last` the last
+    -- that does anything: a label past it ends the block.
+    local around: any = {places = {}, regions = {}, starts = {}, jumps = {}, owner = 0, at = 0, loop = loop, last = 0}
     local reached = true
     for i, stat in ipairs(stats) do
         if stat.kind == "labelStmt" and stat.name then
             around.places[stat.name.text] = i
+        elseif stat.kind ~= "labelStmt" and stat.kind ~= "emptyStmt" then
+            around.last = i
         end
     end
     -- The block's records are declared before its first statement: a method
@@ -1948,9 +1959,9 @@ local function statements(st: any, out: {any}, stats: {any}, lower: function(any
     labels[#labels] = nil
 end
 
-block = function(st: any, node: any): {any}
+block = function(st: any, node: any, loop: boolean?): {any}
     local out: {any} = {}
-    statements(st, out, node and node.stats or {}, statement)
+    statements(st, out, node and node.stats or {}, statement, loop)
 
     return out
 end
@@ -2031,7 +2042,7 @@ end
 local function defineFunction(st: any, fn: any): any
     local body = fn.node
     st.owner = fn.index
-    st.loopLabel, st.deliver, st.labels, st.header = nil, nil, {}, nil
+    st.deliver, st.labels, st.header = nil, {}, nil
     unsigned = false
     local params: {integer} = {}
     -- Each parameter's ownership mode, `takes`, `borrows` or `exclusive`: a
@@ -2285,7 +2296,7 @@ end
 -- Every function the chunk holds is numbered already.
 local function initializer(st: any, root: any): any
     st.owner = INITIALIZER
-    st.loopLabel, st.deliver, st.labels, st.header = nil, nil, {}, nil
+    st.deliver, st.labels, st.header = nil, {}, nil
     st.numbered, st.declared, st.hoisted = {}, {}, {}
     for _, fn in ipairs(st.functions) do
         st.numbered[fn.node] = fn.index
