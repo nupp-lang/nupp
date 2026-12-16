@@ -241,7 +241,7 @@ graph TD
     - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
   - [ ] `ci-windows-arm64-matrix` Add Windows 11 ARM64 legs to the integration matrix
     - `.github/scripts/compose-integration-matrix.lua` has a Windows 11 ARM64 entry, built from the pinned seed, whose legs select the same suites and shell cases as the Windows x64 legs, and `compiler.yml` runs them on `windows-11-arm`.
-    - The ARM64 entry's `pr`-marked legs run for a pull request's Windows subset; the subset is chosen by `platform.key == "windows"`, so the entry carries that key.
+    - The ARM64 entry has its own `platform.key`, `windows-arm64`, until `ci-windows-arm64-drop-x64`, and the composer's Windows subset test accepts both `windows` and `windows-arm64`, so the entry's `pr`-marked legs run for a pull request's Windows subset.
     - `cichangeclassifiertest` covers the ARM64 entry's legs and their selection.
     - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
   - [ ] `ci-windows-arm64-gpu` Pin `wgpu-native` for Windows ARM64 and move the DX12 job
