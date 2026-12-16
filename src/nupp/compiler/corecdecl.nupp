@@ -199,6 +199,8 @@ const CURSOR_ENUMERATOR = 7
 const CURSOR_FUNCTION = 8
 const CURSOR_VARIABLE = 9
 const CURSOR_TYPEDEF = 20
+const CURSOR_MACRO_DEFINITION = 501
+const CURSOR_INCLUSION = 503
 const TYPE_BOOL = 3
 const TYPE_VOID = 2
 -- Plain `char` where the target makes it unsigned (`Char_U`), as ARM64 Linux
@@ -712,6 +714,17 @@ local function sameGroup(a: Group, b: Group): boolean
     return sameSet(a.identities, b.identities) and sameClaims(a.claims, b.claims)
 end
 
+-- Whether a token of `group` is one of `macros`.
+local function names(group: Group, macros: {[string]: boolean}): boolean
+    for _, token in ipairs(group.tokens) do
+        if macros[token[2]] then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- A declaration's model id, assigned on first sight by its USR.
 local function identify(model: Model, cursor: Cursor): integer
     local key = usr(cursor)
@@ -922,11 +935,14 @@ typeModel = function(model: Model, given: Type, depth: integer): any
     return value
 end
 
--- The service's state, as the VM's Registry keeps it.
+-- The service's state, as the VM's Registry keeps it. `closed` is whether
+-- everything that can change what a certified group means is known, which token
+-- replay needs; `macros` has every name a directive defined or undefined.
 local type Registry = {
     declarations: string,
     blocks: {[string]: Claims},
     groups: {Group},
+    macros: {[string]: boolean},
     closed: boolean,
     types: {[string]: any},
     functions: {[string]: any},
@@ -942,6 +958,7 @@ local function fresh(): Registry
         declarations = PRELUDE,
         blocks = {},
         groups = {},
+        macros = {},
         closed = true,
         types = {},
         functions = {},
@@ -1061,18 +1078,78 @@ local function unindexedTag(cursor: Cursor, roots: {[string]: boolean}): boolean
     return false
 end
 
+-- The directives that choose between lines and leave nothing behind them.
+const CONDITIONALS = {
+    ["if"] = true,
+    ifdef = true,
+    ifndef = true,
+    elif = true,
+    elifdef = true,
+    elifndef = true,
+    ["else"] = true,
+    endif = true
+}
+
+-- Whether the directives among `tokens` change only what the names they define
+-- or undefine mean, each of which joins `macros`. A later chunk is read after
+-- them, so a declaration spelled with such a name may not mean what it did. A
+-- pragma, an include or a macro named as a keyword can change every
+-- declaration after it, and a macro that pastes can spell any of those.
+local function readDirectives(source: string, tokens: {Lexeme}, macros: {[string]: boolean}): boolean
+    local at: integer = 1
+    while at <= #tokens do
+        local first = at
+        at = at + 1
+        if tokens[first].spelling == "%:" then
+            return false
+        elseif tokens[first].spelling == "#" then
+            -- It runs to the end of its line, past escaped newlines and comments.
+            while at <= #tokens do
+                local gap = source:sub(tokens[at - 1].last + 1, tokens[at].first):gsub("\\\r?\n", " ")
+                if gap:find("//", 1, true) and gap:find("/*", 1, true) then
+                    -- Which comment holds the other decides where the line ends.
+                    return false
+                elseif gap:gsub("/%*.-%*/", " "):find("\n", 1, true) then
+                    break
+                elseif tokens[at].spelling == "##" or tokens[at].spelling == "%:%:" then
+                    return false
+                end
+                at = at + 1
+            end
+            local name = first + 1 < at and tokens[first + 1].spelling or nil
+            if name == "define" or name == "undef" then
+                local macro = first + 2 < at and tokens[first + 2] or nil
+                if macro == nil or macro.kind ~= TOKEN_IDENTIFIER then
+                    return false
+                end
+                macros[macro.spelling] = true
+            elseif name ~= nil and not CONDITIONALS[name] then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
 -- The groups the unit's tokens from `start` to `finish` divide into, one
 -- per run of overlapping top-level declarations, or nil when they cannot
 -- be certified.
-local function certify(unit: Unit, start: integer, finish: integer, model: Model): {Group}?
+local function certify(unit: Unit, source: string, start: integer, model: Model, macros: {[string]: boolean}): {Group}?
+    local finish = #source
     local tokens = tokensOf(unit, start, finish)
     if not tokens then
         return nil
     end
+    local directives = false
     for _, token in ipairs(tokens) do
-        if token.spelling == "#" or token.spelling == "_Pragma" or token.spelling == "__pragma" then
+        if token.spelling == "_Pragma" or token.spelling == "__pragma" then
             return nil
         end
+        directives = directives or token.spelling == "#"
+    end
+    if directives and not readDirectives(source, tokens, macros) then
+        return nil
     end
     local environment = environmentOf(unit, model)
     local roots = children(clang_getTranslationUnitCursor(unit.unit))
@@ -1086,8 +1163,13 @@ local function certify(unit: Unit, start: integer, finish: integer, model: Model
     local ranges: {any} = {}
     for _, cursor in ipairs(roots) do
         local a, b = extentOf(unit, clang_getCursorExtent(cursor))
-        if a ~= nil and a >= start and a < finish then
-            local kind = cursor.kind as integer
+        local kind = cursor.kind as integer
+        -- The preprocessing record lists macros, their uses and the inclusion of
+        -- the declarations themselves beside the declarations.
+        local macro = kind >= CURSOR_MACRO_DEFINITION and kind <= CURSOR_INCLUSION
+        -- A chunk with directives is not checked token by token below, and a
+        -- macro can place a declaration outside it: every root is looked at.
+        if not macro and (directives or a ~= nil and a >= start and a < finish) then
             if not (
                 kind == CURSOR_STRUCT
                 or kind == CURSOR_UNION
@@ -1107,6 +1189,10 @@ local function certify(unit: Unit, start: integer, finish: integer, model: Model
             end
             ranges[#ranges + 1] = {a, b, {cursor}, #ranges + 1}
         end
+    end
+    if directives then
+        -- Its declarations are known and replay only as the whole chunk.
+        return {}
     end
     table.sort(ranges, function(x: any, y: any): boolean
         if x[1] ~= y[1] then
@@ -1154,14 +1240,18 @@ local function certify(unit: Unit, start: integer, finish: integer, model: Model
         end
         local bindings: {[string]: Binding} = {}
         local spelled: {any} = {}
+        local expanded = false
         for k = first, at - 1 do
             local token = tokens[k]
+            expanded = expanded or macros[token.spelling] == true
             spelled[#spelled + 1] = {token.kind, token.spelling}
             if token.kind == TOKEN_IDENTIFIER then
                 bindings[token.spelling] = environment.bindings[token.spelling] or {ordinary = {}, tags = {}}
             end
         end
-        result[#result + 1] = {tokens = spelled, bindings = bindings, identities = refs.identities, claims = claims}
+        if not expanded then
+            result[#result + 1] = {tokens = spelled, bindings = bindings, identities = refs.identities, claims = claims}
+        end
     end
     if at ~= #tokens + 1 then
         return nil
@@ -1256,13 +1346,24 @@ local function declare(state: Registry, chunk: string): (Claims?, string?)
     end
     -- Certification and model conversion publish together. An uncertifiable
     -- chunk closes only the new token replay path, for good.
-    local groups = state.closed and certify(unit, start, #source, model) or nil
+    local macros = shallow(state.macros) as {[string]: boolean}
+    local groups = state.closed and certify(unit, source, start, model, macros) or nil
     dispose(unit)
     state.model = model
     state.functions = functions
     state.declarations = source
     state.types = {}
     if groups ~= nil then
+        if not within(macros, state.macros) then
+            local kept: {Group} = {}
+            for _, group in ipairs(state.groups) do
+                if not names(group, macros) then
+                    kept[#kept + 1] = group
+                end
+            end
+            state.groups = kept
+            state.macros = macros
+        end
         for _, group in ipairs(groups) do
             local known = false
             for _, other in ipairs(state.groups) do
