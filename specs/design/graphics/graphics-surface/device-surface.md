@@ -787,11 +787,14 @@ schedules DS-1 and DS-2 and says what each later milestone waits on.
 - **DS-6.** `io.gamepad`.
 - **DS-7.** The audio output device.
 
-DS-6 and DS-7 depend on DS-1 and on no window milestone. Each starts with a
-design spec of its own that fixes its API from the sections above. The
+DS-6 and DS-7 need no window at run time, and each starts with a design
+spec of its own that fixes its API from the sections above. DS-6 builds the
 windowless pump of
 [One vocabulary and one pump per process](#one-vocabulary-and-one-pump-per-process)
-is built with `io.gamepad`, whose design says what owns it. Terminal input
+with `io.gamepad`, and the pump's test needs DS-2's frame loop, so DS-6
+comes after DS-2. DS-7 needs DS-1 and that pump, and no window milestone.
+Each device's design says what owns the pump while that device is held, so
+a program that holds only the audio device pumps too. Terminal input
 is outside this track and has its own spec.
 
 ### Enabling work
