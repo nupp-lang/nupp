@@ -261,6 +261,19 @@ function M.moveDecodesWritesAdvancesAndDispatches()
 end
 
 -- Move is the shipped handler's graph exactly, block parameters included.
+-- The evaluator's frames and safepoints name values the graph stage renumbers,
+-- so a handler graph that a compiler keeps or is sent carries none.
+function M.derivedGraphsKeepNoneOfTheEvaluatorsRecords()
+    for _, name in ipairs({"CallK", "Add", "Jmp"}) do
+        local g = derive(name)
+        test.eq(g.safepoints, nil, name)
+        test.eq(g.frames, nil, name)
+        for _, block in ipairs(g.blocks) do
+            assert(block.frame == nil and block.region == nil and block.term.frame == nil, name)
+        end
+    end
+end
+
 function M.derivedMoveIsTheShippedMove()
     test.eq(canonical(derive("Move"), true), SHIPPED.Move.exact)
 end

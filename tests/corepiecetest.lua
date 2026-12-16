@@ -384,6 +384,77 @@ function M.keptPiecesRevalidateTheirContractsOnLoad()
     end)
 end
 
+-- A frame parked at a call is resumed by its record: the runtime refuses a
+-- program whose records differ from its code, so a kept piece is held to them.
+function M.keptPiecesRevalidateWhereTheirCallsResume()
+    local piececontracts = require("nupp.compiler.vm.piececontracts")
+    local beta = pieces()[2]
+    local caller
+    for at, fn in ipairs(beta.functions) do
+        if #fn.calls > 1 then
+            caller = at
+        end
+    end
+    assert(caller, "beta calls more than once")
+    for _, case in ipairs({
+        {
+            "a call resumes outside its function",
+            function(call, fn)
+                call.pc = fn.instructionCount
+            end
+        },
+        {
+            "a call record names no call",
+            function(call)
+                call.pc, call.resumePC = call.pc - 1, call.resumePC - 1
+            end
+        },
+        {
+            "a call does not resume at the next instruction",
+            function(call)
+                call.resumePC = call.resumePC + 1
+            end
+        },
+        {
+            "a call's window is past its frame",
+            function(_, fn)
+                fn.valueCount = 2
+            end
+        },
+        {
+            "a call's window is past its frame",
+            function(call)
+                call.resultSlot = call.resultSlot + 1
+            end
+        },
+        {
+            "a call's window is past its frame",
+            function(call)
+                call.wanted = 0
+            end
+        },
+        {
+            "a call's window is past its frame",
+            function(call, fn)
+                call.spread = true
+                fn.valueCount = call.argumentBase + math.max(call.argumentCount, call.wanted) + 1
+            end
+        },
+        {
+            "lines differ from code",
+            function(_, fn)
+                fn.lines[#fn.lines] = nil
+            end
+        }
+    }) do
+        local piece = deepCopy(beta)
+        local fn = piece.functions[caller]
+        case[2](fn.calls[1], fn)
+        local problem = piececontracts.check(piece)
+        assert(problem and problem:find(case[1], 1, true), tostring(problem) .. " for " .. case[1])
+    end
+end
+
 function M.projectPiecesTravelAcrossRootsAndFollowTheCurrentProgram()
     local projects = require("nupp.core.projectpieces")
     local codec = require("nupp.core.piecestore")

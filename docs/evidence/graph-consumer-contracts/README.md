@@ -1,0 +1,41 @@
+# What resume and cache consumers read of a graph
+
+The evaluator is the only writer of the semantic graph. Its other readers
+either resume a function, or keep something made from a graph and use it in a
+later request. This page lists where those readers disagreed, how each
+difference is resolved, and the test that holds it. The GPU consumer is
+[`gpu-map-kernels`](../../../specs/todo/compiler/gpu-kernels.md#tasks)' own.
+
+Three things have to agree between readers:
+
+- **Logical identity:** which function, call, module and source place a fact is
+  about, without a number one build happened to give it.
+- **Roots:** the slots and the pc a parked frame resumes with.
+- **Versioned images:** what format, profile and target the kept bytes are for.
+
+## Differences resolved
+
+| Consumer | Difference | Resolution | Test |
+| --- | --- | --- | --- |
+| Handler and unit graphs (`pe/handlers`, `pe/units`), which the graph stage resumes from and a tier-up kit keeps | A guest graph dropped the evaluator's inlined frames, safepoints and region annotations. A native graph kept them, and the graph stage then renumbered the values they name, so they described other values. | `builder.settle` drops them from every graph that leaves the evaluator. A frame parked in compiled code is its value window and its pc, and needs no other record. | `pehandlertest.derivedGraphsKeepNoneOfTheEvaluatorsRecords` |
+| Kept module pieces (`vm/piececontracts`) | A kept piece was held to its owners, captures, signatures and effects, but not to its call records or its line table. The runtime refuses a program with a bad call record, so such a piece failed when its program loaded instead of being built again. A short line table was dropped without a word. | The check holds each call record to a call instruction, to resuming at the next one, and to a window inside the frame, as `runtime/core/guestcatalog` does. Lines are one for each instruction, or none. | `corepiecetest.keptPiecesRevalidateWhereTheirCallsResume` |
+| Specialization cache (`pe/cache`) | The key named the profile but not the limits that replace its budgets, nor the path residual calls declare. A request could get a graph built under other limits, or one whose calls name another file. | Everything an evaluation is told is part of the key: limits by content, anything else as a known argument is. | `pepolicytest.cacheKeysHoldWhatAnEvaluationIsTold` |
+| Specialization cache | The cache and its callers shared one graph, which passes change in place. A later request got the changed graph. | The cache copies the graph it stores and each graph it answers. | `pepolicytest.aRetainedGraphIsTheCachesOwn` |
+| Persistent graph (`vm/coregraphcodec`) | The wire holds one schema profile, but the writer took a program of any. A profile 8 program came back as profile 2, and a function returning no results came back returning nil. | The writer refuses a program of another profile, and any chunk name, which the wire has no field for. | `coregraphcodectest.onlyTheWiresOwnProfileIsEncoded`, `coregraphcodectest.aChunkNameTheWireHasNoFieldForIsRefused` |
+| Kept module chunks (`vm/corechunk`) | Derivation reads the target runtime's dispatch (`vm/coretarget`) to choose frame array instructions. Piece keys named that target. The stamp on a chunk did not, so a chunk derived for another runtime could be answered. | The stamp includes the target. | `modulecachetest.aChunkAnswersOnlyForTheRuntimeItWasDerivedFor` |
+| Kept program selections (`core/selectioncache`) | The same target was missing from the key. | The key includes the target. | `sharedcachetest.test_a_selection_answers_only_for_the_runtime_it_was_derived_for` |
+
+## Consumers that already agree
+
+| Consumer | What holds it |
+| --- | --- |
+| Executable derivation (`vm/coregraphexecutable`) | It reads one graph form whichever construct made it, now that no second lowering exists. Call records, slots and lines come from the graph. `coregraphexecutabletest` covers values live across a call, and `pesuspensiontest` covers parks. |
+| Linked pieces (`vm/corelink`) | Functions are named by module and definition key, and a link checks signatures and the initializer results a piece read. `corepiecetest.linkedProgramMatchesItsWholeProgramBuild` compares the bytes with a whole build's. |
+| Safepoints of a scalar evaluation (`pe/evaluate`) | `pepolicytest.shortSlicesParkWhereTheInterpreterDoes` compares each park's frames and values with interpretation's. |
+| Graph stage and tier-up (`pe/graphstage`, `pe/tierup`) | An exit passes the pc over a written window. A kit asks for the window to be read again after a call that may write it. `pegraphpassestest.test_promote_reads_a_slot_again_after_a_call_that_may_write_it` and `petieruptest` cover it. |
+| Compile requests (`pe/background`) | Plain data that reads back exactly, in `pebackgroundtest`. Its sender names the graphs it keeps. |
+| Piece store and kept catalogs (`core/piecestore`, `core/keptcatalog`) | Entries are sealed and keyed by producer, target, program, source and observed interfaces. `corepiecetest` covers edits and refused records. |
+| Project bundles (`core/projectbundlecache`) | The key holds the whole environment and the runtime's facts. |
+
+The graph image (`vm/graphimage`) is not in either table because nothing loads
+it. Only tests write one. Its `gpu` block waits for `gpu-map-kernels`.

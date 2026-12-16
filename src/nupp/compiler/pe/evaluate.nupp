@@ -4560,12 +4560,7 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
         guest.ret(ev, {})
     end
     builder.finish(b)
-    -- The builder's inlined frames, safepoints and region annotations are
-    -- the evaluator's metadata, which a guest graph does not carry.
-    g.safepoints, g.frames = nil, nil
-    for _, block in ipairs(g.blocks) do
-        block.frame, block.term.frame, block.region = nil, nil, nil
-    end
+    builder.settle(g)
     -- Every place names the chunk it is in: what a running function reports of
     -- its source (`debug.getinfo`) reads it.
     local scope = owner.scope

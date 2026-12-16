@@ -3,24 +3,34 @@ module nupp.compiler.vm.coretarget
 -- A paired self-build emits both sides through the same compiler. If no
 -- paired target is selected, the attached runtime's facts describe the
 -- handlers the installed compiler can use. Older facts have no dispatch.
-local paired = os.getenv("NUPP_CORE_SELF_BUILD_TARGET") == "1"
-local explicit = os.getenv("NUPP_CORE_RUNTIME_FACTS")
-local resolved = false
+local function paired(): boolean
+    return os.getenv("NUPP_CORE_SELF_BUILD_TARGET") == "1"
+end
+
+local function explicit(): string?
+    return os.getenv("NUPP_CORE_RUNTIME_FACTS")
+end
+
+-- What the facts file read last holds, and its path (empty for no target).
+local resolved: string? = nil
 local facts: string? = nil
 local dispatch: {string}? = nil
 
 local function resolve(): nil
-    if resolved then
-        return
-    end
-    resolved = true
+    local path = explicit()
     local runtime = os.getenv("NUPP_CORE_RUNTIME")
-    if explicit == nil and runtime == nil then
+    if path == nil and runtime ~= nil then
+        local fs = require("nupp.compiler.fs")
+        path = fs.join(fs.dirname(runtime), "catalog-facts")
+    end
+    if resolved == (path or "") then
         return
     end
-    local fs = require("nupp.compiler.fs")
-    local path = explicit or fs.join(fs.dirname(runtime as string), "catalog-facts")
-    local bytes = fs.readFile(path)
+    resolved, facts, dispatch = path or "", nil, nil
+    if path == nil then
+        return
+    end
+    local bytes = require("nupp.compiler.fs").readFile(path)
     if bytes == nil then
         return
     end
@@ -32,7 +42,7 @@ local function resolve(): nil
 end
 
 export function supports(name: string, opcode: integer): boolean
-    if paired then
+    if paired() then
         return true
     end
     resolve()
@@ -43,10 +53,10 @@ end
 -- The immutable package identity already includes installed runtime facts.
 -- An explicitly selected target may differ from the running package.
 export function cacheInput(digest: function(string): string): string
-    if paired then
+    if paired() then
         return "paired"
     end
-    if explicit ~= nil then
+    if explicit() ~= nil then
         resolve()
         return facts and digest(facts) or "no-dispatch"
     end
