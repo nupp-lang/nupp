@@ -112,7 +112,12 @@ local function hasNoDisplay()
     if os.getenv("SDL_VIDEODRIVER") == "dummy" then
         return true
     end
-    local linux = require("nupp.runtime.provider.nativesystem").platform == "linux"
+    -- `/proc/version` is there on Linux and on no other host this runs on.
+    local proc = io.open("/proc/version", "rb")
+    local linux = proc ~= nil
+    if proc ~= nil then
+        proc:close()
+    end
     local shown = (os.getenv("DISPLAY") or "") ~= "" or (os.getenv("WAYLAND_DISPLAY") or "") ~= ""
 
     return linux and not shown
