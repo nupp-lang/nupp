@@ -678,22 +678,26 @@ VM's operands, and the core's byte recipes define both. The 39 that stay are
 the 26 a guest graph shares with the core's bytecode and the 13 integer and
 float operations of native graphs.
 
-The graph lowerer, its image and listing writer and the terminators and
-macros only they read go with the rows. No build writes that image and
-nothing in the tree reads one, so there is no archived-format decoder to
-keep. The archived VM seed uses some of the rows, but the VM that ran it is
-deleted. Its `STAGE0_IMAGE` pin, which only `bootstraptest` checks, stays
-until a separate change drops it. The region tree, the GPU walk over it and
-the graph image's `gpu` block (`vm/graphimage.nupp`) stay for
-`gpu-map-kernels` to reuse or remove.
+The graph lowerer (`vm/graphlower.nupp`) and `vm/graphemit.nupp`, which wrote
+its image and listing, go with the rows, and so do the terminators and macros
+only they read and the checked-in copy of the table (`native/opcodes.table`).
+No build writes that image and nothing in the tree reads one, so there is no
+archived-format decoder to keep. The encoder in `vm/graphimage.nupp` stays
+with its region and `gpu` sections, and the region tree and the GPU walk over
+it stay too, for `gpu-map-kernels` to reuse or remove. The archived VM seed
+uses some of the rows, but the VM that ran it is deleted. Its `STAGE0_IMAGE`
+pin, which only `bootstraptest` checks, stays until a separate change drops
+it.
 
 Native bytecode IDs stay fixed. The core's 38 opcodes have explicit IDs in
 the byte recipes (`vm/corebytecode.nupp`). Admission metadata is generated
-from them, and the C emitter, the guest shim and the handler derivation read
-the same IDs, so the order of the opcode table decides nothing. An ID no
-recipe names is reserved. Admission refuses it in a program and in a loaded
-chunk, dispatch answers it with the invalid handler, and no later opcode
-takes it.
+from them, and the C emitter and the guest shim read the same IDs. The
+handler derivation is the one reader of the table's order, and the task moves
+it to those IDs first. An ID no recipe names is reserved: admission refuses
+it in a program and in a loaded chunk, and no later opcode takes it. Two
+reserved IDs, 35 and 90, still dispatch to `RetN` and `PCall` through aliases
+that admission makes unreachable. The task removes the aliases, so dispatch
+answers every reserved ID with the invalid handler.
 
 Language behavior does not change. Core lowering handles concatenation and
 exponentiation through library calls, varargs through argument packs and
@@ -1020,7 +1024,7 @@ A group is ticked once every task under it is.
   - `docs/evidence/graph-consumer-contracts/` lists each resume/recovery and retained cache consumer difference and its resolution, and a test per consumer covers each resolved difference.
 - [ ] `cfg-retire-legacy-lowering` Remove the opcodes and handlers only the legacy emitter used (**PHASE**)
   - Door: one-way: the retired IDs stay reserved, so no later opcode takes one and no runtime runs one.
-  - Use the [opcode retirement design](#retiring-legacy-opcodes) to remove the rows nothing live writes from `vm/opcodes.nupp`, with their graph signatures, terminators, macros and dispatch aliases, the graph lowerer and the writer of the old image.
+  - Use the [opcode retirement design](#retiring-legacy-opcodes) to remove the rows nothing live writes from `vm/opcodes.nupp`, with their graph signatures, terminators, macros and dispatch aliases, `native/opcodes.table`, `vm/graphlower.nupp` and `vm/graphemit.nupp`.
   - A program and a loaded chunk that name a retired ID are each refused, and a graph refuses a retired operation and a retired terminator.
   - A cold self-build and the core fixpoint pass, and a test that writes out the 38 shipped opcode IDs passes.
 - [ ] `derived-aot-cold-load` Derive authoritative bytecode in the loader (**PHASE**)
