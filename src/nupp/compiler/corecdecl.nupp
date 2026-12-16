@@ -1154,8 +1154,12 @@ local function certify(unit: Unit, source: string, start: integer, model: Model,
     local environment = environmentOf(unit, model)
     local roots = children(clang_getTranslationUnitCursor(unit.unit))
     local rootTags: {[string]: boolean} = {}
+    local variables: {[string]: boolean} = {}
     for _, cursor in ipairs(roots) do
         local kind = cursor.kind as integer
+        if kind == CURSOR_VARIABLE then
+            variables[spelling(cursor)] = true
+        end
         if kind == CURSOR_STRUCT or kind == CURSOR_UNION or kind == CURSOR_ENUM then
             rootTags[usr(clang_getCanonicalCursor(cursor))] = true
         end
@@ -1176,8 +1180,9 @@ local function certify(unit: Unit, source: string, start: integer, model: Model,
                 or kind == CURSOR_ENUM
                 or kind == CURSOR_FUNCTION
                 or kind == CURSOR_TYPEDEF
+                or kind == CURSOR_VARIABLE
             )
-                or kind == CURSOR_FUNCTION and clang_isCursorDefinition(cursor) ~= 0
+                or (kind == CURSOR_FUNCTION or kind == CURSOR_VARIABLE) and clang_isCursorDefinition(cursor) ~= 0
             then
                 return nil
             end
@@ -1240,16 +1245,18 @@ local function certify(unit: Unit, source: string, start: integer, model: Model,
         end
         local bindings: {[string]: Binding} = {}
         local spelled: {any} = {}
-        local expanded = false
+        -- A later declaration can complete a variable's array type, so a group
+        -- that names one is read again each time, as one that names a macro is.
+        local replays = true
         for k = first, at - 1 do
             local token = tokens[k]
-            expanded = expanded or macros[token.spelling] == true
+            replays = replays and not macros[token.spelling] and not variables[token.spelling]
             spelled[#spelled + 1] = {token.kind, token.spelling}
             if token.kind == TOKEN_IDENTIFIER then
                 bindings[token.spelling] = environment.bindings[token.spelling] or {ordinary = {}, tags = {}}
             end
         end
-        if not expanded then
+        if replays then
             result[#result + 1] = {tokens = spelled, bindings = bindings, identities = refs.identities, claims = claims}
         end
     end
