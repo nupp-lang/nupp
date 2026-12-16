@@ -94,8 +94,9 @@ These milestones have no tasks yet:
   [Window control](../../design/graphics/graphics-surface/window-design.md#window-control)
   section. DS-5, windowed input, under `io.window` through
   `window.events`.
-- DS-7, the audio output device, whose build is scheduled once its design
-  in the device pads and audio spec lands.
+- DS-7, the audio output device, whose API the
+  [audio design](../../design/graphics/graphics-surface/audio-design.md)
+  gives.
 
 - [ ] `device-sdl-provisioning` Pin SDL3 and add the Linux provisioning job (**PHASE**)
   - [x] `device-sdl-pin` Pin SDL3 and fetch the upstream Windows and macOS archives
