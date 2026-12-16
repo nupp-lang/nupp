@@ -680,7 +680,7 @@ float operations of native graphs.
 
 The graph lowerer (`vm/graphlower.nupp`) and `vm/graphemit.nupp`, which wrote
 its image and listing, go with the rows, and so do the terminators and macros
-only they read and the checked-in copy of the table (`native/opcodes.table`).
+only they read and the checked-in copy of the table under `native/`.
 No build writes that image and nothing in the tree reads one, so there is no
 archived-format decoder to keep. The encoder in `vm/graphimage.nupp` stays
 with its region and `gpu` sections, and the region tree and the GPU walk over

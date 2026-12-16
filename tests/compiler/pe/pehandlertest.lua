@@ -260,7 +260,6 @@ function M.moveDecodesWritesAdvancesAndDispatches()
     test.eq(g.blocks[1].term.kind, "dispatch")
 end
 
--- Move is the shipped handler's graph exactly, block parameters included.
 -- The evaluator's frames and safepoints name values the graph stage renumbers,
 -- so a handler graph that a compiler keeps or is sent carries none.
 function M.derivedGraphsKeepNoneOfTheEvaluatorsRecords()
@@ -274,6 +273,7 @@ function M.derivedGraphsKeepNoneOfTheEvaluatorsRecords()
     end
 end
 
+-- Move is the shipped handler's graph exactly, block parameters included.
 function M.derivedMoveIsTheShippedMove()
     test.eq(canonical(derive("Move"), true), SHIPPED.Move.exact)
 end

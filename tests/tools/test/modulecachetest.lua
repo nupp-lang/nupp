@@ -187,6 +187,17 @@ function M.aChunkAnswersOnlyForTheRuntimeItWasDerivedFor()
         withVariables({NUPP_CORE_SELF_BUILD_TARGET = "1"}, function()
             test.eq(corechunk.keptModule(directory, path, key, text), nil, "another runtime's dispatch misses")
         end)
+        -- A runtime named only by where it is, as an installed one is.
+        withVariables(
+            {
+                NUPP_CORE_SELF_BUILD_TARGET = false,
+                NUPP_CORE_RUNTIME_FACTS = false,
+                NUPP_CORE_RUNTIME = directory .. "/runtime"
+            },
+            function()
+                test.eq(corechunk.keptModule(directory, path, key, text), nil, "a runtime without facts misses")
+            end
+        )
         test.eq(corechunk.keptModule(directory, path, key, text), chunk)
     end)
 end

@@ -4639,7 +4639,9 @@ end
 --- (`{[index] = value}`) fixed, the others its graph's parameters in order. `options`
 --- names the module and path residual calls declare, the `profile` ("build", the
 --- default, "jit" or "comptime"), `limits` replacing its budgets, and a `cache` from
---- `cache.new` that results are reused from. Answers `{graph, calls, stats}`, where
+--- `cache.new` that results are reused from, which a unit's evaluation and one into
+--- a `graph` the caller made are not, since they read checked nodes or write what
+--- the caller holds. Answers `{graph, calls, stats}`, where
 --- `calls` holds the names of the functions it calls residually and the graph's
 --- `safepoints` are where the runtime's budget charges; `{values}` when every parameter
 --- is known and the call is interpreted, or the graph taking every argument with
@@ -4653,7 +4655,7 @@ export function specialize(m: Module, name: string, known: {[integer]: any}?, op
     known = known or {}
     options = options or {}
     local p = policy.profile(options.profile, options.limits)
-    local c = options.cache
+    local c = options.unit == nil and options.graph == nil and options.cache or nil
     local k: string? = nil
     if c ~= nil then
         k = cache.key(c, m, fn, known, p.name, options)
