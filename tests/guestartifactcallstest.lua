@@ -3,7 +3,7 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local unit = require("nupp.compiler.vm.nativeunit")
@@ -37,7 +37,7 @@ local function fixture()
         assert(d.severity ~= "error", d.msg)
     end
     local described = program.describe({{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}, name)
-    local code = executable.fromChecked(program.compile(described, tagged.forVersion(8)), 8)
+    local code = executable.fromChecked(program.compile(described, route.profile()), 8)
     local requested = {}
     local names = {"guestcatalog", "librarycalls", "corestorage", "coretables"}
     local subjects, outputs = {}, {}

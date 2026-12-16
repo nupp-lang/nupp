@@ -1,20 +1,19 @@
 --[[
-The tagged representation the partial evaluator emits heap objects in: the
-guest graph of a checked program's function owner, the graph `functiongraph`
-builds through the tagged profile for the same owner. Records, tables, field
-access and calls live there, where every value is a tagged word.
+The tagged representation the partial evaluator emits heap objects in: the guest
+graph of a checked program's function owner. Records, tables, field access and
+calls live there, where every value is a tagged word.
 
 The semantics rules still decide what computes and what is emitted. What an
 emitted construct becomes is the tagged profile's: this module runs the
 profile's own lowering of that construct in a context whose operands are the
-evaluator's values and whose blocks are the builder's, so a construction,
-field access or call emits exactly the operations, constants, record facts and
-call contracts `functiongraph` would. An operand the rules have evaluated is
-prepared for the lowering; any other is evaluated when the lowering asks for
-it, in the order it asks, through the core expression the checked node became.
+evaluator's values and whose blocks are the builder's, so a construction, field
+access or call emits the profile's own operations, constants, record facts and
+call contracts. An operand the rules have evaluated is prepared for the
+lowering; any other is evaluated when the lowering asks for it, in the order it
+asks, through the core expression the checked node became.
 
 The allocation-elimination graph passes run on the result in the profile's
-finish, as on `functiongraph`'s output (allocation elimination, Decision 3).
+finish (allocation elimination, Decision 3).
 ]]
 module nupp.compiler.pe.guest
 
@@ -37,7 +36,7 @@ export function profile(keepRecords: boolean?): any
     local key = keepRecords == true and "kept" or "eliminated"
     local made = cached[key]
     if made == nil then
-        made = taggedprofile.forVersion(VERSION, not keepRecords)
+        made = taggedprofile.hooks(keepRecords)
         cached[key] = made
     end
 
@@ -55,8 +54,8 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     local b = ev.b
     local ctx: any = {g = ev.g, fn = owner, options = {program = p}, captures = {}, hasRecordConstruction = false}
 
-    -- Where checked node `node` starts, as `functiongraph` places what it
-    -- emits for it: a require's site is matched to its call by that place.
+    -- Where checked node `node` starts, the place of what is emitted for it: a
+    -- require's site is matched to its call by that place.
     local function token(node: any): any
         return type(node) == "table" and node.kind ~= nil and cst.firstToken(node) or nil
     end
@@ -117,8 +116,7 @@ export function context(ev: any, p: any, owner: any, operand: any): any
         handle.written = true
         builder.write(b, handle.var, value)
     end
-    -- `yes` where `condition` holds, else `no`, joined as `functiongraph`'s
-    -- select joins them.
+    -- `yes` where `condition` holds, else `no`, joined.
     ctx.select = function(node: any, condition: integer, yes: integer, no: integer): integer
         local var = builder.temp(b)
         builder.write(b, var, no)
@@ -146,7 +144,7 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     end
     ctx.operands = function(nodes: {any}, kinds: {string}?): {integer}
         -- Shared dotted prefixes of pluck arguments are read before their
-        -- leaves, as `functiongraph`'s `operands` stages them.
+        -- leaves.
         if kinds ~= nil then
             local plucked, staged = namedarguments.stagePlucks(ctx, nodes, kinds)
             if staged then
@@ -220,7 +218,7 @@ export function context(ev: any, p: any, owner: any, operand: any): any
             return builder.invoke(b, term, count, "v")
         end)
     end
-    -- A call's composition target, as `functiongraph` resolves it.
+    -- A call's composition target.
     ctx.callee = function(call: any): any
         if call.kind ~= "call" then
             return nil
@@ -244,8 +242,8 @@ export function context(ev: any, p: any, owner: any, operand: any): any
         return target
     end
     -- An intrinsic that takes its argument (`own.release(v)`) passes v's
-    -- cleanup obligation on, which `functiongraph` tracks only in a function
-    -- that acquires cleanups, whose context `cleanups` gives its own.
+    -- cleanup obligation on, which is tracked only in a function that acquires
+    -- cleanups, whose context `cleanups` gives its own.
     ctx.takeArgument = function(_: any): nil
     end
     -- A numeric loop's step the evaluator knows, which the profile's plan
@@ -266,7 +264,7 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     end
     -- A guarded operation of the profile's, such as a zero step's raise:
     -- `action` runs where `condition` holds, or where it does not with
-    -- `unless`, and the paths meet after it as `functiongraph`'s do.
+    -- `unless`, and the paths meet after it.
     ctx.when = function(node: any, condition: integer, action: any, _: boolean?, unless: boolean?): nil
         at(node, function(): nil
             local sel = builder.select(b, condition)
@@ -275,10 +273,10 @@ export function context(ev: any, p: any, owner: any, operand: any): any
             builder.join(b, sel)
         end)
     end
-    -- A loop a library form builds, such as table.sort's comparator calls:
-    -- the header evaluates `step`, whose truth goes round again, and `body`
-    -- emits one iteration, as `functiongraph`'s loop does. What either needs
-    -- across iterations it holds, so the loop may write any variable.
+    -- A loop a library form builds, such as table.sort's comparator calls: the
+    -- header evaluates `step`, whose truth goes round again, and `body` emits
+    -- one iteration. What either needs across iterations it holds, so the loop
+    -- may write any variable.
     ctx.loop = function(node: any, step: any, body: any): nil
         at(node, function(): nil
             local lp = builder.loop(b)
@@ -290,10 +288,9 @@ export function context(ev: any, p: any, owner: any, operand: any): any
             builder.endLoop(b, lp)
         end)
     end
-    -- A fresh result owns a cleanup only in a function that acquires
-    -- cleanups, whose context `cleanups` gives its own hooks; elsewhere, as
-    -- in `functiongraph`, tracking it does nothing, and nothing continues
-    -- a call past a failure.
+    -- A fresh result owns a cleanup only in a function that acquires cleanups,
+    -- whose context `cleanups` gives its own hooks; elsewhere tracking it does
+    -- nothing, and nothing continues a call past a failure.
     ctx.trackTemporary = function(_: any, _: integer): nil
     end
     ctx.afterCall = function(_: any, _: integer?, _: integer): integer?
@@ -342,14 +339,19 @@ export function constant(ctx: any, value: any, kind: string?): integer
 end
 
 --- Lowers checked `node` through the profile's `hook`, with the graph values
---- `prepared` holds for some of its operands.
+--- `prepared` holds for some of its operands. A rule that refuses leaves the
+--- innermost such node in `ev.rolled.lowering`, whose place the refusal names
+--- (`evaluate.ownerGraph`).
 export function lower(ev: any, hook: string, node: any, prepared: any?, ...: any): any
     local held = ev.prepared
     for at, value in pairs(prepared or {}) do
         held[at] = value
     end
     local chosen = ev.profile or profile(ev.options.keepRecords)
+    local outer = ev.rolled.lowering
+    ev.rolled.lowering = node
     local result = chosen[hook](ev.ctx, node, ...)
+    ev.rolled.lowering = outer
     for at in pairs(prepared or {}) do
         held[at] = nil
     end
@@ -362,7 +364,7 @@ export function ret(ev: any, values: {integer}): nil
     local b = ev.b
     if #values == 0 then
         local none = builder.emit(b, "Nil", {})
-        if taggedcalls.emptyreturn(ev.ctx.fn.signature, true) then
+        if taggedcalls.emptyreturn(ev.ctx.fn.signature) then
             builder.finishBlock(b, {kind = "return", value = none, values = {}})
             return
         end

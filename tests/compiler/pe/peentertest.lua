@@ -12,7 +12,7 @@ local test = require("assert")
 local paths = require("helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local service = require("nupp.compiler.vm.nativeservice")
-local lower = require("nupp.compiler.vm.lower")
+local units = require("nupp.compiler.pe.units")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
 local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
@@ -68,7 +68,7 @@ end
 function M.checkedSourceLowersToAnEntry()
     local e = entering()
     local owner = e.build.session.module(FIXTURE).exports.step
-    local g = lower.functionGraph(owner, service.options(e.build.catalog, owner), nativegraph)
+    local g = units.graph(owner, service.options(e.build.catalog, owner), nativegraph)
     graph.verify(g)
     local kinds = {}
     for _, block in ipairs(g.blocks) do

@@ -3,8 +3,7 @@ module nupp.core.catalogpeclosures
 -- Closures, captures, errors and metamethods built by the partial evaluator
 -- (peclosurestest): every function here, nested ones included, is evaluated
 -- into its guest graph, and this module's initializer, lowered as any other,
--- checks what they made. Case peClosuresLowered builds the same program
--- through functiongraph alone, and both answer the same result.
+-- checks what they made.
 
 -- How many closures `tally` made, which every one of them adds to.
 local made: integer = 0

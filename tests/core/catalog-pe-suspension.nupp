@@ -3,9 +3,7 @@ module nupp.core.catalogpesuspension
 -- Coroutines built by the partial evaluator (pesuspensiontest): every
 -- function here is evaluated into its guest graph, and this module's
 -- initializer checks what they did. Each park leaves its logical frames as
--- an uninlined run would, so a resume continues where it parked. Case
--- peSuspensionLowered builds the same program through functiongraph alone,
--- and both answer the same result.
+-- an uninlined run would, so a resume continues where it parked.
 
 -- A generator: each resume runs the body to its next yield.
 local function squares(n: integer): function(): any

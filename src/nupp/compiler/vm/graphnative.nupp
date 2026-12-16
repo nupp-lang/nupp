@@ -80,10 +80,7 @@ end
 -- The machine sink also binds this source/signature to the retained target.
 export function nativeLeafDeclaration(fn: any, context: any?, call: any?, caller: any?, serviceSignature: any?): any
     assert(type(fn) == "table" and fn.node and fn.body and fn.scope, "checked native leaf owner required")
-    assert(
-        fn.node.body == fn.body and fn.nativeABI ~= "handler" and fn.nativeABI ~= "support",
-        "native leaf checked body identity"
-    )
+    assert(fn.node.body == fn.body and fn.nativeABI ~= "handler", "native leaf checked body identity")
     assert(fn.scope.functions and fn.scope.functions[fn.name] == fn, "native leaf checked declaration identity")
     local params, body = {}, fn.body
     local pointer = physical.signature(fn, context, call, caller, serviceSignature)
@@ -140,7 +137,7 @@ export function nativeLeafDeclaration(fn: any, context: any?, call: any?, caller
     return serviceSignature and service.checked(serviceSignature, fn, declaration) or declaration
 end
 
-export function declarationSource(declaration: any): nil
+local function declarationSource(declaration: any): nil
     assert(
         type(declaration.moduleName) == "string" and declaration.moduleName:match("^[%a_][%w_%.]*$"),
         "native checked declaration module"

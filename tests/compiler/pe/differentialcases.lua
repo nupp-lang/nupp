@@ -1,10 +1,9 @@
 -- The cases the differential (pecappeddifferentialtest) and the tests that
 -- own them read, so a case is never in one and not the other.
 --
--- `pechunktest`'s runtime `load` chunks and module instances, each compiled
--- through `functiongraph` alone and again routed (`nupp.compiler.pe.route`),
--- with what running each gives; and `pegraphstagetest`'s generated programs:
--- the seed, how many, and the option sets each is compiled under.
+-- `pechunktest`'s runtime `load` chunks and module instances, each with what
+-- running it gives; and `pegraphstagetest`'s generated programs: the seed, how
+-- many, and the option sets each is compiled under.
 local corechunk = require("nupp.compiler.vm.corechunk")
 local program = require("nupp.compiler.vm.programgraph")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
@@ -15,12 +14,20 @@ local M = {}
 local VERSION = 8
 
 -- Each chunk by name: its text, the arguments it is called with, and whether
--- `load` was given an environment for it. One that `falls` holds a construct
--- the core form does not have yet, so `functiongraph` builds an owner of it.
--- `expected`, where given, is what it answers, as text.
+-- `load` was given an environment for it. `expected` is what running it
+-- gives, as Lua 5.4 gives it.
 local CHUNKS = {
-    {name = "literal", text = "return 1 + 2, 'a' .. 'b', nil, true"},
-    {name = "arguments", text = "local a, b = ...\nreturn a + b, select('#', ...), ...", arguments = {3, 4, 5}},
+    {
+        name = "literal",
+        text = "return 1 + 2, 'a' .. 'b', nil, true",
+        expected = "boolean:true number:3 string:ab nil:nil boolean:true"
+    },
+    {
+        name = "arguments",
+        text = "local a, b = ...\nreturn a + b, select('#', ...), ...",
+        arguments = {3, 4, 5},
+        expected = "boolean:true number:7 number:3 number:3 number:4 number:5"
+    },
     {
         name = "globals",
         text = [[
@@ -29,7 +36,8 @@ pechunkCounter = pechunkCounter + 1
 local seen = pechunkCounter
 pechunkCounter = nil
 return seen, type(print), tostring(pechunkMissing)
-]]
+]],
+        expected = "boolean:true number:2 string:function string:nil"
     },
     {
         name = "globalFunction",
@@ -45,7 +53,8 @@ end
 local a, b = pechunkDouble(4), #pechunkTable()
 pechunkDouble, pechunkTable = nil, nil
 return a, b
-]]
+]],
+        expected = "boolean:true number:8 number:1"
     },
     {
         name = "closures",
@@ -64,7 +73,8 @@ local function pack(...)
 end
 local packed = pack(1, nil, 3)
 return tick(), packed.n, packed[1], packed[3]
-]]
+]],
+        expected = "boolean:true number:4 number:3 number:1 number:3"
     },
     {
         name = "loops",
@@ -96,7 +106,8 @@ for i = 3, 1, -1 do
     keys[#keys + 1] = i
 end
 return total, table.concat(words, " "), n, table.concat(keys, ",")
-]]
+]],
+        expected = "boolean:true number:25 string:ALPHA BETA GAMMA number:-1 string:a1,3,2,1"
     },
     {
         name = "gotos",
@@ -118,7 +129,8 @@ for i = 1, 3 do
     ::next::
 end
 return n
-]]
+]],
+        expected = "boolean:true number:3"
     },
     {
         name = "errors",
@@ -131,7 +143,8 @@ local fine, value = pcall(function(...)
 end, 1, 2)
 local okTable, payload = pcall(error, {code = 7})
 return ok, message, fine, value, okTable, payload.code
-]]
+]],
+        expected = "boolean:true boolean:false string:errors:2: chunk raised boolean:true number:2 boolean:false number:7"
     },
     {
         name = "methods",
@@ -150,7 +163,8 @@ end, __call = function(_, a)
     return a + 1
 end})
 return account:deposit(5):report(), meta.hi, meta(1), #"abc", -account.balance
-]]
+]],
+        expected = "boolean:true string:15 string:hi! number:2 number:3 number:-15"
     },
     {
         name = "multiple",
@@ -164,7 +178,8 @@ local first = (three())
 local x, y = 1
 x, y = y, x
 return a, b, c, d, #t, first, x, y, three()
-]]
+]],
+        expected = "boolean:true number:1 number:2 number:3 nil:nil number:4 number:1 nil:nil number:1 number:1 number:2 number:3"
     },
     {
         name = "operators",
@@ -172,7 +187,8 @@ return a, b, c, d, #t, first, x, y, three()
 local a, b = 7, 2
 local nothing
 return a // b, a % b, a / b, a ^ b, a & b, a | b, a ~ b, a << b, a >> b, ~a
-]]
+]],
+        expected = "boolean:true number:3 number:1 number:3.5 number:49.0 number:2 number:7 number:5 number:28 number:1 number:-8"
     },
     {
         name = "comparisons",
@@ -180,7 +196,8 @@ return a // b, a % b, a / b, a ^ b, a & b, a | b, a ~ b, a << b, a >> b, ~a
 local a, b = 7, 2
 local nothing
 return a == b, a ~= b, a < b, a <= b, not a, nothing or "none", nothing and 1, a .. b, 1 < 2 and "y" or "n"
-]]
+]],
+        expected = "boolean:true boolean:false boolean:true boolean:false boolean:false boolean:false string:none nil:nil string:72 string:y"
     },
     {
         -- indexedassignmenttest / rootedStructFieldsEvaluateIndicesOnce and
@@ -427,18 +444,26 @@ return sum
 ]],
         expected = "boolean:true number:3"
     },
-    {name = "fenced", text = "x = 1\ny = (y or 0) + 2\nreturn x + y, print == nil", sandboxed = true},
-    {name = "empty", text = ""},
-    {name = "varargTail", text = "local function f(...) return ... end\nreturn f(...)", arguments = {1, nil, 3}}
+    {
+        name = "fenced",
+        text = "x = 1\ny = (y or 0) + 2\nreturn x + y, print == nil",
+        sandboxed = true,
+        expected = "boolean:true number:3 boolean:true"
+    },
+    {name = "empty", text = "", expected = "boolean:true"},
+    {
+        name = "varargTail",
+        text = "local function f(...) return ... end\nreturn f(...)",
+        arguments = {1, nil, 3},
+        expected = "boolean:true number:1 nil:nil number:3"
+    }
 }
 
 -- Checked Nupp fragments, each compiled as a module instance
 -- (`corechunk.compileModule`), with what it answers as text. Several are the
 -- smallest program found for a suite that fails or failed with module
--- instances routed, named beside it; a `prelude` holds what a fragment
--- declares outside its body. `falls`, where given, lists why the evaluator
--- refuses owners of the fragment, each a pattern a refusal matches; every
--- owner none of them refuses is the evaluator's.
+-- instances, named beside it; a `prelude` holds what a fragment
+-- declares outside its body.
 local MODULES = {
     {
         name = "records",
@@ -813,6 +838,347 @@ const made = build({value = 37} as nupp.__MaterializationTestInput)
 return made.value, made.nodes
 ]],
         expected = "number:37 number:1"
+    },
+    {
+        -- The same at the module's level, whose initializer makes the closures.
+        name = "materializedByTheModule",
+        prelude = [[
+const build: function(nupp.__MaterializationTestInput): nupp.__MaterializedTest = comptime do
+    return nupp.__materializationTest.factory()
+end
+const made = build({value = 37} as nupp.__MaterializationTestInput)
+]],
+        text = [[
+return made.value, made.nodes
+]],
+        expected = "number:37 number:1"
+    },
+    {
+        -- A struct's last field given a call through a cast, which is one value
+        -- and no list of results.
+        name = "structOfCastCalls",
+        prelude = [[
+cdef function strlen(s: string): uint64
+local struct P
+    x: integer
+end
+local struct Q
+    x: integer
+    y: integer
+end
+cdef struct C
+    x: int32
+    y: float64
+end
+local box: any = {f = function(): ...any return 3, 4 end}
+local top = tostring(P(tonumber("3") as integer).x) .. P(box.f() as integer).x .. P(strlen("abcd") as any).x
+    .. Q(1, box.f() as any as integer).y .. C(1, box.f() as float64).y .. C(box.f() as int32, 1).x
+]],
+        text = [[
+local function f(): string
+    return tostring(P(tonumber("3") as integer).x) .. P(box.f() as integer).x .. P(strlen("abcd") as any).x
+        .. Q(1, box.f() as any as integer).y .. C(1, box.f() as float64).y .. C(box.f() as int32, 1).x
+end
+return top, f()
+]],
+        expected = "string:33433.03 string:33433.03"
+    },
+    {
+        -- A call that may give several results, last in a foreign call: it is
+        -- evaluated once and gives every one, cast or not, and more than the
+        -- function takes raise.
+        name = "foreignCallOfACall",
+        prelude = [[
+cdef function labs(n: int64): int64
+local calls: integer = 0
+local box: any = {f = function(): ...any calls += 1 return -3 end}
+local many: any = {f = function(): ...any calls += 1 return -3, 4 end}
+local out = ""
+for i = 1, 2 do
+    out ..= tostring(labs(box.f())) .. tostring(labs(box.f() as int64))
+end
+out ..= tostring(labs(box.f()))
+]],
+        text = [[
+local function f(...: any): integer
+    for i = 1, 2 do
+        _ = ...
+    end
+    return labs(box.f())
+end
+local function raised(call: function(): any): string
+    local ok, why = pcall(call)
+    return tostring(ok) .. tostring(tostring(why):match("[^:]*$"))
+end
+for i = 1, 2 do
+    out ..= raised(function(): any return labs(many.f()) end)
+end
+return out, f(1), raised(function(): any return labs(many.f() as int64) end), calls
+]],
+        expected = "string:33333false its argument count differsfalse its argument count differs number:3 "
+        .. "string:false its argument count differs number:9"
+    },
+    {
+        -- Owners an expression-bodied function and a switch's value lend, which
+        -- close with the function and with the statement the switch is in.
+        name = "ownersOfExpressions",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    return R(id = id)
+end
+local function use(borrows r: R): integer
+    log[#log + 1] = "u" .. r.id
+    return r.id
+end
+local function note(value: string): string
+    log[#log + 1] = value
+    return value
+end
+]],
+        text = [[
+local short = || -> use(open(3))
+local a = short()
+local b = switch use(open(4)) do case 4 -> note("n4") else -> "other" end
+note(switch use(open(5)) do case 5 -> note("n5") else -> "other" end)
+return a, b, table.concat(log, " ")
+]],
+        expected = "number:3 string:n4 string:u3 c3 u4 n4 c4 u5 n5 n5 c5"
+    },
+    {
+        -- Owners lent, taken and cast on the left of `??`, and lent by the
+        -- target of a compound assignment: each is evaluated first, whatever
+        -- follows, and closes with its statement, or where it is taken.
+        name = "ownersOnTheLeftOfCoalesce",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    return R(id = id)
+end
+local function use(borrows r: R): integer?
+    log[#log + 1] = "u" .. r.id
+    return r.id > 4 and r.id or nil
+end
+local function consume(takes o: affine(R, close)): integer?
+    local n = o.id
+    own.drop(o)
+    return n
+end
+local function note(value: any): any
+    log[#log + 1] = "n" .. tostring(value)
+    return value
+end
+local held: any = {}
+local function lend(borrows r: R): any
+    log[#log + 1] = "l" .. r.id
+    return held
+end
+for i = 1, 1 do
+    note(use(open(5)) ?? 1)
+    lend(open(1)).v ??= 4
+end
+]],
+        text = [[
+note(use(open(4)) ?? note(1))
+note(consume(open(6)) ?? 1)
+note((use(open(7)) as any) ?? 1)
+local x = use(open(8)) ?? 2
+note(x)
+lend(open(2)).v ??= note(5)
+lend(open(3)).v += 1
+return held.v, table.concat(log, " ")
+]],
+        expected = "number:5 string:u5 n5 c5 l1 c1 u4 n1 n1 c4 c6 n6 u7 n7 c7 u8 c8 n8 l2 c2 l3 c3"
+    },
+    {
+        -- An owner a statement lends closes as the statement ends, before the
+        -- next one runs: with an or-exit in it, in a `do` expression, an `if` in
+        -- one and a switch's arm, and where the statement stores what a `do`
+        -- expression gives.
+        name = "ownersCloseBeforeTheNextStatement",
+        prelude = [[
+local log: {string} = {}
+local function note(text: string): nil
+    log[#log + 1] = text
+end
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    note("c" .. r.id)
+end
+local function open(id: integer): affine(R, close)
+    note("o" .. id)
+    return R(id = id)
+end
+local function maybe(borrows r: R): integer?
+    return r.id < 9 and r.id or nil
+end
+local function sum(a: integer, b: integer): integer
+    return a + b
+end
+local box: any = {}
+local function lend(borrows r: R): any
+    return box
+end
+for i = 8, 10 do
+    local r = do
+        local q = maybe(open(i)) or continue
+        note("b" .. q)
+        yield q
+    end
+    note("r" .. r)
+end
+lend(open(1)).v = do
+    local q = maybe(open(2)) ?? 0
+    note("b" .. q)
+    yield q
+end
+note("top")
+]],
+        text = [[
+local function inDo(n: integer): any
+    note("|")
+    local r = do
+        local q = sum((maybe(open(1)) or return), (maybe(open(n)) or return))
+        note("b" .. q)
+        if q > 3 then
+            local w = maybe(open(4)) or return
+            note("i" .. w)
+            yield w
+        end
+        _ = maybe(open(3)) or return
+        note("l")
+        yield q
+    end
+    note("r" .. r)
+    return r
+end
+local function inArm(n: integer): any
+    note("|")
+    return switch maybe(open(n)) do
+        case 1 -> do
+            local q = maybe(open(2)) or return
+            note("b" .. q)
+            yield q
+        end
+        else -> 0
+    end
+end
+local function around(): any
+    note("|")
+    lend(open(1)).v = do
+        do
+            local held = open(2)
+            note("h")
+        end
+        lend(open(3)).w = do
+            local q = maybe(open(4)) or return
+            note("b" .. q)
+            yield q
+        end
+        note("m")
+        yield 5
+    end
+    note("a")
+    coroutine.wrap(function(): any
+        box[maybe(open(1))] = do
+            local q = maybe(open(5)) ?? 0
+            note("k" .. q)
+            yield q
+        end
+        note("n")
+    end)()
+    return switch maybe(open(6)) do
+        else -> do
+            note("s" .. tostring(maybe(open(7))))
+            yield box.v
+        end
+    end
+end
+-- Loops that start to run as the function is built, and turn out to call.
+local function afterLoops(n: integer): any
+    note("|")
+    for k = 1, 2 do note("k" .. k) end
+    for k = 3, 4 do note("k" .. k) end
+    for k = 5, 6 do note("k" .. k) end
+    for k = 7, 8 do note("k" .. k) end
+    local q = sum((maybe(open(1)) or return), (maybe(open(n)) or return))
+    note("q" .. q)
+    local w = switch maybe(open(3)) do
+        case 3 -> 4
+        else -> 5
+    end
+    note("w" .. w)
+end
+inDo(2) inDo(3) inDo(9) inArm(1) inArm(3) afterLoops(2) afterLoops(9)
+return around(), table.concat(log, " ")
+]],
+        expected = "number:5 string:o8 c8 b8 r8 o9 c9 o10 c10 o1 o2 c2 b2 c1 top"
+        .. " | o1 o2 c2 c1 b3 o3 c3 l r3"
+        .. " | o1 o3 c3 c1 b4 o4 c4 i4 r4"
+        .. " | o1 o9 c9 c1"
+        .. " | o1 o2 c2 b2 c1"
+        .. " | o3 c3"
+        .. " | k1 k2 k3 k4 k5 k6 k7 k8 o1 o2 c2 c1 q3 o3 c3 w4"
+        .. " | k1 k2 k3 k4 k5 k6 k7 k8 o1 o9 c9 c1"
+        .. " | o1 o2 h c2 o3 o4 c4 b4 c3 m c1 a o1 o5 c5 k5 c1 n o6 o7 s7 c7 c6"
+    },
+    {
+        -- Operands and arguments the build knows to be nil where the checker saw
+        -- a number: one raises when it runs, if it does, and an or-exit always
+        -- taken never computes.
+        name = "operandsKnownToBeNil",
+        prelude = [[
+local function none(): any
+    return nil
+end
+local record H
+    v: integer
+    function twice(self, v: integer): integer
+        return v * 2
+    end
+end
+local h = H(v = 1)
+local function raised(f: any): string
+    local ok, why = pcall(f)
+    return (tostring(why):gsub("^.-:%d+: ", ""))
+end
+]],
+        text = [[
+local log = ""
+local function run(n: integer): any
+    for i = 1, 3 do
+        log = log .. i
+        if i < n then
+            log = log .. h:twice((none() or continue))
+        end
+        log = log .. "," .. h:twice((none() or break))
+    end
+    return h:twice((none() or return))
+end
+return run(1), run(3), log,
+    raised(|| -> 1 < none()),
+    raised(|| -> none() - h.v),
+    raised(|| -> h.v * (true as any as integer)),
+    raised(|| -> h:twice(nil as any as integer))
+]],
+        expected = "nil:nil nil:nil string:1123 string:attempt to compare number with nil"
+        .. " string:attempt to perform arithmetic on a nil value"
+        .. " string:attempt to perform arithmetic on a boolean value"
+        .. " string:bad argument #2 (number expected, got nil)"
     },
     {
         -- vmfornumtest / integerCountersStopBeforeSignedOverflowAndKeepTheirSubtype
@@ -1713,17 +2079,17 @@ local function described(case)
     return catalog
 end
 
--- The binary chunk of `case` lowered with `profile`.
-local function bytes(case, profile)
-    local compiled = program.compile(described(case), profile)
+-- The binary chunk of `case`.
+local function bytes(case)
+    local compiled = program.compile(described(case), route.profile())
 
     return writer.chunk(executable.fromChecked(compiled, VERSION, true))
 end
 
--- What running binary chunk `chunk` of `case` gives, as text.
-local function ran(case, chunk)
+-- What running `case` gives, as text.
+local function ran(case)
     local env = case.sandboxed and {} or nil
-    local fn = assert(load(chunk, "=" .. case.name, "b", env))
+    local fn = assert(load(bytes(case), "=" .. case.name, "b", env))
     local arguments = case.arguments or {}
     local results = table.pack(pcall(fn, arguments[1], arguments[2], arguments[3]))
     local out = {}
@@ -1735,10 +2101,8 @@ local function ran(case, chunk)
 end
 
 -- The binary chunk of module fragment `case`, its body a function as a
--- fragment's is (tests/program.lua), lowered with `profile`. Where
--- `profile` routes, `fell` takes each owner of the fragment's module the
--- evaluator did not build, as its name and why.
-local function moduleBytes(case, profile, fell)
+-- fragment's is (tests/program.lua).
+local function moduleBytes(case)
     local display = "pechunk-" .. case.name .. ".nupp"
     local name = "pechunk" .. case.name
     local catalog, problem = corechunk.describeModule(
@@ -1748,27 +2112,16 @@ local function moduleBytes(case, profile, fell)
         name
     )
     assert(catalog, problem)
-    local compiled = program.compile(catalog, profile)
-    for _, owner in ipairs(fell and compiled.catalog.owners or {}) do
-        local taken = owner.scope.name == name and route.taken(profile, owner)
-        if taken and taken ~= true then
-            fell[
-                #fell + 1
-            ] = {
-                name = tostring(owner.name),
-                why = type(taken) == "table" and table.concat(taken, "; ") or tostring(taken)
-            }
-        end
-    end
+    local compiled = program.compile(catalog, route.profile())
 
     return writer.chunk(executable.fromChecked(compiled, VERSION, true))
 end
 
--- What module fragment `case` answers lowered with `profile`, as text.
-local function moduleRan(case, profile, fell)
+-- What module fragment `case` answers, as text.
+local function moduleRan(case)
     local results = table.pack(
         pcall(function()
-            local body, failure = load(moduleBytes(case, profile, fell), "@" .. case.name, "b")
+            local body, failure = load(moduleBytes(case), "@" .. case.name, "b")
             if failure ~= nil then
                 error(failure, 0)
             end
@@ -1785,7 +2138,7 @@ local function moduleRan(case, profile, fell)
 end
 
 M.VERSION, M.CHUNKS, M.MODULES = VERSION, CHUNKS, MODULES
-M.described, M.bytes, M.ran, M.moduleBytes, M.moduleRan = described, bytes, ran, moduleBytes, moduleRan
+M.ran, M.moduleRan = ran, moduleRan
 
 -- `pegraphstagetest`'s generated programs: the seed, the count, and each
 -- option set of its first case, by label. `programs` is which programs a

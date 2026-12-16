@@ -78,10 +78,6 @@ export function profile(base: any): any
 
         return g
     end
-    profile.cleanupFlag = function(ctx: any, node: any, value: boolean): integer
-        scoped(ctx)
-        return ctx.emit(node, "NativeBoolean", {value}, "boolean") as integer
-    end
     profile.cleanupPlan = function(ctx: any, node: any, t: any, chain: any, owner: any): any
         scoped(ctx)
         need(cleanup.affine(t) == t and chain == t.cleanups, "checked affine cleanup chain required")
@@ -220,23 +216,6 @@ export function profile(base: any): any
         scalarPlans[plan] = {graph = ctx.g, proof = proof}
 
         return plan
-    end
-    profile.rootBacking = function(ctx: any, node: any, plan: any): any
-        need(scalarPlans[plan] and scalarPlans[plan].graph == ctx.g, "foreign scalar return plan")
-        return {}
-    end
-    profile.closeReturnRoots = function(ctx: any, node: any, plan: any, reason: string): integer
-        need(scalarPlans[plan] and scalarPlans[plan].graph == ctx.g, "foreign scalar return plan")
-        service.returnTail(ctx, scalarPlans[plan].proof)
-        -- This exact issued source/effect proof has no root registration.
-        -- Pointer and ownership-qualified results are still refused above.
-        return profile.cleanupFlag(ctx, node, true)
-    end
-    profile.retainRootBacking = function(ctx: any, node: any, plan: any): nil
-        scoped(ctx)
-        need(scalarPlans[plan] and scalarPlans[plan].graph == ctx.g, "foreign scalar return plan")
-        need(type(service.retainRoots) == "function", "private backing retention is not available")
-        service.retainRoots(ctx, node)
     end
     profile.finishReturn = function(ctx: any, node: any, stage: any, values: any, plan: any): nil
         scoped(ctx)

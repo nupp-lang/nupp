@@ -618,7 +618,7 @@ checked compiler in 44.3s: 405 compiled, 0 reused
   slowest
     nupp.compiler.check.calls      2.7s
     nupp.compiler.syntax.parser    1.6s
-    nupp.compiler.vm.lower         1.3s
+    nupp.compiler.pe.evaluate      1.3s
 ```
 
 The count is what to compare between runs and the percentage is what says at a

@@ -2,9 +2,7 @@ module nupp.core.catalogpestate
 
 -- Module state built by the partial evaluator (pemodulestatetest): every
 -- function here reads or writes a top-level local of this module, and this
--- module's initializer, lowered as any other, checks what they did. Case
--- peStateLowered builds the same program through functiongraph alone, and
--- both answer the same result.
+-- module's initializer, lowered as any other, checks what they did.
 
 -- Written by `bump` and read by `current`.
 local count: integer = 0

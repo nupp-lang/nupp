@@ -5,8 +5,6 @@ module nupp.core.catalogpevarargs
 -- tables and bindings and counted by `select('#', ...)`, trailing nils
 -- among them, a named pack's table, and lists that take every result of a
 -- call. The initializer, lowered as any other, checks each answer.
--- Case peVarargsLowered builds the same program through functiongraph
--- alone, and both answer the same result.
 
 -- How many extra arguments arrive, trailing nils counted.
 local function count(...: any): integer

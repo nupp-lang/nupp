@@ -22,7 +22,6 @@ local forwardedexports = require("nupp.compiler.vm.forwardedexports")
 local derivedrecipes = require("nupp.compiler.vm.derivedrecipes")
 local managedcalls = require("nupp.compiler.vm.managedcalls")
 local taggedforeign = require("nupp.compiler.vm.taggedforeign")
-local tagged = require("nupp.compiler.vm.taggedprofile")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local corelink = require("nupp.compiler.vm.corelink")
@@ -200,10 +199,7 @@ local CASES: {[string]: {
     chunks: {string}?,
     -- Nupp module fixtures compiled as module instance chunks
     -- (corechunk.compileModule), written as `chunks` are.
-    instances: {string}?,
-    -- A script under the checkout compiles the checked program in place of
-    -- the tagged profile: the partial evaluator's, for one.
-    compiler: string?
+    instances: {string}?
 }} = {
     bindingconditions = {fixture = "catalog-binding-conditions", version = 8},
     optionalmethodcleanups = {fixture = "catalog-optional-method-cleanups", version = 8},
@@ -262,77 +258,20 @@ local CASES: {[string]: {
     stringsLibrary = {fixture = "catalog-strings-library", version = 8},
     callsGeneric = {fixture = "catalog-calls-generic", version = 8},
     recordsMethods = {fixture = "catalog-records-methods", version = 8},
-    peRecords = {fixture = "catalog-pe-records", version = 8, compiler = "tests/core/guests/evaluated.lua"},
-    peClosures = {fixture = "catalog-pe-closures", version = 8, compiler = "tests/core/guests/evaluated.lua"},
-    peClosuresLowered = {fixture = "catalog-pe-closures", version = 8, compiler = "tests/core/guests/lowered.lua"},
-    peLoops = {fixture = "catalog-pe-loops", version = 8, compiler = "tests/core/guests/evaluated.lua"},
-    peLoopsLowered = {fixture = "catalog-pe-loops", version = 8, compiler = "tests/core/guests/lowered.lua"},
-    peSuspension = {fixture = "catalog-pe-suspension", version = 8, compiler = "tests/core/guests/evaluated.lua"},
-    peSuspensionLowered = {fixture = "catalog-pe-suspension", version = 8, compiler = "tests/core/guests/lowered.lua"},
-    peCasts = {
-        fixture = "catalog-pe-casts",
-        version = 8,
-        modules = {"catalog-pe-casts-shapes"},
-        compiler = "tests/core/guests/evaluated.lua"
-    },
-    peCastsLowered = {
-        fixture = "catalog-pe-casts",
-        version = 8,
-        modules = {"catalog-pe-casts-shapes"},
-        compiler = "tests/core/guests/lowered.lua"
-    },
-    peGlobals = {fixture = "catalog-pe-globals", version = 8, compiler = "tests/core/guests/evaluated.lua"},
-    peGlobalsLowered = {fixture = "catalog-pe-globals", version = 8, compiler = "tests/core/guests/lowered.lua"},
-    peBranches = {fixture = "catalog-pe-branches", version = 8, compiler = "tests/core/guests/evaluated.lua"},
-    peBranchesLowered = {fixture = "catalog-pe-branches", version = 8, compiler = "tests/core/guests/lowered.lua"},
-    peState = {fixture = "catalog-pe-state", version = 8, compiler = "tests/core/guests/evaluated.lua"},
-    peStateLowered = {fixture = "catalog-pe-state", version = 8, compiler = "tests/core/guests/lowered.lua"},
-    peVarargs = {fixture = "catalog-pe-varargs", version = 8, compiler = "tests/core/guests/evaluated.lua"},
-    peVarargsLowered = {fixture = "catalog-pe-varargs", version = 8, compiler = "tests/core/guests/lowered.lua"},
-    peTaggedHooks = {fixture = "catalog-pe-tagged-hooks", version = 8, compiler = "tests/core/guests/evaluated.lua"},
-    peTaggedHooksLowered = {
-        fixture = "catalog-pe-tagged-hooks",
-        version = 8,
-        compiler = "tests/core/guests/lowered.lua"
-    },
-    peSyntax = {
-        fixture = "catalog-pe-syntax",
-        version = 8,
-        modules = {"catalog-pe-syntax-checks"},
-        compiler = "tests/core/guests/evaluated.lua"
-    },
-    peSyntaxLowered = {
-        fixture = "catalog-pe-syntax",
-        version = 8,
-        modules = {"catalog-pe-syntax-checks"},
-        compiler = "tests/core/guests/lowered.lua"
-    },
-    peLibrary = {fixture = "catalog-pe-library", version = 8, compiler = "tests/core/guests/evaluated.lua"},
-    peLibraryLowered = {fixture = "catalog-pe-library", version = 8, compiler = "tests/core/guests/lowered.lua"},
-    peOrExits = {
-        fixture = "catalog-pe-or-exits",
-        version = 8,
-        modules = {"catalog-pe-cleanups-files"},
-        compiler = "tests/core/guests/evaluated.lua"
-    },
-    peOrExitsLowered = {
-        fixture = "catalog-pe-or-exits",
-        version = 8,
-        modules = {"catalog-pe-cleanups-files"},
-        compiler = "tests/core/guests/lowered.lua"
-    },
-    peCleanups = {
-        fixture = "catalog-pe-cleanups",
-        version = 8,
-        modules = {"catalog-pe-cleanups-files"},
-        compiler = "tests/core/guests/evaluated.lua"
-    },
-    peCleanupsLowered = {
-        fixture = "catalog-pe-cleanups",
-        version = 8,
-        modules = {"catalog-pe-cleanups-files"},
-        compiler = "tests/core/guests/lowered.lua"
-    },
+    peRecords = {fixture = "catalog-pe-records", version = 8},
+    peClosures = {fixture = "catalog-pe-closures", version = 8},
+    peLoops = {fixture = "catalog-pe-loops", version = 8},
+    peSuspension = {fixture = "catalog-pe-suspension", version = 8},
+    peCasts = {fixture = "catalog-pe-casts", version = 8, modules = {"catalog-pe-casts-shapes"}},
+    peGlobals = {fixture = "catalog-pe-globals", version = 8},
+    peBranches = {fixture = "catalog-pe-branches", version = 8},
+    peState = {fixture = "catalog-pe-state", version = 8},
+    peVarargs = {fixture = "catalog-pe-varargs", version = 8},
+    peTaggedHooks = {fixture = "catalog-pe-tagged-hooks", version = 8},
+    peSyntax = {fixture = "catalog-pe-syntax", version = 8, modules = {"catalog-pe-syntax-checks"}},
+    peLibrary = {fixture = "catalog-pe-library", version = 8},
+    peOrExits = {fixture = "catalog-pe-or-exits", version = 8, modules = {"catalog-pe-cleanups-files"}},
+    peCleanups = {fixture = "catalog-pe-cleanups", version = 8, modules = {"catalog-pe-cleanups-files"}},
     callsProtected = {fixture = "catalog-calls-protected", version = 8},
     protectedpacks = {fixture = "catalog-protected-packs", version = 8},
     compoundfloat = {fixture = "catalog-compound-float", version = 8},
@@ -880,31 +819,6 @@ export function catalogRuntimeFacts(units: any): any
     return {facts = writer.catalogFacts(input.scopes), raises = input.raises}
 end
 
--- Records the runtime units this build lowered, each the evaluator's, under
--- the checkout's build reports, and says how many on the progress log. A
--- unit whose code the cache held was not lowered.
-local function recordUnitRoutes(made: any, owners: integer): nil
-    progress(
-        (
-            "runtime evaluator: %d of %d units, %d through functiongraph (%d cached)\n"
-        ):format(made.evaluator, made.units, made.functiongraph, owners - made.units)
-    )
-    local root = os.getenv("NUPP_COMPILER_ROOT")
-    if root == nil or root == "" or made.units == 0 then
-        return
-    end
-    -- The record is observational: a build that cannot write it still builds.
-    pcall(function(): nil
-        local fs = require("nupp.compiler.fs")
-        local json = require("serde.json")
-        local path = root .. "/build/reports/evaluator/runtime-units.json"
-        local directory = fs.dirname(path)
-        if fs.exists(directory) or fs.mkdir(directory) then
-            fs.writeFile(path, json.encodevalue(made))
-        end
-    end)
-end
-
 local function runtime(mode: string, cacheDirectory: string?, audited: boolean): any
     local kind = audited and "audited" or "primary"
     local held = runtimes[kind .. ":" .. mode]
@@ -929,7 +843,6 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean):
         units.session.module("nupp.runtime.core.context"),
         dispatchedHandlers()
     )
-    recordUnitRoutes(chosen.routes, chosen.ownerCount)
     local names, metrics = {}, {}
     for name in pairs(chosen.codes) do
         names[#names + 1] = name
@@ -1685,52 +1598,6 @@ export function catalogModule(name: string, path: string, parsed: any, diagnosti
 end
 
 -- Relinks a retained program using newly checked pieces returned by workers.
--- Where a build of case `name` records which lowering built each function.
-local function routesPath(root: string, name: string): string
-    return root .. "/build/reports/evaluator/" .. name .. ".json"
-end
-
--- Records the path each function of case `name`'s `pieces` took, under the
--- checkout's build reports, and says how many took each on the progress log.
-local function recordRoutes(name: string, pieces: {any}): nil
-    local made = route.summary(name, pieces)
-    progress(
-        (
-            "guest evaluator: %s %d of %d functions, %d through functiongraph; %d of %d initializers\n"
-        ):format(
-            name,
-            made.evaluator,
-            made.functions,
-            made.functiongraph,
-            made.initializersEvaluator,
-            made.initializers
-        )
-    )
-    local root = os.getenv("NUPP_COMPILER_ROOT")
-    if root == nil or root == "" then
-        return
-    end
-    -- The record is observational: a build that cannot write it still builds.
-    pcall(function(): nil
-        local fs = require("nupp.compiler.fs")
-        local json = require("serde.json")
-        local path = routesPath(root as string, name)
-        local directory = fs.dirname(path)
-        if fs.exists(directory) or fs.mkdir(directory) then
-            fs.writeFile(path, json.encodevalue(made))
-        end
-    end)
-end
-
--- Links `pieces` into the program whose entry is `entry`, recording for
--- case `name` which lowering built each of its functions.
-local function link(name: string, pieces: {any}, entry: string, budget: any?): any
-    local linked = corelink.link(pieces, entry, budget)
-    recordRoutes(name, pieces)
-
-    return linked
-end
-
 local function compileRetained(
     root: string,
     caseName: string,
@@ -1978,7 +1845,7 @@ local function compileRetained(
             lowered += 1
         end
     end
-    local ok, linked = pcall(link, caseName, pieces, entry)
+    local ok, linked = pcall(corelink.link, pieces, entry)
     if not ok then
         progress("guest module workers: ", tostring(linked), "\n")
 
@@ -2330,7 +2197,7 @@ local function discoverCold(
             pieces[index] = kept and kept.reused[index] or assert(result.corePieces[module.name])
             reused += kept and kept.reused[index] and 1 or 0
         end
-        local ok, problem = pcall(link, caseName, pieces, plan.entry)
+        local ok, problem = pcall(corelink.link, pieces, plan.entry)
         if not ok and reused > 0 then
             -- A kept piece no longer links: what it read of another module,
             -- an initializer's result or a callee's signature, has changed.
@@ -2704,25 +2571,6 @@ local function programCatalog(
     return catalog, nil
 end
 
--- A v8 program's functions go through the partial evaluator where it can
--- build them, whole or a module at a time alike (`nupp.compiler.pe.route`).
-local function profileFor(version: integer): any
-    if version == corepiece.VERSION then
-        return route.profile(tagged.forVersion(version))
-    end
-
-    return version >= 5 and tagged.forVersion(version) or tagged
-end
-
--- A case program compiled by a script under the checkout (`compiler`), which
--- answers the checked program. It is compiled whole: kept pieces are another
--- compiler's.
-local function scriptedProgram(catalog: any, version: integer, script: string): any
-    local compile: any = dofile(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. script)
-
-    return executable.fromChecked(compile(catalog), version)
-end
-
 -- Where two executables first differ, or nil when they are the same data. A
 -- linked executable carries its semantic graphs and contracts in its pieces,
 -- so those are left out.
@@ -2777,14 +2625,13 @@ end
 -- the program starts.
 local function piecesOf(
     catalog: any,
-    profile: any,
     store: any,
     keys: {string?},
     fresh: boolean,
     retainInstructionDetails: boolean
 ): ({any}?, integer)
     local began = os.clock()
-    local state = corepiece.program(catalog, profile)
+    local state = corepiece.program(catalog)
     local pieces: {any} = {}
     local reused: integer = 0
     local stored: number = 0.0
@@ -2866,11 +2713,7 @@ local function compileProgram(
     local described = os.clock()
     timings["compile catalog"] = (timings["compile catalog"] or 0) + described - began
     memory("catalog")
-    local profile = profileFor(version)
-    local declared = CASES[caseName]
-    if declared ~= nil and declared.compiler ~= nil then
-        return scriptedProgram(catalog, version, declared.compiler as string)
-    end
+    local profile = route.profile()
     if version ~= corepiece.VERSION then
         return executable.fromChecked(programgraph.compile(catalog, profile), version)
     end
@@ -2905,7 +2748,7 @@ local function compileProgram(
             return executable.fromChecked(programgraph.compile(catalog, profile), version)
         end
         local ok, linked = pcall(function(): any
-            local pieces, reused = require("nupp.core.projectpieces").compile(catalog, profile, store)
+            local pieces, reused = require("nupp.core.projectpieces").compile(catalog, store)
             local trace = require("nupp.tools.build.trace")
             if trace.enabled then
                 trace.event("module-emission", {
@@ -2938,7 +2781,7 @@ local function compileProgram(
     )
     local pieces: {any}?, reused = nil, 0
     if not catalog.kept or keptcatalog.unchanged(catalog, store) then
-        pieces, reused = piecesOf(catalog, profile, store, keys, false, retainInstructionDetails)
+        pieces, reused = piecesOf(catalog, store, keys, false, retainInstructionDetails)
     end
     if pieces == nil then
         -- What the kept catalog stands for changed, or a piece it needs is
@@ -2976,7 +2819,7 @@ local function compileProgram(
         end
     end
     local built = os.clock()
-    local ok, result = pcall(link, caseName, pieces, entry)
+    local ok, result = pcall(corelink.link, pieces, entry)
     if not ok and kept then
         progress("guest pieces: checking ", caseName, " afresh: ", tostring(result), "\n")
         return compileProgram(caseName, fixture, version, true, projectEntry)
@@ -2986,8 +2829,8 @@ local function compileProgram(
         -- module is compiled again, so what is refused is what a fresh
         -- build refuses.
         progress("guest pieces: compiling ", caseName, " afresh: ", tostring(result), "\n")
-        pieces = assert(piecesOf(catalog, profile, store, keys, true, retainInstructionDetails))
-        result = link(caseName, pieces, entry)
+        pieces = assert(piecesOf(catalog, store, keys, true, retainInstructionDetails))
+        result = corelink.link(pieces, entry)
     elseif not ok then
         error(result, 0)
     end
@@ -3041,7 +2884,7 @@ export function inventory(caseName: string): any
     local case = assert(CASES[caseName], "unknown guest case: " .. caseName)
     local catalog = programCatalog(caseName, caseFixture(case), case.version)
 
-    return programgraph.inventory(catalog, profileFor(case.version))
+    return programgraph.inventory(catalog, route.profile())
 end
 
 -- Fixture `name` compiled at profile `version` as a binary chunk's program:

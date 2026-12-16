@@ -7,6 +7,7 @@ local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
 local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local indexed = require("nupp.compiler.vm.indexedaccess")
 local cst = require("nupp.compiler.syntax.cst")
 local M = {}
@@ -81,7 +82,7 @@ local function last(root, kind, op)
 end
 
 local function compile(p, owner)
-    return program.compile(p, tagged.forVersion(8)).graphs[owner.id + 1]
+    return program.compile(p, route.profile()).graphs[owner.id + 1]
 end
 
 local function refuses(action, expected)
@@ -371,7 +372,7 @@ function M.receiverAndIndexEvaluateOnceBeforeGetterLookup()
             assert(contract.call == p.indexedByNode[node].call and keep and #args == 2)
             return values[callee](values[args[1]], values[args[2]])
         end
-        local okay, result = pcall(tagged.forVersion(8).indexRead, ctx, node, "tagged")
+        local okay, result = pcall(route.profile().indexRead, ctx, node, "tagged")
         if position >= 1 and position <= 4 then
             assert(okay and result == data[position], tostring(result))
         else
@@ -679,7 +680,7 @@ function M.setterLookupUsesPreparedOperandsAfterTheRhs()
         assert(not keep and contract.call == entry.access.call and #args == 3)
         values[callee](values[args[1]], values[args[2]], values[args[3]])
     end
-    local profile = tagged.forVersion(8)
+    local profile = route.profile()
     local target = profile.assignmentTarget(ctx, entry.node)
     target.heldIndex = ctx.hold(target.index)
     events[#events + 1] = "rhs"

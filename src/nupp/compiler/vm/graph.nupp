@@ -217,6 +217,5 @@ export const invokeContract = graphcalls.invokeContract
 export const verify = graphverify.verify
 export const verifyGuestStructure = graphverify.verifyGuestStructure
 export const prune = graphprune.prune
-export const dropUnreachable = graphprune.dropUnreachable
 export const regions = graphprune.regions
 export const lower = graphlower.lower

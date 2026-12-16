@@ -20,7 +20,10 @@ local function checked(source, path, moduleName)
     test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
     local env = environment.new(ROOT, {cache = false, nativeCompilerServices = false, config = {include = {"src"}}})
     for _, diagnostic in ipairs(
-        checker.check(parsed, path, env, {moduleName = moduleName, lints = {["unused-binding"] = "off"}})
+        checker.check(parsed, path, env, {
+            moduleName = moduleName,
+            lints = {["unused-binding"] = "off"}
+        })
     ) do
         assert(diagnostic.severity ~= "error", diagnostic.msg)
     end
@@ -126,7 +129,7 @@ end
 -- is needed to read/write that local's fields.
 function M.rawAbiDependentLocalsRetainExactFieldOwner()
     local unit = require("nupp.compiler.vm.nativeunit")
-    local lower = require("nupp.compiler.vm.lower")
+    local units = require("nupp.compiler.pe.units")
     local profile = require("nupp.compiler.vm.nativegraph")
     local graph = require("nupp.compiler.vm.graph")
     local fs = require("nupp.compiler.fs")
@@ -202,7 +205,7 @@ end
             -- actual heapentry.run covers acquired owners in a complete graph.
             refuses(
                 function()
-                    lower.functionGraph(owner, session.options(owner, "leaf"), profile)
+                    units.graph(owner, session.options(owner, "leaf"), profile)
                 end,
                 "dependent call argument root differs"
             )
@@ -316,7 +319,7 @@ end
             assert(count > 0)
         end
         local owner = owners.formal
-        local g = lower.functionGraph(owner, session.options(owner, "leaf"), profile)
+        local g = units.graph(owner, session.options(owner, "leaf"), profile)
 
         local function refuseTypedClone()
             assert(g.nativePhysical.signature and physical.graphOwner(g) == owner)

@@ -21,10 +21,8 @@ core form, the partial evaluator turns it into the shared graph, the
 [graph stage](../../../todo/compiler/partial-evaluation-compiler.md#graph-stage)
 specializes native graphs, and the
 [owned backend](../../compiler/partial-evaluation-compiler/nupp-owned-backend.md#design)
-emits the code. Two older parts are still in the tree until their
-partial-evaluation-compiler tasks land: `functiongraph`, for the runtime's
-native units and functions the evaluator refuses (`derived-aot-delete`);
-and generated C, which builds the runtime (`delete-cemit`). No running
+emits the code. Generated C still builds the runtime until the
+partial-evaluation-compiler task `delete-cemit` lands. No running
 program enters compiled code until `graph-retire-stitching`. No guest code is compiled ahead of time until
 `guest-aot`.
 

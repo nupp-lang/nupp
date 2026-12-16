@@ -2,13 +2,14 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local test = require("assert")
+local route = require("nupp.compiler.pe.route")
 local native = require("nupp.compiler.vm.nativegraph")
-local guest = require("nupp.compiler.vm.guestprofile")
 local fs = require("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
 local graph = require("nupp.compiler.vm.graph")
-local lower = require("nupp.compiler.vm.lower")
+local units = require("nupp.compiler.pe.units")
+local unitoptions = require("helpers.unitoptions")
 local M = {}
 
 local function checked(source, name, asModule)
@@ -31,12 +32,18 @@ local function checked(source, name, asModule)
         return module
     end
 
-    return program.describe({module}, name)
+    local catalog = program.describe({module}, name)
+    for _, owner in ipairs(catalog.owners) do
+        owner.scope.parsed = parsed
+    end
+
+    return catalog
 end
 
-local function compile(source, profile)
+-- A call of a replaceable function stays a call: none is computed here.
+local function compile(source)
     local catalog = checked(source)
-    local complete = program.compile(catalog, profile or tagged)
+    local complete = program.compile(catalog, route.profile({replaceable = true}))
     return complete.graphs[1], catalog, complete
 end
 
@@ -44,15 +51,6 @@ local function refuses(action, text)
     local ok, problem = pcall(action)
     assert(not ok, "accepted invalid frontend state")
     assert(tostring(problem):find(text, 1, true), tostring(problem))
-end
-
-local function clone(profile)
-    local out = {}
-    for key, value in pairs(profile) do
-        out[key] = value
-    end
-
-    return out
 end
 
 local function calls(g)
@@ -126,7 +124,7 @@ end
 ]],
         "nupp.runtime.exactintegerfront"
     )
-    local compiled = program.compile(catalog, tagged.forVersion(8))
+    local compiled = program.compile(catalog, route.profile())
     local g = compiled.graphs[2]
     local library = require("nupp.compiler.vm.corelibrary")
     local exact, ordinary = 0, 0
@@ -275,6 +273,14 @@ local function sourceOf(g, call, value)
             return call.edges[1].args[index - offset]
         end
     end
+    -- One made before the call is read past it as it is.
+    for _, block in ipairs(g.blocks) do
+        for _, made in ipairs(block.dst) do
+            if made == value then
+                return value
+            end
+        end
+    end
     error("missing carried fixture value")
 end
 
@@ -385,7 +391,7 @@ function M.recursiveInvokeKeepsAKnownBodySummary()
     local p = checked("local function self(value: integer): integer return self(value) end; return self")
     local owner = program.select(p, "callfront_fixture", "self")
     assert(owner.body.effectSummary.top == false and owner.body.effectSummary.yields == false)
-    program.compile(p, tagged)
+    program.compile(p, route.profile())
 end
 
 function M.discardedCallKeepsBindingsButDoesNotTransportOriginalParameters()
@@ -472,112 +478,10 @@ return f()
     end
 end
 
-function M.foreignReleasedAndLeakedHandlesRefuse()
-    for _, mode in ipairs({"foreign", "released", "leaked"}) do
-        local profile = clone(tagged)
-        profile.literal = function(ctx, node, expected)
-            local value = tagged.literal(ctx, node, expected)
-            if mode == "foreign" then
-                ctx.readHeld({})
-            end
-            local handle = ctx.hold(value)
-            if mode == "released" then
-                ctx.release(handle);
-                ctx.readHeld(handle)
-            end
-
-            return value
-        end
-        local diagnostic = mode == "foreign" and "foreign held-value"
-            or mode == "released" and "released held-value"
-            or "leaked a held-value"
-        refuses(
-            function()
-                compile("return 1", profile)
-            end,
-            diagnostic
-        )
-    end
-end
-
-function M.discardedInvokeTransportsAnEnclosingTemporary()
-    local profile = clone(tagged)
-    local before, after
-    profile.statementCall = function(ctx, node)
-        before = ctx.emit(node, "Nil", {}, "tagged")
-        local handle = ctx.hold(before)
-        tagged.statementCall(ctx, node)
-        after = ctx.readHeld(handle)
-        ctx.emit(node, "Move", {after}, "tagged")
-        ctx.release(handle)
-    end
-    local g = compile("local function f(): integer return 1 end; f(); return nil", profile)
-    local call = calls(g)[1].term
-    assert(call.result == nil and before ~= after and sourceOf(g, call, after) == before)
-    graph.prune(g)
-    graph.verify(g)
-end
-
-function M.nestedHookCannotReleaseItsCallersHandle()
-    local profile, enclosing = clone(tagged), nil
-    profile.call = function(ctx, node, expected)
-        if node.obj.token.text == "f" then
-            enclosing = ctx.hold(ctx.emit(node, "Nil", {}, "tagged"))
-            local value = tagged.call(ctx, node, expected)
-            ctx.release(enclosing)
-            return value
-        end
-        ctx.release(enclosing)
-
-        return tagged.call(ctx, node, expected)
-    end
-    refuses(
-        function()
-            compile(
-                "local function f(x: integer): integer return x end; local function g(): integer return 1 end; return f(g())",
-                profile
-            )
-        end,
-        "released an enclosing held-value handle"
-    )
-end
-
-function M.branchEvaluationCannotLeakAHandle()
-    local p = checked(
-        "local function compare(a: integer, b: integer): boolean return (a < b) == (true and false) end; return compare"
-    )
-    local owner = program.select(p, "callfront_fixture", "compare")
-    owner.nativeABI = "leaf"
-    owner.scope.functions[owner.name] = owner
-    local profile = clone(native)
-    profile.literal = function(ctx, node, expected)
-        local value = native.literal(ctx, node, expected)
-        ctx.hold(value)
-        return value
-    end
-    refuses(
-        function()
-            lower.functionGraph(owner, {abi = "leaf"}, profile)
-        end,
-        "leaked a held-value handle"
-    )
-end
-
 function M.shadowedRequireIsAnOrdinaryCheckedCall()
     local g, catalog = compile([[local function require(name: string): string return name end
 return require("value")]])
     assert(#catalog.requires == 0 and #operations(g, "Require") == 0 and #calls(g) == 1)
-end
-
-function M.taggedArithmeticAndControlRemainOutsideTheCut()
-    for _, source in ipairs({"return 1 + 2", "return true and false", "while true do return 1 end; return 2"}) do
-        refuses(
-            function()
-                compile(source)
-            end,
-            "tagged graph"
-        )
-    end
 end
 
 function M.nativeBinaryLeftSurvivesBranchingRightOperand()
@@ -592,7 +496,7 @@ return compare
     local owner = program.select(p, "callfront_fixture", "compare")
     owner.nativeABI = "leaf"
     owner.scope.functions[owner.name] = owner
-    local g = lower.functionGraph(owner, {abi = "leaf"}, native)
+    local g = units.graph(owner, unitoptions.of(owner, {abi = "leaf"}), native)
     graph.verify(g)
     graph.prune(g)
     graph.verify(g)
@@ -604,26 +508,25 @@ return compare
 end
 
 function M.logicalTemporaryHoldingAParameterStillTransportsItsResult()
-    local p = checked("local function choose(a: boolean, b: boolean): boolean return a and b end; return choose")
-    local owner = program.select(p, "callfront_fixture", "choose")
-    -- Unit-only logical profile: executable tagged logical support remains refused.
-    local profile = clone(tagged)
-    profile.checkLogical = function()
-        return true
-    end
-    profile.kind = function(t)
-        assert(guest.kind(t) == "boolean")
-        return "tagged"
-    end
-    local g = lower.functionGraph(owner, {program = p}, profile)
-    graph.verify(g)
+    local _, catalog, complete = compile(
+        "local function choose(a: boolean, b: boolean): boolean return a and b end; return choose"
+    )
+    local g = complete.graphs[program.select(catalog, "callfront_fixture", "choose").id + 1]
     graph.prune(g)
     graph.verify(g)
+    local returned, branches = {}, 0
     for _, block in ipairs(g.blocks) do
+        branches = branches + (block.term.kind == "branch" and 1 or 0)
         if block.term.kind == "return" then
-            assert(block.term.value > g.nparams, "logical result incorrectly retained the original lhs")
+            returned[#returned + 1] = block.term.value
         end
     end
+    -- One return of the joined value, or one for each arm's parameter.
+    test.eq(branches, 1)
+    assert(
+        #returned == 1 and returned[1] > g.nparams or #returned == 2 and returned[1] ~= returned[2],
+        "logical result incorrectly retained the original lhs"
+    )
 end
 
 function M.reassignedParameterRetainsBranchTransport()
@@ -638,7 +541,7 @@ return choose]]
     assert(owner.body.params[1].name.definition.reassigned)
     owner.nativeABI = "leaf"
     owner.scope.functions[owner.name] = owner
-    local g = lower.functionGraph(owner, {abi = "leaf"}, native)
+    local g = units.graph(owner, unitoptions.of(owner, {abi = "leaf"}), native)
     graph.verify(g)
     graph.prune(g)
     graph.verify(g)
@@ -649,11 +552,39 @@ return choose]]
     end
 end
 
+-- The operations of `g` whose values reach `value`, through the parameters that
+-- carry them.
+local function origins(g, value, found, seen)
+    found, seen = found or {}, seen or {}
+    if seen[value] then
+        return found
+    end
+    seen[value] = true
+    for _, block in ipairs(g.blocks) do
+        for index, param in ipairs(block.params) do
+            if param == value then
+                for _, from in ipairs(g.blocks) do
+                    for _, edge in ipairs(from.term.edges) do
+                        if edge.target == block.id then
+                            origins(g, edge.args[index], found, seen)
+                        end
+                    end
+                end
+
+                return found
+            end
+        end
+    end
+    found[#found + 1] = value
+
+    return found
+end
+
 function M.voidLeafArgumentsRetainEarlierValuesAcrossBranches()
     local p = checked(
         [[local function sink(first: boolean, second: boolean): nil return end
 local function caller(a: integer, b: integer): nil
-    sink(a < b, true and a < b)
+    sink(a < b, b < a and a < b)
 end
 return caller]]
     )
@@ -662,13 +593,15 @@ return caller]]
     owner.nativeABI, target.nativeABI = "leaf", "leaf"
     owner.scope.functions[owner.name] = owner
     owner.scope.functions.sink = target
-    local g = lower.functionGraph(owner, {abi = "leaf"}, native)
+    local g = units.graph(owner, unitoptions.of(owner, {abi = "leaf"}), native)
     graph.verify(g)
     graph.prune(g)
     graph.verify(g)
     local comparisons, invoked = operations(g, "NativeICmp"), operations(g, "NativeLeafCall")
     assert(#invoked == 1 and invoked[1].dst == 0 and invoked[1].args[1].result == "nil")
-    assert(invoked[1].args[2] ~= comparisons[1].dst, "void-call first operand was not reloaded")
+    local first = origins(g, invoked[1].args[2])
+    assert(#first == 1 and first[1] == comparisons[1].dst, "the first argument is another value after the branch")
+    assert(#origins(g, invoked[1].args[3]) == 2, "the second argument is made on both paths")
 end
 
 function M.closedGuestFixtureRetainsOuterComparisonAcrossLogicalRHS()
@@ -677,14 +610,23 @@ function M.closedGuestFixtureRetainsOuterComparisonAcrossLogicalRHS()
     file:close()
     local p = checked(source)
     local owner = program.select(p, "callfront_fixture", "First.answer")
-    local g = lower.functionGraph(owner, {program = p}, guest)
+    local g = program.ownerGraph(p, owner, route.profile())
     graph.verify(g)
     graph.prune(g)
     graph.verify(g)
-    assert(#calls(g) == 0 and #g.blocks > 1)
-    local comparison = operations(g, "ICmpEq")
-    assert(#comparison == 2)
-    assert(comparison[2].args[1] ~= operations(g, "ICmpSLt")[1].dst, "outer comparison did not reload its computed lhs")
+    -- Its one variable is known, so the fixture's answer is computed.
+    assert(#g.blocks == 1 and g.blocks[1].term.value == constant(g, "42"))
+    p = checked((source:gsub("answer%(%): integer\n    local n: integer = 4", "answer(n: integer): integer")))
+    owner = program.select(p, "callfront_fixture", "First.answer")
+    g = program.ownerGraph(p, owner, route.profile())
+    graph.verify(g)
+    graph.prune(g)
+    graph.verify(g)
+    assert(#calls(g) == 0 and #operations(g, "Lt") == 2 and #operations(g, "Eq") == 2)
+    -- The comparison before the branch reaches the one after it on each path.
+    local first, outer = operations(g, "Lt")[1].dst, operations(g, "Eq")[2]
+    local reached = origins(g, outer.args[1])
+    assert(#reached == 1 and reached[1] == first, "the outer comparison lost its computed left operand")
 end
 
 function M.coreClocksUseTheSharedTimerProvider()
@@ -799,7 +741,7 @@ function M.privateStringMetatableCallUsesCanonicalId()
 return calls.stringmeta({})]],
         "nupp.core.stringmetacallfixture"
     )
-    local complete = program.compile(catalog, tagged.forVersion(8))
+    local complete = program.compile(catalog, route.profile())
     local found = operations(complete.graphs[1], "LibCall")
     assert(#found == 1 and found[1].args[1] == require("nupp.compiler.vm.corelibrary").id("STRING_METATABLE"))
 end
@@ -820,7 +762,7 @@ return ('abc'):sub(2), typed('abc'), ('abc'):byte(1, -1)]]
         end
     end
     assert(count == 3)
-    local compiled = program.compile(p, tagged.forVersion(8))
+    local compiled = program.compile(p, route.profile())
     local invoked = 0
     for _, g in ipairs(compiled.graphs) do
         invoked = invoked + #calls(g)
@@ -839,7 +781,7 @@ local state=calls.gmatchstate("abc", ".")
 return calls.gmatchvalues(state)]],
         "nupp.core.stringiteratorcallfixture"
     )
-    local compiled = program.compile(p, tagged.forVersion(8))
+    local compiled = program.compile(p, route.profile())
     local found = operations(compiled.graphs[1], "LibCall")
     local core = require("nupp.compiler.vm.corelibrary")
     assert(#found == 2 and found[1].args[1] == core.id("STRING_GMATCH_STATE"))
@@ -849,7 +791,7 @@ end
 function M.stringFieldAliasesReadCurrentIndexWithoutAdmittingWrites()
     local p = checked([[local function alias(value: string): any return value.sub end
 return ('abc').sub, alias('abc')]])
-    local compiled = program.compile(p, tagged.forVersion(8))
+    local compiled = program.compile(p, route.profile())
     local reads = 0
     for _, g in ipairs(compiled.graphs) do
         reads = reads + #operations(g, "GetIdx")
@@ -905,7 +847,7 @@ export const functions: {[string]: any} = {string={}}]],
         end
     end
     assert(iterator == 1 and direct == 1)
-    local compiled = program.compile(p, tagged.forVersion(8))
+    local compiled = program.compile(p, route.profile())
     assert(#calls(compiled.graphs[2]) == 2)
 end
 

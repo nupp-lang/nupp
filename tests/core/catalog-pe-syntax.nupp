@@ -6,8 +6,7 @@ module nupp.core.catalogpesyntax
 -- and calls, interpolated and dedented strings, a comptime block, plucked arguments,
 -- switch, do and or-exit expressions), and what a module initializer holds besides: do
 -- expressions, fields declared constant and nested records. The initializer, lowered as
--- any other, checks each answer. Case peSyntaxLowered builds the same program through
--- functiongraph alone, and both answer the same result.
+-- any other, checks each answer.
 
 const checks = require("nupp.core.catalogpesyntaxchecks")
 

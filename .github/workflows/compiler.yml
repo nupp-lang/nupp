@@ -1073,7 +1073,7 @@ jobs:
             hashFiles('src/**', 'nupp.lua', 'scripts/toolchain.pins') }}
 
   # The differential with no skip list (pecappeddifferentialtest): each
-  # chunk and module instance through `functiongraph` and routed, and each
+  # chunk and module instance against its recorded answer, and each
   # generated program through the graph stage and the interpreter. A PR or
   # merge group spends 60 s on cases, those of the areas it touches first,
   # then an order its head seeds, and lists what it did not reach. The

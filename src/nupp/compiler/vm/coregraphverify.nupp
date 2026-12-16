@@ -307,6 +307,14 @@ export function resultKind(g: any, signature: any, output: any): string
         return actual == wanted or dynamic and (actual == "value" or wanted == "value")
     end
 
+    -- Whether an operation or a parameter that wants `wanted` may be given
+    -- `actual`. From v8 the handler or the callee's entry checks any value when
+    -- it runs, so one the build knows to be of another kind, as the nil an
+    -- inlined call gives, raises then as any does, and only if it is reached.
+    local function takes(actual: string?, wanted: string?): boolean
+        return fits(actual, wanted) or dynamic and (actual == "nil" or actual == "boolean" or actual == "number")
+    end
+
     local function assign(id: integer, kind: string): nil
         local previous = kinds[id]
         if previous == kind or dynamic and previous == "value" then
@@ -562,7 +570,7 @@ export function resultKind(g: any, signature: any, output: any): string
                 "unresolved scalar operation"
             )
             if op == "MathFloor" then
-                need(fits(kinds[args[1]], "number"), "numeric operation needs numeric operands")
+                need(takes(kinds[args[1]], "number"), "numeric operation needs numeric operands")
             elseif op == "Not" then
                 need(kinds[args[1]] ~= nil, "unresolved negation operand")
             elseif op == "LibCall" then
@@ -587,7 +595,7 @@ export function resultKind(g: any, signature: any, output: any): string
                 need(kinds[args[1]] ~= nil and kinds[args[2]] ~= nil, "unresolved equality operand")
             elseif op ~= "K" and op ~= "Nil" and op ~= "Require" and op ~= "Closure" then
                 need(
-                    fits(kinds[args[1]], "number") and fits(kinds[args[2]], "number"),
+                    takes(kinds[args[1]], "number") and takes(kinds[args[2]], "number"),
                     "numeric operation needs numeric operands: " .. op .. " of " .. tostring(
                         kinds[args[1]]
                     ) .. " and " .. tostring(kinds[args[2]]) .. " in " .. tostring(g.name) .. " of " .. tostring(g.path)
@@ -654,7 +662,7 @@ export function resultKind(g: any, signature: any, output: any): string
             end
             need(term.spread == nil or kinds[term.spread] ~= nil, "unresolved spread pack")
             for at, id in ipairs(term.args) do
-                need(at > fixed or fits(kinds[id], target.params[at]), "call scalar argument differs")
+                need(at > fixed or takes(kinds[id], target.params[at]), "call scalar argument differs")
             end
         elseif term.kind == "branch" then
             if not (

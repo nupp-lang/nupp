@@ -224,7 +224,7 @@ function M.graphChangesKeepFrozenToolchainChecks()
         "src/nupp/compiler/vm/graph.nupp",
         "src/nupp/compiler/vm/graphemit.nupp",
         "src/nupp/compiler/vm/graphimage.nupp",
-        "src/nupp/compiler/vm/functiongraph.nupp"
+        "src/nupp/compiler/vm/taggedprofile.nupp"
     }) do
         selects(path, {"fast-checks", "fixpoint"})
     end
@@ -774,16 +774,8 @@ end
 function M.eachKindOfChangeSelectsExactlyWhatCanObserveIt()
     local suites = {"fast-checks", "linux-integration"}
     local kinds = {
-        compiler = {
-            "src/nupp/compiler/check/callexpr.nupp",
-            {"fixpoint", "gpu-linux", "gpu-windows"},
-            {"docs-site"}
-        },
-        runtime = {
-            "src/nupp/runtime/scheduler.nupp",
-            {"fixpoint", "gpu-linux", "gpu-windows"},
-            {"docs-site"}
-        },
+        compiler = {"src/nupp/compiler/check/callexpr.nupp", {"fixpoint", "gpu-linux", "gpu-windows"}, {"docs-site"}},
+        runtime = {"src/nupp/runtime/scheduler.nupp", {"fixpoint", "gpu-linux", "gpu-windows"}, {"docs-site"}},
         browser = {
             "runtime/wasm/loader.mjs",
             {"fixpoint", "windows-integration", "gpu-linux", "gpu-windows"},
@@ -796,11 +788,7 @@ function M.eachKindOfChangeSelectsExactlyWhatCanObserveIt()
             {"fixpoint", "windows-integration", "macos-integration", "gpu-linux", "gpu-windows"},
             {}
         },
-        harness = {
-            "tests/tools/test/runnertest.lua",
-            {},
-            {"fixpoint", "gpu-linux", "gpu-windows", "docs-site"}
-        },
+        harness = {"tests/tools/test/runnertest.lua", {}, {"fixpoint", "gpu-linux", "gpu-windows", "docs-site"}},
         workflow = {
             ".github/workflows/compiler.yml",
             {"fixpoint", "macos-integration", "gpu-linux", "gpu-windows"},
@@ -965,7 +953,7 @@ end
 function M.gatingTheRunnerSuiteDoesNotGateTheRestOfTheBenchSurface()
     local surfacesOf = classifier().surfacesOf
     test(
-        not surfacesOf("src/nupp/compiler/vm/lower.nupp").measurement,
+        not surfacesOf("src/nupp/compiler/vm/programgraph.nupp").measurement,
         "an ordinary compiler change should not pay for the runner suite"
     )
 
@@ -1162,7 +1150,14 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
     for _, entry in ipairs(subset) do
         titles[entry.name:gsub("^Windows x64 / ", ""):gsub(" %d+/%d+$", "")] = true
     end
-    for _, title in ipairs({"native gates", "native preflight", "runner", "worker channels", "process", "bundle cases"}) do
+    for _, title in ipairs({
+        "native gates",
+        "native preflight",
+        "runner",
+        "worker channels",
+        "process",
+        "bundle cases"
+    }) do
         test(titles[title], "the subset runs " .. title)
     end
     for _, entry in ipairs(full) do

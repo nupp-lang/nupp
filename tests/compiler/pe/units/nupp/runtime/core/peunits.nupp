@@ -1,10 +1,9 @@
 module nupp.runtime.core.peunits
 
--- Units peunitstest.lua builds beside the runtime's, each through the
--- evaluator and through `functiongraph`, and runs on the owned backend's
--- reference interpreter: a native pointer compared with nil, which is a
--- test of the word and never a constant; scoped units whose returns are
--- staged; and units neither lowering builds, `foreignValue` among them.
+-- Units peunitstest.lua builds beside the runtime's and runs on the owned
+-- backend's reference interpreter: a native pointer compared with nil, which
+-- is a test of the word and never a constant; scoped units whose returns are
+-- staged; and units the evaluator refuses, `foreignValue` among them.
 const native = require("nupp.runtime.vm.intrinsics")
 const program = require("nupp.runtime.vm.program")
 const strings = require("nupp.runtime.core.corestrings")
@@ -87,7 +86,7 @@ export struct Probe
     word: uint64
 end
 
--- What neither lowering builds, each for one reason: a pointer used as a
+-- What the evaluator refuses, each for one reason: a pointer used as a
 -- truth value, nil written to a word that may be nil, and a cast of a
 -- pointer that may be nil before anything tests it.
 export function pointerTruth(p: voidptr): uint64
@@ -120,7 +119,7 @@ export function unnarrowedCast(p: voidptr?): uint64
 end
 
 -- Scoped units that make an owner through a call result: the builder
--- `open` answers, which each releases where `functiongraph` does. This one
+-- `open` answers, which each releases as its scope ends. This one
 -- holds it across a call that may fail and a raise of its own, and
 -- releases it on the failure edge of each and as it returns.
 export function ownerFromCall(ctx: voidptr, text: uint64): uint64
@@ -194,7 +193,7 @@ export function ownerBesideFailingCall(ctx: voidptr, text: uint64): uint64
     end
 end
 
--- What neither lowering builds of a unit that holds an owner: a call that
+-- What the evaluator refuses of a unit that holds an owner: a call that
 -- takes it, since the native profile passes a pointer only as lent.
 export function ownerTakenByCall(ctx: voidptr, text: uint64): uint64
     local state = strings.Builder(0ULL, 0ULL)
@@ -248,7 +247,7 @@ const WORD_ONE: uint64 = 1ULL
 const HIGH: uint64 = 0xfffffffffffffff0ULL
 
 -- A value compared with a constant of another integer kind, on its right:
--- compared at the value's kind, as `functiongraph` lowers the constant.
+-- compared at the value's kind.
 export function signedAgainstWord(p: Mixed*): uint64
     @unsafe do
         if p.wide == WORD_ONE then
@@ -270,8 +269,8 @@ export function narrowAgainstLiteral(p: Mixed*): uint64
 end
 
 -- A narrow variable written a literal and then a narrow field: the
--- literal is a constant of the variable's kind, as `functiongraph` lowers
--- it, so both writes are of the one kind.
+-- literal is a constant of the variable's kind, so both writes are of the
+-- one kind.
 export function narrowWrittenTwice(p: Mixed*): uint64
     @unsafe do
         local n: uint32 = 0
@@ -350,9 +349,8 @@ export function guardedParameter(p: Link*?): uint64
     end
 end
 
--- A typed pointer read where the test that guards it is written with
--- `not`: `functiongraph` compares the test with false, which the physical
--- verifier reads no null guard off, so neither lowering builds these.
+-- A typed pointer read where the test that guards it is written with `not`,
+-- which compares the test with false.
 export function negatedAbsentNext(p: Link*): uint64
     @unsafe do
         local n = p.next
@@ -675,7 +673,7 @@ export function narrowAgainstNegative(p: Mixed*): uint64
     end
 end
 
--- What neither lowering builds of 32 bits: a negation that is no literal
+-- What the evaluator refuses of 32 bits: a negation that is no literal
 -- written to an int32, and arithmetic on a foreign function's result.
 export function parenNegative(p: Mixed*): uint64
     @unsafe do
@@ -705,7 +703,7 @@ export function joinedKinds(p: Mixed*): uint64
 end
 
 -- A pointer to one struct of the unit's frame assigned the address of
--- another, alone and beside another value: neither lowering builds it.
+-- another, alone and beside another value: the evaluator refuses it.
 export function structRebound(word: uint64): uint64
     local first = Held(word, 3ULL)
     local second = Held(word, 4ULL)
@@ -733,8 +731,7 @@ export function pairRebound(word: uint64): uint64
     end
 end
 
--- A merged pointer read past its block, behind a nil test written with
--- `not`: neither lowering builds it.
+-- A merged pointer read past its block, behind a nil test written with `not`.
 export function mergedNegated(pair: Pair*, word: uint64): uint64
     @unsafe do
         local chosen = pair.first

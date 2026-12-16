@@ -2,7 +2,7 @@
 -- names as its cleanup is set in the core's registry, under its checked key,
 -- by the statement that declares it, and a drop anywhere in the program
 -- finds it there. The evaluator builds the module initializer, so it sets
--- every key `functiongraph` sets for the same program, each to the closure
+-- each key the declarations name, once, to the closure
 -- of the function the key names: a local function's, an exported
 -- function's, whose cell is hoisted, as `nupp.array`'s destructor is, one
 -- that calls itself, whose cell is made before it, one assigned to a local
@@ -19,9 +19,7 @@ local executable = require("nupp.compiler.vm.coregraphexecutable")
 local artifact = require("nupp.compiler.vm.coreartifact")
 local recordfactory = require("helpers.recordfactory")
 local graph = require("nupp.compiler.vm.graph")
-local coreform = require("nupp.compiler.pe.coreform")
-local evaluate = require("nupp.compiler.pe.evaluate")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local M = {}
 
 local NAME = "pecleanupregistrations"
@@ -117,14 +115,7 @@ local function checked()
 end
 
 local input = checked()
--- The catalog is described first, as the route describes it: that points a
--- function statement's name at the local it assigns, which the core form
--- then reads.
-local described = recordfactory.describe({input}, NAME)
-local core = coreform.desugar(input.parsed.root, PATH, {})
-local evaluated = {}
-local built = program.compile(described, evaluate.programProfile(core, {module = NAME, path = PATH}, evaluated))
-local lowered = program.compile(recordfactory.describe({checked()}, NAME), tagged.forVersion(8))
+local built = program.compile(recordfactory.describe({input}, NAME), route.profile())
 
 local SET = corelibrary.id("CLEANUP_SET")
 local GET = corelibrary.id("CLEANUP_GET")
@@ -199,14 +190,7 @@ local function suffixes(keys)
     return table.concat(out, " ")
 end
 
-function M.theEvaluatorBuildsTheInitializerAndTheFunction()
-    local owner = moduleOwner(built)
-    test.eq(evaluated[owner.id], true, "initializer: " .. tostring(evaluated[owner.id]))
-    for _, candidate in ipairs(built.catalog.owners) do
-        if candidate.kind == "function" and candidate.name == "scoped" then
-            test.eq(evaluated[candidate.id], true, "scoped: " .. tostring(evaluated[candidate.id]))
-        end
-    end
+function M.theGraphsVerify()
     for _, g in ipairs(built.graphs) do
         graph.verify(g)
     end
@@ -227,20 +211,14 @@ function M.aNestedLocalFunctionIsRegisteredWhereItIsDeclared()
     test.eq(suffixes(keys), "end_")
 end
 
-function M.everyOwnerRegistersWhatFunctiongraphRegisters()
-    local expected, actual = byOwner(lowered), byOwner(built)
-    assert(next(expected) ~= nil, "functiongraph registers no cleanup")
-    for owner, keys in pairs(expected) do
-        assert(actual[owner] ~= nil, owner .. " registers nothing through the evaluator")
-        for key, count in pairs(keys) do
-            test.eq(actual[owner][key], count, owner .. " " .. key)
-        end
+-- The initializer and `scoped` register cleanups, and no other owner does.
+function M.onlyTheDeclaringOwnersRegister()
+    local owners = {}
+    for owner in pairs(byOwner(built)) do
+        owners[#owners + 1] = owner
     end
-    for owner, keys in pairs(actual) do
-        for key in pairs(keys) do
-            assert(expected[owner] and expected[owner][key], owner .. " registers " .. key .. " only when evaluated")
-        end
-    end
+    table.sort(owners)
+    test.eq(table.concat(owners, ", "), "function scoped, module " .. tostring(moduleOwner(built).name))
 end
 
 -- The function each registration of `complete` sets: the closure the key
@@ -271,7 +249,6 @@ end
 
 function M.eachKeyIsSetToTheClosureItNames()
     test.eq(registered(built), 7)
-    test.eq(registered(lowered), 7)
 end
 
 -- A drop reads its terminal by the key the declaration set it under.
@@ -309,7 +286,6 @@ end
 
 function M.everyDropFindsItsTerminalWhenTheProgramRuns()
     test.eq(total(built), 1111311)
-    test.eq(total(lowered), 1111311)
 end
 
 return M

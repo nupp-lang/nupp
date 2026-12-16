@@ -3,9 +3,7 @@ module nupp.core.catalogpecasts
 -- Casts, conditional and coalescing expressions, parameter modes, generic
 -- functions and records declared in another module, built by the partial
 -- evaluator (pecaststest): every function here is evaluated into its guest
--- graph, and this module's initializer checks what they made. Case
--- peCastsLowered builds the same program through functiongraph alone, and
--- both answer the same result.
+-- graph, and this module's initializer checks what they made.
 const shapes = require("nupp.core.catalogpecastsshapes")
 
 -- A static cast is the operand's value, whatever type it reads it as; a

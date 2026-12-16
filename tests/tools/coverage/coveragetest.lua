@@ -137,9 +137,9 @@ end
 
 -- The core lowering instruments a module with the sites `nupp.compiler.coverage`
 -- numbers, so a report reads its counters against the manifest the build
--- recorded. These hold both of its function builders, the partial evaluator and
--- `functiongraph`, to the same counts, and an uninstrumented chunk to exactly
--- what it was.
+-- recorded. These hold the partial evaluator, which builds every function, to
+-- the counts a run of the fixture makes, and an uninstrumented chunk to
+-- exactly what it was.
 local FIXTURE = table.concat(
     {
         "module sample",
@@ -269,22 +269,19 @@ local function checked(path, name, source)
 end
 
 -- The core chunk of module `name` at `path`, and its sites when `covered`
--- instruments it. `routed` builds each function with the partial evaluator
--- where it can, as a build does; otherwise `functiongraph` builds them all.
-local function lowered(path, name, covered, routed, source)
+-- instruments it.
+local function lowered(path, name, covered, source)
     local result = checked(path, name, source)
     local coverage = require("nupp.compiler.coverage")
     local index = covered and coverage.instrument(result.root, path) or nil
     local version = 8
-    local profile = require("nupp.compiler.vm.taggedprofile").forVersion(version)
-    if routed then
-        profile = require("nupp.compiler.pe.route").profile(profile)
-    end
     local ok, bytes = pcall(function()
         local catalog = require(
             "helpers.recordfactory"
         ).describe({{name = name, path = path, parsed = result, diagnostics = {}}}, name)
-        local graphs = require("nupp.compiler.vm.programgraph").compile(catalog, profile)
+        local graphs = require(
+            "nupp.compiler.vm.programgraph"
+        ).compile(catalog, require("nupp.compiler.pe.route").profile())
         local executable = require("nupp.compiler.vm.coregraphexecutable").fromChecked(graphs, version)
 
         return require("nupp.compiler.vm.coreartifact").chunk(executable)
@@ -294,18 +291,18 @@ local function lowered(path, name, covered, routed, source)
         error(bytes, 0)
     end
 
-    return bytes, index and index.manifest or nil, profile
+    return bytes, index and index.manifest or nil
 end
 
 function M.anUninstrumentedChunkIsUnchanged()
     local path = fixturePath()
-    local ordinary = lowered(path, "sample", false, true)
+    local ordinary = lowered(path, "sample", false)
     assert(not ordinary:find("nupp.runtime.coveragecounter", 1, true), "an ordinary chunk carries no probes")
-    local instrumented, manifest = lowered(path, "sample", true, true)
+    local instrumented, manifest = lowered(path, "sample", true)
     assert(instrumented:find("nupp.runtime.coveragecounter", 1, true), "an instrumented chunk probes")
     assert(instrumented:find(path, 1, true), "a probe files its hits under the module's path")
     assert(#manifest.sites > 40, "the fixture's sites are numbered")
-    local again = lowered(path, "sample", false, true)
+    local again = lowered(path, "sample", false)
     test.eq(again, ordinary, "a module no longer instrumented lowers as it did")
 end
 
@@ -351,24 +348,18 @@ local function countedRun(path, run)
 end
 
 -- The fixture instrumented, lowered and run once: what it answered, its
--- counts, its sites and the names of its functions the evaluator built.
-local function fixtureRun(routed)
+-- counts and its sites.
+local function fixtureRun()
     local path = fixturePath()
-    local bytes, manifest, profile = lowered(path, "sample", true, routed)
+    local bytes, manifest = lowered(path, "sample", true)
     local answer, hits = countedRun(path, function()
         local module, problem = load(bytes, "@" .. path, "b")
         assert(problem == nil, problem)
 
         return module.run()
     end)
-    local evaluated = {}
-    for owner, taken in pairs(profile.routes or {}) do
-        if taken == true and owner.kind == "function" then
-            evaluated[owner.name] = true
-        end
-    end
 
-    return answer, hits, manifest, evaluated
+    return answer, hits, manifest
 end
 
 local function assertFixtureCounts(hits, manifest)
@@ -397,7 +388,7 @@ local function assertFixtureCounts(hits, manifest)
     test.eq(byLine[lineOf("total = total - 1")], 3, "a while body counts each iteration")
     test.eq(byLine[lineOf("local record Counter")], 1, "the module's top level counts as it loads")
     -- `graded` is asked about 1 twice, and its guard holds once. A guarded
-    -- arm counts as the legacy lowering counted it: the arm and its branch
+    -- arm counts whatever its guard answers: the arm and its branch
     -- when the value matches, whatever its guard then answers.
     test.eq(byLine[lineOf("case 1 where strict")], 2, "a guarded arm's statement counts each match")
     test.eq(byLine[lineOf("case 1, 2")], 1, "an arm after a failed guard counts the value it took")
@@ -436,34 +427,14 @@ end
 
 local EXPECTED = "negative,zero,one,two,many,10,at 2,absent,strictlowhigh"
 
-function M.functionGraphCountsWhatItRuns()
-    local answer, hits, manifest = fixtureRun(false)
+function M.theEvaluatorCountsWhatItRuns()
+    local answer, hits, manifest = fixtureRun()
     test.eq(answer, EXPECTED, "an instrumented module answers what it did")
     assertFixtureCounts(hits, manifest)
-end
-
-function M.theEvaluatorCountsWhatFunctionGraphCounts()
-    local answer, hits, manifest, evaluated = fixtureRun(true)
-    test.eq(answer, EXPECTED, "an instrumented module answers what it did")
-    -- The functions whose probes the core form places: a clause's outcomes,
-    -- a binding clause's, a switch arm's and a guarded arm's. One the
-    -- evaluator refused would count as `functiongraph` does by being it.
-    for _, name in ipairs({"classify", "lookup", "graded", "find", "run"}) do
-        assert(evaluated[name], "the evaluator did not build " .. name)
-    end
-    assertFixtureCounts(hits, manifest)
-    local _, reference = fixtureRun(false)
-    for key, count in pairs(reference) do
-        test.eq(hits[key], count, "the evaluator counts site " .. key .. " as functiongraph does")
-    end
-    for key in pairs(hits) do
-        assert(reference[key], "the evaluator counted site " .. key .. ", which functiongraph does not")
-    end
 end
 
 -- A switch of an `else` arm alone has no case to hang its arm on: the
--- evaluator builds it (`functiongraph` asks for a case), and a count before
--- the arm does not take the arm's place.
+-- evaluator builds it, and a count before the arm does not take the arm's place.
 function M.aSwitchOfOnlyAnElseArmGivesItsValueCounted()
     local path = "coverage-fixture/onlyelse.nupp"
     local source = table.concat(
@@ -481,12 +452,7 @@ function M.aSwitchOfOnlyAnElseArmGivesItsValueCounted()
         "\n"
     )
     for _, covered in ipairs({false, true}) do
-        local bytes, manifest, profile = lowered(path, "onlyelse", covered, true, source)
-        local built = false
-        for owner, taken in pairs(profile.routes) do
-            built = built or owner.kind == "function" and owner.name == "run" and taken == true
-        end
-        assert(built, "the evaluator builds a switch of an else arm alone")
+        local bytes, manifest = lowered(path, "onlyelse", covered, source)
         local answer, hits = countedRun(path, function()
             local module, problem = load(bytes, "@" .. path, "b")
             assert(problem == nil, problem)

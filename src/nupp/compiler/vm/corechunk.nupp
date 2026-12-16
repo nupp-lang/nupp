@@ -17,7 +17,6 @@ local environment: any = require("nupp.compiler.project.env")
 local bundled = require("nupp.compiler.bundled")
 local program = require("nupp.compiler.vm.programgraph")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
-local tagged = require("nupp.compiler.vm.taggedprofile")
 local route = require("nupp.compiler.pe.route")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local writer = require("nupp.compiler.vm.coreartifact")
@@ -680,14 +679,10 @@ export function describeModule(
     return catalog, nil
 end
 
--- The profile a chunk is lowered in: the tagged profile routed
--- (`nupp.compiler.pe.route`), as a built program's is, so the partial
--- evaluator builds each owner it supports and `functiongraph` the rest.
--- tests/compiler/pe/pechunktest.lua lowers chunks both ways, in Lua text
--- and in module instances, and holds them to the same answers.
--- An edit replaces the functions of a `watched` chunk while it runs.
+-- The profile a chunk is lowered in (`nupp.compiler.pe.route`), as a built
+-- program is. An edit replaces the functions of a `watched` chunk while it runs.
 local function profile(watched: boolean?): any
-    return route.profile(tagged.forVersion(VERSION), watched)
+    return route.profile({replaceable = watched})
 end
 
 -- A describer of chunk source: `describe` or `describeModule`.

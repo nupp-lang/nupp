@@ -679,7 +679,6 @@ end
 export function verifyTransport(g: any): nil
     need(g.native ~= nil, "physical transport requires native graph")
     local values, destinations, incoming = g.nativePhysical.values, {}, {}
-    local descriptorValues, incomingValues = {}, {}
     for _, block in ipairs(g.blocks) do
         for _, value in ipairs(block.params) do
             local descriptor = values[value]
@@ -691,7 +690,6 @@ export function verifyTransport(g: any): nil
         end
     end
     for value, descriptor in pairs(values) do
-        descriptorValues[descriptor] = descriptorValues[descriptor] == nil and value or false
         local transport = origins[descriptor].transport
         if transport and origins[descriptor].phi then
             need(destinations[transport] == value, "physical phi must define one block parameter")
@@ -711,10 +709,6 @@ export function verifyTransport(g: any): nil
                     )
                     local inputs = incoming[transport]
                     inputs[#inputs + 1] = source
-                    local targetValue = params[index + offset]
-                    local valueInputs = incomingValues[targetValue] or {}
-                    valueInputs[#valueInputs + 1] = value
-                    incomingValues[targetValue] = valueInputs
                 else
                     need(
                         source == nil and target == nil or source and target and sameValue(source, target),
@@ -730,33 +724,6 @@ export function verifyTransport(g: any): nil
     for transport, inputs in pairs(incoming) do
         need(#inputs > 0, "physical phi lacks an incoming value")
         transport.incoming = setmetatable(inputs, {__mode = "v"})
-    end
-    for _, block in ipairs(g.blocks) do
-        for at, op in ipairs(block.op) do
-            local args = block.args[at]
-            local access = op == "NativeStore" and args[4].field
-            local captured = access and accesses[access].transport
-            if captured then
-                need(captured.graph[1] == g, "captured field graph differs")
-                local root = need(descriptorValues[captured.source.receiver], "captured field receiver is not unique")
-                local queue, seen, found = {args[1]}, {}, false
-                local cursor: integer = 1
-                while cursor <= #queue do
-                    local value = queue[cursor]
-                    cursor = cursor + 1
-                    if value == root then
-                        found = true
-                    elseif not seen[value] then
-                        seen[value] = true
-                        local inputs = need(incomingValues[value], "captured field receiver transport differs")
-                        for _, input in ipairs(inputs) do
-                            queue[#queue + 1] = input
-                        end
-                    end
-                end
-                need(found, "captured field receiver lacks original SSA input")
-            end
-        end
     end
 end
 
@@ -1369,9 +1336,8 @@ export function callInput(sig: any, index: integer, descriptor: any, access: any
     if access and dependency == nil then
         validateField(access)
         -- A field read lends its receiver's roots only to the call it is
-        -- written in. One carried to the call through a binding into a
-        -- later block, as the evaluator's builder carries a descriptor,
-        -- lends none, as none passes `functiongraph`'s merge of the binding.
+        -- written in. One carried to the call through a binding into a later
+        -- block, as the evaluator's builder carries a descriptor, lends none.
         if access.storage ~= descriptor or not callArgument(sig, index, access.node) then
             return false
         end
@@ -2315,13 +2281,38 @@ export function verifyViews(g: any): nil
         return bits ~= nil and bits.op == "NativeConstant" and bits.args[1] == "0"
     end
 
+    -- What a condition compared with a boolean constant says of the condition:
+    -- `c == false` being true makes `c` false.
+    local function implied(facts: any): any
+        local known = {}
+        for given, stated in pairs(facts) do
+            local condition, truth = given, stated
+            while true do
+                known[condition] = truth
+                local d = definitions[condition]
+                if not d or d.op ~= "NativeICmp" or d.args[3] ~= "==" and d.args[3] ~= "~=" then
+                    break
+                end
+                local constant = definitions[d.args[2]]
+                if not constant or constant.op ~= "NativeBoolean" then
+                    break
+                end
+                condition = d.args[1]
+                truth = constant.args[1] == ((d.args[3] == "==") == truth)
+            end
+        end
+
+        return known
+    end
+
     local function guarded(start: integer, pointer: integer): boolean
         local active, work = {}, 0
         local visit: function(integer, integer, any): boolean
-        visit = function(index, value, facts)
+        visit = function(index, value, held)
             work = work + 1
             need(work <= 100000, "nonnull proof work limit exceeded")
             local block = g.blocks[index]
+            local facts = implied(held)
             for condition, truth in pairs(facts) do
                 local d = definitions[condition]
                 if d and d.op == "NativeBoolean" and d.args[1] ~= truth then
@@ -2871,27 +2862,6 @@ export function field(receiver: any, node: any, write: boolean, sig: any?, owner
     return access
 end
 
--- A staged LHS keeps its original checked field permission. Resuming it
--- through a phi needs a new exact receiver contract, not same-type authority.
--- verifyTransport checks the actual incoming SSA paths after the CFG closes.
-export function rebindField(g: any, access: any, receiver: any): any
-    validateField(access)
-    if receiver == access.receiver then
-        return access
-    end
-    need(
-        access.write and receiver and compatibleTransport(access.receiver, receiver),
-        "physical store receiver identity differs"
-    )
-    local origin = origins[receiver]
-    need(origin.phi and origin.transport.graph[1] == g, "physical store receiver lacks held transport")
-    local held = accesses[access]
-    local rebound = field(receiver, held.node, held.write, held.signature, held.owner)
-    accesses[rebound].transport = {graph = setmetatable({g}, {__mode = "v"}), source = access}
-
-    return rebound
-end
-
 export function validateField(access: any): boolean
     local held = need(accesses[access], "unknown physical field contract")
     if access.storage.machineKind == "voidptr" then
@@ -2929,18 +2899,6 @@ export function validateField(access: any): boolean
     need(same(access.storage, expected.storage), "field storage type changed")
     need(sameLayout(access.layout, expected.layout), "field layout changed")
     sameRecord(access, held.fields)
-    if held.transport then
-        local source = held.transport.source
-        validateField(source)
-        need(
-            held.transport.graph[1] ~= nil
-            and source.node == access.node
-            and source.write
-            and access.write
-            and compatibleTransport(source.receiver, access.receiver),
-            "captured field source differs"
-        )
-    end
 
     return true
 end

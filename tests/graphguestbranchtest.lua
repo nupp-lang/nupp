@@ -7,7 +7,7 @@ local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
@@ -33,7 +33,7 @@ local function compile(text, sourcePath, profile)
         name
     )
 
-    return program.compile(catalog, profile or tagged)
+    return program.compile(catalog, profile or route.profile())
 end
 
 local function accept(text, path, profile, version)
@@ -43,7 +43,7 @@ local function accept(text, path, profile, version)
         graph.prune(g)
         graph.verify(g)
     end
-    local normalized = contracts.normalize(complete, version)
+    local normalized = contracts.normalize(complete, version or 8)
     semantic.semantic(normalized)
 
     return complete, normalized
@@ -69,23 +69,76 @@ local function terms(g, kind)
     return found
 end
 
+-- The constant or parameter that graph `g` returns once it takes `edge`,
+-- through every jump after it.
+local function answers(g, edge)
+    while true do
+        local block = g.blocks[edge.target]
+        if block.term.kind == "return" then
+            local value = block.term.value
+            for index, param in ipairs(block.params) do
+                if param == value then
+                    value = edge.args[index]
+                end
+            end
+            for _, made in ipairs(g.blocks) do
+                for at, dst in ipairs(made.dst) do
+                    if dst == value and made.op[at] == "K" then
+                        local constant = g.constants[made.args[at][1] + 1]
+                        return constant.kind, constant.value
+                    elseif dst == value and made.op[at] == "Nil" then
+                        return "nil"
+                    end
+                end
+            end
+
+            return "value", value
+        end
+        assert(block.term.kind == "jump", "the edge leads to another decision")
+        local next = block.term.edges[1]
+        local passed = {}
+        for index, arg in ipairs(next.args) do
+            passed[index] = arg
+            for at, param in ipairs(block.params) do
+                if param == arg then
+                    passed[index] = edge.args[at]
+                end
+            end
+        end
+        edge = {target = next.target, args = passed}
+    end
+end
+
+-- The operation that makes value `wanted` of graph `g`, past each pair of
+-- `Not` a condition's truth is made with, and whether one more negates it.
+local function tested(g, wanted)
+    local made = {}
+    for _, block in ipairs(g.blocks) do
+        for at, dst in ipairs(block.dst) do
+            made[dst] = {op = block.op[at], args = block.args[at]}
+        end
+    end
+    local negated = false
+    while made[wanted] and made[wanted].op == "Not" do
+        wanted = made[wanted].args[1]
+        negated = not negated
+    end
+
+    return made[wanted], negated, wanted
+end
+
 local function refuses(action, expected)
     local ok, problem = pcall(action)
     test.eq(ok, false)
     assert(tostring(problem):find(expected, 1, true), tostring(problem))
 end
 
-function M.literalBooleanConditionsRetainBothSourceArms()
+function M.literalBooleanConditionsKeepOnlyTheArmTheyTake()
     for _, condition in ipairs({"true", "false"}) do
         local complete = accept("if " .. condition .. " then return true else return false end")
         local g = complete.graphs[complete.header.entry + 1]
-        test.eq(#terms(g, "branch"), 1)
-        test.eq(#terms(g, "return"), 2)
-        local seen = {}
-        for _, constant in ipairs(g.constants) do
-            seen[constant.kind] = true
-        end
-        assert(seen["true"] and seen["false"])
+        test.eq(#g.blocks, 1)
+        test.eq(answers(g, {target = 1, args = {}}), condition)
     end
 end
 
@@ -188,21 +241,10 @@ return choose(false)
 ]]
     )
     local g = ownerGraph(complete, "choose")
-    local branch, returned = terms(g, "branch")[1], terms(g, "return")[1]
-    local incoming = {}
-    for _, edge in ipairs(branch.term.edges) do
-        local arm = g.blocks[edge.target]
-        test.eq(arm.term.kind, "jump")
-        test.eq(arm.term.edges[1].target, returned.block.id)
-        for index, value in ipairs(returned.block.params) do
-            if value == returned.term.value then
-                incoming[#incoming + 1] = arm.term.edges[1].args[index]
-            end
-        end
-    end
-    test.eq(#incoming, 2)
-    assert(incoming[1] ~= incoming[2], "false edge lost the original local value")
-    test.eq(#terms(g, "return"), 1)
+    local branches = terms(g, "branch")
+    test.eq(#branches, 1)
+    test.eq(answers(g, branches[1].term.edges[1]), "true")
+    test.eq(answers(g, branches[1].term.edges[2]), "false")
 end
 
 function M.shadowingInsideAnArmDoesNotReplaceTheOuterBinding()
@@ -275,54 +317,32 @@ return choose(true, false)
     test.eq(g.nparams, 2)
 end
 
-function M.absentReturnAndExplicitNilRemainDistinct()
-    local _, normalized = accept(
+-- base-passes: it held the shape of a deleted graph profile
+function M.fallingOffANilFunctionReturnsNilAsAWrittenOneDoes()
+    local complete = accept(
         [[
 local function choose(flag: boolean): nil
     if flag then return nil end
 end
 return choose(false)
-]]
+]],
+        nil,
+        route.profile({replaceable = true})
     )
-    local absent, produced = 0, 0
-    for _, g in ipairs(normalized.graphs) do
-        for _, entry in ipairs(terms(g, "return")) do
-            if entry.term.value == nil then
-                absent = absent + 1
-            else
-                produced = produced + 1
-            end
-        end
-    end
-    test.eq(absent, 1)
-    assert(produced >= 2)
+    local g = ownerGraph(complete, "choose")
+    local branches = terms(g, "branch")
+    test.eq(#branches, 1)
+    test.eq(answers(g, branches[1].term.edges[1]), "nil")
+    test.eq(answers(g, branches[1].term.edges[2]), "nil")
 end
 
-function M.nonBooleanConditionsStillRefuseBeforeGraphAdmission()
-    for _, condition in ipairs({"nil", "1", '"text"'}) do
-        refuses(
-            function()
-                compile("if " .. condition .. " then return true else return false end")
-            end,
-            "if condition requires a checked Boolean"
-        )
+function M.conditionsOfKnownValuesTakeTheirArm()
+    for condition, expected in pairs({["nil"] = "false", ["1"] = "true", ['"text"'] = "true"}) do
+        local complete = accept("if " .. condition .. " then return true else return false end")
+        local g = complete.graphs[complete.header.entry + 1]
+        test.eq(#g.blocks, 1)
+        test.eq(answers(g, {target = 1, args = {}}), expected, condition)
     end
-end
-
-function M.bindingConditionsRemainOutsideBooleanBranchAdmission()
-    refuses(
-        function()
-            compile(
-                [[
-local function choose(flag: boolean?): boolean
-    if seen = flag then return seen else return false end
-end
-return choose
-]]
-            )
-        end,
-        "binding conditions are unsupported"
-    )
 end
 
 function M.bindingConditionsTestNilAndTransportTheSameValueIntoTheirArm()
@@ -334,29 +354,22 @@ end
 return choose(false)
 ]],
         nil,
-        tagged.forVersion(8),
+        route.profile(),
         8
     )
     local g = ownerGraph(complete, "choose")
     local branch = terms(g, "branch")[1]
     test.eq(#terms(g, "branch"), 1)
-    local ops = {}
-    for _, block in ipairs(g.blocks) do
-        for at, op in ipairs(block.op) do
-            ops[op] = (ops[op] or 0) + 1
-            if op == "Not" then
-                test.eq(block.dst[at], branch.term.value)
-            end
-        end
-    end
-    test.eq(ops.Eq, 1)
-    test.eq(ops.Not, 1)
-    local yes, no = branch.term.edges[1], branch.term.edges[2]
-    test.eq(#yes.args, #no.args + 1)
-    test.eq(yes.args[1], 1)
-    local arm = g.blocks[yes.target]
-    test.eq(arm.term.kind, "return")
-    test.eq(arm.term.value, arm.params[1])
+    -- The condition is that the value is not nil, so false passes it.
+    local comparison, negated = tested(g, branch.term.value)
+    test.eq(comparison.op, "Eq")
+    test.eq(comparison.args[1], 1)
+    test.eq(tested(g, comparison.args[2]).op, "Nil")
+    test.eq(negated, true)
+    local answer, value = answers(g, branch.term.edges[1])
+    test.eq(answer, "value")
+    test.eq(value, 1)
+    test.eq(select(2, answers(g, branch.term.edges[2])), "absent")
 end
 
 function M.bindingConditionsEvaluateEachClauseFromItsCallContinuation()
@@ -371,7 +384,7 @@ end
 return choose
 ]],
         nil,
-        tagged.forVersion(8),
+        route.profile({replaceable = true}),
         8
     )
     local g = ownerGraph(complete, "choose")
@@ -388,7 +401,7 @@ function M.bindingConditionGuestRetainsScopeCapturesAndCleanup()
     local file = assert(io.open(path, "rb"))
     local source = file:read("*a")
     file:close()
-    local complete = accept(source, path, tagged.forVersion(8), 8)
+    local complete = accept(source, path, route.profile(), 8)
     assert(complete.catalog.cleanupOwners)
     local owned = program.select(complete.catalog, "nupp.core.catalogbindingconditions", "guarded")
     test.eq(complete.catalog.cleanupOwners[owned.id], true)
@@ -399,7 +412,7 @@ function M.bindingConditionsLowerTheUnmodifiedBoundedCache()
     local file = assert(io.open(path, "rb"))
     local source = file:read("*a")
     file:close()
-    accept(source, path, tagged.forVersion(8), 8)
+    accept(source, path, route.profile(), 8)
 end
 
 function M.bindingConditionCellsKeepTheirOwnDeclarationAndCapture()
@@ -420,7 +433,7 @@ end
 return choose
 ]],
         nil,
-        tagged.forVersion(8),
+        route.profile(),
         8
     )
     local owner = program.select(complete.catalog, "guest_branch_fixture", "choose")
@@ -432,31 +445,33 @@ return choose
     test.eq(reader.captures[1].definition, definition)
     local g = ownerGraph(complete, "choose")
     local branch = terms(g, "branch")[1]
-    local arm = g.blocks[branch.term.edges[1].target]
-    local cells = 0
-    for at, op in ipairs(arm.op) do
-        if op == "NewCell" and arm.args[at][1] == arm.params[1] then
-            cells = cells + 1
+    -- The bound value's cell is the one the condition reads, and the arm's
+    -- closure and the other's hold one cell each, not the same one.
+    local comparison = tested(g, branch.term.value)
+    test.eq(comparison.op, "Eq")
+    local read = tested(g, comparison.args[1])
+    test.eq(read.op, "GetCell")
+    local held = {}
+    for index, edge in ipairs(branch.term.edges) do
+        local arm = g.blocks[edge.target]
+        for at, op in ipairs(arm.op) do
+            if op == "Closure" then
+                local cell = arm.args[at][2]
+                for position, param in ipairs(arm.params) do
+                    if param == cell then
+                        cell = edge.args[position]
+                    end
+                end
+                held[index] = cell
+                test.eq(tested(g, cell).op, "NewCell")
+            end
         end
     end
-    test.eq(cells, 1)
+    test.eq(held[1], read.args[1])
+    assert(held[2] and held[2] ~= held[1], "both arms capture one cell")
 end
 
-function M.bindingConditionsPreserveOldProfileAndOwnershipRefusals()
-    local source = [[
-local function choose(value: boolean?): boolean
-    if seen = value then return seen else return false end
-end
-return choose
-]]
-    for version = 2, 7 do
-        refuses(
-            function()
-                compile(source, nil, tagged.forVersion(version))
-            end,
-            "binding conditions are unsupported"
-        )
-    end
+function M.bindingConditionsRefuseOwnedAndBorrowedValues()
     for _, parameter in ipairs({"takes value: affine(Resource, close)", "borrows value: Resource"}) do
         refuses(
             function()
@@ -478,7 +493,7 @@ end
 return choose
 ]],
                     nil,
-                    tagged.forVersion(8)
+                    route.profile()
                 )
             end,
             "an if binding cannot take an owned or borrowed value"
@@ -486,41 +501,35 @@ return choose
     end
 end
 
-function M.mixedBooleanNilConditionsRequireAnExplicitFutureContract()
-    refuses(
-        function()
-            compile(
-                [[
-local function choose(flag: boolean | nil): boolean
-    if flag then return true else return false end
-end
-return choose
-]]
-            )
-        end,
-        "if condition requires a checked Boolean"
-    )
+function M.conditionsOfAnyValueBranchOnTheValue()
+    for _, kind in ipairs({"boolean | nil", "any"}) do
+        local complete = accept(
+            "local function choose(flag: "
+            .. kind
+            .. "): boolean\n    if flag then return true else return false end\nend\nreturn choose"
+        )
+        local g = ownerGraph(complete, "choose")
+        local branches = terms(g, "branch")
+        test.eq(#branches, 1)
+        local _, negated, value = tested(g, branches[1].term.value)
+        test.eq(value, 1)
+        test.eq(negated, false)
+        test.eq(answers(g, branches[1].term.edges[1]), "true")
+        test.eq(answers(g, branches[1].term.edges[2]), "false")
+    end
 end
 
-function M.loopsLogicalExpressionsAndComparisonRemainRefused()
-    refuses(
-        function()
-            compile("while true do return true end; return false")
-        end,
-        "control flow is outside lexical construction"
-    )
-    refuses(
-        function()
-            compile("if true and false then return true else return false end")
-        end,
-        "logical expressions are outside lexical construction"
-    )
-    refuses(
-        function()
-            compile("if 1 > 2 then return true else return false end")
-        end,
-        "only number addition is admitted"
-    )
+function M.decidedLoopsLogicalExpressionsAndComparisonsAreComputed()
+    for source, expected in pairs({
+        ["while true do return true end; return false"] = "true",
+        ["if true and false then return true else return false end"] = "false",
+        ["if 1 > 2 then return true else return false end"] = "false"
+    }) do
+        local complete = accept(source)
+        local g = complete.graphs[complete.header.entry + 1]
+        test.eq(#g.blocks, 1)
+        test.eq(answers(g, {target = 1, args = {}}), expected)
+    end
 end
 
 function M.branchingDoesNotWidenPersistentCaptureOrScalarContracts()
@@ -530,21 +539,36 @@ function M.branchingDoesNotWidenPersistentCaptureOrScalarContracts()
                 compile(
                     [[
 local held: boolean = true
+local function flip(): nil held = not held end
 local function choose(flag: boolean): boolean
     if flag then return held else return false end
 end
+flip()
 return choose(true)
 ]]
-                )
+                ),
+                2
             )
         end,
         "captures are unsupported"
     )
     refuses(
         function()
-            contracts.normalize(compile("if true then return true else return nil end"))
+            contracts.normalize(
+                compile(
+                    [[
+local function choose(flag: boolean): boolean?
+    if flag then return true else return nil end
+end
+return choose(true)
+]],
+                    nil,
+                    route.profile({replaceable = true})
+                ),
+                2
+            )
         end,
-        "incompatible scalar returns"
+        "unsupported scalar signature: union"
     )
 end
 
@@ -581,11 +605,20 @@ function M.declaredModuleFixturesRetainTheirCheckedBranchBodies()
 end
 
 function M.checkedNumericLessThanFeedsBothBranchEdges()
-    local path = ROOT .. "/tests/core/catalog-number-branch.nupp"
-    local file = assert(io.open(path, "rb"))
-    local text = file:read("*a")
-    file:close()
-    local complete = compile(text, path)
+    local complete = compile(
+        [[
+local function choose(a: number, b: number): boolean
+    if a < b then
+        if b < 0.0 then return false else return true end
+    else
+        return false
+    end
+end
+return choose(1.5, 2.0)
+]],
+        nil,
+        route.profile({replaceable = true})
+    )
     local g = ownerGraph(complete, "choose")
     test.eq(#terms(g, "branch"), 2)
     local comparisons = 0
@@ -630,12 +663,24 @@ function M.checkedNumericLessThanFeedsBothBranchEdges()
     )
 end
 
-local function checkedLoop(name)
-    local path = ROOT .. "/tests/core/catalog-number-loop" .. (name == "zero" and "-zero" or "") .. ".nupp"
-    local file = assert(io.open(path, "rb"))
-    local source = file:read("*a")
-    file:close()
-    local complete = compile(source, path, tagged.forVersion(5))
+-- A loop of two scalars whose limit only the call knows.
+local function checkedLoop()
+    local complete = compile(
+        [[
+local function sum(limit: number): number
+    local i = 0.0
+    local total = 0.0
+    while i < limit do
+        total = total + i
+        i = i + 1.0
+    end
+    return total
+end
+return sum(3.0)
+]],
+        nil,
+        route.profile({replaceable = true})
+    )
     for _, g in ipairs(complete.graphs) do
         graph.verify(g)
         graph.prune(g)
@@ -646,45 +691,46 @@ local function checkedLoop(name)
 end
 
 function M.checkedNumericWhileCarriesBothScalarsThroughBackedge()
-    for _, name in ipairs({"sum", "zero"}) do
-        local complete = checkedLoop(name)
-        local g = complete.graphs[complete.header.entry + 1]
-        local header, backedge
-        for _, block in ipairs(g.blocks) do
-            for _, edge in ipairs(block.term.edges) do
-                if edge.target < block.id then
-                    header, backedge = g.blocks[edge.target], edge
-                end
+    local complete = checkedLoop()
+    local g = ownerGraph(complete, "sum")
+    local header, backedge
+    for _, block in ipairs(g.blocks) do
+        for _, edge in ipairs(block.term.edges) do
+            if edge.target < block.id then
+                header, backedge = g.blocks[edge.target], edge
             end
         end
-        assert(header and backedge)
-        test.eq(#header.params, 2)
-        test.eq(#backedge.args, 2)
-        local normalized = contracts.normalize(complete, 5)
-        semantic.semantic(normalized)
-        test.eq(normalized.schema.version, 5)
-        local result = executable.fromChecked(complete, 5)
-        executable.validate(result)
-        test.eq(result.version, 5)
-        assert(result.functions[1].instructionCount > 0)
-        local backwards = false
-        for _, instruction in ipairs(result.functions[1].instructions) do
+    end
+    assert(header and backedge)
+    test.eq(#header.params, 2)
+    test.eq(#backedge.args, 2)
+    local normalized = contracts.normalize(complete, 8)
+    semantic.semantic(normalized)
+    test.eq(normalized.schema.version, 8)
+    local result = executable.fromChecked(complete, 8)
+    executable.validate(result)
+    test.eq(result.version, 8)
+    local backwards = false
+    for _, body in ipairs(result.functions) do
+        assert(body.instructionCount > 0)
+        for _, instruction in ipairs(body.instructions) do
             if instruction[1] == "Jmp" and instruction[2] < 0 then
                 backwards = true
             end
         end
-        assert(backwards, "loop has no executable backward jump")
-        refuses(
-            function()
-                contracts.normalize(complete, 4)
-            end,
-            "cyclic or unreachable graph is unsupported"
-        )
     end
+    assert(backwards, "loop has no executable backward jump")
+    refuses(
+        function()
+            contracts.normalize(complete, 4)
+        end,
+        "cyclic or unreachable graph is unsupported"
+    )
 end
 
 function M.checkedNumericLoopRejectsMalformedScalarPhi()
-    local complete = checkedLoop("sum")
+    -- More iterations than the evaluator runs, so the loop stays.
+    local complete = compile("local i = 0.0\nwhile i < 1000000.0 do i = i + 1.0 end\nreturn i")
     local normalized = contracts.normalize(complete, 5)
     local g = normalized.graphs[normalized.entry + 1]
     local source, backedge
@@ -697,7 +743,7 @@ function M.checkedNumericLoopRejectsMalformedScalarPhi()
     end
     assert(source and backedge)
     local header = g.blocks[backedge.target]
-    test.eq(#header.params, 2)
+    test.eq(#header.params, 1)
     g.constants[#g.constants + 1] = {kind = "true", value = ""}
     local wrong = graph.emit(g, source, "K", {#g.constants - 1}, source.term.pos)
     backedge.args[1] = wrong
@@ -717,15 +763,18 @@ end
 function M.checkedNumericLoopRefusesRepeatedClosureAllocation()
     local complete = compile(
         [[
-local i = 0.0
-while i < 2.0 do
-    local function value(): number return 1.0 end
-    i = i + 1.0
+local function count(limit: number): number
+    local i = 0.0
+    while i < limit do
+        local function value(): number return 1.0 end
+        i = i + value()
+    end
+    return i
 end
-return i
+return count(2.0)
 ]],
         nil,
-        tagged.forVersion(5)
+        route.profile({replaceable = true})
     )
     refuses(
         function()
@@ -836,12 +885,8 @@ local function interpret(result)
 end
 
 local function numericProgram(source, path, version)
-    version = version or 6
-    local complete = compile(
-        path and source or "module guestnumericfixture\n" .. source,
-        path,
-        tagged.forVersion(version)
-    )
+    version = version or 8
+    local complete = compile(path and source or "module guestnumericfixture\n" .. source, path, route.profile())
     for _, g in ipairs(complete.graphs) do
         graph.verify(g)
         graph.prune(g)
@@ -924,8 +969,18 @@ function M.checkedNumericForEvaluatesControlsBeforeBindingTheVariable()
 end
 
 function M.checkedNumericForBuildsHeaderBodyLatchAndWrapExit()
-    local result, complete = numericProgram("local t = 0\nfor i = 1, 3 do t = t + i end\nexport = t")
-    local g = complete.graphs[complete.header.entry + 1]
+    local loop = [[
+local function sum(limit: %s): number
+    local t = %s
+    for i = %s, limit do t = t + i end
+    return t
+end
+return sum(%s)
+]]
+    local complete = compile(loop:format("integer", "0", "1", "3"), nil, route.profile({replaceable = true}))
+    local result = executable.fromChecked(complete, 8)
+    executable.validate(result)
+    local g = ownerGraph(complete, "sum")
     local branches, ops = 0, {}
     for _, block in ipairs(g.blocks) do
         if block.term.kind == "branch" then
@@ -940,16 +995,18 @@ function M.checkedNumericForBuildsHeaderBodyLatchAndWrapExit()
     test.eq(ops.Le, 2)
     test.eq(ops.Lt, 1)
     local backwards = false
-    for _, instruction in ipairs(result.functions[1].instructions) do
-        if instruction[1] == "Jmp" and instruction[2] < 0 then
-            backwards = true
+    for _, body in ipairs(result.functions) do
+        for _, instruction in ipairs(body.instructions) do
+            if instruction[1] == "Jmp" and instruction[2] < 0 then
+                backwards = true
+            end
         end
     end
     assert(backwards, "loop has no executable backward jump")
     -- A float loop has no wrap test; its guard is "not past the limit".
-    local _, floating = numericProgram("local t = 0.0\nfor x = 1.0, 3.0 do t = t + x end\nexport = t")
+    local floating = compile(loop:format("float64", "0.0", "1.0", "3.0"), nil, route.profile({replaceable = true}))
     local floatOps = {}
-    for _, block in ipairs(floating.graphs[floating.header.entry + 1].blocks) do
+    for _, block in ipairs(ownerGraph(floating, "sum").blocks) do
         for _, op in ipairs(block.op) do
             floatOps[op] = (floatOps[op] or 0) + 1
         end
@@ -978,36 +1035,17 @@ function M.checkedNumericOperatorsFollowLuaFloorModulo()
     end
 end
 
-function M.checkedNumericForRefusesInvalidAndEarlierProfileControls()
-    local refusals = {
-        {"local t = 0\nfor i = 1, 3, 0 do t = t + i end\nexport = t", "'for' step is zero"},
-        {
-            "local s = 2\nlocal t = 0\nfor i = 1, 3, s do t = t + i end\nexport = t",
-            "numeric for step must be a numeric literal"
-        },
-        {
-            "local t = 0\nfor i = 1, 3 do t = t + i end\nexport = 140737488355328",
-            "integer constant exceeds the immediate range"
-        },
-    }
-    for _, case in ipairs(refusals) do
-        refuses(
-            function()
-                numericProgram(case[1])
-            end,
-            case[2]
-        )
-    end
-    -- Earlier profiles still refuse the statement.
+function M.checkedNumericForRaisesOnAZeroStepAndKeepsWideIntegers()
     refuses(
         function()
-            compile(
-                "module guestnumericfixture\nlocal t = 0\nfor i = 1, 3 do t = t + i end\nexport = t",
-                nil,
-                tagged.forVersion(5)
-            )
+            interpret(numericProgram("local t = 0\nfor i = 1, 3, 0 do t = t + i end\nexport = t"))
         end,
-        "control flow is outside lexical construction"
+        "'for' step is zero"
+    )
+    same(interpret(numericProgram("local s = 2\nlocal t = 0\nfor i = 1, 3, s do t = t + i end\nexport = t")), 4)
+    same(
+        interpret(numericProgram("local t = 0\nfor i = 1, 3 do t = t + i end\nexport = 140737488355328")),
+        140737488355328
     )
 end
 
@@ -1048,11 +1086,11 @@ function M.checkedLoopsBreakContinueAndRepeat()
     end
 end
 
-local function capabilityChunk(source)
+local function capabilityChunk(source, replaceable)
     local chunk = require("nupp.compiler.vm.corechunk")
     local catalog, problem = chunk.describeModule(source, "scalar-capability.nupp")
     assert(catalog, problem)
-    local complete = program.compile(catalog, tagged.forVersion(8))
+    local complete = program.compile(catalog, route.profile({replaceable = replaceable}))
     executable.fromChecked(complete, 8)
 
     return catalog, complete
@@ -1091,7 +1129,8 @@ local function guarded(first: boolean): integer
     return 0
 end
 export const result = guarded(false)
-]]
+]],
+            true
         )
         local clause, fact = next(catalog.absentBindings)
         assert(clause and next(catalog.absentBindings, clause) == nil)
@@ -1100,24 +1139,18 @@ export const result = guarded(false)
         local absent, block = clause.body.stats[1], clause.body.stats[2]
         assert(catalog.byBody[absent.body] == nil, "an absent arm must not issue a function owner")
         assert(catalog.byDefinition[block.names[1].definition] == nil, "an absent arm must not issue a local binding")
+        local unaware = route.profile()
+        unaware.scalarVectorFallback = false
         refuses(
             function()
-                program.compile(catalog, tagged.forVersion(7))
+                program.compile(catalog, unaware)
             end,
             "profile does not support scalar capability bindings"
         )
-        local unsupported = program.inventory(catalog, tagged.forVersion(7))
+        local unsupported = program.inventory(catalog, unaware)
         assert(#unsupported.owners > 0)
         assert(unsupported.owners[1].problem:find("profile does not support scalar capability bindings", 1, true))
         local g = ownerGraph(complete, "guarded")
-        local noPruning = tagged.forVersion(8)
-        noPruning.dropUnreachable = false
-        refuses(
-            function()
-                program.compile(catalog, noPruning)
-            end,
-            "profile cannot prune a specialized continuation"
-        )
         local evaluated = false
         for _, item in ipairs(terms(g, "invoke")) do
             local site = item.term.contract.call
@@ -1177,7 +1210,8 @@ local function nested(first: boolean): integer
     return saved
 end
 export const result = nested(true)
-]]
+]],
+        true
     )
     local g = ownerGraph(complete, "nested")
     test.eq(#terms(g, "return"), 2)
@@ -1190,7 +1224,7 @@ export const result = nested(true)
     end
 end
 
-function M.scalarVectorSpecializationKeepsSourceTerminalRefusals()
+function M.scalarVectorSpecializationRunsTheScalarArmPastSourceTerminals()
     for _, variant in ipairs({
         {before = "", terminal = "return 8", suffix = "return 0"},
         {before = "", terminal = "", suffix = "do return 0 end\nlocal after: integer = 1\nreturn after"},
@@ -1200,81 +1234,35 @@ function M.scalarVectorSpecializationKeepsSourceTerminalRefusals()
             suffix = "return 0"
         }
     }) do
-        refuses(
-            function()
-                capabilityChunk(
-                    CAPABILITY_OPENING
-                    .. [[
+        local _, complete = capabilityChunk(
+            CAPABILITY_OPENING
+            .. [[
 local function guarded(first: boolean): integer
 ]]
-                    .. variant.before
-                    .. [[
+            .. variant.before
+            .. [[
     if first then
         return 11
     elseif species = simd.vectors(array.uint8) then
         local block = species:splat(123)
         if (block == 123):any() then return 7 end
         ]]
-                    .. variant.terminal
-                    .. [[
+            .. variant.terminal
+            .. [[
     else
         return 3
     end
     ]]
-                    .. variant.suffix
-                    .. "\n"
-                    .. [[
+            .. variant.suffix
+            .. "\n"
+            .. [[
 end
 export const result = guarded(false)
 ]]
-                )
-            end,
-            "statement after dispatch"
         )
+        local image = require("nupp.compiler.vm.coreartifact").chunk(executable.fromChecked(complete, 8, true))
+        test.eq(assert(load(image, "@scalar-capability.nupp", "b")).result, 3)
     end
-    refuses(
-        function()
-            local chunk = require("nupp.compiler.vm.corechunk")
-            local catalog, problem = chunk.describeModule(
-                CAPABILITY_OPENING
-                .. [[
-local function stop(): 4 error("stop") end
-local function guarded(): integer
-    if species = simd.vectors(array.uint8, stop()) then
-        local block = species:splat(123)
-        if (block == 123):any() then return 7 end
-    else
-        return 3
-    end
-    return 0
-end
-export const result = guarded()
-]],
-                "scalar-capability.nupp"
-            )
-            assert(catalog, problem)
-            local profile = tagged.forVersion(8)
-            local call = profile.call
-            profile.call = function(ctx, node, expected)
-                if node.obj.kind == "name" and node.obj.token.text == "stop" then
-                    -- Model a profile that ends this terminating argument.
-                    local stopped = require("nupp.compiler.vm.graph").block(ctx.g)
-                    ctx.block.term = {
-                        kind = "jump",
-                        edges = {{target = stopped.id, args = {}}},
-                        pos = ctx.position(node)
-                    }
-                    stopped.term = {kind = "jump", edges = {{target = stopped.id, args = {}}}, pos = ctx.position(node)}
-                    ctx.block = nil
-                    return nil
-                end
-
-                return call(ctx, node, expected)
-            end
-            program.compile(catalog, profile)
-        end,
-        "statement after dispatch"
-    )
 end
 
 function M.scalarVectorCapabilityDoesNotPruneShadowedCallsOrRequiredVectors()

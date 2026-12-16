@@ -578,7 +578,8 @@ local function buildX64(entry: any, callee: any): any
         calleeOptions = unit.ownerOptions(callee, "leaf")
         need(entryOptions.nativeUnit == calleeOptions.nativeUnit, "x64 call unit differs")
     end
-    local profileName = "nativegraph"
+    local unitsName, profileName = "units", "nativegraph"
+    local units: any = require("nupp.compiler.pe." .. unitsName)
     local profile: any = require("nupp.compiler.vm." .. profileName)
     local state: any = {
         x64Unit = entryOptions.nativeUnit,
@@ -595,7 +596,7 @@ local function buildX64(entry: any, callee: any): any
 
     local function compile(owner: any, opts: any): any
         current = {state = state, owner = owner}
-        local g = profile.compile(owner, opts)
+        local g = units.graph(owner, opts, profile)
         state.resolved[owner] = g
         current = nil
 

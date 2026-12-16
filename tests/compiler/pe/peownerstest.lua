@@ -1,16 +1,14 @@
 -- Every function owner of a module the core form reads has a core function:
 -- the evaluator finds one for anonymous closures, for closures a module's
 -- initializer makes, for a record's static functions and for functions inside
--- a construct the core form refuses, not only for declared functions, so no
--- owner falls back to `functiongraph` for want of one.
+-- a loop, not only for declared functions: an owner without one fails the
+-- compile. `pecoreformtest` has one inside a construct the core form refuses.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local recordfactory = require("helpers.recordfactory")
-local tagged = require("nupp.compiler.vm.taggedprofile")
-local route = require("nupp.compiler.pe.route")
 local M = {}
 
 local NAME = "peowners"
@@ -94,7 +92,7 @@ end
 
 local function built()
     local p = recordfactory.describe({checked()}, NAME)
-    for _, piece in ipairs(corepiece.compile(p, tagged.forVersion(corepiece.VERSION))) do
+    for _, piece in ipairs(corepiece.compile(p)) do
         if piece.module.name == NAME then
             return piece
         end
@@ -104,54 +102,31 @@ end
 
 local piece = built()
 
-local function routes()
-    local out = {}
-    for at, owner in ipairs(piece.owners) do
-        out[owner.key] = piece.routes[at]
-    end
-
-    return out
-end
-
-local function show(route)
-    return type(route) == "table" and table.concat(route, "; ") or tostring(route)
-end
-
 function M.everyFunctionOwnerHasACoreFunction()
-    local seen = 0
-    for at, owner in ipairs(piece.owners) do
-        local taken = piece.routes[at]
-        if type(taken) == "table" then
-            for _, why in ipairs(taken) do
-                assert(not why:find("no core function", 1, true), tostring(owner.key) .. ": " .. why)
-            end
-        end
-        if taken ~= false then
-            seen = seen + 1
-        end
+    local held, seen = {}, 0
+    for _, owner in ipairs(piece.owners) do
+        held[owner.key] = true
+        seen = seen + 1
     end
-    test(seen >= 11, "every function owner is routed")
-end
-
-function M.closuresAreTheEvaluators()
-    local taken = routes()
-    local keys = {"twice", "adder", "adder/<function>", "Counter:bump", "Counter:zero"}
-    -- The module-level closures: `double`, `nest` and the `add` it declares,
-    -- and `triple`.
-    for _, key in ipairs({"<function>", "<function>#2", "<function>#2/add", "<function>#3"}) do
-        keys[#keys + 1] = key
+    test(seen >= 11, "every function owner is in the piece")
+    for _, key in ipairs({
+        "twice",
+        "adder",
+        "adder/<function>",
+        "Counter:bump",
+        "Counter:zero",
+        -- The module-level closures: `double`, `nest` and the `add` it
+        -- declares, and `triple`.
+        "<function>",
+        "<function>#2",
+        "<function>#2/add",
+        "<function>#3",
+        -- The function in an unsigned loop, and the one around it.
+        "shorten/<function>",
+        "shorten"
+    }) do
+        assert(held[key], key .. " is not in the piece")
     end
-    for _, key in ipairs(keys) do
-        test.eq(taken[key], true, key .. ": " .. show(taken[key]))
-    end
-end
-
--- A function inside an unsigned loop is the evaluator's, and so is the one
--- around it. `pecoreformtest` has one inside a construct still refused.
-function M.aFunctionInAnUnsignedLoopIsTheEvaluators()
-    local taken = routes()
-    test.eq(taken["shorten/<function>"], true, show(taken["shorten/<function>"]))
-    test.eq(taken.shorten, true, show(taken.shorten))
 end
 
 return M

@@ -26,6 +26,7 @@ const scalarlanes = require("nupp.compiler.vm.scalarlanes")
 const graphcalls = require("nupp.compiler.vm.graphcalls")
 const constructors = require("nupp.compiler.constructors")
 const need = taggedvalues.need
+const refuseUnless = taggedvalues.refuseUnless
 const pool = taggedvalues.pool
 
 const LAYOUT_KEY = "\0nupp:structLayout"
@@ -128,9 +129,9 @@ end
 local function layout(declared: any): any
     local known = laid[declared]
     if known == nil then
-        local target: string = need(layouts.hostKey(), "the core host's C layout is unavailable")
+        local target: string = refuseUnless(layouts.hostKey(), "the core host's C layout is unavailable")
         local measured, reason = layouts.of(declared, target)
-        known = need(measured, "a struct has no C layout: " .. tostring(reason))
+        known = refuseUnless(measured, "a struct has no C layout: " .. tostring(reason))
         laid[declared] = known
     end
 
@@ -199,7 +200,10 @@ local function fixedVector(t: any): any
     end
     local _, laneElement = scalarlanes.family(t)
     local kind = element == "integer" and INTEGER_KINDS[8] or KINDS[element as string]
-    need(kind ~= nil and laneElement ~= nil, "a fixed vector field's element is not lowered: " .. tostring(element))
+    refuseUnless(
+        kind ~= nil and laneElement ~= nil,
+        "a fixed vector field's element is not lowered: " .. tostring(element)
+    )
 
     return {element = laneElement, kind = kind, count = count}
 end
@@ -232,11 +236,11 @@ local function member(declared: any, name: string): any
     elseif t.tag == "carray" then
         local element = need(bare(t.elem), "a fixed array has no element type")
         local width = (placed.size as integer) // (t.count as integer)
-        reached.element = need(scalarKind(element, width), "a fixed array of structs or arrays is not lowered")
+        reached.element = refuseUnless(scalarKind(element, width), "a fixed array of structs or arrays is not lowered")
         reached.count = t.count
     else
         reached.kind = reached.boolean and UINT8
-            or need(scalarKind(t, placed.size), "a struct field kind is not lowered: " .. tostring(t.tag))
+            or refuseUnless(scalarKind(t, placed.size), "a struct field kind is not lowered: " .. tostring(t.tag))
     end
 
     return reached
@@ -315,7 +319,7 @@ export function access(node: any): any
         return nil
     end
     local reached = member(declared, node.name.text)
-    need(
+    refuseUnless(
         not (reached.nested or reached.vector or reached.element),
         "a nested struct, vector or array field through a pointer is not lowered"
     )
@@ -598,21 +602,21 @@ const CODES: {
 }
 
 local function describe(given: any, depth: integer): string
-    need(depth < 64, "a foreign struct signature is too deep")
+    refuseUnless(depth < 64, "a foreign struct signature is too deep")
     local t = need(bare(given), "a foreign struct member has no type")
     local declared = origin(t)
     if declared then
-        need(declared.cdefKind ~= "union", "a union is not passed by value")
+        refuseUnless(declared.cdefKind ~= "union", "a union is not passed by value")
         local measured = layout(declared)
-        need(measured.alignment <= MAX_ALIGNMENT, "a struct aligned past eight bytes is not passed by value")
+        refuseUnless(measured.alignment <= MAX_ALIGNMENT, "a struct aligned past eight bytes is not passed by value")
         for _, field in ipairs(measured.fields) do
-            need(field.bitWidth == nil, "a bitfield struct is not passed by value")
+            refuseUnless(field.bitWidth == nil, "a bitfield struct is not passed by value")
         end
         local codes = {"("}
         for _, name in ipairs(declared.fieldOrder or {}) do
             codes[#codes + 1] = describe(declared.byname[name], depth + 1)
         end
-        need(#codes > 1, "an empty struct is not passed by value")
+        refuseUnless(#codes > 1, "an empty struct is not passed by value")
         codes[#codes + 1] = ")"
         return table.concat(codes)
     elseif t.tag == "carray" then
@@ -621,7 +625,7 @@ local function describe(given: any, depth: integer): string
         return "p"
     end
 
-    return need(CODES[t.tag], "a foreign struct member is not a supported C type: " .. tostring(t.tag))
+    return refuseUnless(CODES[t.tag], "a foreign struct member is not a supported C type: " .. tostring(t.tag))
 end
 
 export function aggregate(t: any): string?

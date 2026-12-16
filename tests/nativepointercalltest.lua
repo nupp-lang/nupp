@@ -4,7 +4,7 @@ local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local trivia = require("nupp.compiler.syntax.triviaarena")
 local unit = require("nupp.compiler.vm.nativeunit")
-local lower = require("nupp.compiler.vm.lower")
+local units = require("nupp.compiler.pe.units")
 local profile = require("nupp.compiler.vm.nativegraph")
 local graph = require("nupp.compiler.vm.graph")
 local physical = require("nupp.compiler.vm.nativephysical")
@@ -12,6 +12,7 @@ local T = require("nupp.compiler.types")
 local fs = require("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
 local TARGET = "aarch64-apple-darwin"
+local unitoptions = require("helpers.unitoptions")
 local M = {}
 local PRELUDE = [[
 const heap = require("nupp.runtime.vm.heap")
@@ -52,7 +53,7 @@ local function owners(text, path, moduleName)
     ) do
         assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
     end
-    local scope = {name = moduleName, path = path}
+    local scope = {name = moduleName, path = path, parsed = parsed}
     local functions = unit.functionsFrom(parsed, scope)
     unit.constants(parsed, scope)
     for _, owner in pairs(functions) do
@@ -68,7 +69,7 @@ end
 
 local function compile(functions, name)
     local owner = assert(functions[name])
-    local g = lower.functionGraph(owner, {abi = "leaf", physicalTarget = TARGET}, profile)
+    local g = units.graph(owner, unitoptions.of(owner, {abi = "leaf", physicalTarget = TARGET}), profile)
     graph.verify(g)
     return g
 end
@@ -201,7 +202,7 @@ function M.plainPointerResultsRequireAnExplicitPhysicalTarget()
     local functions = fixture()
     refuses(
         function()
-            lower.functionGraph(functions.make, {abi = "leaf"}, profile)
+            units.graph(functions.make, unitoptions.of(functions.make, {abi = "leaf"}), profile)
         end,
         "typed signature requires physical target"
     )
@@ -336,7 +337,7 @@ local function borrowedProject(callback, suffix)
 end
 
 local function compileBorrow(session, owner)
-    local g = lower.functionGraph(owner, session.options(owner, "leaf"), profile)
+    local g = units.graph(owner, session.options(owner, "leaf"), profile)
     graph.verify(g)
     return g
 end
@@ -1405,7 +1406,7 @@ end
     for _, name in ipairs({"reset", "high", "reversed", "signed"}) do
         local owner = functions[name]
         -- No physical values are involved; use the established scalar route.
-        local g = lower.functionGraph(owner, {abi = "leaf"}, profile)
+        local g = units.graph(owner, unitoptions.of(owner, {abi = "leaf"}), profile)
         graph.verify(g)
         local comparisons, highBit = 0, false
         for _, block in ipairs(g.blocks) do
@@ -1415,18 +1416,21 @@ end
                     for index = 1, 2 do
                         test.eq(g.exactTypes[block.args[at][index]], name == "signed" and "int64" or "uint64")
                     end
-                elseif op == "NativeConstant" and block.args[at][1] == "0x8000000000000000" then
+                elseif op == "NativeConstant"
+                    and (block.args[at][1] == "0x8000000000000000" or block.args[at][1] == "9223372036854775808")
+                then
                     highBit = true
                 end
             end
         end
-        assert(comparisons == 1)
+        -- `reversed` compares zero, which is below no word.
+        assert(comparisons == (name == "reversed" and 0 or 1))
         assert(name ~= "high" or highBit, "high-bit constant changed")
         graph.prune(g)
         graph.verify(g)
         local emitted = clif.emit(g, {name = name})
         local predicate = name == "signed" and "sgt" or name == "high" and "ugt" or "ult"
-        assert(emitted:find("icmp " .. predicate, 1, true), emitted)
+        assert(name == "reversed" or emitted:find("icmp " .. predicate, 1, true), emitted)
     end
 end
 
@@ -1438,7 +1442,7 @@ local function remainder(value: uint64, divisor: uint64): uint64
 end
 ]]
     )
-    local g = lower.functionGraph(functions.remainder, {abi = "leaf"}, profile)
+    local g = units.graph(functions.remainder, unitoptions.of(functions.remainder, {abi = "leaf"}), profile)
     graph.verify(g)
     graph.prune(g)
     graph.verify(g)

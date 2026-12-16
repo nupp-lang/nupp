@@ -44,8 +44,8 @@ end
 -- The emission key includes resolved calls, constants, checked effects,
 -- positions and all initializer result kinds the prepared module can read.
 -- Reaching the lookup has already checked the actual program in this build.
-export function compile(catalog: any, profile: any, store: any): ({any}, integer)
-    local state = corepiece.program(catalog, profile)
+export function compile(catalog: any, store: any): ({any}, integer)
+    local state = corepiece.program(catalog)
     local pieces: {any} = {}
     local reused: integer = 0
     local digest = fingerprint.contentDigest(true)

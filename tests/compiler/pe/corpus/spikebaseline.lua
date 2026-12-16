@@ -4,22 +4,37 @@
 -- `fixture2`. Each entry is the evaluator's graph: instructions (terminators
 -- excluded, constants included), blocks, and the instructions run over the
 -- spike's six samples (terminators and callees included, constants not).
--- `lowerer` is `functiongraph`'s at the same commit, for reference; the test
--- compares against `functiongraph` as it is now.
+-- `bounds` is what no graph of the evaluator may pass: the same measures of a
+-- direct lowering of the checked function, one block for each construct.
 return {
     functions = {
-        mul = {ops = 6, blocks = 4, ran = 264, lowerer = {ops = 6, blocks = 4, ran = 264}},
-        sumTo = {ops = 7, blocks = 4, ran = 162, lowerer = {ops = 7, blocks = 4, ran = 162}},
-        clamp = {ops = 2, blocks = 5, ran = 22, lowerer = {ops = 2, blocks = 7, ran = 24}},
-        sign = {ops = 7, blocks = 5, ran = 28, lowerer = {ops = 7, blocks = 5, ran = 28}},
-        gcd = {ops = 4, blocks = 7, ran = 402, lowerer = {ops = 4, blocks = 7, ran = 402}},
-        run = {ops = 33, blocks = 28, ran = 157, lowerer = {ops = 20, blocks = 16, ran = 295}},
-        inRange = {ops = 3, blocks = 1, ran = 24, lowerer = {ops = 2, blocks = 3, ran = 22}},
-        exclusive = {ops = 5, blocks = 1, ran = 30, lowerer = {ops = 2, blocks = 7, ran = 42}},
-        countIn = {ops = 10, blocks = 7, ran = 305, lowerer = {ops = 8, blocks = 7, ran = 340}},
-        maxOf = {ops = 1, blocks = 3, ran = 18, lowerer = {ops = 1, blocks = 4, ran = 22}},
-        spread = {ops = 4, blocks = 7, ran = 48, lowerer = {ops = 4, blocks = 1, ran = 66}},
-        fib = {ops = 9, blocks = 3, ran = 2867, lowerer = {ops = 9, blocks = 4, ran = 3126}}
+        mul = {ops = 6, blocks = 4, ran = 264},
+        sumTo = {ops = 7, blocks = 4, ran = 162},
+        clamp = {ops = 2, blocks = 5, ran = 22},
+        sign = {ops = 7, blocks = 5, ran = 28},
+        gcd = {ops = 4, blocks = 7, ran = 402},
+        run = {ops = 33, blocks = 28, ran = 157},
+        inRange = {ops = 3, blocks = 1, ran = 24},
+        exclusive = {ops = 5, blocks = 1, ran = 30},
+        countIn = {ops = 10, blocks = 7, ran = 305},
+        maxOf = {ops = 1, blocks = 3, ran = 18},
+        spread = {ops = 4, blocks = 7, ran = 48},
+        fib = {ops = 9, blocks = 3, ran = 2867}
+    },
+    bounds = {
+        mul = {ops = 6, blocks = 4, ran = 264},
+        sumTo = {ops = 7, blocks = 4, ran = 162},
+        clamp = {ops = 2, blocks = 7, ran = 24},
+        sign = {ops = 7, blocks = 5, ran = 28},
+        gcd = {ops = 4, blocks = 7, ran = 402},
+        run = {ops = 20, blocks = 16, ran = 295},
+        inRange = {ops = 2, blocks = 3, ran = 22},
+        exclusive = {ops = 2, blocks = 7, ran = 42},
+        countIn = {ops = 8, blocks = 7, ran = 340},
+        maxOf = {ops = 1, blocks = 4, ran = 22},
+        spread = {ops = 4, blocks = 1, ran = 66},
+        fib = {ops = 9, blocks = 4, ran = 3126},
+        collatz = {ops = 32, blocks = 6, ran = 2426}
     },
     -- Specializations: the function, its known arguments ("?" unknown), and
     -- the graph, or the value when every argument is known.

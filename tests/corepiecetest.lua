@@ -3,21 +3,14 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local corepiece = require("nupp.compiler.vm.corepiece")
-local route = require("nupp.compiler.pe.route")
 local corelink = require("nupp.compiler.vm.corelink")
 local writer = require("nupp.compiler.vm.coreartifact")
 local localrecord = require("nupp.compiler.vm.localrecord")
 local recordfactory = require("helpers.recordfactory")
 local M = {}
-
--- The profile the real build lowers with, functions the evaluator supports
--- included, so a whole program compiles as its pieces do.
-local function routed()
-    return route.profile(tagged.forVersion(8))
-end
 
 local ALPHA = [[
 module pieces.alpha
@@ -166,7 +159,7 @@ export const result = swapped(2) + withLiveAlias(2)
 
     local function tables(name)
         local owner = program.select(catalog, moduleName, name)
-        local graph = program.functionGraph(catalog, owner, tagged.forVersion(8, false))
+        local graph = program.ownerGraph(catalog, owner, route.profile({keepRecords = true}))
         local allocations = 0
         local rawWrites = 0
         local rawSet = require("nupp.compiler.vm.corelibrary").id("RAWSET")
@@ -195,11 +188,11 @@ export const result = swapped(2) + withLiveAlias(2)
 end
 
 local function whole(alpha)
-    return executable.fromChecked(program.compile(checkedProgram(sources(alpha)), routed()), 8)
+    return executable.fromChecked(program.compile(checkedProgram(sources(alpha)), route.profile()), 8)
 end
 
 local function pieces(alpha)
-    return corepiece.compile(checkedProgram(sources(alpha)), routed())
+    return corepiece.compile(checkedProgram(sources(alpha)))
 end
 
 local function copyPieces(original, first)
@@ -214,7 +207,7 @@ end
 
 -- Module alpha alone, as `text` spells it, as a piece.
 local function alone(text)
-    local built = corepiece.compile(checkedProgram({{name = "pieces.alpha", text = text}}), routed())
+    local built = corepiece.compile(checkedProgram({{name = "pieces.alpha", text = text}}))
     return built[#built]
 end
 
@@ -408,11 +401,11 @@ function M.projectPiecesTravelAcrossRootsAndFollowTheCurrentProgram()
         close = function()
         end,
     }
-    local profile = routed()
+    local profile = route.profile()
 
     local function build(directory, modules)
         local catalog = checkedProgram(modules, nil, directory)
-        local pieces, reused = projects.compile(catalog, profile, store)
+        local pieces, reused = projects.compile(catalog, store)
         local linked = corelink.link(pieces, modules[#modules].name)
         local expected = executable.fromChecked(program.compile(checkedProgram(modules, nil, directory), profile), 8)
         same(linked, expected)
@@ -442,9 +435,9 @@ function M.unannotatedImportedMethodsRetainTheirOpenResultSummary()
     )
     local fixtures = sources(alpha)
     fixtures[2].text = BETA:gsub("counter:bump%(1%)", "counter:touch(1)\n    counter:bump(0)")
-    local profile = routed()
+    local profile = route.profile()
     local expected = executable.fromChecked(program.compile(checkedProgram(fixtures), profile), 8)
-    local linked = corelink.link(corepiece.compile(checkedProgram(fixtures), profile), "pieces.main")
+    local linked = corelink.link(corepiece.compile(checkedProgram(fixtures)), "pieces.main")
     same(linked, expected)
 end
 
@@ -458,8 +451,8 @@ local counter = Counter()
 export const result = counter.value
 ]]
     local catalog = checkedProgram({{name = "pieces.alpha", text = alpha}, {name = "pieces.main", text = main}})
-    local profile = routed()
-    local linked = corelink.link(corepiece.compile(catalog, profile), "pieces.main")
+    local profile = route.profile()
+    local linked = corelink.link(corepiece.compile(catalog), "pieces.main")
     local expected = executable.fromChecked(program.compile(catalog, profile), 8)
     same(linked, expected)
 end
@@ -508,9 +501,9 @@ function M.linkedProgramMatchesItsWholeProgramBuild()
 end
 
 function M.catalogPiecesRelocateTheirEncodedInstructions()
-    local profile = routed()
+    local profile = route.profile()
     local catalog = checkedProgram(sources())
-    local state = corepiece.program(catalog, profile)
+    local state = corepiece.program(catalog)
     for index in ipairs(catalog.modules) do
         corepiece.start(state, index)
     end
@@ -615,8 +608,7 @@ function M.linkingHoldsWhatAPieceReadOfAnotherInitializer()
             checkedProgram({
                 {name = "pieces.flag", text = flag},
                 {name = "pieces.reader", text = "local flag = require(\"pieces.flag\")\nreturn flag"}
-            }),
-            routed()
+            })
         )
     end
 
@@ -637,7 +629,7 @@ function M.linkingHoldsWhatAPieceReadOfAnotherInitializer()
                     {name = "pieces.flag", text = "return true"},
                     {name = "pieces.reader", text = "local flag = require(\"pieces.flag\")\nreturn flag"}
                 }),
-                routed()
+                route.profile()
             ),
             8
         )
@@ -658,8 +650,8 @@ function M.piecesReadLaterInitializersAsTheWholeProgramDoes()
     }
     local order = {2, 1, 3}
     same(
-        corelink.link(corepiece.compile(checkedProgram(sources, order), routed()), "pieces.main"),
-        executable.fromChecked(program.compile(checkedProgram(sources, order), routed()), 8)
+        corelink.link(corepiece.compile(checkedProgram(sources, order)), "pieces.main"),
+        executable.fromChecked(program.compile(checkedProgram(sources, order), route.profile()), 8)
     )
 end
 
@@ -734,10 +726,10 @@ function M.stubbedModulesKeepTheirPieces()
     end
 
     local full = checkedProgram(sources())
-    local kept = corepiece.compile(full, routed())
+    local kept = corepiece.compile(full)
     local catalog = program.describe(inputs(full, {[#kept] = true}), "pieces.main")
     test.eq(catalog.stubs["pieces.main"], true)
-    local state = corepiece.program(catalog, routed())
+    local state = corepiece.program(catalog)
     corepiece.start(state, 1)
     corepiece.start(state, 2)
     for index = 3, #kept do
@@ -768,13 +760,13 @@ function M.stubbedModulesKeepTheirPieces()
     for _, piece in ipairs(kept) do
         results[piece.module.name] = corepiece.initializerResult(piece)
     end
-    local partial = corepiece.compile(resolved, tagged.forVersion(8), results, {["pieces.alpha"] = true})
+    local partial = corepiece.compile(resolved, results, {["pieces.alpha"] = true})
     test.eq(partial[factory], nil)
     same(corelink.link(copyPieces(kept, assert(partial[1])), "pieces.main"), whole())
     refuses(
         function()
             local refused = program.describe(inputs(full, {[1] = true}), "pieces.main")
-            corepiece.compile(refused, routed())
+            corepiece.compile(refused)
         end,
         ""
     )
@@ -797,8 +789,8 @@ end
         },
         {name = entry, text = "module pieces.main\nexport const result = 42\n"},
     })
-    local profile = routed()
-    local built = corepiece.compile(full, profile)
+    local profile = route.profile()
+    local built = corepiece.compile(full)
     local module = full.modules[1]
     local main = full.modules[2]
     local loads, exported = forwardedexports.summary(module)
@@ -816,7 +808,7 @@ end
         },
         entry
     )
-    local partial = corepiece.compile(catalog, profile, {[provider] = corepiece.initializerResult(built[1])})
+    local partial = corepiece.compile(catalog, {[provider] = corepiece.initializerResult(built[1])})
     same(corelink.link({built[1], partial[2]}, entry), corelink.link(built, entry))
 end
 
@@ -884,14 +876,14 @@ export const result = witness(alpha.Counter)
             inputs[index] = {name = module.name, path = module.path, parsed = module.parsed, diagnostics = {}}
         end
     end
-    local profile = routed()
-    local original = corepiece.compile(full, profile)
+    local profile = route.profile()
+    local original = corepiece.compile(full)
     local kinds = {}
     for _, piece in ipairs(original) do
         kinds[piece.module.name] = corepiece.initializerResult(piece)
     end
     local retained = program.describe(inputs, "pieces.main")
-    local rebuilt = corepiece.compile(retained, profile, kinds, {["pieces.alpha"] = true})
+    local rebuilt = corepiece.compile(retained, kinds, {["pieces.alpha"] = true})
     local after = copyPieces(original, assert(rebuilt[1]))
     same(corelink.link(after, "pieces.main"), corelink.link(original, "pieces.main"))
 end
@@ -921,7 +913,7 @@ function M.manualCatalogsDoNotRecordUnverifiableProjects()
         }) do
             local catalog = checkedProgram(inputs)
             assert(catalog.checkedProject == nil)
-            local pieces = corepiece.compile(catalog, routed())
+            local pieces = corepiece.compile(catalog)
             local keys = {}
             for index in ipairs(pieces) do
                 keys[index] = tostring(index)
@@ -929,7 +921,7 @@ function M.manualCatalogsDoNotRecordUnverifiableProjects()
             keptcatalog.remember(".", "manual", 8, catalog, {}, keys, pieces)
             same(
                 corelink.link(pieces, inputs[#inputs].name),
-                executable.fromChecked(program.compile(catalog, routed()), 8)
+                executable.fromChecked(program.compile(catalog, route.profile()), 8)
             )
         end
     end)
@@ -952,7 +944,7 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
     end
     local okay, problem = pcall(function()
         local original = checkedProgram(sources())
-        local pieces = corepiece.compile(original, routed())
+        local pieces = corepiece.compile(original)
         local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
         local texts, paths, reads, requests = {}, {}, {}, {}
         local sourceTexts = {}
@@ -1061,7 +1053,7 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
         local changed = ALPHA:gsub("value %* 2", "value + value")
         texts[paths["pieces.alpha"]] = changed
         local cold = checkedProgram(sources(changed))
-        local expected = executable.fromChecked(program.compile(cold, routed()), 8)
+        local expected = executable.fromChecked(program.compile(cold, route.profile()), 8)
         local checked = {}
 
         local function step(name)
@@ -1089,7 +1081,7 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
         local factory = #original.modules - 1
         test.eq(keptcatalog.keyOf(reused, factory), "nupp.runtime.provider.corerecord")
         test.eq(keptcatalog.unchanged(reused, store), true)
-        local state = corepiece.program(reused, routed())
+        local state = corepiece.program(reused)
         corepiece.start(state, 1)
         for index = 2, #pieces do
             corepiece.adopt(state, index, pieces[index])

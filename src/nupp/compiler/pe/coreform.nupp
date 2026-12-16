@@ -960,10 +960,10 @@ local function assignment(st: any, out: {any}, stat: any): nil
         return
     end
     -- Every target's place, then every value, then the writes, the last
-    -- target's first: a place written twice keeps its leftmost value, as
-    -- Lua and `functiongraph` leave it. A variable a place names is read
-    -- where the place stands: a later target may assign it, and a call in a
-    -- later place or in a value may too.
+    -- target's first: a place written twice keeps its leftmost value, as Lua
+    -- leaves it. A variable a place names is read where the place stands: a
+    -- later target may assign it, and a call in a later place or in a value may
+    -- too.
     local targets: {any} = {}
     for i, node in ipairs(stat.targets) do
         targets[i] = place(st, out, node, true, true)
@@ -998,8 +998,8 @@ local function compound(st: any, out: {any}, stat: any): nil
     whenPresent(st, out, stat.target, function(into: {any}, node: any, receiver: any): nil
         local target = place(st, into, node, true, nil, receiver)
         if op == "??" then
-            -- The checker infers no operation for it: this is the checked
-            -- node `functiongraph` makes.
+            -- The checker infers no operation for it: this is the node it
+            -- would be written as.
             local made = stat.compoundOperation
                 or {
                     kind = "binop",
@@ -1081,16 +1081,33 @@ local function leaves(stats: {any}, deliver: any): boolean
     return last.kind == "if" and leaves(last.yes, deliver) and leaves(last.no, deliver)
 end
 
+-- Whether a path through `if` statement `s` ends in a `yield` to `deliver`.
+local function yieldsLast(s: any, deliver: any): boolean
+    for _, arm in ipairs({s.yes, s.no}) do
+        local last = arm[#arm]
+        if last ~= nil and (last.yields == deliver or last.kind == "if" and yieldsLast(last, deliver)) then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- `stats`, a `do` arm's statements, with what follows an `if` one arm of
 -- which always leaves moved into its other arm, so every `yield` ends the
 -- arm: `if c then yield a end; B; yield b` runs as
 -- `if c then yield a else B; yield b end`. A block scope that closes in
--- what would move is left as it is.
+-- what would move is left as it is. So is what follows an `if` that leaves
+-- without a `yield`, as an or-exit's does: it need not move, and the temporaries
+-- of the statement the or-exit is in are released after the `if`.
 local function settleYields(stats: {any}, deliver: any): {any}
     for i, s in ipairs(stats) do
         if s.kind == "if" then
             s.yes, s.no = settleYields(s.yes, deliver), settleYields(s.no, deliver)
-            local stays = leaves(s.yes, deliver) and "no" or leaves(s.no, deliver) and "yes" or nil
+            local stays = nil
+            if yieldsLast(s, deliver) then
+                stays = leaves(s.yes, deliver) and "no" or leaves(s.no, deliver) and "yes" or nil
+            end
             local balance: integer = 0
             for j = i + 1, #stats do
                 balance = balance + ((stats[j].opens or 0) as integer) - ((stats[j].closes or 0) as integer)
@@ -1274,7 +1291,11 @@ local function switchStatements(st: any, out: {any}, node: any, deliver: any): n
             rest = {position(a, {kind = "if", test = test, yes = taken, no = rest})}
         end
     end
-    -- A switch of an `else` arm alone is that arm's statements.
+    -- A switch of an `else` arm alone is that arm's statements, a block's.
+    if #tests == 0 and #rest > 0 then
+        rest[1].opens = (rest[1].opens or 0) + 1
+        rest[#rest].closes = (rest[#rest].closes or 0) + 1
+    end
     for _, s in ipairs(rest) do
         push(out, s)
     end
@@ -1565,8 +1586,8 @@ local function memberName(stat: any): string
 end
 
 -- `function a.b:c()` in a body: a closure stored in field `c` of the table
--- `a.b` names, which the tagged profile makes and stores as `functiongraph`
--- does. A method's receiver is its implicit first parameter.
+-- `a.b` names, which the tagged profile makes and stores. A method's receiver
+-- is its implicit first parameter.
 local function memberFunction(st: any, out: {any}, stat: any): nil
     local path = stat.name
     local base = path.base
@@ -1625,8 +1646,8 @@ local function recordValued(stat: any): boolean
 end
 
 -- The records nested in record declaration `stat`, each declared before it,
--- innermost first, so its table can publish their constructors by name and
--- its methods capture them, as `functiongraph` declares them.
+-- innermost first, so its table can publish their constructors by name and its
+-- methods capture them.
 local function nestedRecords(st: any, out: {any}, stat: any): nil
     for _, entry in ipairs(stat.entries or {}) do
         if constructions.nestedRecord(entry) then
@@ -1793,9 +1814,9 @@ local function statement(st: any, out: {any}, stat: any): nil
     elseif kind == "funcStmt" and stat.name.base and #stat.name > 1 then
         memberFunction(st, out, stat)
     elseif kind == "funcStmt" and stat.name.base then
-        -- `function f()` naming a local declared before it assigns that
-        -- local, which closures made since may already hold. Naming none, it
-        -- declares the name here, as the checker and `functiongraph` read it.
+        -- `function f()` naming a local declared before it assigns that local,
+        -- which closures made since may already hold. Naming none, it declares
+        -- the name here, as the checker reads it.
         local token = stat.name.base
         local definition = token.definition
         if definition == nil then
@@ -2019,8 +2040,8 @@ local function declareRecord(st: any, decl: any): nil
     st.records[n] = shape
 end
 
--- `|x| -> e` answers every value of `e`, as `return e` does: the return of
--- the checked return statement `functiongraph` makes of it.
+-- `|x| -> e` answers every value of `e`, as `return e` does: the return of a
+-- checked return statement.
 local function shortBody(st: any, body: any): {any}
     local node = {kind = "returnStmt", exprs = {body.expr}, body.expr}
     local values = {expression(st, body.expr)}
@@ -2112,6 +2133,12 @@ local function declareConstant(st: any, stat: any): nil
         and e.args.exprs[1].kind == "string"
     then
         st.modules[definition] = {kind = "module", name = lexer.literalstring(e.args.exprs[1].token.text)}
+    elseif e.kind == "name" and e.token.definition ~= nil then
+        -- Another name of a required module names that module.
+        local named = st.modules[e.token.definition]
+        if named ~= nil and named.kind == "module" then
+            st.modules[definition] = named
+        end
     end
 end
 
@@ -2179,11 +2206,14 @@ local function declareUnnumbered(st: any, root: any, found: {[any]: boolean}): b
             return
         end
         local kind = node.kind
-        if kind == "comptimeExpr"
-            or kind == "satisfiesDecl"
-            or node.foreignAnnotation == true
-            or graph.erased(node)
-        then
+        if kind == "comptimeExpr" then
+            -- The closures of one that stands for code are the program's.
+            local made = st.materializations and st.materializations[node]
+            for _, closure in ipairs(made and made.closures or {}) do
+                walk(closure, parent)
+            end
+            return
+        elseif kind == "satisfiesDecl" or node.foreignAnnotation == true or graph.erased(node) then
             return
         end
         local body = cst.FUNCTION_DECLARATIONS[kind] and (kind == "shortfn" and node or node.body) or nil
