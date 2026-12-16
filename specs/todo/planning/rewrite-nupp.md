@@ -81,6 +81,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [simd-and-wasm-packs](../testing/simd-and-wasm-packs.md#design) | 3 | SIMD and Wasm conformance packs, once the owned backend selects SIMD and a Wasm emitter exists. |
 | [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | 3 | Project dependencies and workspace manifests. |
 | [author-checks](../../done/testing/author-checks.md#design) | Any | Checks that run before review. |
+| [compiler-checks](../testing/compiler-checks.md#design) | Any | Checks of at most 60 s each that take the place of review on compiler PRs. |
 
 These design records have no tasks of their own. The spec that owns their
 work lands them.
@@ -107,7 +108,8 @@ the waits its own spec names are met, and nothing waits for a whole stage.
 | 2 | nupp-native-runtime, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune the core that every program runs on. |
 | 3 | The fourteen language, library, concurrency, graphics, tooling and test pack specs | No stage 1 or 2 work needs them. |
 
-The rollout tasks below, device-track and author-checks have no stage.
+The rollout tasks below, device-track, author-checks and
+compiler-checks have no stage.
 Take them whenever someone is free for them. `rewrite-nupp-runtime` waits
 on `nupp-native-runtime`.
 
