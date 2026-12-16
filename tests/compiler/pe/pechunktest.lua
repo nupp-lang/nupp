@@ -475,6 +475,39 @@ function M.aTopLevelDeclarationChangesTheWatchedChunk()
     test.eq(top("local f = function(): integer return 5 end\n" .. before), holds, "a held function's body changed")
 end
 
+-- A reload publishes a body only when its implementation changed, so that holds all the
+-- body does, and not where it is written. base-passes: the manifest already held this;
+-- the case records it for the evidence page
+function M.aWatchedBodysImplementationHoldsWhatItDoes()
+    local function body(text)
+        local whole = "local function one(x: any): any return x end\nlocal function two(x: any): any return x end\n"
+            .. "local function value(x: any): any\n    "
+            .. text
+            .. "\nend\nreturn {one, two, value}"
+        local compiled, problem = corechunk.compileWatched(whole, "pechunkbody.nupp", nil, "pechunkbody")
+        assert(compiled, problem)
+        for _, fn in ipairs(compiled.manifest.functions) do
+            if fn.name == "value" then
+                return fn.implementation
+            end
+        end
+        error("the watched chunk has no function value")
+    end
+
+    for _, pair in ipairs({
+        {"return one(x)", "return two(x)"},
+        {"return require('a.b')", "return require('a.c')"},
+        {"return 1", "return 1.0"},
+        {"return 0.0", "return -0.0"},
+        {"return one(x)", "one(x) return nil"},
+        {"return x.left", "return x.right"},
+        {"return function() return 1 end", "return one"}
+    }) do
+        assert(body(pair[1]) ~= body(pair[2]), pair[1] .. " beside " .. pair[2])
+    end
+    test.eq(body("return one(x)"), body("-- moved\n\n    return one(x)"), "a moved body is the same")
+end
+
 -- A chunk's inventory names what keeps it from compiling: nothing, for
 -- these.
 function M.inventoriesAreEmpty()
