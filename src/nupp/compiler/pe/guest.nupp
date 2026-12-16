@@ -196,6 +196,7 @@ export function context(ev: any, p: any, owner: any, operand: any): any
             spread = spread,
             open = open == true or nil
         }
+        ev.calling()
         local results = at(node, function(): any
             return builder.invoke(b, term, keepResult and 1 or 0, "v")
         end)
@@ -211,6 +212,7 @@ export function context(ev: any, p: any, owner: any, operand: any): any
         spread: integer?
     ): {integer}
         local term = {kind = "invoke", callee = callee, args = args, contract = contract, spread = spread}
+        ev.calling()
 
         return at(node, function(): any
             return builder.invoke(b, term, count, "v")

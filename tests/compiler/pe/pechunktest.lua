@@ -34,7 +34,7 @@ function M.aGotoPastAnOwnersDeclarationIsRefused()
     local bodies = {
         plain = "if a then goto past end local owner = open(1) ::past:: print(1)",
         dropped = "if a then goto past end local owner = open(1) own.drop(owner) ::past:: print(1)",
-        repeated = "repeat if a then goto past end local owner = open(1) ::past:: until true",
+        repeated = "repeat if a then goto past end local owner = open(1) ::past:: print(1) until true",
         returned = "if true then return 2 end if a then goto past end local owner = open(1) ::past:: print(1)",
         looped = "if a then goto past end while true do return 2 end local owner = open(1) ::past:: print(1)",
         folded = "local n = 1 if a and n > 16 then goto past end local owner = open(1) ::past:: print(1)"
@@ -114,6 +114,216 @@ return f(true), f(nil)
 ]]
     }
     test.eq(moduleRan(case), "string: string:o2 c2")
+end
+
+-- What the bodies below open, close and tell.
+local TELLING = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    log[#log + 1] = "o" .. id
+    return R(id = id)
+end
+local function tell(value: any): any
+    log[#log + 1] = tostring(value)
+    return value
+end
+]]
+
+-- A `goto` to the label ending a loop's body continues that loop: past the
+-- declaration of an owner, which the paths that made it close after a
+-- `repeat`'s test; from an expression; from a loop inside it or that loop's
+-- test; and where an outer block's label has the same name.
+function M.aGotoToTheEndOfALoopContinuesIt()
+    local cases = {
+        {
+            name = "pastAnOwner",
+            body = [[
+    local n: integer = 0
+    repeat
+        n += 1
+        local first = open(n)
+        if a and n == 2 then
+            goto continue
+        end
+        local second = open(10 * n)
+        ::continue::
+    until tell(first.id) == 3
+]],
+            expected = "o1 o10 1 c10 c1 o2 2 c2 o3 o30 3 c30 c3 | o1 o10 1 c10 c1 o2 o20 2 c20 c2 o3 o30 3 c30 c3"
+        },
+        {
+            name = "fromASwitch",
+            body = [[
+    local n: integer = 0
+    repeat
+        n += 1
+        local value: integer = switch n do
+            case 2 -> do
+                goto continue
+            end
+            else -> n * 10
+        end
+        tell(value)
+        ::continue::
+    until n == 3
+]],
+            expected = "10 30 | 10 30"
+        },
+        {
+            name = "outOfAnInnerLoop",
+            body = [[
+    local n: integer = 0
+    repeat
+        n += 1
+        local outer = open(n)
+        for i = 1, 2 do
+            local inner = open(10 * n + i)
+            local value = 1 + (do
+                if a and i == 1 then
+                    goto continue
+                end
+                yield i
+            end)
+            tell(value)
+        end
+        local last = open(100 + n)
+        ::continue::
+    until tell(outer.id) == 2
+]],
+            expected = "o1 o11 c11 1 c1 o2 o21 c21 2 c2"
+            .. " | o1 o11 2 c11 o12 3 c12 o101 1 c101 c1 o2 o21 2 c21 o22 3 c22 o102 2 c102 c2"
+        },
+        {
+            name = "outOfAnInnerTest",
+            body = [[
+    for n = 1, 2 do
+        local m: integer = 0
+        while (do
+            if a and m == 1 then
+                goto next
+            end
+            yield m < 2
+        end) do
+            m += 1
+            tell(m)
+        end
+        tell("end")
+        ::next::
+    end
+]],
+            expected = "1 1 | 1 2 end 1 2 end"
+        },
+        {
+            -- Known arguments: the call is computed as the program is built.
+            name = "inACallThatComputes",
+            body = [[
+    local function search(limit: integer): integer
+        local found: integer = 0
+        for i = 1, limit do
+            for j = 1, limit do
+                if j > i then
+                    goto next
+                end
+                found += i * j
+            end
+            found += 100
+            ::next::
+        end
+        return found
+    end
+    tell(search(3))
+]],
+            expected = "125 | 125"
+        },
+        {
+            name = "toOneOfTheLabelsThatEndIt",
+            body = [[
+    for n = 1, 2 do
+        if a then
+            goto one
+        end
+        local owner = open(n)
+        ::one::;
+        ::two::
+    end
+]],
+            expected = " | o1 c1 o2 c2"
+        },
+        {
+            name = "ofOneName",
+            body = [[
+    for i = 1, 2 do
+        do
+            if i == 1 then
+                goto continue
+            end
+            tell("a")
+            ::continue::
+            tell("b")
+        end
+        if a then
+            goto continue
+        end
+        tell("c")
+        ::continue::
+    end
+]],
+            expected = "b a b | b c a b c"
+        }
+    }
+    for _, case in ipairs(cases) do
+        local answer = moduleRan({
+            name = case.name,
+            prelude = TELLING,
+            text = "local function f(a: any): string\n    log = {}\n"
+            .. case.body
+            .. "    return table.concat(log, \" \")\nend\nreturn f(true) .. \" | \" .. f(nil)\n"
+        })
+        test.eq(answer, "string:" .. case.expected, case.name)
+    end
+end
+
+-- A `goto` the evaluator does not build to the label of an inner block is
+-- refused where it is written, or where the owner it passes is declared. The
+-- loop around it ends in a label of the same name, which is not the one meant.
+function M.aGotoToAnInnerLabelIsNeverTheOuterOne()
+    local cases = {
+        {
+            name = "pastAnOwner",
+            body = "for i = 1, 2 do do if a then goto c end local o = open(i) ::c:: end tell(i) ::c:: end",
+            at = "local o",
+            why = "goto past an owner's declaration"
+        },
+        {
+            name = "outOfAnExpression",
+            body = "for i = 1, 2 do do local v = 1 + (do if a then goto c end yield i end) ::c:: tell(i) end tell(0) ::c:: end",
+            at = "goto c",
+            why = "goto to a label that does not follow it in an enclosing block"
+        },
+        {
+            name = "backward",
+            body = "for i = 1, 2 do local k: integer = 0 do ::c:: k += 1 if k < 4 then goto c end end tell(k) ::c:: end",
+            at = "goto c",
+            why = "goto to a label that does not follow it in an enclosing block"
+        }
+    }
+    for _, case in ipairs(cases) do
+        local text = TELLING .. "local function f(a: any): nil\n" .. case.body .. "\nend\nf(true)\n"
+        local catalog = assert(
+            corechunk.describeModule(text, "pechunk-label.nupp", "@pechunk-label.nupp", "pechunklabel")
+        )
+        local _, above = (TELLING .. "\n"):gsub("\n", "")
+        local place = ("pechunk-label.nupp:%d:%d"):format(above + 1, assert(case.body:find(case.at, 1, true)))
+        local built, problem = pcall(program.compile, catalog, route.profile())
+        test.eq(built, false, case.name)
+        test.eq(problem, "cannot compile function `f`: unsupported " .. case.why .. " at " .. place, case.name)
+    end
 end
 
 -- A module instance answers what its fragment says.

@@ -737,6 +737,25 @@ local function rollBack(ev: any, s: any): any
     error({rolled = s}, 0)
 end
 
+-- A call a guest graph is about to make. A loop running now computes: one that
+-- turns out to make a call, because it raises, writes what a closure holds or
+-- the work ran out, is built as written. Each checked call is so made once,
+-- which its contract's callsite relies on (`coregraphverify`).
+local function calling(ev: any): nil
+    local outermost: any = nil
+    for _, f in ipairs(ev.frames) do
+        for _, loop in ipairs(f.loops) do
+            if loop.static then
+                ev.rolled[loop.statement] = true
+                outermost = outermost or loop.statement
+            end
+        end
+    end
+    if outermost ~= nil then
+        rollBack(ev, outermost)
+    end
+end
+
 local function fold(ev: any, node: any, f: any, ...: any): any
     local ok, result = pcall(f, ...)
     if not ok then
@@ -2797,6 +2816,9 @@ local function loopFacts(ev: any, s: any): any
     -- Whether an expression of the loop runs statements, which may leave
     -- the loop from inside it.
     local sequenced = false
+    -- Whether a `continue` in it is of another loop than the one around it,
+    -- which a run at evaluation time does not follow either.
+    local outward = false
     -- Whether the loop reads what a guest graph knows only as it runs: a
     -- module member or global, a table it makes, a type test or `...`.
     local opaque = false
@@ -2917,6 +2939,8 @@ local function loopFacts(ev: any, s: any): any
                 expression(st.test)
                 statements(st.yes)
                 statements(st.no)
+            elseif kind == "continue" then
+                outward = outward or st.out ~= nil
             elseif kind == "region" then
                 statements(st.body)
             elseif kind == "loop" then
@@ -2950,7 +2974,8 @@ local function loopFacts(ev: any, s: any): any
         unknownCallee = unknownCallee,
         opaque = opaque,
         words = words,
-        sequenced = sequenced
+        sequenced = sequenced,
+        outward = outward
     }
     ev.loopFacts[s] = cached
 
@@ -3046,7 +3071,7 @@ local function static(ev: any, s: any): boolean
     if ev.tagged and (facts.unknownCallee or facts.opaque) then
         return false
     end
-    if ev.tagged and facts.words then
+    if ev.tagged and facts.words or facts.outward then
         return false
     end
     for _, n in ipairs(facts.outside) do
@@ -3725,7 +3750,7 @@ end
 
 local function leave(ev: any, s: any, signal: integer): nil
     local loops = frame(ev).loops
-    local top = loops[#loops]
+    local top = loops[#loops - ((s.out or 0) as integer)]
     if top == nil then
         refuse(ev, s, s.kind .. " outside a loop")
     end
@@ -4409,6 +4434,9 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
         return n ~= nil and ev.m.vars[n].owner == ev.root.index and ev.slots[n] ~= nil
     end
     ev.guestCall, ev.guestStore = guestCall, guestStore
+    ev.calling = function(): nil
+        calling(ev)
+    end
     -- A function that acquires cleanups is lowered with the profile's cleanup
     -- variant, when it holds no cleanup construct `cleanups` does not release.
     local base = guest.profile(options.keepRecords)
