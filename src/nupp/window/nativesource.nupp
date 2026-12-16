@@ -1,0 +1,39 @@
+@!internal
+
+--[[
+`NativeSurfaceSourceV1`: the pinned C form of a window's surface source.
+
+`native/include/nuppsurfacesource.h` is the C declaration, and
+`tests/fixtures/window/surfacesource.c` prints its layout from that header. The
+window test holds [](layoutinfo) to what it prints. No operation takes the
+struct yet: the first one that accepts it must also reject an unknown version.
+]]
+module nupp.window.nativesource
+
+--- The version this declaration is.
+export const VERSION: integer = 1
+
+--- The platform handles and the lifetime hooks of one window. `retain`,
+--- `release` and `label` are pointers.
+cdef struct NativeSurfaceSourceV1
+    version: uint32
+    platform: uint32
+    handle0: voidptr?
+    handle1: voidptr?
+    window: uint64
+    userdata: voidptr?
+    retain: voidptr?
+    release: voidptr?
+    label: voidptr?
+end
+
+--- The size, alignment and field offsets, to hold against the C header.
+export function layoutinfo(): {[string]: any}
+    local layout = types.layoutof(NativeSurfaceSourceV1)
+    local fields: {[string]: integer} = {}
+    for _, field in ipairs(layout.fields) do
+        fields[field.name] = field.offset
+    end
+
+    return {NativeSurfaceSourceV1 = {size = layout.size, alignment = layout.alignment, fields = fields}}
+end

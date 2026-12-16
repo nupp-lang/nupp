@@ -120,12 +120,12 @@ These milestones have no tasks yet:
     - A test initializes the events subsystem with no video subsystem, pumps, and routes a pushed event to a registered source.
     - The C bridge has a keeper with SDL3's event watch signature that sets one atomic flag for each of the terminating, low-memory and entering-background events and does nothing else, and a test shows the driver reads a set flag at its next drain.
 - [ ] `device-minimal-window` Build the minimal `io.window` on SDL3 (**PHASE**)
-  - [ ] `device-window-frames` Add `io.window` with the deterministic test provider
+  - [x] `device-window-frames` Add `io.window` with the deterministic test provider
     - Door: one-way: adds the public `io.window` module with `open`, `OpenOptions`, `Window`, `nextFrame`, `frames` and `close`, as the window design gives them.
     - On the deterministic provider, tests show that `frames()` runs and ends on close, that the first frame and a resumed frame are handed a zero delta, that a parked frame body is resumed with no second frame delta counted, and that a size or scale change raises `revision`, which starts at 1. A size change that arrives while a frame body is parked leaves that body's size and `revision` unchanged and shows on the next frame.
     - On the deterministic provider, a test shows a second task on the main thread makes progress between frames and while `nextFrame` is parked.
     - A test shows `open` raises when no provider can present, and a test shows `io.window.open` called from a worker raises.
-  - [ ] `device-surface-registry` Add the surface-source registry and the D-1 native registration
+  - [x] `device-surface-registry` Add the surface-source registry and the D-1 native registration
     - A Nupp-internal registry registers one surface source per runtime, retains the provider's window record once and returns an opaque registration token.
     - On the deterministic provider, tests show a source is registered, leased and released with every retain paired with one release, a second lease is refused while the first is held, and the internal registration rejects an unknown platform tag.
     - `NativeSurfaceSourceV1` is declared with the fields the GPU design's D-1 gives it, and a layout probe holds its `cdef` declaration to its C declaration. No operation takes the struct at DS-2, so the test that an unknown version is rejected belongs to the task that adds the first operation accepting it, which has no task yet.

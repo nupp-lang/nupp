@@ -88,6 +88,7 @@ intrinsic namespaces and the declared modules:
   [columnar](structure-of-arrays.md) layouts.
 - [](io.gpu) owns resident buffers, generated kernel dispatches, and tensor views.
   [](io.gpu.Layout) provides checked layout transformations.
+- `io.window` opens one window and pumps its frames on the process main thread.
 - [](os.randombytes) provides cryptographically secure random bytes.
   [](math.Xoshiro128) owns deterministic pseudo-random sequences with explicit,
   serializable state.
