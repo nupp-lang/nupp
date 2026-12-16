@@ -301,6 +301,7 @@ end
 -- The kernels' compiler part (`nupp.core.kernelcompiler`) follows every input
 -- the selection reaches and leaves out only the guest program's own lowering:
 -- an edit to an input changes it, an edit to that lowering does not.
+-- base-passes: the key was right, and only the units' copy of this check was stale.
 function M.theKernelKeyLeavesOutOnlyTheGuestProgramsLowering()
     local kernelcompiler = require("nupp.core.kernelcompiler")
     local root = require("helpers.paths").root
