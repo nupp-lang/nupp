@@ -315,7 +315,7 @@ function M.invalidFiniteArmsCannotBecomeCallableMetadata()
             function(s, a)
                 a.tail = {kind = "unknown"}
             end,
-            "closed arms"
+            "one of them open"
         },
         {
             function(s)
