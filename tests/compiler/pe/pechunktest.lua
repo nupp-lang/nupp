@@ -114,11 +114,10 @@ return passes(nil)
     end
 end
 
--- `functiongraph` fails on a `continue` written in an operand of a `repeat`
--- body that then declares an owner ("branch restored a released held-value
--- handle"), so only the evaluator's answer is held here.
+-- base-passes: the base's evaluator builds it too; only `functiongraph` fails it
 function M.aContinueInAnOperandBeforeAnOwnerRuns()
     local case = {
+        -- `functiongraph` raises "branch restored a released held-value handle".
         name = "operandContinue",
         prelude = [[
 local log: {string} = {}
