@@ -66,6 +66,32 @@
       "librarySize": 5279968,
       "headersSha256": "d6cb1d64b23c56527a8e8b1c6f95c6a0f91bc3c0757de6b35240fe344210d931",
       "headerCount": 75
+    },
+    "x86_64-unknown-linux-gnu": {
+      "url": "https://github.com/nupp-lang/nupp/releases/download/sdl3-3.4.22-linux.1/SDL3-3.4.22-x86_64-unknown-linux-gnu.zip",
+      "sha256": "e0edf77abb80da4efbddfecebec5e1464a03469714ce41cc33796bea12dd4456",
+      "size": 2461913,
+      "format": "zip",
+      "root": "",
+      "libraryMember": "lib/libSDL3.so.0",
+      "library": "lib/libSDL3.so.0",
+      "librarySha256": "03f281984c27f8ee0ed2528a1fc5d07047eb404bcd9ab47ce18d2762c95715a9",
+      "librarySize": 4524600,
+      "headersSha256": "fdb851e6ab58c4dc9e64e2859a91890b719784d67d357e7e382c48ad83e0cf9b",
+      "headerCount": 86
+    },
+    "aarch64-unknown-linux-gnu": {
+      "url": "https://github.com/nupp-lang/nupp/releases/download/sdl3-3.4.22-linux.1/SDL3-3.4.22-aarch64-unknown-linux-gnu.zip",
+      "sha256": "4574512c92f794990815c9c7ed897d3c81431164ebf61e6d8f996ff8d363204d",
+      "size": 2335409,
+      "format": "zip",
+      "root": "",
+      "libraryMember": "lib/libSDL3.so.0",
+      "library": "lib/libSDL3.so.0",
+      "librarySha256": "d32dbc75f99a8ab0dbea259935593d7ac6d59324eb0a919d9054f146f9eb2436",
+      "librarySize": 4239480,
+      "headersSha256": "fdb851e6ab58c4dc9e64e2859a91890b719784d67d357e7e382c48ad83e0cf9b",
+      "headerCount": 86
     }
   },
   "notices": {

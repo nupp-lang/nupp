@@ -1016,7 +1016,7 @@ A group is ticked once every task under it is.
   - The final frame producers (`nativeframecontract`), but for the reviewed heap services `units-proofs-heap-services` builds, and the services that keep their operations by block and place (`recordArena`) record what the evaluator emits, so their owners build through the evaluator.
   - The step function's own handler unit is built by the evaluator with its opcode unknown, and the remaining scalar refusals (a word compared with an integer, a store statement, a `takes` parameter) are closed.
   - The unit route summary records no unit through `functiongraph`.
-- [ ] `units-proofs-heap-services` Build the reviewed heap services through the evaluator (**PHASE**)
+- [x] `units-proofs-heap-services` Build the reviewed heap services through the evaluator (**PHASE**)
   - The reviewed source list in `nupp.compiler.vm.nativeservice` names every module the runtime's current service closure reaches, so the reviewed catalog builds.
   - `peunitstest` builds the reviewed heap services (`nativeframecontract.buildHeapServices`) from a snapshot the test writes in process, and every owner it issues is the evaluator's and verifies.
 - [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph` (**PHASE**)

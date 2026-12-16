@@ -310,12 +310,13 @@ end
 
 const WORD_SLAB_BYTES: uint64 = 262144ULL
 
-export function wordPool(borrows a: Arena*, slotBytes: uint64): WordPool*? borrows (a)
+--- The address of a pool of word backings in `a`, or 0 if `a` is full.
+export function wordPool(a: Arena*, slotBytes: uint64): uint64
     local bytes = roundUp(WORD_SLAB_BYTES, os.pageSize())
     local slots = (bytes - native.sizeOf<WordSlab>()) // slotBytes
     local raw = alloc(a, native.sizeOf<WordPool>(), native.alignmentOf<WordPool>())
     if raw == nil then
-        return @unsafe borrowFrom(nil as WordPool*?, a)
+        return 0ULL
     end
     local ownerPool = raw as WordPool*
     @unsafe do
@@ -327,7 +328,7 @@ export function wordPool(borrows a: Arena*, slotBytes: uint64): WordPool*? borro
         ownerPool.live = 0ULL
     end
 
-    return ownerPool
+    return @unsafe native.address(ownerPool as voidptr)
 end
 
 local function detach(ownerPool: WordPool*, slab: WordSlab*): nil

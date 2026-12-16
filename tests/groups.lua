@@ -77,6 +77,9 @@ local groups = {
     },
 
     ["gpu"] = {"gputest", "gpudevicetest"},
+    -- The SDL3 device bindings and runtime module, which a live SDL3 library
+    -- turns from skips into conformance.
+    ["device"] = {"sdlbindingstest", "sdlruntimetest"},
 
     -- Worker-channel delivery runs in a leg of its own, one suite at a time:
     -- the suites failed when dealt across the shards (19 November). Every
@@ -112,9 +115,7 @@ local groups = {
     -- account, the statistics, the fork merge rules -- stays in `benchtest` and runs on
     -- every change, so what this gates is the cost of starting processes rather than
     -- the cover for anything a compiler change can reach.
-    [
-        "measurement"
-    ] = {
+    ["measurement"] = {
         "benchgpuprocesstest",
         "benchrecordsprocesstest",
         "benchschemaprocesstest",
@@ -223,7 +224,7 @@ serdecontracttest benchprojectstest benchrunnertest bctest absoluteentrytest
 clitest duplicateclitest coveragereporttest coveragetest clidoctest
 diagnosticgoldentest doctest examplestest explaintest
 referencetest fmtclitest fmtcorpustest inlinepathtest fmttreetest
-associatedtoolingtest lspclitest lsptest repositoryscriptstest
+associatedtoolingtest lspclitest lsptest sharedservertest sharedstatetest repositoryscriptstest
 runnertest testtimingstest buildprogresstest buildtest
 ]]
 ):gmatch("%S+") do
@@ -240,7 +241,7 @@ rusttoolchaintest toolchaintest
 end
 
 for name in (
-    "compressiontest digestboundarytest eventstest gpudevicetest gputest hashstreamtest portableiocontractstest processcompat_test streamadapterstest"
+    "compressiontest digestboundarytest eventstest gpudevicetest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlruntimetest streamadapterstest"
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
@@ -777,6 +778,7 @@ packages[
 ] = {cache = false, reason = "Local Git transport also reads external Git configuration."}
 packages["stdlib/io/gpu"] = {cache = false, reason = "Live GPU capability and driver conformance."}
 packages["stdlib/io/window"] = {cache = false, reason = "Compiles a C header layout probe with the host compiler."}
+packages["stdlib/io/device"] = {cache = false, reason = "Live SDL3 library and device conformance."}
 packages["stdlib/io/net"] = {cache = false, reason = "Live network, TLS and socket-provider conformance."}
 packages["tools/bench"] = {cache = false, reason = "Builds benchmark projects against external pkg-config libraries."}
 packages["tools/packaging"] = {cache = false, reason = "Release and external packaging/toolchain state."}
@@ -865,6 +867,14 @@ projectnativetest/logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches
 requires("core", "the GPU providers, which bind their libraries only on the core", [[
 gpudevicetest
 ]])
+requires(
+    "core",
+    "the SDL3 device bindings and the C bridge's lifecycle keeper, which only the core has",
+    [[
+sdlbindingstest
+sdlruntimetest
+]]
+)
 requires(
     "core",
     "table.pack, warn, load's environment, the failing frame under a handler and unsigned text, which only the core has",
