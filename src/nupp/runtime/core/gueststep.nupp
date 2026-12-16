@@ -68,7 +68,7 @@ const setoperations = require("nupp.runtime.setoperations")
 const guestsetops = require("nupp.runtime.core.guestsetops")
 const tiering = require("nupp.runtime.core.tiering")
 
--- The opcodes derived here, as nupp.compiler.vm.opcodes numbers them.
+-- The opcodes derived here, as nupp.compiler.vm.corebytecode numbers them.
 export const K = 0
 export const MOVE = 1
 export const NIL = 2

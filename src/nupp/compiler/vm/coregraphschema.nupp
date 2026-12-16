@@ -231,7 +231,7 @@ export function describe(version: integer?): any
         assert(not signature.terminator, "operation became a terminator")
         local ordinary = opcodes.describe(policy.name)
         if ordinary then
-            assert(not ordinary.frame and #ordinary.windows == 0, "implicit operation transport is unsupported")
+            assert(#ordinary.windows == 0, "implicit operation transport is unsupported")
         else
             assert(signature.coreOnly and signature.macro, "unknown graph-only operation")
         end

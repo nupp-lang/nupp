@@ -1,52 +1,129 @@
--- The opcode table: the one definition of the VM's opcodes, which the lowering
--- checks every emission against and the image carries in its header. The
--- runtime reads an image that carries none against a built-in copy, kept in
--- `native/opcodes.table`; this suite holds that copy equal to
--- what the compiler emits. NUPP_WRITE_OPCODE_TABLE=1 rewrites it.
+-- The opcode table: the one definition of the opcodes a graph shares with the
+-- core's bytecode, which graph signatures derive from and the byte recipes
+-- are held to. The opcodes here are written out, so one added or brought back
+-- is a change to this file.
 local test = require("assert")
 local opcodes = require("nupp.compiler.vm.opcodes")
-local fs = require("nupp.compiler.fs")
-
-local HERE = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")))
-local TABLE = fs.absolute(HERE .. "/../native/opcodes.table")
+local bytecode = require("nupp.compiler.vm.corebytecode")
+local graph = require("nupp.compiler.vm.graph")
 
 local M = {}
 
-function M.theBuiltInCopyIsWhatTheCompilerEmits()
-    local expected = table.concat(opcodes.header(), "\n") .. "\n"
-    if os.getenv("NUPP_WRITE_OPCODE_TABLE") == "1" then
-        local file = assert(io.open(TABLE, "wb"))
-        file:write(expected)
-        file:close()
-    end
-    local file = assert(io.open(TABLE, "rb"), "the built-in opcode table is missing: " .. TABLE)
-    local actual = file:read("*a")
-    file:close()
-    test.eq(actual, expected, "native/opcodes.table is stale; NUPP_WRITE_OPCODE_TABLE=1 rewrites it")
-end
+local GUEST = {
+    "K",
+    "Move",
+    "Nil",
+    "Add",
+    "Sub",
+    "Mul",
+    "Lt",
+    "Le",
+    "Eq",
+    "Jmp",
+    "JmpIf",
+    "JmpIfNot",
+    "Mod",
+    "RetN",
+    "Require",
+    "CallK",
+    "Ret",
+    "NewTable",
+    "GetIdx",
+    "SetIdx",
+    "Not",
+    "Len",
+    "PCall",
+    "NewClosure",
+    "NewCell",
+    "GetCell",
+    "SetCell",
+    "GetUpval"
+}
+local NATIVE = {"IAdd", "ISub", "IAnd", "IOr", "IXor", "INot", "IShl", "IShrU", "FAdd", "FSub", "FMul", "FDiv", "FNeg"}
 
-function M.everyRowSpellsItsOperands()
-    test.eq(#opcodes.order, 168)
-    local names = {}
-    for _, name in ipairs(opcodes.order) do
-        test(not names[name], name .. " listed twice")
-        names[name] = true
-        local opcode = opcodes.byName[name]
-        test.eq(opcode.name, name)
-        test(opcode.min <= opcode.max)
-        test.eq(opcode.max, #opcode.operands)
+-- Operations earlier compilers emitted, of each family the table once held.
+local RETIRED = {
+    "Switch",
+    "RetNil",
+    "Raise",
+    "Park",
+    "FRet",
+    "JmpIfIZero",
+    "IJmpIfUle",
+    "IK",
+    "FK",
+    "IBox",
+    "FUnbox",
+    "ICmpLt",
+    "FCmpLe",
+    "Call",
+    "CallT",
+    "CallDyn",
+    "CallMethod",
+    "GetField",
+    "GetSlot",
+    "GetPhys",
+    "Concat",
+    "Pow",
+    "Defer",
+    "Disarm",
+    "AffineMark",
+    "VarargN",
+    "PadResults",
+    "SpanLoad",
+    "VOp",
+    "VSplatN",
+    "VExtractN",
+    "Simd",
+    "U32Load",
+    "SpanEqual",
+    "VSplatI"
+}
+
+function M.theTableHoldsTheGuestsOpcodesAndNativeArithmetic()
+    local expected = {}
+    for _, names in ipairs({GUEST, NATIVE}) do
+        for _, name in ipairs(names) do
+            expected[name] = true
+        end
     end
-    test.eq(opcodes.byName.Simd.min, 4)
-    test.eq(opcodes.byName.Simd.max, 5)
+    test.eq(#opcodes.order, #GUEST + #NATIVE)
+    for _, name in ipairs(opcodes.order) do
+        test(expected[name], name .. " is not an opcode the table holds")
+        expected[name] = nil
+        test.eq(opcodes.byName[name].name, name)
+        test(graph.signatures[name] ~= nil, name .. " has no signature")
+    end
+    test.eq(next(expected), nil)
+    local ids = bytecode.opcodeIds()
+    for _, name in ipairs(GUEST) do
+        test(ids[name] ~= nil, name .. " has no id")
+    end
+    for _, name in ipairs(NATIVE) do
+        test.eq(ids[name], nil, name)
+    end
     test.eq(opcodes.byName.CallK.flow, "next")
     test.eq(opcodes.byName.Jmp.flow, "jump")
-    test.eq(opcodes.byName.Switch.flow, "table")
+    test.eq(opcodes.byName.JmpIf.flow, "branch")
     test.eq(opcodes.byName.Ret.flow, "stop")
-    test.eq(opcodes.functionOperand.NewClosure, 2)
-    test.eq(opcodes.functionOperand.Call, 1)
-    test.eq(opcodes.shapeOperand.GetSlot, 4)
-    test.eq(opcodes.shapeOperand.SetMethod, 1)
-    test.eq(opcodes.shapeOperand.K, nil)
+end
+
+-- A retired operation has no row, no signature and no encoding, and a graph
+-- refuses to hold one.
+function M.retiredOperationsAreUnknownEverywhere()
+    local ids = bytecode.opcodeIds()
+    for _, name in ipairs(RETIRED) do
+        test.eq(opcodes.describe(name), nil, name)
+        test.eq(graph.signatures[name], nil, name)
+        test.eq(ids[name], nil, name)
+        local g = graph.new(0)
+        local ok, problem = pcall(graph.emit, g, graph.block(g), name, {})
+        test(not ok)
+        test.eq(tostring(problem), "unknown graph operation: " .. name)
+        ok, problem = pcall(bytecode.encode, {name})
+        test(not ok)
+        test.matches(tostring(problem), "unsupported final%-core encoding")
+    end
 end
 
 local function fails(instruction)
@@ -56,22 +133,15 @@ local function fails(instruction)
     return tostring(err)
 end
 
-function M.theLoweringRefusesWhatTheTableDoesNotDescribe()
+-- base-passes: an instruction the table does not describe stays refused.
+function M.anInstructionTheTableDoesNotDescribeIsRefused()
     opcodes.check({"K", 1, 0})
-    opcodes.check({"RetNil"})
-    opcodes.check({"Simd", "add", "f64", 3, 2})
-    opcodes.check({"Simd", "add", "f64", 3, 2, "f32"})
     opcodes.check({"Jmp", 0})
-    opcodes.check({"IK", 1, "9007199254740993"})
-    opcodes.check({"IK", 1, "-1"})
     test.matches(fails({"Kk", 1, 0}), "unknown opcode Kk")
     test.matches(fails({"K", 1}), "K takes 2 operands, not 1")
     test.matches(fails({"K", 1, 0, 0}), "K takes 2 operands, not 3")
-    test.matches(fails({"Simd", "add", "f64", 3}), "Simd takes 4 to 5 operands, not 3")
-    test.matches(fails({"Simd", 1, "f64", 3, 2}), "operand 1 must be a name")
     test.matches(fails({"K", "r1", 0}), "operand 1 must be a number")
     test.matches(fails({"K", 1, "0"}), "operand 2 must be a number")
-    test.matches(fails({"IK", 1, "one"}), "operand 2 must be an immediate")
     test.matches(fails({}), "unknown opcode nil")
 end
 

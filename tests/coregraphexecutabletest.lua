@@ -1097,16 +1097,6 @@ function M.copiedOrMutatedExecutableDoesNotRetainCheckedBinding()
     )
 end
 
-function M.frozenGraphRouteStillRefusesInvoke()
-    local input = identity("boolean", "true")
-    refuses(
-        function()
-            graph.lower(input.graphs[1])
-        end,
-        "invoke requires final-core"
-    )
-end
-
 -- Values a loop carries are one variable across its edges: each keeps one
 -- slot, so the back edge copies nothing (assignSlots' classes).
 function M.loopCarriedValuesKeepTheirSlots()

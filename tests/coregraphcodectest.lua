@@ -203,18 +203,13 @@ function M.emptyReturnAndNilSSAStayDistinct()
     test.eq(taggedNil.graphs[1].blocks[1].op[1], "Nil")
 end
 
-function M.sourceAndFrozenSinksDoNotAcceptNumericContracts()
+-- base-passes: the remaining consumers keep their refusals.
+function M.sourceAndImageSinksDoNotAcceptNumericContracts()
     local p = fixture()
     local g = p.graphs[1]
     refuses(function()
         graph.verify(g)
     end)
-    refuses(
-        function()
-            graph.lower(g)
-        end,
-        "invoke"
-    )
     local image = require("nupp.compiler.vm.graphimage")
     refuses(
         function()

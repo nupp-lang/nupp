@@ -1,7 +1,7 @@
 module nupp.compiler.vm.coregraphverify
 
 local graph = require("nupp.compiler.vm.graph")
-local graphimage = require("nupp.compiler.vm.graphimage")
+local imagebytes = require("nupp.compiler.vm.imagebytes")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local budget = require("nupp.compiler.vm.coregraphbudget")
 local bounds = schema.limits()
@@ -121,7 +121,7 @@ export function copyGraph(g: any, version: integer?, fromSource: boolean?): any
                 type(value) == "string" and (value:match("^%-?%d+$") or value:match("^%-?0[xX]%x+$")),
                 "invalid integer constant text"
             )
-            local ok, bytes = pcall(graphimage.wideTextBytes, value)
+            local ok, bytes = pcall(imagebytes.widetextbytes, value)
             need(ok, "integer constant exceeds the immediate range")
             value = bytes
         end
