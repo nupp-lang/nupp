@@ -1003,6 +1003,184 @@ return held.v, table.concat(log, " ")
         expected = "number:5 string:u5 n5 c5 l1 c1 u4 n1 n1 c4 c6 n6 u7 n7 c7 u8 c8 n8 l2 c2 l3 c3"
     },
     {
+        -- An owner a statement lends closes as the statement ends, before the
+        -- next one runs: with an or-exit in it, in a `do` expression, an `if` in
+        -- one and a switch's arm, and where the statement stores what a `do`
+        -- expression gives.
+        name = "ownersCloseBeforeTheNextStatement",
+        prelude = [[
+local log: {string} = {}
+local function note(text: string): nil
+    log[#log + 1] = text
+end
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    note("c" .. r.id)
+end
+local function open(id: integer): affine(R, close)
+    note("o" .. id)
+    return R(id = id)
+end
+local function maybe(borrows r: R): integer?
+    return r.id < 9 and r.id or nil
+end
+local function sum(a: integer, b: integer): integer
+    return a + b
+end
+local box: any = {}
+local function lend(borrows r: R): any
+    return box
+end
+for i = 8, 10 do
+    local r = do
+        local q = maybe(open(i)) or continue
+        note("b" .. q)
+        yield q
+    end
+    note("r" .. r)
+end
+lend(open(1)).v = do
+    local q = maybe(open(2)) ?? 0
+    note("b" .. q)
+    yield q
+end
+note("top")
+]],
+        text = [[
+local function inDo(n: integer): any
+    note("|")
+    local r = do
+        local q = sum((maybe(open(1)) or return), (maybe(open(n)) or return))
+        note("b" .. q)
+        if q > 3 then
+            local w = maybe(open(4)) or return
+            note("i" .. w)
+            yield w
+        end
+        _ = maybe(open(3)) or return
+        note("l")
+        yield q
+    end
+    note("r" .. r)
+    return r
+end
+local function inArm(n: integer): any
+    note("|")
+    return switch maybe(open(n)) do
+        case 1 -> do
+            local q = maybe(open(2)) or return
+            note("b" .. q)
+            yield q
+        end
+        else -> 0
+    end
+end
+local function around(): any
+    note("|")
+    lend(open(1)).v = do
+        do
+            local held = open(2)
+            note("h")
+        end
+        lend(open(3)).w = do
+            local q = maybe(open(4)) or return
+            note("b" .. q)
+            yield q
+        end
+        note("m")
+        yield 5
+    end
+    note("a")
+    coroutine.wrap(function(): any
+        box[maybe(open(1))] = do
+            local q = maybe(open(5)) ?? 0
+            note("k" .. q)
+            yield q
+        end
+        note("n")
+    end)()
+    return switch maybe(open(6)) do
+        else -> do
+            note("s" .. tostring(maybe(open(7))))
+            yield box.v
+        end
+    end
+end
+-- Loops that start to run as the function is built, and turn out to call.
+local function afterLoops(n: integer): any
+    note("|")
+    for k = 1, 2 do note("k" .. k) end
+    for k = 3, 4 do note("k" .. k) end
+    for k = 5, 6 do note("k" .. k) end
+    for k = 7, 8 do note("k" .. k) end
+    local q = sum((maybe(open(1)) or return), (maybe(open(n)) or return))
+    note("q" .. q)
+    local w = switch maybe(open(3)) do
+        case 3 -> 4
+        else -> 5
+    end
+    note("w" .. w)
+end
+inDo(2) inDo(3) inDo(9) inArm(1) inArm(3) afterLoops(2) afterLoops(9)
+return around(), table.concat(log, " ")
+]],
+        expected = "number:5 string:o8 c8 b8 r8 o9 c9 o10 c10 o1 o2 c2 b2 c1 top"
+        .. " | o1 o2 c2 c1 b3 o3 c3 l r3"
+        .. " | o1 o3 c3 c1 b4 o4 c4 i4 r4"
+        .. " | o1 o9 c9 c1"
+        .. " | o1 o2 c2 b2 c1"
+        .. " | o3 c3"
+        .. " | k1 k2 k3 k4 k5 k6 k7 k8 o1 o2 c2 c1 q3 o3 c3 w4"
+        .. " | k1 k2 k3 k4 k5 k6 k7 k8 o1 o9 c9 c1"
+        .. " | o1 o2 h c2 o3 o4 c4 b4 c3 m c1 a o1 o5 c5 k5 c1 n o6 o7 s7 c7 c6"
+    },
+    {
+        -- Operands and arguments the build knows to be nil where the checker saw
+        -- a number: one raises when it runs, if it does, and an or-exit always
+        -- taken never computes.
+        name = "operandsKnownToBeNil",
+        prelude = [[
+local function none(): any
+    return nil
+end
+local record H
+    v: integer
+    function twice(self, v: integer): integer
+        return v * 2
+    end
+end
+local h = H(v = 1)
+local function raised(f: any): string
+    local ok, why = pcall(f)
+    return (tostring(why):gsub("^.-:%d+: ", ""))
+end
+]],
+        text = [[
+local log = ""
+local function run(n: integer): any
+    for i = 1, 3 do
+        log = log .. i
+        if i < n then
+            log = log .. h:twice((none() or continue))
+        end
+        log = log .. "," .. h:twice((none() or break))
+    end
+    return h:twice((none() or return))
+end
+return run(1), run(3), log,
+    raised(|| -> 1 < none()),
+    raised(|| -> none() - h.v),
+    raised(|| -> h.v * (true as any as integer)),
+    raised(|| -> h:twice(nil as any as integer))
+]],
+        expected = "nil:nil nil:nil string:1123 string:attempt to compare number with nil"
+        .. " string:attempt to perform arithmetic on a nil value"
+        .. " string:attempt to perform arithmetic on a boolean value"
+        .. " string:bad argument #2 (number expected, got nil)"
+    },
+    {
         -- vmfornumtest / integerCountersStopBeforeSignedOverflowAndKeepTheirSubtype
         name = "counterOverflow",
         text = [[

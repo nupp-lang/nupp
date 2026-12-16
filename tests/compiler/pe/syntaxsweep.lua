@@ -129,13 +129,18 @@ end]]},
         "spoil",
         "local function spoil(takes o: affine(O, close)): integer\n    error('spoilt', 0)\n    own.drop(o)\n    return 0\nend"
     },
+    {"noise", 'local noise = ""'},
+    {"peek", "local function peek(borrows o: O): $T?\n    return o.id > 0 and held or nil\nend"},
+    {"gone", "local function gone(borrows o: O): $T?\n    return o.id < 0 and held or nil\nend"},
+    {"lendBox", "local function lendBox(borrows o: O): any\n    return box\nend"},
     {"slots", "local slots: {[any]: any} = {}"},
 }
 
 -- Operands. `classes` limits one to the classes it has a value of; `varargs`
 -- reads the `...` of the function around it; `differs` is one that is not the
 -- class's plain value in every place, by its value, its count of values or how
--- its operators bind there. One that `leaves` may end the code around it. An
+-- its operators bind there. One that `leaves` may end the code around it,
+-- and one that `exits` can do so only in a function, or in a loop. An
 -- `owner` one makes an owner.
 M.OPERANDS = {
     {"literal", "$V"},
@@ -262,6 +267,12 @@ M.OPERANDS = {
     {"lentCast", "lend(open(3)) as any", differs = true, owner = true},
     {"movedOwner", "consume(open(3))", classes = {int = true}, differs = true, owner = true},
     {"castOwner", "use(open(3)) as any", classes = {int = true}, differs = true, owner = true},
+    {"ownerOrReturn", "(peek(open(3)) or return)", differs = true, owner = true, exits = true},
+    {"ownerOrBreak", "(peek(open(3)) or break)", differs = true, owner = true, exits = true},
+    {"ownerOrContinue", "(peek(open(3)) or continue)", differs = true, owner = true, exits = true},
+    {"goneOrReturn", "(gone(open(3)) or return)", differs = true, owner = true, leaves = true},
+    {"goneOrBreak", "(gone(open(3)) or break)", differs = true, owner = true, leaves = true},
+    {"goneOrContinue", "(gone(open(3)) or continue)", differs = true, owner = true, leaves = true},
     {"exitReturn", "dyn() or return", classes = {int = true, str = true}, differs = true, leaves = true},
     {"exitBreak", "dyn() or break", classes = {int = true, str = true}, differs = true, leaves = true},
     {"exitContinue", "none() or continue", classes = {int = true, str = true}, differs = true, leaves = true},
@@ -324,7 +335,7 @@ M.PLACES = {
     {"safeCallee", "say(($E)?.(1))", classes = {fn = true}},
     {"safeIndexObject", "say(($E)?.[1])", classes = {tab = true}},
     {"indexKey", "say(({7, 8, 9})[$E])", classes = {int = true}},
-    {"mapKey", "say(slots[$E])"},
+    {"mapKey", "local m: {[any]: any} = {} say(m[$E])"},
     {"safeKey", "say(box?.[$E])"},
     {"constructOnly", "say(F1($E).v)"},
     {"constructLast", "say(F2(1, $E).v)"},
@@ -496,6 +507,28 @@ M.STATEMENTS = {
     {"ownerInLoop", "for k = 1, 2 do local o = open(k) if k == 1 then continue end say(o.id) end"},
     {"ownerCaptured", "local o = open(1) local c = function(): nil takes (o) say(o.id) end c()"},
     {"ownerPassed", "goto past ::past:: local n = use(open(1)) + use(open(2)) say(n)"},
+    {
+        "ownerOfATarget",
+        "lendBox(open(1)).z = do local q = use(open(2)) say(q) yield q end lendBox(open(4)).z = (peek(open(5)) ?? 1) say(0)"
+    },
+    {"ownerOfASafeTarget", "lendBox(open(1))?.z = do local q = use(open(2)) say(q) yield q end say(0)"},
+    {"ownerOfAKey", "slots[use(open(1))] = do local q = use(open(2)) say(q) yield q end say(0)"},
+    {
+        "ownersOfTargets",
+        "lendBox(open(1)).z = do lendBox(open(2)).w = do say(use(open(3))) yield 1 end say(4) yield 2 end say(0)"
+    },
+    {
+        "ownerBesideADo",
+        "local q = use(open(1)) + (do do local o = open(2) say(o.id) end say(use(open(3))) yield 1 end) say(q)"
+    },
+    {
+        "ownerOfASelector",
+        "say(switch use(open(1)) do case 1 -> do local q = use(open(2)) say(q) yield q end else -> 0 end) say(0)"
+    },
+    {
+        "ownersAndYields",
+        "say(do if on() then local q = use(open(1)) say(q) yield use(open(2)) end local w = use(open(3)) yield w end) say(0)"
+    },
     {"namedVararg", "local function f(...xs: any): any return xs[1] end say(f(4, 5))"},
     {"genericFunction", "local function f<A>(v: A): A return v end say(f(4))"},
     {"constructor", "local record Q x: integer constructor(self, n: integer) self.x = n end end say(Q(4).x)"},
@@ -548,6 +581,42 @@ M.SURROUNDINGS = {
     },
     {"afterReturn", "if off() then\nreturn\nend\n$C"},
     {"arm", "if on() then\n$C\nend"},
+    -- Past as many loops that start to run now and turn out to call, every
+    -- expression's statements are built as written.
+    {
+        "afterCallingLoops",
+        "local function run(...: any): any\n" .. (
+            "for k = 1, 2 do noise = tostring(k) end\n"
+        ):rep(4) .. "$C\nend\nrun(held)",
+        varargs = true
+    },
+}
+
+-- Where an entry is the whole of a `do` expression, or of an arm's, in a loop it
+-- may leave, with what each says followed by what the next statement does: an
+-- owner a statement makes closes before that. `plainLoop` is the statement
+-- alone.
+local RUN = "local function run(...: any): any\nfor i = 1, one() + 1 do\n$C\nend\nend\nrun(held)"
+local NEXT = 'print("#%d") %s print("next")'
+M.ORDERED = {
+    {"plainLoop", RUN, varargs = true, entry = "do " .. NEXT .. " end"},
+    {"doLoop", RUN, varargs = true, entry = "dplace = do " .. NEXT .. " yield 1 end"},
+    {
+        "doAfterCallingLoops",
+        "local function run(...: any): any\n" .. (
+            "for k = 1, 2 do noise = tostring(k) end\n"
+        ):rep(4) .. "for i = 1, one() + 1 do\n$C\nend\nend\nrun(held)",
+        varargs = true,
+        entry = "dplace = do " .. NEXT .. " yield 1 end"
+    },
+    {"doTopLoop", "for i = 1, 2 do\n$C\nend", entry = "dplace = do " .. NEXT .. " yield 1 end"},
+    {
+        "switchLoop",
+        RUN,
+        varargs = true,
+        entry = "dplace = switch one() do case 1 -> do " .. NEXT .. " yield 1 end else -> 2 end"
+    },
+    {"ifLoop", RUN, varargs = true, entry = "dplace = do if on() then " .. NEXT .. " yield 1 end yield 2 end"}
 }
 
 -- `text` with the declarations it names in front, or at `$D`.
@@ -616,6 +685,7 @@ function M.groups()
                             varargs = operand.varargs and not place[1]:find("^returned"),
                             differs = operand.differs,
                             leaves = operand.leaves,
+                            exits = operand.exits,
                             owner = operand.owner
                         }
                     end
@@ -651,7 +721,7 @@ end
 function M.program(entries, surrounding, class)
     local lines = {}
     for index, entry in ipairs(entries) do
-        lines[index] = ('do print("#%d") %s end'):format(index, entry.code)
+        lines[index] = (surrounding.entry or 'do print("#%d") %s end'):format(index, entry.code)
     end
     lines[#lines + 1] = 'print("#end")'
     local code = table.concat(lines, "\n")

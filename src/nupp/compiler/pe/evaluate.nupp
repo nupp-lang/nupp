@@ -2481,6 +2481,7 @@ local function guestSequence(ev: any, e: any): any
     -- that every path leaves runs under a test that always holds, whose
     -- other way goes on to them (`rollBack`).
     local guarded: any = nil
+    local kept: integer = ev.cleanups ~= nil and cleanups.depth(ev) or 0
     if ev.rolled[e] or ev.rolled.every then
         guarded = builder.select(b, truth(ev, e, lift(ev, e, K(true))))
         builder.arm(b, guarded, 1)
@@ -2493,6 +2494,11 @@ local function guestSequence(ev: any, e: any): any
     elseif guarded ~= nil then
         forget(ev, mark)
         builder.arm(b, guarded, 2)
+        if ev.cleanups ~= nil then
+            -- The statement's end, past where the two meet, releases the
+            -- temporaries made above, which that way holds none of.
+            cleanups.skipped(ev, kept, e.node)
+        end
         -- The operands there take a value of no one kind: one known to be nil
         -- is refused where they compute on a number.
         local none = ev.ctx.select(
@@ -3920,8 +3926,11 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
     -- In a function that holds owners, how many it held as the checked
     -- statement being run started, whose temporaries its end releases.
     local open: integer? = nil
-    -- Where each `do` block open here started, innermost last.
+    -- Where each `do` block open here started, innermost last, and `open` for
+    -- the statement a `do` expression's block stands in the middle of, as
+    -- `lend(owner()).v = do ... end`: the block's statements end before it.
     local blocks: {integer} = {}
+    local around: {[integer]: integer} = {}
     -- A loop's leading test, run before the body, may be the first statement
     -- of a `do` block the body opens with: the block's scope opens with the
     -- body even so.
@@ -3943,7 +3952,8 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
         if s.line then
             builder.position(b, s.line, s.col)
         end
-        if ev.cleanups ~= nil and open == nil and not within then
+        local amid = open
+        if ev.cleanups ~= nil and open == nil and (not within or #blocks > 0) then
             open = cleanups.depth(ev)
             -- Owners declared before a statement of the body itself, outside
             -- any `do` block in it, are the body's own.
@@ -3954,6 +3964,11 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
         if ev.cleanups ~= nil then
             for _ = 1, s.opens or 0 do
                 blocks[#blocks + 1] = cleanups.depth(ev)
+                if amid ~= nil then
+                    around[#blocks] = amid as integer
+                    amid = nil
+                end
+                open = cleanups.depth(ev)
             end
         end
         local kind = s.kind
@@ -4146,6 +4161,7 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
             open = nil
         end
         for _ = 1, s.closes or 0 do
+            open, around[#blocks] = around[#blocks], nil
             closed(ev, table.remove(blocks))
         end
     end
@@ -4156,6 +4172,9 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
     -- And the blocks it stood in end there.
     for index = #blocks, 1, -1 do
         closed(ev, blocks[index])
+        if around[index] ~= nil then
+            cleanups.finishTemporaries(ev, around[index] as integer, nil)
+        end
     end
     for i = #scope, mark + 1, -1 do
         scope[i] = nil

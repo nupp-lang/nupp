@@ -1103,16 +1103,33 @@ local function leaves(stats: {any}, deliver: any): boolean
     return last.kind == "if" and leaves(last.yes, deliver) and leaves(last.no, deliver)
 end
 
+-- Whether a path through `if` statement `s` ends in a `yield` to `deliver`.
+local function yieldsLast(s: any, deliver: any): boolean
+    for _, arm in ipairs({s.yes, s.no}) do
+        local last = arm[#arm]
+        if last ~= nil and (last.yields == deliver or last.kind == "if" and yieldsLast(last, deliver)) then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- `stats`, a `do` arm's statements, with what follows an `if` one arm of
 -- which always leaves moved into its other arm, so every `yield` ends the
 -- arm: `if c then yield a end; B; yield b` runs as
 -- `if c then yield a else B; yield b end`. A block scope that closes in
--- what would move is left as it is.
+-- what would move is left as it is. So is what follows an `if` that leaves
+-- without a `yield`, as an or-exit's does: it need not move, and the temporaries
+-- of the statement the or-exit is in are released after the `if`.
 local function settleYields(stats: {any}, deliver: any): {any}
     for i, s in ipairs(stats) do
         if s.kind == "if" then
             s.yes, s.no = settleYields(s.yes, deliver), settleYields(s.no, deliver)
-            local stays = leaves(s.yes, deliver) and "no" or leaves(s.no, deliver) and "yes" or nil
+            local stays = nil
+            if yieldsLast(s, deliver) then
+                stays = leaves(s.yes, deliver) and "no" or leaves(s.no, deliver) and "yes" or nil
+            end
             local balance: integer = 0
             for j = i + 1, #stats do
                 balance = balance + ((stats[j].opens or 0) as integer) - ((stats[j].closes or 0) as integer)
@@ -1293,7 +1310,11 @@ local function switchStatements(st: any, out: {any}, node: any, deliver: any): n
             rest = {position(a, {kind = "if", test = test, yes = taken, no = rest})}
         end
     end
-    -- A switch of an `else` arm alone is that arm's statements.
+    -- A switch of an `else` arm alone is that arm's statements, a block's.
+    if #tests == 0 and #rest > 0 then
+        rest[1].opens = (rest[1].opens or 0) + 1
+        rest[#rest].closes = (rest[#rest].closes or 0) + 1
+    end
     for _, s in ipairs(rest) do
         push(out, s)
     end
