@@ -1259,6 +1259,48 @@ export function install(c: state.Checker): state.StatHandlers
         else
             body.consumingEntry = nil
         end
+        -- Such a parameter is the body's from the call on: one the body has not
+        -- discharged when it raises is released there, as a local owner is.
+        body.takenParameters = nil
+
+        local function holds(name: string, token: any): nil
+            local entry = c.scope.vars[name]
+            if entry == nil then
+                return
+            end
+            local t = entry.t
+            if not t or t.tag ~= "affine" or #((t as any).cleanups or {}) == 0 then
+                return
+            end
+            local cleanups = (t as any).cleanups
+            for _, cleanup in ipairs(cleanups) do
+                if cleanup.kind == "method" and body.definedMember ~= nil and cleanup.name == body.definedMember then
+                    return
+                end
+            end
+            local automatic = {
+                name = name,
+                token = token,
+                entry = entry,
+                cleanups = cleanups,
+                optional = c.own.optionalOwned(t),
+                type = t,
+                parameter = true
+            }
+            entry.automaticOwner = automatic
+            body.takenParameters = body.takenParameters or {}
+            body.takenParameters[#body.takenParameters + 1] = automatic
+        end
+
+        if selfType and receiverMode == "takes" then
+            holds("self", explicitSelf and explicitSelf.name or nil)
+        end
+        for index, p in ipairs(body.params or {}) do
+            local position = index - (explicitSelf and 1 or 0)
+            if p ~= explicitSelf and p.name and not p.namedVararg and paramModes[position] == "takes" then
+                holds(p.name.text, p.name)
+            end
+        end
         c.constructorFieldStack[#c.constructorFieldStack + 1] = body.constructorOwner
             and {owner = body.constructorOwner, assigned = {}}
             or false

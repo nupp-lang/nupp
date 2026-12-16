@@ -1418,6 +1418,28 @@ export function install(c: state.Checker): Ops
                     rootState.movedFields = rootState.movedFields or {}
                     rootState.movedFields[field] = true
                 end
+                local held = rootState and rootState.automaticOwner or nil
+                if held then
+                    held.movedFields = held.movedFields or {}
+                    held.movedFields[field] = true
+                    -- The body still holds the other fields where it raises. A
+                    -- record its own cleanup closes loses the field to nil, so
+                    -- that cleanup finds none; one that cannot hold nil there is
+                    -- the body's to finish from here.
+                    local whole = false
+                    for _, cleanup in ipairs(held.cleanups) do
+                        whole = whole or (cleanup.kind ~= "field" and cleanup.kind ~= "dropfield")
+                    end
+                    local behind = rawType(own.resourceBehind(rootState.t))
+                    local declared = behind.tag == "nominal" and behind.byname[field] or nil
+                    local fieldType = declared and rawType(declared) or nil
+                    if whole and not (fieldType and fieldType.tag == "union" and fieldType.hasNil) then
+                        expr.automaticOwnerMove = held
+                    else
+                        expr.fieldTake = whole or nil
+                        expr.automaticOwnerMove = {owner = held, field = field, clearField = whole}
+                    end
+                end
                 return true
             end
         end

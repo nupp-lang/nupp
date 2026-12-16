@@ -125,6 +125,10 @@ end]]},
         "consume",
         "local function consume(takes o: affine(O, close)): integer\n    local n = o.id\n    own.drop(o)\n    return n\nend"
     },
+    {
+        "spoil",
+        "local function spoil(takes o: affine(O, close)): integer\n    error('spoilt', 0)\n    own.drop(o)\n    return 0\nend"
+    },
     {"slots", "local slots: {[any]: any} = {}"},
 }
 
@@ -486,6 +490,9 @@ M.STATEMENTS = {
     {"ownerDropped", "local o = open(1) own.drop(o) say(1)"},
     {"ownerMoved", "local o = open(1) say(consume(o))"},
     {"ownerOnOnePath", "local o = open(1) if on() then say(consume(o)) end say(2)"},
+    {"ownerProtected", "say(pcall(consume, open(1)))"},
+    {"ownerProtectedRaise", "local o = open(1) say(pcall(spoil, o))"},
+    {"ownerTakenRaise", "say(pcall(function(): any return spoil(open(1)) end))"},
     {"ownerInLoop", "for k = 1, 2 do local o = open(k) if k == 1 then continue end say(o.id) end"},
     {"ownerCaptured", "local o = open(1) local c = function(): nil takes (o) say(o.id) end c()"},
     {"ownerPassed", "goto past ::past:: local n = use(open(1)) + use(open(2)) say(n)"},

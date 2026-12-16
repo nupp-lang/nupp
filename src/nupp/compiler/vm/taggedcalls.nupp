@@ -379,6 +379,30 @@ local function ffiBinding(node: any): boolean
     return type(definition) == "table" and definition.requiredModule == "ffi"
 end
 
+-- Whether the call `node` gives what it calls an owner.
+local function givesOwner(node: any): boolean
+    local signature = node.signatureType
+    local modes = signature and signature.tag == "func" and signature.paramPack.modes or {}
+    for index in ipairs(node.args.exprs or {}) do
+        if modes[index] == "takes" then
+            return true
+        end
+    end
+
+    return #(node.automaticOwnerMoves or {}) > 0
+end
+
+-- Hands `coroutine.resume` call `node` its owners where `thread`, the held
+-- coroutine, can run: it takes what its body takes, and one that is dead or
+-- running leaves its arguments with this function.
+local function beforeresume(ctx: any, node: any, thread: any): nil
+    local status = ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_STATUS"), ctx.readHeld(thread)}, "tagged")
+    local suspended = ctx.emit(node, "K", {pool(ctx, "str", "suspended")}, "tagged")
+    ctx.when(node, ctx.emit(node, "Eq", {status, suspended}, "tagged"), function(inner: any, at: any): nil
+        inner.beforeCall(at)
+    end)
+end
+
 -- Cleanup preparation can branch. Keep the complete call alive across it,
 -- including a nested call's result pack, before issuing the invoke.
 local function beforecall(ctx: any, node: any, value: integer, args: any, pack: integer?): (integer, any, integer?)
@@ -388,7 +412,11 @@ local function beforecall(ctx: any, node: any, value: integer, args: any, pack: 
         heldArgs[index] = ctx.hold(arg)
     end
     local heldPack = pack ~= nil and ctx.hold(pack) or nil
-    ctx.beforeCall(node)
+    if node.coroutineIntrinsic == "resume" and heldArgs[1] ~= nil and givesOwner(node) then
+        beforeresume(ctx, node, heldArgs[1])
+    else
+        ctx.beforeCall(node)
+    end
     value = ctx.readHeld(held)
     ctx.release(held)
     for index, handle in ipairs(heldArgs) do
@@ -699,6 +727,11 @@ export function invokeProtected(ctx: any, node: any, keepResult: boolean, count:
     end
     if handled then
         args[#args + 1] = messageHandler
+    end
+    -- What the function called takes is its own from here, whether it returns
+    -- or raises.
+    if cleanupGraphs[ctx.g] then
+        value, args, pack = beforecall(ctx, node, value, args, pack)
     end
     -- A protected call takes errors, but not a closing coroutine's
     -- unwinding, which lands here when this function owns affine values.
@@ -1152,6 +1185,12 @@ export function coroutinepack(ctx: any, node: any): integer
     if pack == nil then
         ctx.release(held)
         return nil as any
+    end
+    if cleanupGraphs[ctx.g] and givesOwner(node) then
+        local given = ctx.hold(pack)
+        beforeresume(ctx, node, held)
+        pack = ctx.readHeld(given)
+        ctx.release(given)
     end
     local value = ctx.readHeld(held)
     ctx.release(held)

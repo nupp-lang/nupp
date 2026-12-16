@@ -2666,6 +2666,13 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 end
             end
         end
+        -- A parameter the function takes is released where the body raises
+        -- before discharging it.
+        if node == owner.body.body and owner.body.takenParameters then
+            for _, taken in ipairs(owner.body.takenParameters) do
+                cleanupToken(owner.body, taken.type, taken.token or cst.firstToken(node) or cst.firstToken(owner.body))
+            end
+        end
         if functioncleanup.freshOwner(node) then
             local anchor = need(cst.firstToken(node), "temporary cleanup lacks a source anchor")
             cleanupToken(node, node.inferredType, anchor)

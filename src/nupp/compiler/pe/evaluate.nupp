@@ -4530,6 +4530,10 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     end
     if initializing then
         initializerEntry(ev, chosen, fn)
+    elseif ev.cleanups ~= nil then
+        cleanups.parameters(ev, owner.body, graph.parameters(owner.body), function(index: integer): integer
+            return read(ev, varSlot(ev, fn.params[index])) as integer
+        end)
     end
     exec(ev, fn.body)
     if builder.reachable(b) and initializing and ev.cleanups == nil then

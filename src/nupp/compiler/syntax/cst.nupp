@@ -651,6 +651,10 @@ interface cst.Hints
     --- to discharge on every path.
     consumingEntry: any
 
+    --- The owner of each consuming parameter whose type names a terminal, which
+    --- the body releases where it raises before discharging it.
+    takenParameters: any
+
     --- Capability state transported by a `preserves` result, per result slot.
     --- This call is a statement, so a named capability preserved through an ignored
     --- result stays at its source rather than transferring into temporary storage.

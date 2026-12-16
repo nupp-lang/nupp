@@ -64,7 +64,8 @@ const CONTROL: {
 const LOGICAL: {[string]: boolean} = {["and"] = true, ["or"] = true, ["??"] = true}
 
 -- The parameter modes of the callee call `node` makes, read before the call, or
--- nil where it has no closed signature.
+-- nil where it has no closed signature. A generic callee's are the call's own:
+-- what `pcall` hands on is taken where the function it calls takes it.
 local function modes(node: any): any
     local t = node.kind == "methodCall" and (node.calleeType or node.signatureType) or node.obj.inferredType
     if t and t.tag ~= "func" then
@@ -72,6 +73,10 @@ local function modes(node: any): any
         if t.tag ~= "func" and node.signatureType and node.signatureType.tag == "func" then
             t = node.signatureType
         end
+    end
+    local checked = node.signatureType
+    if t and t.tag == "func" and #(t.packParams or {}) > 0 and checked and checked.tag == "func" then
+        t = checked
     end
 
     return t and t.tag == "func" and t.paramPack and (t.paramPack.modes or {}) or nil
@@ -105,6 +110,18 @@ const REFILLS: {[string]: boolean} = {call = true, methodCall = true, name = tru
 -- The ownership intrinsics a scoped unit lowers: both lend a value.
 const LENDS: {[string]: boolean} = {borrow = true, borrowFrom = true}
 
+--- Whether the call `node` moves an owner other than a parameter the function
+--- around it takes, which a unit holds no release of.
+export function movesHeld(node: any): boolean
+    for _, move in ipairs(node.automaticOwnerMoves or {}) do
+        if not (move.owner or move).parameter then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- What of checked `node` a scoped unit does not release, or nil: what the
 -- native profile's cleanup variant has no lowering for, and what the
 -- evaluator lowers for a guest function alone.
@@ -134,7 +151,7 @@ local function unsupportedInUnit(node: any): string?
         -- The native profile passes a pointer by an ordinary call only as lent,
         -- so a unit whose call takes one is refused.
         local taken = modes(node)
-        local takes = #(node.automaticOwnerMoves or {}) > 0 or kind == "methodCall" and node.takesReceiver == true
+        local takes = movesHeld(node) or kind == "methodCall" and node.takesReceiver == true
         local lent = false
         for index, argument in ipairs(node.args and node.args.exprs or {}) do
             local source = functioncleanup.source(argument)
@@ -478,6 +495,11 @@ end
 -- record that stays ours is cleared there, and the record closes without it.
 local function take(ev: any, node: any, move: any): nil
     local moved = functioncleanup.move(move)
+    local held = moved.owner or moved
+    if held.parameter and ev.cleanups.byOwner[held] == nil then
+        -- A unit holds no release of what it takes.
+        return
+    end
     if moved.field == nil then
         transfer(ev, moved)
         return
@@ -523,6 +545,30 @@ export function track(ev: any, node: any, value: integer): nil
         transfer(ev, given.statementOwner or given)
     end
     register(ev, node, node.statementOwner or node, functioncleanup.affine(node.inferredType), value)
+end
+
+--- The parameters function body `body` takes, each held from its entry: the checker has
+--- the body discharge them, so a raise before that is what releases one, or a return
+--- past an operand that moves one and did not run. `params` are its parameters and
+--- `value` reads one by index.
+export function parameters(ev: any, body: any, params: {any}, value: function(integer): integer): nil
+    for _, owner in ipairs(body.takenParameters or {}) do
+        for index, param in ipairs(params) do
+            if param.name ~= nil
+                and (param.name == owner.token or owner.token == nil and param.name.text == owner.name)
+            then
+                local given = value(index)
+                local live: integer? = nil
+                if owner.optional and builder.reachable(ev.b) then
+                    local none = ev.ctx.emit(body, "Nil", {}, "tagged")
+                    local absent = ev.ctx.emit(body, "Eq", {given, none}, "tagged")
+                    live = ev.ctx.emit(body, "Not", {absent}, "tagged")
+                end
+                register(ev, body, owner, owner.type, given, false, live)
+                break
+            end
+        end
+    end
 end
 
 --- `local function` statement `stat`, whose closure `value` takes what it
@@ -942,12 +988,19 @@ export function ret(ev: any, node: any, falling: boolean, value: integer?): nil
             -- A field moved out of a record that stays ours: the field is
             -- cleared, and the record closes without it.
             take(ev, node, owner)
-        elseif owner ~= nil then
+        elseif owner ~= nil and not (owner.parameter and state.byOwner[owner] == nil) then
             local entry = state.byOwner[owner]
             if entry == nil then
                 error(REFUSAL .. ": a returned owner the function does not hold", 0)
             end
             retained[entry] = true
+        end
+    end
+    for _, entry in ipairs(state.entries) do
+        if entry.owner.parameter and entry.owner.movedFields ~= nil then
+            -- A record the body takes apart is discharged field by field, which
+            -- the checker has every return do, and not by its own cleanup.
+            builder.write(ev.b, entry.flag, {known = true, value = false})
         end
     end
     local saved = cleared(ev)

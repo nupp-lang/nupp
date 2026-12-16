@@ -406,8 +406,8 @@ end
 return m
 ```
 
-`takes` transfers responsibility at the call boundary; it does not insert an
-automatic cleanup into the callee. A consuming parameter whose type names a
+`takes` transfers responsibility at the call boundary: the callee discharges
+the owner itself, and the caller no longer does. A consuming parameter whose type names a
 terminal is an owner inside the body like any other: every path out of the
 body — each `return`, and the fall-through end — must have dropped it, moved it
 on, returned it, or released it with `@unsafe own.release`, and a branch that
@@ -417,6 +417,14 @@ body of a cleanup function written over the plain payload, a record's own
 terminal method, and a generic `takes value: T` all implement the terminal
 action themselves, and the compiler never invokes a cleanup recursively when
 such a body returns.
+
+A raise leaves no statement to discharge the owner, so one the body still holds
+in such a parameter is closed as the raise leaves it, as a local owner is. The
+owner closes once whoever made the call: `pcall(consume, owner)`, `xpcall`,
+`coroutine.resume` of a suspended coroutine and a function generic over its
+callback's parameters each hand `owner` on to the function that takes it, and
+hold nothing afterwards. Handing one on to an untyped function this way is
+reported (NUPP2611), as calling that function with it is.
 
 A public forwarder also writes `preserves source`. Visible-body inference
 remains a private implementation convenience rather than part of an implicit API

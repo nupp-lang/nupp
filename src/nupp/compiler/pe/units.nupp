@@ -321,7 +321,7 @@ local function context(d: any, rules: any, owner: any, operand: any): (any, any)
         -- call takes one (`cleanups.refusal` of a unit that holds owners,
         -- `sidecar` of any other), so a call that moves one is refused rather
         -- than left without its transfer.
-        if #(node.automaticOwnerMoves or {}) > 0 or node.kind == "methodCall" and node.takesReceiver then
+        if cleanups.movesHeld(node) or node.kind == "methodCall" and node.takesReceiver then
             rules.refuse("call that takes an owner")
         end
     end
