@@ -1120,6 +1120,37 @@ return around(), table.concat(log, " ")
         .. " | o1 o2 h c2 o3 o4 c4 b4 c3 m c1 a o1 o5 c5 k5 c1 n o6 o7 s7 c7 c6"
     },
     {
+        -- An or-exit always taken, as a method's argument of a checked type.
+        name = "argumentsThatAlwaysExit",
+        prelude = [[
+local function none(): any
+    return nil
+end
+local record H
+    v: integer
+    function twice(self, v: integer): integer
+        return v * 2
+    end
+end
+local h = H(v = 1)
+]],
+        text = [[
+local log = ""
+local function run(n: integer): any
+    for i = 1, 3 do
+        log = log .. i
+        if i < n then
+            log = log .. h:twice((none() or continue))
+        end
+        log = log .. "," .. h:twice((none() or break))
+    end
+    return h:twice((none() or return))
+end
+return run(1), run(3), log
+]],
+        expected = "nil:nil nil:nil string:1123"
+    },
+    {
         -- vmfornumtest / integerCountersStopBeforeSignedOverflowAndKeepTheirSubtype
         name = "counterOverflow",
         text = [[
