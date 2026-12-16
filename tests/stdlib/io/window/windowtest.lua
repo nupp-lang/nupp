@@ -264,6 +264,10 @@ local function probeOutput()
         file:close()
         return text
     end
+    -- The shell quoting below is POSIX; where it is not, only a named output counts.
+    if package.config:sub(1, 1) == "\\" then
+        return nil
+    end
     local binary = os.tmpname()
     for _, compiler in ipairs({os.getenv("NUPP_CC") or "cc", "gcc"}) do
         local built = os.execute(("%s -std=c11 -Inative/include tests/fixtures/window/surfacesource.c -o '%s' 2>/dev/null"):format(compiler, binary))
@@ -272,6 +276,7 @@ local function probeOutput()
             local text = pipe:read("*a")
             pipe:close()
             os.remove(binary)
+            assert2(text ~= "", "the layout probe printed nothing")
             return text
         end
     end
