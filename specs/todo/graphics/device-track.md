@@ -142,15 +142,15 @@ These milestones have no tasks yet:
     - On each of the four, a second task on the main thread makes progress between frames and while the window is minimized.
     - The phase PR records the run on each of the four, which wait the driver uses between frames, and whether a bare `nupp run` process opens a window on macOS.
 - [ ] `device-gamepad` Build `io.gamepad` on SDL3 (**PHASE**)
-  - [ ] `device-gamepad-slots` Add `io.gamepad` with the deterministic test provider
+  - [x] `device-gamepad-slots` Add `io.gamepad` with the deterministic test provider
     - Depends on spec: `device-pads-audio`
     - Door: one-way: adds the public `io.gamepad` module the gamepad design gives.
     - On the deterministic provider, tests show a pad added takes the lowest free slot, a removed pad frees its slot, and a pad added after it takes that slot.
     - On the deterministic provider, tests show a button and an axis change arrive as typed events at the slot's address and that the level queries answer the last value.
-  - [ ] `device-pump-task` Pump SDL3 on the main thread while no window is open
+  - [x] `device-pump-task` Pump SDL3 on the main thread while no window is open
     - While a device subsystem is held and no window is open, the SDL runtime module pumps on the main thread's scheduler, owned as the gamepad design gives. It drains as `pump()` does, and between drains it sleeps on a scheduler timer.
     - A test shows the windowless pump drains a pushed event while another task on the main thread makes progress, and that it stops when the last subsystem is released or its owner closes.
     - A test shows that a frame loop that pumps stops the windowless pump, and that it starts again when no frame loop pumps.
-  - [ ] `device-gamepad-sdl` Drive `io.gamepad` from SDL3
+  - [x] `device-gamepad-sdl` Drive `io.gamepad` from SDL3
     - The SDL3 provider initializes the gamepad subsystem through the SDL runtime module, opens each pad on `SDL_EVENT_GAMEPAD_ADDED`, closes it on `SDL_EVENT_GAMEPAD_REMOVED`, and sets `SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS`.
     - With SDL3 and no pad attached, a test shows `io.gamepad` initializes with no video subsystem and reports no pads, and a program that uses no pad keeps SDL3 out of its package closure.
