@@ -638,6 +638,7 @@ for _, tree in ipairs({
     "src/nupp/time",
     "src/nupp/tools",
     "src/nupp/util",
+    "src/nupp/window",
     "src/nupp/workers",
     "src/nupp/runtime/bindings",
     "src/nupp/runtime/browser",

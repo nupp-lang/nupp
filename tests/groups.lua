@@ -245,7 +245,7 @@ for name in (
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
-for name in ("pooltest structpooltest randomtest nuppsuitetest"):gmatch("%S+") do
+for name in ("pooltest structpooltest randomtest nuppsuitetest windowtest"):gmatch("%S+") do
     scopes[name] = "component"
 end
 scopes.serdecheckcontracttest = "component"
@@ -777,6 +777,7 @@ packages[
     "integration/templates/contracts/remote"
 ] = {cache = false, reason = "Local Git transport also reads external Git configuration."}
 packages["stdlib/io/gpu"] = {cache = false, reason = "Live GPU capability and driver conformance."}
+packages["stdlib/io/window"] = {cache = false, reason = "Compiles a C header layout probe with the host compiler."}
 packages["stdlib/io/device"] = {cache = false, reason = "Live SDL3 library and device conformance."}
 packages["stdlib/io/net"] = {cache = false, reason = "Live network, TLS and socket-provider conformance."}
 packages["tools/bench"] = {cache = false, reason = "Builds benchmark projects against external pkg-config libraries."}

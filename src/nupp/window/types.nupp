@@ -1,0 +1,107 @@
+@!internal
+
+--[[
+The window types `io.window` re-exports.
+
+A window is an interface, not a record: its fields are read-only to a program
+and a provider writes them between frames. Each provider's own mutable record
+satisfies it. `nupp.window.contracts` names the provider side.
+]]
+module nupp.window.types
+
+--- How a window is opened.
+export record OpenOptions
+    --- The title the platform shows. Ignored where there is no title bar, which
+    --- is every browser target. It is not refused there: a program should not
+    --- need a target test to name itself.
+    title: string?
+
+    --- The logical width and height requested. The platform may answer with
+    --- another size and the window says which it got. A tiling window manager
+    --- and a CSS-sized canvas both ignore a request.
+    width: integer?
+
+    height: integer?
+
+    --- Whether the user may resize the window. Ignored in the browser, where
+    --- the page sizes a canvas.
+    ---
+    --- Distinct from `tracksContainer`. This is about who may change the size.
+    --- That is about whether the surface follows a size changed elsewhere.
+    userResizable: boolean?
+
+    --- Whether the surface follows the element or window containing it.
+    --- Defaults true, and is what a browser canvas usually wants. Turning it off
+    --- fixes the logical size at the one `open` obtained. The pixel size and
+    --- `scale` can still change, and `revision` with them, when a native window
+    --- moves to a display with another scale.
+    tracksContainer: boolean?
+end
+
+--- What `for deltaSeconds in win:frames() do` calls: the seconds since the
+--- previous frame, or nil once the window has closed.
+export type FrameSource = function(): number?
+
+--- An open window. Every field is a snapshot of the last frame's events: it
+--- changes only between frames, never during one.
+export interface Window
+    --- Logical size: the pixel size divided by `scale`. The unit `open`
+    --- requested, and the same apparent size on every platform.
+    @readonly width: integer
+
+    @readonly height: integer
+
+    --- Size in device pixels: what a GPU surface is configured to.
+    @readonly pixelWidth: integer
+
+    @readonly pixelHeight: integer
+
+    --- The display scale of the window: how much larger content should be drawn
+    --- than at a scale of 1.
+    @readonly scale: number
+
+    --- Increments whenever any size or scale field above changes. Starts at 1.
+    @readonly revision: integer
+
+    --- Whether the platform has taken the window away: a close button, a tab
+    --- teardown, an OS request. A program cannot refuse. The browser cannot
+    --- honor a refusal, and offering one on a single target would be a
+    --- portability trap.
+    @readonly closed: boolean
+
+    --- Parks until the window's next frame, then answers the seconds elapsed
+    --- since the previous one. Answers nil once the window has closed.
+    @readonly nextFrame: function(borrows self: Window): number?
+
+    --- The same as an iterator, for `for deltaSeconds in win:frames() do`. The
+    --- closure holds no state of its own, so an early `break` leaves nothing
+    --- abandoned, and once the window has closed it answers nil. It carries no
+    --- borrow of the window: Nupp cannot state one on a closure result of an
+    --- interface member.
+    @readonly frames: function(borrows self: Window): FrameSource
+end
+
+--- The provider's writable view of a window. The public `Window` is the
+--- readonly interface over this; the driver updates these fields between frames
+--- and never during one.
+export interface MutableWindow is Window
+    width: integer
+    height: integer
+    pixelWidth: integer
+    pixelHeight: integer
+    scale: number
+    revision: integer
+    closed: boolean
+
+    --- Marks the window closed and releases what the provider holds for it.
+    --- `close` calls it.
+    shutdown: function(borrows self: MutableWindow): nil
+end
+
+--- Closes the window. The affine terminal `open` names, so it consumes: a
+--- closed window is not a value. May suspend, so a pending frame drains and is
+--- not abandoned.
+export function close(takes self: Window): nil
+    local window = @unsafe own.release(self) as MutableWindow
+    window:shutdown()
+end

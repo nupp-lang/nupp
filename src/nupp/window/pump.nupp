@@ -1,0 +1,118 @@
+@!internal
+
+--[[
+The frame protocol every window provider shares.
+
+A provider's driver runs one pass per frame and calls [](Pump.pass). The
+program calls [](Pump.next) through `Window:nextFrame`, which parks until a pass
+has come, applies the window events that arrived, and answers the frame's delta.
+
+The window is single-threaded and cooperative, so a pass that arrives while a
+frame body is running means the body parked: it suspended inside the frame and
+the scheduler ran the driver. That pass changes nothing the body can see. Window
+events wait until the body completes its frame, so the body sees one snapshot,
+and the frame that follows is handed a zero delta, not the time the body spent
+parked.
+]]
+module nupp.window.pump
+
+--- Window events held for the next frame, the frame state, and the wait.
+export record Pump
+    --- A pass has come that no frame has used yet.
+    ready: boolean = false
+
+    --- Seconds the driver measured for the pass.
+    delta: number = 0
+
+    --- Whether a frame body is running: set when a frame is handed out and
+    --- cleared when the program asks for the next one.
+    inFrame: boolean = false
+
+    --- How many passes came while a frame body was running.
+    skipped: integer = 0
+
+    --- Whether any frame has been handed out.
+    started: boolean = false
+
+    --- Wakes the program parked in `wait`, while one is.
+    waker: (function(boolean): nil)? = nil
+
+    --- The window events that came since the last frame, in order.
+    events: {function(): nil} = {}
+
+    --- Holds a window event until the next frame applies it.
+    function post(self, apply: function(): nil): nil
+        self.events[#self.events + 1] = apply
+    end
+
+    --- One driver pass: the display is due another frame after `deltaSeconds`.
+    function pass(self, deltaSeconds: number): nil
+        if self.inFrame then
+            self.skipped = self.skipped + 1
+
+            return
+        end
+        self.ready = true
+        self.delta = self.delta + deltaSeconds
+        local waker = self.waker
+        if waker ~= nil then
+            self.waker = nil
+            waker(true)
+        end
+    end
+
+    --- Applies the held events, oldest first.
+    function settle(self): nil
+        local held = self.events
+        self.events = {}
+        for _, apply in ipairs(held) do
+            apply()
+        end
+    end
+
+    --- Parks until a pass has come, unless one already has.
+    ---
+    --- `driver`, when given, runs once before the park: it is how a provider
+    --- with no task of its own supplies the passes it owes, and it calls
+    --- [](Pump.pass) as it does.
+    function wait(self, driver: (function(): nil)?): nil
+        if not self.ready and driver ~= nil then
+            driver()
+        end
+        if self.ready then
+            return
+        end
+        coroutine.suspend("window", |resume: function(boolean), _: coroutine.Context| -> do
+            self.waker = resume
+
+            return || -> do
+                self.waker = nil
+            end
+        end)
+    end
+
+    --- The next frame's delta, or nil once `window` has closed. Called by
+    --- `Window:nextFrame`, whose caller finished the previous frame.
+    function next(self, borrows window: {closed: boolean}, driver: (function(): nil)?): number?
+        self.inFrame = false
+        if window.closed then
+            return nil
+        end
+        self:wait(driver)
+        self:settle()
+        self.ready = false
+        local delta = self.delta
+        self.delta = 0
+        if window.closed then
+            return nil
+        end
+        if not self.started or self.skipped > 0 then
+            delta = 0
+        end
+        self.started = true
+        self.skipped = 0
+        self.inFrame = true
+
+        return delta
+    end
+end

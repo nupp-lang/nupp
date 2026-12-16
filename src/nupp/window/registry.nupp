@@ -1,0 +1,58 @@
+@!internal
+
+--[[
+The window providers this program can open a window through.
+
+`io.window.open` takes the registered provider with the highest priority that
+can present, and then the native provider the build binds. Registering is how
+a test makes a window with no display: it installs the deterministic provider
+for the extent of one scope.
+]]
+module nupp.window.registry
+
+local contracts = require("nupp.window.contracts")
+local bindings = require("nupp.runtime.bindings.window")
+
+local registered: {contracts.Provider} = {}
+
+--- A registered provider, until it is closed.
+export record Installation is own.Closeable
+    provider: contracts.Provider
+
+    function close(takes self): nil
+        for index, held in ipairs(registered) do
+            if held == self.provider then
+                table.remove(registered, index)
+
+                return
+            end
+        end
+    end
+end
+
+--- Offers `provider` to `io.window.open` until the installation closes.
+export function register(provider: contracts.Provider): Installation
+    registered[#registered + 1] = provider
+
+    return Installation(provider = provider)
+end
+
+--- The provider `open` uses: the registered one of the highest priority that
+--- can present, else the native one, else nil.
+export function select(): contracts.Provider?
+    local best: contracts.Provider? = nil
+    for _, provider in ipairs(registered) do
+        if provider.presents() and (best == nil or (provider.priority ?? 0) > (best.priority ?? 0)) then
+            best = provider
+        end
+    end
+    if best ~= nil then
+        return best
+    end
+    local native = bindings.provider
+    if native ~= nil and native.presents() then
+        return native
+    end
+
+    return nil
+end

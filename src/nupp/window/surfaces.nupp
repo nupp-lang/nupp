@@ -1,0 +1,161 @@
+@!internal
+
+--[[
+The surface-source registry: one native window's surface, for the graphics code
+that draws into it.
+
+`io.window` registers the source of the window it opened. A graphics context, or
+a foreign renderer lent the same source, takes an affine [](Lease) on it and
+gives it back by closing it. One lease exists at a time, because a native window
+takes one swapchain. The registry copies the handle fields it is given and
+interprets none of them, and it counts every hold on the provider's window
+record: registering holds it once and each lease holds it once more.
+
+Unregistering is what `close` on the window does. It marks the entry unavailable
+to new leases, and the platform handles are destroyed only once every hold is
+released, the Metal view before the window. A handle therefore outlives every
+surface built from it, whatever order a program closes things in. The
+destruction runs where the last release does, so the provider that calls
+[](Registration.unregister) and [](Lease.close) from the main thread destroys on
+the main thread.
+
+This module adds no exported lease or lending operation. Where those live is an
+open question of the GPU design.
+]]
+module nupp.window.surfaces
+
+--- Metal: `handle0` is the `CAMetalLayer`, `handle1` the view.
+export const METAL: integer = 1
+
+--- Windows: `handle0` is the instance, `handle1` the `HWND`.
+export const WIN32: integer = 2
+
+--- Linux on X11: `handle0` is the Xlib `Display`, `window` the window number.
+export const XLIB: integer = 3
+
+--- Linux on Wayland: `handle0` is the `wl_display`, `handle1` the `wl_surface`.
+export const WAYLAND: integer = 4
+
+--- The tags `io.window` fills. The XCB descriptor is declared elsewhere and
+--- never filled here, as SDL3 exposes no XCB connection.
+local TAGS: {[integer]: string} = {[METAL] = "metal", [WIN32] = "win32", [XLIB] = "xlib", [WAYLAND] = "wayland",}
+
+--- The handle fields of one platform's surface-source descriptor, as addresses.
+export record Source
+    platform: integer
+    handle0: integer
+    handle1: integer
+    window: integer
+    label: string
+end
+
+--- What the registry destroys when the last hold on a window is released.
+export interface Destroyer
+    --- The Metal view, where there is one. Destroyed before the window.
+    @readonly destroyView: (function(): nil)?
+
+    --- The window itself.
+    @readonly destroyWindow: function(): nil
+end
+
+--- The registry's record of one registered window.
+export record Entry
+    source: Source
+    destroyer: Destroyer
+    holds: integer = 0
+    retains: integer = 0
+    releases: integer = 0
+    unregistered: boolean = false
+    leased: boolean = false
+    destroyed: boolean = false
+end
+
+local current: Entry? = nil
+
+local function retain(entry: Entry): nil
+    entry.holds = entry.holds + 1
+    entry.retains = entry.retains + 1
+end
+
+local function release(entry: Entry): nil
+    entry.holds = entry.holds - 1
+    entry.releases = entry.releases + 1
+    if entry.holds == 0 then
+        entry.destroyed = true
+        local destroyView = entry.destroyer.destroyView
+        if destroyView ~= nil then
+            destroyView()
+        end
+        entry.destroyer.destroyWindow()
+        if current == entry then
+            current = nil
+        end
+    end
+end
+
+--- An exclusive claim on the registered surface source. Closing it gives the
+--- source back.
+export record Lease is own.Closeable
+    --- The handle fields, copied when the registration was made.
+    source: Source
+
+    entry: Entry
+
+    function close(takes self): nil
+        self.entry.leased = false
+        release(self.entry)
+    end
+end
+
+--- The proof that a window is registered. [](Registration.unregister) is what
+--- closing the window does.
+export record Registration
+    entry: Entry
+
+    --- Makes the source unavailable to new leases and releases the registry's
+    --- hold. The handles are destroyed once the last lease is released.
+    function unregister(self): nil
+        local entry = self.entry
+        if entry.unregistered then
+            return
+        end
+        entry.unregistered = true
+        release(entry)
+    end
+end
+
+--- Registers the one source of this runtime, holding `destroyer`'s window
+--- once. Raises on an unknown platform tag, or when a window is already
+--- registered.
+export function register(source: Source, destroyer: Destroyer): Registration
+    if TAGS[source.platform] == nil then
+        error(("nupp.window.surfaces: unknown platform tag %d"):format(source.platform), 2)
+    end
+    if current ~= nil then
+        error("nupp.window.surfaces: a surface source is already registered", 2)
+    end
+    local entry = Entry(source = source, destroyer = destroyer)
+    current = entry
+    retain(entry)
+
+    return Registration(entry = entry)
+end
+
+--- Leases the registered source, or answers nil when there is none, it was
+--- unregistered, or it is already leased.
+export function acquire(): affine(Lease)?
+    local entry = current
+    if entry == nil or entry.unregistered or entry.leased then
+        return nil
+    end
+    entry.leased = true
+    retain(entry)
+
+    return Lease(source = entry.source, entry = entry)
+end
+
+--- How many holds the registered window has had retained and released, for
+--- tests: every retain is paired with one release once everything is closed.
+export function counts(registration: Registration): (integer, integer)
+    return registration.entry.retains, registration.entry.releases
+end
