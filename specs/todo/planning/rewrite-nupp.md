@@ -77,7 +77,8 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [parallel-game-storage](../runtime/parallel-game-storage.md#design) | 3 | Checked partitions and VM-free jobs on the core's worker lanes. |
 | [copy-reduction](../performance/copy-reduction.md#design) | 3 | Fewer copies on the native byte paths. |
 | [graphics-surface](../graphics/graphics-surface/graphics-surface.md) | 3 | Native graphics command transport. |
-| [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, and the minimal `io.window`. |
+| [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, the minimal `io.window`, and `io.gamepad` with the windowless pump. |
+| [device-pads-audio](../graphics/device-pads-audio.md) | Any | The gamepad and audio output designs. |
 | [simd-and-wasm-packs](../testing/simd-and-wasm-packs.md#design) | 3 | SIMD and Wasm conformance packs, once the owned backend selects SIMD and a Wasm emitter exists. |
 | [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | 3 | Project dependencies and workspace manifests. |
 | [author-checks](../../done/testing/author-checks.md#design) | Any | Checks that run before review. |
@@ -108,7 +109,7 @@ the waits its own spec names are met, and nothing waits for a whole stage.
 | 2 | nupp-native-runtime, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune the core that every program runs on. |
 | 3 | The fourteen language, library, concurrency, graphics, tooling and test pack specs | No stage 1 or 2 work needs them. |
 
-The rollout tasks below, device-track, author-checks and
+The rollout tasks below, device-track, device-pads-audio, author-checks and
 compiler-checks have no stage.
 Take them whenever someone is free for them. `rewrite-nupp-runtime` waits
 on `nupp-native-runtime`.
@@ -151,6 +152,8 @@ yet, start with a manual task instead.
   `guest-aot`, both from compiled-tiers.
 - `geometry-gpu-prototype` in math-everyday-geometry needs
   `gpu-map-kernels` from gpu-kernels.
+- `device-gamepad-slots` in device-track needs device-pads-audio, which
+  writes the gamepad design it builds.
 
 ```mermaid
 graph TD
@@ -174,6 +177,7 @@ graph TD
   vectorization --> math_everyday_geometry["math-everyday-geometry"]
   gpu_kernels --> math_everyday_geometry
   vectorization --> simd_and_wasm_packs["simd-and-wasm-packs"]
+  device_pads_audio["device-pads-audio"] --> device_track["device-track"]
   nupp_native_runtime --> rewrite_nupp["rewrite-nupp rollout's last phase"]
 ```
 
