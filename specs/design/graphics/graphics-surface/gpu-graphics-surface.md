@@ -145,8 +145,7 @@ code path, native ships packet replay alone. If only direct calls pass the
 gate against the control, native ships direct calls for the frame path and
 keeps the replayer for capture, replay and tests. If neither passes, Tecs
 keeps the Rust renderer library, which draws into the window `io.window`
-opened (see [D-1](#lending-the-surface-to-a-foreign-renderer), pending
-open question 8).
+opened (see [D-1](#lending-the-surface-to-a-foreign-renderer)).
 
 The two transports require different things of the frame pump, and the
 [window design](window-design.md#frames) must work under either:
@@ -225,7 +224,7 @@ before the run.
 **There are two controls.** The GG-1 counters use the baseline-commit Rust
 host described above. By the GG-7 rerun Tecs runs on the core runtime with
 `io.window`, and the control is the Rust renderer built as a shared library
-and called from that runtime, as open question 8 assumes. The GG-7 record names the control each number
+and called from that runtime. The GG-7 record names the control each number
 came from.
 
 The timing metric at GG-1 is CPU frame time from frame construction through
@@ -287,7 +286,11 @@ registration struct for it.
 **The lease.** A runtime holds one default surface source. Nupp obtains an
 affine lease with `io.gpu.acquireSurfaceSource()`. It returns `nil` when
 nothing registered a source or while that registration is leased. The lease
-is an opaque `SurfaceSource`, not a raw window handle or selector.
+is an opaque `SurfaceSource`, not a raw window handle or selector. The
+lease and lending operations are a method on the window, one lease per
+window, so a foreign renderer gets its lease without the graphics half of
+`io.gpu`, and multiple windows are not held to one default source;
+`acquireSurfaceSource` is the convenience that leases the default one.
 `io.gpu.openGraphicsForSurface(takes source, request)` creates the first
 surface before adapter selection and returns one `GraphicsContext`; there
 is no `context:surface(handle)` in this scope. The context retains the
@@ -768,7 +771,7 @@ The loop that drives the window is the
 ##### Lending the surface to a foreign renderer
 
 A renderer that is not `io.gpu` can draw into an `io.window` window. This
-is the plan for how Tecs renders until GG-7, pending open question 8: its
+is how Tecs renders until GG-7: its
 Rust wgpu renderer is built as a shared library, reached through `cdef`,
 and is lent the native source of the window `io.window` opened. The same
 rule holds for good if GG-1 ends in a stop decision.
@@ -908,7 +911,7 @@ because that decision fixes what they build.
   covers ARM64 and x86-64 only.
 - **GG-7.** Tecs adopts the renderer. Tecs is on `io.window`, SDL3 input,
   `io.gamepad` and the SDL3 audio device by then, with its Rust renderer
-  library holding the surface lease, as open question 8 assumes. GG-7 switches the lease holder to
+  library holding the surface lease. GG-7 switches the lease holder to
   `io.gpu` over the passing GG-1 transport, and deletes the Rust renderer
   (about 12,000 lines at Tecs `479256d8`) and the packet files. Delete them
   only after rendering parity and the final native performance gate pass.
@@ -1003,22 +1006,9 @@ something coherent rather than half a bridge.
    instead of a second format with its own promise queue. `os.host`
    already moves one binary record batch per frame and orders it; a GPU
    kind would reuse that ordering, and a separate queue would duplicate it.
-6. Where the lease and lending operations live. A foreign renderer should
-   not need the graphics half of `io.gpu` to get its lease. The candidates
-   are a method on the window and a small module both consumers reach,
-   with `io.gpu.acquireSurfaceSource` kept as the default-source
-   convenience. A lease per window would also remove the one-default-source
-   limit that stands against multiple windows.
-7. Whether an `io.gpu` frame body may acquire on the main thread on macOS,
+6. Whether an `io.gpu` frame body may acquire on the main thread on macOS,
    or whether the acquire moves to another thread as in the Tecs host.
    GG-4 measures it.
-8. Whether the owner confirms that Tecs's Rust renderer draws into an
-   `io.window` window before `io.gpu` can render, as
-   [Lending the surface to a foreign renderer](#lending-the-surface-to-a-foreign-renderer)
-   plans. This design assumes it does: the stop case of GG-1, the GG-7
-   control and GG-7 itself, and the device design's Tecs steps are written
-   on that assumption, and they change if the answer is no. DS-3 waits on
-   the answer.
 
 ## Implementation
 
