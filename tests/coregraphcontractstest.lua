@@ -524,20 +524,22 @@ end
 function M.emptyReturnAndTaggedNilRetainDifferentProducedCounts()
     local empty = contracts.normalize(source("return"))
     local explicit = contracts.normalize(source("return nil"))
-    test.eq(empty.graphs[1].blocks[1].term.value, nil)
-    local value = explicit.graphs[1].blocks[1].term.value
-    assert(type(value) == "number" and value > 0)
-    test.eq(explicit.graphs[1].types[value], "v")
-    test.eq(explicit.graphs[1].blocks[1].op[1], "Nil")
+    -- A module always has a value, so its bare return answers nil.
+    for _, output in ipairs({empty, explicit}) do
+        local value = output.graphs[1].blocks[1].term.value
+        assert(type(value) == "number" and value > 0)
+        test.eq(output.graphs[1].types[value], "v")
+        test.eq(output.graphs[1].blocks[1].op[1], "Nil")
+    end
     test.eq(empty.signatures[empty.catalog[1].signature + 1].result, "nil")
     test.eq(explicit.signatures[explicit.catalog[1].signature + 1].result, "nil")
     for _, body in ipairs({"return", "return nil"}) do
-        local output = contracts.normalize(source("local function nothing(): nil " .. body .. " end\nreturn nil"))
+        local output = contracts.normalize(source("local function nothing(): nil " .. body .. " end\nreturn nil"), 8)
         local fn = output.catalog[2]
         test.eq(output.signatures[fn.signature + 1].kind, "callable")
         test.eq(output.signatures[fn.signature + 1].result, "nil")
-        local returned = output.graphs[2].blocks[1].term.value
-        test.eq(returned ~= nil, body == "return nil")
+        local values = output.graphs[2].blocks[1].term.values
+        test.eq(values ~= nil and #values == 0, body == "return")
     end
     test.eq(empty.schema.returns.absentValueProduces, 0)
     test.eq(empty.schema.returns.presentValueProduces, 1)

@@ -893,11 +893,10 @@ function M.collectingAndParkingInvalidateEntrySlotsAcrossJoinsAndLoops()
     G.verify(g)
 end
 
-local function recoveringGraph(support)
-    local g = support and G.newNative({"voidptr", "voidptr", "uint64", "int64"}, "uint64", "support")
-        or G.newNative({"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"}, "uint64", "handler")
+local function recoveringGraph()
+    local g = G.newNative({"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"}, "uint64", "handler")
     local entry, ready, failed = G.block(g), G.block(g), G.block(g)
-    local context = support and 2 or 5
+    local context = 5
     local declaration = {
         moduleName = "nupp.runtime.vm.modulehelpers",
         name = "requireModule",
@@ -928,25 +927,23 @@ local function recoveringGraph(support)
     return g, entry, ready, failed, declaration, frame, windows
 end
 
-function M.normalReturnRecoveryCreatesFreshOwnedWindowsForHandlersAndSupport()
-    for _, support in ipairs({false, true}) do
-        local g, _, ready, _, _, frame, windows = recoveringGraph(support)
-        local slot = constant(g, ready, "0")
-        local value = constant(g, ready, "18446744073709551615", "uint64")
-        G.emitNative(g, ready, "FrameSlotWrite", {
-            frame,
-            windows[1],
-            slot,
-            value,
-            {class = "v", kind = "uint64", write = true, width = 8}
-        })
-        G.emitNative(g, ready, "FrameSlotRead", {frame, windows[2], slot, slotContract()}, "uint64")
-        G.emitNative(g, ready, "FrameVarargRead", {frame, slot, varargContract()}, "uint64")
-        G.verify(g);
-        G.prune(g);
-        G.verify(g)
-        assert(g.native.abi == (support and "support" or "handler"))
-    end
+function M.normalReturnRecoveryCreatesFreshOwnedWindows()
+    local g, _, ready, _, _, frame, windows = recoveringGraph()
+    local slot = constant(g, ready, "0")
+    local value = constant(g, ready, "18446744073709551615", "uint64")
+    G.emitNative(g, ready, "FrameSlotWrite", {
+        frame,
+        windows[1],
+        slot,
+        value,
+        {class = "v", kind = "uint64", write = true, width = 8}
+    })
+    G.emitNative(g, ready, "FrameSlotRead", {frame, windows[2], slot, slotContract()}, "uint64")
+    G.emitNative(g, ready, "FrameVarargRead", {frame, slot, varargContract()}, "uint64")
+    G.verify(g);
+    G.prune(g);
+    G.verify(g)
+    assert(g.native.abi == "handler")
 end
 
 function M.frameRecoveryRequiresNamedNormalAuthorityAndTheReadyEdge()
@@ -970,13 +967,13 @@ function M.frameRecoveryRequiresNamedNormalAuthorityAndTheReadyEdge()
             entry.term.edges[1], entry.term.edges[2] = entry.term.edges[2], entry.term.edges[1]
         end,
     }) do
-        local g, entry, ready, failed, declaration = recoveringGraph(false)
+        local g, entry, ready, failed, declaration = recoveringGraph()
         change(g, entry, ready, failed, declaration)
         rejects(function()
             G.verify(g)
         end)
     end
-    local g, _, ready = recoveringGraph(false)
+    local g, _, ready = recoveringGraph()
     ready.args[1][1] = 2
     rejects(
         function()
@@ -1011,7 +1008,7 @@ function M.recoveryNeverRevivesOldOrForeignFrameWindows()
             ready.term.args[3] = G.emitNative(g, ready, "PointerOffset", {windows[2], zero}, "voidptr")
         end,
     }) do
-        local g, _, ready, _, _, frame, windows = recoveringGraph(false)
+        local g, _, ready, _, _, frame, windows = recoveringGraph()
         change(g, ready, frame, windows)
         rejects(function()
             G.verify(g)
@@ -1020,7 +1017,7 @@ function M.recoveryNeverRevivesOldOrForeignFrameWindows()
 end
 
 function M.recoveredCapabilitiesTransportThroughClosedBlocksWithoutForgingOwners()
-    local g, _, ready, _, _, frame, windows = recoveringGraph(false)
+    local g, _, ready, _, _, frame, windows = recoveringGraph()
     local next = G.block(g)
     for _ = 1, 4 do
         next.params[#next.params + 1] = G.nativeValue(g, "voidptr")
@@ -1035,7 +1032,7 @@ function M.recoveredCapabilitiesTransportThroughClosedBlocksWithoutForgingOwners
     G.prune(g);
     G.verify(g)
     -- A second edge carrying raw pointers cannot inherit the first edge's owner.
-    local g2, _, ready2, failed2, _, frame2, windows2 = recoveringGraph(false)
+    local g2, _, ready2, failed2, _, frame2, windows2 = recoveringGraph()
     local join = G.block(g2)
     for _ = 1, 4 do
         join.params[#join.params + 1] = G.nativeValue(g2, "voidptr")
@@ -1057,7 +1054,7 @@ end
 
 function M.collectingParkingAndUnknownWritesInvalidateRecoveredCapabilities()
     for _, effect in ipairs({"collect", "park", "none", "store"}) do
-        local g, _, ready = recoveringGraph(false)
+        local g, _, ready = recoveringGraph()
         if effect == "store" then
             local offset = constant(g, ready, "0")
             local word = constant(g, ready, "0", "uint64")
@@ -1077,7 +1074,7 @@ function M.collectingParkingAndUnknownWritesInvalidateRecoveredCapabilities()
             "invalidated entry windows"
         )
     end
-    local g, _, ready = recoveringGraph(false)
+    local g, _, ready = recoveringGraph()
     local loop = G.block(g)
     for _ = 1, 4 do
         loop.params[#loop.params + 1] = G.nativeValue(g, "voidptr")
@@ -1178,71 +1175,6 @@ function M.frameAndNormalReturnMetadataRejectUnprovenAuthority()
     end
 end
 
-local function checkedBorrowTransfer()
-    local parser = require("nupp.compiler.syntax.parser")
-    local checker = require("nupp.compiler.check")
-    local environment = require("nupp.compiler.project.env")
-    local nativegraph = require("nupp.compiler.vm.nativegraph")
-    local units = require("nupp.compiler.pe.units")
-    local unitoptions = require("helpers.unitoptions")
-    local fs = require("nupp.compiler.fs")
-    local trivia = require("nupp.compiler.syntax.triviaarena")
-    trivia.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
-    local root = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
-    local path = root .. "/src/nupp/test/checkedborrow.nupp"
-    local moduleName = "nupp.test.checkedborrow"
-    local parsed = parser.parse(
-        [[
-module nupp.test.checkedborrow
-local function borrowSlow(pc: voidptr, context: voidptr, borrowed: voidptr): uint64
-    return 0ULL
-end
-export function transfer(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, context: voidptr, frame: voidptr): uint64
-    return borrowSlow(pc, context, ints)
-end
-]],
-        path
-    )
-    assert(#parsed.errors == 0, "borrow fixture did not parse")
-    local env = environment.new(root, {cache = false, config = {include = {"src"}}})
-    for _, diagnostic in ipairs(checker.check(parsed, path, env, {})) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
-    end
-    assert(parsed.declaredModuleName == moduleName, "checked borrow module identity")
-    local scope = {name = moduleName, path = path, parsed = parsed, functions = {}}
-    for _, block in ipairs(parsed.root.blocks) do
-        for _, stat in ipairs(block.stats) do
-            local node = stat.kind == "exportStmt" and stat.stat or stat
-            if node and (node.kind == "localFuncStmt" or node.kind == "funcStmt") then
-                local body = node.body
-                local name = node.kind == "localFuncStmt" and node.name.text or node.name.base.text
-                local kinds = {}
-                for index, parameter in ipairs(body.params) do
-                    kinds[index] = parameter.type.resolvedType.tag
-                end
-                scope.functions[
-                    name
-                ] = {
-                    name = name,
-                    node = node,
-                    body = body,
-                    scope = scope,
-                    paramKinds = kinds,
-                    resultKind = body.signatureType.rets[1].tag
-                }
-            end
-        end
-    end
-    scope.functions.borrowSlow.nativeABI = "support"
-    scope.functions.transfer.nativeABI = "handler"
-    local graph = units.graph(scope.functions.transfer, unitoptions.of(scope.functions.transfer), nativegraph)
-    G.verify(graph)
-    local term = graph.blocks[1].term
-    assert(term.kind == "nativeTail" and term.callee.name == "borrowSlow")
-
-    return term.callee
-end
-
 function M.rawFrameAliasesCannotBypassInvalidationOrCreateOwnership()
     for _, effect in ipairs({"collect", "park"}) do
         for _, base in ipairs({2, 3, 4, 6}) do
@@ -1296,14 +1228,14 @@ function M.rawFrameAliasesCannotBypassInvalidationOrCreateOwnership()
         end,
         "invalidated frame alias"
     )
-    for _, transfer in ipairs({"helper", "tail", "enter"}) do
+    for _, transfer in ipairs({"helper", "enter"}) do
         local escaped, b = fresh()
         local pointer = G.emitNative(escaped, b, "PointerOffset", {3, constant(escaped, b, "0")}, "voidptr")
         invalidatingHelper(escaped, b, "collect")
         if transfer == "enter" then
             -- The entered code's address is the alias.
             b.term = {kind = "enter", args = {pointer, 1, 2, 3, 4, 5, 6}, edges = {}}
-        elseif transfer == "helper" then
+        else
             G.emitNative(escaped, b, "NativeHelperCall", {
                 {
                     moduleName = "nupp.runtime.vm.helpers",
@@ -1315,8 +1247,6 @@ function M.rawFrameAliasesCannotBypassInvalidationOrCreateOwnership()
                 pointer
             })
             b.term = {kind = "nativeFail", edges = {}}
-        else
-            b.term = {kind = "nativeTail", callee = checkedBorrowTransfer(), args = {1, 5, pointer}, edges = {}}
         end
         rejects(
             function()
@@ -1348,7 +1278,7 @@ function M.rawFrameAliasesCannotBypassInvalidationOrCreateOwnership()
 end
 
 function M.normalReturnAuthorityIsSpecificToItsStatusCheck()
-    local g, _, ready = recoveringGraph(false)
+    local g, _, ready = recoveringGraph()
     G.emitNative(g, ready, "NativeHelperCall", {
         {
             moduleName = "nupp.runtime.vm.modulehelpers",
@@ -1383,7 +1313,7 @@ function M.entryFrameWindowsHaveOneOwnerBeforeAnyInvalidatingEffect()
 end
 
 function M.loopRecoveryGetsNewValidCapabilitiesOnEveryNormalReturn()
-    local g, entry, ready, _, _, frame, windows = recoveringGraph(false)
+    local g, entry, ready, _, _, frame, windows = recoveringGraph()
     local header = G.block(g)
     for _, column in ipairs({"op", "dst", "args", "pos", "cert"}) do
         header[column], entry[column] = entry[column], {}
@@ -1413,11 +1343,10 @@ function M.loopRecoveryGetsNewValidCapabilitiesOnEveryNormalReturn()
     G.verify(g)
 end
 
--- Only a handler enters code at an address (native.enter): a support
--- function dispatches but does not enter.
+-- Only a handler enters code at an address (native.enter).
 function M.onlyHandlersEnterCode()
     local kinds = {"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"}
-    local g = G.newNative(kinds, "uint64", "support")
+    local g = G.newNative(kinds, "uint64", "leaf")
     local b = G.block(g)
     b.term = {kind = "enter", args = {1, 2, 3, 4, 5, 6, 7}, edges = {}}
     rejects(
@@ -1596,44 +1525,22 @@ function M.vectorsStayWithinTheOperationsBackendsLower()
         end,
         "invalid native vector reduction"
     )
-    -- No function takes a vector: not as a handler's or a support
-    -- function's parameter, and not as a tail call's argument.
+    -- No function takes a vector.
     rejects(
         function()
-            G.newNative({"voidptr", "voidptr", "int64x2"}, "uint64", "support")
+            G.newNative({"voidptr", "voidptr", "int64x2"}, "uint64", "leaf")
         end,
         "native parameter requires an exact scalar kind"
     )
-    local support = G.newNative({"voidptr", "voidptr", "uint64"}, "uint64", "support")
-    G.block(support).term = {kind = "nativeFail", edges = {}}
-    G.verify(support)
-    support.native.params[3], support.exactTypes[3], support.types[3] = "int64x2", "int64x2", "x"
+    local taking = G.newNative({"voidptr", "voidptr", "uint64"}, "uint64", "leaf")
+    G.block(taking).term = {kind = "return", value = 3, edges = {}}
+    G.verify(taking)
+    taking.native.params[3], taking.exactTypes[3], taking.types[3] = "int64x2", "int64x2", "x"
     rejects(
         function()
-            G.verify(support)
+            G.verify(taking)
         end,
-        "native support exact parameter kind"
-    )
-    local held, graph, block = withVector()
-    block.term = {
-        kind = "nativeTail",
-        callee = {
-            moduleName = "nupp.runtime.vm.helpers",
-            name = "tail",
-            params = {"voidptr", "voidptr", "int64x2"},
-            result = "uint64",
-            abi = "support",
-            effects = {mayCollect = true, mayPark = true, mayRaise = true, pure = false},
-            source = {path = "helpers.nupp", module = "nupp.runtime.vm.helpers", name = "tail"},
-        },
-        args = {1, 5, held},
-        edges = {},
-    }
-    rejects(
-        function()
-            G.verify(graph)
-        end,
-        "native tail operand kind"
+        "native leaf parameter kind"
     )
     -- A guest graph has no vector kinds at all.
     local guest = G.new(0)

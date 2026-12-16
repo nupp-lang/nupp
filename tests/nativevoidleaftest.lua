@@ -102,7 +102,7 @@ local function consume(p: voidptr): nil return empty(p) end
         function()
             units.graph(owners.consume, unitoptions.of(owners.consume, {abi = "leaf"}), profile)
         end,
-        "void leaf return must be empty or explicit nil"
+        "void leaf cannot be consumed as a value"
     )
     local declaration = G.nativeLeafDeclaration(owners.empty)
     local g = G.newNative({"voidptr"}, "nil", "leaf")

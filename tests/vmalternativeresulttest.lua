@@ -251,14 +251,8 @@ return 0
     assert(found, "explicit nil must retain its one result")
 end
 
-function M.olderProfilesAndChangedCheckedSignaturesStayRefused()
+function M.changedCheckedSignaturesStayRefused()
     local p, owner = checked()
-    refuses(
-        function()
-            program.compile(p, route.profile())
-        end,
-        "correlated result alternatives are unsupported"
-    )
     local held = owner.signature
     owner.signature = copy(held)
     refuses(

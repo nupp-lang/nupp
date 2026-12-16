@@ -111,7 +111,7 @@ function M.recipeTotalsMatchRealDecodedCheckedCatalogs()
         "return nil",
         "local function identity(value: boolean): boolean return value end\nreturn identity(identity(true))",
         "local function identity(value: nil): nil return value end\nidentity(nil)\nreturn identity(nil)",
-        "local function nothing(): nil return end\nreturn nothing()",
+        "local function nothing(): nil return nil end\nreturn nothing()",
         "local function creator(value: boolean): boolean local function identity(v: boolean): boolean return v end return identity(value) end\ncreator(true)\nreturn creator(false)"
     }) do
         compare(source(text))
@@ -198,8 +198,21 @@ function M.nilConstantPayloadHasCanonicalTextCost()
     compare(p)
 end
 
+-- The entry graph of `return nil` with its value taken away: a return of no
+-- result, which the source gives only a function.
+local function withoutResult()
+    local p = source("return nil")
+    local g = p.graphs[1]
+    local block = g.blocks[1]
+    block.op, block.dst, block.args, block.pos, block.cert = {}, {}, {}, {}, {}
+    block.term.value = nil
+    g.types, g.slots, g.counts.v = {}, {}, 0
+
+    return p
+end
+
 function M.noResultPersistenceAndParallelColumnsHaveDifferentCosts()
-    local empty, emptyTree = compare(source("return"))
+    local empty, emptyTree = compare(withoutResult())
     local taggedNil, nilTree = compare(source("return nil"))
     test.eq(emptyTree.graphs[1].blocks[1].term.value, nil)
     assert(nilTree.graphs[1].blocks[1].term.value > 0)

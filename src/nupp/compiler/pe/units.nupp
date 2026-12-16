@@ -470,7 +470,7 @@ local function hooks(d: any): any
     made.kind = function(t: any): string?
         if d.g == nil or d.g.nativePhysical == nil then
             -- A parameter the unit only reads is the value it borrows.
-            return t.tag == "borrowed" and nativegraph.kind(t) == "voidptr" and "voidptr" or nil
+            return t.tag == "borrowed" and nativegraph.kind(t.inner) == "voidptr" and "voidptr" or nil
         elseif physical.pointerType(t) then
             return "voidptr"
         end
@@ -878,6 +878,7 @@ end
 --- not build it.
 export function evaluated(owner: any, options: any, profile: any): any
     need(plain(profile), "unsupported native profile variant")
+    unit.authorize(owner, options)
     -- A unit session reads each checked module; `options.checked` reads them for
     -- a function that no session holds.
     local session = need(

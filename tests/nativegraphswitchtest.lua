@@ -1,3 +1,4 @@
+local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
@@ -54,24 +55,8 @@ local function valid(text)
     return g
 end
 
-local function refuse(text, message)
-    local owners, diagnostics = checked(text)
-    for _, item in ipairs(diagnostics) do
-        assert(item.severity ~= "error", item.code .. ": " .. item.msg)
-    end
-    local ok, problem = pcall(
-        units.graph,
-        assert(owners.dispatch),
-        unitoptions.of(assert(owners.dispatch), {
-            abi = "leaf"
-        }),
-        native
-    )
-    assert(not ok and tostring(problem):find(message, 1, true), tostring(problem))
-end
-
-local function run(g, input)
-    local values, block = {[1] = input}, g.blocks[1]
+local function run(g, ...)
+    local values, block = {...}, g.blocks[1]
     local steps = 0
     while true do
         steps = steps + 1
@@ -80,6 +65,8 @@ local function run(g, input)
             local args, dst = block.args[at], block.dst[at]
             if op == "NativeConstant" then
                 values[dst] = assert(tonumber(args[1]))
+            elseif op == "NativeBoolean" then
+                values[dst] = args[1]
             elseif op == "NativeICmp" then
                 assert(args[3] == "==")
                 values[dst] = values[args[1]] == values[args[2]]
@@ -131,19 +118,22 @@ end
     assert(branches == 3, "bounded switch currently lowers to three ordered branches")
 end
 
-function M.guardsAndNonliteralCasesRefuse()
-    refuse(
+function M.guardsAndParenthesizedCasesMatchInOrder()
+    local guarded = valid(
         [[
-local function dispatch(code: uint64): uint64
+local function dispatch(code: uint64, flag: uint64): uint64
     return switch code do
-        case 0 where code == 0ULL -> 11ULL
+        case 0 where flag == 0ULL -> 11ULL
+        case 0 -> 22ULL
         else -> 44ULL
     end
 end
-]],
-        "numeric switch admits unguarded static values"
+]]
     )
-    refuse(
+    for _, case in ipairs({{0, 0, 11}, {0, 1, 22}, {1, 0, 44}, {1, 1, 44}}) do
+        test.eq(run(guarded, case[1], case[2]), case[3])
+    end
+    local grouped = valid(
         [[
 local function dispatch(code: uint64): uint64
     return switch code do
@@ -151,9 +141,9 @@ local function dispatch(code: uint64): uint64
         else -> 44ULL
     end
 end
-]],
-        "numeric literal"
+]]
     )
+    assert(run(grouped, 0) == 11 and run(grouped, 1) == 44)
 end
 
 return M

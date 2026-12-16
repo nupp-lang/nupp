@@ -1423,13 +1423,14 @@ end
                 end
             end
         end
-        assert(comparisons == 1)
+        -- `reversed` compares zero, which is below no word.
+        assert(comparisons == (name == "reversed" and 0 or 1))
         assert(name ~= "high" or highBit, "high-bit constant changed")
         graph.prune(g)
         graph.verify(g)
         local emitted = clif.emit(g, {name = name})
         local predicate = name == "signed" and "sgt" or name == "high" and "ugt" or "ult"
-        assert(emitted:find("icmp " .. predicate, 1, true), emitted)
+        assert(name == "reversed" or emitted:find("icmp " .. predicate, 1, true), emitted)
     end
 end
 

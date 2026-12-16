@@ -51,11 +51,7 @@ export function prune(g: any): nil
                 used[value] = true
             end
         end
-        if b.term.kind == "dispatch"
-            or b.term.kind == "enter"
-            or b.term.kind == "nativeTail"
-            or b.term.kind == "invoke"
-        then
+        if b.term.kind == "dispatch" or b.term.kind == "enter" or b.term.kind == "invoke" then
             for _, value in ipairs(b.term.args) do
                 used[value] = true
             end
@@ -185,7 +181,7 @@ export function prune(g: any): nil
                 end
             end
         end
-        if t.kind == "dispatch" or t.kind == "enter" or t.kind == "nativeTail" or t.kind == "invoke" then
+        if t.kind == "dispatch" or t.kind == "enter" or t.kind == "invoke" then
             for i = 1, #t.args do
                 t.args[i] = assert(remap[t.args[i]])
             end

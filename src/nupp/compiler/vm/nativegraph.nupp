@@ -165,7 +165,7 @@ export function initialize(fn: any, options: any): any
     local sharedContext = unit.begin(fn, options)
     local serviceSignature = service.signature(fn, options)
     local abi = options.abi or fn.nativeABI
-    need(abi == "handler" or abi == "leaf" or abi == "support", "explicit native ABI required")
+    need(abi == "handler" or abi == "leaf", "explicit native ABI required")
     need(options.physicalTarget == nil or abi == "leaf", "physical graphs require leaf ABI")
     local body = fn.body
     need(not body.varargParam and not body.generics and not body.captureTakes, "plain native function required")
@@ -451,7 +451,7 @@ export function assignmentTarget(ctx: any, node: any, rhs: any): any
 end
 
 export function assignTarget(ctx: any, node: any, target: any, receiver: integer, value: integer): nil
-    local access = physical.rebindField(ctx.g, target.access, ctx.g.nativePhysical.values[receiver])
+    local access = target.access
     local retention = nil
     if access.storage.machineKind == "voidptr" then
         retention = physical.store(access, ctx.fn, target.rhs, ctx.g.nativePhysical.values[value])
@@ -556,7 +556,6 @@ export function declaration(ctx: any, call: any, target: any): any
     local result = target.resultKind or "nil"
     signature(call, target.paramKinds, result)
     if ctx.g.nativePhysical
-        and target.nativeABI ~= "support"
         and physical.signature(
             target,
             ctx.g.nativePhysical.context,
@@ -711,7 +710,7 @@ export function call(ctx: any, n: any, expected: string?): integer?
         return value
     end
     local target = ctx.callee(n)
-    if target and target.nativeABI ~= "support" then
+    if target then
         ctx.checkedCallee(n, target)
         local decl = leafDeclaration(ctx, n, target)
         decl = service.declaration(ctx, n, target, decl)
@@ -968,7 +967,7 @@ export function statementCall(ctx: any, callsite: any): nil
         put(callsite, "NativeHelperCall", operands, nil)
     elseif ctx.callee(callsite) then
         local target = ctx.callee(callsite)
-        if target.nativeABI ~= "support" and target.resultKind == "nil" then
+        if target.resultKind == "nil" then
             ctx.checkedCallee(callsite, target)
             local decl = leafDeclaration(ctx, callsite, target)
             decl = service.declaration(ctx, callsite, target, decl)
@@ -985,10 +984,8 @@ export function statementCall(ctx: any, callsite: any): nil
             end
             put(callsite, "NativeLeafCall", operands, nil)
             local _ = service.afterCall(ctx, callsite, decl, nil)
-        elseif leaf and target.nativeABI ~= "support" then
-            expression(callsite, nil)
         else
-            ctx.inline(callsite, target, false)
+            expression(callsite, nil)
         end
     else
         error("native graph: unsupported checked statement call", 0)
@@ -997,93 +994,41 @@ end
 
 export function returnStatement(ctx: any, stat: any): nil
     local fn = ctx.fn
-    local leaf = ctx.g.native.abi == "leaf"
     local expression = ctx.expression
-    if leaf then
-        if ctx.g.native.result == "nil" then
-            need(
-                #stat.exprs == 0 or #stat.exprs == 1 and stat.exprs[1].kind == "nilExpr",
-                "void leaf return must be empty or explicit nil"
-            )
-            ctx.block.term = {kind = "return", edges = {}, pos = ctx.position(stat)}
-        else
-            need(#stat.exprs == 1, "native leaf returns one scalar")
-            local value = expression(stat.exprs[1], ctx.g.native.result)
-            if not value then
-                return
-            end
-            if ctx.g.nativePhysical then
-                local signature = ctx.g.nativePhysical.signature
-                local descriptor = ctx.g.nativePhysical.values[value]
-                local expected = signature and signature.result
-                if expected and expected.nullable and stat.exprs[1].kind == "nilExpr" then
-                    local view = physical.nilReturn(signature, fn, stat)
-                    value = ctx.emit(stat.exprs[1], "NativePointerView", {value, view}, "voidptr")
-                    descriptor = view.target
-                    ctx.g.nativePhysical.values[value] = descriptor
-                end
-                need(
-                    expected == nil
-                    and (
-                        descriptor == nil
-                        or fn.resultType and fn.resultType.tag == "voidptr" and physical.rawReturn(descriptor)
-                    )
-                    or expected and descriptor and physical.returnValue(signature, descriptor),
-                    "return changes checked physical pointer type"
-                )
-            end
-            ctx.block.term = {kind = "return", value = value, edges = {}, pos = ctx.position(stat)}
-        end
-        ctx.block = nil
+    need(ctx.g.native.abi == "leaf", "a transfer is the evaluator's to make")
+    if ctx.g.native.result == "nil" then
+        need(
+            #stat.exprs == 0 or #stat.exprs == 1 and stat.exprs[1].kind == "nilExpr",
+            "void leaf return must be empty or explicit nil"
+        )
+        ctx.block.term = {kind = "return", edges = {}, pos = ctx.position(stat)}
     else
-        need(#stat.exprs == 1 and stat.exprs[1].kind == "call", "native transfer return required")
-        local callsite = stat.exprs[1]
-        local moduleName, name = member(callsite.obj)
-        local target = ctx.callee(callsite)
-        if moduleName == "nupp.runtime.vm.intrinsics" and name == "dispatch" then
-            signature(callsite, {"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"}, "uint64")
-            local args = ctx.operands(callsite.args.exprs, {
-                "voidptr",
-                "voidptr",
-                "voidptr",
-                "voidptr",
-                "voidptr",
-                "voidptr"
-            })
-            if not args then
-                return
-            end
-            ctx.block.term = {kind = "dispatch", args = args, edges = {}, pos = ctx.position(stat)}
-            ctx.block = nil
-        elseif moduleName == "nupp.runtime.vm.intrinsics" and name == "enter" then
-            -- The code's address, then the six handler arguments.
-            local kinds = {"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"}
-            signature(callsite, kinds, "uint64")
-            local args = ctx.operands(callsite.args.exprs, kinds)
-            if not args then
-                return
-            end
-            ctx.block.term = {kind = "enter", args = args, edges = {}, pos = ctx.position(stat)}
-            ctx.block = nil
-        elseif moduleName == "nupp.runtime.vm.intrinsics" and name == "fail" then
-            signature(callsite, {}, "uint64")
-            ctx.block.term = {kind = "nativeFail", edges = {}, pos = ctx.position(stat)}
-            ctx.block = nil
-        elseif target and target.nativeABI == "support" then
-            local decl = ctx.checkedCallee(callsite, target)
-            need(decl.result == "uint64", "support transfer requires a status result")
-            decl.abi = "support"
-            decl.effects = {mayCollect = true, mayPark = true, mayRaise = true, pure = false}
-            local args = ctx.operands(callsite.args.exprs, decl.params)
-            if not args then
-                return
-            end
-            ctx.block.term = {kind = "nativeTail", callee = decl, args = args, edges = {}, pos = ctx.position(stat)}
-            ctx.block = nil
-        elseif target then
-            ctx.inline(callsite, target, true)
-        else
-            error("native graph: unsupported checked transfer", 0)
+        need(#stat.exprs == 1, "native leaf returns one scalar")
+        local value = expression(stat.exprs[1], ctx.g.native.result)
+        if not value then
+            return
         end
+        if ctx.g.nativePhysical then
+            local signature = ctx.g.nativePhysical.signature
+            local descriptor = ctx.g.nativePhysical.values[value]
+            local expected = signature and signature.result
+            if expected and expected.nullable and stat.exprs[1].kind == "nilExpr" then
+                local view = physical.nilReturn(signature, fn, stat)
+                value = ctx.emit(stat.exprs[1], "NativePointerView", {value, view}, "voidptr")
+                descriptor = view.target
+                ctx.g.nativePhysical.values[value] = descriptor
+            end
+            need(
+                expected == nil
+                and (
+                    descriptor == nil
+                    or fn.resultType and fn.resultType.tag == "voidptr" and physical.rawReturn(descriptor)
+                )
+                or expected and descriptor and physical.returnValue(signature, descriptor),
+                "return changes checked physical pointer type"
+            )
+        end
+        ctx.block.term = {kind = "return", value = value, edges = {}, pos = ctx.position(stat)}
     end
+    ctx.block = nil
 end

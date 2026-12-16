@@ -153,7 +153,7 @@ function M.realCheckedProgramsRoundTripWholeNormalizedView()
         "return nil",
         "local function identity(value: boolean): boolean return value end\nreturn identity(identity(true))",
         "local function identity(value: nil): nil return value end\nidentity(nil)\nreturn identity(nil)",
-        "local function nothing(): nil return end\nreturn nothing()",
+        "local function nothing(): nil return nil end\nreturn nothing()",
         "local function creator(value: boolean): boolean local function identity(v: boolean): boolean return v end return identity(value) end\ncreator(true)\nreturn creator(false)"
     }) do
         local p = source(text)
@@ -182,10 +182,22 @@ function M.nestedSourcesAndOptionalPositionsAreDetached()
     test.eq(invoke(decoded).pos, nil)
 end
 
+-- The entry graph of `return nil` with its value taken away: a return of no
+-- result, which the source gives only a function.
+local function withoutResult()
+    local p = source("return nil")
+    local g = p.graphs[1]
+    local block = g.blocks[1]
+    block.op, block.dst, block.args, block.pos, block.cert = {}, {}, {}, {}, {}
+    block.term.value = nil
+    g.types, g.slots, g.counts.v = {}, {}, 0
+
+    return p
+end
+
 function M.emptyReturnAndNilSSAStayDistinct()
-    local empty, taggedNil = codec.decode(
-        codec.encode(source("return"))
-    ), codec.decode(codec.encode(source("return nil")))
+    local empty = codec.decode(codec.encode(withoutResult()))
+    local taggedNil = codec.decode(codec.encode(source("return nil")))
     test.eq(empty.graphs[1].blocks[1].term.value, nil)
     assert(taggedNil.graphs[1].blocks[1].term.value > 0)
     test.eq(taggedNil.graphs[1].blocks[1].op[1], "Nil")

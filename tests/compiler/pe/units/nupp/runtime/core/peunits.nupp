@@ -349,9 +349,8 @@ export function guardedParameter(p: Link*?): uint64
     end
 end
 
--- A typed pointer read where the test that guards it is written with
--- `not`: the test is compared with false, which the physical verifier reads
--- no null guard off, so the evaluator builds none of these.
+-- A typed pointer read where the test that guards it is written with `not`,
+-- which compares the test with false.
 export function negatedAbsentNext(p: Link*): uint64
     @unsafe do
         local n = p.next
@@ -732,8 +731,7 @@ export function pairRebound(word: uint64): uint64
     end
 end
 
--- A merged pointer read past its block, behind a nil test written with
--- `not`: the evaluator refuses it.
+-- A merged pointer read past its block, behind a nil test written with `not`.
 export function mergedNegated(pair: Pair*, word: uint64): uint64
     @unsafe do
         local chosen = pair.first

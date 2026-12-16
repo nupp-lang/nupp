@@ -147,7 +147,7 @@ return tostring(first) .. tostring(second) .. #all .. count .. tostring(last) ..
             corechunk.describeModule(text, "pechunk-script.nupp", "@pechunk-script.nupp", "pechunkscript", true)
         )
         local compiled = program.compile(catalog, profile)
-        local chunk = writer.chunk(executable.fromChecked(compiled, VERSION, true))
+        local chunk = writer.chunk(executable.fromChecked(compiled, 8, true))
         local held = rawget(_G, "arg")
         rawset(_G, "arg", given)
         local ok, value = pcall(function()

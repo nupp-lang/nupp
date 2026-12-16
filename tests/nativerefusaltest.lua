@@ -26,7 +26,7 @@ local function read(path)
 end
 
 -- The fixture's functions as the lowering takes them, each export a handler
--- and `noteSlow` a support function, and the options that admit its helper
+-- and `later` a leaf function, and the options that admit its helper
 -- module.
 local function checked()
     trivia.installDefault(provider)
@@ -58,7 +58,7 @@ local function checked()
                     scope = scope,
                     paramKinds = kinds,
                     resultKind = body.signatureType.rets[1].tag,
-                    nativeABI = node.kind == "funcStmt" and "handler" or "support"
+                    nativeABI = node.kind == "funcStmt" and "handler" or "leaf"
                 }
             end
         end
@@ -137,18 +137,21 @@ end
 function M.aFunctionKeepsItsCheckedParameterKinds()
     local functions, options, compile = checked()
 
-    -- No unit is a support function, so one's entry is made here.
+    -- A leaf's entry is made here, without its body.
     local function opens(fn)
         return nativegraph.initialize(fn, options)
     end
 
-    for _, case in ipairs({{"Load", 1, compile}, {"noteSlow", 2, opens}}) do
+    for _, case in ipairs({
+        {"Load", 1, compile, "checked native parameter kind"},
+        {"later", 2, opens, "native leaf checked parameter kind"}
+    }) do
         local fn, lower = functions[case[1]], case[3]
         lower(fn)
         local kind = fn.paramKinds[case[2]]
         assert(kind == "voidptr")
         fn.paramKinds[case[2]] = "uint64"
-        refuses(lower, fn, "checked native parameter kind")
+        refuses(lower, fn, case[4])
         fn.paramKinds[case[2]] = kind
         lower(fn)
     end
@@ -156,17 +159,20 @@ end
 
 function M.aCalleeIsItsCheckedDeclarationWithItsCheckedKinds()
     local functions, options, compile = checked()
-    local fn, callee = functions.Transfer, functions.noteSlow
+    local fn, callee = functions.Transfer, functions.later
     local g = compile(fn)
     graph.verify(g)
-    local term = g.blocks[1].term
-    assert(term.kind == "nativeTail" and term.callee.name == "noteSlow")
+    local called
+    for at, op in ipairs(g.blocks[1].op) do
+        called = op == "NativeLeafCall" and g.blocks[1].args[at][1] or called
+    end
+    assert(called and called.name == "later")
     callee.paramKinds[3] = "int64"
     refuses(compile, fn, "call parameter kind differs from its contract")
     callee.paramKinds[3] = "uint64"
     local definition = callee.node.name.definition
     callee.node.name.definition = {}
-    refuses(compile, fn, "composed call must name its checked declaration")
+    refuses(compile, fn, "unsupported module binding later")
     callee.node.name.definition = definition
     graph.verify(compile(fn))
 end

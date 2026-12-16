@@ -24,15 +24,8 @@ local FIXTURE_PATH = paths.root .. "/tests/compiler/pe/units/nupp/runtime/core/p
 -- Units the evaluator refuses, with what it refuses each for and where, as a
 -- pattern: one reads a foreign function as a value, and the rest do what the
 -- native profile or its verifier refuses of a unit.
-local UNGUARDED = "^evaluate: unsupported physical graph the verifier refuses %(native physical: nonnull occurrence lacks graph null guard%)"
 local REBOUND = "^evaluate: unsupported assignment the native profile refuses %(physical assignment changes checked type, roots or local origin%) in "
 local UNBUILT = {
-    negatedAbsentNext = UNGUARDED,
-    negatedPresentNext = UNGUARDED,
-    twiceNegatedNext = UNGUARDED,
-    negatedAbsentThird = UNGUARDED,
-    negatedPresentParameter = UNGUARDED,
-    negatedAbsentParameter = UNGUARDED,
     foreignValue = "^evaluate: unsupported module binding nupp_pe_units_probe at %d+:%d+ ",
     pointerTruth = "^evaluate: unsupported pointer used as a truth value at %d+:%d+ ",
     nilWord = "^evaluate: unsupported nil in a variable of kind uint64 at %d+:%d+ ",
@@ -45,7 +38,6 @@ local UNBUILT = {
     joinedKinds = "^evaluate: unsupported int64 in a variable of kind boolean ",
     structRebound = REBOUND,
     pairRebound = REBOUND,
-    mergedNegated = UNGUARDED,
     steppedToAWord = "^evaluate: unsupported return of a handler that is no transfer at %d+:%d+ "
 }
 -- The fixture's units of the handler ABI.
@@ -61,6 +53,13 @@ local FIXTURE_ROOTS = {
     "guardedSecond",
     "guardedStore",
     "guardedParameter",
+    "negatedAbsentNext",
+    "negatedPresentNext",
+    "twiceNegatedNext",
+    "negatedAbsentThird",
+    "negatedPresentParameter",
+    "negatedAbsentParameter",
+    "mergedNegated",
     "ownerFromCall",
     "ownerHeldToReturn",
     "ownerReleasedAtScopeEnd",
@@ -744,6 +743,38 @@ function M.aMergedPointerIsReadPastTheBlockThatMergesIt()
     end
 end
 
+-- A test written with `not` is compared with false, and guards the read past
+-- it as the test it negates does: of a loaded link, one two deep, a parameter
+-- and a pointer two paths merge.
+function M.aNegatedNilTestGuardsTheReadPastIt()
+    local r = runtime()
+    local zeros = {}
+    for index = 1, 16 do
+        zeros[256 + index] = 0
+    end
+    for _, name in ipairs({"negatedAbsentNext", "negatedPresentNext", "twiceNegatedNext"}) do
+        local next = fixture(r, name)
+        test.eq(7, answer(next, 256, zeros), name .. ": a null link")
+        test.eq(wordAt(wordAt(64) + 8), answer(next, 64), name .. ": the value of the link after")
+    end
+    for _, name in ipairs({"negatedPresentParameter", "negatedAbsentParameter"}) do
+        local parameter = fixture(r, name)
+        test.eq(7, answer(parameter, 0), name .. ": a null parameter")
+        test.eq(wordAt(64 + 8), answer(parameter, 64), name .. ": the value of the link given")
+    end
+    local third = fixture(r, "negatedAbsentThird")
+    test.eq(1, answer(third, 256, zeros), "a null first link")
+    test.eq(wordAt(wordAt(640) + 8), wordAt(NULL_WORD + 8), "the link at 640 is the word that holds null")
+    test.eq(wordAt(NULL_WORD + 8), answer(third, 640), "a null second link answers the first link's value")
+    local first = wordAt(64)
+    local second = wordAt(first)
+    local last = wordAt(second)
+    test.eq(wordAt(last + 8) + wordAt(second + 8) + wordAt(first + 8), answer(third, 64), "the three links' values")
+    local merged = fixture(r, "mergedNegated")
+    test.eq(wordAt(wordAt(wordAt(64)) + 8), answers(merged, {64, 1}), "the link after the first")
+    test.eq(wordAt(wordAt(wordAt(72)) + 8), answers(merged, {64, 7}), "the link after the second")
+end
+
 -- What fixture `name` answers given `arguments` over the image with `words`
 -- written at their addresses, each call of `within` run, and the memory it
 -- leaves.
@@ -1028,13 +1059,12 @@ end
 -- foreign function read as a value, which is a callee and nothing else; a pointer used
 -- as a truth value; nil written to a word that may be nil, refused where it is written
 -- and not raised from the builder where the word is read; a cast of a pointer that may
--- be nil; and a pointer read behind a nil test written with `not`, whose graph holds no
--- null guard the physical verifier reads; of a unit that holds an owner, a call that
+-- be nil; of a unit that holds an owner, a call that
 -- takes it and a call lent one no name holds; a numeric `for`; an int32 name written a
 -- negation that is no literal, and arithmetic on a foreign function's result of 32
 -- bits; a value joined with the Boolean answer of its own test, two kinds and neither
--- of 32 bits; a pointer to a struct of the frame assigned another's address, alone and
--- beside another value; and a merged pointer read behind a nil test written with `not`.
+-- of 32 bits; and a pointer to a struct of the frame assigned another's address, alone
+-- and beside another value.
 -- Every unit that is not refused so is named.
 function M.whatAUnitMayNotDoIsRefusedWhereItIsWritten()
     local r = runtime()
@@ -1237,23 +1267,14 @@ function M.aUnitTheEvaluatorRefusesIsAnErrorThatNamesIt()
         assert(tostring(why):sub(#prefix + 1):find(reason), tostring(why))
     end
     local item = r.resolved[FIXTURE .. ".nullLoad"]
-    -- A session with no checked tree of the unit's module: no refusal.
-    local broken = setmetatable(
-        {
-            nativeUnit = {
-                tree = function()
-                    error("no tree")
-                end,
-                module = function()
-                    return nil
-                end
-            }
-        },
-        {__index = item.options}
-    )
-    local ok, why = pcall(units.graph, item.owner, broken, item.profile)
+    -- Options no session issued: no refusal.
+    local copied = {}
+    for key, value in pairs(item.options) do
+        copied[key] = value
+    end
+    local ok, why = pcall(units.graph, item.owner, copied, item.profile)
     assert(not ok, "a fault of the evaluator's was hidden")
-    assert(tostring(why):find("core form: the module was not checked", 1, true), tostring(why))
+    assert(tostring(why):find("issued unit options required", 1, true), tostring(why))
     assert(not tostring(why):find("is not built", 1, true), tostring(why))
 end
 

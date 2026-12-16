@@ -2101,6 +2101,12 @@ local function declareConstant(st: any, stat: any): nil
         and e.args.exprs[1].kind == "string"
     then
         st.modules[definition] = {kind = "module", name = lexer.literalstring(e.args.exprs[1].token.text)}
+    elseif e.kind == "name" and e.token.definition ~= nil then
+        -- Another name of a required module names that module.
+        local named = st.modules[e.token.definition]
+        if named ~= nil and named.kind == "module" then
+            st.modules[definition] = named
+        end
     end
 end
 

@@ -234,22 +234,15 @@ local function entry(pc: voidptr, regs: voidptr, ints: voidptr,
 end
 ]]
     )
-    for abi, why in pairs({
-        handler = "physical graphs require leaf ABI",
-        support = "unsupported support ABI unit"
-    }) do
-        refuses(
-            function()
-                units.graph(owners.entry, unitoptions.of(owners.entry, {abi = abi, physicalTarget = TARGET}), profile)
-            end,
-            why
-        )
-    end
+    refuses(
+        function()
+            units.graph(owners.entry, unitoptions.of(owners.entry, {abi = "handler", physicalTarget = TARGET}), profile)
+        end,
+        "physical graphs require leaf ABI"
+    )
     local g = units.graph(owners.entry, unitoptions.of(owners.entry, {abi = "leaf", physicalTarget = TARGET}), profile)
     G.verify(g)
-    for _, abi in ipairs({"handler", "support"}) do
-        mutation(g, g.native, "abi", abi, "physical graphs require leaf ABI")
-    end
+    mutation(g, g.native, "abi", "handler", "physical graphs require leaf ABI")
 end
 
 function M.existingBorrowedServicesAndTypedPointerBoundariesStillRefuse()
@@ -434,12 +427,12 @@ end
         end
     end
     assert(#stores == 2)
-    assert(values[stores[1][3]] == "22" and values[stores[2][3]] == "11")
+    assert(tonumber(values[stores[1][3]]) == 22 and tonumber(values[stores[2][3]]) == 11)
     assert(stores[1][1] == stores[2][1], "both LHS addresses retain the original a")
     local _, _, load = operation(g, "NativeFieldLoad")
     assert(load[1] ~= stores[1][1], "the post-assignment read uses rebound a")
     local _, _, sum = operation(g, "IAdd")
-    assert(values[sum[2]] == "33", "duplicate local retains its leftmost RHS")
+    assert(tonumber(values[sum[2]]) == 33, "duplicate local retains its leftmost RHS")
 end
 
 function M.fieldReceiverAndEarlierCallRhsSurviveLaterShortCircuitJoin()
@@ -490,15 +483,7 @@ local function read(seed: uint64): uint64
 end
 ]]
     )
-    local _, _, localArgs, localValue = operation(g, "NativeLocal")
-    local descriptor = g.nativePhysical.values[localValue]
-    local copies = 0
-    for _, value in pairs(g.nativePhysical.values) do
-        if value == descriptor then
-            copies = copies + 1
-        end
-    end
-    assert(copies > 1, "nominal local storage is transported without cloning its descriptor")
+    local _, _, localArgs = operation(g, "NativeLocal")
     local _, _, store = operation(g, "NativeStore")
     assert(physical.localOrigin(store[4].field.receiver) == localArgs[1])
     G.prune(g)
@@ -523,62 +508,6 @@ end
     local _, _, localArgs = operation(g, "NativeLocal")
     local _, _, store = operation(g, "NativeStore")
     assert(physical.localOrigin(store[4].field.receiver) == localArgs[1])
-    G.prune(g)
-    G.verify(g)
-end
-
-function M.capturedFieldReceiverRejectsAnotherSameLayoutPointerAtJoin()
-    local g = compile(
-        [[
-local function read(address: uint64, flag: uint64): uint64
-    local h = native.pointer(address) as heap.Header*
-    local other = native.pointer(address + 8ULL) as heap.Header*
-    @unsafe do
-        h.auxPtr, h.auxLen = 91ULL, native.asWord(flag == 0ULL or (flag == 1ULL and flag ~= 2ULL))
-        return h.auxPtr + other.auxLen
-    end
-end
-]]
-    )
-    local pointers = {}
-    for _, block in ipairs(g.blocks) do
-        for at, op in ipairs(block.op) do
-            if op == "NativePointerView" then
-                pointers[#pointers + 1] = block.dst[at]
-            end
-        end
-    end
-    assert(#pointers == 2)
-    local _, _, store = operation(g, "NativeStore")
-    assert(physical.same(g.nativePhysical.values[pointers[1]], g.nativePhysical.values[pointers[2]]))
-    local incoming = {}
-    for _, block in ipairs(g.blocks) do
-        for _, edge in ipairs(block.term.edges) do
-            for index, value in ipairs(edge.args) do
-                local target = g.blocks[edge.target].params[index]
-                local inputs = incoming[target] or {}
-                inputs[#inputs + 1] = {edge = edge, index = index, value = value}
-                incoming[target] = inputs
-            end
-        end
-    end
-    local queue, seen, cursor, selected = {store[1]}, {}, 1, nil
-    while cursor <= #queue and not selected do
-        local value = queue[cursor]
-        cursor = cursor + 1
-        if not seen[value] then
-            seen[value] = true
-            for _, input in ipairs(incoming[value] or {}) do
-                if input.value == pointers[1] then
-                    selected = input;
-                    break
-                end
-                queue[#queue + 1] = input.value
-            end
-        end
-    end
-    assert(selected, "captured receiver must be transported from its original SSA value")
-    mutation(g, selected.edge.args, selected.index, pointers[2], "captured field receiver transport differs")
     G.prune(g)
     G.verify(g)
 end

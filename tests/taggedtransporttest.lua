@@ -13,7 +13,7 @@ local recordfactory = require("helpers.recordfactory")
 local M = {}
 local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
 
-local function compile(source, path, observe)
+local function compile(source, path)
     path = path or "=tagged-transport.nupp"
     local parsed = parser.parse(source, path)
     assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
@@ -28,18 +28,9 @@ local function compile(source, path, observe)
     ) do
         assert(diagnostic.severity ~= "error", diagnostic.msg)
     end
-    local profile = route.profile()
-    if observe then
-        local finish = profile.finish
-        profile.finish = function(ctx)
-            local before = observe(ctx.g)
-            finish(ctx)
-            before(ctx.g)
-        end
-    end
     local catalog = recordfactory.describe({{name = name, path = path, parsed = parsed, diagnostics = {}}}, name)
 
-    return program.compile(catalog, profile)
+    return program.compile(catalog, route.profile())
 end
 
 local function observation(totals)
@@ -94,13 +85,28 @@ local function totals()
     return {removed = 0, instructions = 0, invokes = 0, multiresults = 0, destroy = 0, parameters = 0}
 end
 
+-- Finishes each built graph again with two values nothing defines, and holds
+-- what is left to the graph before.
+local function compacted(complete)
+    local measured = totals()
+    for _, g in ipairs(complete.graphs) do
+        graph.value(g, "v")
+        graph.value(g, "v")
+        local check = observation(measured)(g)
+        route.profile().finish({g = g})
+        check(g)
+    end
+    assert(measured.removed == 2 * #complete.graphs)
+
+    return measured
+end
+
 local function validate(complete)
     program.verifyGraphs(complete.catalog, complete.graphs)
     executable.validate(executable.fromChecked(complete, 8))
 end
 
 function M.compactionKeepsCallsCapturesLoopsAndMultipleResultPositions()
-    local measured = totals()
     local complete = compile(
         [[
 local function pair(value: integer): (integer, integer) return value, value + 1 end
@@ -112,11 +118,10 @@ for index = 1, 3 do
     second = a + b
 end
 return capture() + second
-]],
-        nil,
-        observation(measured)
+]]
     )
-    assert(measured.removed > 0 and measured.invokes > 0 and measured.multiresults > 0 and measured.parameters > 0)
+    local measured = compacted(complete)
+    assert(measured.invokes > 0 and measured.multiresults > 0 and measured.parameters > 0)
     validate(complete)
 end
 
@@ -125,9 +130,9 @@ function M.compactionKeepsActualOwnedCleanupAndFailureInstructions()
     local file = assert(io.open(path, "rb"))
     local source = file:read("*a")
     file:close()
-    local measured = totals()
-    local complete = compile(source, path, observation(measured))
-    assert(measured.destroy > 0 and measured.invokes > 0 and measured.removed > 0)
+    local complete = compile(source, path)
+    local measured = compacted(complete)
+    assert(measured.destroy > 0 and measured.invokes > 0)
     validate(complete)
 end
 

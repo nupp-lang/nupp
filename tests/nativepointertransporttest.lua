@@ -127,11 +127,13 @@ end
 local function edgeMutation(g, item, replacement)
     local old = item.edge.args[item.index]
     item.edge.args[item.index] = replacement
-    refuses(
-        function()
-            graph.verify(g)
-        end,
-        "physical phi type, roots or local origin differ"
+    local ok, message = pcall(graph.verify, g)
+    assert(not ok, "invalid pointer transport accepted")
+    -- A parameter every edge gives one origin keeps it, and any other is a phi.
+    assert(
+        message:find("physical phi type, roots or local origin differ", 1, true)
+        or message:find("graph edge physical type mismatch", 1, true),
+        message
     )
     item.edge.args[item.index] = old
     graph.verify(g)
@@ -171,6 +173,28 @@ function M.checkedOptionalBindingAndTwoFieldOriginsJoin()
             end
         end
         assert(widened > 0 and joined)
+        -- The nil test compares the link's presence with false: compared the
+        -- other way it guards nothing.
+        local compared
+        for _, block in ipairs(g.blocks) do
+            for index, op in ipairs(block.op) do
+                if op == "NativeBoolean" then
+                    compared = block.dst[index]
+                elseif op == "NativeICmp" and block.args[index][2] == compared then
+                    local args = block.args[index]
+                    args[3] = "~="
+                    refuses(
+                        function()
+                            graph.verify(g)
+                        end,
+                        "nonnull occurrence lacks graph null guard"
+                    )
+                    args[3] = "=="
+                    compared = true
+                end
+            end
+        end
+        assert(compared == true, "no presence compared with false")
         graph.prune(g)
         graph.verify(g)
     end)

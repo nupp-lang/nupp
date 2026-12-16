@@ -460,7 +460,7 @@ function M.syntheticValueExportAliasIsExplicitlyUnsupported()
                 function()
                     compile(s, caller)
                 end,
-                "export has no exact function-body binding"
+                "callee with no exact function-body binding"
             )
         end,
         [[
@@ -522,25 +522,18 @@ function M.sourceChangeDuringConstructionRefusesBeforePublication()
     project(function(dir)
         local s = session(dir)
         local fn = s.module("model").functions.localConstant
-        local instrumented = {}
-        for key, value in pairs(profile) do
-            instrumented[key] = value
-        end
         local changed = false
-        instrumented.emit = function(...)
-            if not changed then
-                changed = true
-                write(dir .. "/src/model.nupp", MODEL .. "\n-- changed during graph construction\n")
-            end
+        local initialize = profile.initialize
+        profile.initialize = function(...)
+            local g = initialize(...)
+            changed = true
+            write(dir .. "/src/model.nupp", MODEL .. "\n-- changed during graph construction\n")
 
-            return profile.emit(...)
+            return g
         end
-        refuses(
-            function()
-                units.graph(fn, s.options(fn, "leaf"), instrumented)
-            end,
-            "sealed source changed"
-        )
+        local ok, message = pcall(units.graph, fn, s.options(fn, "leaf"), profile)
+        profile.initialize = initialize
+        assert(not ok and tostring(message):find("sealed source changed", 1, true), tostring(message))
         assert(changed)
     end)
 end
