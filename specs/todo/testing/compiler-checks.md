@@ -100,8 +100,7 @@ listed as refused. A fault raised inside the compiler always fails.
 On a pull request the first seed comes from the head commit, so each push
 runs new programs, and the report prints it. A merge group runs the
 committed corpus only, so the queue never fails on a program the pull
-request did not run. A failure is shrunk and
-printed as a corpus file. An old bug a new seed finds is fixed or is
+request did not run. A failure is shrunk and printed as a corpus file. An old bug a new seed finds is fixed or is
 skipped with a written reason, as `differentialskips.lua` does today.
 
 This would have caught the second result never released in
@@ -142,8 +141,8 @@ make `load` answer nil and "bad binary format". A chunk with the value
 just inside must load. It then runs in a child process, where it may
 finish, raise, or end as an invalid program, and nothing else: memory
 on both sides of the stacks and arrays it was given holds a pattern that
-must be unchanged. An admitted opcode with no chunk fails by name, so a new opcode cannot land
-without one. The forged heap header of
+must be unchanged. An admitted opcode with no chunk fails by name, so a
+new opcode cannot land without one. The forged heap header of
 [#796](https://github.com/nupp-lang/nupp/pull/796) was such an opcode.
 
 ### Branches no test reaches
@@ -190,21 +189,20 @@ of #831 and #852 go back too. A check that misses its bug is not done.
 After that a workflow posts `review` as passed, with "No review needed",
 on a PR whose every changed path, both names of a rename included, is on
 a list of paths that need none: the compiler, the runtime, build tooling
-and their tests. A path on no list needs a review. These need one even
+and their tests, and a spec whose only change is the ticks the `Ticked
+tasks` row allows a phase PR. A path on no list needs a review. These need one even
 where they sit under a listed folder:
 
 - what decides a PR may land: `.github/`, `.githooks/`,
   `scripts/author-checks`, `scripts/author-checks.lua`,
   `scripts/authorchecks/`, `tests/compiler/checks/`, the generators,
-  `graphrun.lua`, the corpus, the skip lists and the pin of the reference
-  Lua. Six of the last 21 findings were faults in new checks;
+  `graphrun.lua`, a corpus file changed or deleted, the skip lists and the
+  pin of the reference Lua. A corpus file added needs none. Six of the last 21 findings were faults in new checks;
 - what the loader admits from a chunk a program made: `chunkadmission`,
   `guestloader`, `chunkopcodesgen` and the handlers of an opcode that
   indexes memory;
 - surfaces the `Doors` row cannot see: command line flags, `nupp.lua`
-  keys, and the image, snapshot and bundle formats;
-- `AGENTS.md`, `nupp.lua`, specs other than a phase PR's ticks, and every
-  other path.
+  keys, and the image, snapshot and bundle formats.
 
 A PR also needs a review when the door finder finds any public change,
 named or not, or when its body has `## One-way doors`. The `Doors` row
