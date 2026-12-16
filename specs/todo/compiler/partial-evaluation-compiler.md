@@ -669,38 +669,38 @@ evaluator. The tree may use only constructs the seed's compiler builds.
 
 ### Retiring legacy opcodes
 
-Some opcode definitions and handlers survive only to run the deleted legacy
-emitter's output, and `cfg-retire-legacy-lowering` removes them. The
-[opcode audit at `core-dev@094159c83`](https://github.com/nupp-lang/nupp/blob/094159c836ce4ae07ec2d90922d528b355fcd022/src/nupp/compiler/vm/corebytecode.nupp#L105-L125)
-found 168 named graph and legacy VM opcodes: 37 with no compiler emitter and
-24 emitted only by the legacy lowerer. Those counts are a baseline. The task
-repeats the writer and reader inventory before it removes anything, and
-checks image usage by instruction records, because name pools also hold
-ordinary strings.
+The graph shared one opcode table with the deleted legacy emitter and the
+image format that emitter wrote, so most of the table's 168 rows outlived
+their only writer. `cfg-retire-legacy-lowering` removes them. No compiler
+module writes 107 of the rows, and only the graph lowerer of the old image
+wrote 20 more. The `RetN` and `PCall` rows go too: they describe the old
+VM's operands, and the core's byte recipes define both. The 39 that stay are
+the 26 a guest graph shares with the core's bytecode and the 13 integer and
+float operations of native graphs.
 
-Native bytecode IDs stay fixed. The final-core byte recipes give explicit
-IDs, admission metadata is generated from them, and the C emitter and the
-native guest shim dispatch on the same IDs. A removed opcode leaves its slot
-reserved: the pinned arm64 macOS bootstrap bundle uses none of the 37, but
-deleting their rows from the ordered table would renumber 14 IDs it does
-use, among them `CallK` (50), `Ret` (56) and `NewClosure` (100). The
-archived VM seed uses 14 of the 24 legacy-only instructions, and checked-in
-legacy images use some as well, so archived-format decoding stays while a
-pinned or otherwise supported reader needs it.
+The graph lowerer, its image and listing writer and the terminators and
+macros only they read go with the rows. No build writes that image and
+nothing in the tree reads one, so there is no archived-format decoder to
+keep. The archived VM seed uses some of the rows, but the VM that ran it is
+deleted. Its `STAGE0_IMAGE` pin, which only `bootstraptest` checks, stays
+until a separate change drops it. The region tree, the GPU walk over it and
+the graph image's `gpu` block (`vm/graphimage.nupp`) stay for
+`gpu-map-kernels` to reuse or remove.
 
-The older f64 vector operations are the clearest redundant group. The
-compiler uses the typed `VOp`, `VSplatN`, `VExtractN` and span operations
-for those roles, and `graph-vectorize` and `gpu-map-kernels` add their own
-operations to the graph stage. Signed and unsigned integer comparisons both
-stay. The graph image's `gpu` block (`vm/graphimage.nupp`) is left over from
-the deleted GPU emitters, for `gpu-map-kernels` to reuse or remove.
+Native bytecode IDs stay fixed. The core's 38 opcodes have explicit IDs in
+the byte recipes (`vm/corebytecode.nupp`). Admission metadata is generated
+from them, and the C emitter, the guest shim and the handler derivation read
+the same IDs, so the order of the opcode table decides nothing. An ID no
+recipe names is reserved. Admission refuses it in a program and in a loaded
+chunk, dispatch answers it with the invalid handler, and no later opcode
+takes it.
 
-Language behavior does not change. Core lowering already handles
-concatenation and exponentiation through library calls, varargs through
-argument packs and affine cleanup through the current cleanup protocol, and
-execution tests cover those paths and the other legacy-only feature
-families. Fixtures that test only language behavior move to the core;
-fixtures that exercise retained compatibility or rejection stay.
+Language behavior does not change. Core lowering handles concatenation and
+exponentiation through library calls, varargs through argument packs and
+affine cleanup through the current cleanup protocol. Signed and unsigned
+integer comparisons are one native operation over exact kinds, and vector
+lanes are native operations of the graph stage, which `graph-vectorize` and
+`gpu-map-kernels` extend.
 
 <!-- task-graph -->
 ```mermaid
@@ -1019,9 +1019,10 @@ A group is ticked once every task under it is.
   - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer's contract belongs to [gpu-kernels](gpu-kernels.md#tasks)' `gpu-map-kernels`, which builds it over the evaluator's graph.
   - `docs/evidence/graph-consumer-contracts/` lists each resume/recovery and retained cache consumer difference and its resolution, and a test per consumer covers each resolved difference.
 - [ ] `cfg-retire-legacy-lowering` Remove the opcodes and handlers only the legacy emitter used (**PHASE**)
-  - Door: one-way: removing legacy-only opcode handlers and admission entries makes the runtime reject images that use those instructions.
-  - Use the [opcode retirement design](#retiring-legacy-opcodes) to remove unused definitions in `vm/opcodes.nupp`, handler cases, admission entries, and graph signatures across their consumers. Regenerate derived tables from their source.
-  - Keep supported archived image decoding and dedicated rejection coverage. Exercise retained fixtures, prove cold self-build and core fixpoint, and verify that the shipped opcode IDs stay fixed.
+  - Door: one-way: the retired IDs stay reserved, so no later opcode takes one and no runtime runs one.
+  - Use the [opcode retirement design](#retiring-legacy-opcodes) to remove the rows nothing live writes from `vm/opcodes.nupp`, with their graph signatures, terminators, macros and dispatch aliases, the graph lowerer and the writer of the old image.
+  - A program and a loaded chunk that name a retired ID are each refused, and a graph refuses a retired operation and a retired terminator.
+  - A cold self-build and the core fixpoint pass, and a test that writes out the 38 shipped opcode IDs passes.
 - [ ] `derived-aot-cold-load` Derive authoritative bytecode in the loader (**PHASE**)
   - The loader derives authoritative bytecode with the same evaluator and policy.
   - A cold load with source and checker state absent derives bytecode, slot maps and PC maps from the persisted graph and catalog that match the compiler's byte for byte.
