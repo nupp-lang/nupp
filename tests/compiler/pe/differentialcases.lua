@@ -840,6 +840,118 @@ return made.value, made.nodes
         expected = "number:37 number:1"
     },
     {
+        -- The same at the module's level, whose initializer makes the closures.
+        name = "materializedByTheModule",
+        prelude = [[
+const build: function(nupp.__MaterializationTestInput): nupp.__MaterializedTest = comptime do
+    return nupp.__materializationTest.factory()
+end
+const made = build({value = 37} as nupp.__MaterializationTestInput)
+]],
+        text = [[
+return made.value, made.nodes
+]],
+        expected = "number:37 number:1"
+    },
+    {
+        -- A struct's last field given a call through a cast, which is one value
+        -- and no list of results.
+        name = "structOfCastCalls",
+        prelude = [[
+cdef function strlen(s: string): uint64
+local struct P
+    x: integer
+end
+local struct Q
+    x: integer
+    y: integer
+end
+cdef struct C
+    x: int32
+    y: float64
+end
+local box: any = {f = function(): ...any return 3, 4 end}
+local top = tostring(P(tonumber("3") as integer).x) .. P(box.f() as integer).x .. P(strlen("abcd") as any).x
+    .. Q(1, box.f() as any as integer).y .. C(1, box.f() as float64).y .. C(box.f() as int32, 1).x
+]],
+        text = [[
+local function f(): string
+    return tostring(P(tonumber("3") as integer).x) .. P(box.f() as integer).x .. P(strlen("abcd") as any).x
+        .. Q(1, box.f() as any as integer).y .. C(1, box.f() as float64).y .. C(box.f() as int32, 1).x
+end
+return top, f()
+]],
+        expected = "string:33433.03 string:33433.03"
+    },
+    {
+        -- A call that may give several results, last in a foreign call: it is
+        -- evaluated once and gives every one, cast or not, and more than the
+        -- function takes raise.
+        name = "foreignCallOfACall",
+        prelude = [[
+cdef function labs(n: int64): int64
+local calls: integer = 0
+local box: any = {f = function(): ...any calls += 1 return -3 end}
+local many: any = {f = function(): ...any calls += 1 return -3, 4 end}
+local out = ""
+for i = 1, 2 do
+    out ..= tostring(labs(box.f())) .. tostring(labs(box.f() as int64))
+end
+out ..= tostring(labs(box.f()))
+]],
+        text = [[
+local function f(...: any): integer
+    for i = 1, 2 do
+        _ = ...
+    end
+    return labs(box.f())
+end
+local function raised(call: function(): any): string
+    local ok, why = pcall(call)
+    return tostring(ok) .. tostring(tostring(why):match("[^:]*$"))
+end
+for i = 1, 2 do
+    out ..= raised(function(): any return labs(many.f()) end)
+end
+return out, f(1), raised(function(): any return labs(many.f() as int64) end), calls
+]],
+        expected = "string:33333false its argument count differsfalse its argument count differs number:3 "
+        .. "string:false its argument count differs number:9"
+    },
+    {
+        -- Owners an expression-bodied function and a switch's value lend, which
+        -- close with the function and with the statement the switch is in.
+        name = "ownersOfExpressions",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    return R(id = id)
+end
+local function use(borrows r: R): integer
+    log[#log + 1] = "u" .. r.id
+    return r.id
+end
+local function note(value: string): string
+    log[#log + 1] = value
+    return value
+end
+]],
+        text = [[
+local short = || -> use(open(3))
+local a = short()
+local b = switch use(open(4)) do case 4 -> note("n4") else -> "other" end
+note(switch use(open(5)) do case 5 -> note("n5") else -> "other" end)
+return a, b, table.concat(log, " ")
+]],
+        expected = "number:3 string:n4 string:u3 c3 u4 n4 c4 u5 n5 n5 c5"
+    },
+    {
         -- vmfornumtest / integerCountersStopBeforeSignedOverflowAndKeepTheirSubtype
         name = "counterOverflow",
         text = [[

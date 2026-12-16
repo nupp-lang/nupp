@@ -107,22 +107,27 @@ end
 
 -- A cast of a call last in a return, an assignment, an argument list or a
 -- table constructor gives every result of the call, as main gives them:
--- the core lowers the call there in its place.
-local function castTails(node: any): nil
+-- the core lowers the call there in its place. A construction from fields has
+-- no such list: each field takes one value, from the expression the checker
+-- bound to it.
+local function castTails(node: any, fields: any?): nil
     if type(node) ~= "table" or cst.isToken(node) then
         return
     end
     local kind = node.kind
     if kind == "returnStmt" or kind == "localStmt" or kind == "assignStmt" or kind == "args" then
-        uncastLast(node.exprs, nil)
+        if node ~= fields then
+            uncastLast(node.exprs, nil)
+        end
     elseif kind == "tableExpr" then
         local fields = node.fields or {}
         if #fields > 0 and fields[#fields].kind == "fieldItem" then
             uncastLast(fields, "value")
         end
     end
+    local bound = node.recordFields ~= nil and node.args or nil
     for _, child in ipairs(node) do
-        castTails(child)
+        castTails(child, bound)
     end
 end
 

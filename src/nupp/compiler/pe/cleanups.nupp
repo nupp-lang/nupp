@@ -271,8 +271,8 @@ local function unsupported(node: any, conditional: boolean, unit: boolean?): str
     return nil
 end
 
--- The blocks owner `owner`'s body runs: a function's one, or each block of a
--- module's chunk; nil for any other body.
+-- What owner `owner`'s body runs: a function's block, the expression `|x| -> e`
+-- returns, or each block of a module's chunk; nil for any other body.
 local function bodyBlocks(owner: any): {any}?
     local body = owner.body
     if owner.kind == "module" and body ~= nil and body.blocks ~= nil then
@@ -282,6 +282,9 @@ local function bodyBlocks(owner: any): {any}?
             end
         end
         return body.blocks
+    end
+    if body ~= nil and body.kind == "shortfn" and body.expr ~= nil then
+        return {body.expr}
     end
     local top = body and body.body
     if top == nil or top.kind ~= "block" then
@@ -303,6 +306,10 @@ export function refusal(p: any, owner: any, unit: boolean?): string?
     end
     -- The arms of each `switch` that gives an owner.
     local arms: {[any]: boolean} = {}
+    -- What an optional read or call evaluates only where its receiver is
+    -- present: a key, or arguments. An optional target's are a statement's own.
+    local guarded: {[any]: boolean} = {}
+    local targets: {[any]: boolean} = {}
     local walk: function(any, boolean): string?
     walk = function(node: any, conditional: boolean): string?
         if type(node) ~= "table" or cst.isToken(node) then
@@ -330,6 +337,15 @@ export function refusal(p: any, owner: any, unit: boolean?): string?
                 arms[node.elseCase] = true
             end
         end
+        if kind == "assignStmt" or kind == "compoundAssign" then
+            for _, target in ipairs(node.targets or {node.target}) do
+                targets[target] = true
+            end
+        elseif kind == "safeBracket" and not targets[node] then
+            guarded[node.expr] = true
+        elseif kind == "safeCall" or kind == "methodCall" and (node.safeObj or node.safeMethod) then
+            guarded[node.args] = true
+        end
         if kind == "block" then
             inner = false
         elseif kind == "binop" and LOGICAL[node.op and coreform.operator(node) or ""]
@@ -344,8 +360,10 @@ export function refusal(p: any, owner: any, unit: boolean?): string?
             -- What an arm of such a switch gives is not conditional: its
             -- owner passes to the switch's value and its other temporaries
             -- are released as the arm ends.
+            -- Nor is what a switch tests, which is evaluated first.
             local given = arms[node] and (child == node.expr or child == node.body)
-            local why = walk(child, inner and not given)
+                or kind == "switchExpr" and child == node.selector and not conditional
+            local why = walk(child, guarded[child] or inner and not given)
             if why ~= nil then
                 return why
             end

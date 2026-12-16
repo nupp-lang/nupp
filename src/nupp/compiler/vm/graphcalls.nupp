@@ -250,10 +250,10 @@ local function checkedresultpacks(signature: any): {any}
     )
     local seen = {}
     for _, arm in ipairs(pack.alternatives) do
-        assert(
-            type(arm) == "table" and arm ~= pack and not arm.alternatives and not arm.tail,
-            "result alternatives require closed arms"
-        )
+        assert(type(arm) == "table" and arm ~= pack and not arm.alternatives, "result alternatives require closed arms")
+        if arm.tail then
+            error("tagged graph: unsupported: results that are one of several lists, one of them open", 0)
+        end
         assert(not seen[arm], "duplicate result alternative")
         seen[arm] = true
     end
@@ -728,10 +728,10 @@ export function checkcontract(contract: any): nil
         if not spread then
             invokeScalar(argument.inferredType)
         end
-        assert(
-            (argument.kind ~= "vararg" or spread) and argument.kind ~= "namedArg" and argument.kind ~= "pluckArg",
-            "invoke argument expansion is unsupported"
-        )
+        if argument.kind == "vararg" and not spread then
+            error("tagged graph: unsupported: `...` among other arguments of a call", 0)
+        end
+        assert(argument.kind ~= "namedArg" and argument.kind ~= "pluckArg", "invoke argument expansion is unsupported")
     end
     nativeContract(contract.effects, {
         mayCollect = true,
@@ -1183,7 +1183,8 @@ end
 -- Whether `call` gives its last argument the last parameter of the function
 -- it calls and none past it: a declared function nothing assigns again, which
 -- takes no `...` and as many parameters as the call has arguments. The last
--- argument's results past its first would be dropped, so it gives only that.
+-- argument's results past its first would be dropped, so it gives only that. A
+-- C function drops none: a call that gives it more than it takes raises.
 local function fillsParameters(call: any): boolean
     if call == nil or call.kind ~= "call" or call.obj == nil or call.obj.kind ~= "name" then
         return false
@@ -1195,7 +1196,11 @@ local function fillsParameters(call: any): boolean
     local called = call.calleeType or call.signatureType
     local exprs = call.args and call.args.exprs or {}
 
-    return called ~= nil and called.tag == "func" and not called.vararg and #exprs == #called.params
+    return called ~= nil
+        and called.tag == "func"
+        and not called.foreign
+        and not called.vararg
+        and #exprs == #called.params
 end
 
 -- Indexing a fresh table never consults the builtin string metatable.

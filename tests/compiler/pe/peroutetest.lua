@@ -258,6 +258,36 @@ print(buffer.size)
         "cannot compile the top level of module `perouteeffects`: "
         .. "unsupported annotation @effects of this statement at perouteeffects.nupp:2:1"
     )
+    test.eq(
+        refused(
+            "local function g(a: any, b: any): any\n    return a\nend\nlocal function f(...: any): any\n    return g(..., 1)\nend\nreturn f",
+            "perouteamong"
+        ),
+        "cannot compile function `f`: unsupported: `...` among other arguments of a call at perouteamong.nupp:5:12"
+    )
+    -- What an optional call is given is made only where its callee is present.
+    test.eq(
+        refused(
+            [[
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+end
+local function open(): affine(R, close)
+    return R(id = 1)
+end
+local function use(borrows r: R): integer
+    return r.id
+end
+local t: any = {f = print}
+t.f?.(use(open()))
+]],
+            "perouteoptional"
+        ),
+        "cannot compile the top level of module `perouteoptional`: unsupported function that acquires cleanups: "
+        .. "owning temporary in a condition at perouteoptional.nupp:13:11"
+    )
 end
 
 -- The message for each way an owner is refused: by the core form or the

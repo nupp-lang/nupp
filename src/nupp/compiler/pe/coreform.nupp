@@ -2185,11 +2185,14 @@ local function declareUnnumbered(st: any, root: any, found: {[any]: boolean}): b
             return
         end
         local kind = node.kind
-        if kind == "comptimeExpr"
-            or kind == "satisfiesDecl"
-            or node.foreignAnnotation == true
-            or graph.erased(node)
-        then
+        if kind == "comptimeExpr" then
+            -- The closures of one that stands for code are the program's.
+            local made = st.materializations and st.materializations[node]
+            for _, closure in ipairs(made and made.closures or {}) do
+                walk(closure, parent)
+            end
+            return
+        elseif kind == "satisfiesDecl" or node.foreignAnnotation == true or graph.erased(node) then
             return
         end
         local body = cst.FUNCTION_DECLARATIONS[kind] and (kind == "shortfn" and node or node.body) or nil

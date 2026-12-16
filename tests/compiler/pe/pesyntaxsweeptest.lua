@@ -1,0 +1,259 @@
+-- Every kind of operand where every construct takes one, and every kind of
+-- statement in every kind of block (`syntaxsweep.lua`): each pair the checker
+-- takes compiles, and an operand that is its class's plain value answers as a
+-- name of that value does there. A run holds a slice of the pairs, so every
+-- operand, place, statement, block and surrounding is in it; the whole product
+-- is `NUPP_SYNTAX_SWEEP=all`, which takes hours.
+local test = require("assert")
+local corechunk = require("nupp.compiler.vm.corechunk")
+local parser = require("nupp.compiler.syntax.parser")
+local checker = require("nupp.compiler.check")
+local M = {}
+
+local sweep = dofile(require("helpers.paths").tests .. "/compiler/pe/syntaxsweep.lua")
+local NAME = "main.nupp"
+
+-- What the evaluator does not build yet, by what the refusal says.
+local UNSUPPORTED = {
+    "owning temporary in a condition",
+    -- `pcall` of a function literal whose closure takes an owner of it.
+    "a transfer of an owner the function does not hold",
+    "a type test against tarray"
+}
+
+-- The environment modules are checked in is made by the first compile.
+assert(corechunk.compileProgram("return 1\n", NAME, "@" .. NAME, "main"))
+
+-- The first line of `entries`' program each error of the checker names, as
+-- the entries it refuses.
+local function rejected(text, first)
+    local found = {}
+    local tree = parser.parse(text, NAME)
+    local errors = tree.errors
+    if #errors == 0 then
+        errors = checker.check(tree, NAME, corechunk.environmentInUse(), {
+            moduleName = "main",
+            strict = false,
+            lints = {["unused-binding"] = "off"}
+        })
+    end
+    for _, problem in ipairs(errors) do
+        if problem.severity == nil or problem.severity == "error" then
+            found[problem.line - first + 1] = problem.msg or problem.message
+        end
+    end
+
+    return found
+end
+
+-- The most entries a program holds.
+local MOST = 120
+local answers
+
+-- What each of `entries` says in `surrounding`, by position: text, `false` for
+-- one the checker refuses. Adds what does not compile to `refused`.
+function answers(entries, surrounding, class, refused)
+    if #entries > MOST then
+        -- A function holds a bounded number of blocks.
+        local said = answers({table.unpack(entries, 1, MOST)}, surrounding, class, refused)
+        local rest = answers({table.unpack(entries, MOST + 1)}, surrounding, class, refused)
+        for index, what in pairs(rest) do
+            said[index + MOST] = what
+        end
+        return said
+    end
+    local kept, said = {}, {}
+    for index, entry in ipairs(entries) do
+        kept[index] = {entry = entry, at = index, code = entry.code}
+    end
+    while #kept > 0 do
+        local text, first = sweep.program(kept, surrounding, class)
+        local gone = rejected(text, first)
+        local bytes, problem = nil, nil
+        if next(gone) == nil then
+            bytes, problem = corechunk.compileProgram(text, NAME, "@" .. NAME, "main")
+            if not bytes then
+                local line = nil
+                for named in tostring(problem):gmatch("main%.nupp:(%d+)") do
+                    line = tonumber(named)
+                end
+                local at = line and line - first + 1
+                assert(kept[at], "a program of the sweep does not compile: " .. tostring(problem))
+                gone[at] = problem
+                refused[#refused + 1] = {entry = kept[at].entry, problem = tostring(problem)}
+            end
+        end
+        if bytes then
+            local at, ended, real = nil, false, print
+            rawset(_G, "print", function(value)
+                local number = tostring(value):match("^#(%d+)$")
+                if number then
+                    at = kept[tonumber(number)].at
+                    said[at] = said[at] or ""
+                elseif value == "#end" then
+                    ended = true
+                else
+                    said[at] = said[at] .. tostring(value) .. ";"
+                end
+            end)
+            local ok, why = pcall(load, bytes, "@" .. NAME, "b")
+            rawset(_G, "print", real)
+            if ok and ended then
+                return said
+            end
+            -- An operand of another value than its class's may raise there.
+            local stopped = at and entries[at]
+            assert(
+                stopped and stopped.differs,
+                "a program of the sweep stops at " .. tostring(stopped and stopped.name) .. ": " .. tostring(why)
+            )
+            for index, entry in ipairs(kept) do
+                said[entry.at] = nil
+                gone[index] = entry.at == at and "raises" or nil
+            end
+        end
+        local left = {}
+        for index, entry in ipairs(kept) do
+            if gone[index] then
+                said[entry.at] = false
+            else
+                left[#left + 1] = entry
+            end
+        end
+        if #left == #kept then
+            local line, problem = next(gone)
+            error("the checker refuses the sweep at line " .. line + first - 1 .. ": " .. problem .. "\n" .. text)
+        end
+        kept = left
+    end
+
+    return said
+end
+
+-- Fails for each of `refused` that is not `UNSUPPORTED`, and for each of
+-- `differing`.
+local function report(refused, differing)
+    for _, item in ipairs(refused) do
+        local known = false
+        for _, reason in ipairs(UNSUPPORTED) do
+            known = known or item.problem:find(reason, 1, true) ~= nil
+        end
+        if not known then
+            differing[#differing + 1] = item.entry.name .. " (" .. item.entry.code .. "): " .. item.problem
+        end
+    end
+    test.eq(#differing, 0, table.concat(differing, "\n"))
+end
+
+local ALL = os.getenv("NUPP_SYNTAX_SWEEP") == "all"
+
+-- The slice of class `className`'s pairs in `surrounding`: one operand in
+-- `stride` of each place in `spread`, another in each place and surrounding.
+local function operandsAnswerAlike(className, surroundings, spread, stride)
+    local refused, differing, tried = {}, {}, 0
+    for s, surrounding in ipairs(sweep.SURROUNDINGS) do
+        if ALL or surroundings[surrounding[1]] then
+            local entries, class = {}, sweep.CLASSES[className]
+            for g, group in ipairs(sweep.groups()) do
+                if group.className == className and not group.odd and (ALL or (g + s) % spread == 0) then
+                    local plain = nil
+                    for o, entry in ipairs(group.entries) do
+                        local named = entry.name == "name"
+                        if (named or ALL or (o + g // spread + s) % stride == 0)
+                            and not entry.leaves
+                            and (not entry.varargs or surrounding.varargs)
+                        then
+                            entry.group = group
+                            entries[#entries + 1] = entry
+                            plain = named and #entries or plain
+                        end
+                    end
+                    for _, entry in ipairs(group.entries) do
+                        entry.plain = plain
+                    end
+                end
+            end
+            local said = answers(entries, surrounding, class, refused)
+            for index, entry in ipairs(entries) do
+                local place = entry.group.name
+                if said[index] then
+                    tried = tried + 1
+                    local expected = said[entry.plain]
+                    if expected and not entry.differs and said[index] ~= expected then
+                        differing[
+                            #differing + 1
+                        ] = ("%s in %s @%s: %s for %s"):format(entry.name, place, surrounding[1], said[index], expected)
+                    end
+                end
+            end
+        end
+    end
+    report(refused, differing)
+
+    return tried
+end
+
+-- Integers, in three surroundings.
+function M.integersAnswerAlikeWhereverTheyStand()
+    local tried = operandsAnswerAlike("int", {top = true, topLoop = true, ["function"] = true}, 6, 24)
+    assert(tried > 250, "the slice holds " .. tried .. " pairs")
+end
+
+-- Every other class of value, in one surrounding each.
+function M.otherValuesAnswerAlikeWhereverTheyStand()
+    local tried = 0
+    for className, surrounding in pairs({
+        num = "module",
+        str = "functionLoop",
+        bool = "afterReturn",
+        rec = "arm",
+        tab = "top",
+        fn = "function"
+    }) do
+        tried = tried + operandsAnswerAlike(className, {[surrounding] = true}, 8, 24)
+    end
+    assert(tried > 300, "the slice holds " .. tried .. " pairs")
+end
+
+-- A third of the kinds of statement in each kind of block, another in the next,
+-- say what they do alone.
+function M.statementsSayTheSameInEveryBlock()
+    local refused, differing, tried = {}, {}, 0
+    local class, alone = sweep.CLASSES.int, nil
+    local slices = {}
+    for g, group in ipairs(sweep.groups()) do
+        if group.statements then
+            alone = alone or answers(group.entries, sweep.SURROUNDINGS[1], class, refused)
+            for s, surrounding in ipairs(sweep.SURROUNDINGS) do
+                if ALL or s == g % #sweep.SURROUNDINGS + 1 then
+                    slices[surrounding] = slices[surrounding] or {}
+                    for index, entry in ipairs(group.entries) do
+                        if ALL or (index + g) % 3 == 0 then
+                            entry.group, entry.alone = group, alone[index]
+                            table.insert(slices[surrounding], entry)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for surrounding, entries in pairs(slices) do
+        local said = answers(entries, surrounding, class, refused)
+        for index, entry in ipairs(entries) do
+            if said[index] and entry.alone then
+                tried = tried + 1
+                if not said[index]:find(entry.alone, 1, true) then
+                    differing[
+                        #differing + 1
+                    ] = (
+                        "%s in %s @%s: %s for %s"
+                    ):format(entry.name, entry.group.name, surrounding[1], said[index], entry.alone)
+                end
+            end
+        end
+    end
+    report(refused, differing)
+    assert(tried > 300, "the slice holds " .. tried .. " pairs")
+end
+
+return M

@@ -2485,8 +2485,9 @@ local function guestSequence(ev: any, e: any): any
         guarded = builder.select(b, truth(ev, e, lift(ev, e, K(true))))
         builder.arm(b, guarded, 1)
     end
-    -- An or-exit's temporaries are the statement's it stands in.
-    exec(ev, e.stats, 1, e.node ~= nil and e.node.kind == "orExitExpr")
+    -- An or-exit's temporaries are the statement's it stands in, and so are
+    -- those of what a `switch` tests; its arms are blocks of their own.
+    exec(ev, e.stats, 1, e.node ~= nil and (e.node.kind == "orExitExpr" or e.node.kind == "switchExpr"))
     if ev.signal ~= nil then
         return refuse(ev, e, "expression among other operands that leaves a loop run now")
     elseif guarded ~= nil then
@@ -4082,7 +4083,8 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
                 -- An optional call or a log site, made for its effect.
                 guest.lower(ev, "statementCall", made.node)
             else
-                evalList(ev, {value})
+                -- What `_ = e` keeps nothing of, one value of `...` too.
+                eval(ev, value)
             end
         elseif kind == "eval" then
             ev.statement = s.value
