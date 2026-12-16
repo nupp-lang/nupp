@@ -531,8 +531,8 @@
     {"id": "unit:bufferviewunits:spill", "status": "pass", "source": "56e92d29cf5f2be3031d80c554bd039d11c5685c9317716b169ffa89dfa3b988"},
     {"id": "unit:builderlandingunits:normal", "status": "pass", "source": "77016dbc49615d58dc3e234d84779a90fd87efad1b1dbdc62ad8dfb21f5cda6f"},
     {"id": "unit:builderlandingunits:spill", "status": "pass", "source": "77016dbc49615d58dc3e234d84779a90fd87efad1b1dbdc62ad8dfb21f5cda6f"},
-    {"id": "unit:builderunits:normal", "status": "pass", "source": "86507727d029db14866487eb2f13f44494fd8715b0fcb165c4ae7f6366404c11"},
-    {"id": "unit:builderunits:spill", "status": "pass", "source": "86507727d029db14866487eb2f13f44494fd8715b0fcb165c4ae7f6366404c11"},
+    {"id": "unit:builderunits:normal", "status": "pass", "source": "509da3a1db3ac2fa97862d433da6235341a2da197a40279408192fa9103c3b20"},
+    {"id": "unit:builderunits:spill", "status": "pass", "source": "509da3a1db3ac2fa97862d433da6235341a2da197a40279408192fa9103c3b20"},
     {"id": "unit:collectorunits:normal", "status": "pass", "source": "8636692db5a1cd2b3e4c72d230d36bb3e312057344739a7269116a22b41047f5"},
     {"id": "unit:collectorunits:spill", "status": "pass", "source": "8636692db5a1cd2b3e4c72d230d36bb3e312057344739a7269116a22b41047f5"},
     {"id": "unit:entropyunits:normal", "status": "pass", "source": "84f378a0c13ec3f2ddd177a438d5801233c54f4caffa2135e076fec9e21fbbb6"},
@@ -599,16 +599,8 @@
     {"id": "unit:systemunits:spill", "status": "pass", "source": "68f11555d9de6be9c3795faef6a27a1837f249b9e73778faf4b49bf19dce229d"},
     {"id": "unit:tablekeyunits:normal", "status": "pass", "source": "4944dedf6d3623e7068cfc8be072cabc400efbc125c5319148f4dc07c5193e2b"},
     {"id": "unit:tablekeyunits:spill", "status": "pass", "source": "4944dedf6d3623e7068cfc8be072cabc400efbc125c5319148f4dc07c5193e2b"},
-    {"id": "unit:tableunits:normal", "status": "fail", "owner": "nr-value-conformance", "source": "7953135dff00bcef00e83c361658b6750b3b3f45f052f0d81b7b08bbac4456f9", "failures": [
-      "bridge traversal(100): expected 198001191901, got 198001191900 (error 0)",
-      "bridge traversal(1000): expected 1998030009901, got 1998030009900 (error 0)",
-      "bridge traversal(5): expected 8000040501, got 8000040500 (error 0)"
-    ]},
-    {"id": "unit:tableunits:spill", "status": "fail", "owner": "nr-value-conformance", "source": "7953135dff00bcef00e83c361658b6750b3b3f45f052f0d81b7b08bbac4456f9", "failures": [
-      "bridge traversal(100): expected 198001191901, got 198001191900 (error 0)",
-      "bridge traversal(1000): expected 1998030009901, got 1998030009900 (error 0)",
-      "bridge traversal(5): expected 8000040501, got 8000040500 (error 0)"
-    ]},
+    {"id": "unit:tableunits:normal", "status": "pass", "source": "163c9f627d0d70195ccfc8a00917a790de9f43cf38bcea101c175abce51c3d83"},
+    {"id": "unit:tableunits:spill", "status": "pass", "source": "163c9f627d0d70195ccfc8a00917a790de9f43cf38bcea101c175abce51c3d83"},
     {"id": "unit:ticketcloseunits:normal", "status": "pass", "source": "81faccfa08f51a6be6ea33b1a88900f058082d56054c2a4974dd9faf823728a6"},
     {"id": "unit:ticketcloseunits:spill", "status": "pass", "source": "81faccfa08f51a6be6ea33b1a88900f058082d56054c2a4974dd9faf823728a6"},
     {"id": "unit:ticketfaultunits:normal", "status": "pass", "source": "3c820451a1de6ecf4afca3c17f92be77c7a549ab5d0e889b2aa5085a73c9189c"},
