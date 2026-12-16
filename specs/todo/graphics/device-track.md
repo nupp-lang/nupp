@@ -22,9 +22,9 @@ graph TD
     device_sdl_linux_build["device-sdl-linux-build Build the Linux SDL3 library in a provisioning job"]
   end
   subgraph phase_device_sdl_runtime["device-sdl-runtime Bind SDL3 and build the SDL runtime module"]
+    device_sdl_linux_publish["device-sdl-linux-publish Publish the Linux SDL3 library and pin it"]
     device_sdl_bindings["device-sdl-bindings Declare the SDL3 cdef bindings with an ABI probe"]
     device_sdl_pump["device-sdl-pump Build the SDL runtime module and the lifecycle keeper"]
-    device_sdl_linux_publish["device-sdl-linux-publish Publish the Linux SDL3 library and pin it"]
   end
   subgraph phase_device_minimal_window["device-minimal-window Build the minimal io.window on SDL3"]
     device_window_frames["device-window-frames Add io.window with the deterministic test provider"]
@@ -39,10 +39,10 @@ graph TD
   end
   spec_device_pads_audio[["spec device-pads-audio"]]
   device_sdl_pin --> device_sdl_linux_build
-  device_sdl_linux_build --> device_sdl_bindings
+  device_sdl_linux_build --> device_sdl_linux_publish
+  device_sdl_linux_publish --> device_sdl_bindings
   device_sdl_bindings --> device_sdl_pump
-  device_sdl_pump --> device_sdl_linux_publish
-  device_sdl_linux_publish --> device_window_frames
+  device_sdl_pump --> device_window_frames
   device_window_frames --> device_surface_registry
   device_surface_registry --> device_window_sdl
   device_window_sdl --> device_window_run
@@ -107,6 +107,9 @@ These milestones have no tasks yet:
     - The job's output lists the Linux run-time library set the built library loads: the X11, Wayland and decoration libraries.
     - The fetch script never invokes a C compiler or CMake, and a test shows it refuses a Linux archive whose digest differs from the pin.
 - [ ] `device-sdl-runtime` Bind SDL3 and build the SDL runtime module (**PHASE**)
+  - [x] `device-sdl-linux-publish` Publish the Linux SDL3 library and pin it (**MANUAL**)
+    - Door: one-way: publishes the release asset the SDL3 pins file names for Linux.
+    - The SDL3 pins file names, for each Linux target, the URL and SHA-256 of the archive the provisioning job built, and the fetch script installs it on a Linux host after verifying the digest.
   - [x] `device-sdl-bindings` Declare the SDL3 `cdef` bindings with an ABI probe
     - A runtime provider module declares a checked `cdef` function or struct for every SDL3 function, event and layout that the SDL runtime module and the minimal window use.
     - An ABI probe, as `tests/fixtures/wgpu/abi.c` is for wgpu-native, prints every declared layout, and a conformance check holds each to the pinned headers on macOS, Windows and Linux.
@@ -115,9 +118,6 @@ These milestones have no tasks yet:
     - One internal module owns per-subsystem initialization through `SDL_InitSubSystem`, the main-thread pump, and the routing of each drained event to the source of the module it belongs to.
     - A test initializes the events subsystem with no video subsystem, pumps, and routes a pushed event to a registered source.
     - The C bridge has a keeper with SDL3's event watch signature that sets one atomic flag for each of the terminating, low-memory and entering-background events and does nothing else, and a test shows the driver reads a set flag at its next drain.
-  - [ ] `device-sdl-linux-publish` Publish the Linux SDL3 library and pin it (**MANUAL**)
-    - Door: one-way: publishes the release asset the SDL3 pins file names for Linux.
-    - The SDL3 pins file names, for each Linux target, the URL and SHA-256 of the archive the provisioning job built, and the fetch script installs it on a Linux host after verifying the digest.
 - [ ] `device-minimal-window` Build the minimal `io.window` on SDL3 (**PHASE**)
   - [ ] `device-window-frames` Add `io.window` with the deterministic test provider
     - Door: one-way: adds the public `io.window` module with `open`, `OpenOptions`, `Window`, `nextFrame`, `frames` and `close`, as the window design gives them.
