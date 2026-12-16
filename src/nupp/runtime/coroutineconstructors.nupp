@@ -15,13 +15,16 @@ local function unwrap(ok: boolean, ...: any): ...any
     return ...
 end
 
-export function wrap<A..., R...>(body: function(A...): R...): function(A...): R...
-    local co = create(body)
-    const resumes = function(...: any): ...any
-        return unwrap(resume(co, ...))
+local function resuming(co: thread?): any
+    return function(...: any): ...any
+        return unwrap(resume(co as thread, ...))
     end
-    -- A call that gives `resumes` an owner asks the core whether `co` can run.
-    calls.setdata(resumes, co)
+end
 
-    return resumes as function(A...): R...
+-- A call that gives a wrapped coroutine an owner asks the core whether it can
+-- run, and the core knows the function by its code.
+calls.setdata(resuming(nil), nil)
+
+export function wrap<A..., R...>(body: function(A...): R...): function(A...): R...
+    return resuming(create(body)) as function(A...): R...
 end

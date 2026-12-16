@@ -973,8 +973,8 @@ local grouprows: {Group} = {
         -- its park answered with a value; parking the running task; the
         -- running task; a task's record, and setting it; the monotonic clock
         -- in milliseconds; waiting some milliseconds; and installing the
-        -- threads' shared metatable and the function closing a task. The
-        -- record of a function is the coroutine it wraps, which is only set.
+        -- threads' shared metatable and the function closing a task. Setting
+        -- a function's record says it is one `coroutine.wrap` answers.
         name = "TASK",
         call = "TASKS",
         modules = {"taskcalls"},

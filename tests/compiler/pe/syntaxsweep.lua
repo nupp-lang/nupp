@@ -512,6 +512,11 @@ M.STATEMENTS = {
     {"ownerProtected", "say(pcall(consume, open(1)))"},
     {"ownerProtectedRaise", "local o = open(1) say(pcall(spoil, o))"},
     {"ownerTakenRaise", "say(pcall(function(): any return spoil(open(1)) end))"},
+    {"ownerWrapped", "local w = coroutine.wrap(consume) say(w(open(1)))"},
+    {
+        "ownerWrappedDead",
+        "local w = coroutine.wrap(consume) w(open(1)) for k = 2, 3 do local o = open(k) say((pcall(function(): any return w(o) end))) end"
+    },
     {"ownerInLoop", "for k = 1, 2 do local o = open(k) if k == 1 then continue end say(o.id) end"},
     {"ownerCaptured", "local o = open(1) local c = function(): nil takes (o) say(o.id) end c()"},
     {"ownerPassed", "goto past ::past:: local n = use(open(1)) + use(open(2)) say(n)"},

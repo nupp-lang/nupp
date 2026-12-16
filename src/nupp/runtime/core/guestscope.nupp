@@ -192,6 +192,9 @@ export struct Services
     replaykey: uint64
     replayvalue: uint64
     libraryanswer: uint64
+    -- The catalog function every function of `coroutine.wrap` calls, plus one,
+    -- or 0 until the module defining it runs (`threads.setdata`).
+    wrapping: uint64
     -- What the collector's oracle found wrong, kept when the heap closes.
     oraclefailures: uint64
     -- The entry's storage, when open mapped it, and its frame pool: their
@@ -462,6 +465,7 @@ local function initializeHeap(
         native.store64(services, native.fieldOffset<Services>("replaykey"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("replayvalue"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("libraryanswer"), 0ULL)
+        native.store64(services, native.fieldOffset<Services>("wrapping"), 0ULL)
         collector.register(
             h,
             native.address(native.offset(services, native.fieldOffset<Services>("running"))),

@@ -73,10 +73,6 @@ export struct Thread
     -- metamethod: what the thread yields answers it, and the call runs
     -- again.
     resumerlibrary: uint64
-    -- The function `coroutine.wrap` answers for this thread, which holds it, or
-    -- 0: only compared with a function at hand, so the collector does not read
-    -- it.
-    wrapper: uint64
     mark: arena.Mark
     state: frames.State
     stacks: frames.DataStacks
@@ -278,11 +274,10 @@ end
 export function setdata(ctx: voidptr, value: uint64, record: uint64): nil
     local t = bodyof(value)
     if t == 0ULL then
-        -- A function's record is the thread it holds and resumes.
-        local held = bodyof(record)
-        if held ~= 0ULL then
-            native.store64(native.pointer(held), native.fieldOffset<Thread>("wrapper"), value)
-        end
+        -- A function of `coroutine.wrap`: each has the same code, so one a
+        -- snapshot restored is known too.
+        local services = guestscope.scopeof(ctx)
+        native.store64(services, native.fieldOffset<guestscope.Services>("wrapping"), target(value))
         return
     end
     @unsafe do
@@ -429,14 +424,12 @@ export function checkpointMain(ctx: voidptr): uint64
 end
 
 -- The thread a call of `value` resumes, or 0 for any other value.
-local function resumedby(value: uint64): uint64
+local function resumedby(ctx: voidptr, value: uint64): uint64
     local thread = wrapped(value)
+    local called = target(value)
     if thread ~= 0ULL
-        or value & values.TAG_MASK ~= values.TAG_OBJ
-        or value & values.PAYLOAD == 0ULL
-        or native.word(
-            native.load8(native.pointer(value & values.PAYLOAD), native.fieldOffset<heap.Header>("kind"))
-        ) ~= heap.KIND_CLOSURE
+        or called == 0ULL
+        or called ~= native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("wrapping"))
     then
         return thread
     end
@@ -450,8 +443,7 @@ local function resumedby(value: uint64): uint64
             local cell = native.pointer(held & values.PAYLOAD)
             held = native.load64(native.loadPointer(cell, native.fieldOffset<heap.Header>("auxPtr")), 0)
         end
-        local t = bodyof(held)
-        if t ~= 0ULL and native.load64(native.pointer(t), native.fieldOffset<Thread>("wrapper")) == value then
+        if bodyof(held) ~= 0ULL then
             return held
         end
         at = at + 1ULL
@@ -462,12 +454,12 @@ end
 
 -- Whether a resume of thread `value`, or a call of the function it is, gets to
 -- run it. A wrapped function's thread may itself start by calling one.
-export function enters(value: uint64): uint64
+export function enters(ctx: voidptr, value: uint64): uint64
     local at = value
     while true do
         local thread = at
         if bodyof(at) == 0ULL then
-            thread = resumedby(at)
+            thread = resumedby(ctx, at)
             if thread == 0ULL then
                 return values.TRUE
             end
@@ -1984,7 +1976,7 @@ export function call(ctx: voidptr, id: uint64, a: uint64, b: uint64): uint64
 
         return create(ctx, a, b, 0ULL)
     elseif id == librarycalls.COROUTINE_STATUS and b == values.TRUE then
-        return enters(a)
+        return enters(ctx, a)
     elseif id == librarycalls.COROUTINE_STATUS then
         return status(ctx, a)
     elseif id == librarycalls.COROUTINE_WRAP then
