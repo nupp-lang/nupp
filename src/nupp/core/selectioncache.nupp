@@ -8,12 +8,14 @@ module nupp.core.selectioncache
 -- running the producer, the content of every file under the trees the guest project
 -- reads its modules from (which holds the producer, the runtime, the cases and the
 -- generators of the generated ones), the compiler part of the runtime kernels' keys
--- (`nupp.core.kernelcompiler`, pinned or not), and the case, mode, scratch capacity and
--- build kind. Nothing is kept or reused while a variable asks the lowering to report as
--- it goes, since a hit would skip the report.
+-- (`nupp.core.kernelcompiler`, pinned or not), the runtime its code is derived for
+-- (`nupp.compiler.vm.coretarget`), and the case, mode, scratch capacity and build kind.
+-- Nothing is kept or reused while a variable asks the lowering to report as it goes,
+-- since a hit would skip the report.
 local sharedcache = require("nupp.core.sharedcache")
 local kernelcompiler = require("nupp.core.kernelcompiler")
 local fingerprint = require("nupp.compiler.project.fingerprint")
+local coretarget = require("nupp.compiler.vm.coretarget")
 
 -- Use the same data codecs as the module pieces. The core carries the plain
 -- codec rather than the VM's persist module.
@@ -103,7 +105,9 @@ local function keyOf(root: string, parts: {string}): string?
         return nil
     end
 
-    return contentDigest(common .. "\0" .. table.concat(parts, "\0")) .. ".bin"
+    local target = coretarget.cacheInput(contentDigest)
+
+    return contentDigest(common .. "\0" .. target .. "\0" .. table.concat(parts, "\0")) .. ".bin"
 end
 
 -- Two values that are the same data, numbers by their subtype too: what a
