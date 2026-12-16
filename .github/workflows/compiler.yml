@@ -1460,13 +1460,40 @@ jobs:
           --part ${{ matrix.shard }}/${{ matrix.shards }} --jobs ${{ matrix.jobs }}
           ${{ matrix.select }}
 
+      # A leg that failed saves what it compiled too: a selection is keyed by
+      # its inputs and kept before its program runs, so a failing check says
+      # nothing against it. An entry is renamed into place whole and sealed, so
+      # a harness its watchdog killed leaves at most an aside file, dropped here.
+      - name: Drop unfinished guest selections
+        if: ${{ !cancelled() && matrix.kind == 'core' }}
+        shell: bash
+        run: |
+          mkdir -p ~/.cache/nupp/programs
+          find ~/.cache/nupp/programs -name '.part-*' -type f -delete
+          du -sh ~/.cache/nupp/programs
+
       - name: Save compiled macOS guest selections
-        if: matrix.kind == 'core' && steps.guest-selections.outputs.cache-hit != 'true'
+        if: >-
+          ${{ !cancelled() && matrix.kind == 'core'
+          && steps.guest-selections.outcome == 'success'
+          && steps.guest-selections.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
           path: ~/.cache/nupp/programs
           key: ${{ steps.guest-selections.outputs.cache-primary-key }}
+
+      # What tests/core/guests/costs.json is refreshed from.
+      - name: Upload what each core guest cost
+        continue-on-error: true
+        if: ${{ !cancelled() && matrix.kind == 'core' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-guest-costs-${{ matrix.id }}
+          path: build/core-acceptance/costs.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
 
       - name: Save core guest diagnostics
         continue-on-error: true
@@ -1700,6 +1727,11 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
+      # An account runs five macOS jobs at once, and a nightly that holds all
+      # five leaves a merge group's smoke test waiting for an hour or more. The
+      # nightly's only other macOS job is `build-macos`, which every leg waits
+      # on, so it never adds a fifth.
+      max-parallel: ${{ github.event_name == 'schedule' && 4 || 256 }}
       matrix:
         include: ${{ fromJSON(needs.classify.outputs.macos-legs) }}
     steps: *leg-steps
