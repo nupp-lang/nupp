@@ -103,9 +103,9 @@ inlines through prefixed hidden variables, and rolls back speculative
 emission. The architecture below replaces each of those.
 
 Three parts of the spike carry over. Its differential harness,
-`compare.nupp`, lowers checked source through both `functiongraph` and the
-evaluator, verifies both graphs, runs them and compares them with
-interpretation: it is the migration gate below, already working. Its two
+`compare.nupp`, lowered checked source through both `functiongraph` and the
+evaluator, verified both graphs, ran them and compared them with
+interpretation: it was the gate each construct passed to move. Its two
 fixtures and their recorded sizes and instruction counts are the starting
 corpus and baseline for the scalar semantics. Its evaluation rules are
 correct and the new layers reproduce them: compute when every input is
@@ -634,7 +634,8 @@ current speeds.
   failures to committed regression cases.
 - An oracle independent of the evaluator guards against a wrong rule that
   interpretation and compilation share: reference Lua 5.5 for the Lua subset,
-  and recorded answers, worked out from the source, for the rest.
+  and recorded answers for the rest: worked out from the source, or, for the
+  runtime's units, taken from the second lowering before it was deleted.
 
 ### Small
 
@@ -657,10 +658,10 @@ route falls back to another. Generated C (`compiler/cemit`) still builds the
 runtime until `delete-cemit` lands.
 
 A construct the evaluator refuses is a compile error that names the
-function, the construct and its place. A unit of the runtime it refuses is
-an error that names the unit. So a construct the checker accepts and the
-evaluator cannot build is a defect of the evaluator, and its fix adds the
-program as a regression case.
+function, where it has a name, the construct, and its place or else the
+function's. A unit of the runtime it refuses is an error that names the
+unit. So a construct the checker accepts and the evaluator cannot build is a
+defect of the evaluator, and its fix adds the program as a regression case.
 
 The pinned seed's compiler has its own lowering, so a self-build's first
 stage lowers this tree with the seed's and its later stages with the
