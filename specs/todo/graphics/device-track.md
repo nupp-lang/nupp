@@ -107,11 +107,11 @@ These milestones have no tasks yet:
     - The job's output lists the Linux run-time library set the built library loads: the X11, Wayland and decoration libraries.
     - The fetch script never invokes a C compiler or CMake, and a test shows it refuses a Linux archive whose digest differs from the pin.
 - [ ] `device-sdl-runtime` Bind SDL3 and build the SDL runtime module (**PHASE**)
-  - [ ] `device-sdl-bindings` Declare the SDL3 `cdef` bindings with an ABI probe
+  - [x] `device-sdl-bindings` Declare the SDL3 `cdef` bindings with an ABI probe
     - A runtime provider module declares a checked `cdef` function or struct for every SDL3 function, event and layout that the SDL runtime module and the minimal window use.
     - An ABI probe, as `tests/fixtures/wgpu/abi.c` is for wgpu-native, prints every declared layout, and a conformance check holds each to the pinned headers on macOS, Windows and Linux.
     - The library is opened the first time a device module asks for it, and a test shows a headless program loads no SDL3 library.
-  - [ ] `device-sdl-pump` Build the SDL runtime module and the lifecycle keeper
+  - [x] `device-sdl-pump` Build the SDL runtime module and the lifecycle keeper
     - One internal module owns per-subsystem initialization through `SDL_InitSubSystem`, the main-thread pump, and the routing of each drained event to the source of the module it belongs to.
     - A test initializes the events subsystem with no video subsystem, pumps, and routes a pushed event to a registered source.
     - The C bridge has a keeper with SDL3's event watch signature that sets one atomic flag for each of the terminating, low-memory and entering-background events and does nothing else, and a test shows the driver reads a set flag at its next drain.

@@ -158,6 +158,19 @@ wgpu() {
     printf '%s/include/webgpu\n' "$(dirname "$(dirname "$library")")"
 }
 
+# The pinned SDL3 headers, from the source archive scripts/sdl3.pins.json
+# pins, so linting needs no SDL3 library for the host.
+sdl3_source() {
+    python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["source"][sys.argv[2]])' \
+        "$ROOT/scripts/sdl3.pins.json" "$1"
+}
+
+sdl3() {
+    sdl3_url=$(sdl3_source url) || die 'cannot read the SDL3 pins'
+    tree=$(unpack "${sdl3_url##*/}" "$sdl3_url" "$(sdl3_source sha256)" "$(sdl3_source prefix)")
+    printf '%s/include\n' "$tree"
+}
+
 case "$(uname -s)" in
     Darwin) system="-isysroot $(xcrun --show-sdk-path)" ;;
     *) system="" ;;
@@ -261,6 +274,7 @@ flags() {
         scripts/c-libraries/libffiprobe.c) echo "-isystem $(libffi)" ;;
         scripts/c-libraries/libyamlprobe.c) echo "-isystem $(libyaml)/include" ;;
         tests/fixtures/wgpu/abi.c) echo "-isystem $(wgpu)" ;;
+        tests/fixtures/sdl3/abi.c) echo "-isystem $(sdl3)" ;;
         *) echo "" ;;
     esac
 }
