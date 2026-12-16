@@ -13,8 +13,7 @@ state a surface cannot be configured without. Keyboard, pointer, touch,
 text input, gamepad and audio are separate designs. Their API shape is
 theirs to settle. Their native provider is SDL3, as it is here.
 
-Date: 2026-09-20. Window control and the driver's wait were settled by
-the owner on 2026-12-15.
+Date: 2026-09-20
 
 Source baseline: Tecs `282df34a`. Citations into `tecs/` name files at that
 commit unless they name another.
@@ -136,8 +135,8 @@ Affine, used with `with`, matching `io.gpu`'s context and `io.net`'s
 listener.
 
 The minimal window has no operation that requests another size after
-`open`. That and the other requests a window takes after it opens are the
-[window control](#window-control) scope.
+`open`. A size request is in the [window control](#window-control) scope,
+with the title, fullscreen and cursor capture.
 
 ### Frames
 
@@ -305,11 +304,11 @@ That task keeps running only if the driver's wait yields to the scheduler.
 `SDL_WaitEventTimeout` blocks the main thread for its timeout
 ([SDL_WaitEventTimeout](https://wiki.libsdl.org/SDL3/SDL_WaitEventTimeout)),
 so the driver does not use it: between `SDL_PollEvent` drains it sleeps on a
-scheduler timer, which the owner chose on 2026-12-15, at the cost of waking
-on that timer.
+scheduler timer, at the cost of waking on that timer.
 
 The minimal `Window` has no `occluded`, `minimized` or `focused` field.
-Those are level state in the [window control](#window-control) scope.
+[Window control](#window-control) leaves them out too; each is added as
+level state when a program needs it.
 
 ### What the frame answers, and why there are no events
 
@@ -454,8 +453,8 @@ lease first.
 The minimal window opens, reports size and scale, and closes. A program
 such as Tecs needs more of a window than that, and SDL3 supplies it. Window
 control is a second scope, so that the minimal window does not grow by
-accident. It is the small set the owner chose on 2026-12-15: the title, the
-size, fullscreen and cursor capture.
+accident. It is a small set: the title, the size, fullscreen and cursor
+capture.
 
 ```nupp
 --- How the cursor is held by a window: free, kept inside it, or hidden and
@@ -622,8 +621,8 @@ every program's.
 
 Not here. A gamepad belongs to no window, and SDL3's gamepad subsystem
 needs no window and no video subsystem. So a gamepad's connection and
-button edges belong to `io.gamepad`, and those are edges, so that module is
-where `events` first earns its place. The
+button edges belong to `io.gamepad`, and those are edges, observed through
+`events` as windowed input's are through `window.events`. The
 [device design](device-surface.md#gamepad) covers it, with the audio output
 device.
 
@@ -632,9 +631,9 @@ device.
 - Can a windowed Nupp program be a bare `nupp run` process on macOS, or
   does it need a packaged entry point? SDL3's macOS notes require a bundle
   for a distributable application and say nothing against a bare executable
-  ([README-macos](https://wiki.libsdl.org/SDL3/README-macos)). The owner's
-  answer is to test it first; a packaged entry point is designed only if the
-  test fails.
+  ([README-macos](https://wiki.libsdl.org/SDL3/README-macos)). It is
+  tested first, and a packaged entry point is designed only if the test
+  fails.
 - Does the macOS acquire thread of the Tecs pacer move into the driver? A
   frame body that acquires on the main thread can block there in
   `nextDrawable`. The GPU design records the same risk for GG-4.

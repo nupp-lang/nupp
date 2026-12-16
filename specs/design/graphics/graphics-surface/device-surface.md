@@ -12,8 +12,7 @@ gamepad and the audio output device, beside the
 [GPU graphics surface](gpu-graphics-surface.md#design), which covers
 rendering.
 
-Date: 2026-09-20. The owner's answers to its open questions are dated
-2026-12-15 and are listed under [Decisions taken](#decisions-taken).
+Date: 2026-09-20
 
 Source baseline: Nupp `31825753`, Tecs `282df34a`. Line counts for Tecs
 name the commit they were taken at.
@@ -684,13 +683,14 @@ The SDL3 names are from
 | Capability | SDL3 facility | Tecs today | Nupp home |
 | --- | --- | --- | --- |
 | Open, pixel size, content scale, close | `SDL_CreateWindow`, `SDL_GetWindowSizeInPixels`, `SDL_GetWindowDisplayScale`, window events | yes | minimal window |
-| Title, size, position, visibility, resizable after open | `SDL_SetWindowTitle`, `SDL_SetWindowSize`, `SDL_SetWindowPosition`, `SDL_ShowWindow`, `SDL_HideWindow`, `SDL_SetWindowResizable` | yes | window control |
+| Title and size after open | `SDL_SetWindowTitle`, `SDL_SetWindowSize` | yes | window control |
+| Position, visibility, resizable after open | `SDL_SetWindowPosition`, `SDL_ShowWindow`, `SDL_HideWindow`, `SDL_SetWindowResizable` | yes | later, beside window control |
 | Fullscreen | `SDL_SetWindowFullscreen`, asynchronous on some systems | yes | window control, as level state an event confirms |
-| Focused, minimized, maximized, occluded | window events, `SDL_WINDOW_OCCLUDED` | yes | window control |
-| Cursor visibility and confinement | `SDL_ShowCursor`, `SDL_HideCursor`, `SDL_SetWindowMouseGrab` | yes | window control |
-| Pointer lock | `SDL_SetWindowRelativeMouseMode` | yes | windowed input |
+| Focused, minimized, maximized, occluded | window events, `SDL_WINDOW_OCCLUDED` | yes | later, beside window control |
+| Cursor confinement and pointer lock | `SDL_SetWindowMouseGrab`, `SDL_SetWindowRelativeMouseMode` | yes | window control, as cursor capture |
+| Cursor visibility | `SDL_ShowCursor`, `SDL_HideCursor` | yes | later, beside window control |
 | Cursor shape | `SDL_CreateSystemCursor` | no | window control, later |
-| Refresh rate of the window's display | `SDL_GetDisplayForWindow`, `SDL_GetCurrentDisplayMode` | yes | the driver's frame clock; exposed with window control |
+| Refresh rate of the window's display | `SDL_GetDisplayForWindow`, `SDL_GetCurrentDisplayMode` | yes | the driver's frame clock; exposed later |
 | Display list | `SDL_GetDisplays` | no | later, with multiple windows |
 | Safe area | `SDL_GetWindowSafeArea` | not checked | with a mobile provider |
 | System theme | `SDL_GetSystemTheme` | not checked | later, as level state |
@@ -723,7 +723,7 @@ keyboard, pointer, touch and text input, `io.gamepad`, and the SDL3 audio
 device. Its Rust wgpu renderer stays, built as a shared library that is
 lent the surface `io.window` registered (the
 [GPU design's D-1](gpu-graphics-surface.md#lending-the-surface-to-a-foreign-renderer)),
-as the owner confirmed for the GPU design's question 8.
+as the GPU design's D-1 plans.
 None of this depends on the GG-1 transport decision.
 
 **Second, at GG-7, the renderer.** `io.gpu` takes the surface lease and the
@@ -791,8 +791,8 @@ DS-6 and DS-7 depend on DS-1 and on no window milestone. Each starts with a
 design spec of its own that fixes its API from the sections above. The
 windowless pump of
 [One vocabulary and one pump per process](#one-vocabulary-and-one-pump-per-process)
-comes after the gamepad design, which says what owns it. Terminal input is
-outside this track and has its own spec.
+is built with `io.gamepad`, whose design says what owns it. Terminal input
+is outside this track and has its own spec.
 
 ### Enabling work
 
@@ -813,34 +813,6 @@ the browser provider's design, not to the native track.
 Follow the `io.gpu` split between a public facade and runtime provider
 binding. Use `package.providers` and `package.select` where a device API
 supports user-package provider discovery.
-
-### Decisions taken
-
-The owner answered these on 2026-12-15, each with the default proposed.
-
-- **The pump point with no window.** The SDL runtime module pumps on the
-  main thread by itself while a device subsystem is held and no window is
-  open, as
-  [One vocabulary and one pump per process](#one-vocabulary-and-one-pump-per-process)
-  says.
-- **Gamepad and audio APIs.** Each gets a design spec of its own. The
-  gamepad keeps the slot table, forwarded edges and queried levels, and
-  pad input reaches a windowed program while it is unfocused, with no
-  switch. The audio device is a push stream with a configurable lead time
-  and silence on underrun, reported as a level, and recording moves to
-  SDL3 with playback.
-- **Where windowed input lives.** Keyboard and pointer are under
-  `io.window`, through `window.events`. `io.gamepad` is a module of its
-  own. The wheel event carries its unit beside its amounts.
-- **The surface lease (GPU design question 6).** A method on the window,
-  one lease per window.
-- **Tecs's renderer (GPU design question 8).** Confirmed: Tecs's Rust
-  renderer draws into an `io.window` window before `io.gpu` can render.
-- **Window control.** A small set (title, size, fullscreen and cursor
-  capture), specified in the window design.
-- **The driver's wait.** A scheduler sleep between `SDL_PollEvent` drains,
-  not a blocking `SDL_WaitEventTimeout`. Whether a bare `nupp run` process
-  opens a window on macOS is tested first.
 
 ### Open questions
 

@@ -32,6 +32,12 @@ graph TD
     device_window_sdl["device-window-sdl Open the window through SDL3 and register its surface source"]
     device_window_run["device-window-run Run the SDL3 window on macOS, Windows, X11 and Wayland"]
   end
+  subgraph phase_device_gamepad["device-gamepad Build io.gamepad on SDL3"]
+    device_gamepad_slots["device-gamepad-slots Add io.gamepad with the deterministic test provider"]
+    device_pump_task["device-pump-task Pump SDL3 on the main thread while no window is open"]
+    device_gamepad_sdl["device-gamepad-sdl Drive io.gamepad from SDL3"]
+  end
+  spec_device_pads_audio[["spec device-pads-audio"]]
   device_sdl_pin --> device_sdl_linux_build
   device_sdl_linux_build --> device_sdl_bindings
   device_sdl_bindings --> device_sdl_pump
@@ -40,6 +46,10 @@ graph TD
   device_window_frames --> device_surface_registry
   device_surface_registry --> device_window_sdl
   device_window_sdl --> device_window_run
+  device_window_run --> device_gamepad_slots
+  device_gamepad_slots --> device_pump_task
+  device_pump_task --> device_gamepad_sdl
+  spec_device_pads_audio --> device_gamepad_slots
 ```
 <!-- /task-graph -->
 
@@ -57,31 +67,35 @@ needs the track before GG-7.
   source archive in a provisioning job and publishes it. Publishing is a
   person's step, `device-sdl-linux-publish`.
 - DS-2 is the phase `device-minimal-window`. It adds no public lease or
-  lending operation; DS-3 adds the lease as a method on the window, as
-  the owner answered open question 6 of the
-  [GPU design](../../design/graphics/graphics-surface/gpu-graphics-surface.md).
-  A person runs the window on the four systems in `device-window-run`,
-  because the repository has no display server for X11 or Wayland in CI.
-- Between drains the driver sleeps on a scheduler timer, as the owner
-  chose for the window design's
-  [platform driver](../../design/graphics/graphics-surface/window-design.md#platform-driver).
-  DS-2 tests that other tasks on the main thread run while the driver
-  waits, and `device-window-run` records what a bare `nupp run` process
-  does on macOS, which the owner asked to have tested first.
+  lending operation; DS-3 adds the lease as a method on the window, as the
+  [GPU design](../../design/graphics/graphics-surface/gpu-graphics-surface.md#d-1-the-surface-seam-and-who-owns-a-window)
+  gives it. A person runs the window on the four systems in
+  `device-window-run`, because the repository has no display server for
+  X11 or Wayland in CI.
+- Between drains the driver sleeps on a scheduler timer, as the window
+  design's
+  [platform driver](../../design/graphics/graphics-surface/window-design.md#platform-driver)
+  says. DS-2 tests that other tasks on the main thread run while the
+  driver waits, and `device-window-run` records what a bare `nupp run`
+  process does on macOS.
+- DS-6 is the phase `device-gamepad`. It waits on the
+  [device pads and audio](device-pads-audio.md) spec, which writes the
+  gamepad and audio designs, and it builds the windowless pump with
+  `io.gamepad`. It comes after `device-minimal-window` because the pump's
+  test needs the frame loop; the list form also makes it wait on
+  `device-window-run`, which it does not need.
 
-The owner answered the questions the later milestones waited on, on
-2026-12-15. They have no tasks in this spec yet:
+These milestones have no tasks yet:
 
-- DS-3, lending the surface to a foreign renderer, through a lease that
-  is a method on the window. The owner confirmed that Tecs's Rust
-  renderer draws into an `io.window` window before `io.gpu` can render.
+- DS-3, lending the surface to a foreign renderer, through a lease that is
+  a method on the window. Tecs's Rust renderer draws into an `io.window`
+  window before `io.gpu` can render.
 - DS-4, window control, with the API of the window design's
   [Window control](../../design/graphics/graphics-surface/window-design.md#window-control)
   section. DS-5, windowed input, under `io.window` through
   `window.events`.
-- DS-6, `io.gamepad`, and DS-7, the audio output device, are scheduled in
-  the [device pads and audio](device-pads-audio.md) spec, which starts
-  with the two device designs.
+- DS-7, the audio output device, whose build is scheduled once its design
+  in the device pads and audio spec lands.
 
 - [ ] `device-sdl-provisioning` Pin SDL3 and add the Linux provisioning job (**PHASE**)
   - [x] `device-sdl-pin` Pin SDL3 and fetch the upstream Windows and macOS archives
@@ -126,3 +140,16 @@ The owner answered the questions the later milestones waited on, on
     - On each of the four, the run shows that `open` registered the surface source the D-1 table gives for the platform and that the source was leased and released while the window was open.
     - On each of the four, a second task on the main thread makes progress between frames and while the window is minimized.
     - The phase PR records the run on each of the four, which wait the driver uses between frames, and whether a bare `nupp run` process opens a window on macOS.
+- [ ] `device-gamepad` Build `io.gamepad` on SDL3 (**PHASE**)
+  - [ ] `device-gamepad-slots` Add `io.gamepad` with the deterministic test provider
+    - Depends on spec: `device-pads-audio`
+    - Door: one-way: adds the public `io.gamepad` module the gamepad design gives.
+    - On the deterministic provider, tests show a pad added takes the lowest free slot, a removed pad frees its slot, and a pad added after it takes that slot.
+    - On the deterministic provider, tests show a button and an axis change arrive as typed events at the slot's address and that the level queries answer the last value.
+  - [ ] `device-pump-task` Pump SDL3 on the main thread while no window is open
+    - While a device subsystem is held and no window is open, the SDL runtime module pumps on the main thread's scheduler, owned as the gamepad design gives. It drains as `pump()` does, and between drains it sleeps on a scheduler timer.
+    - A test shows the windowless pump drains a pushed event while another task on the main thread makes progress, and that it stops when the last subsystem is released or its owner closes.
+    - A test shows that a frame loop that pumps stops the windowless pump, and that it starts again when no frame loop pumps.
+  - [ ] `device-gamepad-sdl` Drive `io.gamepad` from SDL3
+    - The SDL3 provider initializes the gamepad subsystem through the SDL runtime module, opens each pad on `SDL_EVENT_GAMEPAD_ADDED`, closes it on `SDL_EVENT_GAMEPAD_REMOVED`, and sets `SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS`.
+    - With SDL3 and no pad attached, a test shows `io.gamepad` initializes with no video subsystem and reports no pads, and a program that uses no pad keeps SDL3 out of its package closure.
