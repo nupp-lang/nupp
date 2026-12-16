@@ -1,0 +1,63 @@
+{
+  "command": "nupp bench --file bench/compare/workloads.bench.nupp --forks 12 --margin 2 --against ./bin/nupp",
+  "note": "A/A: both sides are the same executable",
+  "recordedAt": "2026-12-16T04:31:04Z",
+  "margin": 0.02,
+  "forks": 12,
+  "verdicts": [
+    {
+      "name": "sumsq",
+      "verdict": "unchanged",
+      "changePercent": 0.04,
+      "intervalPercent": [
+        -0.388,
+        0.308
+      ]
+    },
+    {
+      "name": "lcg",
+      "verdict": "unchanged",
+      "changePercent": -0.208,
+      "intervalPercent": [
+        -0.571,
+        -0.077
+      ]
+    },
+    {
+      "name": "branchy",
+      "verdict": "unchanged",
+      "changePercent": 0.218,
+      "intervalPercent": [
+        -0.168,
+        0.576
+      ]
+    },
+    {
+      "name": "floats",
+      "verdict": "unchanged",
+      "changePercent": -0.079,
+      "intervalPercent": [
+        -0.271,
+        0.288
+      ]
+    },
+    {
+      "name": "fib",
+      "verdict": "unchanged",
+      "changePercent": -0.118,
+      "intervalPercent": [
+        -0.355,
+        0.265
+      ]
+    },
+    {
+      "name": "sieve",
+      "verdict": "unchanged",
+      "changePercent": 0.037,
+      "intervalPercent": [
+        -0.33,
+        0.413
+      ]
+    }
+  ]
+}

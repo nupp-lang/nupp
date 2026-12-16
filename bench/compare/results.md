@@ -1,31 +1,34 @@
 # Comparison results
 
-First measured run of `bench/compare` (see its [README](README.md)); the raw
-numbers, with every process's value, are in `results.json`.
+Measured run of `bench/compare` (see its [README](README.md)); the raw numbers,
+with every process's value, are in `results.json`.
 
-- Nupp: `core-dev` at `7ca449f0b` plus this suite. Interpreted and jit are the
-  bundle runtime on the C bridge, in the `nupp-dev` container, with
-  `NUPP_CORE_JIT` unset and set to 1.
+- Nupp: `core-dev` at `473138c6e` plus this change. Interpreted and jit are the
+  bundle runtime on the bridge `scripts/core-bridge` builds, in the `nupp-dev`
+  container, with `NUPP_CORE_JIT` unset and set to 1. That runtime is compiled
+  ahead of time to arm64 by Nupp's own backend. The cemit column runs the same
+  bundle on the bridge `scripts/core-c` builds, whose runtime is the C that
+  `cemit` emits, built by the container's C compiler.
 - Host: Neoverse-V1 (AWS Graviton3 class), 32 cores, Linux 6.12 aarch64,
-  2026-12-15, the run ending at 17:52:57 UTC (`results.json` `date`). The one-minute load average was 2.9
-  to 3.8 before the seven runs and 3.3 after them. That is a quiet machine for
-  one process at a time, not an idle one.
+  2026-12-16, the run ending at 04:51:15 UTC (`results.json` `date`). The
+  one-minute load average was 10.2 to 14.7 before the seven runs and 12.1 after
+  them: other builds shared the machine, about 0.4 per core.
 - LuaJIT: 2.1.1785763465, the revision `scripts/toolchain.pins` pins (built by
   `scripts/toolchain luajit`, with the repository's patch).
 - C: `clang -O2`, Ubuntu clang 18.1.3 from the `nupp-dev` image (compiles
-  `workloads.c` in 91 ms).
+  `workloads.c` in 94 ms).
 - Time is the process's CPU time in every column. ns per op, the least of 7
   fresh processes, each the least of 5 timed runs. Every column's answer is
   checked against the others, the jit's against the interpreter's too.
 
-| workload | ops | interpreted | jit | luajit | c -O2 | jit/c | luajit/c | jit/luajit | jit compile ms |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| sumsq | 3000000 | 163.73 | 170.55 | 8.87 | 3.85 | 44.31 | 2.30 | 19.23 | 80 |
-| lcg | 3000000 | 176.13 | 182.35 | 8.17 | 4.23 | 43.07 | 1.93 | 22.33 | 130 |
-| branchy | 3000000 | 78.52 | 36.84 | 7.03 | 1.71 | 21.58 | 4.12 | 5.24 | 5747 |
-| floats | 3000000 | 45.62 | 20.54 | 0.79 | 0.77 | 26.70 | 1.03 | 26.03 | 1882 |
-| fib | 2692537 | 119.99 | 119.03 | 3.32 | 0.99 | 120.67 | 3.37 | 35.85 | 0 |
-| sieve | 2000000 | 266.20 | 301.46 | 7.70 | 3.12 | 96.49 | 2.46 | 39.16 | 199 |
+| workload | ops | interpreted | interpreted, cemit runtime | jit | luajit | c -O2 | interpreted/cemit | jit/c | luajit/c | jit/luajit | jit compile ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| sumsq | 3000000 | 161.57 | 162.61 | 167.74 | 8.87 | 3.85 | 0.99 | 43.58 | 2.30 | 18.91 | 81 |
+| lcg | 3000000 | 175.05 | 174.39 | 180.70 | 8.16 | 4.23 | 1.00 | 42.68 | 1.93 | 22.15 | 131 |
+| branchy | 3000000 | 78.25 | 76.97 | 36.91 | 7.03 | 1.71 | 1.02 | 21.57 | 4.11 | 5.25 | 5825 |
+| floats | 3000000 | 45.20 | 45.18 | 20.55 | 0.79 | 0.77 | 1.00 | 26.70 | 1.03 | 25.88 | 1918 |
+| fib | 2692537 | 120.42 | 120.11 | 119.28 | 3.35 | 0.99 | 1.00 | 120.74 | 3.39 | 35.57 | 0 |
+| sieve | 2000000 | 266.69 | 265.87 | 303.50 | 7.72 | 3.12 | 1.00 | 97.22 | 2.47 | 39.33 | 202 |
 
 ## Where Nupp stands
 
@@ -40,38 +43,51 @@ numbers, with every process's value, are in `results.json`.
   investigated; they differ from the two that speed up by multiplying
   integers (`i * i`, `x * 75`) inside the loop. That is the first thing to
   look at, and may be a compiler bug or a missing handler graph. Their compile
-  time (80 and 130 ms) is that of a refused compile.
+  time (81 and 131 ms) is that of a refused compile.
+- The runtime built by Nupp's backend and the runtime built from `cemit`'s C
+  by clang interpret at the same speed: `interpreted/cemit` is 0.99 to 1.02 on
+  every workload, inside the 1.00 to 1.06 spread of the interpreted column. At
+  the level of the interpreter loop, the owned backend is at parity with clang
+  on the same graph. This says nothing about guest code, which neither
+  compiles ahead of time.
 - The jit compile time is the program's own compiler running as bytecode,
   CPU time of `tierup.poll`, for all of a workload's loops. 2 to 6 seconds for
   a loop of a few instructions is the compiler's speed today.
 - `floats`: LuaJIT (0.79) and C (0.77) match, since the float sum is one
   dependency chain neither may reorder. The JIT is 26x behind both.
-- `sieve`'s jit time is 13% above the interpreter's. The process runs with
+- `sieve`'s jit time is 14% above the interpreter's. The process runs with
   tier-up counting on; the extra is not explained.
-- There is no AOT column. The interpreted column's runtime is compiled ahead
-  of time to arm64 by Nupp's own backend; `cemit` (the C runtime of
-  `scripts/core-c`) is not on this path, and it emits the runtime, not the
-  workload. Guest code is not compiled ahead of time yet
-  (`guest-aot` in `specs/todo/compiler/compiled-tiers.md`), so there is
-  nothing native to time. The `@aot` functions the language has run on the
-  same bytecode runtime as their callers.
+- There is no AOT column for guest code. Guest code is not compiled ahead of
+  time yet (`guest-aot` in `specs/todo/compiler/compiled-tiers.md`), so there
+  is nothing native to time. The `@aot` functions the language has run on the
+  same bytecode runtime as their callers. The cemit column is the runtime's
+  ahead-of-time build, not an AOT build of the workload, and is labeled so.
+
+## Paired protocol, A/A
+
+`paired-aa.json` holds `nupp bench --file bench/compare/workloads.bench.nupp
+--forks 12 --margin 2 --against ./bin/nupp`, with the same executable on both
+sides, run at the same head. It measures what the protocol reports when
+nothing changed: every case's verdict is `unchanged`, the change is within
+0.22% and every 95% interval is within 0.6% of zero. A real change of 2% or
+more would stand out from that. These numbers come from `nupp bench`'s own
+runtime, not the bridge's, so they say nothing about the columns above.
 
 ## Noise
 
-- The table under "Worst over best" in the run's own output (`results.json`
-  holds every value) gave, for the 7 processes of this run, worst over best
-  of 1.00 to 1.07 in every column, except 1.14 for LuaJIT `fib` and 1.06 for
-  interpreted `floats`. The ratios above are meaningful to about that much
-  within this run.
+- The "Worst over best" table in the run's own output (`results.json` holds
+  every value) gave, over the 7 processes, 1.00 to 1.08. The widest are jit
+  `branchy` (1.08) and interpreted `floats` (1.06). The ratios above are
+  meaningful to about that much within this run.
 - `c -O2` is under 4 ns per op on every workload, and the loop overhead
   matters more there. `sieve` in C uses bytes, while the Nupp and Lua tables
   hold booleans, which is the representation each language gives.
 - LuaJIT numbers are doubles throughout, C is `int64`/`double`.
-- One machine, one session. There is no hosted-runner run: hosted runners
-  are too noisy to time anything.
+- One machine, one session, with other work on the machine. There is no
+  hosted-runner run: hosted runners are too noisy to time anything.
 
 ## Not measured
 
-- AOT (above), and a statically typed managed language's JIT, which the
-  `jit-goals` task also names. That task stays open.
+- AOT of guest code (above), and a statically typed managed language's JIT,
+  which the `jit-goals` task also names. That task stays open.
 - x86-64: there is no JIT there.

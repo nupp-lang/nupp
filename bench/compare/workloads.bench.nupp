@@ -1,0 +1,125 @@
+--- The comparison's workloads as `debug.bench` cases, for the paired protocol.
+---
+--- The same algorithms as workloads.nupp, workloads.lua and workloads.c, with
+--- the same answers. `nupp bench --against` measures two Nupp executables on
+--- one source, interleaved, so it tells whether a change to the compiler or the
+--- runtime moved these numbers. It cannot compare Nupp with LuaJIT or C; run.lua
+--- does that. Each case asserts its answer, so a copy that drifts from the others
+--- fails here.
+---
+--- Run: nupp bench --file bench/compare/workloads.bench.nupp --against OTHER_NUPP
+--- --forks 12 --margin 2
+local bench = require("debug.bench")
+
+local function sumsq(n: integer): number
+    local s: integer = 0
+    for i = 1, n do
+        s = (s + i * i) % 1000003
+    end
+
+    return s
+end
+
+local function lcg(n: integer): number
+    local x: integer = 1
+    local s: integer = 0
+    for _ = 1, n do
+        x = (x * 75 + 74) % 65537
+        s = s + x
+    end
+
+    return s
+end
+
+local function branchy(n: integer): number
+    local a: integer = 0
+    local b: integer = 0
+    local c: integer = 0
+    for i = 1, n do
+        if i % 3 == 0 then
+            a = a + i
+        elseif i % 5 == 0 then
+            b = b + 1
+        else
+            c = c + 2
+        end
+    end
+
+    return a + b * 7 + c
+end
+
+local function floats(n: integer): number
+    local s: number = 0.5
+    for i = 1, n do
+        s = s + i * 0.25
+    end
+
+    return s
+end
+
+local function fibonacci(n: integer): integer
+    if n < 2 then
+        return n
+    end
+
+    return fibonacci(n - 1) + fibonacci(n - 2)
+end
+
+local function fib(n: integer): number
+    return fibonacci(n)
+end
+
+local function sieve(n: integer): number
+    local composite: {boolean} = {}
+    for i = 1, n do
+        composite[i] = false
+    end
+    local count: integer = 0
+    for i = 2, n do
+        if not composite[i] then
+            count = count + 1
+            local j: integer = i * i
+            while j <= n do
+                composite[j] = true
+                j = j + i
+            end
+        end
+    end
+
+    return count
+end
+
+local workloads: {{
+    name: string,
+    run: function(integer): number,
+    n: integer,
+    answer: number
+}} = {
+    {name = "sumsq", run = sumsq, n = 3000000, answer = 999799},
+    {name = "lcg", run = lcg, n = 3000000, answer = 98304497064},
+    {name = "branchy", run = branchy, n = 3000000, answer = 1500007500000},
+    {name = "floats", run = floats, n = 3000000, answer = 1125000375000.5},
+    {name = "fib", run = fib, n = 30, answer = 832040},
+    {name = "sieve", run = sieve, n = 2000000, answer = 148933}
+}
+
+for _, workload in ipairs(workloads) do
+    local run = workload.run
+    local n = workload.n
+    local answer = workload.answer
+    bench.case(
+        workload.name,
+        function(b: bench.Case): nil
+            local check: number = 0
+            for _ = 1, b.n do
+                check = run(n)
+            end
+            assert(check == answer, "the answer drifted from the other copies")
+            bench.keep(check)
+            b.checksum = check
+        end,
+        1
+    )
+end
+
+bench.report()
