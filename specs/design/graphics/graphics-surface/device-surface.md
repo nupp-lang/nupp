@@ -689,7 +689,7 @@ The SDL3 names are from
 | Focused, minimized, maximized, occluded | window events, `SDL_WINDOW_OCCLUDED` | yes | later, beside window control |
 | Cursor confinement and pointer lock | `SDL_SetWindowMouseGrab`, `SDL_SetWindowRelativeMouseMode` | yes | window control, as cursor capture |
 | Cursor visibility | `SDL_ShowCursor`, `SDL_HideCursor` | yes | later, beside window control |
-| Cursor shape | `SDL_CreateSystemCursor` | no | window control, later |
+| Cursor shape | `SDL_CreateSystemCursor` | no | later, beside window control |
 | Refresh rate of the window's display | `SDL_GetDisplayForWindow`, `SDL_GetCurrentDisplayMode` | yes | the driver's frame clock; exposed later |
 | Display list | `SDL_GetDisplays` | no | later, with multiple windows |
 | Safe area | `SDL_GetWindowSafeArea` | not checked | with a mobile provider |
