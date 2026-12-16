@@ -952,6 +952,57 @@ return a, b, table.concat(log, " ")
         expected = "number:3 string:n4 string:u3 c3 u4 n4 c4 u5 n5 n5 c5"
     },
     {
+        -- Owners lent, taken and cast on the left of `??`, and lent by the
+        -- target of a compound assignment: each is evaluated first, whatever
+        -- follows, and closes with its statement, or where it is taken.
+        name = "ownersOnTheLeftOfCoalesce",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    return R(id = id)
+end
+local function use(borrows r: R): integer?
+    log[#log + 1] = "u" .. r.id
+    return r.id > 4 and r.id or nil
+end
+local function consume(takes o: affine(R, close)): integer?
+    local n = o.id
+    own.drop(o)
+    return n
+end
+local function note(value: any): any
+    log[#log + 1] = "n" .. tostring(value)
+    return value
+end
+local held: any = {}
+local function lend(borrows r: R): any
+    log[#log + 1] = "l" .. r.id
+    return held
+end
+for i = 1, 1 do
+    note(use(open(5)) ?? 1)
+    lend(open(1)).v ??= 4
+end
+]],
+        text = [[
+note(use(open(4)) ?? note(1))
+note(consume(open(6)) ?? 1)
+note((use(open(7)) as any) ?? 1)
+local x = use(open(8)) ?? 2
+note(x)
+lend(open(2)).v ??= note(5)
+lend(open(3)).v += 1
+return held.v, table.concat(log, " ")
+]],
+        expected = "number:5 string:u5 n5 c5 l1 c1 u4 n1 n1 c4 c6 n6 u7 n7 c7 u8 c8 n8 l2 c2 l3 c3"
+    },
+    {
         -- vmfornumtest / integerCountersStopBeforeSignedOverflowAndKeepTheirSubtype
         name = "counterOverflow",
         text = [[

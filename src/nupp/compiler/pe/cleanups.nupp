@@ -360,9 +360,15 @@ export function refusal(p: any, owner: any, unit: boolean?): string?
             -- What an arm of such a switch gives is not conditional: its
             -- owner passes to the switch's value and its other temporaries
             -- are released as the arm ends.
-            -- Nor is what a switch tests, which is evaluated first.
+            -- Nor is what a switch tests, the left of `??` or the target of
+            -- `??=`, which are evaluated first.
             local given = arms[node] and (child == node.expr or child == node.body)
-                or kind == "switchExpr" and child == node.selector and not conditional
+                or not conditional
+                and (
+                    kind == "switchExpr" and child == node.selector
+                    or kind == "binop" and child == node.lhs and coreform.operator(node) == "??"
+                    or kind == "compoundAssign" and child == node.target
+                )
             local why = walk(child, guarded[child] or inner and not given)
             if why ~= nil then
                 return why
