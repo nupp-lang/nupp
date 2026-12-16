@@ -416,7 +416,7 @@ local CASES = {
     -- byte inverted in turn; a copy suspended in a coroutine meanwhile,
     -- while later loads move the catalog into larger mappings, then
     -- finished.
-    {"loadhostile", 0x7FFF0001FFFFFFFF},
+    {"loadhostile", 0x7FFF0003FFFFFFFF},
     -- A chunk installs only at exactly its header's size, and only the entry
     -- install answers starts as its module: a carried module's initializer
     -- ends the program as invalid (STATUS).
@@ -2265,6 +2265,11 @@ local function main()
         refused("site-arguments", siteAt + 6 * word, u64(callerValues))
         refused("return-window", returnAt + 1, string.char(get64(data, recordAt(returner, 7)) - 1))
         refused("return-count", returnAt + 2, string.char(17))
+        -- Ids an earlier format gave to a jump table, a window of results, a
+        -- return of nothing, a protected call and a vector store.
+        for _, id in ipairs({12, 35, 57, 90, 164}) do
+            refused("retired-" .. id, returnAt, string.char(id))
+        end
         refused("frame-values", recordAt(caller, 7), u64(1))
         -- Functions: a call past the catalog or to an initializer, a closure
         -- of a function not nested in its maker, a parent past the catalog,
