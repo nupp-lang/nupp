@@ -1108,7 +1108,22 @@ local function around(): any
         end
     end
 end
-inDo(2) inDo(3) inDo(9) inArm(1) inArm(3)
+-- Loops that start to run as the function is built, and turn out to call.
+local function afterLoops(n: integer): any
+    note("|")
+    for k = 1, 2 do note("k" .. k) end
+    for k = 3, 4 do note("k" .. k) end
+    for k = 5, 6 do note("k" .. k) end
+    for k = 7, 8 do note("k" .. k) end
+    local q = sum((maybe(open(1)) or return), (maybe(open(n)) or return))
+    note("q" .. q)
+    local w = switch maybe(open(3)) do
+        case 3 -> 4
+        else -> 5
+    end
+    note("w" .. w)
+end
+inDo(2) inDo(3) inDo(9) inArm(1) inArm(3) afterLoops(2) afterLoops(9)
 return around(), table.concat(log, " ")
 ]],
         expected = "number:5 string:o8 c8 b8 r8 o9 c9 o10 c10 o1 o2 c2 b2 c1 top"
@@ -1117,6 +1132,8 @@ return around(), table.concat(log, " ")
         .. " | o1 o9 c9 c1"
         .. " | o1 o2 c2 b2 c1"
         .. " | o3 c3"
+        .. " | k1 k2 k3 k4 k5 k6 k7 k8 o1 o2 c2 c1 q3 o3 c3 w4"
+        .. " | k1 k2 k3 k4 k5 k6 k7 k8 o1 o9 c9 c1"
         .. " | o1 o2 h c2 o3 o4 c4 b4 c3 m c1 a o1 o5 c5 k5 c1 n o6 o7 s7 c7 c6"
     },
     {

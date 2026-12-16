@@ -125,6 +125,7 @@ end]]},
         "consume",
         "local function consume(takes o: affine(O, close)): integer\n    local n = o.id\n    own.drop(o)\n    return n\nend"
     },
+    {"noise", 'local noise = ""'},
     {"peek", "local function peek(borrows o: O): $T?\n    return o.id > 0 and held or nil\nend"},
     {"gone", "local function gone(borrows o: O): $T?\n    return o.id < 0 and held or nil\nend"},
     {"lendBox", "local function lendBox(borrows o: O): any\n    return box\nend"},
@@ -330,7 +331,7 @@ M.PLACES = {
     {"safeCallee", "say(($E)?.(1))", classes = {fn = true}},
     {"safeIndexObject", "say(($E)?.[1])", classes = {tab = true}},
     {"indexKey", "say(({7, 8, 9})[$E])", classes = {int = true}},
-    {"mapKey", "say(slots[$E])"},
+    {"mapKey", "local m: {[any]: any} = {} say(m[$E])"},
     {"safeKey", "say(box?.[$E])"},
     {"constructOnly", "say(F1($E).v)"},
     {"constructLast", "say(F2(1, $E).v)"},
@@ -570,6 +571,15 @@ M.SURROUNDINGS = {
     },
     {"afterReturn", "if off() then\nreturn\nend\n$C"},
     {"arm", "if on() then\n$C\nend"},
+    -- Past as many loops that start to run now and turn out to call, every
+    -- expression's statements are built as written.
+    {
+        "afterCallingLoops",
+        "local function run(...: any): any\n" .. (
+            "for k = 1, 2 do noise = tostring(k) end\n"
+        ):rep(4) .. "$C\nend\nrun(held)",
+        varargs = true
+    },
 }
 
 -- Where an entry is the whole of a `do` expression, or of an arm's, in a loop it
@@ -581,6 +591,14 @@ local NEXT = 'print("#%d") %s print("next")'
 M.ORDERED = {
     {"plainLoop", RUN, varargs = true, entry = "do " .. NEXT .. " end"},
     {"doLoop", RUN, varargs = true, entry = "dplace = do " .. NEXT .. " yield 1 end"},
+    {
+        "doAfterCallingLoops",
+        "local function run(...: any): any\n" .. (
+            "for k = 1, 2 do noise = tostring(k) end\n"
+        ):rep(4) .. "for i = 1, one() + 1 do\n$C\nend\nend\nrun(held)",
+        varargs = true,
+        entry = "dplace = do " .. NEXT .. " yield 1 end"
+    },
     {"doTopLoop", "for i = 1, 2 do\n$C\nend", entry = "dplace = do " .. NEXT .. " yield 1 end"},
     {
         "switchLoop",

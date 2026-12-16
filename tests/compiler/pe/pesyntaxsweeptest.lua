@@ -285,7 +285,7 @@ end
 -- A statement that makes an owner closes it before the next statement runs, in
 -- a `do` expression and in a switch's arm as anywhere: it says there what it
 -- says alone, and what the next says after it. Every place holds one such
--- operand, an or-exit that stays among them, in one of the four surroundings.
+-- operand, an or-exit that stays among them, in one of the five surroundings.
 function M.ownersCloseBeforeTheNextStatement()
     local refused, differing, tried = {}, {}, 0
     local class, slices, all = sweep.CLASSES.int, {}, {}
@@ -304,7 +304,7 @@ function M.ownersCloseBeforeTheNextStatement()
                 entry.group = group
                 all[#all + 1] = entry
                 for s = 2, #sweep.ORDERED do
-                    if ALL or group.statements or s == (g // 8 + g) % 4 + 2 then
+                    if ALL or group.statements or s == (g // 8 + g) % 5 + 2 then
                         slices[s] = slices[s] or {}
                         table.insert(slices[s], entry)
                     end

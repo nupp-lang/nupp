@@ -840,7 +840,8 @@ end
 --- `kept` entries the body declared and goes to the `until` test: the
 --- owners the body declared after it were never acquired on this path, so
 --- they arrive there dead, holding the profile's missing local, and the
---- body's end releases them only where the other paths acquired them.
+--- body's end releases them only where the other paths acquired them. So it
+--- is on the way past an expression's statements that no run takes.
 export function skipped(ev: any, kept: integer, node: any): nil
     local state = ev.cleanups
     local b = ev.b

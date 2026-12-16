@@ -2481,6 +2481,7 @@ local function guestSequence(ev: any, e: any): any
     -- that every path leaves runs under a test that always holds, whose
     -- other way goes on to them (`rollBack`).
     local guarded: any = nil
+    local kept: integer = ev.cleanups ~= nil and cleanups.depth(ev) or 0
     if ev.rolled[e] or ev.rolled.every then
         guarded = builder.select(b, truth(ev, e, lift(ev, e, K(true))))
         builder.arm(b, guarded, 1)
@@ -2493,6 +2494,11 @@ local function guestSequence(ev: any, e: any): any
     elseif guarded ~= nil then
         forget(ev, mark)
         builder.arm(b, guarded, 2)
+        if ev.cleanups ~= nil then
+            -- The statement's end, past where the two meet, releases the
+            -- temporaries made above, which that way holds none of.
+            cleanups.skipped(ev, kept, e.node)
+        end
         -- The operands there take a value of no one kind: one known to be nil
         -- is refused where they compute on a number.
         local none = ev.ctx.select(
