@@ -1123,6 +1123,11 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
         local task = ci.forPullRequest(ci.classify({path}), false, false, true)
         test(not task.jobs["windows-integration"], path .. " keeps no Windows leg on a task-branch push")
     end
+    -- NUPP_LINUX_ONLY leaves out Windows whatever the label asks.
+    local linux = ci.forPullRequest(ci.linuxOnly(ci.classify({"docs/index.md"})), false, true, true)
+    test(not linux.jobs["windows-integration"], "NUPP_LINUX_ONLY wins over the ci:windows label")
+    local linuxPath = ci.forPullRequest(ci.linuxOnly(ci.classify({"native/corebridge/tcp.c"})), false, true, true)
+    test(not linuxPath.jobs["windows-integration"], "NUPP_LINUX_ONLY wins for a windows-pr path too")
     local labeledEmpty = ci.forPullRequest(ci.classify({}), false, true, true)
     test(labeledEmpty.jobs["windows-integration"], "the label asks for the subset even with no changed path")
 
