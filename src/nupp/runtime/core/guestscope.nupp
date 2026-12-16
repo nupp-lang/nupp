@@ -192,9 +192,6 @@ export struct Services
     replaykey: uint64
     replayvalue: uint64
     libraryanswer: uint64
-    -- The catalog function every function of `coroutine.wrap` calls, plus one,
-    -- or 0 until the module defining it runs (`threads.setdata`).
-    wrapping: uint64
     -- What the collector's oracle found wrong, kept when the heap closes.
     oraclefailures: uint64
     -- The entry's storage, when open mapped it, and its frame pool: their
@@ -257,6 +254,9 @@ export struct Services
     codes: uint64
     jit: uint64
     jitbytes: uint64
+    -- The catalog function every function of `coroutine.wrap` calls, plus one,
+    -- or 0 until the module defining it runs (`threads.setdata`).
+    wrapping: uint64
 end
 
 --- Services.jit before tier-up asks the bridge for the JIT, and once it

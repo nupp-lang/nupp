@@ -59,25 +59,22 @@ A `goto` reaches the labels Lua lets it reach: one later in an enclosing
 block, the one that ends a loop's body, as in `goto continue`, and one already
 passed, which repeats the statements after the label. The compiler builds the
 repeated statements as a loop: those from the label to the last `goto` back to
-it, or to the end of the label's block where they declare a local. Two programs
-Lua accepts fail to compile for it. One jumps over the label into the
-statements it repeats:
+it, or to the end of the label's block where they declare a local:
 
 ```lua
 local n = 0
-if skip then
-    goto middle -- refused: `middle` is among the statements `again` repeats
-end
 ::again::
 n = n + 1
-::middle::
 if n < 3 then
     goto again
 end
 ```
 
-The other is a `repeat` whose `until` reads a local declared among such
-statements of its body. Declare the local before the label.
+Two programs Lua accepts fail to compile for it. One jumps over the label into
+the statements it repeats, as a `goto middle` written before `::again::` would
+if `::middle::` followed `n = n + 1`. The other is a `repeat` whose `until`
+reads a local declared among such statements of its body. Declare the local
+before the label.
 
 ## Environments
 

@@ -435,6 +435,10 @@ end
 local function maywrap(ctx: any, node: any): boolean
     local t = node.inferredType
     if t ~= nil and t.tag == "affine" then
+        -- A closure that takes what it captures is a callable record.
+        if t.cleanups ~= nil and t.cleanups[1] ~= nil and t.cleanups[1].kind == "closure" then
+            return false
+        end
         t = t.inner
     end
 

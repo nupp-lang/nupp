@@ -314,6 +314,27 @@ function M.anOwnerAWrappedCoroutineCannotTakeClosesOnce()
     })
 end
 
+-- A closure that takes the owner it captures closes it once, where its body
+-- raises as well, and where it never runs.
+function M.aClosureThatTakesItsCaptureClosesItOnce()
+    local holds = "local o = open(1) local run = function(): integer takes (o) return "
+    closeOnce({
+        {"runs", holds .. "eat(o) end say(run())", "o1 u1 c1 1"},
+        {
+            "raises",
+            "local function go(): any " .. holds .. "early(o) end return run() end say(pcall(go))",
+            "o1 c1 false early"
+        },
+        {"protected", holds .. "early(o) end say(pcall(run))", "o1 c1 false early"},
+        {"never", holds .. "eat(o) end say(1)", "o1 1 c1"},
+        {
+            "raisesBefore",
+            "local function go(): any " .. holds .. "eat(o) end local n = fail('before') return n end say(pcall(go))",
+            "o1 c1 false before"
+        }
+    })
+end
+
 function M.anOwnerHandedOnByAGenericFunctionClosesOnce()
     closeOnce({
         {"fresh", "say(run(eat, open(1)))", "o1 u1 c1 1"},
