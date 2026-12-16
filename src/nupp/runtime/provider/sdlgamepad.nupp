@@ -1,0 +1,246 @@
+@!internal
+module nupp.runtime.provider.sdlgamepad
+
+--[[
+The SDL3 gamepad provider.
+
+[](provider) starts the gamepad subsystem through the SDL runtime module, so it
+needs no video subsystem and no window, and routes SDL3's gamepad events to the
+slot table of `nupp.gamepad.table`. It opens each pad on
+`SDL_EVENT_GAMEPAD_ADDED`, closes it on `SDL_EVENT_GAMEPAD_REMOVED`, and sets
+`SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS` so a windowed program hears its pads
+while it is unfocused. Pads already attached when the subsystem starts arrive as
+`SDL_EVENT_GAMEPAD_ADDED` events at the first drain.
+
+`axis` and `button` answer from `SDL_GetGamepadAxis` and
+`SDL_GetGamepadButton`; the provider does not compare frames. An SDL3 button or
+axis the `io.gamepad` types do not name is not reported.
+
+The pad operations go through a [](Backend), which is SDL3's for the native
+provider and which a test replaces to drive the events and the slots without
+a device attached.
+
+SDL3 is opened by the first [](provider) `open`, never by loading this module.
+]]
+
+local contracts = require("nupp.gamepad.contracts")
+local slots = require("nupp.gamepad.table")
+local types = require("nupp.gamepad.types")
+local sdl = require("nupp.runtime.provider.sdl")
+local sdlruntime = require("nupp.runtime.provider.sdlruntime")
+
+-- `SDL_GamepadButton`, by value from zero.
+local BUTTONS = {
+    "south",
+    "east",
+    "west",
+    "north",
+    "back",
+    "guide",
+    "start",
+    "leftStick",
+    "rightStick",
+    "leftShoulder",
+    "rightShoulder",
+    "dpadUp",
+    "dpadDown",
+    "dpadLeft",
+    "dpadRight",
+    "misc1",
+    "rightPaddle1",
+    "leftPaddle1",
+    "rightPaddle2",
+    "leftPaddle2",
+    "touchpad",
+    "misc2",
+    "misc3",
+    "misc4",
+    "misc5",
+    "misc6",
+} as {types.Button}
+
+-- `SDL_GamepadAxis`, by value from zero.
+local AXES = {"leftX", "leftY", "rightX", "rightY", "leftTrigger", "rightTrigger"} as {types.Axis}
+
+-- The SDL3 value of each name.
+local BUTTON_VALUE: {[string]: integer} = {}
+local AXIS_VALUE: {[string]: integer} = {}
+
+for index, name in ipairs(BUTTONS) do
+    BUTTON_VALUE[name] = index - 1
+end
+for index, name in ipairs(AXES) do
+    AXIS_VALUE[name] = index - 1
+end
+
+-- `SDL_GAMEPAD_AXIS_LEFT_TRIGGER`: from here up the axes are triggers.
+const FIRST_TRIGGER = 4
+
+-- The first and last event type of the gamepad block this provider routes.
+const FIRST_EVENT = sdl.EVENT_GAMEPAD_AXIS_MOTION
+const LAST_EVENT = 0x65f
+
+--- What the provider asks of the pads, by SDL3 device id.
+export record Backend
+    --- Opens the pad of device `id` and answers its name, or nil when it
+    --- cannot be opened.
+    open: function(id: integer): string?
+
+    --- Closes the pad of device `id`.
+    close: function(id: integer): nil
+
+    --- The raw value of axis `index` of device `id`.
+    axis: function(id: integer, index: integer): integer
+
+    --- Whether button `index` of device `id` is held.
+    button: function(id: integer, index: integer): boolean
+end
+
+-- The SDL3 pads this process has open, by device id.
+local native: {[integer]: voidptr} = {}
+
+-- SDL3's own backend.
+local sdl3: Backend = Backend(
+    open = function(id: integer): string?
+        local pad = sdl.opengamepad(id)
+        if pad == nil then
+            return nil
+        end
+        native[id] = pad
+
+        return sdl.gamepadname(pad)
+    end,
+    close = function(id: integer): nil
+        local pad = native[id]
+        if pad ~= nil then
+            native[id] = nil
+            sdl.closegamepad(pad)
+        end
+    end,
+    axis = function(id: integer, index: integer): integer
+        local pad = native[id]
+        if pad == nil then
+            return 0
+        end
+
+        return sdl.getgamepadaxis(pad, index)
+    end,
+    button = function(id: integer, index: integer): boolean
+        local pad = native[id]
+
+        return pad ~= nil and sdl.getgamepadbutton(pad, index)
+    end
+)
+
+--- A raw SDL3 axis value as `io.gamepad` reports it: sticks from -1 to 1,
+--- triggers from 0 to 1.
+export function normalize(index: integer, raw: integer): number
+    local value = math.max(-1.0, raw / 32767)
+    if index >= FIRST_TRIGGER then
+        return math.max(0.0, value)
+    end
+
+    return value
+end
+
+-- One open pad: its slot, and whether SDL3 still has it.
+local record Device
+    slot: integer
+    present: boolean
+end
+
+--- The provider over `backend`. At most one subsystem is open at a time.
+--- shortcut: a second `open` while one is open raises; lift it when a program
+--- needs two handles, by routing to every open slot table.
+export function create(backend: Backend): contracts.Provider
+    local active = false
+
+    local function open(): slots.Handle
+        if active then
+            error("io.gamepad.open: the gamepad subsystem is already open", 0)
+        end
+        sdl.library()
+        sdl.sethint(sdl.HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1")
+        sdlruntime.acquire(sdl.INIT_GAMEPAD)
+        local table = slots.create()
+        local devices: {[integer]: Device} = {}
+
+        local function added(id: integer): nil
+            if devices[id] ~= nil then
+                return
+            end
+            local name = backend.open(id)
+            if name == nil then
+                return
+            end
+            local device = Device(slot = 0, present = true)
+            local entry = table:add(
+                name,
+                function(which: types.Axis): number
+                    if not device.present then
+                        return 0.0
+                    end
+                    local index = AXIS_VALUE[which] as integer
+
+                    return normalize(index, backend.axis(id, index))
+                end,
+                function(which: types.Button): boolean
+                    return device.present and backend.button(id, BUTTON_VALUE[which] as integer)
+                end
+            )
+            device.slot = entry.slot
+            devices[id] = device
+        end
+
+        local function removed(id: integer): nil
+            local device = devices[id]
+            if device == nil then
+                return
+            end
+            devices[id] = nil
+            device.present = false
+            table:remove(device.slot)
+            backend.close(id)
+        end
+
+        local unroute = sdlruntime.route(FIRST_EVENT, LAST_EVENT, function(event: sdl.Event): nil
+            local kind = sdl.eventtype(event)
+            if kind == sdl.EVENT_GAMEPAD_ADDED then
+                added(sdl.gamepaddevice(event))
+            elseif kind == sdl.EVENT_GAMEPAD_REMOVED then
+                removed(sdl.gamepaddevice(event))
+            elseif kind == sdl.EVENT_GAMEPAD_BUTTON_DOWN or kind == sdl.EVENT_GAMEPAD_BUTTON_UP then
+                local id, index, down = sdl.gamepadbutton(event)
+                local device = devices[id]
+                local name = BUTTONS[index + 1]
+                if device ~= nil and name ~= nil then
+                    table:press(device.slot, name, down)
+                end
+            elseif kind == sdl.EVENT_GAMEPAD_AXIS_MOTION then
+                local id, index, raw = sdl.gamepadaxis(event)
+                local device = devices[id]
+                local name = AXES[index + 1]
+                if device ~= nil and name ~= nil then
+                    table:move(device.slot, name, normalize(index, raw))
+                end
+            end
+        end)
+        local attachment = sdlruntime.attach()
+        active = true
+
+        return slots.open(table, function(): nil
+            unroute()
+            for id in pairs(devices) do
+                removed(id)
+            end
+            attachment:detach()
+            sdlruntime.release(sdl.INIT_GAMEPAD)
+            active = false
+        end)
+    end
+
+    return {open = open}
+end
+
+--- The native provider: SDL3's pads.
+export const provider: contracts.Provider = create(sdl3)

@@ -50,6 +50,37 @@ cdef struct SDL_UserEvent
     data2: voidptr?
 end
 
+--- `SDL_GamepadDeviceEvent`: a gamepad added or removed.
+cdef struct SDL_GamepadDeviceEvent
+    type: uint32
+    reserved: uint32
+    timestamp: uint64
+    which: uint32
+end
+
+--- `SDL_GamepadButtonEvent`.
+cdef struct SDL_GamepadButtonEvent
+    type: uint32
+    reserved: uint32
+    timestamp: uint64
+    which: uint32
+    button: uint8
+    down: uint8
+end
+
+--- `SDL_GamepadAxisEvent`.
+cdef struct SDL_GamepadAxisEvent
+    type: uint32
+    reserved: uint32
+    timestamp: uint64
+    which: uint32
+    axis: uint8
+    padding1: uint8
+    padding2: uint8
+    padding3: uint8
+    value: int16
+end
+
 --- `SDL_Event`, the union every event is read through. Its padding fixes the
 --- size SDL3 promises, 128 bytes.
 cdef union SDL_Event
@@ -57,12 +88,18 @@ cdef union SDL_Event
     common: SDL_CommonEvent
     window: SDL_WindowEvent
     user: SDL_UserEvent
+    gdevice: SDL_GamepadDeviceEvent
+    gbutton: SDL_GamepadButtonEvent
+    gaxis: SDL_GamepadAxisEvent
     padding: uint8[128]
 end
 
 export type CommonEvent = SDL_CommonEvent
 export type WindowEvent = SDL_WindowEvent
 export type UserEvent = SDL_UserEvent
+export type GamepadDeviceEvent = SDL_GamepadDeviceEvent
+export type GamepadButtonEvent = SDL_GamepadButtonEvent
+export type GamepadAxisEvent = SDL_GamepadAxisEvent
 export type Event = SDL_Event
 
 cdef function SDL_GetVersion(): int32
@@ -70,6 +107,7 @@ cdef function SDL_GetError(): cstring?
 cdef function SDL_ClearError(): boolean
 cdef function SDL_SetMainReady()
 cdef function SDL_SetHint(name: string, value: string): boolean
+cdef function SDL_GetHint(name: string): cstring?
 cdef function SDL_InitSubSystem(flags: uint32): boolean
 cdef function SDL_QuitSubSystem(flags: uint32)
 cdef function SDL_WasInit(flags: uint32): uint32
@@ -81,6 +119,11 @@ cdef function SDL_FlushEvents(first: uint32, last: uint32)
 cdef function SDL_RegisterEvents(count: int32): uint32
 cdef function SDL_AddEventWatch(borrows filter: voidptr, borrows userdata: voidptr?): boolean
 cdef function SDL_RemoveEventWatch(borrows filter: voidptr, borrows userdata: voidptr?)
+cdef function SDL_OpenGamepad(instanceId: uint32): voidptr?
+cdef function SDL_CloseGamepad(borrows gamepad: voidptr)
+cdef function SDL_GetGamepadName(borrows gamepad: voidptr): cstring?
+cdef function SDL_GetGamepadAxis(borrows gamepad: voidptr, axis: int32): int16
+cdef function SDL_GetGamepadButton(borrows gamepad: voidptr, button: int32): boolean
 cdef function SDL_GetCurrentVideoDriver(): cstring?
 cdef function SDL_CreateWindow(title: string, width: int32, height: int32, flags: uint64): voidptr?
 cdef function SDL_DestroyWindow(borrows window: voidptr)
@@ -116,8 +159,17 @@ export const EVENT_LOW_MEMORY: integer = 0x102
 export const EVENT_WILL_ENTER_BACKGROUND: integer = 0x103
 export const EVENT_WINDOW_FIRST: integer = 0x202
 export const EVENT_WINDOW_LAST: integer = 0x21a
+export const EVENT_GAMEPAD_AXIS_MOTION: integer = 0x650
+
+export const EVENT_GAMEPAD_BUTTON_DOWN: integer = 0x651
+export const EVENT_GAMEPAD_BUTTON_UP: integer = 0x652
+export const EVENT_GAMEPAD_ADDED: integer = 0x653
+export const EVENT_GAMEPAD_REMOVED: integer = 0x654
 export const EVENT_USER: integer = 0x8000
 export const EVENT_LAST: integer = 0xffff
+
+--- `SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS`: pads report while no window has focus.
+export const HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS: string = "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS"
 
 --- The oldest SDL3 the declarations hold for, as `SDL_VERSIONNUM` gives it.
 export const MINIMUM_VERSION: integer = 3004000
@@ -176,6 +228,24 @@ export function lasterror(): string
     end
 
     return tostring(message)
+end
+
+--- Sets the hint `name` to `value`.
+--- @raises string with SDL3's message when it is refused
+export function sethint(name: string, value: string): nil
+    if not SDL_SetHint(name, value) then
+        error("SDL3 refused the hint " .. name .. ": " .. lasterror(), 0)
+    end
+end
+
+--- The value of the hint `name`, or nil when it is not set.
+export function gethint(name: string): string?
+    local value: any = SDL_GetHint(name)
+    if value == nil then
+        return nil
+    end
+
+    return tostring(value)
 end
 
 --- Starts the subsystems `flags` names.
@@ -274,6 +344,79 @@ export function usercode(event: Event): integer
     return event.user.code as integer
 end
 
+--- A new gamepad added or removed event of type `kind` for the device `which`.
+export function gamepaddeviceevent(kind: integer, which: integer): Event
+    local event = newevent(kind)
+    event.gdevice.which = which as uint32
+
+    return event
+end
+
+--- A new gamepad button event of type `kind` for the device `which`.
+export function gamepadbuttonevent(kind: integer, which: integer, button: integer): Event
+    local event = newevent(kind)
+    event.gbutton.which = which as uint32
+    event.gbutton.button = button as uint32
+    event.gbutton.down = (kind == EVENT_GAMEPAD_BUTTON_DOWN and 1 or 0) as uint32
+
+    return event
+end
+
+--- A new gamepad axis motion event for the device `which`.
+export function gamepadaxisevent(which: integer, axis: integer, value: integer): Event
+    local event = newevent(EVENT_GAMEPAD_AXIS_MOTION)
+    event.gaxis.which = which as uint32
+    event.gaxis.axis = axis as uint32
+    event.gaxis.value = value as int32
+
+    return event
+end
+
+--- The device a gamepad added or removed event names.
+export function gamepaddevice(event: Event): integer
+    return event.gdevice.which as integer
+end
+
+--- The device, button and state a gamepad button event carries.
+export function gamepadbutton(event: Event): (integer, integer, boolean)
+    return event.gbutton.which as integer, event.gbutton.button as integer, event.gbutton.down ~= 0
+end
+
+--- The device, axis and raw value a gamepad axis event carries.
+export function gamepadaxis(event: Event): (integer, integer, integer)
+    return event.gaxis.which as integer, event.gaxis.axis as integer, event.gaxis.value as integer
+end
+
+--- Opens the gamepad of device `id`, or answers nil when SDL3 refuses.
+export function opengamepad(id: integer): voidptr?
+    return SDL_OpenGamepad(id as uint32)
+end
+
+--- Closes a gamepad `opengamepad` opened.
+export function closegamepad(borrows gamepad: voidptr): nil
+    SDL_CloseGamepad(gamepad)
+end
+
+--- The name SDL3 gives an open gamepad.
+export function gamepadname(borrows gamepad: voidptr): string
+    local name: any = SDL_GetGamepadName(gamepad)
+    if name == nil then
+        return ""
+    end
+
+    return tostring(name)
+end
+
+--- The raw value of axis `axis` of an open gamepad, from -32768 to 32767.
+export function getgamepadaxis(borrows gamepad: voidptr, axis: integer): integer
+    return SDL_GetGamepadAxis(gamepad, axis as int32) as integer
+end
+
+--- Whether button `button` of an open gamepad is held.
+export function getgamepadbutton(borrows gamepad: voidptr, button: integer): boolean
+    return SDL_GetGamepadButton(gamepad, button as int32)
+end
+
 -- Every layout, as the target lays it out.
 local layouts: {
     [string]: any
@@ -281,6 +424,9 @@ local layouts: {
     SDL_CommonEvent = types.layoutof(SDL_CommonEvent),
     SDL_WindowEvent = types.layoutof(SDL_WindowEvent),
     SDL_UserEvent = types.layoutof(SDL_UserEvent),
+    SDL_GamepadDeviceEvent = types.layoutof(SDL_GamepadDeviceEvent),
+    SDL_GamepadButtonEvent = types.layoutof(SDL_GamepadButtonEvent),
+    SDL_GamepadAxisEvent = types.layoutof(SDL_GamepadAxisEvent),
     SDL_Event = types.layoutof(SDL_Event),
 }
 
@@ -299,6 +445,11 @@ export function constants(): {[string]: integer}
         SDL_EVENT_WILL_ENTER_BACKGROUND = EVENT_WILL_ENTER_BACKGROUND,
         SDL_EVENT_WINDOW_FIRST = EVENT_WINDOW_FIRST,
         SDL_EVENT_WINDOW_LAST = EVENT_WINDOW_LAST,
+        SDL_EVENT_GAMEPAD_AXIS_MOTION = EVENT_GAMEPAD_AXIS_MOTION,
+        SDL_EVENT_GAMEPAD_BUTTON_DOWN = EVENT_GAMEPAD_BUTTON_DOWN,
+        SDL_EVENT_GAMEPAD_BUTTON_UP = EVENT_GAMEPAD_BUTTON_UP,
+        SDL_EVENT_GAMEPAD_ADDED = EVENT_GAMEPAD_ADDED,
+        SDL_EVENT_GAMEPAD_REMOVED = EVENT_GAMEPAD_REMOVED,
         SDL_EVENT_USER = EVENT_USER,
         SDL_EVENT_LAST = EVENT_LAST,
     }

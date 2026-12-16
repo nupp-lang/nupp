@@ -2,6 +2,8 @@
 module nupp.runtime.bindings.gamepad
 
 local contracts = require("nupp.gamepad.contracts")
+local sdlgamepad = require("nupp.runtime.provider.sdlgamepad")
 
---- The native gamepad provider the build binds, or nil where there is none.
-export const provider: contracts.Provider? = nil
+--- The native gamepad provider the build binds: SDL3, whose library is opened
+--- the first time a program opens the gamepad subsystem.
+export const provider: contracts.Provider? = sdlgamepad.provider

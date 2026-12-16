@@ -139,4 +139,42 @@ function M.theControllerRefusesToSteerBeforeAnOpen()
     end, "no io.gamepad.open has run")
 end
 
+-- The modules a program that requires `entries` loads, read from the
+-- `require("...")` calls in src/. A module is src/a/b.nupp or src/a/b/init.nupp.
+local function closure(entries)
+    local seen, queue = {}, {}
+    for _, name in ipairs(entries) do
+        queue[#queue + 1] = name
+    end
+    while #queue > 0 do
+        local name = table.remove(queue)
+        if not seen[name] then
+            seen[name] = true
+            local path = "src/" .. name:gsub("%.", "/")
+            local file = io.open(path .. ".nupp", "rb") or io.open(path .. "/init.nupp", "rb")
+            if file ~= nil then
+                local text = file:read("*a")
+                file:close()
+                for required in text:gmatch('require%("([%w%.]+)"%)') do
+                    queue[#queue + 1] = required
+                end
+            end
+        end
+    end
+    return seen
+end
+
+function M.aProgramThatUsesNoPadKeepsTheGamepadAndSdl3OutOfItsPackageClosure()
+    local without = closure({"events", "nupp.tasks", "io.window", "nupp.window.registry"})
+    assertions(without["nupp.window.types"], "the closure walk found the window modules")
+    for _, name in ipairs({"io.gamepad", "nupp.gamepad.table", "nupp.runtime.provider.sdlgamepad"}) do
+        assertions(not without[name], name .. " is in the closure of a program that uses no pad")
+    end
+    assertions(not closure({"events", "nupp.tasks"})["nupp.runtime.provider.sdl"], "SDL3's bindings are in a plain program's closure")
+    local with = closure({"io.gamepad"})
+    for _, name in ipairs({"nupp.gamepad.table", "nupp.runtime.provider.sdlgamepad", "nupp.runtime.provider.sdl"}) do
+        assertions(with[name], name .. " is not in the closure of a program that uses io.gamepad")
+    end
+end
+
 return M
