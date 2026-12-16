@@ -78,7 +78,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [copy-reduction](../performance/copy-reduction.md#design) | 3 | Fewer copies on the native byte paths. |
 | [graphics-surface](../graphics/graphics-surface/graphics-surface.md) | 3 | Native graphics command transport. |
 | [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, the minimal `io.window`, and `io.gamepad` with the windowless pump. |
-| [device-pads-audio](../../done/graphics/device-pads-audio.md) | Any | The gamepad and audio output designs. |
+| [device-pads-audio](../graphics/device-pads-audio.md) | Any | The gamepad and audio output designs. |
 | [simd-and-wasm-packs](../testing/simd-and-wasm-packs.md#design) | 3 | SIMD and Wasm conformance packs, once the owned backend selects SIMD and a Wasm emitter exists. |
 | [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | 3 | Project dependencies and workspace manifests. |
 | [author-checks](../../done/testing/author-checks.md#design) | Any | Checks that run before review. |

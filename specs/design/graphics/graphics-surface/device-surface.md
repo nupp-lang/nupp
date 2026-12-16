@@ -621,8 +621,10 @@ the provider does not reopen devices by hand.
 **A stream is fed one of two ways, and the rule that C cannot enter Nupp
 decides which is Nupp's.**
 
-- **Push.** The stream has no callback, and the program queues samples with
-  `SDL_PutAudioStreamData`. This is the Nupp-facing device: a Nupp task
+- **Push.** The stream has no callback that supplies data, and the program
+  queues samples with `SDL_PutAudioStreamData`. A keeper in the C bridge,
+  as the get-callback, only counts underruns, as the
+  [audio design](audio-design.md#the-push-stream) gives. This is the Nupp-facing device: a Nupp task
   renders blocks and pushes them. No Nupp code runs on the audio thread.
 - **A native fill function.** SDL3 calls a stream callback when it needs
   data, and the callback may run on any thread

@@ -15,10 +15,14 @@ Status: design. It fixes the public API of `io.gamepad` from the
 ### What a program writes
 
 ```nupp
-with pads = io.gamepad.open()
+local gamepad = require("io.gamepad")
 
-pads.events:observe(1, gamepad.ButtonDown, |event| -> jump(event.button), "jump")
+with pads = gamepad.open()
 
+pads.events:observe(1, gamepad.ButtonDown, |event| -> print(event.button), "jump")
+
+local x = 0.0
+with window = io.window.open({title = "pads"})
 for dt in window:frames() do
     local pad = pads:get(1)
     if pad ~= nil then
@@ -31,53 +35,74 @@ end
 SDL runtime module and answers a `Pads` handle, which is affine and closes
 with `with`. A program with no window opens it the same way.
 
-### The handle owns the windowless pump
+### The surface
 
-Tasks have owners: every task runs in a `nupp.tasks` scope, and a scope
-does not end until its children have. So the windowless pump the device
-design asks for is a child of an internal scope the `Pads` handle holds;
-no public API names it. While no
-window is open, that child drains SDL3's queue through
-`sdlruntime.pump()` and sleeps on a scheduler timer between drains. When a
-frame loop pumps, the child parks until no frame loop has pumped for one
-of its intervals. Closing the handle cancels the child, waits for it, and
-releases the subsystem. The audio device's handle holds its own, and the
-SDL runtime module runs at most one windowless pump at a time across all
-handles.
+```nupp
+--- SDL3's standard gamepad buttons, by position.
+export type Button =
+    "south" | "east" | "west" | "north"
+    | "back" | "guide" | "start"
+    | "leftStick" | "rightStick" | "leftShoulder" | "rightShoulder"
+    | "dpadUp" | "dpadDown" | "dpadLeft" | "dpadRight"
+    | "misc1" | "misc2" | "misc3" | "misc4" | "misc5" | "misc6"
+    | "rightPaddle1" | "leftPaddle1" | "rightPaddle2" | "leftPaddle2"
+    | "touchpad"
 
-### The slot table
+--- SDL3's standard gamepad axes. Sticks run from -1 to 1, triggers from 0 to 1.
+export type Axis = "leftX" | "leftY" | "rightX" | "rightY" | "leftTrigger" | "rightTrigger"
 
-Nupp owns the slots. A slot is an integer from 1, and it is the address a
-program observes.
+--- One connected pad, valid while it stays in its slot.
+export interface Pad
+    @readonly slot: integer
+    --- The name SDL3 gives the pad.
+    @readonly name: string
+end
 
-- A pad that SDL3 adds (`SDL_EVENT_GAMEPAD_ADDED`) is opened with
-  `SDL_OpenGamepad` and takes the lowest free slot.
-- A pad that SDL3 removes frees its slot. A pad added later may take it.
-- `pads:get(slot)` answers the pad in that slot, or nil.
-- `pads:slots()` answers the occupied slots in order.
+--- The current value of an axis.
+export function axis(self: Pad, which: Axis): number
 
-### Events
+--- Whether a button is held now.
+export function button(self: Pad, which: Button): boolean
 
-Each edge is its own `events` type, emitted on `pads.events`, a
-`MessageBus` addressed by slot:
+--- The open gamepad subsystem.
+export interface Pads is own.Closeable
+    --- Pad edges, addressed by slot.
+    @readonly events: events.MessageBus<integer>
+end
+
+--- The pad in `slot`, or nil.
+export function get(self: Pads, slot: integer): Pad?
+
+--- The occupied slots, lowest first.
+export function slots(self: Pads): {integer}
+
+--- Starts the gamepad subsystem.
+--- @raises string when no provider can start it, or off the main thread
+export function open(): Pads
+```
+
+The events, each its own `events` type:
 
 | Event | Fields | SDL3 source |
 | --- | --- | --- |
-| `Connected` | `slot`, `name` | `SDL_EVENT_GAMEPAD_ADDED` |
-| `Disconnected` | `slot` | `SDL_EVENT_GAMEPAD_REMOVED` |
-| `ButtonDown`, `ButtonUp` | `slot`, `button` | `SDL_EVENT_GAMEPAD_BUTTON_DOWN`, `_UP` |
-| `AxisMoved` | `slot`, `axis`, `value` | `SDL_EVENT_GAMEPAD_AXIS_MOTION` |
+| `Connected` | `slot: integer`, `name: string` | `SDL_EVENT_GAMEPAD_ADDED` |
+| `Disconnected` | `slot: integer` | `SDL_EVENT_GAMEPAD_REMOVED` |
+| `ButtonDown`, `ButtonUp` | `slot: integer`, `button: Button` | `SDL_EVENT_GAMEPAD_BUTTON_DOWN`, `_UP` |
+| `AxisMoved` | `slot: integer`, `axis: Axis`, `value: number` | `SDL_EVENT_GAMEPAD_AXIS_MOTION` |
 
-Buttons and axes are named by SDL3's standard layout (`"south"`,
-`"leftShoulder"`, `"leftX"`, `"rightTrigger"` and the rest), as string
-literal unions. An axis value is a number from -1 to 1, or 0 to 1 for a
-trigger.
+`Button` follows `SDL_GamepadButton` from `SDL_GAMEPAD_BUTTON_SOUTH`
+through `SDL_GAMEPAD_BUTTON_MISC6`, and `Axis` follows `SDL_GamepadAxis`.
+An SDL3 button or axis outside them is not reported.
 
-### Levels
+### The slot table
 
-`pad:axis(name)` and `pad:button(name)` answer the current value, from
-`SDL_GetGamepadAxis` and `SDL_GetGamepadButton`. The provider does not
-compare frames.
+Nupp owns the slots. A slot is an integer from 1.
+
+- A pad that SDL3 adds is opened with `SDL_OpenGamepad` and takes the
+  lowest free slot.
+- A pad that SDL3 removes frees its slot. A pad added later may take it.
+- `axis` and `button` answer from `SDL_GetGamepadAxis` and
+  `SDL_GetGamepadButton`. The provider does not compare frames.
 
 ### Focus
 
@@ -85,19 +110,37 @@ Pad input reaches a windowed program while it is unfocused. The SDL3
 provider sets `SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS`, and there is no
 switch.
 
+### The windowless pump
+
+Every task runs in a `nupp.tasks` scope, and a scope does not end until
+its children have. Each device handle (`Pads` here, the audio design's
+`Output`) holds an internal scope that no public API names, and the SDL
+runtime module keeps a list of the handles open now, oldest first.
+
+- At most one pump child runs, on the main thread's scheduler, in the
+  scope of the oldest open handle. It drains through `sdlruntime.pump()`
+  and sleeps on a scheduler timer between drains.
+- When a frame loop pumps, the child parks until no frame loop has pumped
+  for one of its intervals.
+- When the handle whose scope runs the child closes, the module cancels
+  that child and, in the same main-thread turn, starts a new one in the
+  scope of the next oldest open handle. So the pump stops only when the
+  last device handle closes.
+
 ### Providers
 
-- The deterministic test provider adds and removes pads and moves their
-  buttons and axes from test code, and drives the same slot table and
-  events. The build's tests run on it.
-- The SDL3 provider is the native one.
+The SDL3 provider is the native one. The deterministic test provider is
+the internal module `io.gamepad.internal.testprovider`. A test calls its
+`install()` before `open`, which makes `open` use it for the rest of the
+process, then adds and removes pads and moves their buttons and axes from
+test code, through the same slot table and events. Neither is public
+surface.
 
 ### Left for later
 
-Rumble, trigger rumble, sensors and the LED. SDL3 has each
-(`SDL_RumbleGamepad`, `SDL_RumbleGamepadTriggers`,
-`SDL_GetGamepadSensorData`, `SDL_SetGamepadLED`), and each is added when a
-program asks.
+Rumble, trigger rumble, sensors and the LED (`SDL_RumbleGamepad`,
+`SDL_RumbleGamepadTriggers`, `SDL_GetGamepadSensorData`,
+`SDL_SetGamepadLED`), each added when a program asks.
 
 ## Implementation
 

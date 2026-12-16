@@ -79,7 +79,7 @@ needs the track before GG-7.
   driver waits, and `device-window-run` records what a bare `nupp run`
   process does on macOS.
 - DS-6 is the phase `device-gamepad`. It waits on the
-  [device pads and audio](../../done/graphics/device-pads-audio.md) spec, which writes the
+  [device pads and audio](device-pads-audio.md) spec, which writes the
   gamepad and audio designs, and it builds the windowless pump with
   `io.gamepad`. It comes after `device-minimal-window` because the pump's
   test needs the frame loop; the list form also makes it wait on
@@ -94,8 +94,9 @@ These milestones have no tasks yet:
   [Window control](../../design/graphics/graphics-surface/window-design.md#window-control)
   section. DS-5, windowed input, under `io.window` through
   `window.events`.
-- DS-7, the audio output device, whose build is scheduled once its design
-  in the device pads and audio spec lands.
+- DS-7, the audio output device, whose API the
+  [audio design](../../design/graphics/graphics-surface/audio-design.md)
+  gives.
 
 - [ ] `device-sdl-provisioning` Pin SDL3 and add the Linux provisioning job (**PHASE**)
   - [x] `device-sdl-pin` Pin SDL3 and fetch the upstream Windows and macOS archives
