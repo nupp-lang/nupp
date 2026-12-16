@@ -60,7 +60,7 @@ cdef function SDL_Metal_DestroyView(borrows view: voidptr)
 
 --- A pointer as an address.
 local function address(found: voidptr): integer
-    return tonumber(ffi.cast("uintptr_t", found)) as integer
+    return found as integer
 end
 
 --- The name of the running video driver, or nil when none runs.
