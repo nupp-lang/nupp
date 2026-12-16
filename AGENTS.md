@@ -255,7 +255,10 @@ on `PATH` or uses the executable named by `CBMC`. See
   this repository. Run the suites that cover the change on each platform it can
   reach. CI does not run macOS for a push: a change is tested on a Mac before
   it is pushed, and the nightly run is the backstop. Add the `ci:macos`
-  label to the PR to ask for it anyway. A change that cannot behave
+  label to the PR to ask for it anyway. A pull request that changes the
+  runtime, the C bridge, child processes or bundles runs a Windows subset on
+  its own, and the `ci:windows` label asks for that subset on any other pull
+  request. A change that cannot behave
   differently, such as most checker, compiler and library work, does not need
   this. A failure that appears only
   under emulation (x86-64 on ARM, for one) is checked against CI before the

@@ -487,6 +487,7 @@ classifier.nonLinuxJobs = {"macos-integration", "macos-smoke", "windows-integrat
 --- selection `required-ci` reads agrees with what ran: a job that is not
 --- selected may be skipped, and a selected one may not.
 function classifier.linuxOnly(selection)
+    selection.linuxOnly = true
     for _, name in ipairs(classifier.nonLinuxJobs) do
         if selection.jobs[name] then
             selection.jobs[name] = nil
@@ -538,8 +539,9 @@ classifier.pullRequestJobs = {"docs-site", "fast-checks", "linux-integration", "
 --- is pushed (AGENTS.md). `macos` keeps the full macOS suite a `[ci macos]`
 --- commit or a `ci:macos` label asked for. `windows` keeps the Windows subset
 --- (`prLegs` in compose-integration-matrix.lua) for a change that reaches the
---- `windows-pr` surface; it is for pull requests, not task-branch pushes.
-function classifier.forPullRequest(selection, macos, windows)
+--- `windows-pr` surface or carries the `ci:windows` label (`label`); it is for
+--- pull requests, not task-branch pushes. NUPP_LINUX_ONLY wins over the label.
+function classifier.forPullRequest(selection, macos, windows, label)
     local kept = {}
     for _, name in ipairs(classifier.pullRequestJobs) do
         kept[name] = true
@@ -547,7 +549,15 @@ function classifier.forPullRequest(selection, macos, windows)
     if macos then
         kept["macos-integration"] = true
     end
-    if windows and selection.surfaces["windows-pr"] then
+    if windows and label and not selection.linuxOnly then
+        select(
+            selection.jobs,
+            "windows-integration",
+            "the ci:windows label asked for the Windows subset",
+            selection.reasons
+        )
+    end
+    if windows and (label or selection.surfaces["windows-pr"]) then
         kept["windows-integration"] = true
     end
     for _, name in ipairs(classifier.jobs) do
@@ -646,7 +656,12 @@ if invokedDirectly then
         classifier.linuxOnly(selection)
     end
     if os.getenv("NUPP_CI_PR_PROFILE") == "true" then
-        classifier.forPullRequest(selection, macos == "full", os.getenv("NUPP_CI_WINDOWS_PR") == "true")
+        classifier.forPullRequest(
+            selection,
+            macos == "full",
+            os.getenv("NUPP_CI_WINDOWS_PR") == "true",
+            os.getenv("NUPP_CI_WINDOWS_LABEL") == "true"
+        )
     end
     if os.getenv("NUPP_CI_QUEUE_COVERED") == "true" then
         classifier.forQueueCovered(selection)

@@ -1091,6 +1091,50 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
         test(not selection.jobs["windows-integration"], path .. " leaves Windows to the queue")
     end
 
+    -- A `ci:windows` label asks for the subset on a pull request that reaches
+    -- no `windows-pr` path, and on nothing but a pull request.
+    for _, path in ipairs({
+        "src/nupp/compiler/check/callexpr.nupp",
+        "docs/index.md",
+        "src/nupp/runtime/provider/wgpu.nupp",
+    }) do
+        local labeled = ci.forPullRequest(ci.classify({path}), false, true, true)
+        test(labeled.jobs["windows-integration"], path .. " keeps the Windows subset under the label")
+        test(
+            ci.encode(labeled):find('"windows-integration":true', 1, true),
+            "required-ci waits on the Windows legs for the label on " .. path
+        )
+        test(not labeled.jobs["gpu-windows"], path .. " keeps no GPU leg under the label")
+        test(not labeled.jobs["macos-integration"], path .. " leaves macOS to the queue under the label")
+        local unlabeled = ci.forPullRequest(ci.classify({path}), false, true, false)
+        test(not unlabeled.jobs["windows-integration"], path .. " keeps no Windows leg without the label")
+        local task = ci.forPullRequest(ci.classify({path}), false, false, true)
+        test(not task.jobs["windows-integration"], path .. " keeps no Windows leg on a task-branch push")
+    end
+    -- NUPP_LINUX_ONLY leaves out Windows whatever the label asks.
+    local linux = ci.forPullRequest(ci.linuxOnly(ci.classify({"docs/index.md"})), false, true, true)
+    test(not linux.jobs["windows-integration"], "NUPP_LINUX_ONLY wins over the ci:windows label")
+    local linuxPath = ci.forPullRequest(ci.linuxOnly(ci.classify({"native/corebridge/tcp.c"})), false, true, true)
+    test(not linuxPath.jobs["windows-integration"], "NUPP_LINUX_ONLY wins for a windows-pr path too")
+    local labeledEmpty = ci.forPullRequest(ci.classify({}), false, true, true)
+    test(labeledEmpty.jobs["windows-integration"], "the label asks for the subset even with no changed path")
+
+    local workflowFile = assert(io.open(".github/workflows/compiler.yml", "rb"))
+    local workflowText = workflowFile:read("*a"):gsub("\r\n", "\n")
+    workflowFile:close()
+    test(
+        workflowText:find("types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]", 1, true),
+        "a label added to or removed from an open pull request starts a run"
+    )
+    test(
+        workflowText:find(
+            "NUPP_CI_WINDOWS_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:windows') }}",
+            1,
+            true
+        ),
+        "the workflow reads the ci:windows label"
+    )
+
     -- The subset is the legs marked for it, and the queue's run stays whole.
     local composer = dofile(".github/scripts/compose-integration-matrix.lua")
     local windows
