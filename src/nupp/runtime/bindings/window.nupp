@@ -1,9 +1,26 @@
 @!internal
 module nupp.runtime.bindings.window
 
+const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativewindow"
+
 local contracts = require("nupp.window.contracts")
+local target = require("nupp.runtime.target")
 
 --- The native window provider the build binds, or nil where there is none.
---- SDL3 is the provider on macOS, Windows and Linux, and a program that opens no
---- window never loads it.
-export const provider: contracts.Provider? = nil
+--- SDL3 is the provider on macOS, Windows and Linux, and it is loaded only
+--- when a window opens, so a program that opens none never loads SDL3.
+export const provider: contracts.Provider? = do
+    if target.host == "native" then
+        local ok, native = pcall(_G.require, "nupp.runtime.provider.nativewindow")
+        if ok then
+            local loaded = native as {provider: contracts.Provider}
+            yield loaded.provider
+        end
+        -- A runner that does not carry the module has no native provider. Any
+        -- other failure is the module's own, and is not hidden.
+        if not tostring(native):find("not found", 1, true) then
+            error(native, 0)
+        end
+    end
+    yield nil
+end

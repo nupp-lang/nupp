@@ -1,0 +1,293 @@
+@!internal
+module nupp.runtime.provider.nativewindow
+
+--[[
+The native window provider: one SDL3 window on macOS, Windows, X11 or Wayland.
+
+A program that opens no window never loads this module or SDL3. The first
+[](open) starts SDL3's video subsystem through `nupp.runtime.provider.sdlruntime`
+and creates the window with `SDL_WINDOW_HIGH_PIXEL_DENSITY`, plus
+`SDL_WINDOW_METAL` on macOS, and never `SDL_WINDOW_VULKAN`. It then fills the
+surface source of the platform the running video driver names and registers it
+with `nupp.window.surfaces`. Nothing presents here.
+
+The frame loop is `nupp.window.pump`. While the program waits for its next
+frame this provider drains SDL3's queue, applies nothing until the frame
+starts, and paces frames by the refresh rate of the window's display, sleeping
+through the scheduler between drains so that other tasks run.
+
+shortcut: the driver runs inside `nextFrame`, so while a frame body is parked
+SDL3's queue is not drained and the platform may call the window unresponsive. A
+driver task of its own, and the choice of wait, are the window design's open
+questions; `device-window-run` records which wait this is.
+]]
+
+local contracts = require("nupp.window.contracts")
+local pump = require("nupp.window.pump")
+local sdl = require("nupp.runtime.provider.sdl")
+local sdlruntime = require("nupp.runtime.provider.sdlruntime")
+local surfaces = require("nupp.window.surfaces")
+local types = require("nupp.window.types")
+local video = require("nupp.runtime.provider.sdlvideo")
+
+const DEFAULT_WIDTH = 800
+const DEFAULT_HEIGHT = 600
+
+-- The refresh rate assumed when a display reports none.
+const FALLBACK_HERTZ = 60
+
+-- How long the driver sleeps between drains while the window is hidden, in
+-- milliseconds, and the most it sleeps toward a frame deadline.
+const HIDDEN_SLEEP = 50
+const MAX_SLEEP = 4
+
+--- The surface-source tag of a video driver. The table has a row for four.
+--- @raises string for a driver the table has no row for
+export function platformtag(driver: string?): integer
+    if driver == "cocoa" then
+        return surfaces.METAL
+    elseif driver == "windows" then
+        return surfaces.WIN32
+    elseif driver == "x11" then
+        return surfaces.XLIB
+    elseif driver == "wayland" then
+        return surfaces.WAYLAND
+    end
+
+    error(("io.window: the %s video driver has no surface source"):format(tostring(driver)), 0)
+end
+
+--- The logical size of `pixels` at `scale`.
+export function logicalsize(pixels: integer, scale: number): integer
+    return math.floor(pixels / scale + 0.5) as integer
+end
+
+--- The window this provider opens.
+local record Native is contracts.MutableWindow
+    width: integer
+    height: integer
+    pixelWidth: integer
+    pixelHeight: integer
+    scale: number
+    revision: integer
+    closed: boolean
+
+    --- The frame protocol, shared with every provider.
+    pump: pump.Pump
+
+    --- SDL3's window, and the id its events carry.
+    handle: voidptr
+
+    id: integer
+
+    --- Whether the platform hides the window: occluded or minimized.
+    hidden: boolean
+
+    --- Whether the platform asked for the window to close.
+    closing: boolean
+
+    --- Milliseconds between frames, the next frame's deadline and the last pass.
+    period: number
+
+    deadline: number
+    last: number
+
+    --- Stops the routing of this window's events.
+    unroute: (function(): nil)?
+
+    --- The surface registration, while the window has one.
+    registration: surfaces.Registration?
+
+    --- Reads the size and scale SDL3 reports now.
+    function refresh(self): nil
+        local pixelWidth, pixelHeight = video.pixelsize(self.handle)
+        local scale = video.displayscale(self.handle)
+        if pixelWidth ~= self.pixelWidth or pixelHeight ~= self.pixelHeight or scale ~= self.scale then
+            self.pixelWidth = pixelWidth
+            self.pixelHeight = pixelHeight
+            self.scale = scale
+            self.width = logicalsize(pixelWidth, scale)
+            self.height = logicalsize(pixelHeight, scale)
+            self.revision = self.revision + 1
+        end
+    end
+
+    --- Takes one SDL3 window event for this window.
+    function handle_event(self, kind: integer): nil
+        if kind == video.EVENT_WINDOW_PIXEL_SIZE_CHANGED or kind == video.EVENT_WINDOW_DISPLAY_SCALE_CHANGED then
+            self.pump:post(|| -> self:refresh())
+        elseif kind == video.EVENT_WINDOW_CLOSE_REQUESTED then
+            self.closing = true
+            self.pump:post(|| -> do
+                self.closed = true
+            end)
+        elseif kind == video.EVENT_WINDOW_OCCLUDED or kind == video.EVENT_WINDOW_MINIMIZED then
+            self.hidden = true
+        elseif kind == video.EVENT_WINDOW_RESTORED or kind == video.EVENT_WINDOW_EXPOSED then
+            self.hidden = false
+        end
+    end
+
+    --- Runs passes until one has come: drains the queue, then waits for the
+    --- frame deadline unless the window is hidden.
+    function drive(self): nil
+        while not self.pump.ready do
+            sdlruntime.pump()
+            if self.closing then
+                self.pump:pass(0)
+            elseif self.hidden then
+                coroutine.sleep(HIDDEN_SLEEP)
+            else
+                local now = os.monotonic()
+                if now >= self.deadline then
+                    self.pump:pass((now - self.last) / 1000)
+                    self.last = now
+                    self.deadline = math.max(self.deadline + self.period, now)
+                else
+                    coroutine.sleep(math.min(self.deadline - now, MAX_SLEEP))
+                end
+            end
+        end
+    end
+
+    function nextFrame(borrows self): number?
+        return self.pump:next(self, || -> self:drive())
+    end
+
+    function frames(borrows self): types.FrameSource
+        return || -> self:nextFrame()
+    end
+
+    function shutdown(borrows self): nil
+        self.closed = true
+        local unroute = self.unroute
+        if unroute ~= nil then
+            self.unroute = nil
+            unroute()
+        end
+        local registration = self.registration
+        if registration ~= nil then
+            self.registration = nil
+            registration:unregister()
+        end
+    end
+end
+
+-- The handle fields of the platform's surface source, as `surfaces.Source`.
+local function sourcefor(tag: integer, handle: voidptr, title: string): (surfaces.Source, voidptr?)
+    if tag == surfaces.METAL then
+        local layer, view, viewhandle = video.metalview(handle)
+
+        return surfaces.Source(platform = tag, handle0 = layer, handle1 = view, window = 0, label = title), viewhandle
+    elseif tag == surfaces.WIN32 then
+        return surfaces.Source(
+            platform = tag,
+            handle0 = video.pointerproperty(handle, "SDL.window.win32.instance"),
+            handle1 = video.pointerproperty(handle, "SDL.window.win32.hwnd"),
+            window = 0,
+            label = title
+        ), nil
+    elseif tag == surfaces.XLIB then
+        return surfaces.Source(
+            platform = tag,
+            handle0 = video.pointerproperty(handle, "SDL.window.x11.display"),
+            handle1 = 0,
+            window = video.numberproperty(handle, "SDL.window.x11.window"),
+            label = title
+        ), nil
+    end
+
+    return surfaces.Source(
+        platform = tag,
+        handle0 = video.pointerproperty(handle, "SDL.window.wayland.display"),
+        handle1 = video.pointerproperty(handle, "SDL.window.wayland.surface"),
+        window = 0,
+        label = title
+    ), nil
+end
+
+-- Creates, reads and registers the window once video is running.
+local function build(options: types.OpenOptions): Native
+    local tag = platformtag(video.currentdriver())
+    local title = options.title ?? "Nupp"
+    -- On Windows and X11 SDL3's units are device pixels, so a logical request is
+    -- multiplied by the content scale; on macOS and Wayland they are points.
+    local factor = (tag == surfaces.WIN32 or tag == surfaces.XLIB) and video.primarycontentscale() or 1.0
+    local width = math.floor((options.width ?? DEFAULT_WIDTH) * factor + 0.5) as integer
+    local height = math.floor((options.height ?? DEFAULT_HEIGHT) * factor + 0.5) as integer
+    local flags = video.WINDOW_HIGH_PIXEL_DENSITY
+    if options.userResizable ~= false then
+        flags = flags | video.WINDOW_RESIZABLE
+    end
+    if tag == surfaces.METAL then
+        flags = flags | video.WINDOW_METAL
+    end
+    local handle = video.createwindow(title, width, height, flags)
+    if handle == nil then
+        error("io.window: SDL3 could not create a window: " .. sdl.lasterror(), 0)
+    end
+    local ok, window = pcall(function(): Native
+        local pixelWidth, pixelHeight = video.pixelsize(handle)
+        local scale = video.displayscale(handle)
+        local hertz = video.refreshrate(handle) ?? FALLBACK_HERTZ
+        local now = os.monotonic()
+        local made = Native(
+            width = logicalsize(pixelWidth, scale),
+            height = logicalsize(pixelHeight, scale),
+            pixelWidth = pixelWidth,
+            pixelHeight = pixelHeight,
+            scale = scale,
+            revision = 1,
+            closed = false,
+            pump = pump.Pump(),
+            handle = handle,
+            id = video.windowid(handle),
+            hidden = false,
+            closing = false,
+            period = 1000 / hertz,
+            deadline = now,
+            last = now
+        )
+        local source, view = sourcefor(tag, handle, title)
+        made.registration = surfaces.register(source, {
+            destroyView = view ~= nil and (|| -> video.destroymetalview(view)) or nil,
+            destroyWindow = || -> do
+                video.destroywindow(handle)
+                sdlruntime.release(sdl.INIT_VIDEO)
+            end,
+        })
+        made.unroute = sdlruntime.route(sdl.EVENT_WINDOW_FIRST, sdl.EVENT_WINDOW_LAST, function(event: sdl.Event): nil
+            if event.window.windowID as integer == made.id then
+                made:handle_event(sdl.eventtype(event))
+            end
+        end)
+
+        return made
+    end)
+    if not ok then
+        video.destroywindow(handle)
+        error(window, 0)
+    end
+
+    return window
+end
+
+local function open(options: types.OpenOptions): affine(types.Window, types.close)
+    sdlruntime.acquire(sdl.INIT_VIDEO)
+    local ok, window = pcall(build, options)
+    if not ok then
+        sdlruntime.release(sdl.INIT_VIDEO)
+        error(window, 0)
+    end
+
+    return @unsafe own.adopt<affine(types.Window, types.close)>(window)
+end
+
+local function presents(): boolean
+    local path = os.getenv("NUPP_SDL3_LIBRARY")
+
+    return path ~= nil and path ~= ""
+end
+
+--- The provider `io.window` selects when no registered one can present.
+export const provider: contracts.Provider = {open = open, presents = presents}

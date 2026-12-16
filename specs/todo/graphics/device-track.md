@@ -118,7 +118,7 @@ The other device milestones have no tasks:
     - `NativeSurfaceSourceV1` is declared with the fields the GPU design's D-1 gives it, and a layout probe holds its `cdef` declaration to its C declaration. No operation takes the struct at DS-2, so the test that an unknown version is rejected belongs to the task that adds the first operation accepting it, which has no task yet.
     - A test shows `close` with the lease held marks the entry unavailable to new leases and defers the view and window destruction until the lease is released, with the view destroyed before the window.
     - The task adds no exported lease or lending operation.
-  - [ ] `device-window-sdl` Open the window through SDL3 and register its surface source
+  - [x] `device-window-sdl` Open the window through SDL3 and register its surface source
     - The SDL3 provider's `open` creates the window with the flags the GPU design's D-1 gives, fills the surface source of the D-1 table's row for the running platform, and registers it. Nothing presents.
     - A test shows the provider takes its platform tag from the running video driver, gives each of the four D-1 rows its tag, and rejects a video driver the table has no row for.
     - On a Linux host with no display server, a test shows `open` raises and does not hang.

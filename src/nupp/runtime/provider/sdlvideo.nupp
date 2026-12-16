@@ -1,0 +1,167 @@
+@!internal
+module nupp.runtime.provider.sdlvideo
+
+--[[
+The SDL3 video calls the minimal window uses, through Nupp's checked native
+calls.
+
+The declarations find the library `nupp.runtime.provider.sdl` opened into the
+global namespace, and none of them runs before [](nupp.runtime.provider.sdlruntime)
+has started the video subsystem. A program that opens no window never loads
+this module's library, as nothing here opens it.
+]]
+
+--- The window flags `SDL_CreateWindow` takes, from SDL3's headers.
+export const WINDOW_RESIZABLE: integer = 0x20
+
+export const WINDOW_HIGH_PIXEL_DENSITY: integer = 0x2000
+export const WINDOW_METAL: integer = 0x20000000
+
+--- The window events the driver applies, from `SDL_EventType`.
+export const EVENT_WINDOW_EXPOSED: integer = 516
+
+export const EVENT_WINDOW_PIXEL_SIZE_CHANGED: integer = 519
+export const EVENT_WINDOW_MINIMIZED: integer = 521
+export const EVENT_WINDOW_RESTORED: integer = 523
+export const EVENT_WINDOW_CLOSE_REQUESTED: integer = 528
+export const EVENT_WINDOW_DISPLAY_SCALE_CHANGED: integer = 532
+export const EVENT_WINDOW_OCCLUDED: integer = 534
+
+--- One C `int` an SDL3 call writes through a pointer.
+cdef struct SDL_Int
+    value: int32
+end
+
+--- The part of `SDL_DisplayMode` up to the refresh rate.
+cdef struct SDL_DisplayMode
+    format: uint32
+    w: int32
+    h: int32
+    pixelDensity: float
+    refreshRate: float
+end
+
+cdef function SDL_GetCurrentVideoDriver(): cstring?
+cdef function SDL_CreateWindow(title: string, w: int32, h: int32, flags: uint64): voidptr?
+cdef function SDL_DestroyWindow(borrows window: voidptr)
+cdef function SDL_GetWindowID(borrows window: voidptr): uint32
+cdef function SDL_GetWindowSizeInPixels(borrows window: voidptr, borrows w: voidptr, borrows h: voidptr): boolean
+cdef function SDL_GetWindowDisplayScale(borrows window: voidptr): float
+cdef function SDL_GetPrimaryDisplay(): uint32
+cdef function SDL_GetDisplayContentScale(display: uint32): float
+cdef function SDL_GetDisplayForWindow(borrows window: voidptr): uint32
+cdef function SDL_GetCurrentDisplayMode(display: uint32): SDL_DisplayMode*?
+cdef function SDL_GetWindowProperties(borrows window: voidptr): uint32
+cdef function SDL_GetPointerProperty(properties: uint32, name: string, fallback: voidptr?): voidptr?
+cdef function SDL_GetNumberProperty(properties: uint32, name: string, fallback: int64): int64
+cdef function SDL_Metal_CreateView(borrows window: voidptr): voidptr?
+cdef function SDL_Metal_GetLayer(borrows view: voidptr): voidptr?
+cdef function SDL_Metal_DestroyView(borrows view: voidptr)
+
+--- A pointer as an address.
+local function address(found: voidptr): integer
+    return tonumber(ffi.cast("uintptr_t", found)) as integer
+end
+
+--- The name of the running video driver, or nil when none runs.
+export function currentdriver(): string?
+    local name: any = SDL_GetCurrentVideoDriver()
+    if name == nil then
+        return nil
+    end
+
+    return tostring(name)
+end
+
+--- Creates a window of `width` by `height` in SDL3's units, or nil.
+export function createwindow(title: string, width: integer, height: integer, flags: integer): voidptr?
+    return SDL_CreateWindow(title, width as int32, height as int32, flags as uint64)
+end
+
+--- Destroys `window`. Main thread only.
+export function destroywindow(window: voidptr): nil
+    SDL_DestroyWindow(window)
+end
+
+--- The id its events carry.
+export function windowid(window: voidptr): integer
+    return SDL_GetWindowID(window) as integer
+end
+
+--- The window's size in device pixels.
+export function pixelsize(window: voidptr): (integer, integer)
+    local width = SDL_Int()
+    local height = SDL_Int()
+    if not SDL_GetWindowSizeInPixels(window, width, height) then
+        error("SDL3 could not read the window's pixel size", 0)
+    end
+
+    return width.value as integer, height.value as integer
+end
+
+--- The window's display scale, or 1 when SDL3 has none.
+export function displayscale(window: voidptr): number
+    local scale = SDL_GetWindowDisplayScale(window) as number
+    if scale <= 0 then
+        return 1.0
+    end
+
+    return scale
+end
+
+--- The content scale of the primary display, or 1.
+export function primarycontentscale(): number
+    local scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay()) as number
+    if scale <= 0 then
+        return 1.0
+    end
+
+    return scale
+end
+
+--- The refresh rate of the window's display in hertz, or nil when it reports none.
+export function refreshrate(window: voidptr): number?
+    local mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window))
+    if mode == nil then
+        return nil
+    end
+    local rate = @unsafe mode.refreshRate as number
+
+    return rate > 0 and rate or nil
+end
+
+--- A pointer property of the window as an address, or 0.
+export function pointerproperty(window: voidptr, name: string): integer
+    local found = SDL_GetPointerProperty(SDL_GetWindowProperties(window), name, nil)
+    if found == nil then
+        return 0
+    end
+
+    return address(found)
+end
+
+--- A number property of the window, or 0.
+export function numberproperty(window: voidptr, name: string): integer
+    return SDL_GetNumberProperty(SDL_GetWindowProperties(window), name, 0) as integer
+end
+
+--- A new Metal view on `window`: its `CAMetalLayer`, the view's address and the
+--- view itself, which [](destroymetalview) takes back.
+export function metalview(window: voidptr): (integer, integer, voidptr)
+    local view = SDL_Metal_CreateView(window)
+    if view == nil then
+        error("SDL3 could not create a Metal view", 0)
+    end
+    local layer = SDL_Metal_GetLayer(view)
+    if layer == nil then
+        SDL_Metal_DestroyView(view)
+        error("SDL3 has no layer for the Metal view", 0)
+    end
+
+    return address(layer), address(view), view
+end
+
+--- Destroys a view [](metalview) made. Main thread only.
+export function destroymetalview(view: voidptr): nil
+    SDL_Metal_DestroyView(view)
+end
