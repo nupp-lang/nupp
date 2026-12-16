@@ -27,11 +27,11 @@ its value during compilation, so it never falls back: running out is the
 The build profile does not unroll a loop that emits code, and inlines a callee
 that branches, where a leaf could call it, only as a branch's test: there each
 of its returns goes straight to the arm it decides, so inlining adds no join.
-The spike found unrolling every loop with a known bound the wrong default
-twice, and the scalar corpus holds build-time graphs to `functiongraph`'s
-size, which inlining `spread`'s `maxOf` in value position exceeds (seven blocks
-for its one) to run fewer instructions. The JIT, which specializes what a
-profile says is hot, does both within its budgets.
+The spike found unrolling every loop with a known bound the wrong default twice,
+and the scalar corpus bounds the size of build-time graphs, which inlining
+`spread`'s `maxOf` in value position exceeds (seven blocks for one) to run fewer
+instructions. The JIT, which specializes what a profile says is hot, does both
+within its budgets.
 ]]
 module nupp.compiler.pe.policy
 

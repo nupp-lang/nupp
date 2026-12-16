@@ -3,7 +3,7 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
@@ -35,12 +35,12 @@ local function checked(text, profile)
     end
     local p = program.describe(inputs, name)
 
-    return program.compile(p, profile or tagged)
+    return program.compile(p, profile or route.profile())
 end
 
 local function recordDecisions(source)
     local result = {}
-    local input = checked(source, tagged.forVersion(8, false))
+    local input = checked(source, route.profile({keepRecords = true}))
     for _, body in ipairs(input.graphs) do
         for _, decision in ipairs(localrecord.decisions(body)) do
             result[#result + 1] = decision
@@ -58,7 +58,7 @@ end
 ]]
 
 local function recordBody(source, eliminateRecords)
-    local input = checked(source, tagged.forVersion(8, eliminateRecords))
+    local input = checked(source, route.profile({keepRecords = eliminateRecords == false}))
     local owner = program.select(input.catalog, "core_executable", "compute")
 
     return input, input.graphs[owner.id + 1]
@@ -80,14 +80,13 @@ end
 function M.reservesFrameArraySlotsForAProvenDynamicRead()
     local input = checked(
         [[
-local function compute(key: any): any
-    local left, right = 17, 31
+local function compute(key: any, left: any, right: any): any
     local items: {any} = {left, right}
     return items[key]
 end
-return compute(1)
+return compute(1, 17, 31)
 ]],
-        tagged.forVersion(8, true)
+        route.profile()
     )
     local owner = program.select(input.catalog, "core_executable", "compute")
     local normalized = contracts.normalize(input, 8)
@@ -133,7 +132,7 @@ local function compute(key: any, observe: function({any}): nil): any
 end
 return compute(1, function(_: {any}): nil end)
 ]],
-        tagged.forVersion(8, true)
+        route.profile()
     )
     local owner = program.select(input.catalog, "core_executable", "compute")
     local output = executable.fromChecked(input, 8).functions[owner.id + 1]
@@ -171,14 +170,16 @@ function M.reservesALongProvenArrayOnTheTaskDataStack()
         elements[index] = index % 2 == 0 and "left" or "right"
     end
     local input = checked(
-        ([[
+        (
+            [[
 local function compute(key: any, left: any, right: any): any
     local items: {any} = {%s}
     return items[key]
 end
 return compute(1, 17, 31)
-]]):format(table.concat(elements, ", ")),
-        tagged.forVersion(8, true)
+]]
+        ):format(table.concat(elements, ", ")),
+        route.profile()
     )
     local owner = program.select(input.catalog, "core_executable", "compute")
     local output = executable.fromChecked(input, 8).functions[owner.id + 1]
@@ -213,7 +214,8 @@ function M.keepsALongArrayThatMayEscapeOnTheHeap()
         elements[index] = "item"
     end
     local input = checked(
-        ([[
+        (
+            [[
 local function compute(key: any, item: any, observe: function({any}): nil): any
     local items: {any} = {%s}
     observe(items)
@@ -224,18 +226,22 @@ local function kept(key: any, item: any): any
     return items[key]
 end
 return compute(1, 17, function(_: {any}): nil end), kept(1, 17)
-]]):format(table.concat(elements, ", "), table.concat(elements, ", ")),
-        tagged.forVersion(8, true)
+]]
+        ):format(table.concat(elements, ", "), table.concat(elements, ", ")),
+        route.profile()
     )
     local functions = executable.fromChecked(input, 8).functions
+
     local function counts(name)
         local owner = program.select(input.catalog, "core_executable", name)
         local found = {}
         for _, instruction in ipairs(functions[owner.id + 1].instructions) do
             found[instruction[1]] = (found[instruction[1]] or 0) + 1
         end
+
         return found
     end
+
     local escaping = counts("compute")
     assert(not escaping.DataNew and not escaping.DataGet)
     test.eq(escaping.NewTable, 1)
@@ -781,7 +787,7 @@ local answer = moved.x * 100 + moved.y
 own.drop(moved)
 return answer
 ]]
-    local input = checked(source, tagged.forVersion(8))
+    local input = checked(source, route.profile())
     local library = require("nupp.compiler.vm.corelibrary")
     local allocation = library.id("STRUCT_NEW")
     local copying = library.id("STORAGE_COPY")
@@ -908,27 +914,26 @@ function M.liveThroughValuesStayOutsideCallWindow()
         checked(
             [[
 local function identity(value: boolean): boolean return value end
-local held = true
-local result = identity(false)
+local held = identity(true)
+identity(false)
 return held
 ]]
         )
     )
     local root = output.functions[output.entry + 1]
-    local call = root.calls[1]
-    local continuation = root.instructions[call.resumePC + 1]
-    assert(continuation[1] == "Move" or continuation[1] == "Jmp")
-    local moves = 0
-    for pc = call.resumePC + 1, #root.instructions do
-        local ins = root.instructions[pc]
-        -- The copies end in a jump, or fall through to the next block.
-        if ins[1] ~= "Move" then
-            break
+    local call = root.calls[2]
+    local answer = root.instructions[#root.instructions]
+    test.eq(answer[1], "Ret")
+    local kept = 0
+    for pc, instruction in ipairs(root.instructions) do
+        if instruction[1] == "Move" and instruction[2] == answer[2] then
+            test.eq(instruction[3], call.resultSlot)
+            assert(pc <= call.pc, "held before the second call")
+            kept = kept + 1
         end
-        assert(ins[2] < root.copyScratch)
-        moves = moves + 1
     end
-    assert(moves > 0)
+    test.eq(kept, 1)
+    assert(answer[2] < root.callBase, "held outside the call's window")
 end
 
 function M.parallelCopiesPreserveCyclesDuplicatesAndIdentity()
@@ -955,13 +960,7 @@ function M.absentReturnsRefuseIncludingUnusedCatalogOwners()
         function()
             executable.fromChecked(checked("local function unused(): nil return end\nreturn true"))
         end,
-        "absent return"
-    )
-    refuses(
-        function()
-            executable.fromChecked(checked("return"))
-        end,
-        "absent return"
+        "return values"
     )
 end
 
@@ -986,13 +985,15 @@ function M.flaggedArgumentCountsAndPhysicalOverflowRefuse()
     -- Slots are reused after a value's last use, so overflow needs that many
     -- values live at once: every local is transported through the join.
     -- Lua allows 200 active locals, so the widest live set is 63 parameters
-    -- plus 190 locals transported through one join.
-    local wide, locals, actual = {}, {}, {}
+    -- plus 190 locals transported through one join, each computed
+    -- from a parameter.
+    local wide, locals, actual, names = {}, {}, {}, {}
     for index = 1, 63 do
         wide[index], actual[index] = "p" .. index .. ": boolean", "true"
     end
     for index = 1, 190 do
-        locals[index] = "local v" .. index .. " = true"
+        locals[index] = "local v" .. index .. " = not p" .. (index - 1) % 63 + 1
+        names[index] = "v" .. index
     end
     refuses(
         function()
@@ -1004,11 +1005,12 @@ function M.flaggedArgumentCountsAndPhysicalOverflowRefuse()
                     ) .. "): boolean\n" .. table.concat(
                         locals,
                         "\n"
-                    ) .. "\nif p1 then v1 = false end\nreturn v190\nend\nreturn wide(" .. table.concat(
-                        actual,
-                        ", "
-                    ) .. ")"
-                )
+                    ) .. "\nif p1 then v1 = false end\nreturn " .. table.concat(
+                        names,
+                        " and "
+                    ) .. "\nend\nreturn wide(" .. table.concat(actual, ", ") .. ")"
+                ),
+                8
             )
         end,
         "physical slots"
@@ -1143,22 +1145,23 @@ function M.loopCarriedValuesKeepTheirSlots()
         {{name = "core_executable", path = "=core_executable.nupp", parsed = parsed, diagnostics = diagnostics}},
         "core_executable"
     )
-    local output = executable.fromChecked(program.compile(p, tagged.forVersion(8)), 8)
+    local output = executable.fromChecked(program.compile(p, route.profile()), 8)
     executable.validate(output)
+    local loops = 0
     for _, fn in ipairs(output.functions) do
-        local loops, moves = 0, 0
-        for _, instruction in ipairs(fn.instructions) do
-            if instruction[1] == "Move" then
-                moves = moves + 1
-            elseif instruction[1] == "Jmp" and instruction[2] < 0 then
+        for at, instruction in ipairs(fn.instructions) do
+            if instruction[1] == "Jmp" and instruction[2] < 0 then
                 loops = loops + 1
+                local moves = 0
+                for inside = at + 1 + instruction[2], at do
+                    moves = moves + (fn.instructions[inside][1] == "Move" and 1 or 0)
+                end
+                -- Only the call staging the byte read moves values.
+                assert(moves <= 2, "a loop's edges copy carried values: " .. moves .. " moves")
             end
         end
-        if loops > 0 then
-            -- Only the call staging the byte read moves values.
-            assert(moves <= 2, "a loop's edges copy carried values: " .. moves .. " moves")
-        end
     end
+    assert(loops > 0, "the loop jumps back")
 end
 
 return M

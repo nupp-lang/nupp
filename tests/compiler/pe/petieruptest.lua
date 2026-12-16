@@ -26,6 +26,7 @@ local shim = require("nupp.core.guestshim")
 local writer = require("nupp.core.guestartifact")
 local transport = require("nupp.core.transportbundle")
 local service = require("nupp.compiler.vm.nativeservice")
+local units = require("nupp.compiler.pe.units")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
 local corebytecode = require("nupp.compiler.vm.corebytecode")
 local selector = require("nupp.compiler.s0.select")
@@ -150,15 +151,17 @@ local function derived()
     local step = coreform.desugar(build.session.tree(handlers.STEP_MODULE).root, path)
     local made = {}
 
+    -- The graph of `declaration`'s unit, or nil where the evaluator refuses the
+    -- unit, whose calls are left calls. Any other error is raised.
     local function leaf(declaration)
         local key = calleeOf(declaration)
         if made[key] == nil then
-            local ok, g = pcall(function()
-                local module = build.session.module(declaration.moduleName)
-                local owner = module.exports[declaration.name] or module.functions[declaration.name]
-
-                return nativegraph.compile(owner, service.options(build.catalog, owner))
-            end)
+            local module = build.session.module(declaration.moduleName)
+            local owner = module.exports[declaration.name] or module.functions[declaration.name]
+            local ok, g = pcall(units.graph, owner, service.options(build.catalog, owner), nativegraph)
+            if not ok and not tostring(g):find("^unit " .. key:gsub("%p", "%%%0") .. " is not built: ") then
+                error(g, 0)
+            end
             made[key] = ok and g or false
         end
 
@@ -675,7 +678,9 @@ function M.measuredLoops()
     rows[#rows + 1] = table.concat(longest)
     rows[#rows + 1] = table.concat(code)
     rows[#rows + 1] = ""
-    rows[#rows + 1] = "| bytecode instructions | instructions | allocate ms | allocate us per instruction | compile ms |"
+    rows[
+        #rows + 1
+    ] = "| bytecode instructions | instructions | allocate ms | allocate us per instruction | compile ms |"
     rows[#rows + 1] = "| ---: | ---: | ---: | ---: | ---: |"
     local counted = {}
     for count in pairs(sizes) do

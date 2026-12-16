@@ -162,49 +162,7 @@ local function couldNameFrozen(prefix)
 end
 
 local function coreReaches(text, path)
-    local found = reaches(text, path, frozenName, couldNameFrozen)
-    local tokens = lexer.lex(text, path)
-    local aliases, declarations = {}, {}
-    for index, token in ipairs(tokens) do
-        if literal(token) == "nupp.compiler.vm.lower" then
-            local binding, keyword = tokens[index - 4], tokens[index - 5]
-            local call, open, equal = tokens[index - 2], tokens[index - 1], tokens[index - 3]
-            local close, nextToken = tokens[index + 1], tokens[index + 2]
-            if binding
-                and binding.kind == "name"
-                and keyword
-                and (keyword.text == "local" or keyword.text == "const")
-                and equal
-                and equal.text == "="
-                and call
-                and call.text == "require"
-                and open
-                and open.text == "("
-                and close
-                and close.text == ")"
-                and not (nextToken and (nextToken.text == "." or nextToken.text == "["))
-            then
-                aliases[binding.text], declarations[index - 4] = true, true
-            else
-                found[
-                    #found + 1
-                ] = ("%s:%d must bind vm.lower explicitly to use only functionGraph"):format(path, token.line or 0)
-            end
-        end
-    end
-    for index, token in ipairs(tokens) do
-        local previous, following, member = tokens[index - 1], tokens[index + 1], tokens[index + 2]
-        if token.kind == "name"
-            and aliases[token.text]
-            and not declarations[index]
-            and not (previous and (previous.text == "." or previous.text == ":"))
-            and not (following and following.text == "." and member and member.text == "functionGraph")
-        then
-            found[#found + 1] = ("%s:%d may only access vm.lower.functionGraph"):format(path, token.line or 0)
-        end
-    end
-
-    return found
+    return reaches(text, path, frozenName, couldNameFrozen)
 end
 
 function M.noCoreModuleReachesFrozenLowering()
@@ -232,7 +190,8 @@ function M.noCoreModuleReachesFrozenLowering()
     assert(#found == 0, "the core reaches the frozen toolchain:\n  " .. table.concat(found, "\n  "))
 end
 
-function M.theCoreBoundaryReadingRejectsFrozenImportsAndEmitAliases()
+-- base-passes: only the part on the deleted `vm.lower` is gone
+function M.theCoreBoundaryReadingRejectsFrozenImports()
     local function count(text)
         return #coreReaches(text, "src/nupp/runtime/core/example.nupp")
     end
@@ -244,13 +203,6 @@ function M.theCoreBoundaryReadingRejectsFrozenImportsAndEmitAliases()
     assert(count('return require("nupp.compiler.vm." .. name)') > 0, "computed compiler module")
     assert(count('return require(name)') > 0, "unproven dynamic import")
     assert(count('const {type Tool} = require("nupp.compiler.vm.legacylower")') > 0, "type-only import")
-    local import = 'local compiler = require("nupp.compiler.vm.lower"); '
-    assert(count(import .. 'return compiler.emit(...)') > 0, "legacy emission")
-    assert(count(import .. 'local emit = compiler.emit; return emit(...)') > 0, "aliased emission")
-    assert(count(import .. 'local other = compiler; return other.emit(...)') > 0, "aliased lowerer")
-    assert(count(import .. 'return compiler[method](...)') > 0, "computed lowerer member")
-    assert(count('local emit = require("nupp.compiler.vm.lower").emit') > 0, "direct member import")
-    assert(count(import .. 'return compiler.functionGraph(...)') == 0, "shared frontend")
     assert(count('const graph = require("nupp.compiler.vm.graph")') == 0, "shared graph")
     assert(count('local arm = require("nupp.compiler.s0.arm64")') == 0, "owned backend")
     assert(count('-- require("nupp.compiler.vm.legacylower")') == 0, "comments are not imports")

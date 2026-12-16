@@ -592,7 +592,7 @@ export function session(projectRoot: string, requested: any, target: string, inc
     function api.options(fn: any, abi: string): any
         validate(state, true)
         need(state.owners[fn], "owner is outside sealed batch")
-        need(abi == "leaf" or abi == "handler" or abi == "support", "explicit native ABI required")
+        need(abi == "leaf" or abi == "handler", "explicit native ABI required")
         local result = {modules = state.modules, abi = abi, nativeUnit = api}
         if abi == "leaf" then
             result.physicalTarget = target
@@ -610,9 +610,11 @@ export function session(projectRoot: string, requested: any, target: string, inc
     return api
 end
 
--- Called once at graph construction, not for every operation. Copied options
--- and public lookalikes do not acquire the private unit's target context.
-export function begin(fn: any, supplied: any): any
+--- Requires that `supplied` are the options a unit session issued for `fn`, or
+--- that no session holds `fn` and none issued `supplied`. Copied options and
+--- public lookalikes do not acquire the private unit's target context. Answers
+--- what the session issued, or nil.
+export function authorize(fn: any, supplied: any): any
     local held = owners[fn]
     if not held then
         need(supplied.nativeUnit == nil, "unknown unit owner/options")
@@ -621,6 +623,17 @@ export function begin(fn: any, supplied: any): any
     local issued = need(options[supplied], "issued unit options required")
     need(issued.state == held.state and issued.fn == fn, "options owner differs")
     need(mapSame(supplied, issued.fields) and supplied.modules == held.state.modules, "unit options changed")
+
+    return issued
+end
+
+-- Called once at graph construction, not for every operation.
+export function begin(fn: any, supplied: any): any
+    local held = owners[fn]
+    local issued = authorize(fn, supplied)
+    if issued == nil then
+        return nil
+    end
     validate(held.state, true)
 
     return issued.target and held.state.context or nil

@@ -17,12 +17,12 @@ records the platform, bootstrap, snapshot and worker coverage.
 
 Generated C is not where this ends. Nupp is moving to one compiler route
 to machine code, shared by ahead-of-time builds and the JIT: source, core
-form, partial evaluator, graph stage, Nupp-owned backend. Today generated
-C still builds the runtime, no running program tiers up into compiled code
-and `functiongraph` still lowers what the evaluator refuses. The
+form, partial evaluator, graph stage, Nupp-owned backend. The evaluator is
+the only lowering. Today generated C still builds the runtime and no running
+program tiers up into compiled code. The
 [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
 and the specs split from it retire each (`owned-runtime` and
-`delete-cemit`, `graph-retire-stitching`, `derived-aot-delete`).
+`delete-cemit`, `graph-retire-stitching`).
 
 ## Design
 
@@ -78,7 +78,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [copy-reduction](../performance/copy-reduction.md#design) | 3 | Fewer copies on the native byte paths. |
 | [graphics-surface](../graphics/graphics-surface/graphics-surface.md) | 3 | Native graphics command transport. |
 | [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, the minimal `io.window`, and `io.gamepad` with the windowless pump. |
-| [device-pads-audio](../graphics/device-pads-audio.md) | Any | The gamepad and audio output designs. |
+| [device-pads-audio](../../done/graphics/device-pads-audio.md) | Any | The gamepad and audio output designs. |
 | [simd-and-wasm-packs](../testing/simd-and-wasm-packs.md#design) | 3 | SIMD and Wasm conformance packs, once the owned backend selects SIMD and a Wasm emitter exists. |
 | [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | 3 | Project dependencies and workspace manifests. |
 | [author-checks](../../done/testing/author-checks.md#design) | Any | Checks that run before review. |

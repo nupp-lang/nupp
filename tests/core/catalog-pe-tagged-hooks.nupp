@@ -5,9 +5,7 @@ module nupp.core.catalogpetaggedhooks
 -- string.gsub's replacement calls, each a loop the profile builds, a
 -- numeric loop whose step is unknown until it runs, refused when it is
 -- zero, and an exact integer chain with its fallback. The initializer,
--- lowered as any other, checks each answer. Case peTaggedHooksLowered
--- builds the same program through functiongraph alone, and both answer the
--- same result.
+-- lowered as any other, checks each answer.
 
 -- Three values sorted by a comparator, largest first.
 local function descending(a: integer, b: integer, c: integer): integer

@@ -186,7 +186,7 @@ function program.checkedImage(result, name, path, diagnostics)
     local version = 8
     local lowered = require(
         "nupp.compiler.vm.programgraph"
-    ).compile(catalog, require("nupp.compiler.vm.taggedprofile").forVersion(version))
+    ).compile(catalog, require("nupp.compiler.pe.route").profile())
     local executable = require("nupp.compiler.vm.coregraphexecutable").fromChecked(lowered, version)
 
     return require("nupp.compiler.vm.coreartifact").chunk(executable)

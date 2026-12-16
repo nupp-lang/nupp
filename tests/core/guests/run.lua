@@ -173,67 +173,50 @@ local CASES = {
     {"stringsLibrary", 0x7FFF0000547F9CA7},
     {"callsGeneric", 0x7FFF00000C2F4BF7},
     {"recordsMethods", 0x7FFF000AFDC52FB5},
-    -- Records and tables the partial evaluator built (perecordstest).
+    -- Records and tables (perecordstest).
     {"peRecords", 0x7FFF0000000FEF2D},
-    -- Closures, captures, errors and metamethods the partial evaluator
-    -- built, and the same program through functiongraph (peclosurestest).
+    -- Closures, captures, errors and metamethods (peclosurestest).
     {"peClosures", 0x7FFF000000000127},
-    {"peClosuresLowered", 0x7FFF000000000127},
     -- Casts, `?:` and `??`, parameter modes and other modules' records,
-    -- built both ways (pecaststest).
+    -- (pecaststest).
     {"peCasts", 0x7FFF000000031F73},
-    {"peCastsLowered", 0x7FFF000000031F73},
-    -- Coroutines, built both ways (pesuspensiontest).
+    -- Coroutines (pesuspensiontest).
     {"peSuspension", 0x7FFF000000000752},
-    {"peSuspensionLowered", 0x7FFF000000000752},
-    -- Numeric and generic loops, built both ways (peloopstest).
+    -- Numeric and generic loops (peloopstest).
     {"peLoops", 0x7FFF0000000019F9},
-    {"peLoopsLowered", 0x7FFF0000000019F9},
-    -- A raising function that tests a global its caller set, built both
-    -- ways, as the test library's case context is read.
+    -- A raising function that tests a global its caller set, as the test
+    -- library's case context is read.
     {"peGlobals", 0x7FFF000000000007},
-    {"peGlobalsLowered", 0x7FFF000000000007},
-    -- Branches on booleans a caller passes, built both ways, as `simd`'s
-    -- lane extrema test them.
+    -- Branches on booleans a caller passes, as `simd`'s lane extrema test
+    -- them.
     {"peBranches", 0x7FFF000000000007},
-    {"peBranchesLowered", 0x7FFF000000000007},
     -- Module state, records the core form does not declare and state the
-    -- initializer sets after its reader is defined, built both ways
-    -- (pemodulestatetest).
+    -- initializer sets after its reader is defined (pemodulestatetest).
     {"peState", 0x7FFF00000000184F},
-    {"peStateLowered", 0x7FFF00000000184F},
     -- Owners released at return, at the body's end and on error, owners of
     -- a call's later results, statement temporaries, and owners of nested
     -- scopes released at their ends, at break and at continue, owners
     -- returned, moved, taken and taken by own.attemptall, owners dropped,
     -- lent and refilled, owners closures take, adopted owners, fields
-    -- taken out of a record and owners a protected call answers, built
-    -- both ways (pecleanupstest).
+    -- taken out of a record and owners a protected call answers
+    -- (pecleanupstest).
     {"peCleanups", 0x7FFF63FFFFFFFFA1},
-    {"peCleanupsLowered", 0x7FFF63FFFFFFFFA1},
     -- Variadic functions, `...`, the pack spread into calls, returns,
-    -- tables and bindings, and lists that take every result of a call,
-    -- built both ways (pevarargstest).
+    -- tables and bindings, and lists that take every result of a call
+    -- (pevarargstest).
     {"peVarargs", 0x7FFF002F093C7820},
-    {"peVarargsLowered", 0x7FFF002F093C7820},
     -- table.sort's and string.gsub's library loops, a numeric loop's
-    -- zero-step refusal and an exact integer chain's fallback, built both
-    -- ways (petaggedhookstest).
+    -- zero-step refusal and an exact integer chain's fallback
+    -- (petaggedhookstest).
     {"peTaggedHooks", 0x7FFF000009A5617E},
-    {"peTaggedHooksLowered", 0x7FFF000009A5617E},
     -- Required modules read as values, pragmas, local type aliases, short
-    -- functions, unsigned 64-bit literals and `~>>`, built both ways
-    -- (pesyntaxtest).
+    -- functions, unsigned 64-bit literals and `~>>` (pesyntaxtest).
     {"peSyntax", 0x7FFF0045EE5930DE},
-    {"peSyntaxLowered", 0x7FFF0045EE5930DE},
-    -- Or-exits that return, break and continue, a protected call's among
-    -- them, and the owners each releases, built both ways (peorexitstest).
-    -- A library held as a value, read by its name (catalog-pe-library), built
-    -- both ways.
+    -- A library held as a value, read by its name (catalog-pe-library).
     {"peLibrary", 0x7FFF000000000049},
-    {"peLibraryLowered", 0x7FFF000000000049},
+    -- Or-exits that return, break and continue, a protected call's among
+    -- them, and the owners each releases (peorexitstest).
     {"peOrExits", 0x7FFF00009B36B212},
-    {"peOrExitsLowered", 0x7FFF00009B36B212},
     {"callsProtected", 0x7FFF00001E76EFC7},
     {"protectedpacks", 0x7FFF000000000001},
     {"compoundfloat", 0x402F000000000000},

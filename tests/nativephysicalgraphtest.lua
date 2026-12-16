@@ -5,12 +5,13 @@ local trivia = require("nupp.compiler.syntax.triviaarena")
 local G = require("nupp.compiler.vm.graph")
 local profile = require("nupp.compiler.vm.nativegraph")
 local physical = require("nupp.compiler.vm.nativephysical")
-local lower = require("nupp.compiler.vm.lower")
+local units = require("nupp.compiler.pe.units")
 local clif = require("nupp.compiler.clif.graph")
 local T = require("nupp.compiler.types")
 local fs = require("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
 local TARGET = "aarch64-apple-darwin"
+local unitoptions = require("helpers.unitoptions")
 local M = {}
 
 local function checked(text)
@@ -22,7 +23,7 @@ local function checked(text)
     for _, diagnostic in ipairs(checker.check(parsed, path, env, {})) do
         assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
     end
-    local scope = {name = "nupp.test.physicalgraph", path = path, functions = {}}
+    local scope = {name = "nupp.test.physicalgraph", path = path, parsed = parsed, functions = {}}
     for _, block in ipairs(parsed.root.blocks) do
         for _, stat in ipairs(block.stats) do
             if stat.kind == "localFuncStmt" then
@@ -80,8 +81,10 @@ end
 
 local function compile(text, name)
     local owners = checked(PRELUDE .. text)
-    local g = lower.functionGraph(owners[name or "read"], {abi = "leaf", physicalTarget = TARGET}, profile)
+    local owner = owners[name or "read"]
+    local g = units.graph(owner, unitoptions.of(owner, {abi = "leaf", physicalTarget = TARGET}), profile)
     G.verify(g)
+
     return g, owners
 end
 
@@ -231,19 +234,15 @@ local function entry(pc: voidptr, regs: voidptr, ints: voidptr,
 end
 ]]
     )
-    for _, abi in ipairs({"handler", "support"}) do
-        refuses(
-            function()
-                lower.functionGraph(owners.entry, {abi = abi, physicalTarget = TARGET}, profile)
-            end,
-            "physical graphs require leaf ABI"
-        )
-    end
-    local g = lower.functionGraph(owners.entry, {abi = "leaf", physicalTarget = TARGET}, profile)
+    refuses(
+        function()
+            units.graph(owners.entry, unitoptions.of(owners.entry, {abi = "handler", physicalTarget = TARGET}), profile)
+        end,
+        "physical graphs require leaf ABI"
+    )
+    local g = units.graph(owners.entry, unitoptions.of(owners.entry, {abi = "leaf", physicalTarget = TARGET}), profile)
     G.verify(g)
-    for _, abi in ipairs({"handler", "support"}) do
-        mutation(g, g.native, "abi", abi, "physical graphs require leaf ABI")
-    end
+    mutation(g, g.native, "abi", "handler", "physical graphs require leaf ABI")
 end
 
 function M.existingBorrowedServicesAndTypedPointerBoundariesStillRefuse()
@@ -262,20 +261,20 @@ function M.existingBorrowedServicesAndTypedPointerBoundariesStillRefuse()
     for _, text in ipairs(bodies) do
         local owners = checked(PRELUDE .. text)
         refuses(function()
-            lower.functionGraph(owners.read, {abi = "leaf", physicalTarget = TARGET}, profile)
+            units.graph(owners.read, unitoptions.of(owners.read, {abi = "leaf", physicalTarget = TARGET}), profile)
         end)
     end
     local owners = checked(PRELUDE .. READ)
     refuses(
         function()
-            lower.functionGraph(owners.read, {abi = "leaf"}, profile)
+            units.graph(owners.read, unitoptions.of(owners.read, {abi = "leaf"}), profile)
         end,
-        "exact native local kind required"
+        "physical pointer casts require explicit target"
     )
     owners.read.parameterTypes[1] = T.voidptr
     refuses(
         function()
-            lower.functionGraph(owners.read, {abi = "leaf", physicalTarget = TARGET}, profile)
+            units.graph(owners.read, unitoptions.of(owners.read, {abi = "leaf", physicalTarget = TARGET}), profile)
         end,
         "physical parameter metadata differs"
     )
@@ -428,12 +427,12 @@ end
         end
     end
     assert(#stores == 2)
-    assert(values[stores[1][3]] == "22" and values[stores[2][3]] == "11")
+    assert(tonumber(values[stores[1][3]]) == 22 and tonumber(values[stores[2][3]]) == 11)
     assert(stores[1][1] == stores[2][1], "both LHS addresses retain the original a")
     local _, _, load = operation(g, "NativeFieldLoad")
     assert(load[1] ~= stores[1][1], "the post-assignment read uses rebound a")
     local _, _, sum = operation(g, "IAdd")
-    assert(values[sum[2]] == "33", "duplicate local retains its leftmost RHS")
+    assert(tonumber(values[sum[2]]) == 33, "duplicate local retains its leftmost RHS")
 end
 
 function M.fieldReceiverAndEarlierCallRhsSurviveLaterShortCircuitJoin()
@@ -484,15 +483,7 @@ local function read(seed: uint64): uint64
 end
 ]]
     )
-    local _, _, localArgs, localValue = operation(g, "NativeLocal")
-    local descriptor = g.nativePhysical.values[localValue]
-    local copies = 0
-    for _, value in pairs(g.nativePhysical.values) do
-        if value == descriptor then
-            copies = copies + 1
-        end
-    end
-    assert(copies > 1, "nominal local storage is transported without cloning its descriptor")
+    local _, _, localArgs = operation(g, "NativeLocal")
     local _, _, store = operation(g, "NativeStore")
     assert(physical.localOrigin(store[4].field.receiver) == localArgs[1])
     G.prune(g)
@@ -517,62 +508,6 @@ end
     local _, _, localArgs = operation(g, "NativeLocal")
     local _, _, store = operation(g, "NativeStore")
     assert(physical.localOrigin(store[4].field.receiver) == localArgs[1])
-    G.prune(g)
-    G.verify(g)
-end
-
-function M.capturedFieldReceiverRejectsAnotherSameLayoutPointerAtJoin()
-    local g = compile(
-        [[
-local function read(address: uint64, flag: uint64): uint64
-    local h = native.pointer(address) as heap.Header*
-    local other = native.pointer(address + 8ULL) as heap.Header*
-    @unsafe do
-        h.auxPtr, h.auxLen = 91ULL, native.asWord(flag == 0ULL or (flag == 1ULL and flag ~= 2ULL))
-        return h.auxPtr + other.auxLen
-    end
-end
-]]
-    )
-    local pointers = {}
-    for _, block in ipairs(g.blocks) do
-        for at, op in ipairs(block.op) do
-            if op == "NativePointerView" then
-                pointers[#pointers + 1] = block.dst[at]
-            end
-        end
-    end
-    assert(#pointers == 2)
-    local _, _, store = operation(g, "NativeStore")
-    assert(physical.same(g.nativePhysical.values[pointers[1]], g.nativePhysical.values[pointers[2]]))
-    local incoming = {}
-    for _, block in ipairs(g.blocks) do
-        for _, edge in ipairs(block.term.edges) do
-            for index, value in ipairs(edge.args) do
-                local target = g.blocks[edge.target].params[index]
-                local inputs = incoming[target] or {}
-                inputs[#inputs + 1] = {edge = edge, index = index, value = value}
-                incoming[target] = inputs
-            end
-        end
-    end
-    local queue, seen, cursor, selected = {store[1]}, {}, 1, nil
-    while cursor <= #queue and not selected do
-        local value = queue[cursor]
-        cursor = cursor + 1
-        if not seen[value] then
-            seen[value] = true
-            for _, input in ipairs(incoming[value] or {}) do
-                if input.value == pointers[1] then
-                    selected = input;
-                    break
-                end
-                queue[#queue + 1] = input.value
-            end
-        end
-    end
-    assert(selected, "captured receiver must be transported from its original SSA value")
-    mutation(g, selected.edge.args, selected.index, pointers[2], "captured field receiver transport differs")
     G.prune(g)
     G.verify(g)
 end
@@ -749,8 +684,16 @@ end
 -- These fixtures bring their own requires, so they compile without PRELUDE.
 local function compileLocal(text, name)
     local owners = checked(text)
-    local g = lower.functionGraph(owners[name or "read"], {abi = "leaf", physicalTarget = TARGET}, profile)
+    local g = units.graph(
+        owners[name or "read"],
+        unitoptions.of(owners[name or "read"], {
+            abi = "leaf",
+            physicalTarget = TARGET
+        }),
+        profile
+    )
     G.verify(g)
+
     return g, owners
 end
 

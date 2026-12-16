@@ -329,7 +329,7 @@ end
 
 -- `t[k] = do ... end` holds the table and the key it names from before the
 -- do expression's statements, which may assign them: the store reads
--- temporaries bound first, as functiongraph captures the address first.
+-- temporaries bound first.
 function M.aDoExpressionAssignedToAFieldHoldsItsPlaceFirst()
     local source = "local function f(a: {[integer]: integer}, b: {[integer]: integer}): nil\n"
         .. "    local t = a\n    local k: integer = 1\n    t[k] = do\n        t = b\n        k = k + 1\n"
@@ -362,34 +362,103 @@ function M.aDoExpressionAssignedToAFieldHoldsItsPlaceFirst()
     test(order["set t"] < order.store and order["set k"] < order.store, "the store runs before the body")
 end
 
--- A yield that does not end its path through a do expression is refused.
-function M.aYieldInsideALoopOfADoExpressionIsRefused()
-    local source = "local function f(n: integer): integer\n    local x: integer = do\n"
-        .. "        for i = 1, n do\n            yield i\n        end\n        yield 0\n    end\n"
-        .. "    return x\nend\nreturn f\n"
-    local parsed = parser.parse(source, "peyield.nupp")
+-- The core form of the checked module `source`; `refused` as `desugar` takes it.
+local function desugared(source, filename, refused)
+    local parsed = parser.parse(source, filename)
     test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
-    checker.check(parsed, "peyield.nupp", env)
-    local ok, problem = pcall(coreform.desugar, parsed.root, "peyield.nupp")
-    test(not ok, "a yield in a loop desugared")
-    test(
-        tostring(problem):find("unsupported yield before the end of a do expression at 2:24", 1, true),
-        tostring(problem)
-    )
+    checker.check(parsed, filename, env)
+
+    return coreform.desugar(parsed.root, filename, refused), parsed
 end
 
-function M.unsupportedSyntaxIsRefusedByName()
-    local parsed = parser.parse(
-        "local function f(x: integer): integer\n    goto done\n    ::done::\n    return x\nend\nreturn f\n",
-        "pegoto.nupp"
+-- Every `leave` under `x`, and the regions it stands in.
+local function eachLeave(x, around, visit)
+    for _, s in ipairs(x) do
+        if s.kind == "leave" then
+            visit(s, around)
+        end
+        for _, field in ipairs({"body", "step", "yes", "no", "desugared"}) do
+            if s[field] then
+                around[#around + 1] = s
+                eachLeave(s[field], around, visit)
+                around[#around] = nil
+            end
+        end
+    end
+end
+
+-- How many leaves function `fn` holds, each inside the region it names.
+local function leaves(fn)
+    local count = 0
+    eachLeave(fn.body, {}, function(s, around)
+        local inside = false
+        for _, outer in ipairs(around) do
+            inside = inside or outer == s.region
+        end
+        assert(inside, "a leave outside its region")
+        count = count + 1
+    end)
+
+    return count
+end
+
+-- A yield that does not end its path through a do expression leaves the
+-- region its statements are; the one that ends them does not.
+function M.aYieldInsideALoopOfADoExpressionLeavesItsRegion()
+    local core = desugared(
+        "local function f(n: integer): integer\n    local x: integer = do\n"
+        .. "        for i = 1, n do\n            yield i\n        end\n        yield 0\n    end\n"
+        .. "    return x\nend\nreturn f\n",
+        "peyield.nupp"
     )
-    checker.check(parsed, "pegoto.nupp", env)
+    test.eq(leaves(core.byName.f), 1)
+end
+
+-- A goto to a label later in an enclosing block leaves a region that ends at
+-- the label, and where two regions overlap one holds the other.
+function M.aGotoLeavesTheRegionThatEndsAtItsLabel()
+    local core = desugared(
+        "local function f(a: boolean, b: boolean): integer\n    local n = 0\n"
+        .. "    if a then goto one end\n    n = 1\n    if b then goto two end\n"
+        .. "    ::one::\n    n = n + 2\n    ::two::\n    return n\nend\nreturn f\n",
+        "pelabels.nupp"
+    )
+    test.eq(leaves(core.byName.f), 2)
+end
+
+-- What the core form refuses, with every refusal of a function's body; a
+-- function inside what it refuses has a core function still.
+function M.unsupportedSyntaxIsRefusedByName()
+    local refused = {}
+    local core, parsed = desugared(
+        "local function f(x: integer): integer\n    ::again::\n    x = x + 1\n"
+        .. "    if x < 3 then goto again end\n"
+        .. "    local g = function(): integer return x end\n"
+        .. "    if g() < 4 then goto again end\n    return x\nend\nreturn f\n",
+        "pegoto.nupp",
+        refused
+    )
+    local reasons = {}
+    for _, list in pairs(refused) do
+        for _, why in ipairs(list) do
+            reasons[#reasons + 1] = why
+        end
+    end
+    test.eq(#reasons, 2, table.concat(reasons, "; "))
+    local what = "unsupported goto to a label that does not follow it in an enclosing block at "
+    assert(reasons[1]:find(what .. "4:19", 1, true), reasons[1])
+    assert(reasons[2]:find(what .. "6:21", 1, true), reasons[2])
+    local inner
+    for _, fn in ipairs(core.functions) do
+        if fn.name == "<function>" then
+            inner = fn
+        end
+    end
+    assert(inner, "the closure after a refused goto has no core function")
+    assert(inner.body[1] and inner.body[1].kind == "return", "the closure's body is read")
     local ok, problem = pcall(coreform.desugar, parsed.root, "pegoto.nupp")
     test(not ok, "goto desugared")
-    test(
-        tostring(problem):find("unsupported goto other than to the end of its loop at 2:5", 1, true),
-        tostring(problem)
-    )
+    assert(tostring(problem):find(what .. "4:19", 1, true), tostring(problem))
 end
 
 return M

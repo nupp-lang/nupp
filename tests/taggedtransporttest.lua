@@ -4,6 +4,7 @@ local cst = require("nupp.compiler.syntax.cst")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
 local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local graph = require("nupp.compiler.vm.graph")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local semantic = require("nupp.compiler.vm.coregraphverify")
@@ -12,7 +13,7 @@ local recordfactory = require("helpers.recordfactory")
 local M = {}
 local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
 
-local function compile(source, path, observe)
+local function compile(source, path)
     path = path or "=tagged-transport.nupp"
     local parsed = parser.parse(source, path)
     assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
@@ -27,18 +28,9 @@ local function compile(source, path, observe)
     ) do
         assert(diagnostic.severity ~= "error", diagnostic.msg)
     end
-    local profile = tagged.forVersion(8)
-    if observe then
-        local finish = profile.finish
-        profile.finish = function(ctx)
-            local before = observe(ctx.g)
-            finish(ctx)
-            before(ctx.g)
-        end
-    end
     local catalog = recordfactory.describe({{name = name, path = path, parsed = parsed, diagnostics = {}}}, name)
 
-    return program.compile(catalog, profile)
+    return program.compile(catalog, route.profile())
 end
 
 local function observation(totals)
@@ -93,13 +85,28 @@ local function totals()
     return {removed = 0, instructions = 0, invokes = 0, multiresults = 0, destroy = 0, parameters = 0}
 end
 
+-- Finishes each built graph again with two values nothing defines, and holds
+-- what is left to the graph before.
+local function compacted(complete)
+    local measured = totals()
+    for _, g in ipairs(complete.graphs) do
+        graph.value(g, "v")
+        graph.value(g, "v")
+        local check = observation(measured)(g)
+        route.profile().finish({g = g})
+        check(g)
+    end
+    assert(measured.removed == 2 * #complete.graphs)
+
+    return measured
+end
+
 local function validate(complete)
     program.verifyGraphs(complete.catalog, complete.graphs)
     executable.validate(executable.fromChecked(complete, 8))
 end
 
 function M.compactionKeepsCallsCapturesLoopsAndMultipleResultPositions()
-    local measured = totals()
     local complete = compile(
         [[
 local function pair(value: integer): (integer, integer) return value, value + 1 end
@@ -111,11 +118,10 @@ for index = 1, 3 do
     second = a + b
 end
 return capture() + second
-]],
-        nil,
-        observation(measured)
+]]
     )
-    assert(measured.removed > 0 and measured.invokes > 0 and measured.multiresults > 0 and measured.parameters > 0)
+    local measured = compacted(complete)
+    assert(measured.invokes > 0 and measured.multiresults > 0 and measured.parameters > 0)
     validate(complete)
 end
 
@@ -124,9 +130,9 @@ function M.compactionKeepsActualOwnedCleanupAndFailureInstructions()
     local file = assert(io.open(path, "rb"))
     local source = file:read("*a")
     file:close()
-    local measured = totals()
-    local complete = compile(source, path, observation(measured))
-    assert(measured.destroy > 0 and measured.invokes > 0 and measured.removed > 0)
+    local complete = compile(source, path)
+    local measured = compacted(complete)
+    assert(measured.destroy > 0 and measured.invokes > 0)
     validate(complete)
 end
 
@@ -140,11 +146,11 @@ function M.instructionLiveGraphsMayExceedTheRawImageValueBound()
         value = graph.emit(g, block, "Not", {value}, block.term.pos)
     end
     block.term.value = value
-    tagged.forVersion(8).finish({g = g})
+    route.profile().finish({g = g})
     assert(#g.types == maximum and g.counts.v == maximum)
     semantic.copyGraph(g, 8, true)
     block.term.value = graph.emit(g, block, "Not", {value}, block.term.pos)
-    tagged.forVersion(8).finish({g = g})
+    route.profile().finish({g = g})
     assert(#g.types == maximum + 1 and g.counts.v == maximum + 1)
     -- Checked source values are allocated physical slots only afterward.
     -- This chain needs few simultaneous slots even beyond the raw image bound.
@@ -158,7 +164,7 @@ end
 function M.taggedFinalizationDoesNotAdmitNativeOrPhysicalGraphs()
     local g = graph.newNative({"int64"}, "int64", "leaf")
     local original = g.slots[1]
-    local okay, why = pcall(tagged.forVersion(8).finish, {g = g})
+    local okay, why = pcall(route.profile().finish, {g = g})
     assert(not okay and tostring(why):find("requires a tagged source graph", 1, true), tostring(why))
     assert(g.native ~= nil and g.slots[1] == original and g.types[1] == "i")
 end

@@ -7,7 +7,7 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
 local library = require("nupp.compiler.vm.corelibrary")
 local graph = require("nupp.compiler.vm.graph")
 local M = {}
@@ -110,7 +110,7 @@ function M.checkedGroupedOperationsUseOnlyTheirCanonicalGroup()
         assert(library.opcall(identity) == 120)
         local spec = assert(library.operation(identity))
         assert(spec.operation == case[4] and spec.arguments == case[5])
-        local emitted = groupedCalls(program.compile(catalog, tagged.forVersion(8)), case[5])
+        local emitted = groupedCalls(program.compile(catalog, route.profile()), case[5])
         local total = 0
         for _, count in pairs(emitted) do
             total = total + count
@@ -135,7 +135,7 @@ function M.checkedGroupedOperationsRefuseChangedArityAndUnknownNames()
     for _, case in ipairs(cases) do
         local catalog, node = checked(case)
         table.remove(node.args.exprs)
-        local ok, why = pcall(program.compile, catalog, tagged.forVersion(8))
+        local ok, why = pcall(program.compile, catalog, route.profile())
         assert(not ok and tostring(why):find('argument count is not admitted', 1, true), tostring(why))
     end
     assert(library.operation('filesystemcalls.unknown') == nil)
@@ -156,7 +156,7 @@ function M.sameNamedOrdinaryFunctionsCannotAcquireProcessAuthority()
         if case[6] == "processcalls" then
             local catalog, node = checked(case, nil, binding)
             assert(graph.coreLibraryCall(node) == nil)
-            assert(next(groupedCalls(program.compile(catalog, tagged.forVersion(8)), case[5])) == nil)
+            assert(next(groupedCalls(program.compile(catalog, route.profile()), case[5])) == nil)
         end
     end
 end
@@ -167,7 +167,7 @@ function M.checkedManagedAlignmentPredicateRetainsItsCanonicalCallAndArity()
     assert(graph.coreLibraryCall(node) == "storagecalls.aligned")
     local spec = assert(library.single("storagecalls.aligned"))
     assert(spec.id == 204 and spec.min == 3 and spec.max == 3)
-    local complete = program.compile(catalog, tagged.forVersion(8))
+    local complete = program.compile(catalog, route.profile())
     local seen = 0
     for _, g in ipairs(complete.graphs) do
         for _, block in ipairs(g.blocks) do
@@ -184,7 +184,7 @@ function M.checkedManagedAlignmentPredicateRetainsItsCanonicalCallAndArity()
     assert(graph.coreLibraryCall(node) == nil)
     catalog, node = checked(case, "nupp.runtime.storagecalls")
     table.remove(node.args.exprs)
-    local okay, why = pcall(program.compile, catalog, tagged.forVersion(8))
+    local okay, why = pcall(program.compile, catalog, route.profile())
     assert(not okay and tostring(why):find("argument count is not admitted", 1, true), tostring(why))
 end
 

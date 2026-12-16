@@ -20,6 +20,7 @@ const calls = require("nupp.compiler.vm.graphcalls")
 const corelibrary = require("nupp.compiler.vm.corelibrary")
 export const FACTORY = "nupp.runtime.provider.coreforeignvalue"
 const need = taggedvalues.need
+const refuseUnless = taggedvalues.refuseUnless
 
 -- The letter of each C kind, as the core reads it.
 const CODES: {[string]: string} = {
@@ -83,7 +84,9 @@ local function code(given: any): string
         t = nativeos.passed(t.members[1].tag == "nil" and t.members[2] or t.members[1])
     end
 
-    return need(
+    refuseUnless(t == nil or t.tag ~= "affine", "unsupported foreign call that passes or returns an owner")
+
+    return refuseUnless(
         t and CODES[t.tag],
         "a foreign call kind is not a C scalar, pointer or string: " .. tostring(t and t.tag)
     )
@@ -92,7 +95,7 @@ end
 -- The descriptor of the foreign call `node`, whose callee has the checked
 -- foreign signature `signature`.
 local function signatureOf(signature: any): {string}
-    need(
+    refuseUnless(
         signature.tag == "func"
         and #signature.rets <= 1
         and not signature.borrowsResult
@@ -123,12 +126,12 @@ export function descriptor(node: any, signature: any): string
     end
     local exprs = node.args.exprs or {}
     local variadic = signature.paramPack and signature.paramPack.tail ~= nil
-    need(#exprs == #signature.params or variadic and #exprs > #signature.params, "foreign argument count")
+    refuseUnless(#exprs == #signature.params or variadic and #exprs > #signature.params, "foreign argument count")
     if variadic then
         codes[#codes + 1] = VARIADIC
         for index = #signature.params + 1, #exprs do
-            need(exprs[index].kind ~= "vararg", "a foreign call cannot spread `...`")
-            need(taggedstructs.origin(exprs[index].inferredType) == nil, "a struct is not a variadic argument")
+            refuseUnless(exprs[index].kind ~= "vararg", "a foreign call cannot spread `...`")
+            refuseUnless(taggedstructs.origin(exprs[index].inferredType) == nil, "a struct is not a variadic argument")
             codes[#codes + 1] = code(exprs[index].inferredType)
         end
     end
@@ -164,13 +167,13 @@ local function outputSlot(output: any): any
     end
     local declared = taggedstructs.origin(value)
     if declared ~= nil then
-        local target = need(layouts.hostKey(), "the core host's C layout is unavailable")
+        local target = refuseUnless(layouts.hostKey(), "the core host's C layout is unavailable")
         local measured, reason = layouts.of(declared, target)
-        local extent = need(measured, "a C output struct has no layout: " .. tostring(reason))
+        local extent = refuseUnless(measured, "a C output struct has no layout: " .. tostring(reason))
 
         return {index = output.cIndex, kind = 1, count = extent.size, key = taggedstructs.declarationkey(declared)}
     end
-    local kind = need(
+    local kind = refuseUnless(
         value and OUTPUT_KINDS[value.tag],
         "unsupported C output slot type " .. tostring(value and value.tag)
     )
@@ -185,7 +188,7 @@ local function outputSlot(output: any): any
 end
 
 local function runtimeSpec(signature: any, library: string?, symbol: string, counted: any, abi: any?): any
-    need(not signature.paramPack.tail, "a variadic C declaration has no fixed callable signature")
+    refuseUnless(not signature.paramPack.tail, "a variadic C declaration has no fixed callable signature")
     local output = signature.ffiOut or {}
     local codes: {string}
     local positions: {integer} = {}
@@ -273,7 +276,9 @@ export function result(ctx: any, node: any, signature: any, value: integer): int
 end
 
 export function declare(ctx: any, stat: any): integer
-    need(not stat.nativeLibraryProblem, tostring(stat.nativeLibraryProblem))
+    if stat.nativeLibraryProblem then
+        error("NUPP2912: " .. stat.nativeLibraryProblem, 0)
+    end
     local value = ctx.hold(
         factory(
             ctx,

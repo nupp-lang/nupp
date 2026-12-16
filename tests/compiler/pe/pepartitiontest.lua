@@ -1,6 +1,6 @@
 -- `own.partition` through the partial evaluator: the call's type does not
 -- say it gives two values, so a `local` that binds two names from it asks
--- the profile for both parts, as `functiongraph` does. The program is built
+-- the profile for both parts. The program is built
 -- by the evaluator and run on the core. An assignment of the parts to names
 -- never reaches the evaluator: the checker refuses it, since the parts are
 -- borrowed from the parent.
@@ -13,8 +13,7 @@ local executable = require("nupp.compiler.vm.coregraphexecutable")
 local artifact = require("nupp.compiler.vm.coreartifact")
 local recordfactory = require("helpers.recordfactory")
 local graph = require("nupp.compiler.vm.graph")
-local coreform = require("nupp.compiler.pe.coreform")
-local evaluate = require("nupp.compiler.pe.evaluate")
+local route = require("nupp.compiler.pe.route")
 local M = {}
 
 local NAME = "pepartition"
@@ -87,15 +86,12 @@ for _, diagnostic in ipairs(diagnostics) do
     assert(diagnostic.severity ~= "error", tostring(diagnostic.line) .. ": " .. diagnostic.msg)
 end
 local described = recordfactory.describe({{name = NAME, path = PATH, parsed = parsed, diagnostics = diagnostics}}, NAME)
-local core = coreform.desugar(parsed.root, PATH, {})
-local evaluated = {}
-local built = program.compile(described, evaluate.programProfile(core, {module = NAME, path = PATH}, evaluated))
+local built = program.compile(described, route.profile())
 
 function M.theEvaluatorBuildsEveryFunction()
     local seen = 0
     for _, owner in ipairs(built.catalog.owners) do
         if owner.scope.name == NAME then
-            test.eq(evaluated[owner.id], true, tostring(owner.name) .. ": " .. tostring(evaluated[owner.id]))
             seen = seen + 1
         end
     end

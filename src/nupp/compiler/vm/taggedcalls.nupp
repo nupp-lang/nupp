@@ -19,6 +19,7 @@ local catalog = taggedvalues.catalog
 local cleanupGraphs = taggedvalues.cleanupGraphs
 local landed = taggedvalues.landed
 local need = taggedvalues.need
+local refuseUnless = taggedvalues.refuseUnless
 local pool = taggedvalues.pool
 
 -- The core library call answering `library` with one result
@@ -277,8 +278,11 @@ export function libraryCall(ctx: any, node: any, id: integer, arguments: any): i
             format and corelibrary.id("STRING_FORMAT_PACK") or corelibrary.id("TABLE_MOVE_PACK")
         )
     end
-    need(#arguments >= 1 and #arguments <= corelibrary.ARGUMENTS, "core library calls take one to four arguments")
-    need(arguments[#arguments].kind ~= "vararg", "a library call cannot spread `...` yet")
+    refuseUnless(
+        #arguments >= 1 and #arguments <= corelibrary.ARGUMENTS,
+        "core library calls take one to four arguments"
+    )
+    refuseUnless(arguments[#arguments].kind ~= "vararg", "a library call cannot spread `...` yet")
     local kinds = {}
     for index = 1, #arguments do
         kinds[index] = "tagged"
@@ -302,9 +306,9 @@ export function libraryCall(ctx: any, node: any, id: integer, arguments: any): i
 end
 
 export function requireSite(ctx: any, node: any): any
-    local item = need(catalog(ctx).requireByNode[node], "only checked static require calls are supported")
+    local item = refuseUnless(catalog(ctx).requireByNode[node], "only checked static require calls are supported")
     need(item.owner == ctx.fn.id and node.runtimeLoader == "require", "foreign require callsite")
-    need(
+    refuseUnless(
         type(item.module) == "string" and (item.target ~= nil or item.typeOnly or item.corecalls or item.absent),
         "dynamic or missing require target is unsupported: " .. tostring(item.module)
     )
@@ -539,7 +543,7 @@ export function defaultConstant(ctx: any, node: any, value: any): integer
                             ctx,
                             "int64",
                             tostring(
-                                need(
+                                refuseUnless(
                                     math.type(key) == "integer" and key,
                                     "a table default key is not an integer or name"
                                 )
@@ -565,7 +569,7 @@ export function defaultConstant(ctx: any, node: any, value: any): integer
     if math.type(value) == "float" then
         return ctx.emit(node, "K", {pool(ctx, "num", graphimage.floatBytes(value as number))}, "tagged") as integer
     end
-    need(
+    refuseUnless(
         math.type(value) == "integer",
         "only integer, float, string, Boolean and table field defaults are admitted, got " .. type(value)
     )
@@ -661,7 +665,7 @@ export function invokeProtected(ctx: any, node: any, keepResult: boolean, count:
     local site = need(p.callByNode[node], "pcall lacks checked callsite")
     need(site.protected and site.owner == ctx.fn.id, "pcall callsite belongs to another owner")
     local exprs = node.args.exprs or {}
-    need(#exprs >= 1, "pcall takes a function")
+    refuseUnless(#exprs >= 1, "pcall takes a function")
     local contract = graph.protectedInvokeContract(node)
     local callee = ctx.expression(exprs[1], "tagged")
     if callee == nil then
@@ -669,7 +673,7 @@ export function invokeProtected(ctx: any, node: any, keepResult: boolean, count:
     end
     local held = ctx.hold(callee)
     local handled = graph.coreLibraryCall(node) == "xpcall"
-    need(not handled or #exprs >= 2, "xpcall takes a function and a message handler")
+    refuseUnless(not handled or #exprs >= 2, "xpcall takes a function and a message handler")
     local handler: any = nil
     if handled then
         local value = ctx.expression(exprs[2], "tagged")
@@ -1103,7 +1107,7 @@ export function coroutinepack(ctx: any, node: any): integer
     local library = graph.coreLibraryCall(node)
     local exprs = callexprs(node)
     if library == "coroutine.running" then
-        need(#exprs == 0, "coroutine.running takes no arguments")
+        refuseUnless(#exprs == 0, "coroutine.running takes no arguments")
         local none = ctx.emit(node, "Nil", {}, "tagged")
         return ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_RUNNING"), none}, "tagged") as integer
     elseif library == "coroutine.yield" then
@@ -1127,14 +1131,14 @@ export function coroutinepack(ctx: any, node: any): integer
 
         return landed(ctx, node, result) as integer
     elseif library == "coroutine.close" then
-        need(#exprs == 1, "coroutine.close takes a coroutine")
+        refuseUnless(#exprs == 1, "coroutine.close takes a coroutine")
         local thread = ctx.expression(exprs[1], "tagged")
         if thread == nil then
             return nil as any
         end
         return ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_CLOSE"), thread}, "tagged") as integer
     end
-    need(#exprs >= 1, "coroutine.resume takes a coroutine")
+    refuseUnless(#exprs >= 1, "coroutine.resume takes a coroutine")
     local thread = ctx.expression(exprs[1], "tagged")
     if thread == nil then
         return nil as any
@@ -1172,7 +1176,10 @@ export function librarypack(ctx: any, node: any, filled: boolean?): integer?
     for _, argument in ipairs(node.args.exprs or {}) do
         arguments[#arguments + 1] = argument
     end
-    need(#arguments >= spec[2] and #arguments <= spec[3], tostring(library) .. " argument count is not admitted")
+    refuseUnless(
+        #arguments >= spec[2] and #arguments <= spec[3],
+        tostring(library) .. " argument count is not admitted"
+    )
 
     local fill = filled and corelibrary.filled(library) or nil
     if fill ~= nil then
@@ -1193,7 +1200,7 @@ gsubWith = function(ctx: any, node: any, arguments: any, all: boolean, indexed: 
         local site = need(p.callByNode[node], "gsub lacks its function's callsite")
         need(site.field and site.owner == ctx.fn.id, "gsub callsite belongs to another owner")
     end
-    need(#arguments == 3 or #arguments == 4, "gsub takes a subject, pattern, replacement and an optional count")
+    refuseUnless(#arguments == 3 or #arguments == 4, "gsub takes a subject, pattern, replacement and an optional count")
     local kinds = {}
     for index = 1, #arguments do
         kinds[index] = "tagged"
@@ -1312,7 +1319,7 @@ local function callMethod(
     need(not expands or prepared == nil, "prepared indexed operands cannot spread")
     local exprs, kinds = {node.obj}, {"tagged"}
     for index, argument in ipairs(arguments) do
-        need(argument.kind ~= "vararg" or index == #arguments, "`...` spreads only last")
+        refuseUnless(argument.kind ~= "vararg" or index == #arguments, "`...` spreads only last")
         if not ((spreads or expands) and index == #arguments) then
             exprs[#exprs + 1], kinds[#kinds + 1] = argument, "tagged"
         end
@@ -1413,15 +1420,11 @@ local function callMethod(
 end
 
 -- A bare return keeps zero values where the checked pack permits them.
-export function emptyreturn(signature: any, nilIsEmpty: boolean?): boolean
+export function emptyreturn(signature: any): boolean
     local pack = signature and signature.retPack
 
     return pack ~= nil
-        and (
-            pack.alternatives ~= nil
-            or #pack.head == 0
-            or nilIsEmpty == true and #pack.head == 1 and pack.head[1].tag == "nil"
-        )
+        and (pack.alternatives ~= nil or #pack.head == 0 or #pack.head == 1 and pack.head[1].tag == "nil")
 end
 
 local function emptyPack(ctx: any, node: any, count: integer): integer
@@ -1439,7 +1442,7 @@ end
 
 -- An optional call tests its callee before evaluating any arguments.
 export function safeinvoke(ctx: any, node: any, keep: boolean, count: integer?, open: boolean?): any
-    need(
+    refuseUnless(
         not (node.inferredType and node.inferredType.tag == "affine") and #(node.automaticOwnerMoves or {}) == 0,
         "an optional call cannot introduce a conditional owner"
     )
@@ -1496,7 +1499,7 @@ export function invokeMethod(
     end
     need(prepared == nil, "an optional method cannot have prepared operands")
     local site = need(catalog(ctx).callByNode[node], "method call lacks checked callsite")
-    need(
+    refuseUnless(
         not (node.inferredType and node.inferredType.tag == "affine") and #(node.automaticOwnerMoves or {}) == 0,
         "an optional method cannot introduce a conditional owner"
     )
@@ -1591,7 +1594,7 @@ end
 -- on, as one pack (SELECT_ALL).
 selectall = function(ctx: any, node: any): integer?
     local args = node.args.exprs or {}
-    need(#args >= 1, "select takes an index")
+    refuseUnless(#args >= 1, "select takes an index")
     local index = ctx.expression(args[1], "tagged")
     if index == nil then
         return nil

@@ -1,10 +1,9 @@
--- Varargs and multiple results through the partial evaluator: every function
--- of the core guest fixture is variadic, reads `...`, or ends a list in a
--- call whose every result the list takes, and the evaluator builds each one
--- into the tagged guest graph, reading the pack of extra arguments and
--- spreading it as functiongraph does. The core runs the fixture built both
--- ways (tests/core/guests/run.lua, cases peVarargs and peVarargsLowered) and
--- holds both to one result, `select('#', ...)` and trailing nils included.
+-- Varargs and multiple results through the partial evaluator: every function of the
+-- core guest fixture is variadic, reads `...`, or ends a list in a call whose every
+-- result the list takes, and the evaluator builds each one into the tagged guest graph,
+-- reading the pack of extra arguments and spreading it. The core runs the fixture
+-- (tests/core/guests/run.lua, case peVarargs), `select('#', ...)` and trailing nils
+-- included.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -17,8 +16,8 @@ local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
 local interpret = require("nupp.compiler.pe.interpret")
-local evaluate = require("nupp.compiler.pe.evaluate")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
+local graphops = require("helpers.graphops")
 local M = {}
 
 local NAME = "nupp.core.catalogpevarargs"
@@ -46,40 +45,7 @@ end
 local input = checked()
 local refused = {}
 local core = coreform.desugar(input.parsed.root, PATH, refused)
-local evaluated = {}
-local built = program.compile(
-    recordfactory.describe({input}, NAME),
-    evaluate.programProfile(core, {module = NAME, path = PATH}, evaluated)
-)
-
--- The graphs of the fixture's functions by name.
-local function byName(complete)
-    local out = {}
-    for index, owner in ipairs(complete.catalog.owners) do
-        if owner.kind == "function" and owner.scope.name == NAME then
-            out[owner.name] = complete.graphs[index]
-        end
-    end
-
-    return out
-end
-
--- How many of graph `g`'s operations are `op`, a call counted as `invoke`.
-local function count(g, op)
-    local n = 0
-    for _, block in ipairs(g.blocks) do
-        for _, name in ipairs(block.op) do
-            if name == op then
-                n = n + 1
-            end
-        end
-        if block.term and block.term.kind == op then
-            n = n + 1
-        end
-    end
-
-    return n
-end
+local built = program.compile(recordfactory.describe({input}, NAME), route.profile())
 
 function M.theCoreFormRefusesNothing()
     for _, reasons in pairs(refused) do
@@ -87,12 +53,11 @@ function M.theCoreFormRefusesNothing()
     end
 end
 
-function M.everyFunctionOwnerIsBuiltByTheEvaluator()
+function M.everyFunctionOwnerIsBuilt()
     local functions = 0
     for _, owner in ipairs(built.catalog.owners) do
         if owner.kind == "function" and owner.scope.name == NAME then
             functions = functions + 1
-            test.eq(evaluated[owner.id], true, owner.name .. ": " .. tostring(evaluated[owner.id]))
         end
     end
     assert(functions >= 16, "the fixture's functions: " .. functions)
@@ -105,38 +70,33 @@ function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
     semantic.semantic(contracts.normalize(built, 8))
 end
 
--- The pack is read and copied as functiongraph reads and copies it: each
--- `...` value an index of it, each spread a library call or a call whose
--- last argument it is, and the parameters the same.
-function M.thePackIsReadAsFunctiongraphReadsIt()
-    local lowered = byName(program.compile(recordfactory.describe({checked()}, NAME), tagged.forVersion(8)))
-    local mine = byName(built)
-    for _, name in ipairs({
-        "count",
-        "firstOf",
-        "one",
-        "pair",
-        "all",
-        "prefixed",
-        "sum",
-        "forward",
-        "from",
-        "named",
-        "ones"
-    }) do
-        test.eq(mine[name].nparams, lowered[name].nparams, name .. " parameters")
-        for _, op in ipairs({"GetIdx", "LibCall", "invoke"}) do
-            test.eq(count(mine[name], op), count(lowered[name], op), name .. " " .. op)
-        end
+-- Each `...` value is an index of the pack, which the last parameter is, and each
+-- spread a library call or a call whose last argument the pack is.
+function M.thePackIsIndexedAndSpread()
+    local graphs = graphops.named(built, NAME)
+    graphops.hold(graphs, {"GetIdx", "LibCall", "invoke"}, {
+        count = "1 0 0",
+        firstOf = "1 0 0",
+        one = "1 0 0",
+        pair = "2 0 0",
+        all = "0 0 0",
+        prefixed = "0 0 0",
+        sum = "3 3 0",
+        forward = "0 0 2",
+        from = "0 1 1",
+        named = "1 1 0",
+        ones = "0 0 0"
+    })
+    local parameters = {count = 1, firstOf = 1, one = 1, pair = 1, all = 1, prefixed = 2, sum = 1, from = 2}
+    for name, count in pairs(parameters) do
+        test.eq(graphs[name].nparams, count, name .. " parameters")
     end
 end
 
 -- A call of a variadic function whose arguments are known is interpreted,
 -- so the arguments that fill `digits`' and `only`'s parameters fold.
 function M.knownVariadicCallsFold()
-    local lowered = byName(program.compile(recordfactory.describe({checked()}, NAME), tagged.forVersion(8)))
-    local mine = byName(built)
-    assert(count(mine.spread, "invoke") < count(lowered.spread, "invoke"), "spread's calls")
+    test.eq(graphops.count(graphops.named(built, NAME).spread, "invoke"), 3, "spread's calls")
 end
 
 -- All-known interpretation of the core form answers what the core runs.

@@ -990,7 +990,7 @@ function M.aCommandModuleDoesNotLoadTheCompilerItRuns()
 for _, name in ipairs({"lsp", "bc", "ast"}) do
    require("nupp.tools.cli." .. name)
 end
-for _, heavy in ipairs({"nupp.compiler.vm.lower", "nupp.tools.lsp",
+for _, heavy in ipairs({"nupp.compiler.vm.programgraph", "nupp.tools.lsp",
       "nupp.compiler.syntax.lexer",
       "nupp.compiler.check", "nupp.compiler.syntax.parser"}) do
    if package.loaded[heavy] then print("loaded " .. heavy) end

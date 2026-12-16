@@ -14,7 +14,6 @@ local opcodes = require("nupp.compiler.vm.opcodes")
 local graphimage = require("nupp.compiler.vm.graphimage")
 local graphemit = require("nupp.compiler.vm.graphemit")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
-local functiongraph = require("nupp.compiler.vm.functiongraph")
 local scalartypeof = require("nupp.compiler.vm.scalartypeof")
 local ownedcallables = require("nupp.compiler.vm.ownedcallables")
 local forwardedexports = require("nupp.compiler.vm.forwardedexports")
@@ -108,22 +107,27 @@ end
 
 -- A cast of a call last in a return, an assignment, an argument list or a
 -- table constructor gives every result of the call, as main gives them:
--- the core lowers the call there in its place.
-local function castTails(node: any): nil
+-- the core lowers the call there in its place. A construction from fields has
+-- no such list: each field takes one value, from the expression the checker
+-- bound to it.
+local function castTails(node: any, fields: any?): nil
     if type(node) ~= "table" or cst.isToken(node) then
         return
     end
     local kind = node.kind
     if kind == "returnStmt" or kind == "localStmt" or kind == "assignStmt" or kind == "args" then
-        uncastLast(node.exprs, nil)
+        if node ~= fields then
+            uncastLast(node.exprs, nil)
+        end
     elseif kind == "tableExpr" then
         local fields = node.fields or {}
         if #fields > 0 and fields[#fields].kind == "fieldItem" then
             uncastLast(fields, "value")
         end
     end
+    local bound = node.recordFields ~= nil and node.args or nil
     for _, child in ipairs(node) do
-        castTails(child)
+        castTails(child, bound)
     end
 end
 
@@ -1161,7 +1165,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
 
     local function materializedSyntax(node: any, owner: any): nil
         local anchor = need(cst.firstToken(node), "a materialization lacks its source position")
-        local made = {tokens = {}, calls = {}, functions = {}, locals = {}}
+        local made = {tokens = {}, calls = {}, functions = {}, locals = {}, closures = {}}
         p.materializations[node] = made
 
         local function declaration(id: integer, valueType: any): any
@@ -1247,6 +1251,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             if item.tag == "function" or item.tag == "iife" then
                 local syntax = closure(item)
                 made.functions[item] = syntax
+                made.closures[#made.closures + 1] = syntax
                 discover(syntax, owner)
                 return
             end
@@ -4007,38 +4012,18 @@ end
 export function ownerGraph(p: any, owner: any, profile: any): any
     need(p.owners[owner.id + 1] == owner, "foreign function owner")
     graph.checking(owner.scope and owner.scope.path)
-    -- A profile may give a function that acquires cleanups its own variant.
-    local chosen = profile.forOwner and profile.forOwner(p, owner) or profile
     need(
         next(p.absentBindings or {}) == nil
-        or chosen.scalarVectorFallback == true and type(chosen.absentBinding) == "function",
+        or profile.scalarVectorFallback == true and type(profile.absentBinding) == "function",
         "profile does not support scalar capability bindings"
     )
-    -- A profile that builds an owner's graph another way (the partial
-    -- evaluator's) answers it, or nil to lower it here.
-    local g = chosen.ownerGraph and chosen.ownerGraph(p, owner) or functiongraph.compile(owner, {program = p}, chosen)
+    -- The evaluator builds every owner's graph, through the profile that
+    -- routes to it (`nupp.compiler.pe.route`).
+    local build = need(profile.ownerGraph, "profile builds no graphs: route it through the evaluator")
+    local g = build(p, owner)
     g.name, g.module, g.path, g.programOwner = owner.name, owner.scope.name, owner.scope.path, owner.id
 
     return g
-end
-
-export function functionGraph(p: any, owner: any, profile: any): any
-    verify(p)
-    need(p.owners[owner.id + 1] == owner, "foreign function owner")
-    for _, item in ipairs(p.unresolved) do
-        need(item.owner ~= owner.id, "unresolved executable reference " .. item.location)
-    end
-    for _, reference in ipairs(p.externalReferences) do
-        need(reference.owner ~= owner.id, "external execution bindings are not established")
-    end
-    for _, intrinsic in ipairs(p.intrinsics) do
-        need(
-            intrinsic.owner ~= owner.id or executable(intrinsic.node),
-            "intrinsic execution is not established: " .. intrinsic.operation
-        )
-    end
-
-    return ownerGraph(p, owner, profile)
 end
 
 local function explicitOperands(op: string): nil

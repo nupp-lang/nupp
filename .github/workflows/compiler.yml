@@ -17,7 +17,7 @@ on:
   # Every ready pull request, from this repository or a fork. `classify` and
   # `required-ci` decline a draft, so marking one ready starts its first run.
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   # A merge queue waits for `required-ci` on the commit it would land.
   merge_group:
     types: [checks_requested]
@@ -86,8 +86,8 @@ env:
   # legs the change reaches (`classifier.forPullRequest`). macOS, Windows and
   # the fixpoint run in the merge queue on the commit it would land, and on
   # trunk pushes, the nightly run and a dispatch. A pull request that changes
-  # the runtime, the C bridge, processes or bundles also runs the Windows
-  # subset (NUPP_CI_WINDOWS_PR below).
+  # the runtime, the C bridge, processes or bundles, or has the `ci:windows`
+  # label, also runs the Windows subset (NUPP_CI_WINDOWS_PR below).
   NUPP_CI_PR_PROFILE: >-
     ${{ (github.event_name == 'push'
       && github.ref_type == 'branch' && github.ref_name != 'main' && github.ref_name != 'core-dev'
@@ -97,6 +97,9 @@ env:
   # classifier's `windows-pr` surface is reached. Both the classifier and the
   # matrix composer read it.
   NUPP_CI_WINDOWS_PR: ${{ github.event_name == 'pull_request' }}
+  # A `ci:windows` label asks for the same subset on a pull request whatever
+  # paths it changes, as `ci:macos` asks for the macOS suite.
+  NUPP_CI_WINDOWS_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:windows') }}
   # Use one Mac runner for sensitive merge candidates. Full runs are nightly
   # or explicitly requested; task-branch runs leave Macs to the merge queue.
   # A `[ci macos]` commit or a `ci:macos` label still asks for the full macOS
@@ -1070,7 +1073,7 @@ jobs:
             hashFiles('src/**', 'nupp.lua', 'scripts/toolchain.pins') }}
 
   # The differential with no skip list (pecappeddifferentialtest): each
-  # chunk and module instance through `functiongraph` and routed, and each
+  # chunk and module instance against its recorded answer, and each
   # generated program through the graph stage and the interpreter. A PR or
   # merge group spends 60 s on cases, those of the areas it touches first,
   # then an order its head seeds, and lists what it did not reach. The

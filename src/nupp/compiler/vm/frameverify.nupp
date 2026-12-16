@@ -308,11 +308,6 @@ export function verify(g: any): nil
                 end
             end
         end
-        if check and b.term.kind == "nativeTail" then
-            for _, value in ipairs(b.term.args) do
-                assert(not aliases[value] or state.caps[value], "native tail uses an invalidated frame alias")
-            end
-        end
         if check and (b.term.kind == "dispatch" or b.term.kind == "enter") then
             -- An entry passes the six handler arguments after the code's
             -- address, under the same identities a dispatch keeps.

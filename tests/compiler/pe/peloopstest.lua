@@ -1,9 +1,10 @@
 -- Numeric and generic loops over values not known until run time, through
 -- the partial evaluator: every function owner of the core guest fixture is
 -- built by the evaluator, the tagged profile settling each loop's mode,
--- direction and end tests, or how it iterates; the program verifies whole, its loops are no larger than
--- functiongraph's, and interpretation of its core form answers what the core
--- runs (tests/core/guests/run.lua, cases peLoops and peLoopsLowered).
+-- direction and end tests, or how it iterates; the program verifies whole,
+-- its loops are no larger than the sizes recorded here, and interpretation of
+-- its core form answers what the core runs (tests/core/guests/run.lua, case
+-- peLoops).
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -16,8 +17,8 @@ local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
 local interpret = require("nupp.compiler.pe.interpret")
-local evaluate = require("nupp.compiler.pe.evaluate")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
+local graphops = require("helpers.graphops")
 local M = {}
 
 local NAME = "nupp.core.catalogpeloops"
@@ -44,22 +45,7 @@ end
 
 local input = checked()
 local core = coreform.desugar(input.parsed.root, PATH)
-local evaluated = {}
-local built = program.compile(
-    recordfactory.describe({input}, NAME),
-    evaluate.programProfile(core, {module = NAME, path = PATH}, evaluated)
-)
-
-local function byName(complete)
-    local out = {}
-    for index, owner in ipairs(complete.catalog.owners) do
-        if owner.kind == "function" and owner.scope.name == NAME then
-            out[owner.name] = complete.graphs[index]
-        end
-    end
-
-    return out
-end
+local built = program.compile(recordfactory.describe({input}, NAME), route.profile())
 
 local function size(g)
     local n = 0
@@ -70,12 +56,11 @@ local function size(g)
     return n
 end
 
-function M.everyFunctionOwnerIsBuiltByTheEvaluator()
+function M.everyFunctionOwnerIsBuilt()
     local functions = 0
     for _, owner in ipairs(built.catalog.owners) do
         if owner.kind == "function" and owner.scope.name == NAME then
             functions = functions + 1
-            test.eq(evaluated[owner.id], true, owner.name .. ": " .. tostring(evaluated[owner.id]))
         end
     end
     assert(functions >= 15, "the fixture's functions: " .. functions)
@@ -88,26 +73,27 @@ function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
     semantic.semantic(contracts.normalize(built, 8))
 end
 
--- Each loop's graph is no larger than functiongraph's for the same function.
-function M.loopsAreNoLargerThanFunctiongraphs()
-    local lowered = byName(program.compile(recordfactory.describe({checked()}, NAME), tagged.forVersion(8)))
-    local mine = byName(built)
-    for _, name in ipairs({
-        "sum",
-        "countdown",
-        "halves",
-        "odd",
-        "kept",
-        "edge",
-        "none",
-        "listed",
-        "keyed",
-        "iterated",
-        "strided",
-        "falling",
-        "leaping"
-    }) do
-        assert(size(mine[name]) <= size(lowered[name]), name .. ": " .. size(mine[name]) .. " > " .. size(lowered[name]))
+-- How many operations each loop's graph may hold.
+local SIZES = {
+    sum = 8,
+    countdown = 14,
+    halves = 7,
+    odd = 14,
+    kept = 25,
+    edge = 10,
+    none = 11,
+    listed = 15,
+    keyed = 13,
+    iterated = 13,
+    strided = 24,
+    falling = 27,
+    leaping = 21
+}
+
+function M.loopsStayNoLargerThanRecorded()
+    local graphs = graphops.named(built, NAME)
+    for name, limit in pairs(SIZES) do
+        assert(size(graphs[name]) <= limit, name .. ": " .. size(graphs[name]) .. " > " .. limit)
     end
 end
 
@@ -135,13 +121,13 @@ function M.interpretationAnswersTheFixture()
 end
 
 -- A step the evaluator knows settles the loop's direction: no test of the
--- step's sign or of zero is left in the graph, which functiongraph keeps.
+-- step's sign or of zero is left in the graph.
 function M.knownStepsLeaveOneDirection()
-    local lowered = byName(program.compile(recordfactory.describe({checked()}, NAME), tagged.forVersion(8)))
-    local mine = byName(built)
-    for _, name in ipairs({"strided", "falling", "leaping"}) do
-        assert(size(mine[name]) < size(lowered[name]), name .. ": " .. size(mine[name]) .. " >= " .. size(lowered[name]))
-    end
+    graphops.hold(graphops.named(built, NAME), {"branch", "Lt", "Le", "Eq"}, {
+        strided = "4 1 2 0",
+        falling = "4 3 0 0",
+        leaping = "3 1 2 0"
+    })
 end
 
 return M

@@ -219,13 +219,13 @@ graph TD
         - Exercise compiler, runtime, browser, GPU, packaging, toolchain, test-harness and workflow changes through the current classifier.
     - [x] `ci-platform-obligations` Verify retained platform and fixpoint obligations
       - `.github/ci-coverage.json` maps each classifier boundary (compiler sources, runtime, native C, toolchain and release packaging) to the platform and byte-identical fixpoint jobs it requires, and `.github/scripts/validate-ci-coverage.lua` fails when a boundary has no such job.
-- [ ] `ci-windows-pr-subset` Run the runtime, bridge, process and bundle Windows legs on pull requests (**PHASE**)
+- [x] `ci-windows-pr-subset` Run the runtime, bridge, process and bundle Windows legs on pull requests (**PHASE**)
   - [x] `ci-windows-pr-surface` Run the Windows subset on a pull request that reaches the `windows-pr` surface
     - The classifier's `windows-pr` surface covers the runtime, the C bridge, child processes and bundles, as the `macos-platform` surface does for macOS. `classifier.forPullRequest` keeps `windows-integration` for a pull request that reaches it, and for no other pull request or task-branch push.
     - A pull request that keeps it runs only the legs `compose-integration-matrix.lua` marks `pr` (the native gates, preflight, runner, worker channels, process and bundle cases), not the whole Windows matrix. The merge queue, trunk pushes and the nightly run keep the full Windows matrix.
     - `required-ci` waits on those legs through the classifier's selection, and no ruleset changes.
     - `cichangeclassifiertest` calls the classifier and the composer directly and fails when the keep is removed.
-  - [ ] `ci-windows-pr-label` Let a `ci:windows` label ask for the Windows subset on any pull request
+  - [x] `ci-windows-pr-label` Let a `ci:windows` label ask for the Windows subset on any pull request
     - Door: one-way: adds the `ci:windows` repository label, which workflows and authors rely on.
     - A pull request with the `ci:windows` label runs the same marked legs whatever paths it changes, as `ci:macos` asks for the macOS suite on a pull request. `compiler.yml` passes the label to the classifier, and `classifier.forPullRequest` keeps `windows-integration` for a labeled pull request that reaches no `windows-pr` path. AGENTS.md names the label beside `ci:macos` and says which paths run the subset without it.
     - The `pull_request` trigger in `compiler.yml` lists `labeled` and `unlabeled` beside `opened`, `synchronize`, `reopened` and `ready_for_review`, so a label added to or removed from an open pull request starts a run that keeps or drops the subset without a push.

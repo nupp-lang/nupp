@@ -13,22 +13,8 @@ local framecontract = require("nupp.compiler.vm.framecontract")
 
 local nativeos = require("nupp.compiler.vm.nativeos")
 local service = require("nupp.compiler.vm.nativeservice")
-export const booleanKind = "boolean"
 
-local arithmetic = {
-    ["+"] = "IAdd",
-    ["-"] = "ISub",
-    ["*"] = "NativeIMul",
-    ["&"] = "IAnd",
-    ["|"] = "IOr",
-    ["~"] = "IXor",
-    ["<<"] = "IShl",
-    [">>"] = "IShrU"
-}
-local floatArithmetic = {["+"] = "FAdd", ["-"] = "FSub", ["*"] = "FMul", ["/"] = "FDiv"}
-local comparisons = {["=="] = true, ["~="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
 local exactKinds = {voidptr = true, int64 = true, uint64 = true, boolean = true, float32 = true, float64 = true}
-local floatKinds = {float32 = true, float64 = true}
 local projectedKinds = {int32 = true, uint32 = true}
 local integerKinds = {int32 = true, uint32 = true, int64 = true, uint64 = true}
 local intrinsicUnary = {
@@ -104,18 +90,6 @@ local function memoryContract(specification: any, borrowed: boolean?): any
     }
 end
 
---- The memory contract of native intrinsic `name`, `native.load64` and its
---- kin, as a graph's `NativeLoad` or `NativeStore` carries it: `borrowed` in a
---- leaf, live in a handler. Nil when `name` is not a memory intrinsic.
-export function memoryAccess(name: string, borrowed: boolean): any
-    local specification = memoryIntrinsics[name]
-    if specification == nil then
-        return nil
-    end
-
-    return memoryContract(specification, borrowed)
-end
-
 local wrappers = {literal = "base", const = "inner"}
 
 local function need(ok: any, message: string): any
@@ -186,20 +160,12 @@ export function admits(fn: any): boolean
     return fn.scope ~= nil and fn.body ~= nil and fn.paramKinds ~= nil
 end
 
-export function isSupport(fn: any): boolean
-    return fn.nativeABI == "support"
-end
-
-export function isLeaf(fn: any): boolean
-    return fn.nativeABI == "leaf"
-end
-
 export function initialize(fn: any, options: any): any
     need(admits(fn), "checked native function required")
     local sharedContext = unit.begin(fn, options)
     local serviceSignature = service.signature(fn, options)
     local abi = options.abi or fn.nativeABI
-    need(abi == "handler" or abi == "leaf" or abi == "support", "explicit native ABI required")
+    need(abi == "handler" or abi == "leaf", "explicit native ABI required")
     need(options.physicalTarget == nil or abi == "leaf", "physical graphs require leaf ABI")
     local body = fn.body
     need(not body.varargParam and not body.generics and not body.captureTakes, "plain native function required")
@@ -273,41 +239,6 @@ end
 
 export function valueKind(g: any, value: integer): string
     return need(g.exactTypes[value], "missing exact value kind")
-end
-
-export function newValue(g: any, vkind: string): integer
-    return graph.nativeValue(g, vkind)
-end
-
-export function localKind(token: any, fn: any): string
-    local vkind = exactKind(token.inferredType)
-    if fn.physicalContext
-        and (physical.pointerType(token.inferredType) or vkind == "nominal" and token.inferredType.declKind == "struct")
-    then
-        vkind = "voidptr"
-    end
-    need(
-        exactKinds[vkind] or fn.physicalContext and projectedKinds[vkind],
-        "exact native local kind required: " .. fn.name .. "." .. token.text .. " is " .. vkind
-    )
-
-    return vkind
-end
-
-export function entryBindings(ctx: any, node: any?): nil
-    service.entryBindings(ctx, node)
-end
-
-export function copyValue(g: any, original: integer): integer
-    local value = graph.nativeValue(g, valueKind(g, original))
-    if g.nativePhysical then
-        local descriptor = g.nativePhysical.values[original]
-        if descriptor then
-            g.nativePhysical.values[value] = physical.copyValue(g, descriptor)
-        end
-    end
-
-    return value
 end
 
 export function initializeBinding(ctx: any, node: any, key: any, value: integer): integer
@@ -388,17 +319,6 @@ export function readBinding(ctx: any, node: any, key: any, value: integer, expec
     end
 
     return value
-end
-
-export function checkedPragma(ctx: any, node: any): nil
-    need(
-        ctx.g.nativePhysical
-        and node.name
-        and node.name.text == "unsafe"
-        and node.annotationDefinition
-        and node.annotationDefinition.name == "unsafe",
-        "checked unsafe scope required for physical profile"
-    )
 end
 
 export function cast(ctx: any, node: any, expected: string?): integer?
@@ -531,7 +451,7 @@ export function assignmentTarget(ctx: any, node: any, rhs: any): any
 end
 
 export function assignTarget(ctx: any, node: any, target: any, receiver: integer, value: integer): nil
-    local access = physical.rebindField(ctx.g, target.access, ctx.g.nativePhysical.values[receiver])
+    local access = target.access
     local retention = nil
     if access.storage.machineKind == "voidptr" then
         retention = physical.store(access, ctx.fn, target.rhs, ctx.g.nativePhysical.values[value])
@@ -561,13 +481,6 @@ export function assignTarget(ctx: any, node: any, target: any, receiver: integer
         },
         nil
     )
-end
-
-export function emit(ctx: any, node: any, op: string, args: any, vkind: string?): integer?
-    local value = graph.emitNative(ctx.g, ctx.block, op, args, vkind, ctx.position(node))
-    finalframe.record(ctx, node, op, args)
-    service.recordArena(ctx, node, op, args)
-    return value
 end
 
 export function finish(ctx: any): nil
@@ -643,7 +556,6 @@ export function declaration(ctx: any, call: any, target: any): any
     local result = target.resultKind or "nil"
     signature(call, target.paramKinds, result)
     if ctx.g.nativePhysical
-        and target.nativeABI ~= "support"
         and physical.signature(
             target,
             ctx.g.nativePhysical.context,
@@ -684,18 +596,6 @@ export function declaration(ctx: any, call: any, target: any): any
     }
 end
 
-export function inlineContract(ctx: any, call: any, target: any, returns: boolean): any
-    local decl = declaration(ctx, call, target)
-    need(target.nativeABI ~= "support", "support functions require tail transfer")
-    need(
-        returns and target.resultKind == ctx.fn.resultKind
-        or not returns and (target.resultKind == nil or target.resultKind == "nil"),
-        "helper continuation differs from its result"
-    )
-
-    return decl
-end
-
 local function helperDeclaration(ctx: any, n: any, moduleName: string, name: string): any
     local options = ctx.options
     need(options.helperModules and options.helperModules[moduleName], "helper module is not admitted")
@@ -721,16 +621,6 @@ local function helperDeclaration(ctx: any, n: any, moduleName: string, name: str
         effects = helpercontract.read(n.obj.name.definition, name),
         normalReturn = helpercontract.normalReturn(n.obj.name.definition, name)
     }
-end
-
-export function valueLiteral(ctx: any, node: any, expected: string?): integer
-    need(
-        node.kind == "nilExpr" and expected == "voidptr" and ctx.g.nativePhysical,
-        "native value literal requires pointer nil"
-    )
-    local zero = ctx.emit(node, "NativeConstant", {"0"}, "uint64")
-
-    return ctx.emit(node, "NativePointer", {zero}, "voidptr")
 end
 
 export function literal(ctx: any, n: any, expected: string?): integer
@@ -769,157 +659,6 @@ export function constant(ctx: any, n: any, expected: string?): integer
     need(expected == "int64" or expected == "uint64", "module constant needs an exact integer kind")
 
     return put(n, "NativeConstant", {text}, expected) as integer
-end
-
-export function unary(ctx: any, n: any, expected: string?): integer?
-    local expression = ctx.expression
-    local put = ctx.emit
-    local vkind = exactKind(n.inferredType)
-    -- The checker can mark an unsuffixed negative literal as int64 while a
-    -- checked physical comparison needs the int32 field's representation.
-    -- Only the original integer token may project; graph verification checks
-    -- its signed range before the code can be selected.
-    if ctx.g.nativePhysical
-        and (expected == "int64" or expected == "int32")
-        and n.op.text == "-"
-        and n.operand.kind == "number"
-        and (
-            vkind == "integer"
-            or vkind == "number"
-            or expected == "int32"
-            and vkind == "int64"
-            and (n.operand.token.text:match("^%d+$") or n.operand.token.text:match("^0[xX]%x+$"))
-        )
-    then
-        vkind = expected
-    end
-    need(expected == nil or expected == vkind, "unary expression changes exact kind")
-    if n.op.text == "not" then
-        need(
-            vkind == "boolean" and exactKind(n.operand.inferredType) == "boolean",
-            "native not requires checked Boolean operand"
-        )
-        local value = expression(n.operand, "boolean")
-        if not value then
-            return nil
-        end
-        local no = put(n, "NativeBoolean", {false}, "boolean")
-        return put(n, "NativeICmp", {value, no, "=="}, "boolean") as integer
-    elseif n.op.text == "-"
-        and (vkind == "int64" or ctx.g.nativePhysical and vkind == "int32")
-        and n.operand.kind == "number"
-    then
-        return put(n, "NativeConstant", {"-" .. integerText(n.operand)}, vkind) as integer
-    elseif n.op.text == "~" then
-        need(vkind == "int64" or vkind == "uint64", "integer complement requires an exact kind")
-        local value = expression(n.operand, vkind)
-        if not value then
-            return nil
-        end
-        return put(n, "INot", {value}, vkind) as integer
-    elseif n.op.text == "-" and floatKinds[vkind] then
-        local value = expression(n.operand, vkind)
-        if not value then
-            return nil
-        end
-        return put(n, "FNeg", {value}, vkind) as integer
-    end
-    error("native graph: unsupported checked unary operator " .. n.op.text, 0)
-end
-
--- Flow narrowing to a literal does not replace a checked local's fixed
--- representation. Operand evaluation still verifies the actual bound SSA kind.
-local function narrowedIntegerBinding(node: any): string?
-    while node.kind == "paren" do
-        node = node.expr
-    end
-    local definition = node.kind == "name" and node.token.definition
-    local declared = definition and definition.type
-    if node.inferredType and node.inferredType.tag == "literal" and declared and integerKinds[declared.tag] then
-        return declared.tag
-    end
-
-    return nil
-end
-
-export function binary(ctx: any, n: any, expected: string?): integer?
-    local put = ctx.emit
-    local operator = n.op.text
-    if comparisons[operator] then
-        need(expected == nil or expected == "boolean", "comparison produces a boolean")
-        local vkind = narrowedIntegerBinding(n.lhs) or narrowedIntegerBinding(n.rhs) or exactKind(n.lhs.inferredType)
-        if ctx.g.nativePhysical
-            and (physical.pointerType(n.lhs.inferredType) or physical.pointerType(n.rhs.inferredType))
-        then
-            need(operator == "==" or operator == "~=", "pointer ordering is unsupported")
-            vkind = "voidptr"
-        end
-        if not (exactKinds[vkind] or ctx.g.nativePhysical and projectedKinds[vkind]) then
-            vkind = exactKind(n.rhs.inferredType)
-        end
-        need(
-            exactKinds[vkind] or ctx.g.nativePhysical and projectedKinds[vkind],
-            "comparison needs an exact operand kind"
-        )
-        local operands = ctx.operands({n.lhs, n.rhs}, {vkind, vkind})
-        if not operands then
-            return nil
-        end
-        local lhs, rhs = operands[1], operands[2]
-        return put(n, floatKinds[vkind] and "NativeFCmp" or "NativeICmp", {lhs, rhs, operator}, "boolean") as integer
-    end
-    local vkind = exactKind(n.inferredType)
-    need(vkind == "int64" or vkind == "uint64" or floatKinds[vkind], "exact scalar arithmetic required")
-    need(expected == nil or expected == vkind, "arithmetic changes exact kind")
-    if vkind == "int64" and (operator == "//" or operator == "%") then
-        local operands = ctx.operands({n.lhs, n.rhs}, {vkind, vkind})
-        if not operands then
-            return nil
-        end
-        local lhs, rhs = operands[1], operands[2]
-        -- Lua floors: truncate, then step toward negative infinity when the
-        -- remainder is nonzero and its sign differs from the divisor's. A
-        -- zero divisor is the caller's to exclude; the machine yields zero.
-        local quotient = put(n, "NativeSDiv", {lhs, rhs}, vkind) as integer
-        local remainder = put(n, "NativeSRem", {lhs, rhs}, vkind) as integer
-        local zero = put(n, "NativeConstant", {"0"}, vkind) as integer
-        local nonzero = put(n, "NativeICmp", {remainder, zero, "~="}, "boolean") as integer
-        local signs = put(n, "IXor", {remainder, rhs}, vkind) as integer
-        local differ = put(n, "NativeICmp", {signs, zero, "<"}, "boolean") as integer
-        local exact, stepped
-        if operator == "//" then
-            local one = put(n, "NativeConstant", {"1"}, vkind) as integer
-            exact, stepped = quotient, put(n, "ISub", {quotient, one}, vkind) as integer
-        else
-            exact, stepped = remainder, put(n, "IAdd", {remainder, rhs}, vkind) as integer
-        end
-        local adjusted = put(n, "NativeSelect", {differ, stepped, exact}, vkind) as integer
-
-        return put(n, "NativeSelect", {nonzero, adjusted, exact}, vkind) as integer
-    end
-    local op = need(
-        vkind == "uint64" and operator == "//" and "NativeUDiv"
-        or vkind == "uint64" and operator == "%" and "NativeURem"
-        or (floatKinds[vkind] and floatArithmetic or arithmetic)[operator],
-        "unsupported arithmetic operator"
-    )
-    local operands = ctx.operands({n.lhs, n.rhs}, {vkind, vkind})
-    if not operands then
-        return nil
-    end
-    local lhs, rhs = operands[1], operands[2]
-
-    return put(n, op, {lhs, rhs}, vkind) as integer
-end
-
--- The shared frontend owns the CFG; this profile only admits and compares an
--- exact numeric case. Guarded, type and computed cases remain outside it.
-export function switchCase(ctx: any, value: any, subject: integer, vkind: string): integer
-    need(vkind == "int64" or vkind == "uint64", "native switch needs an exact integer selector")
-    need(value.kind == "number", "native switch case needs a numeric literal")
-    local candidate = need(ctx.expression(value, vkind), "native switch case lost its value")
-
-    return ctx.emit(value, "NativeICmp", {subject, candidate, "=="}, "boolean") as integer
 end
 
 -- A call of a `cdef function` (nativeos.foreign): its value, nil when it
@@ -971,7 +710,7 @@ export function call(ctx: any, n: any, expected: string?): integer?
         return value
     end
     local target = ctx.callee(n)
-    if target and target.nativeABI ~= "support" then
+    if target then
         ctx.checkedCallee(n, target)
         local decl = leafDeclaration(ctx, n, target)
         decl = service.declaration(ctx, n, target, decl)
@@ -1228,7 +967,7 @@ export function statementCall(ctx: any, callsite: any): nil
         put(callsite, "NativeHelperCall", operands, nil)
     elseif ctx.callee(callsite) then
         local target = ctx.callee(callsite)
-        if target.nativeABI ~= "support" and target.resultKind == "nil" then
+        if target.resultKind == "nil" then
             ctx.checkedCallee(callsite, target)
             local decl = leafDeclaration(ctx, callsite, target)
             decl = service.declaration(ctx, callsite, target, decl)
@@ -1245,10 +984,8 @@ export function statementCall(ctx: any, callsite: any): nil
             end
             put(callsite, "NativeLeafCall", operands, nil)
             local _ = service.afterCall(ctx, callsite, decl, nil)
-        elseif leaf and target.nativeABI ~= "support" then
-            expression(callsite, nil)
         else
-            ctx.inline(callsite, target, false)
+            expression(callsite, nil)
         end
     else
         error("native graph: unsupported checked statement call", 0)
@@ -1257,117 +994,41 @@ end
 
 export function returnStatement(ctx: any, stat: any): nil
     local fn = ctx.fn
-    local leaf = ctx.g.native.abi == "leaf"
     local expression = ctx.expression
-    if leaf then
-        if ctx.g.native.result == "nil" then
-            need(
-                #stat.exprs == 0 or #stat.exprs == 1 and stat.exprs[1].kind == "nilExpr",
-                "void leaf return must be empty or explicit nil"
-            )
-            ctx.block.term = {kind = "return", edges = {}, pos = ctx.position(stat)}
-        else
-            need(#stat.exprs == 1, "native leaf returns one scalar")
-            local value = expression(stat.exprs[1], ctx.g.native.result)
-            if not value then
-                return
-            end
-            if ctx.g.nativePhysical then
-                local signature = ctx.g.nativePhysical.signature
-                local descriptor = ctx.g.nativePhysical.values[value]
-                local expected = signature and signature.result
-                if expected and expected.nullable and stat.exprs[1].kind == "nilExpr" then
-                    local view = physical.nilReturn(signature, fn, stat)
-                    value = ctx.emit(stat.exprs[1], "NativePointerView", {value, view}, "voidptr")
-                    descriptor = view.target
-                    ctx.g.nativePhysical.values[value] = descriptor
-                end
-                need(
-                    expected == nil
-                    and (
-                        descriptor == nil
-                        or fn.resultType and fn.resultType.tag == "voidptr" and physical.rawReturn(descriptor)
-                    )
-                    or expected and descriptor and physical.returnValue(signature, descriptor),
-                    "return changes checked physical pointer type"
-                )
-            end
-            ctx.block.term = {kind = "return", value = value, edges = {}, pos = ctx.position(stat)}
-        end
-        ctx.block = nil
+    need(ctx.g.native.abi == "leaf", "a transfer is the evaluator's to make")
+    if ctx.g.native.result == "nil" then
+        need(
+            #stat.exprs == 0 or #stat.exprs == 1 and stat.exprs[1].kind == "nilExpr",
+            "void leaf return must be empty or explicit nil"
+        )
+        ctx.block.term = {kind = "return", edges = {}, pos = ctx.position(stat)}
     else
-        need(#stat.exprs == 1 and stat.exprs[1].kind == "call", "native transfer return required")
-        local callsite = stat.exprs[1]
-        local moduleName, name = member(callsite.obj)
-        local target = ctx.callee(callsite)
-        if moduleName == "nupp.runtime.vm.intrinsics" and name == "dispatch" then
-            signature(callsite, {"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"}, "uint64")
-            local args = ctx.operands(callsite.args.exprs, {
-                "voidptr",
-                "voidptr",
-                "voidptr",
-                "voidptr",
-                "voidptr",
-                "voidptr"
-            })
-            if not args then
-                return
-            end
-            ctx.block.term = {kind = "dispatch", args = args, edges = {}, pos = ctx.position(stat)}
-            ctx.block = nil
-        elseif moduleName == "nupp.runtime.vm.intrinsics" and name == "enter" then
-            -- The code's address, then the six handler arguments.
-            local kinds = {"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"}
-            signature(callsite, kinds, "uint64")
-            local args = ctx.operands(callsite.args.exprs, kinds)
-            if not args then
-                return
-            end
-            ctx.block.term = {kind = "enter", args = args, edges = {}, pos = ctx.position(stat)}
-            ctx.block = nil
-        elseif moduleName == "nupp.runtime.vm.intrinsics" and name == "fail" then
-            signature(callsite, {}, "uint64")
-            ctx.block.term = {kind = "nativeFail", edges = {}, pos = ctx.position(stat)}
-            ctx.block = nil
-        elseif target and target.nativeABI == "support" then
-            local decl = ctx.checkedCallee(callsite, target)
-            need(decl.result == "uint64", "support transfer requires a status result")
-            decl.abi = "support"
-            decl.effects = {mayCollect = true, mayPark = true, mayRaise = true, pure = false}
-            local args = ctx.operands(callsite.args.exprs, decl.params)
-            if not args then
-                return
-            end
-            ctx.block.term = {kind = "nativeTail", callee = decl, args = args, edges = {}, pos = ctx.position(stat)}
-            ctx.block = nil
-        elseif target then
-            ctx.inline(callsite, target, true)
-        else
-            error("native graph: unsupported checked transfer", 0)
+        need(#stat.exprs == 1, "native leaf returns one scalar")
+        local value = expression(stat.exprs[1], ctx.g.native.result)
+        if not value then
+            return
         end
+        if ctx.g.nativePhysical then
+            local signature = ctx.g.nativePhysical.signature
+            local descriptor = ctx.g.nativePhysical.values[value]
+            local expected = signature and signature.result
+            if expected and expected.nullable and stat.exprs[1].kind == "nilExpr" then
+                local view = physical.nilReturn(signature, fn, stat)
+                value = ctx.emit(stat.exprs[1], "NativePointerView", {value, view}, "voidptr")
+                descriptor = view.target
+                ctx.g.nativePhysical.values[value] = descriptor
+            end
+            need(
+                expected == nil
+                and (
+                    descriptor == nil
+                    or fn.resultType and fn.resultType.tag == "voidptr" and physical.rawReturn(descriptor)
+                )
+                or expected and descriptor and physical.returnValue(signature, descriptor),
+                "return changes checked physical pointer type"
+            )
+        end
+        ctx.block.term = {kind = "return", value = value, edges = {}, pos = ctx.position(stat)}
     end
-end
-
--- Only an authenticated void leaf may end without an explicit return.
-export function fallthrough(ctx: any, node: any): nil
-    need(ctx.g.native.abi == "leaf" and ctx.g.native.result == "nil", "native scalar or handler cannot fall through")
-    need(
-        graph.nativeLeafDeclaration(
-            ctx.fn,
-            ctx.g.nativePhysical and ctx.g.nativePhysical.context or nil,
-            nil,
-            nil,
-            ctx.g.nativeService
-        ).result == "nil",
-        "checked void fallthrough required"
-    )
-    ctx.block.term = {kind = "return", edges = {}, pos = ctx.position(node)}
     ctx.block = nil
-end
-
--- Compatibility entry only; the shared lowering owns all CST traversal.
-export function compile(fn: any, options: any): any
-    local functiongraph = require("nupp.compiler.vm.functiongraph")
-    -- The profile is this module's own export table.
-    return functiongraph.compile(fn, options, require("nupp.compiler.vm.nativegraph"))
 end

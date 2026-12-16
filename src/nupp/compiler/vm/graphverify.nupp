@@ -11,7 +11,6 @@ local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 local service = require("nupp.compiler.vm.nativeservice")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local classes = graphsignatures.classes
-local declarationSource = graphnative.declarationSource
 local dense = graphsignatures.dense
 local checkcontract = graphcalls.checkcontract
 local lowered = graphsignatures.lowered
@@ -35,7 +34,6 @@ local edgeCounts = {
     park = 1,
     dispatch = 0,
     enter = 0,
-    nativeTail = 0,
     nativeFail = 0
 }
 
@@ -147,17 +145,6 @@ local function verifyGraph(g: any, invokeArity: any): nil
             assert(#signature.params == 6 and nparams == 6, "invalid native handler signature")
             for i = 1, 6 do
                 assert(signature.params[i] == "voidptr", "native handler parameter kind")
-            end
-        elseif signature.abi == "support" then
-            assert(
-                nparams >= 2
-                and #signature.params == nparams
-                and signature.params[1] == "voidptr"
-                and signature.params[2] == "voidptr",
-                "invalid native support signature"
-            )
-            for _, kind in ipairs(signature.params) do
-                assert(nativeScalar(kind), "native support exact parameter kind")
             end
         else
             assert(
@@ -416,14 +403,10 @@ local function verifyGraph(g: any, invokeArity: any): nil
                 "invoke source position outside table"
             )
         elseif kind == "dispatch" or kind == "enter" then
-            -- An entry carries the code's address before the six arguments,
-            -- and only a handler enters code.
+            -- An entry carries the code's address before the six arguments.
             local count = kind == "enter" and 7 or 6
             assert(
-                native
-                and (g.native.abi == "handler" or g.native.abi == "support" and kind == "dispatch")
-                and type(t.args) == "table"
-                and #t.args == count,
+                native and g.native.abi == "handler" and type(t.args) == "table" and #t.args == count,
                 "invalid native dispatch"
             )
             for i = 1, count do
@@ -436,65 +419,10 @@ local function verifyGraph(g: any, invokeArity: any): nil
             end
             local pos = t.pos or 0
             assert(pos >= 0 and pos % 1 == 0 and pos <= #g.positions, "native dispatch source position outside table")
-        elseif kind == "nativeTail" then
-            assert(
-                native and (g.native.abi == "handler" or g.native.abi == "support"),
-                "native tail transfer requires a managed graph"
-            )
-            local declaration = t.callee
-            nativeContract(declaration, {
-                moduleName = true,
-                name = true,
-                params = true,
-                result = true,
-                abi = true,
-                effects = true,
-                source = true
-            })
-            declarationSource(declaration)
-            assert(declaration.abi == "support" and declaration.result == "uint64", "native tail support ABI mismatch")
-            assert(
-                type(declaration.params) == "table"
-                and #declaration.params >= 2
-                and type(t.args) == "table"
-                and #t.args == #declaration.params,
-                "native tail argument count"
-            )
-            for index, parameter in ipairs(declaration.params) do
-                local descriptor = g.nativePhysical and g.nativePhysical.values[t.args[index]]
-                assert(
-                    not descriptor or descriptor.pointee == nil and not physical.localOrigin(descriptor),
-                    "typed pointer tail call is unsupported"
-                )
-                assert(
-                    nativeScalar(parameter) and usable(t.args[index]) and g.exactTypes[t.args[index]] == parameter,
-                    "native tail operand kind"
-                )
-            end
-            assert(
-                declaration.params[1] == "voidptr"
-                and declaration.params[2] == "voidptr"
-                and t.args[1] == 1
-                and t.args[2] == (g.native.abi == "handler" and 5 or 2),
-                "native tail changes original pc/context identity"
-            )
-            local effects = declaration.effects
-            nativeContract(effects, {mayCollect = true, mayPark = true, mayRaise = true, pure = true})
-            assert(
-                effects.mayCollect == true
-                and effects.mayPark == true
-                and effects.mayRaise == true
-                and effects.pure == false,
-                "native tail requires conservative managed effects"
-            )
         elseif kind == "nativeFail" then
             assert(
                 native
-                and (
-                    g.native.abi == "handler"
-                    or g.native.abi == "support"
-                    or g.native.abi == "leaf" and service.isFailure(g, t)
-                )
+                and (g.native.abi == "handler" or g.native.abi == "leaf" and service.isFailure(g, t))
                 and t.args == nil
                 and t.value == nil,
                 "native failure exit requires a handler graph and carries no values"

@@ -250,8 +250,7 @@ under other compiler project changes.
     lowered.
   - Its reinitialization fix keeps a call's other results in
     `owner, count = f()`. Core-dev's assignment lowering spreads a call
-    over its targets and refills the owner from its own result
-    (`src/nupp/compiler/vm/functiongraph.nupp`).
+    over its targets and refills the owner from its own result.
     `automaticdestructiontest/anOwnerMovedIntoAReinitializedOwnerClosesOnce`
     covers it with `held, size = pair('cc')`.
   - Its `builtinextensions.nupp` part only serves the check part. Its
@@ -260,7 +259,7 @@ under other compiler project changes.
   Clear a moved source's flag when it reinitializes an owner. Its
   `automaticdestructiontest` case is ported as written and passes on
   core-dev unchanged. Its Lua generator fix is not needed: core-dev's
-  `reinitialize` in `src/nupp/compiler/vm/functiongraph.nupp` passes the
+  `reinitialize` passes the
   moved owner's obligation to the target through `transferExpression`,
   which clears the source's live flag.
 - [`3c40f1d6b`](https://github.com/nupp-lang/nupp/commit/3c40f1d6b20fe07403be232a1e181445210afc82)

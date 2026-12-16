@@ -156,8 +156,7 @@ end
 -- handler ABI; every other owner is a leaf. `dispatched` names the handlers
 -- derived from the build's step function (nupp.compiler.pe.handlers), each
 -- selected under its qualified name with the step function as its owner.
--- Answers each function's code and owner by qualified name, and `routes`,
--- which lowering built each unit it lowered (nupp.compiler.pe.units).
+-- Answers each function's code and owner by qualified name.
 export function select(
     build: any,
     mode: string,
@@ -314,15 +313,7 @@ export function select(
         byName[name] = stepOwner
     end
 
-    return {
-        codes = codes,
-        owners = byName,
-        ownerCount = #owners,
-        selected = #missing,
-        raises = raises,
-        -- The units this selection lowered, each the evaluator's.
-        routes = units.summary(owners)
-    }
+    return {codes = codes, owners = byName, ownerCount = #owners, selected = #missing, raises = raises}
 end
 
 -- `fixtures` is a list of {moduleName, path, include}; `entries` lists the

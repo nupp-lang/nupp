@@ -24,7 +24,7 @@ local function checkedScope(moduleName, path, source)
         end
     end
     assert(parsed.declaredModuleName == moduleName, "checked leaf module identity")
-    local scope = {name = moduleName, path = path, functions = {}}
+    local scope = {name = moduleName, path = path, parsed = parsed, functions = {}}
     for _, block in ipairs(parsed.root.blocks) do
         for _, stat in ipairs(block.stats) do
             local node = stat.kind == "exportStmt" and stat.stat or stat
@@ -143,6 +143,8 @@ function M.leavesCannotAcquireHandlerFramesOrCallManagedServices()
 end
 
 function M.nativeLayoutConstantsComeFromCheckedNuppTypes()
+    local units = require("nupp.compiler.pe.units")
+    local unitoptions = require("helpers.unitoptions")
     local nativegraph = require("nupp.compiler.vm.nativegraph")
     local moduleName = "nupp.test.nativelayout"
     local path = ROOT .. "/src/nupp/test/nativelayout.nupp"
@@ -170,7 +172,7 @@ end
         end
         local owner = assert(scope.functions[name], "missing layout fixture")
         owner.nativeABI = "leaf"
-        local g = nativegraph.compile(owner, {modules = {[moduleName] = scope}})
+        local g = units.graph(owner, unitoptions.of(owner), nativegraph)
         G.verify(g)
         local found = {}
         for _, block in ipairs(g.blocks) do

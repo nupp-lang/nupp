@@ -5,6 +5,7 @@
 -- Columns, each the least ns per op over RUNS fresh processes, each of which
 -- takes the least of BENCH_REPS runs inside:
 --   interpreted  Nupp bundle on the bridge, NUPP_CORE_JIT unset
+--   cemit        the same bundle on the bridge whose runtime is cemit's C (BENCH_CBRIDGE)
 --   jit          the same bundle with NUPP_CORE_JIT=1, after tier-up
 --   luajit       workloads.lua on the LuaJIT in $BENCH_LUAJIT
 --   c            workloads.c built by $BENCH_CC at -O2
@@ -49,6 +50,9 @@ os.execute("mkdir -p " .. quote(out))
 local machineName = first("uname -m")
 local arm64 = machineName:match("arm64") ~= nil or machineName:match("aarch64") ~= nil
 local stage = arm64 and env("BENCH_STAGE") or nil
+-- The same bundle on the bridge scripts/core-c builds, whose runtime is the C
+-- that cemit emits and the C compiler builds. Optional.
+local cbridge = stage and os.getenv("BENCH_CBRIDGE") or nil
 local luajit, cc = env("BENCH_LUAJIT"), env("BENCH_CC")
 local binary = out .. "/workloads-c"
 
@@ -80,7 +84,7 @@ local function note(column, line)
     table.insert(row.all[column], tonumber(ns))
 end
 
-local function noteNupp(text, jit)
+local function noteNupp(text, jit, column)
     for line in text:gmatch("[^\n]+") do
         local name, n, ops, cold, hot, answer, final, compile = line:match(
             "^result (%S+) (%d+) (%d+) ([%d.]+) (%S+) (%d+) (%d+) ([%d.]+)"
@@ -88,7 +92,7 @@ local function noteNupp(text, jit)
         if name then
             -- Only the process with no JIT times the interpreter: the other
             -- one interprets with tier-up counting on.
-            note(jit and "jit-cold" or "interpreted", ("result %s %s %s %s %s"):format(name, n, ops, cold, answer))
+            note(jit and "jit-cold" or column, ("result %s %s %s %s %s"):format(name, n, ops, cold, answer))
             if jit then
                 local row = results[name]
                 assert(
@@ -112,7 +116,7 @@ local function noteNupp(text, jit)
     end
 end
 
-local function bundle(jit)
+local function bundle(jit, bridge)
     return (
         "cd %s && env %s BENCH_REPS=%s NUPP_TIERUP_KIT=%s %s %s %s %s"
     ):format(
@@ -120,7 +124,7 @@ local function bundle(jit)
         jit and "NUPP_CORE_JIT=1" or "-u NUPP_CORE_JIT",
         reps,
         jit and quote(stage .. "/kit.bin") or "/nonexistent",
-        quote(env("BENCH_BRIDGE")),
+        quote(bridge),
         quote(stage .. "/program.bundle"),
         quote(stage .. "/in.bin"),
         quote(stage .. "/out.bin")
@@ -145,19 +149,24 @@ for run = 1, runs do
         note("luajit", line)
     end
     if stage then
-        s, t = capture(bundle(false))
+        s, t = capture(bundle(false, env("BENCH_BRIDGE")))
         assert(s == 0, "interpreted run failed: " .. t)
-        noteNupp(t, false)
-        s, t = capture(bundle(true))
+        noteNupp(t, false, "interpreted")
+        if cbridge then
+            s, t = capture(bundle(false, cbridge))
+            assert(s == 0, "cemit run failed: " .. t)
+            noteNupp(t, false, "cemit")
+        end
+        s, t = capture(bundle(true, env("BENCH_BRIDGE")))
         assert(s == 0, "jit run failed: " .. t)
-        noteNupp(t, true)
+        noteNupp(t, true, "interpreted")
     end
 end
 
 local refusals = results.refusals
 results.refusals = nil
 
-local COLUMNS = {"interpreted", "jit", "luajit", "c"}
+local COLUMNS = {"interpreted", "cemit", "jit", "luajit", "c"}
 
 local function cell(value)
     return value and ("%.2f"):format(value) or "n/a"
@@ -186,8 +195,8 @@ local machine = {
 }
 
 local lines = {
-    "| workload | ops | interpreted | jit | luajit | c -O2 | jit/c | luajit/c | jit/luajit | jit compile ms |",
-    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    "| workload | ops | interpreted | interpreted, cemit runtime | jit | luajit | c -O2 | interpreted/cemit | jit/c | luajit/c | jit/luajit | jit compile ms |",
+    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
 }
 for _, name in ipairs(order) do
     local row = results[name]
@@ -195,14 +204,16 @@ for _, name in ipairs(order) do
     lines[
         #lines + 1
     ] = (
-        "| %s | %d | %s | %s | %s | %s | %s | %s | %s | %s |"
+        "| %s | %d | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |"
     ):format(
         name,
         row.ops,
         cell(ns.interpreted),
+        cell(ns.cemit),
         cell(ns.jit),
         cell(ns.luajit),
         cell(ns.c),
+        ratio(ns.interpreted, ns.cemit),
         ratio(ns.jit, ns.c),
         ratio(ns.luajit, ns.c),
         ratio(ns.jit, ns.luajit),
@@ -212,7 +223,10 @@ end
 
 -- Worst over best of the processes' least ns, per column: how far one
 -- process strayed from another, which bounds how much a ratio can be trusted.
-local spread = {"| workload | interpreted | jit | luajit | c -O2 |", "| --- | ---: | ---: | ---: | ---: |",}
+local spread = {
+    "| workload | interpreted | cemit | jit | luajit | c -O2 |",
+    "| --- | ---: | ---: | ---: | ---: | ---: |",
+}
 for _, name in ipairs(order) do
     local cells = {}
     for _, column in ipairs(COLUMNS) do

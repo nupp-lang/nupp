@@ -9,6 +9,7 @@ local calls = require("nupp.compiler.vm.graphcalls")
 
 export const MODULE = "nupp.runtime.provider.corerecord"
 local need = values.need
+local refuseUnless = values.refuseUnless
 
 local function sourceOf(p: any, owner: any): any
     for _, module in ipairs(p.modules) do
@@ -279,7 +280,10 @@ export function prepare(p: any, node: any, owner: any, reference: any): any
             witness.token = tokenAt(bound.definition, cst.firstToken(node))
             reference(witness.token, owner)
         elseif definition.filename == owner.scope.path then
-            need(p.recordDecls[declaration] and not declaration.qualifiers, "unsupported local constructor domain")
+            refuseUnless(
+                p.recordDecls[declaration] and not declaration.qualifiers,
+                "unsupported local constructor domain"
+            )
             local anchor = need(cst.firstToken(node), "record constructor domain lacks its position")
             local token = {
                 kind = "name",

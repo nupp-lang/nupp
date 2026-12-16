@@ -1,8 +1,8 @@
 -- Coroutines through the partial evaluator: every function owner of the core
 -- guest fixture, the closures each coroutine runs among them, is built by the
 -- evaluator; the program verifies whole, and interpretation of its core form
--- answers what the core runs (tests/core/guests/run.lua, cases peSuspension
--- and peSuspensionLowered). A guest graph never inlines a call that may park,
+-- answers what the core runs (tests/core/guests/run.lua, case peSuspension).
+-- A guest graph never inlines a call that may park,
 -- so each park leaves the logical frames an uninlined run would.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
@@ -16,8 +16,8 @@ local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
 local interpret = require("nupp.compiler.pe.interpret")
-local evaluate = require("nupp.compiler.pe.evaluate")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
+local graphops = require("helpers.graphops")
 local M = {}
 
 local NAME = "nupp.core.catalogpesuspension"
@@ -63,29 +63,13 @@ local extension = stub("nupp.runtime.luacoroutine", "export const value: table =
 
 local input = checked()
 local core = coreform.desugar(input.parsed.root, PATH)
-local evaluated = {}
-local built = program.compile(
-    recordfactory.describe({base, extension, input}, NAME),
-    evaluate.programProfile(core, {module = NAME, path = PATH}, evaluated)
-)
+local built = program.compile(recordfactory.describe({base, extension, input}, NAME), route.profile())
 
-local function byName(complete)
-    local out = {}
-    for index, owner in ipairs(complete.catalog.owners) do
-        if owner.kind == "function" and owner.scope.name == NAME then
-            out[owner.name] = complete.graphs[index]
-        end
-    end
-
-    return out
-end
-
-function M.everyFunctionOwnerIsBuiltByTheEvaluator()
+function M.everyFunctionOwnerIsBuilt()
     local functions = 0
     for _, owner in ipairs(built.catalog.owners) do
         if owner.kind == "function" and owner.scope.name == NAME then
             functions = functions + 1
-            test.eq(evaluated[owner.id], true, owner.name .. ": " .. tostring(evaluated[owner.id]))
         end
     end
     assert(functions >= 9, "the fixture's functions: " .. functions)
@@ -99,27 +83,20 @@ function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
 end
 
 -- A call that may park stays a call: `relay`, which yields, is called from
--- the coroutine's body rather than inlined into it, in the evaluator's graph
--- as in functiongraph's.
+-- the coroutine's body rather than inlined into it.
 function M.parkingCallsStayCalls()
-    local lowered = byName(program.compile(recordfactory.describe({base, extension, checked()}, NAME), tagged.forVersion(8)))
-    local mine = byName(built)
-    local function calls(g)
-        local n = 0
-        for _, block in ipairs(g.blocks) do
-            n = n + (block.term and block.term.kind == "invoke" and 1 or 0)
-        end
-
-        return n
-    end
-    local found = 0
-    for name, g in pairs(mine) do
-        if lowered[name] ~= nil then
-            test.eq(calls(g), calls(lowered[name]), name)
-            found = found + 1
-        end
-    end
-    assert(found >= 8, "the fixture's functions: " .. found)
+    graphops.hold(graphops.named(built, NAME), {"invoke"}, {
+        ["<function 10>"] = "0",
+        ["<function 12>"] = "0",
+        ["<function 4>"] = "0",
+        ["<function 8>"] = "2",
+        drained = "2",
+        failing = "1",
+        inside = "2",
+        pingpong = "1",
+        relay = "0",
+        squares = "1"
+    })
 end
 
 -- All-known interpretation of the core form answers what the core runs.

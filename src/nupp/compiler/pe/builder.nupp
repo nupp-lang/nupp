@@ -118,10 +118,9 @@ end
 
 local readIn: any
 
--- Whether `value` is a described parameter that merges in a block other
--- than `at`. Its descriptor names that one parameter, so a later block
--- reads the variable through a parameter of its own, with a descriptor of
--- its own, as `functiongraph` hands a pointer from block to block.
+-- Whether `value` is a described parameter that merges in a block other than
+-- `at`. Its descriptor names that one parameter, so a later block reads the
+-- variable through a parameter of its own, with a descriptor of its own.
 local function mergedElsewhere(s: any, at: integer, value: any): boolean
     return s.described ~= nil
         and not known(value)
@@ -432,9 +431,10 @@ local function arrive(s: any, at: any): nil
     s.current = nil
 end
 
---- Sets the source position later instructions and terminators carry.
+--- Sets the source position later instructions and terminators carry. Line 0
+--- is no place, as before a graph's first: what is there keeps the last one.
 export function position(s: any, line: integer, col: integer): nil
-    if line ~= s.line or col ~= s.col then
+    if line > 0 and (line ~= s.line or col ~= s.col) then
         s.pos, s.line, s.col = graph.position(s.g, line, col), line, col
     end
 end

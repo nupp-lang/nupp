@@ -1583,9 +1583,9 @@ do
     end
     local problems = {}
     for _, path in ipairs({
-        "src/nupp/compiler/vm/lower.nupp",
         "src/nupp/compiler/vm/nativegraph.nupp",
-        "src/nupp/compiler/vm/functiongraph.nupp",
+        "src/nupp/compiler/pe/units.nupp",
+        "src/nupp/compiler/pe/evaluate.nupp",
         "src/nupp/compiler/vm/coregraphexecutable.nupp",
         "src/nupp/compiler/check/init.nupp",
         "src/nupp/compiler/s0/select.nupp",

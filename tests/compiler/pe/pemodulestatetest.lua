@@ -2,9 +2,8 @@
 -- guest fixture reads or writes a top-level local of its module, records the
 -- core form does not declare included, and the evaluator builds each one
 -- into the tagged guest graph, reading and writing the module's bindings as
--- functiongraph does. The core runs the fixture built both ways
--- (tests/core/guests/run.lua, cases peState and peStateLowered) and holds
--- both to one result, which includes state the initializer set after the
+-- values it holds. The core runs the fixture (tests/core/guests/run.lua,
+-- case peState), whose result includes state the initializer set after the
 -- reading function was defined.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
@@ -18,8 +17,8 @@ local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
 local interpret = require("nupp.compiler.pe.interpret")
-local evaluate = require("nupp.compiler.pe.evaluate")
-local tagged = require("nupp.compiler.vm.taggedprofile")
+local route = require("nupp.compiler.pe.route")
+local graphops = require("helpers.graphops")
 local M = {}
 
 local NAME = "nupp.core.catalogpestate"
@@ -47,36 +46,7 @@ end
 local input = checked()
 local refused = {}
 local core = coreform.desugar(input.parsed.root, PATH, refused)
-local evaluated = {}
-local built = program.compile(
-    recordfactory.describe({input}, NAME),
-    evaluate.programProfile(core, {module = NAME, path = PATH}, evaluated)
-)
-
--- The graphs of the fixture's functions by name.
-local function byName(complete)
-    local out = {}
-    for index, owner in ipairs(complete.catalog.owners) do
-        if owner.kind == "function" and owner.scope.name == NAME then
-            out[owner.name] = complete.graphs[index]
-        end
-    end
-
-    return out
-end
-
-local function count(g, op)
-    local n = 0
-    for _, block in ipairs(g.blocks) do
-        for _, name in ipairs(block.op) do
-            if name == op then
-                n = n + 1
-            end
-        end
-    end
-
-    return n
-end
+local built = program.compile(recordfactory.describe({input}, NAME), route.profile())
 
 function M.theCoreFormRefusesNoModuleState()
     for _, reasons in pairs(refused) do
@@ -86,12 +56,11 @@ function M.theCoreFormRefusesNoModuleState()
     end
 end
 
-function M.everyFunctionOwnerIsBuiltByTheEvaluator()
+function M.everyFunctionOwnerIsBuilt()
     local functions = 0
     for _, owner in ipairs(built.catalog.owners) do
         if owner.kind == "function" and owner.scope.name == NAME then
             functions = functions + 1
-            test.eq(evaluated[owner.id], true, owner.name .. ": " .. tostring(evaluated[owner.id]))
         end
     end
     assert(functions >= 7, "the fixture's functions: " .. functions)
@@ -104,18 +73,16 @@ function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
     semantic.semantic(contracts.normalize(built, 8))
 end
 
--- Module state is read and written through the cells and values
--- functiongraph makes for the same program.
-function M.stateIsReadAsFunctiongraphReadsIt()
-    local lowered = byName(program.compile(recordfactory.describe({checked()}, NAME), tagged.forVersion(8)))
-    local evaluatedGraphs = byName(built)
-    for _, name in ipairs({"bump", "current", "scaled", "remember", "stepped", "boxed"}) do
-        for _, op in ipairs({"GetCell", "SetCell", "NewCell"}) do
-            test.eq(count(evaluatedGraphs[name], op), count(lowered[name], op), name .. " " .. op)
-        end
-    end
-    assert(count(evaluatedGraphs.bump, "SetCell") >= 1, "bump writes count through its cell")
-    assert(count(evaluatedGraphs.scaled, "GetCell") >= 1, "scaled reads what the initializer set later")
+-- Module state is read and written through the module's cells.
+function M.stateIsReadThroughItsCells()
+    graphops.hold(graphops.named(built, NAME), {"GetCell", "SetCell", "NewCell"}, {
+        bump = "2 1 0",
+        current = "1 0 0",
+        scaled = "1 0 0",
+        remember = "3 0 0",
+        stepped = "1 0 0",
+        boxed = "1 0 0"
+    })
 end
 
 -- Module state is the initializer's: interpretation refuses it rather than

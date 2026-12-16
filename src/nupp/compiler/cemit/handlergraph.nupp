@@ -236,14 +236,6 @@ local function terminator(g: any, term: any, out: {string}, names: any): nil
             args[i] = v(a)
         end
         out[#out + 1] = "  NUPP_MUSTTAIL return NUPP_ENTER(" .. table.concat(args, ", ") .. ");"
-    elseif kind == "nativeTail" then
-        local args: {string} = {}
-        for i, a in ipairs(term.args) do
-            args[i] = v(a)
-        end
-        out[
-            #out + 1
-        ] = "  NUPP_MUSTTAIL return " .. calleeName(names, term.callee) .. "(" .. table.concat(args, ", ") .. ");"
     elseif kind == "nativeFail" then
         out[#out + 1] = "  return 0;"
     elseif kind == "return" then

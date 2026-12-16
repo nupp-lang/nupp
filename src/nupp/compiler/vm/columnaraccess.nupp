@@ -21,6 +21,7 @@ never made.
 local cst = require("nupp.compiler.syntax.cst")
 local types = require("nupp.compiler.types")
 local need = require("nupp.compiler.vm.taggedvalues").need
+local refuseUnless = require("nupp.compiler.vm.taggedvalues").refuseUnless
 
 export const MODULE = "nupp.runtime.provider.corestructs"
 
@@ -105,7 +106,7 @@ export function call(node: any, described: any?): any
         local exprs: {any}
         local operation: any
         if node.soaOperation == "allocate" then
-            need(#arguments >= 2, "a columnar allocation names its element and count")
+            refuseUnless(#arguments >= 2, "a columnar allocation names its element and count")
             exprs = {arguments[1], arguments[2], spec}
             local operands = {arguments[1], arguments[2]}
             if arguments[4] ~= nil then
@@ -113,7 +114,7 @@ export function call(node: any, described: any?): any
             end
             operation = {member = "allocate", operands = operands, layout = node.soaLayout, specAt = 3}
         else
-            need(#arguments >= 1, "a columnar layout names its element")
+            refuseUnless(#arguments >= 1, "a columnar layout names its element")
             exprs = {spec, arguments[1]}
             operation = {member = "layout", operands = {arguments[1]}, layout = node.soaLayout, specAt = 1}
         end

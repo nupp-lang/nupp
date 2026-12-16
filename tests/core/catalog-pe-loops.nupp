@@ -4,8 +4,6 @@ module nupp.core.catalogpeloops
 -- the partial evaluator (peloopstest): the tagged profile settles each
 -- loop's mode, direction and end tests, or how it iterates, and the
 -- evaluator builds the loop around them.
--- Case peLoopsLowered builds the same program through functiongraph alone,
--- and both answer the same result.
 
 -- An ascending integer loop.
 local function sum(n: integer): integer

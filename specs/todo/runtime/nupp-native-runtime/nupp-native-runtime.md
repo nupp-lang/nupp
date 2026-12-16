@@ -47,11 +47,10 @@ owns self-build and frontend speed work.
   [graph stage](../../compiler/partial-evaluation-compiler.md#graph-stage)
   and the
   [owned backend](../../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design).
-  The legacy lowerer and emitter, the CLIF text lowerer and the kernel and
-  GPU emitters are deleted. Still in the tree until their tasks land:
-  `functiongraph`, for the runtime's native units and for functions the
-  evaluator refuses (`derived-aot-delete`); and generated C, which builds
-  the runtime's machine code (`owned-runtime`, `delete-cemit`). No running
+  The evaluator is the only lowering. The legacy lowerer and emitter, the
+  CLIF text lowerer and the kernel and GPU emitters are deleted. Generated C
+  still builds the runtime's machine code until its tasks land
+  (`owned-runtime`, `delete-cemit`). No running
   program enters compiled code until `graph-retire-stitching`. No guest
   code is compiled ahead of time until `guest-aot`. GPU map kernels return
   through `gpu-map-kernels` and automatic SIMD through `graph-vectorize`.

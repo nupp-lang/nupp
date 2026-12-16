@@ -31,7 +31,6 @@ local recordfacts = require("nupp.compiler.vm.recordfacts")
 local localrecord = require("nupp.compiler.vm.localrecord")
 local recordscalars = require("nupp.compiler.vm.recordscalars")
 local coverage = require("nupp.compiler.coverage")
-export const booleanKind = "tagged"
 local binding = taggedvalues.binding
 local catalog = taggedvalues.catalog
 local cleanupProfile = taggedstatements.cleanupProfile
@@ -40,7 +39,6 @@ local coroutinepack = taggedcalls.coroutinepack
 local coroutinepacked = taggedcalls.coroutinepacked
 local defaultConstant = taggedcalls.defaultConstant
 local fieldSlot = taggedvalues.fieldSlot
-local interfacetype = taggedvalues.interfacetype
 local keyedByName = taggedvalues.keyedByName
 local invoke = taggedcalls.invoke
 local invokeMethod = taggedcalls.invokeMethod
@@ -50,6 +48,7 @@ local libraryCall = taggedcalls.libraryCall
 local qualifiedvalue = taggedvalues.qualifiedvalue
 local librarypack = taggedcalls.librarypack
 local need = taggedvalues.need
+local refuseUnless = taggedvalues.refuseUnless
 local numericFor = taggedstatements.numericFor
 local ordinaryCaptures = taggedvalues.ordinaryCaptures
 local ownership = taggedcalls.ownership
@@ -315,18 +314,6 @@ local function columnarOperations(profile: any): nil
 
         return assignmentTarget(ctx, node, rhs)
     end
-    local readAssignment = profile.readAssignment
-    profile.readAssignment = function(ctx: any, node: any, target: any): integer
-        local access = target.columnar
-        if access ~= nil then
-            need(access.kind == "field", "a compound assignment to a whole columnar row is not admitted")
-            local receiver, index = ctx.readHeld(target.heldReceiver), ctx.readHeld(target.heldIndex)
-            local ordinal = ordinalValue(ctx, node, access)
-            return invokeMethod(ctx, access.read, true, nil, {receiver, index, ordinal}) as integer
-        end
-
-        return readAssignment(ctx, node, target)
-    end
     local assignTarget = profile.assignTarget
     profile.assignTarget = function(ctx: any, node: any, target: any, receiver: integer, value: integer): nil
         local access = target.columnar
@@ -380,7 +367,7 @@ export function initializeModule(fn: any, options: any): any
     return graph.new(0)
 end
 
-local function setup(fn: any, options: any, alternatives: boolean): any
+local function setup(fn: any, options: any): any
     need(options.program and options.program.owners[fn.id + 1] == fn, "checked function owner required")
     need(
         fn.node.kind == "localFuncStmt"
@@ -394,10 +381,9 @@ local function setup(fn: any, options: any, alternatives: boolean): any
     -- Plain type parameters erase, and so do const ones (`const N: integer`):
     -- a const parameter is a type, never a value the body reads.
     if fn.node.kind ~= "constructorDecl" and fn.signature.retPack.alternatives then
-        need(alternatives, "correlated result alternatives are unsupported")
         graph.validatesignature(fn.signature)
     else
-        need(
+        refuseUnless(
             fn.node.kind == "constructorDecl" or #fn.signature.rets <= graph.MAX_RESULTS,
             "a function returns at most sixteen results"
         )
@@ -407,7 +393,7 @@ local function setup(fn: any, options: any, alternatives: boolean): any
     for index, parameter in ipairs(params) do
         -- A `...` last is the hidden pack parameter, named or not.
         local pack = parameter.vararg and index == #params
-        need(
+        refuseUnless(
             -- `takes`, `borrows` and `exclusive` are ownership facts the
             -- checker settled: the core passes the value.
             (parameter.name and not parameter.vararg or pack) and not parameter.constTok,
@@ -416,29 +402,6 @@ local function setup(fn: any, options: any, alternatives: boolean): any
     end
 
     return graph.new(#params)
-end
-
-export function initialize(fn: any, options: any): any
-    return setup(fn, options, false)
-end
-
-export function valueKind(g: any, id: integer): string
-    need(g.types[id] == "v", "tagged value required")
-    return "tagged"
-end
-
-export function newValue(g: any, kind: string): integer
-    need(kind == "tagged", "tagged value required")
-    return graph.value(g, "v")
-end
-
-export function localKind(token: any, fn: any): string
-    return "tagged"
-end
-
-export function emit(ctx: any, node: any, op: string, args: any, kind: string?): integer?
-    need(kind == nil or kind == "tagged", "tagged result required")
-    return graph.emit(ctx.g, ctx.block, op, args, ctx.position(node))
 end
 
 export function literal(ctx: any, node: any, expected: string?): integer
@@ -672,11 +635,6 @@ export function constant(ctx: any, node: any, expected: string?): integer
     )
 end
 
--- A reassigned local's own copy of a parameter's value (functiongraph).
-export function freshLocal(ctx: any, node: any, value: integer): integer
-    return ctx.emit(node, "Move", {value}, "tagged") as integer
-end
-
 -- A static switch case is equality dispatch: its constant against the
 -- selector, as Lua's == compares them.
 export function switchCase(ctx: any, value: any, subject: integer, kind: string): integer
@@ -686,16 +644,8 @@ export function switchCase(ctx: any, value: any, subject: integer, kind: string)
 end
 
 export function unary(ctx: any, node: any, expected: string?): integer
-    need(catalog(ctx).byNode[node] ~= nil, "nonliteral unary operations are unsupported")
+    refuseUnless(catalog(ctx).byNode[node] ~= nil, "nonliteral unary operations are unsupported")
     return literal(ctx, node, expected)
-end
-
-export function binary(ctx: any, node: any, expected: string?): integer?
-    return taggedstatements.binary(ctx, node, expected, 2)
-end
-
-export function checkLogical(ctx: any, node: any): boolean
-    error("tagged graph: logical expressions are outside lexical construction", 0)
 end
 
 export function missingLocal(ctx: any, node: any, expected: string?): integer
@@ -747,18 +697,6 @@ export function writeBinding(ctx: any, node: any, key: any, previous: integer, v
     need(b.owner == ctx.fn.id, "assignment cannot replace captured value storage")
 
     return value
-end
-
-export function recordBindings(ctx: any, stats: any): nil
-    for _, stat in ipairs(stats) do
-        local node = stat.kind == "exportStmt" and stat.stat or stat
-        if node and recordcallables.record(node) then
-            local key = node.name.definition
-            if catalog(ctx).classCells[key] and not ctx.bound(key) then
-                ctx.bind(key, ctx.emit(node, "NewTable", {}, "tagged"))
-            end
-        end
-    end
 end
 
 export function entryBindings(ctx: any, node: any): nil
@@ -982,12 +920,12 @@ export function statementCall(ctx: any, node: any): nil
     end
 end
 
-export function erasedPattern(ctx: any, stat: any): nil
+local function erasedPattern(ctx: any, stat: any): nil
     local source = need(stat.patternSource, "pattern lacks checked source")
     local item = requireSite(ctx, source)
-    need(item.typeOnly and #stat.pattern > 0, "runtime destructuring is unsupported")
+    refuseUnless(item.typeOnly and #stat.pattern > 0, "runtime destructuring is unsupported")
     for _, entry in ipairs(stat.pattern) do
-        need(entry.typeOnly ~= nil, "mixed runtime destructuring is unsupported")
+        refuseUnless(entry.typeOnly ~= nil, "mixed runtime destructuring is unsupported")
     end
 end
 
@@ -1000,14 +938,14 @@ export function erasedStatement(ctx: any, stat: any, physicalStructs: boolean?):
         -- they are constructed. Methods in its body are stored on the table its
         -- name holds (`recordValue`).
         -- A record's type parameters erase: its instances hold values.
-        need(
+        refuseUnless(
             stat.declKind == "record" or physicalStructs and stat.declKind == "struct",
             "unsupported record declaration: " .. tostring(
                 stat.declKind
             ) .. " " .. tostring(stat.name and stat.name.text)
         )
         for _, entry in ipairs(stat.entries or {}) do
-            need(
+            refuseUnless(
                 entry.kind == "fieldDecl" or entry.kind == "inlineMethod" or entry.kind == "constructorDecl"
                 -- A metamethod declaration is a contract; the record's table
                 -- holds whatever fulfills it.
@@ -1029,14 +967,10 @@ export function erasedStatement(ctx: any, stat: any, physicalStructs: boolean?):
     end
     -- A `cdef function` declares what its calls call (taggedforeign), and a
     -- `cdef struct` the layout its instances have (taggedstructs).
-    need(
+    refuseUnless(
         stat.kind == "moduleStmt" or stat.kind == "typeAlias" or stat.kind == "cdefFunc" or stat.kind == "cdefStruct",
         "unsupported erased statement"
     )
-end
-
-export function checkStatement(ctx: any, stat: any): nil
-    taggedstatements.checkStatement(ctx, stat, 2)
 end
 
 -- A true constant, for the cleanup protocol's conditions: a guest error
@@ -1121,19 +1055,17 @@ local function compactTagged(g: any): nil
     g.counts.v = #g.types - g.nparams
 end
 
--- A profile for one checked-source graph version (see coregraphschema).
--- Differential tests can retain record storage in the same version.
-export function forVersion(version: integer, eliminateRecords: boolean?): any
+--- The tagged profile: the hooks the partial evaluator lowers a guest program's
+--- functions and module initializers with. With `keepRecords`, every record
+--- keeps its storage.
+export function hooks(keepRecords: boolean?): any
     local profile = {}
-    -- Every export of this module, which is the version 2 profile.
+    -- Every export of this module is a hook.
     for name, member in pairs(require("nupp.compiler.vm.taggedprofile")) do
         profile[name] = member
     end
     profile.erasedStatement = function(ctx: any, stat: any): nil
-        erasedStatement(ctx, stat, version >= 8)
-    end
-    profile.checkStatement = function(ctx: any, stat: any): nil
-        taggedstatements.checkStatement(ctx, stat, version)
+        erasedStatement(ctx, stat, true)
     end
     -- `local {a, b as c} = source`: the source once, then each value
     -- entry's field in order; a `type` entry's place is nil. A source that
@@ -1324,1841 +1256,1750 @@ export function forVersion(version: integer, eliminateRecords: boolean?): any
             and definition.arguments == "typed"
             and target ~= nil
             and node.semanticAnnotationTarget == target
+        refuseUnless(
+            pragmas[name or ""] == true or derived or declared or custom,
+            "unsupported annotation @" .. tostring(name) .. " of this statement"
+        )
         need(
-            (pragmas[name or ""] == true or derived or declared or custom)
-            and definition
-            and definition.name == name
-            and (name ~= "deprecated" or definition.builtin == true),
-            "only a checked @unsafe, @aot, @allow, @nosuspend, @noalloc, @noraise, @deprecated, @cli, @debug, @event, "
-            .. "@syntax, "
-            .. "lowered @derive, or checked custom annotation is admitted, not @"
-            .. tostring(
-                name
-            )
+            definition and definition.name == name and (name ~= "deprecated" or definition.builtin == true),
+            "an annotation lacks its checked definition: @" .. tostring(name)
         )
     end
     profile.binary = function(ctx: any, node: any, expected: string?): integer?
-        local value = taggedstatements.binary(ctx, node, expected, version)
+        local value = taggedstatements.binary(ctx, node, expected)
         if ctx.hasRecordConstruction and value ~= nil and ctx.block then
             localrecord.arithmetic(ctx.g, ctx.block, value, node.lhs.inferredType, node.rhs.inferredType)
         end
 
         return value
     end
-    if version >= 6 then
-        profile.numericFor = function(ctx: any, stat: any, expected: any): any
-            return numericFor(ctx, stat, version)
-        end
+    profile.numericFor = function(ctx: any, stat: any, expected: any): any
+        return numericFor(ctx, stat)
     end
-    -- v8 tables: empty constructors, keyed reads and writes, and length.
-    if version >= 8 then
-        profile.switchGuards = true
-        profile.scalarVectorFallback = true
-        profile.initialize = function(fn: any, options: any): any
-            return setup(fn, options, true)
+    profile.scalarVectorFallback = true
+    profile.initialize = function(fn: any, options: any): any
+        return setup(fn, options)
+    end
+    profile.absentBinding = function(ctx: any, clause: any): boolean
+        local facts = catalog(ctx).absentBindings
+        local fact = facts and facts[clause]
+        if fact ~= nil then
+            need(
+                scalarcapabilities.absentBinding(clause)
+                and fact.owner == ctx.fn.id
+                and fact.call == clause.cond
+                and fact.body == clause.body,
+                "scalar capability binding differs"
+            )
         end
-        -- A binding condition keeps false and rejects only nil.
-        profile.bindingCondition = function(ctx: any, clause: any, value: integer): integer
-            local none = ctx.emit(clause, "Nil", {}, "tagged")
-            local absent = ctx.emit(clause, "Eq", {value, none}, "tagged")
-            return ctx.emit(clause, "Not", {absent}, "tagged") as integer
-        end
-        profile.absentBinding = function(ctx: any, clause: any): boolean
-            local facts = catalog(ctx).absentBindings
-            local fact = facts and facts[clause]
-            if fact ~= nil then
-                need(
-                    scalarcapabilities.absentBinding(clause)
-                    and fact.owner == ctx.fn.id
-                    and fact.call == clause.cond
-                    and fact.body == clause.body,
-                    "scalar capability binding differs"
-                )
-            end
 
-            return fact ~= nil
+        return fact ~= nil
+    end
+    profile.tableConstructor = function(ctx: any, node: any, expected: string?): integer
+        need(expected == nil or expected == "tagged", "table requires tagged destination")
+        -- `{...}` copies the pack; a positional `...` or call giving other
+        -- than one result last among the entries gives them all, appended.
+        if #node.fields == 1 and node.fields[1].kind == "fieldItem" and node.fields[1].value.kind == "vararg" then
+            return ctx.emit(node, "LibCall", {corelibrary.id("PACK_COPY"), ctx.varargPack()}, "tagged") as integer
         end
-        profile.tableConstructor = function(ctx: any, node: any, expected: string?): integer
-            need(expected == nil or expected == "tagged", "table requires tagged destination")
-            -- `{...}` copies the pack; a positional `...` or call giving other
-            -- than one result last among the entries gives them all, appended.
-            if #node.fields == 1 and node.fields[1].kind == "fieldItem" and node.fields[1].value.kind == "vararg" then
-                return ctx.emit(node, "LibCall", {corelibrary.id("PACK_COPY"), ctx.varargPack()}, "tagged") as integer
+        local tail = node.fields[#node.fields]
+        local appends = tail ~= nil
+            and tail.kind == "fieldItem"
+            and (tail.value.kind == "vararg" or graph.expandsResults(tail.value))
+        for index, field in ipairs(node.fields) do
+            refuseUnless(
+                field.value == nil or field.value.kind ~= "vararg" or appends and index == #node.fields,
+                "`...` among other table entries"
+            )
+        end
+        -- Entries are evaluated in order, keys before their values, and
+        -- each is stored as it is made, as Lua's are, so a long
+        -- constructor holds one entry at a time: positional ones at 1,
+        -- 2, ..., named ones at their string.
+        local entries = {}
+        local position = 0
+        for index, field in ipairs(node.fields) do
+            if appends and index == #node.fields then
+                break
             end
-            local tail = node.fields[#node.fields]
-            local appends = tail ~= nil
-                and tail.kind == "fieldItem"
-                and (tail.value.kind == "vararg" or graph.expandsResults(tail.value))
-            for index, field in ipairs(node.fields) do
-                need(
-                    field.value == nil or field.value.kind ~= "vararg" or appends and index == #node.fields,
-                    "`...` among other table entries"
-                )
+            if field.kind == "fieldItem" then
+                position += 1
+                entries[#entries + 1] = {kind = "int64", text = tostring(position), value = field.value}
+            elseif field.kind == "fieldNamed" then
+                local name = need(field.name, "named field lacks a name").text
+                entries[#entries + 1] = {kind = "str", text = name, value = field.value}
+            elseif field.kind == "fieldBracket" then
+                entries[#entries + 1] = {key = field.key, value = field.value}
+            else
+                error("tagged graph: unsupported table constructor entry", 0)
             end
-            -- Entries are evaluated in order, keys before their values, and
-            -- each is stored as it is made, as Lua's are, so a long
-            -- constructor holds one entry at a time: positional ones at 1,
-            -- 2, ..., named ones at their string.
-            local entries = {}
-            local position = 0
-            for index, field in ipairs(node.fields) do
-                if appends and index == #node.fields then
-                    break
-                end
-                if field.kind == "fieldItem" then
-                    position += 1
-                    entries[#entries + 1] = {kind = "int64", text = tostring(position), value = field.value}
-                elseif field.kind == "fieldNamed" then
-                    local name = need(field.name, "named field lacks a name").text
-                    entries[#entries + 1] = {kind = "str", text = name, value = field.value}
-                elseif field.kind == "fieldBracket" then
-                    entries[#entries + 1] = {key = field.key, value = field.value}
-                else
-                    error("tagged graph: unsupported table constructor entry", 0)
-                end
-            end
-            -- A checked `{T}` whose elements pack is made packed, with room
-            -- for its positional entries (runtime Decision 15).
-            local packed = packedkind(node)
-            local result = packed
-                and ctx.emit(
-                    node,
-                    "LibCall",
-                    {
-                        corelibrary.id("TABLE_NEWARRAY"),
-                        ctx.emit(node, "K", {pool(ctx, "int64", tostring(packed))}, "tagged"),
-                        ctx.emit(node, "K", {pool(ctx, "int64", tostring(position))}, "tagged")
-                    },
+        end
+        -- A checked `{T}` whose elements pack is made packed, with room
+        -- for its positional entries (runtime Decision 15).
+        local packed = packedkind(node)
+        local result = packed
+            and ctx.emit(
+                node,
+                "LibCall",
+                {
+                    corelibrary.id("TABLE_NEWARRAY"),
+                    ctx.emit(node, "K", {pool(ctx, "int64", tostring(packed))}, "tagged"),
+                    ctx.emit(node, "K", {pool(ctx, "int64", tostring(position))}, "tagged")
+                },
+                "tagged"
+            )
+            or ctx.emit(node, "NewTable", {}, "tagged")
+        if #entries > 0 then
+            local table = ctx.hold(result)
+            for _, entry in ipairs(entries) do
+                local operands = entry.key and ctx.operands({entry.key, entry.value}, {
+                    "tagged",
                     "tagged"
-                )
-                or ctx.emit(node, "NewTable", {}, "tagged")
-            if #entries > 0 then
-                local table = ctx.hold(result)
-                for _, entry in ipairs(entries) do
-                    local operands = entry.key and ctx.operands({entry.key, entry.value}, {
-                        "tagged",
-                        "tagged"
-                    }) or ctx.operands({entry.value}, {"tagged"})
-                    if operands == nil then
-                        ctx.release(table)
-                        return nil as any
-                    end
-                    local key = entry.key and operands[1]
-                        or ctx.emit(node, "K", {pool(ctx, entry.kind, entry.text)}, "tagged")
-                    ctx.emit(node, "SetIdx", {ctx.readHeld(table), key, operands[#operands]}, nil)
-                end
-                result = ctx.readHeld(table)
-                ctx.release(table)
-            end
-            if appends then
-                -- The tail's values go at the next positions, from its pack.
-                local held = ctx.hold(result)
-                local pack = tail.value.kind == "vararg" and ctx.varargPack() or taggedcalls.openinvoke(ctx, tail.value)
-                if pack == nil or ctx.block == nil then
-                    ctx.release(held)
+                }) or ctx.operands({entry.value}, {"tagged"})
+                if operands == nil then
+                    ctx.release(table)
                     return nil as any
                 end
-                local start = ctx.emit(node, "K", {pool(ctx, "int64", tostring(position + 1))}, "tagged")
-                ctx.emit(node, "LibCall", {corelibrary.id("PACK_APPEND"), ctx.readHeld(held), pack, start}, "tagged")
-                result = ctx.readHeld(held)
-                ctx.release(held)
+                local key = entry.key and operands[1]
+                    or ctx.emit(node, "K", {pool(ctx, entry.kind, entry.text)}, "tagged")
+                ctx.emit(node, "SetIdx", {ctx.readHeld(table), key, operands[#operands]}, nil)
             end
-
-            return result as integer
+            result = ctx.readHeld(table)
+            ctx.release(table)
         end
-        profile.indexRead = function(ctx: any, node: any, expected: string?): integer
-            need(expected == nil or expected == "tagged", "index requires tagged destination")
-            local access = catalog(ctx).indexedByNode[node]
-            if access ~= nil or indexedaccess.read(node) ~= nil then
-                need(access ~= nil, "indexed span lacks its issued catalog entry")
-                indexedaccess.verify(access, node, ctx.fn.id)
-                -- As in the VM adapter: receiver, index, then getter lookup.
-                local arguments = ctx.operands({node.obj, node.expr}, {"tagged", "tagged"})
-                if arguments == nil then
-                    return nil as any
-                end
-                return invokeMethod(ctx, access.call, true, nil, arguments) as integer
-            end
-            local operands = ctx.operands({node.obj, node.expr}, {"tagged", "tagged"})
-            if operands == nil then
+        if appends then
+            -- The tail's values go at the next positions, from its pack.
+            local held = ctx.hold(result)
+            local pack = tail.value.kind == "vararg" and ctx.varargPack() or taggedcalls.openinvoke(ctx, tail.value)
+            if pack == nil or ctx.block == nil then
+                ctx.release(held)
                 return nil as any
             end
-            -- An element of an array of structs is a view of its bytes.
-            local declared = taggedstructs.element(node.obj.inferredType, node.kind == "safeBracket")
-            if declared then
-                return taggedstructs.elementAt(ctx, node, declared, operands[1], operands[2])
-            end
+            local start = ctx.emit(node, "K", {pool(ctx, "int64", tostring(position + 1))}, "tagged")
+            ctx.emit(node, "LibCall", {corelibrary.id("PACK_APPEND"), ctx.readHeld(held), pack, start}, "tagged")
+            result = ctx.readHeld(held)
+            ctx.release(held)
+        end
 
-            return ctx.emit(node, "GetIdx", operands, "tagged") as integer
-        end
-        -- Records lower onto core tables keyed by their field names, as a
-        -- record with an array part already is. Records are identity objects,
-        -- so this is exact; a dedicated record layout is a later optimization.
-        profile.structValue = function(ctx: any, node: any): integer
-            local class = ctx.hold(ctx.emit(node, "NewTable", {}, "tagged"))
-            taggedstructs.attachLayout(ctx, node, class)
-            local value = ctx.readHeld(class)
-            ctx.release(class)
-
-            return value
-        end
-        profile.foreignValue = function(ctx: any, node: any): integer?
-            if catalog(ctx).foreignValues[node.name.definition] then
-                return taggedforeign.declare(ctx, node)
+        return result as integer
+    end
+    profile.indexRead = function(ctx: any, node: any, expected: string?): integer
+        need(expected == nil or expected == "tagged", "index requires tagged destination")
+        local access = catalog(ctx).indexedByNode[node]
+        if access ~= nil or indexedaccess.read(node) ~= nil then
+            need(access ~= nil, "indexed span lacks its issued catalog entry")
+            indexedaccess.verify(access, node, ctx.fn.id)
+            -- As in the VM adapter: receiver, index, then getter lookup.
+            local arguments = ctx.operands({node.obj, node.expr}, {"tagged", "tagged"})
+            if arguments == nil then
+                return nil as any
             end
-            return nil
+            return invokeMethod(ctx, access.call, true, nil, arguments) as integer
         end
-        profile.construction = function(ctx: any, node: any, expected: string?): integer
-            need(expected == nil or expected == "tagged", "record requires tagged destination")
-            local origin = recordOrigin(node.inferredType)
-            local callsite = node.call
-            local declared = taggedstructs.origin(node.inferredType)
-            if declared and callsite and callsite.constructorEntry then
-                -- A struct's constructor runs on its zeroed bytes with each
-                -- field default written, as a record's runs on its table.
-                return construct(ctx, node, declared, function(c: any): integer?
-                    local names, values = {}, {}
-                    for _, field in ipairs(declared.fieldOrder or {}) do
-                        local default = declared.fieldDefaults and declared.fieldDefaults[field]
-                        if default then
-                            names[#names + 1] = field
-                            values[#values + 1] = defaultConstant(c, node, default.value)
-                        end
+        local operands = ctx.operands({node.obj, node.expr}, {"tagged", "tagged"})
+        if operands == nil then
+            return nil as any
+        end
+        -- An element of an array of structs is a view of its bytes.
+        local declared = taggedstructs.element(node.obj.inferredType, node.kind == "safeBracket")
+        if declared then
+            return taggedstructs.elementAt(ctx, node, declared, operands[1], operands[2])
+        end
+
+        return ctx.emit(node, "GetIdx", operands, "tagged") as integer
+    end
+    -- Records lower onto core tables keyed by their field names, as a
+    -- record with an array part already is. Records are identity objects,
+    -- so this is exact; a dedicated record layout is a later optimization.
+    profile.structValue = function(ctx: any, node: any): integer
+        local class = ctx.hold(ctx.emit(node, "NewTable", {}, "tagged"))
+        taggedstructs.attachLayout(ctx, node, class)
+        local value = ctx.readHeld(class)
+        ctx.release(class)
+
+        return value
+    end
+    profile.foreignValue = function(ctx: any, node: any): integer?
+        if catalog(ctx).foreignValues[node.name.definition] then
+            return taggedforeign.declare(ctx, node)
+        end
+        return nil
+    end
+    profile.construction = function(ctx: any, node: any, expected: string?): integer
+        need(expected == nil or expected == "tagged", "record requires tagged destination")
+        local origin = recordOrigin(node.inferredType)
+        local callsite = node.call
+        local declared = taggedstructs.origin(node.inferredType)
+        if declared and callsite and callsite.constructorEntry then
+            -- A struct's constructor runs on its zeroed bytes with each
+            -- field default written, as a record's runs on its table.
+            return construct(ctx, node, declared, function(c: any): integer?
+                local names, values = {}, {}
+                for _, field in ipairs(declared.fieldOrder or {}) do
+                    local default = declared.fieldDefaults and declared.fieldDefaults[field]
+                    if default then
+                        names[#names + 1] = field
+                        values[#values + 1] = defaultConstant(c, node, default.value)
                     end
+                end
 
-                    return taggedstructs.construct(c, node, declared, names, values)
-                end) as integer
-            end
-            if declared then
-                need(callsite and type(callsite.recordFields) == "table", "only plain struct construction is admitted")
-                local nodes, names, defaults = {}, {}, {}
-                for _, binding in ipairs(callsite.recordFields) do
-                    if binding.node then
-                        nodes[#nodes + 1], names[#names + 1] = binding.node, binding.name
-                    else
-                        need(binding.isDefault, "struct initializer is missing")
-                        defaults[#defaults + 1] = binding
-                    end
-                end
-                local values = taggedOperands(ctx, nodes)
-                if values == nil then
-                    return nil as any
-                end
-                for _, binding in ipairs(defaults) do
-                    values[#values + 1] = defaultConstant(ctx, node, binding.defaultValue)
-                    names[#names + 1] = binding.name
-                end
-                return taggedstructs.construct(ctx, node, declared, names, values) as integer
-            end
-            if origin and callsite and callsite.constructorEntry then
-                localrecord.decline(ctx.g, node, "constructor call")
-                return construct(ctx, node, origin) as integer
-            end
-            need(
-                origin and callsite and not callsite.constructorEntry and type(callsite.recordFields) == "table",
-                "only plain record construction is admitted"
+                return taggedstructs.construct(c, node, declared, names, values)
+            end) as integer
+        end
+        if declared then
+            refuseUnless(
+                callsite and type(callsite.recordFields) == "table",
+                "only plain struct construction is admitted"
             )
-            -- Written fields are expressions; a default is its closed value.
-            local nodes, kinds, slots, defaults = {}, {}, {}, {}
+            local nodes, names, defaults = {}, {}, {}
             for _, binding in ipairs(callsite.recordFields) do
                 if binding.node then
-                    nodes[#nodes + 1], kinds[#kinds + 1] = binding.node, "tagged"
-                    slots[#slots + 1] = binding.name
+                    nodes[#nodes + 1], names[#names + 1] = binding.node, binding.name
                 else
-                    need(binding.isDefault, "record initializer is missing")
+                    need(binding.isDefault, "struct initializer is missing")
                     defaults[#defaults + 1] = binding
                 end
             end
-            -- The record's table is the instance's metatable. It is what the
-            -- callee evaluates to, which runs before the arguments, as any
-            -- call's callee does.
-            local class = ctx.expression(callsite.obj, "tagged")
-            if class == nil then
-                return nil as any
-            end
-            local heldClass = ctx.hold(class)
-            local values = ctx.operands(nodes, kinds)
+            local values = taggedOperands(ctx, nodes)
             if values == nil then
-                ctx.release(heldClass)
                 return nil as any
             end
             for _, binding in ipairs(defaults) do
                 values[#values + 1] = defaultConstant(ctx, node, binding.defaultValue)
-                slots[#slots + 1] = binding.name
+                names[#names + 1] = binding.name
             end
-            local record = ctx.emit(node, "NewTable", {}, "tagged")
-            local block, allocation = ctx.block, #ctx.block.op
-            for index, value in ipairs(values) do
-                ctx.emit(node, "SetIdx", {record, taggedvalues.slotKey(ctx, node, origin, slots[index]), value}, nil)
-            end
-            local held = ctx.hold(record)
-            ctx.emit(
-                node,
-                "LibCall",
-                {corelibrary.id("SETMETATABLE"), ctx.readHeld(held), ctx.readHeld(heldClass)},
-                "tagged"
-            )
-            recordfacts.construction(ctx.g, block, allocation, #block.op, origin, node, slots)
-            ctx.hasRecordConstruction = true
-            record = ctx.readHeld(held)
-            ctx.release(held)
-            ctx.release(heldClass)
-            -- Until the record is complete, a failure still unwinds its initializers.
-            for _, binding in ipairs(callsite.recordFields) do
-                if binding.takesInitializer then
-                    ctx.takeArgument(binding.node)
-                end
-            end
-
-            return record as integer
+            return taggedstructs.construct(ctx, node, declared, names, values) as integer
         end
-        profile.fieldRead = function(ctx: any, node: any, expected: string?): integer
-            -- A declared module's qualified path: the module, as a require
-            -- answers it, then the members the path names in it.
-            local library = qualifiedvalue(ctx, node)
-            if library ~= nil then
-                return library
+        if origin and callsite and callsite.constructorEntry then
+            localrecord.decline(ctx.g, node, "constructor call")
+            return construct(ctx, node, origin) as integer
+        end
+        refuseUnless(
+            origin and callsite and not callsite.constructorEntry and type(callsite.recordFields) == "table",
+            "only plain record construction is admitted"
+        )
+        -- Written fields are expressions; a default is its closed value.
+        local nodes, kinds, slots, defaults = {}, {}, {}, {}
+        for _, binding in ipairs(callsite.recordFields) do
+            if binding.node then
+                nodes[#nodes + 1], kinds[#kinds + 1] = binding.node, "tagged"
+                slots[#slots + 1] = binding.name
+            else
+                need(binding.isDefault, "record initializer is missing")
+                defaults[#defaults + 1] = binding
             end
-            -- math.huge, math.pi, math.maxinteger and math.mininteger fold.
-            local libraryField = graph.coreLibraryField(node)
-            if libraryField == "math.huge" or libraryField == "math.pi" then
-                local number = libraryField == "math.pi" and math.pi or math.huge
-                return ctx.emit(node, "K", {pool(ctx, "num", graphimage.floatBytes(number))}, "tagged") as integer
-            elseif libraryField == "math.maxinteger" then
-                return ctx.emit(node, "K", {pool(ctx, "int64", "9223372036854775807")}, "tagged") as integer
-            elseif libraryField == "math.mininteger" then
-                return ctx.emit(node, "K", {pool(ctx, "int64", "-9223372036854775808")}, "tagged") as integer
+        end
+        -- The record's table is the instance's metatable. It is what the
+        -- callee evaluates to, which runs before the arguments, as any
+        -- call's callee does.
+        local class = ctx.expression(callsite.obj, "tagged")
+        if class == nil then
+            return nil as any
+        end
+        local heldClass = ctx.hold(class)
+        local values = ctx.operands(nodes, kinds)
+        if values == nil then
+            ctx.release(heldClass)
+            return nil as any
+        end
+        for _, binding in ipairs(defaults) do
+            values[#values + 1] = defaultConstant(ctx, node, binding.defaultValue)
+            slots[#slots + 1] = binding.name
+        end
+        local record = ctx.emit(node, "NewTable", {}, "tagged")
+        local block, allocation = ctx.block, #ctx.block.op
+        for index, value in ipairs(values) do
+            ctx.emit(node, "SetIdx", {record, taggedvalues.slotKey(ctx, node, origin, slots[index]), value}, nil)
+        end
+        local held = ctx.hold(record)
+        ctx.emit(
+            node,
+            "LibCall",
+            {corelibrary.id("SETMETATABLE"), ctx.readHeld(held), ctx.readHeld(heldClass)},
+            "tagged"
+        )
+        recordfacts.construction(ctx.g, block, allocation, #block.op, origin, node, slots)
+        ctx.hasRecordConstruction = true
+        record = ctx.readHeld(held)
+        ctx.release(held)
+        ctx.release(heldClass)
+        -- Until the record is complete, a failure still unwinds its initializers.
+        for _, binding in ipairs(callsite.recordFields) do
+            if binding.takesInitializer then
+                ctx.takeArgument(binding.node)
             end
+        end
+
+        return record as integer
+    end
+    profile.fieldRead = function(ctx: any, node: any, expected: string?): integer
+        -- A declared module's qualified path: the module, as a require
+        -- answers it, then the members the path names in it.
+        local library = qualifiedvalue(ctx, node)
+        if library ~= nil then
+            return library
+        end
+        -- math.huge, math.pi, math.maxinteger and math.mininteger fold.
+        local libraryField = graph.coreLibraryField(node)
+        if libraryField == "math.huge" or libraryField == "math.pi" then
+            local number = libraryField == "math.pi" and math.pi or math.huge
+            return ctx.emit(node, "K", {pool(ctx, "num", graphimage.floatBytes(number))}, "tagged") as integer
+        elseif libraryField == "math.maxinteger" then
+            return ctx.emit(node, "K", {pool(ctx, "int64", "9223372036854775807")}, "tagged") as integer
+        elseif libraryField == "math.mininteger" then
+            return ctx.emit(node, "K", {pool(ctx, "int64", "-9223372036854775808")}, "tagged") as integer
+        end
+        local field = taggedstructs.access(node)
+        if field ~= nil then
+            return taggedstructs.read(ctx, node, field) as integer
+        end
+        -- A record's metatable can also be attached to a named table.
+        -- Its field name reaches either layout through the runtime adapter.
+        local slot = fieldSlot(ctx, node.obj.inferredType, node.name and node.name.text)
+        -- In a chunk any field is read by its name, whatever the checker
+        -- made of its receiver.
+        local plain = slot == nil
+            and (
+                keyedByName(node.obj.inferredType) or typeKind(node.obj.inferredType) == "string" or catalog(ctx).chunk
+            )
+            and node.name ~= nil
+        if slot == nil and not plain then
+            return constant(ctx, node, expected)
+        end
+        local object = ctx.expression(node.obj, "tagged")
+        if object == nil then
+            return nil as any
+        end
+        -- A static overload is stored under the member the checker selected.
+        local member = node.overloadMember or node.name.text
+        local key = ctx.emit(node, "K", {pool(ctx, "str", member)}, "tagged")
+
+        local value = ctx.emit(node, "GetIdx", {object, key}, "tagged")
+        local origin = slot and recordOrigin(node.obj.inferredType)
+        if origin and member == node.name.text then
+            recordfacts.access(ctx.g, ctx.block, #ctx.block.op, origin, member, false, node.inferredType)
+        end
+
+        return value as integer
+    end
+    -- A whole-record cleanup still runs after an optional field leaves.
+    profile.clearOwnedField = function(ctx: any, node: any, receiver: integer, field: string): nil
+        local key = ctx.emit(node, "K", {pool(ctx, "str", field)}, "tagged")
+        local none = ctx.emit(node, "Nil", {}, "tagged")
+        ctx.emit(node, "SetIdx", {receiver, key, none}, nil)
+    end
+    profile.assignmentTarget = function(ctx: any, node: any, rhs: any): any
+        -- A chunk's global is a field of the running program's `_G`.
+        if taggedvalues.isGlobal(ctx, node) then
+            local globals = taggedvalues.globalTable(ctx, node)
+            local name = ctx.emit(node, "K", {pool(ctx, "str", node.token.text)}, "tagged")
+            return {receiver = globals, index = name, kind = "tagged"}
+        end
+        if node.kind == "dotIndex" then
+            -- A struct's field is written through a view (taggedstructs).
             local field = taggedstructs.access(node)
-            if field ~= nil then
-                return taggedstructs.read(ctx, node, field) as integer
-            end
-            -- A record's metatable can also be attached to a named table.
-            -- Its field name reaches either layout through the runtime adapter.
             local slot = fieldSlot(ctx, node.obj.inferredType, node.name and node.name.text)
-            -- In a chunk any field is read by its name, whatever the checker
-            -- made of its receiver.
+            -- `R.f = ...` writes the table a record's name holds.
             local plain = slot == nil
-                and (
-                    keyedByName(node.obj.inferredType)
-                    or typeKind(node.obj.inferredType) == "string"
-                    or catalog(ctx).chunk
-                )
+                and (keyedByName(node.obj.inferredType) or catalog(ctx).chunk)
                 and node.name ~= nil
-            if slot == nil and not plain then
-                return constant(ctx, node, expected)
-            end
+            refuseUnless(field ~= nil or slot ~= nil or plain, "only record and table field assignment is admitted")
             local object = ctx.expression(node.obj, "tagged")
             if object == nil then
-                return nil as any
-            end
-            -- A static overload is stored under the member the checker selected.
-            local member = node.overloadMember or node.name.text
-            local key = ctx.emit(node, "K", {pool(ctx, "str", member)}, "tagged")
-
-            local value = ctx.emit(node, "GetIdx", {object, key}, "tagged")
-            local origin = slot and recordOrigin(node.obj.inferredType)
-            if origin and member == node.name.text then
-                recordfacts.access(ctx.g, ctx.block, #ctx.block.op, origin, member, false, node.inferredType)
-            end
-
-            return value as integer
-        end
-        profile.isGlobal = taggedvalues.isGlobal
-        -- A whole-record cleanup still runs after an optional field leaves.
-        profile.clearOwnedField = function(ctx: any, node: any, receiver: integer, field: string): nil
-            local key = ctx.emit(node, "K", {pool(ctx, "str", field)}, "tagged")
-            local none = ctx.emit(node, "Nil", {}, "tagged")
-            ctx.emit(node, "SetIdx", {receiver, key, none}, nil)
-        end
-        profile.assignmentTarget = function(ctx: any, node: any, rhs: any): any
-            -- A chunk's global is a field of the running program's `_G`.
-            if taggedvalues.isGlobal(ctx, node) then
-                local globals = taggedvalues.globalTable(ctx, node)
-                local name = ctx.emit(node, "K", {pool(ctx, "str", node.token.text)}, "tagged")
-                return {receiver = globals, index = name, kind = "tagged"}
-            end
-            if node.kind == "dotIndex" then
-                -- A struct's field is written through a view (taggedstructs).
-                local field = taggedstructs.access(node)
-                local slot = fieldSlot(ctx, node.obj.inferredType, node.name and node.name.text)
-                -- `R.f = ...` writes the table a record's name holds.
-                local plain = slot == nil
-                    and (keyedByName(node.obj.inferredType) or catalog(ctx).chunk)
-                    and node.name ~= nil
-                need(field ~= nil or slot ~= nil or plain, "only record and table field assignment is admitted")
-                local object = ctx.expression(node.obj, "tagged")
-                if object == nil then
-                    return {receiver = 0, kind = "tagged"}
-                elseif field ~= nil then
-                    return {receiver = object, kind = "tagged", structField = field}
-                end
-                local held = ctx.hold(object)
-                local key = ctx.emit(node, "K", {pool(ctx, "str", node.name.text)}, "tagged")
-                object = ctx.readHeld(held)
-                ctx.release(held)
-                return {
-                    receiver = object,
-                    index = key,
-                    kind = "tagged",
-                    recordOrigin = slot and recordOrigin(node.obj.inferredType),
-                    recordName = node.name.text,
-                    valueType = rhs and rhs.inferredType
-                }
-            end
-            need(node.kind == "bracketIndex", "only keyed assignment targets are admitted")
-            local access = catalog(ctx).indexedByNode[node]
-            if access ~= nil or indexedaccess.write(node) ~= nil then
-                need(access ~= nil and access.writing, "indexed span lacks its issued setter")
-                indexedaccess.verify(access, node, ctx.fn.id)
-            end
-            local operands = ctx.operands({node.obj, node.expr}, {"tagged", "tagged"})
-            if operands == nil then
                 return {receiver = 0, kind = "tagged"}
+            elseif field ~= nil then
+                return {receiver = object, kind = "tagged", structField = field}
             end
-            -- A struct written to an array of them is copied over its bytes.
-            local declared = taggedstructs.element(node.obj.inferredType)
-            if declared then
-                local slot = taggedstructs.elementAt(ctx, node, declared, operands[1], operands[2])
-                return {receiver = slot, kind = "tagged", structElement = declared}
-            end
-
-            return {receiver = operands[1], index = operands[2], kind = "tagged", indexed = access}
-        end
-        profile.readAssignment = function(ctx: any, node: any, target: any): integer
-            local receiver = ctx.readHeld(target.heldReceiver)
-            if target.structField then
-                return taggedstructs.read(ctx, node, target.structField, receiver) as integer
-            elseif target.structElement then
-                return receiver
-            end
-            need(target.indexed == nil, "compound span assignment needs a checked getter and setter")
-
-            local value = ctx.emit(node, "GetIdx", {receiver, ctx.readHeld(target.heldIndex)}, "tagged")
-            if target.recordOrigin then
-                recordfacts.access(
-                    ctx.g,
-                    ctx.block,
-                    #ctx.block.op,
-                    target.recordOrigin,
-                    target.recordName,
-                    false,
-                    node.inferredType
-                )
-            end
-
-            return value as integer
-        end
-        profile.assignTarget = function(ctx: any, node: any, target: any, receiver: integer, value: integer): nil
-            if target.structField then
-                taggedstructs.assign(ctx, node, target, receiver, value)
-                return
-            end
-            if target.structElement then
-                taggedstructs.assignElement(ctx, node, target.structElement, receiver, value)
-                return
-            end
-            if target.indexed then
-                local access = target.indexed
-                indexedaccess.verify(access, node, ctx.fn.id)
-                invokeMethod(ctx, access.call, false, nil, {receiver, ctx.readHeld(target.heldIndex), value})
-                return
-            end
-            need(indexedaccess.write(node) == nil, "indexed span lacks its issued setter")
-            ctx.emit(node, "SetIdx", {receiver, ctx.readHeld(target.heldIndex), value}, nil)
-            if target.recordOrigin then
-                recordfacts.access(
-                    ctx.g,
-                    ctx.block,
-                    #ctx.block.op,
-                    target.recordOrigin,
-                    target.recordName,
-                    true,
-                    target.valueType
-                )
-            end
-        end
-
-        -- A loop over a state table advanced by library step `id`, which
-        -- answers whether it continues and leaves the bound names from key
-        -- `offset + 1` on.
-        local function stepped(stat: any, state: integer, id: integer, offset: integer): any
-            local function step(c: any, node: any, v: any): (integer, boolean)
-                return c.emit(node, "LibCall", {id, v[1]}, "tagged"), false
-            end
-
+            local held = ctx.hold(object)
+            local key = ctx.emit(node, "K", {pool(ctx, "str", node.name.text)}, "tagged")
+            object = ctx.readHeld(held)
+            ctx.release(held)
             return {
-                values = {state},
-                first = step,
-                test = step,
-                advance = function(c: any, node: any, v: any): (integer, integer?)
-                    return v[1], nil
-                end,
-                bind = function(c: any, node: any, v: any): any
-                    local bound = {}
-                    for index = 1, #stat.names do
-                        local key = c.emit(node, "K", {pool(c, "int64", tostring(offset + index))}, "tagged")
-                        bound[index] = c.emit(node, "GetIdx", {v[1], key}, "tagged")
-                    end
-
-                    return bound
-                end
+                receiver = object,
+                index = key,
+                kind = "tagged",
+                recordOrigin = slot and recordOrigin(node.obj.inferredType),
+                recordName = node.name.text,
+                valueType = rhs and rhs.inferredType
             }
         end
+        refuseUnless(node.kind == "bracketIndex", "only keyed assignment targets are admitted")
+        local access = catalog(ctx).indexedByNode[node]
+        if access ~= nil or indexedaccess.write(node) ~= nil then
+            need(access ~= nil and access.writing, "indexed span lacks its issued setter")
+            indexedaccess.verify(access, node, ctx.fn.id)
+        end
+        local operands = ctx.operands({node.obj, node.expr}, {"tagged", "tagged"})
+        if operands == nil then
+            return {receiver = 0, kind = "tagged"}
+        end
+        -- A struct written to an array of them is copied over its bytes.
+        local declared = taggedstructs.element(node.obj.inferredType)
+        if declared then
+            local slot = taggedstructs.elementAt(ctx, node, declared, operands[1], operands[2])
+            return {receiver = slot, kind = "tagged", structElement = declared}
+        end
 
-        -- `for i, v in ipairs(t)`: i counts from 1 while t[i] is not nil. The
-        -- element is read for the test and again for the body, which only a
-        -- metatable could tell apart; the core has none yet.
-        profile.genericFor = function(ctx: any, stat: any): any
-            local source = stat.exprs[1]
-            -- `for k, v in pairs(t)`: a state table {t, key, k, v} the next
-            -- step advances, leaving the pair at keys 3 and 4.
-            if #stat.exprs == 1 and source.kind == "call" and source.resolvedGlobal == "pairs" then
-                need(#(source.args.exprs or {}) == 1 and #stat.names <= 2, "pairs takes one table")
-                local t = ctx.expression(source.args.exprs[1], "tagged")
-                if t == nil then
-                    return nil
-                end
-                local held = ctx.hold(t)
-                local state = ctx.emit(stat, "NewTable", {}, "tagged")
-                local subjectKey = ctx.emit(
-                    stat,
-                    "K",
-                    {pool(ctx, "int64", tostring(corelibrary.key("PAIRS", "TABLE")))},
-                    "tagged"
-                )
-                ctx.emit(stat, "SetIdx", {state, subjectKey, ctx.readHeld(held)}, nil)
-                ctx.release(held)
-
-                return stepped(stat, state, corelibrary.id("NEXT_STEP"), corelibrary.key("PAIRS", "KEY") - 1)
-            end
-            -- `for names in f, s, c`: f(s, c) each step, as Lua runs any
-            -- iterator, a wrapped coroutine's included; the loop leaves at a
-            -- nil first result.
-            if graph.genericiterator(stat) then
-                need(#stat.names >= 1 and #stat.names <= 16, "a generic for names one to sixteen values")
-                local values: any = nil
-                if #stat.exprs == 1 and graph.expandsResults(source) then
-                    values = profile.callResults(ctx, source, 3)
-                else
-                    need(#stat.exprs <= 3, "a generic for takes at most three values")
-                    local kinds = {}
-                    for index = 1, #stat.exprs do
-                        kinds[index] = "tagged"
-                    end
-                    values = ctx.operands(stat.exprs, kinds)
-                end
-                if values == nil then
-                    return nil
-                end
-                local controls = {}
-                for index = 1, 3 do
-                    controls[index] = values[index] or ctx.emit(stat, "Nil", {}, "tagged")
-                end
-
-                return {
-                    values = controls,
-                    iterate = function(c: any, node: any, v: any): {integer}?
-                        local contract = graph.iteratorcontract(stat, #stat.names)
-                        return landed(c, node, c.invokeMany(node, v[1], {v[2], v[3]}, contract, #stat.names))
-                    end,
-                    ended = function(c: any, node: any, first: integer): integer
-                        local none = c.emit(node, "Nil", {}, "tagged")
-                        return c.emit(node, "Eq", {first, none}, "tagged")
-                    end,
-                    none = function(c: any, node: any): integer
-                        return c.emit(node, "Nil", {}, "tagged")
-                    end
-                }
-            end
-            need(
-                #stat.exprs == 1
-                and source.kind == "call"
-                and source.resolvedGlobal == "ipairs"
-                and #(source.args.exprs or {}) == 1
-                and #stat.names >= 1
-                and #stat.names <= 2,
-                "only `for i, v in ipairs(t)` is admitted"
+        return {receiver = operands[1], index = operands[2], kind = "tagged", indexed = access}
+    end
+    profile.assignTarget = function(ctx: any, node: any, target: any, receiver: integer, value: integer): nil
+        if target.structField then
+            taggedstructs.assign(ctx, node, target, receiver, value)
+            return
+        end
+        if target.structElement then
+            taggedstructs.assignElement(ctx, node, target.structElement, receiver, value)
+            return
+        end
+        if target.indexed then
+            local access = target.indexed
+            indexedaccess.verify(access, node, ctx.fn.id)
+            invokeMethod(ctx, access.call, false, nil, {receiver, ctx.readHeld(target.heldIndex), value})
+            return
+        end
+        need(indexedaccess.write(node) == nil, "indexed span lacks its issued setter")
+        ctx.emit(node, "SetIdx", {receiver, ctx.readHeld(target.heldIndex), value}, nil)
+        if target.recordOrigin then
+            recordfacts.access(
+                ctx.g,
+                ctx.block,
+                #ctx.block.op,
+                target.recordOrigin,
+                target.recordName,
+                true,
+                target.valueType
             )
+        end
+    end
+
+    -- A loop over a state table advanced by library step `id`, which
+    -- answers whether it continues and leaves the bound names from key
+    -- `offset + 1` on.
+    local function stepped(stat: any, state: integer, id: integer, offset: integer): any
+        local function step(c: any, node: any, v: any): (integer, boolean)
+            return c.emit(node, "LibCall", {id, v[1]}, "tagged"), false
+        end
+
+        return {
+            values = {state},
+            first = step,
+            test = step,
+            advance = function(c: any, node: any, v: any): (integer, integer?)
+                return v[1], nil
+            end,
+            bind = function(c: any, node: any, v: any): any
+                local bound = {}
+                for index = 1, #stat.names do
+                    local key = c.emit(node, "K", {pool(c, "int64", tostring(offset + index))}, "tagged")
+                    bound[index] = c.emit(node, "GetIdx", {v[1], key}, "tagged")
+                end
+
+                return bound
+            end
+        }
+    end
+
+    -- `for i, v in ipairs(t)`: i counts from 1 while t[i] is not nil. The
+    -- element is read for the test and again for the body, which only a
+    -- metatable could tell apart; the core has none yet.
+    profile.genericFor = function(ctx: any, stat: any): any
+        local source = stat.exprs[1]
+        -- `for k, v in pairs(t)`: a state table {t, key, k, v} the next
+        -- step advances, leaving the pair at keys 3 and 4.
+        if #stat.exprs == 1 and source.kind == "call" and source.resolvedGlobal == "pairs" then
+            refuseUnless(#(source.args.exprs or {}) == 1 and #stat.names <= 2, "pairs takes one table")
             local t = ctx.expression(source.args.exprs[1], "tagged")
             if t == nil then
                 return nil
             end
             local held = ctx.hold(t)
-            local first = ctx.emit(stat, "K", {pool(ctx, "int64", "1")}, "tagged")
-            t = ctx.readHeld(held)
+            local state = ctx.emit(stat, "NewTable", {}, "tagged")
+            local subjectKey = ctx.emit(
+                stat,
+                "K",
+                {pool(ctx, "int64", tostring(corelibrary.key("PAIRS", "TABLE")))},
+                "tagged"
+            )
+            ctx.emit(stat, "SetIdx", {state, subjectKey, ctx.readHeld(held)}, nil)
             ctx.release(held)
 
-            local function present(c: any, node: any, v: any): (integer, boolean)
-                local element = c.emit(node, "GetIdx", {v[2], v[1]}, "tagged")
-                local none = c.emit(node, "Nil", {}, "tagged")
-                return c.emit(node, "Eq", {element, none}, "tagged"), true
+            return stepped(stat, state, corelibrary.id("NEXT_STEP"), corelibrary.key("PAIRS", "KEY") - 1)
+        end
+        -- `for names in f, s, c`: f(s, c) each step, as Lua runs any
+        -- iterator, a wrapped coroutine's included; the loop leaves at a
+        -- nil first result.
+        if graph.genericiterator(stat) then
+            refuseUnless(#stat.names >= 1 and #stat.names <= 16, "a generic for names one to sixteen values")
+            local values: any = nil
+            if #stat.exprs == 1 and graph.expandsResults(source) then
+                values = profile.callResults(ctx, source, 3)
+            else
+                refuseUnless(#stat.exprs <= 3, "a generic for takes at most three values")
+                local kinds = {}
+                for index = 1, #stat.exprs do
+                    kinds[index] = "tagged"
+                end
+                values = ctx.operands(stat.exprs, kinds)
+            end
+            if values == nil then
+                return nil
+            end
+            local controls = {}
+            for index = 1, 3 do
+                controls[index] = values[index] or ctx.emit(stat, "Nil", {}, "tagged")
             end
 
             return {
-                values = {first, t},
-                first = present,
-                test = present,
-                advance = function(c: any, node: any, v: any): (integer, integer?)
-                    local one = c.emit(node, "K", {pool(c, "int64", "1")}, "tagged")
-                    return c.emit(node, "Add", {v[1], one}, "tagged"), nil
+                values = controls,
+                iterate = function(c: any, node: any, v: any): {integer}?
+                    local contract = graph.iteratorcontract(stat, #stat.names)
+                    return landed(c, node, c.invokeMany(node, v[1], {v[2], v[3]}, contract, #stat.names))
                 end,
-                bind = function(c: any, node: any, v: any): any
-                    return {v[1], c.emit(node, "GetIdx", {v[2], v[1]}, "tagged")}
+                ended = function(c: any, node: any, first: integer): integer
+                    local none = c.emit(node, "Nil", {}, "tagged")
+                    return c.emit(node, "Eq", {first, none}, "tagged")
+                end,
+                none = function(c: any, node: any): integer
+                    return c.emit(node, "Nil", {}, "tagged")
                 end
             }
         end
-        -- `a or b` and `a and b` branch on Lua truthiness.
-        profile.checkLogical = function(ctx: any, node: any): boolean
-            return true
+        refuseUnless(
+            #stat.exprs == 1
+            and source.kind == "call"
+            and source.resolvedGlobal == "ipairs"
+            and #(source.args.exprs or {}) == 1
+            and #stat.names >= 1
+            and #stat.names <= 2,
+            "only `for i, v in ipairs(t)` is admitted"
+        )
+        local t = ctx.expression(source.args.exprs[1], "tagged")
+        if t == nil then
+            return nil
         end
-        -- A value's truth as a Boolean, for an operand the graph's kinds
-        -- call a number or a string, which nothing branches on directly.
-        profile.truth = function(ctx: any, node: any, value: integer): integer
-            local falsy = ctx.emit(node, "Not", {value}, "tagged")
+        local held = ctx.hold(t)
+        local first = ctx.emit(stat, "K", {pool(ctx, "int64", "1")}, "tagged")
+        t = ctx.readHeld(held)
+        ctx.release(held)
 
-            return ctx.emit(node, "Not", {falsy}, "tagged") as integer
+        local function present(c: any, node: any, v: any): (integer, boolean)
+            local element = c.emit(node, "GetIdx", {v[2], v[1]}, "tagged")
+            local none = c.emit(node, "Nil", {}, "tagged")
+            return c.emit(node, "Eq", {element, none}, "tagged"), true
         end
-        profile.kind = function(t: any): string
-            return "tagged"
+
+        return {
+            values = {first, t},
+            first = present,
+            test = present,
+            advance = function(c: any, node: any, v: any): (integer, integer?)
+                local one = c.emit(node, "K", {pool(c, "int64", "1")}, "tagged")
+                return c.emit(node, "Add", {v[1], one}, "tagged"), nil
+            end,
+            bind = function(c: any, node: any, v: any): any
+                return {v[1], c.emit(node, "GetIdx", {v[2], v[1]}, "tagged")}
+            end
+        }
+    end
+    -- A value's truth as a Boolean, for an operand the graph's kinds
+    -- call a number or a string, which nothing branches on directly.
+    profile.truth = function(ctx: any, node: any, value: integer): integer
+        local falsy = ctx.emit(node, "Not", {value}, "tagged")
+
+        return ctx.emit(node, "Not", {falsy}, "tagged") as integer
+    end
+    -- `v is T`: settled by the checker, a nil test, an integer's subtype,
+    -- or `type(v)` against a primitive's name.
+    profile.typeTest = function(ctx: any, node: any, expected: string?): integer
+        need(expected == nil or expected == "tagged", "a type test requires tagged destination")
+        if node.refutedStatically or node.provenStatically and not node.provenNeedsNil then
+            local answer = node.refutedStatically and "false" or "true"
+            return ctx.emit(node, "K", {pool(ctx, answer, "")}, "tagged") as integer
         end
-        -- A block nothing reaches (after a loop body that always leaves) is
-        -- dropped rather than verified.
-        profile.dropUnreachable = true
-        -- Statements that end in a call that never returns end there.
-        profile.unreachableEnds = true
-        -- `e as T` is a static cast: the value is the operand's.
-        profile.cast = function(ctx: any, node: any, expected: string?): integer
-            need(expected == nil or expected == "tagged", "cast requires tagged destination")
-            return ctx.expression(node.expr, "tagged") as integer
-        end
-        -- `v is T`: settled by the checker, a nil test, an integer's subtype,
-        -- or `type(v)` against a primitive's name.
-        profile.typeTest = function(ctx: any, node: any, expected: string?): integer
-            need(expected == nil or expected == "tagged", "a type test requires tagged destination")
-            if node.refutedStatically or node.provenStatically and not node.provenNeedsNil then
-                local answer = node.refutedStatically and "false" or "true"
-                return ctx.emit(node, "K", {pool(ctx, answer, "")}, "tagged") as integer
-            end
-            local t = need(node.type, "a type test lacks its type")
-            if node.provenNeedsNil or t.kind == "tname" and t.base and t.base.kind == "nil" then
-                local value = ctx.expression(need(node.expr, "a type test lacks its value"), "tagged")
-                if value == nil then
-                    return nil as any
-                end
-                local none = ctx.emit(node, "Nil", {}, "tagged")
-                local absent = ctx.emit(node, "Eq", {value, none}, "tagged")
-                if node.provenNeedsNil then
-                    return ctx.emit(node, "Not", {absent}, "tagged") as integer
-                end
-                return absent as integer
-            end
-            -- A refinement is the declaration's own answer, and the only one an
-            -- interface has.
-            if t.wherePredicate then
-                return taggedpredicate.test(ctx, node, t.wherePredicate) as integer
-            end
-            local record = catalog(ctx).recordTests[node]
-            if record then
-                local value = ctx.expression(node.expr, "tagged")
-                if value == nil then
-                    return nil as any
-                end
-                local held = ctx.hold(value)
-                local class: integer? = nil
-                if record.chunkRequire or record.requireModule then
-                    -- A record of a module the program does not carry: what
-                    -- the chunk's require answers, or a module's require of
-                    -- it by name, then the record by its path.
-                    if record.chunkRequire then
-                        class = ctx.expression(record.chunkRequire, "tagged")
-                    else
-                        local name = ctx.emit(node, "K", {pool(ctx, "str", record.requireModule)}, "tagged")
-                        class = ctx.emit(node, "LibCall", {corelibrary.id("MODULE_REQUIRE"), name}, "tagged")
-                    end
-                    for _, member in ipairs(record.members) do
-                        if class == nil or ctx.block == nil then
-                            break
-                        end
-                        local key = ctx.emit(node, "K", {pool(ctx, "str", member)}, "tagged")
-                        class = ctx.emit(node, "GetIdx", {class, key}, "tagged")
-                    end
-                else
-                    class = ctx.expression(record.expression, "tagged")
-                end
-                if class == nil or ctx.block == nil then
-                    ctx.release(held)
-                    return nil as any
-                end
-                local answer = ctx.emit(
-                    node,
-                    "LibCall",
-                    {corelibrary.id("RECORD_IS"), ctx.readHeld(held), class},
-                    "tagged"
-                )
-                ctx.release(held)
-                return answer as integer
-            end
-            local target = node.typeTestTarget
-            while target and target.tag == "literal" do
-                target = target.base
-            end
-            -- A struct the checker could not settle from the value's static
-            -- type is the one the type id beside its bytes names.
-            local struct = taggedstructs.origin(target)
-            if struct then
-                local value = ctx.expression(need(node.expr, "a type test lacks its value"), "tagged")
-                if value == nil then
-                    return nil as any
-                end
-                return taggedstructs.test(ctx, node, struct, value)
-            end
-            local tag = target and target.tag
-            -- int64 is the integer: its test is the number's subtype.
-            local id: integer = 32
-            local answer: string? = nil
-            if tag == "int64" or tag == "uint64" or tag == "integer" then
-                id, answer = 43, "integer"
-            elseif t.kind == "tname" and #t == 1 and t.base and typeNames[t.base.text] then
-                answer = typeNames[t.base.text]
-            elseif t.primitiveTest then
-                answer = t.primitiveTest
-            elseif t.kind == "tfunc" then
-                answer = "function"
-            end
-            if answer == nil then
-                error(
-                    "tagged graph: a type test against " .. tostring(
-                        t.recordName or t.kind
-                    ) .. " is unsupported (records, unions and refinements)",
-                    0
-                )
-            end
-            local found = libraryCall(ctx, node, id, {node.expr})
-            if found == nil or ctx.block == nil then
+        local t = need(node.type, "a type test lacks its type")
+        if node.provenNeedsNil or t.kind == "tname" and t.base and t.base.kind == "nil" then
+            local value = ctx.expression(need(node.expr, "a type test lacks its value"), "tagged")
+            if value == nil then
                 return nil as any
             end
-            local name = ctx.emit(node, "K", {pool(ctx, "str", answer)}, "tagged")
-
-            return ctx.emit(node, "Eq", {found, name}, "tagged") as integer
-        end
-        -- `...` in a single-value context: the pack's first value.
-        profile.vararg = function(ctx: any, node: any, expected: string?): integer
-            need(expected == nil or expected == "tagged", "`...` requires tagged destination")
-            local key = ctx.emit(node, "K", {pool(ctx, "int64", "1")}, "tagged")
-            return ctx.emit(node, "GetIdx", {ctx.varargPack(), key}, "tagged") as integer
-        end
-        -- `function T.f(...)` and `function T:m(...)`: the closure stored into the
-        -- table T names, as Lua does. One level of name only.
-        -- The table a record's methods are stored in, when its name is bound.
-        -- A call through anything but a name has no declaration to compose
-        -- with: it calls the value it evaluates when it runs.
-        profile.resolveCallee = function(_: any, callsite: any): (boolean, any)
-            if callsite.obj.kind ~= "name" then
-                return true, nil
+            local none = ctx.emit(node, "Nil", {}, "tagged")
+            local absent = ctx.emit(node, "Eq", {value, none}, "tagged")
+            if node.provenNeedsNil then
+                return ctx.emit(node, "Not", {absent}, "tagged") as integer
             end
-            return false, nil
+            return absent as integer
         end
-        -- The table a record's name holds, with every method its body
-        -- declares stored by name, as `function R:m` stores one. It is its
-        -- instances' metatable, its own __index, so metamethods written on it
-        -- apply to them.
-        local recordTable: function(any, any): integer?
-        profile.recordValue = function(ctx: any, stat: any): integer?
-            if catalog(ctx).byDefinition[stat.name.definition] == nil then
-                return nil
+        -- A refinement is the declaration's own answer, and the only one an
+        -- interface has.
+        if t.wherePredicate then
+            return taggedpredicate.test(ctx, node, t.wherePredicate) as integer
+        end
+        local record = catalog(ctx).recordTests[node]
+        if record then
+            local value = ctx.expression(node.expr, "tagged")
+            if value == nil then
+                return nil as any
             end
-            return recordTable(ctx, stat)
-        end
-        -- `record t.R`: the record's table, stored in the table `t` names
-        -- under R, where `new t.R` and `function t.R:m()` find it.
-        profile.qualifiedRecord = function(ctx: any, stat: any, value: integer): nil
-            local qualifier = stat.qualifiers[1]
-            need(#stat.qualifiers == 1 and qualifier.definition ~= nil, "a qualified record names one table")
             local held = ctx.hold(value)
-            local owner = ctx.expression({kind = "name", token = qualifier, qualifier}, "tagged")
-            if owner == nil or ctx.block == nil then
-                ctx.release(held)
-                return
-            end
-            local key = ctx.emit(stat, "K", {pool(ctx, "str", stat.name.text)}, "tagged")
-            ctx.emit(stat, "SetIdx", {owner, key, ctx.readHeld(held)}, nil)
-            ctx.release(held)
-        end
-        recordTable = function(ctx: any, stat: any): integer?
-            local held = ctx.hold(ctx.emit(stat, "NewTable", {}, "tagged"))
-            local indexKey = ctx.emit(stat, "K", {pool(ctx, "str", "__index")}, "tagged")
-            ctx.emit(stat, "SetIdx", {ctx.readHeld(held), indexKey, ctx.readHeld(held)}, nil)
-            if stat.declKind == "struct" then
-                taggedstructs.attachLayout(ctx, stat, held)
-            end
-            -- A default it takes from an interface is read from that
-            -- interface's table, under the member it has here, unless it is
-            -- a struct's own copy of it (structdefaults), an entry below.
-            for _, taken in ipairs(stat.inheritedDefaultNames or {}) do
-                if taken.specialized then
-                    continue
-                end
-                local tokens = catalog(ctx).inheritTokens[stat] or {}
-                local token = need(
-                    tokens[taken] or tokens[taken.from],
-                    "an inherited default from an interface not in the program: " .. tostring(taken.from)
-                )
-                local parent: integer? = nil
-                if token.qualifiedModule then
-                    local site = need(catalog(ctx).requireByNode[token], "inherited default lacks its require")
-                    local loaded = ctx.emit(stat, "Require", {pool(ctx, "str", site.module)}, "tagged")
-                    local name = ctx.emit(stat, "K", {pool(ctx, "str", token.inheritFrom)}, "tagged")
-                    parent = ctx.emit(stat, "GetIdx", {loaded, name}, "tagged")
-                elseif token.kind == "call" then
-                    -- A chunk's: what its require answers for the module.
-                    local loaded = ctx.expression(token, "tagged")
-                    if loaded == nil then
-                        ctx.release(held)
-                        return nil
-                    end
-                    local name = ctx.emit(stat, "K", {pool(ctx, "str", token.inheritFrom)}, "tagged")
-                    parent = ctx.emit(stat, "GetIdx", {loaded, name}, "tagged")
+            local class: integer? = nil
+            if record.chunkRequire or record.requireModule then
+                -- A record of a module the program does not carry: what
+                -- the chunk's require answers, or a module's require of
+                -- it by name, then the record by its path.
+                if record.chunkRequire then
+                    class = ctx.expression(record.chunkRequire, "tagged")
                 else
-                    parent = ctx.expression({kind = "name", token = token, token}, "tagged")
+                    local name = ctx.emit(node, "K", {pool(ctx, "str", record.requireModule)}, "tagged")
+                    class = ctx.emit(node, "LibCall", {corelibrary.id("MODULE_REQUIRE"), name}, "tagged")
                 end
-                if parent == nil then
+                for _, member in ipairs(record.members) do
+                    if class == nil or ctx.block == nil then
+                        break
+                    end
+                    local key = ctx.emit(node, "K", {pool(ctx, "str", member)}, "tagged")
+                    class = ctx.emit(node, "GetIdx", {class, key}, "tagged")
+                end
+            else
+                class = ctx.expression(record.expression, "tagged")
+            end
+            if class == nil or ctx.block == nil then
+                ctx.release(held)
+                return nil as any
+            end
+            local answer = ctx.emit(node, "LibCall", {corelibrary.id("RECORD_IS"), ctx.readHeld(held), class}, "tagged")
+            ctx.release(held)
+            return answer as integer
+        end
+        local target = node.typeTestTarget
+        while target and target.tag == "literal" do
+            target = target.base
+        end
+        -- A struct the checker could not settle from the value's static
+        -- type is the one the type id beside its bytes names.
+        local struct = taggedstructs.origin(target)
+        if struct then
+            local value = ctx.expression(need(node.expr, "a type test lacks its value"), "tagged")
+            if value == nil then
+                return nil as any
+            end
+            return taggedstructs.test(ctx, node, struct, value)
+        end
+        local tag = target and target.tag
+        -- int64 is the integer: its test is the number's subtype.
+        local id: integer = 32
+        local answer: string? = nil
+        if tag == "int64" or tag == "uint64" or tag == "integer" then
+            id, answer = 43, "integer"
+        elseif t.kind == "tname" and #t == 1 and t.base and typeNames[t.base.text] then
+            answer = typeNames[t.base.text]
+        elseif t.primitiveTest then
+            answer = t.primitiveTest
+        elseif t.kind == "tfunc" then
+            answer = "function"
+        end
+        if answer == nil then
+            error(
+                "tagged graph: a type test against " .. tostring(
+                    t.recordName or t.kind
+                ) .. " is unsupported (records, unions and refinements)",
+                0
+            )
+        end
+        local found = libraryCall(ctx, node, id, {node.expr})
+        if found == nil or ctx.block == nil then
+            return nil as any
+        end
+        local name = ctx.emit(node, "K", {pool(ctx, "str", answer)}, "tagged")
+
+        return ctx.emit(node, "Eq", {found, name}, "tagged") as integer
+    end
+    -- `...` in a single-value context: the pack's first value.
+    profile.vararg = function(ctx: any, node: any, expected: string?): integer
+        need(expected == nil or expected == "tagged", "`...` requires tagged destination")
+        local key = ctx.emit(node, "K", {pool(ctx, "int64", "1")}, "tagged")
+        return ctx.emit(node, "GetIdx", {ctx.varargPack(), key}, "tagged") as integer
+    end
+    -- `function T.f(...)` and `function T:m(...)`: the closure stored into the
+    -- table T names, as Lua does. One level of name only.
+    -- The table a record's methods are stored in, when its name is bound.
+    -- A call through anything but a name has no declaration to compose
+    -- with: it calls the value it evaluates when it runs.
+    profile.resolveCallee = function(_: any, callsite: any): (boolean, any)
+        if callsite.obj.kind ~= "name" then
+            return true, nil
+        end
+        return false, nil
+    end
+    -- The table a record's name holds, with every method its body
+    -- declares stored by name, as `function R:m` stores one. It is its
+    -- instances' metatable, its own __index, so metamethods written on it
+    -- apply to them.
+    local recordTable: function(any, any): integer?
+    profile.recordValue = function(ctx: any, stat: any): integer?
+        if catalog(ctx).byDefinition[stat.name.definition] == nil then
+            return nil
+        end
+        return recordTable(ctx, stat)
+    end
+    -- `record t.R`: the record's table, stored in the table `t` names
+    -- under R, where `new t.R` and `function t.R:m()` find it.
+    profile.qualifiedRecord = function(ctx: any, stat: any, value: integer): nil
+        local qualifier = stat.qualifiers[1]
+        need(#stat.qualifiers == 1 and qualifier.definition ~= nil, "a qualified record names one table")
+        local held = ctx.hold(value)
+        local owner = ctx.expression({kind = "name", token = qualifier, qualifier}, "tagged")
+        if owner == nil or ctx.block == nil then
+            ctx.release(held)
+            return
+        end
+        local key = ctx.emit(stat, "K", {pool(ctx, "str", stat.name.text)}, "tagged")
+        ctx.emit(stat, "SetIdx", {owner, key, ctx.readHeld(held)}, nil)
+        ctx.release(held)
+    end
+    recordTable = function(ctx: any, stat: any): integer?
+        local held = ctx.hold(ctx.emit(stat, "NewTable", {}, "tagged"))
+        local indexKey = ctx.emit(stat, "K", {pool(ctx, "str", "__index")}, "tagged")
+        ctx.emit(stat, "SetIdx", {ctx.readHeld(held), indexKey, ctx.readHeld(held)}, nil)
+        if stat.declKind == "struct" then
+            taggedstructs.attachLayout(ctx, stat, held)
+        end
+        -- A default it takes from an interface is read from that
+        -- interface's table, under the member it has here, unless it is
+        -- a struct's own copy of it (structdefaults), an entry below.
+        for _, taken in ipairs(stat.inheritedDefaultNames or {}) do
+            if taken.specialized then
+                continue
+            end
+            local tokens = catalog(ctx).inheritTokens[stat] or {}
+            local token = need(
+                tokens[taken] or tokens[taken.from],
+                "an inherited default from an interface not in the program: " .. tostring(taken.from)
+            )
+            local parent: integer? = nil
+            if token.qualifiedModule then
+                local site = need(catalog(ctx).requireByNode[token], "inherited default lacks its require")
+                local loaded = ctx.emit(stat, "Require", {pool(ctx, "str", site.module)}, "tagged")
+                local name = ctx.emit(stat, "K", {pool(ctx, "str", token.inheritFrom)}, "tagged")
+                parent = ctx.emit(stat, "GetIdx", {loaded, name}, "tagged")
+            elseif token.kind == "call" then
+                -- A chunk's: what its require answers for the module.
+                local loaded = ctx.expression(token, "tagged")
+                if loaded == nil then
                     ctx.release(held)
                     return nil
                 end
-                local fromKey = ctx.emit(stat, "K", {pool(ctx, "str", taken.fromMember or taken.name)}, "tagged")
-                local method = ctx.emit(stat, "GetIdx", {parent, fromKey}, "tagged")
-                local memberKey = ctx.emit(stat, "K", {pool(ctx, "str", taken.member or taken.name)}, "tagged")
-                ctx.emit(stat, "SetIdx", {ctx.readHeld(held), memberKey, method}, nil)
-            end
-            for _, entry in ipairs(stat.entries or {}) do
-                -- A constructor is stored under a key no field name can be;
-                -- each body of an overloaded method under its own member.
-                local name = entry.kind == "inlineMethod" and (entry.overloadMember or entry.name.text)
-                    or entry.kind == "constructorDecl" and "\0new" .. tostring(entry.constructorIndex)
-                    or nil
-                if name then
-                    local func = ctx.hold(closure(ctx, entry))
-                    local key = ctx.emit(entry, "K", {pool(ctx, "str", name)}, "tagged")
-                    ctx.emit(entry, "SetIdx", {ctx.readHeld(held), key, ctx.readHeld(func)}, nil)
-                    -- A method named as a cleanup is registered as it is made.
-                    local registrations = entry.kind == "inlineMethod" and entry.name.cleanupRegistrations or {}
-                    for _, registration in ipairs(registrations) do
-                        local cleanup = ctx.emit(entry, "K", {pool(ctx, "str", registration.cleanup.key)}, "tagged")
-                        ctx.emit(
-                            entry,
-                            "LibCall",
-                            {corelibrary.id("CLEANUP_SET"), cleanup, ctx.readHeld(func)},
-                            "tagged"
-                        )
-                    end
-                    ctx.release(func)
-                elseif entry.kind == "recordDecl" and entry.name and ctx.bound(entry.name.definition) then
-                    -- The nested record was made first; its table is reached
-                    -- through the declaration's, as `R.Nested`.
-                    local nested = ctx.hold(ctx.expression({kind = "name", token = entry.name, entry.name}, "tagged"))
-                    local key = ctx.emit(entry, "K", {pool(ctx, "str", entry.name.text)}, "tagged")
-                    ctx.emit(entry, "SetIdx", {ctx.readHeld(held), key, ctx.readHeld(nested)}, nil)
-                    ctx.release(nested)
-                end
-            end
-            -- A derive recipe's members, after the declaration's own, as main
-            -- makes them.
-            if not derivedmembers.emit(ctx, stat, held) or not recordcallables.emit(ctx, stat, held) then
-                ctx.release(held)
-                return nil
-            end
-            -- A struct's table, once it holds its members, is the struct
-            -- provider's to make callable from Lua (taggedstructs.declare).
-            if stat.declKind == "struct" and not taggedstructs.declare(ctx, stat, held) then
-                ctx.release(held)
-                return nil
-            end
-            local value = ctx.readHeld(held)
-            ctx.release(held)
-
-            return value as integer
-        end
-        -- `text ${value} text`: each literal piece as written and each value
-        -- through tostring, joined left to right.
-        profile.interpolation = function(ctx: any, node: any, expected: string?): integer
-            need(expected == nil or expected == "tagged", "interpolation requires tagged destination")
-            local held: any = nil
-
-            local function join(value: integer): nil
-                if held == nil then
-                    held = ctx.hold(value)
-                    return
-                end
-                local joined = ctx.emit(
-                    node,
-                    "LibCall",
-                    {corelibrary.id("CONCAT2"), ctx.readHeld(held), value},
-                    "tagged"
-                )
-                ctx.release(held)
-                held = ctx.hold(joined)
-            end
-
-            for _, child in ipairs(node) do
-                local piece = nil
-                if child.kind == "istringOpen" or child.kind == "istringMid" then
-                    piece = child.text:sub(2, -3)
-                elseif child.kind == "istringClose" then
-                    piece = child.text:sub(2, -2)
-                end
-                if piece ~= nil then
-                    if #piece > 0 then
-                        local text = need(lexer.stringValue("`" .. piece .. "`"), "interpolated text")
-                        join(ctx.emit(child, "K", {pool(ctx, "str", text)}, "tagged") as integer)
-                    end
-                elseif type(child) == "table" and child.kind then
-                    local value = ctx.expression(child, "tagged")
-                    if value == nil then
-                        if held then
-                            ctx.release(held)
-                        end
-                        return nil as any
-                    end
-                    -- A checked uint64 is written as its unsigned text.
-                    if typeKind(child.inferredType) == "uint64" then
-                        join(taggedcalls.unsignedtext(ctx, child, value))
-                    else
-                        join(ctx.emit(child, "LibCall", {corelibrary.id("TOSTRING"), value}, "tagged") as integer)
-                    end
-                end
-            end
-            if held == nil then
-                return ctx.emit(node, "K", {pool(ctx, "str", "")}, "tagged") as integer
-            end
-            local value = ctx.readHeld(held)
-            ctx.release(held)
-
-            return value
-        end
-        -- `...items`: the pack as a table with its count as `n`.
-        profile.namedVararg = function(ctx: any, parameter: any): integer
-            return ctx.emit(parameter, "LibCall", {corelibrary.id("PACK_NAMED"), ctx.varargPack()}, "tagged") as integer
-        end
-        -- Sets each cleanup function a declaration names in the core's
-        -- registry, under its checked key, as the declaration binds it.
-        profile.cleanupRegistrations = function(ctx: any, stat: any, value: any): nil
-            local tokens = {}
-            if stat.kind == "localFuncStmt" then
-                tokens[1] = stat.name
+                local name = ctx.emit(stat, "K", {pool(ctx, "str", token.inheritFrom)}, "tagged")
+                parent = ctx.emit(stat, "GetIdx", {loaded, name}, "tagged")
             else
-                for _, part in ipairs(stat.name) do
-                    if cst.isToken(part) then
-                        tokens[#tokens + 1] = part
-                    end
-                end
+                parent = ctx.expression({kind = "name", token = token, token}, "tagged")
             end
-            for _, token in ipairs(tokens) do
-                for _, registration in ipairs(token.cleanupRegistrations or {}) do
-                    local key = ctx.emit(stat, "K", {pool(ctx, "str", registration.cleanup.key)}, "tagged")
-                    ctx.emit(stat, "LibCall", {corelibrary.id("CLEANUP_SET"), key, value}, "tagged")
+            if parent == nil then
+                ctx.release(held)
+                return nil
+            end
+            local fromKey = ctx.emit(stat, "K", {pool(ctx, "str", taken.fromMember or taken.name)}, "tagged")
+            local method = ctx.emit(stat, "GetIdx", {parent, fromKey}, "tagged")
+            local memberKey = ctx.emit(stat, "K", {pool(ctx, "str", taken.member or taken.name)}, "tagged")
+            ctx.emit(stat, "SetIdx", {ctx.readHeld(held), memberKey, method}, nil)
+        end
+        for _, entry in ipairs(stat.entries or {}) do
+            -- A constructor is stored under a key no field name can be;
+            -- each body of an overloaded method under its own member.
+            local name = entry.kind == "inlineMethod" and (entry.overloadMember or entry.name.text)
+                or entry.kind == "constructorDecl" and "\0new" .. tostring(entry.constructorIndex)
+                or nil
+            if name then
+                local func = ctx.hold(closure(ctx, entry))
+                local key = ctx.emit(entry, "K", {pool(ctx, "str", name)}, "tagged")
+                ctx.emit(entry, "SetIdx", {ctx.readHeld(held), key, ctx.readHeld(func)}, nil)
+                -- A method named as a cleanup is registered as it is made.
+                local registrations = entry.kind == "inlineMethod" and entry.name.cleanupRegistrations or {}
+                for _, registration in ipairs(registrations) do
+                    local cleanup = ctx.emit(entry, "K", {pool(ctx, "str", registration.cleanup.key)}, "tagged")
+                    ctx.emit(entry, "LibCall", {corelibrary.id("CLEANUP_SET"), cleanup, ctx.readHeld(func)}, "tagged")
                 end
+                ctx.release(func)
+            elseif entry.kind == "recordDecl" and entry.name and ctx.bound(entry.name.definition) then
+                -- The nested record was made first; its table is reached
+                -- through the declaration's, as `R.Nested`.
+                local nested = ctx.hold(ctx.expression({kind = "name", token = entry.name, entry.name}, "tagged"))
+                local key = ctx.emit(entry, "K", {pool(ctx, "str", entry.name.text)}, "tagged")
+                ctx.emit(entry, "SetIdx", {ctx.readHeld(held), key, ctx.readHeld(nested)}, nil)
+                ctx.release(nested)
             end
         end
-        profile.functionStatement = function(ctx: any, stat: any): nil
-            local name = stat.name
-            local fields = {}
-            for _, part in ipairs(name) do
-                if part ~= name.base and cst.isToken(part) and part.kind == "name" then
-                    fields[#fields + 1] = part.text
-                end
-            end
-            need(#fields >= 1, "a function statement names a field of a table")
-            local owner = ctx.expression(
-                {kind = "name", token = name.base, inferredType = name.base.inferredType, name.base},
-                "tagged"
-            )
-            if owner == nil then
+        -- A derive recipe's members, after the declaration's own, as main
+        -- makes them.
+        if not derivedmembers.emit(ctx, stat, held) or not recordcallables.emit(ctx, stat, held) then
+            ctx.release(held)
+            return nil
+        end
+        -- A struct's table, once it holds its members, is the struct
+        -- provider's to make callable from Lua (taggedstructs.declare).
+        if stat.declKind == "struct" and not taggedstructs.declare(ctx, stat, held) then
+            ctx.release(held)
+            return nil
+        end
+        local value = ctx.readHeld(held)
+        ctx.release(held)
+
+        return value as integer
+    end
+    -- `text ${value} text`: each literal piece as written and each value
+    -- through tostring, joined left to right.
+    profile.interpolation = function(ctx: any, node: any, expected: string?): integer
+        need(expected == nil or expected == "tagged", "interpolation requires tagged destination")
+        local held: any = nil
+
+        local function join(value: integer): nil
+            if held == nil then
+                held = ctx.hold(value)
                 return
             end
-            -- `function a.b.c()`: the table the path names before its last
-            -- field.
-            for index = 1, #fields - 1 do
-                local key = ctx.emit(stat, "K", {pool(ctx, "str", fields[index])}, "tagged")
-                owner = ctx.emit(stat, "GetIdx", {owner, key}, "tagged")
-            end
-            local held = ctx.hold(owner)
-            local func = ctx.hold(closure(ctx, stat))
-            local key = ctx.emit(stat, "K", {pool(ctx, "str", fields[#fields])}, "tagged")
-            ctx.emit(stat, "SetIdx", {ctx.readHeld(held), key, ctx.readHeld(func)}, nil)
-            profile.cleanupRegistrations(ctx, stat, ctx.readHeld(func))
-            ctx.release(func)
+            local joined = ctx.emit(node, "LibCall", {corelibrary.id("CONCAT2"), ctx.readHeld(held), value}, "tagged")
             ctx.release(held)
+            held = ctx.hold(joined)
         end
 
-        profile.safeCall = function(ctx: any, node: any, expected: string?): integer?
-            need(expected == nil or expected == "tagged", "an optional call requires a tagged destination")
-            return taggedcalls.safeinvoke(ctx, node, true)
-        end
-
-        -- `count` results of a call, for `local a, b = f()` and its kin.
-        profile.callResults = function(ctx: any, node: any, count: integer): {integer}?
-            if node.kind == "safeCall" then
-                return taggedcalls.safeinvoke(ctx, node, true, count)
+        for _, child in ipairs(node) do
+            local piece = nil
+            if child.kind == "istringOpen" or child.kind == "istringMid" then
+                piece = child.text:sub(2, -3)
+            elseif child.kind == "istringClose" then
+                piece = child.text:sub(2, -2)
             end
-            if scalarwitness(ctx, node) then
-                local first = call(ctx, node, "tagged")
-                if first == nil then
-                    return nil
+            if piece ~= nil then
+                if #piece > 0 then
+                    local text = need(lexer.stringValue("`" .. piece .. "`"), "interpolated text")
+                    join(ctx.emit(child, "K", {pool(ctx, "str", text)}, "tagged") as integer)
                 end
-                local values = {first}
-                for index = 2, count do
-                    values[index] = ctx.emit(node, "Nil", {}, "tagged")
+            elseif type(child) == "table" and child.kind then
+                local value = ctx.expression(child, "tagged")
+                if value == nil then
+                    if held then
+                        ctx.release(held)
+                    end
+                    return nil as any
                 end
-                return values
-            end
-            if node.ownershipIntrinsic then
-                return ownership(ctx, node, count)
-            end
-            -- `local a, b = ...` reads the pack in order; past its end is nil.
-            if node.kind == "vararg" then
-                local values = {}
-                for index = 1, count do
-                    local key = ctx.emit(node, "K", {pool(ctx, "int64", tostring(index))}, "tagged")
-                    values[index] = ctx.emit(node, "GetIdx", {ctx.varargPack(), key}, "tagged")
-                end
-                return values
-            end
-            local site = catalog(ctx).callByNode[node]
-            if node.kind == "methodCall" and site and site.method and not node.formatIntrinsic then
-                return invokeMethod(ctx, node, true, count)
-            end
-            if graph.coreLibraryCall(node) == "pcall" or graph.coreLibraryCall(node) == "xpcall" then
-                return invokeProtected(ctx, node, true, count)
-            end
-            -- A library call spreading `...` calls its function's value.
-            if graphcalls.spreadsLibrary(node) then
-                return invoke(ctx, node, true, true, count)
-            end
-            -- A library call with several results answers a pack, read in
-            -- order; past its end is nil. So does select(n, ...), every value
-            -- from index n on.
-            local selects = graph.selectsValues(node)
-            if selects or graph.packedcall(node) then
-                local pack: integer? = nil
-                if selects then
-                    pack = taggedcalls.openinvoke(ctx, node)
+                -- A checked uint64 is written as its unsigned text.
+                if typeKind(child.inferredType) == "uint64" then
+                    join(taggedcalls.unsignedtext(ctx, child, value))
                 else
-                    pack = librarypack(ctx, node, true)
+                    join(ctx.emit(child, "LibCall", {corelibrary.id("TOSTRING"), value}, "tagged") as integer)
                 end
-                if pack == nil or ctx.block == nil then
-                    return nil
-                end
-                local held = ctx.hold(pack)
-                local values = {}
-                for index = 1, count do
-                    local key = ctx.emit(node, "K", {pool(ctx, "int64", tostring(index))}, "tagged")
-                    values[index] = ctx.emit(node, "GetIdx", {ctx.readHeld(held), key}, "tagged")
-                end
-                ctx.release(held)
-                return values
             end
-            -- Any other library call gives its one result, and the names
-            -- past it nil, as a Lua function with one result does.
-            if graph.coreLibraryCall(node) ~= nil or unsignedTostring(node) or node.formatIntrinsic then
-                local first = ctx.expression(node, "tagged")
-                if first == nil or ctx.block == nil then
-                    return nil
-                end
-                local held = ctx.hold(first)
-                local values = {}
-                for index = 2, count do
-                    values[index] = ctx.emit(node, "Nil", {}, "tagged")
-                end
-                values[1] = ctx.readHeld(held)
-                ctx.release(held)
-                return values
-            end
-            need(node.kind == "call" and node.runtimeLoader ~= "require", "only plain calls spread their results")
+        end
+        if held == nil then
+            return ctx.emit(node, "K", {pool(ctx, "str", "")}, "tagged") as integer
+        end
+        local value = ctx.readHeld(held)
+        ctx.release(held)
 
+        return value
+    end
+    -- `...items`: the pack as a table with its count as `n`.
+    profile.namedVararg = function(ctx: any, parameter: any): integer
+        return ctx.emit(parameter, "LibCall", {corelibrary.id("PACK_NAMED"), ctx.varargPack()}, "tagged") as integer
+    end
+    -- Sets each cleanup function a declaration names in the core's
+    -- registry, under its checked key, as the declaration binds it.
+    profile.cleanupRegistrations = function(ctx: any, stat: any, value: any): nil
+        local tokens = {}
+        if stat.kind == "localFuncStmt" then
+            tokens[1] = stat.name
+        else
+            for _, part in ipairs(stat.name) do
+                if cst.isToken(part) then
+                    tokens[#tokens + 1] = part
+                end
+            end
+        end
+        for _, token in ipairs(tokens) do
+            for _, registration in ipairs(token.cleanupRegistrations or {}) do
+                local key = ctx.emit(stat, "K", {pool(ctx, "str", registration.cleanup.key)}, "tagged")
+                ctx.emit(stat, "LibCall", {corelibrary.id("CLEANUP_SET"), key, value}, "tagged")
+            end
+        end
+    end
+    profile.functionStatement = function(ctx: any, stat: any): nil
+        local name = stat.name
+        local fields = {}
+        for _, part in ipairs(name) do
+            if part ~= name.base and cst.isToken(part) and part.kind == "name" then
+                fields[#fields + 1] = part.text
+            end
+        end
+        need(#fields >= 1, "a function statement names a field of a table")
+        local owner = ctx.expression(
+            {kind = "name", token = name.base, inferredType = name.base.inferredType, name.base},
+            "tagged"
+        )
+        if owner == nil then
+            return
+        end
+        -- `function a.b.c()`: the table the path names before its last
+        -- field.
+        for index = 1, #fields - 1 do
+            local key = ctx.emit(stat, "K", {pool(ctx, "str", fields[index])}, "tagged")
+            owner = ctx.emit(stat, "GetIdx", {owner, key}, "tagged")
+        end
+        local held = ctx.hold(owner)
+        local func = ctx.hold(closure(ctx, stat))
+        local key = ctx.emit(stat, "K", {pool(ctx, "str", fields[#fields])}, "tagged")
+        ctx.emit(stat, "SetIdx", {ctx.readHeld(held), key, ctx.readHeld(func)}, nil)
+        profile.cleanupRegistrations(ctx, stat, ctx.readHeld(func))
+        ctx.release(func)
+        ctx.release(held)
+    end
+
+    profile.safeCall = function(ctx: any, node: any, expected: string?): integer?
+        need(expected == nil or expected == "tagged", "an optional call requires a tagged destination")
+        return taggedcalls.safeinvoke(ctx, node, true)
+    end
+
+    -- `count` results of a call, for `local a, b = f()` and its kin.
+    profile.callResults = function(ctx: any, node: any, count: integer): {integer}?
+        if node.kind == "safeCall" then
+            return taggedcalls.safeinvoke(ctx, node, true, count)
+        end
+        if scalarwitness(ctx, node) then
+            local first = call(ctx, node, "tagged")
+            if first == nil then
+                return nil
+            end
+            local values = {first}
+            for index = 2, count do
+                values[index] = ctx.emit(node, "Nil", {}, "tagged")
+            end
+            return values
+        end
+        if node.ownershipIntrinsic then
+            return ownership(ctx, node, count)
+        end
+        -- `local a, b = ...` reads the pack in order; past its end is nil.
+        if node.kind == "vararg" then
+            local values = {}
+            for index = 1, count do
+                local key = ctx.emit(node, "K", {pool(ctx, "int64", tostring(index))}, "tagged")
+                values[index] = ctx.emit(node, "GetIdx", {ctx.varargPack(), key}, "tagged")
+            end
+            return values
+        end
+        local site = catalog(ctx).callByNode[node]
+        if node.kind == "methodCall" and site and site.method and not node.formatIntrinsic then
+            return invokeMethod(ctx, node, true, count)
+        end
+        if graph.coreLibraryCall(node) == "pcall" or graph.coreLibraryCall(node) == "xpcall" then
+            return invokeProtected(ctx, node, true, count)
+        end
+        -- A library call spreading `...` calls its function's value.
+        if graphcalls.spreadsLibrary(node) then
             return invoke(ctx, node, true, true, count)
         end
-
-        local function emptyReturn(ctx: any, node: any, at: any?): nil
-            local value = version >= 8 and ctx.emit(node, "Nil", {}, "tagged") or taggedcalls.emptyresults(ctx, node)
-            ctx.block.term = {
-                kind = "return",
-                value = value,
-                values = version >= 8 and {} or nil,
-                spread = version < 8 and value or nil,
-                edges = {},
-                pos = ctx.position(at or node)
-            }
-            ctx.block = nil
+        -- A library call with several results answers a pack, read in
+        -- order; past its end is nil. So does select(n, ...), every value
+        -- from index n on.
+        local selects = graph.selectsValues(node)
+        if selects or graph.packedcall(node) then
+            local pack: integer? = nil
+            if selects then
+                pack = taggedcalls.openinvoke(ctx, node)
+            else
+                pack = librarypack(ctx, node, true)
+            end
+            if pack == nil or ctx.block == nil then
+                return nil
+            end
+            local held = ctx.hold(pack)
+            local values = {}
+            for index = 1, count do
+                local key = ctx.emit(node, "K", {pool(ctx, "int64", tostring(index))}, "tagged")
+                values[index] = ctx.emit(node, "GetIdx", {ctx.readHeld(held), key}, "tagged")
+            end
+            ctx.release(held)
+            return values
         end
-
-        profile.returnValues = function(ctx: any, node: any, values: {integer}): nil
-            ctx.block.term = {kind = "return", value = values[1], values = values, edges = {}, pos = ctx.position(node)}
-            ctx.block = nil
+        -- Any other library call gives its one result, and the names
+        -- past it nil, as a Lua function with one result does.
+        if graph.coreLibraryCall(node) ~= nil or unsignedTostring(node) or node.formatIntrinsic then
+            local first = ctx.expression(node, "tagged")
+            if first == nil or ctx.block == nil then
+                return nil
+            end
+            local held = ctx.hold(first)
+            local values = {}
+            for index = 2, count do
+                values[index] = ctx.emit(node, "Nil", {}, "tagged")
+            end
+            values[1] = ctx.readHeld(held)
+            ctx.release(held)
+            return values
         end
+        refuseUnless(node.kind == "call" and node.runtimeLoader ~= "require", "only plain calls spread their results")
 
-        -- How return `stat`, whose `last` value is not `...`, takes what
-        -- that value gives: whether it forwards every result of a call,
-        -- and otherwise the count of results it takes from a call that
-        -- gives the results the function declares past the values before
-        -- it, or nil.
-        local function returnTail(ctx: any, stat: any, last: any): (boolean, integer?)
-            local declared: integer = ctx.fn.signature and #ctx.fn.signature.rets or 1
-            local lastSite = catalog(ctx).callByNode[last]
-            -- A construction or layout query always answers one value.
-            local scalarLast = scalarwitness(ctx, last) ~= nil or construction.bare(last) or last.layoutOf ~= nil
-            -- A uint64's text through a tostring alias is one value, as
-            -- tostring's is.
-            local libraryLast = graph.coreLibraryCall(last) or unsignedTostring(last) and "tostring" or nil
-            local spreads = last.kind == "call"
-                and not scalarLast
+        return invoke(ctx, node, true, true, count)
+    end
+
+    local function emptyReturn(ctx: any, node: any, at: any?): nil
+        local value = ctx.emit(node, "Nil", {}, "tagged")
+        ctx.block.term = {kind = "return", value = value, values = {}, edges = {}, pos = ctx.position(at or node)}
+        ctx.block = nil
+    end
+
+    profile.returnValues = function(ctx: any, node: any, values: {integer}): nil
+        ctx.block.term = {kind = "return", value = values[1], values = values, edges = {}, pos = ctx.position(node)}
+        ctx.block = nil
+    end
+
+    -- How return `stat`, whose `last` value is not `...`, takes what
+    -- that value gives: whether it forwards every result of a call,
+    -- and otherwise the count of results it takes from a call that
+    -- gives the results the function declares past the values before
+    -- it, or nil.
+    local function returnTail(ctx: any, stat: any, last: any): (boolean, integer?)
+        local declared: integer = ctx.fn.signature and #ctx.fn.signature.rets or 1
+        local lastSite = catalog(ctx).callByNode[last]
+        -- A construction or layout query always answers one value.
+        local scalarLast = scalarwitness(ctx, last) ~= nil or construction.bare(last) or last.layoutOf ~= nil
+        -- A uint64's text through a tostring alias is one value, as
+        -- tostring's is.
+        local libraryLast = graph.coreLibraryCall(last) or unsignedTostring(last) and "tostring" or nil
+        local spreads = last.kind == "call"
+            and not scalarLast
+            and last.runtimeLoader ~= "require"
+            and libraryLast == nil
+            or last.kind == "safeCall"
+            or last.kind == "methodCall" and lastSite ~= nil and lastSite.method and not last.formatIntrinsic
+            or (last.kind == "call" or last.kind == "methodCall") and packSpec(libraryLast) ~= nil
+            or libraryLast == "pcall"
+            or libraryLast == "xpcall"
+            or graph.selectsValues(last)
+        -- A tail call supplies its actual result count. A declared trailing
+        -- optional result can be absent, as with a successful read.
+        local resultPack = ctx.fn.signature and ctx.fn.signature.retPack
+        local openReturn = not scalarLast
+            and resultPack
+            and (
+                resultPack.tail ~= nil
+                or resultPack.alternatives ~= nil
+                or #resultPack.head > 1 and graphcalls.allowsNil(resultPack.head[#resultPack.head])
+            )
+            and (
+                last.kind == "call"
                 and last.runtimeLoader ~= "require"
                 and libraryLast == nil
-                or version >= 8 and last.kind == "safeCall"
-                or last.kind == "methodCall" and lastSite ~= nil and lastSite.method and not last.formatIntrinsic
-                or (last.kind == "call" or last.kind == "methodCall") and packSpec(libraryLast) ~= nil
+                and (resultPack.alternatives == nil or lastSite and not lastSite.construct)
+                or last.kind == "safeCall"
+                or last.kind == "methodCall" and lastSite and lastSite.method and not last.formatIntrinsic
+                or graph.packedcall(last)
+                or graphcalls.spreadsLibrary(last)
                 or libraryLast == "pcall"
                 or libraryLast == "xpcall"
                 or graph.selectsValues(last)
-            -- A tail call supplies its actual result count. A declared trailing
-            -- optional result can be absent, as with a successful read.
-            local resultPack = ctx.fn.signature and ctx.fn.signature.retPack
-            local openReturn = not scalarLast
-                and resultPack
-                and (
-                    resultPack.tail ~= nil
-                    or resultPack.alternatives ~= nil
-                    or version >= 8 and #resultPack.head > 1 and graphcalls.allowsNil(resultPack.head[#resultPack.head])
-                )
-                and (
-                    last.kind == "call"
-                    and last.runtimeLoader ~= "require"
-                    and libraryLast == nil
-                    and (resultPack.alternatives == nil or lastSite and not lastSite.construct)
-                    or version >= 8 and last.kind == "safeCall"
-                    or last.kind == "methodCall" and lastSite and lastSite.method and not last.formatIntrinsic
-                    or graph.packedcall(last)
-                    or graphcalls.spreadsLibrary(last)
-                    or libraryLast == "pcall"
-                    or libraryLast == "xpcall"
-                    or graph.selectsValues(last)
-                )
-            local spread: integer? = spreads and declared > #stat.exprs and declared - #stat.exprs + 1 or nil
+            )
+        local spread: integer? = spreads and declared > #stat.exprs and declared - #stat.exprs + 1 or nil
 
-            return openReturn == true, spread
+        return openReturn == true, spread
+    end
+
+    -- Whether return `stat` takes more from its last value than that
+    -- value alone: the statement is then lowered whole
+    -- (`returnStatement`), not from values evaluated one each.
+    profile.returnForwards = function(ctx: any, stat: any): boolean
+        local last = stat.exprs[#stat.exprs]
+        if last == nil then
+            return false
+        elseif last.kind == "vararg" then
+            return true
         end
+        local openReturn, spread = returnTail(ctx, stat, last)
 
-        -- Whether return `stat` takes more from its last value than that
-        -- value alone: the statement is then lowered whole
-        -- (`returnStatement`), not from values evaluated one each.
-        profile.returnForwards = function(ctx: any, stat: any): boolean
-            local last = stat.exprs[#stat.exprs]
-            if last == nil then
-                return false
-            elseif last.kind == "vararg" then
-                return true
-            end
-            local openReturn, spread = returnTail(ctx, stat, last)
-
-            return openReturn or spread ~= nil
-        end
-        -- A bare return follows its checked result pack. A last call
-        -- supplies as many results as the function declares, as Lua passes
-        -- every result of `return f()` on.
-        profile.returnStatement = function(ctx: any, stat: any): nil
-            if #stat.exprs == 0 then
-                if taggedcalls.emptyreturn(ctx.fn.signature, version >= 8) then
-                    emptyReturn(ctx, stat)
-                    return
-                end
-                local value = ctx.emit(stat, "Nil", {}, "tagged")
-                ctx.block.term = {kind = "return", value = value, edges = {}, pos = ctx.position(stat)}
-                ctx.block = nil
+        return openReturn or spread ~= nil
+    end
+    -- A bare return follows its checked result pack. A last call
+    -- supplies as many results as the function declares, as Lua passes
+    -- every result of `return f()` on.
+    profile.returnStatement = function(ctx: any, stat: any): nil
+        if #stat.exprs == 0 then
+            if taggedcalls.emptyreturn(ctx.fn.signature) then
+                emptyReturn(ctx, stat)
                 return
             end
-            local last = stat.exprs[#stat.exprs]
-            -- `return a, ...` gives the fixed values, then the whole pack.
-            if last.kind == "vararg" then
-                local fixed, kinds = {}, {}
-                for index = 1, #stat.exprs - 1 do
-                    fixed[index], kinds[index] = stat.exprs[index], "tagged"
-                end
-                need(#fixed <= 16, "a return gives at most sixteen results")
-                local values = ctx.operands(fixed, kinds)
-                if values == nil then
-                    return
-                end
-                local pack = ctx.varargPack()
-                ctx.block.term = {
-                    kind = "return",
-                    value = values[1] or pack,
-                    values = #values > 0 and values or nil,
-                    spread = pack,
-                    edges = {},
-                    pos = ctx.position(stat)
-                }
-                ctx.block = nil
+            local value = ctx.emit(stat, "Nil", {}, "tagged")
+            ctx.block.term = {kind = "return", value = value, edges = {}, pos = ctx.position(stat)}
+            ctx.block = nil
+            return
+        end
+        local last = stat.exprs[#stat.exprs]
+        -- `return a, ...` gives the fixed values, then the whole pack.
+        if last.kind == "vararg" then
+            local fixed, kinds = {}, {}
+            for index = 1, #stat.exprs - 1 do
+                fixed[index], kinds[index] = stat.exprs[index], "tagged"
+            end
+            refuseUnless(#fixed <= 16, "a return gives at most sixteen results")
+            local values = ctx.operands(fixed, kinds)
+            if values == nil then
                 return
             end
-            local openReturn, spread = returnTail(ctx, stat, last)
-            if openReturn then
-                local fixed, kinds = {}, {}
-                for index = 1, #stat.exprs - 1 do
-                    fixed[index], kinds[index] = stat.exprs[index], "tagged"
-                end
-                need(#fixed <= 16, "a return gives at most sixteen results")
-                local operands = ctx.operands(fixed, kinds)
-                if operands == nil then
-                    return
-                end
-                local held = {}
-                for index, value in ipairs(operands) do
-                    held[index] = ctx.hold(value)
-                end
-                local pack = taggedcalls.openinvoke(ctx, last)
-                if pack == nil or ctx.block == nil then
-                    for _, handle in ipairs(held) do
-                        ctx.release(handle)
-                    end
-                    return
-                end
-                local values = {}
-                for index, handle in ipairs(held) do
-                    values[index] = ctx.readHeld(handle)
+            local pack = ctx.varargPack()
+            ctx.block.term = {
+                kind = "return",
+                value = values[1] or pack,
+                values = #values > 0 and values or nil,
+                spread = pack,
+                edges = {},
+                pos = ctx.position(stat)
+            }
+            ctx.block = nil
+            return
+        end
+        local openReturn, spread = returnTail(ctx, stat, last)
+        if openReturn then
+            local fixed, kinds = {}, {}
+            for index = 1, #stat.exprs - 1 do
+                fixed[index], kinds[index] = stat.exprs[index], "tagged"
+            end
+            refuseUnless(#fixed <= 16, "a return gives at most sixteen results")
+            local operands = ctx.operands(fixed, kinds)
+            if operands == nil then
+                return
+            end
+            local held = {}
+            for index, value in ipairs(operands) do
+                held[index] = ctx.hold(value)
+            end
+            local pack = taggedcalls.openinvoke(ctx, last)
+            if pack == nil or ctx.block == nil then
+                for _, handle in ipairs(held) do
                     ctx.release(handle)
                 end
-                ctx.block.term = {
-                    kind = "return",
-                    value = values[1] or pack,
-                    values = #values > 0 and values or nil,
-                    spread = pack,
-                    edges = {},
-                    pos = ctx.position(stat)
-                }
-                ctx.block = nil
                 return
-            end
-            if #stat.exprs == 1 and not spread then
-                return returnStatement(ctx, stat)
-            end
-            need(#stat.exprs + (spread or 1) - 1 <= 16, "a return gives at most sixteen results")
-            local held = {}
-            for index, expr in ipairs(stat.exprs) do
-                if index < #stat.exprs or not spread then
-                    local value = ctx.expression(expr, "tagged")
-                    if value == nil then
-                        for _, handle in ipairs(held) do
-                            ctx.release(handle)
-                        end
-                        return
-                    end
-                    held[#held + 1] = ctx.hold(value)
-                else
-                    local results = profile.callResults(ctx, expr, spread)
-                    if results == nil then
-                        for _, handle in ipairs(held) do
-                            ctx.release(handle)
-                        end
-                        return
-                    end
-                    for _, value in ipairs(results) do
-                        held[#held + 1] = ctx.hold(value)
-                    end
-                end
             end
             local values = {}
             for index, handle in ipairs(held) do
                 values[index] = ctx.readHeld(handle)
                 ctx.release(handle)
             end
-            profile.returnValues(ctx, stat, values)
-        end
-        profile.fallthrough = function(ctx: any, node: any): nil
-            if not ctx.exports and taggedcalls.emptyreturn(ctx.fn.signature, version >= 8) then
-                emptyReturn(ctx, node, node.eof or node)
-                return
-            end
-            -- A module with named exports answers its export table.
-            local value = ctx.exports and taggedvalues.moduleValue(ctx, node) or ctx.emit(node, "Nil", {}, "tagged")
-            ctx.block.term = {kind = "return", value = value, edges = {}, pos = ctx.position(node.eof or node)}
+            ctx.block.term = {
+                kind = "return",
+                value = values[1] or pack,
+                values = #values > 0 and values or nil,
+                spread = pack,
+                edges = {},
+                pos = ctx.position(stat)
+            }
             ctx.block = nil
+            return
         end
-        local libraryCallOrCall: function(any, any, string?): integer?
-        -- A chunk's library call through a global: the core's own operation
-        -- while the chunk's environment holds the function the program
-        -- started with there, else a call of what it holds, as Lua resolves
-        -- a global name through its environment.
-        profile.call = function(ctx: any, node: any, expected: string?): integer?
-            if catalog(ctx).guarded[node] == nil then
-                return libraryCallOrCall(ctx, node, expected)
-            end
-            if catalog(ctx).chunkModule and graphcalls.owningAssert(node) then
-                -- The checked assertion passes through the original owner.
-                if graphcalls.spreadsLibrary(node) then
-                    local builtin = taggedvalues.guardedOriginal(ctx, node)
-                    return invoke(ctx, node, true, true, nil, nil, builtin)
-                end
-                return libraryCallOrCall(ctx, node, expected)
-            end
-            local actual = ctx.hold(taggedvalues.guardedCallee(ctx, node))
-            local original = taggedvalues.guardedOriginal(ctx, node)
-            local same = ctx.hold(ctx.emit(node, "Eq", {ctx.readHeld(actual), original}, "tagged"))
-            local result = ctx.hold(ctx.emit(node, "Nil", {}, "tagged"))
-
-            -- One way of making the call, whose value is the result.
-            local function arm(lower: function(any): integer?): function(any, any): nil
-                return function(c: any, site: any): nil
-                    local value = lower(c)
-                    if value ~= nil and c.block then
-                        c.write(result, value)
+        if #stat.exprs == 1 and not spread then
+            return returnStatement(ctx, stat)
+        end
+        refuseUnless(#stat.exprs + (spread or 1) - 1 <= 16, "a return gives at most sixteen results")
+        local held = {}
+        for index, expr in ipairs(stat.exprs) do
+            if index < #stat.exprs or not spread then
+                local value = ctx.expression(expr, "tagged")
+                if value == nil then
+                    for _, handle in ipairs(held) do
+                        ctx.release(handle)
                     end
+                    return
                 end
-            end
-
-            ctx.when(
-                node,
-                ctx.readHeld(same),
-                arm(function(c: any): integer?
-                    return libraryCallOrCall(c, node, expected)
-                end)
-            )
-            local different = ctx.emit(node, "Not", {ctx.readHeld(same)}, "tagged")
-            ctx.when(
-                node,
-                different,
-                arm(function(c: any): integer?
-                    node.chunkDynamic = true
-                    local value = invoke(c, node, true, true, nil, nil, c.readHeld(actual))
-                    node.chunkDynamic = nil
-                    return value
-                end)
-            )
-            local value = ctx.readHeld(result)
-            for _, handle in ipairs({actual, same, result}) do
-                ctx.release(handle)
-            end
-
-            return value
-        end
-        libraryCallOrCall = function(ctx: any, node: any, expected: string?): integer?
-            if node.admitName then
-                return admission(ctx, node)
-            end
-            if node.cheaderCdef and catalog(ctx).chunk then
-                return taggedforeign.header(ctx, node)
-            end
-            if node.layoutOf then
-                return taggedstructs.queryLayout(ctx, node)
-            end
-            if scalarwitness(ctx, node) then
-                return call(ctx, node, expected)
-            end
-            if node.ownershipIntrinsic then
-                local results = ownership(ctx, node, 1)
+                held[#held + 1] = ctx.hold(value)
+            else
+                local results = profile.callResults(ctx, expr, spread)
                 if results == nil then
-                    return nil
-                end
-                return results[1]
-            end
-            -- `require` of a computed name: the module the image holds by it.
-            if graph.dynamicRequire(node) then
-                need(#(node.args.exprs or {}) == 1, "require takes one module name")
-                return libraryCall(ctx, node, corelibrary.id("MODULE_REQUIRE"), node.args.exprs)
-            end
-            if node.runtimeLoader == "require" then
-                return call(ctx, node, expected)
-            end
-            -- `carray(T, n)` allocates n of struct T; T names a layout, not a
-            -- value the program reads.
-            if node.carrayElem then
-                local declared = need(
-                    taggedstructs.allocated(node.carrayElem.inferredType),
-                    "carray allocates an array of a struct"
-                )
-                local count = ctx.expression(need(node.args.exprs[2], "carray takes a count"), "tagged")
-                if count == nil then
-                    return nil
-                end
-                return taggedstructs.allocate(ctx, node, declared, count)
-            end
-            local library = graph.coreLibraryCall(node)
-            -- A library call spreading `...` where its core form cannot calls
-            -- the library function's value with that pack, as Lua does.
-            if graphcalls.spreadsLibrary(node) then
-                return invoke(ctx, node, true, true)
-            end
-            local arguments = node.args.exprs or {}
-            if library == "tostring" and arguments[1] and typeKind(arguments[1].inferredType) == "uint64" then
-                return unsignedText(ctx, node, arguments)
-            end
-            -- A format holding `%?` renders each marked value through its
-            -- own `debug` method.
-            if library == "string.format" and node.formatIntrinsic then
-                return taggedcalls.debugformat(ctx, node)
-            end
-            -- `alias(x)`, `(tostring)(x)`: a callee that can only be the
-            -- library's tostring writes a uint64 as unsigned text too. The
-            -- callee is still read, as the call would read it.
-            if library == nil and unsignedTostring(node) then
-                if ctx.expression(node.obj, "tagged") == nil then
-                    return nil
-                end
-                return unsignedText(ctx, node, arguments)
-            end
-            if library == "tostring" or library == "table.concat" then
-                return libraryCall(
-                    ctx,
-                    node,
-                    library == "tostring" and corelibrary.id("TOSTRING") or corelibrary.id("TABLE_CONCAT"),
-                    node.args.exprs or {}
-                )
-            elseif library == "assert" then
-                -- assert(v [, message]): v, its one result here, or the
-                -- message raised.
-                local count = #(node.args.exprs or {})
-                need(count >= 1 and count <= 2, "assert takes a value and an optional message")
-                return libraryCall(ctx, node, corelibrary.id("ASSERT"), node.args.exprs)
-            elseif library == "tonumber" then
-                local count = #(node.args.exprs or {})
-                need(count == 1 or count == 2, "tonumber takes a value and an optional base")
-                return libraryCall(
-                    ctx,
-                    node,
-                    count == 2 and corelibrary.id("TONUMBER_BASE") or corelibrary.id("TONUMBER"),
-                    node.args.exprs
-                )
-            elseif library == "pcall" or library == "xpcall" then
-                return invokeProtected(ctx, node, true)
-            elseif library == "error" then
-                -- error(value [, level]): a string value gets the position the
-                -- level names.
-                local count = #(node.args.exprs or {})
-                need(count >= 1 and count <= 2, "error takes a value and an optional level")
-                return libraryCall(ctx, node, corelibrary.id("ERROR"), node.args.exprs)
-            elseif library == "select" then
-                -- select over the pack: "#" reads its count at key 0.
-                -- So is a call's results, last, as an open call's pack, and
-                -- any other values, packed in order.
-                local args = node.args.exprs or {}
-                need(#args >= 1, "select takes an index")
-                local first = args[1]
-                local pooled = catalog(ctx).byNode[first]
-                if pooled and pooled.kind == "str" and pooled.bytes == "#" then
-                    local pack = taggedcalls.selectvalues(ctx, node)
-                    if pack == nil or ctx.block == nil then
-                        return nil
+                    for _, handle in ipairs(held) do
+                        ctx.release(handle)
                     end
-                    local zero = ctx.emit(node, "K", {pool(ctx, "int64", "0")}, "tagged")
-                    return ctx.emit(node, "GetIdx", {pack, zero}, "tagged") as integer
+                    return
                 end
-                local index = ctx.expression(first, "tagged")
-                if index == nil then
-                    return nil
+                for _, value in ipairs(results) do
+                    held[#held + 1] = ctx.hold(value)
                 end
-                local held = ctx.hold(index)
+            end
+        end
+        local values = {}
+        for index, handle in ipairs(held) do
+            values[index] = ctx.readHeld(handle)
+            ctx.release(handle)
+        end
+        profile.returnValues(ctx, stat, values)
+    end
+    profile.fallthrough = function(ctx: any, node: any): nil
+        if not ctx.exports and taggedcalls.emptyreturn(ctx.fn.signature) then
+            emptyReturn(ctx, node, node.eof or node)
+            return
+        end
+        -- A module with named exports answers its export table.
+        local value = ctx.exports and taggedvalues.moduleValue(ctx, node) or ctx.emit(node, "Nil", {}, "tagged")
+        ctx.block.term = {kind = "return", value = value, edges = {}, pos = ctx.position(node.eof or node)}
+        ctx.block = nil
+    end
+    local libraryCallOrCall: function(any, any, string?): integer?
+    -- A chunk's library call through a global: the core's own operation
+    -- while the chunk's environment holds the function the program
+    -- started with there, else a call of what it holds, as Lua resolves
+    -- a global name through its environment.
+    profile.call = function(ctx: any, node: any, expected: string?): integer?
+        if catalog(ctx).guarded[node] == nil then
+            return libraryCallOrCall(ctx, node, expected)
+        end
+        if catalog(ctx).chunkModule and graphcalls.owningAssert(node) then
+            -- The checked assertion passes through the original owner.
+            if graphcalls.spreadsLibrary(node) then
+                local builtin = taggedvalues.guardedOriginal(ctx, node)
+                return invoke(ctx, node, true, true, nil, nil, builtin)
+            end
+            return libraryCallOrCall(ctx, node, expected)
+        end
+        local actual = ctx.hold(taggedvalues.guardedCallee(ctx, node))
+        local original = taggedvalues.guardedOriginal(ctx, node)
+        local same = ctx.hold(ctx.emit(node, "Eq", {ctx.readHeld(actual), original}, "tagged"))
+        local result = ctx.hold(ctx.emit(node, "Nil", {}, "tagged"))
+
+        -- One way of making the call, whose value is the result.
+        local function arm(lower: function(any): integer?): function(any, any): nil
+            return function(c: any, site: any): nil
+                local value = lower(c)
+                if value ~= nil and c.block then
+                    c.write(result, value)
+                end
+            end
+        end
+
+        ctx.when(
+            node,
+            ctx.readHeld(same),
+            arm(function(c: any): integer?
+                return libraryCallOrCall(c, node, expected)
+            end)
+        )
+        local different = ctx.emit(node, "Not", {ctx.readHeld(same)}, "tagged")
+        ctx.when(
+            node,
+            different,
+            arm(function(c: any): integer?
+                node.chunkDynamic = true
+                local value = invoke(c, node, true, true, nil, nil, c.readHeld(actual))
+                node.chunkDynamic = nil
+                return value
+            end)
+        )
+        local value = ctx.readHeld(result)
+        for _, handle in ipairs({actual, same, result}) do
+            ctx.release(handle)
+        end
+
+        return value
+    end
+    libraryCallOrCall = function(ctx: any, node: any, expected: string?): integer?
+        if node.admitName then
+            return admission(ctx, node)
+        end
+        if node.cheaderCdef and catalog(ctx).chunk then
+            return taggedforeign.header(ctx, node)
+        end
+        if node.layoutOf then
+            return taggedstructs.queryLayout(ctx, node)
+        end
+        if scalarwitness(ctx, node) then
+            return call(ctx, node, expected)
+        end
+        if node.ownershipIntrinsic then
+            local results = ownership(ctx, node, 1)
+            if results == nil then
+                return nil
+            end
+            return results[1]
+        end
+        -- `require` of a computed name: the module the image holds by it.
+        if graph.dynamicRequire(node) then
+            refuseUnless(#(node.args.exprs or {}) == 1, "require takes one module name")
+            return libraryCall(ctx, node, corelibrary.id("MODULE_REQUIRE"), node.args.exprs)
+        end
+        if node.runtimeLoader == "require" then
+            return call(ctx, node, expected)
+        end
+        -- `carray(T, n)` allocates n of struct T; T names a layout, not a
+        -- value the program reads.
+        if node.carrayElem then
+            local declared = refuseUnless(
+                taggedstructs.allocated(node.carrayElem.inferredType),
+                "carray allocates an array of a struct"
+            )
+            local count = ctx.expression(refuseUnless(node.args.exprs[2], "carray takes a count"), "tagged")
+            if count == nil then
+                return nil
+            end
+            return taggedstructs.allocate(ctx, node, declared, count)
+        end
+        local library = graph.coreLibraryCall(node)
+        -- A library call spreading `...` where its core form cannot calls
+        -- the library function's value with that pack, as Lua does.
+        if graphcalls.spreadsLibrary(node) then
+            return invoke(ctx, node, true, true)
+        end
+        local arguments = node.args.exprs or {}
+        if library == "tostring" and arguments[1] and typeKind(arguments[1].inferredType) == "uint64" then
+            return unsignedText(ctx, node, arguments)
+        end
+        -- A format holding `%?` renders each marked value through its
+        -- own `debug` method.
+        if library == "string.format" and node.formatIntrinsic then
+            return taggedcalls.debugformat(ctx, node)
+        end
+        -- `alias(x)`, `(tostring)(x)`: a callee that can only be the
+        -- library's tostring writes a uint64 as unsigned text too. The
+        -- callee is still read, as the call would read it.
+        if library == nil and unsignedTostring(node) then
+            if ctx.expression(node.obj, "tagged") == nil then
+                return nil
+            end
+            return unsignedText(ctx, node, arguments)
+        end
+        if library == "tostring" or library == "table.concat" then
+            return libraryCall(
+                ctx,
+                node,
+                library == "tostring" and corelibrary.id("TOSTRING") or corelibrary.id("TABLE_CONCAT"),
+                node.args.exprs or {}
+            )
+        elseif library == "assert" then
+            -- assert(v [, message]): v, its one result here, or the
+            -- message raised.
+            local count = #(node.args.exprs or {})
+            refuseUnless(count >= 1 and count <= 2, "assert takes a value and an optional message")
+            return libraryCall(ctx, node, corelibrary.id("ASSERT"), node.args.exprs)
+        elseif library == "tonumber" then
+            local count = #(node.args.exprs or {})
+            refuseUnless(count == 1 or count == 2, "tonumber takes a value and an optional base")
+            return libraryCall(
+                ctx,
+                node,
+                count == 2 and corelibrary.id("TONUMBER_BASE") or corelibrary.id("TONUMBER"),
+                node.args.exprs
+            )
+        elseif library == "pcall" or library == "xpcall" then
+            return invokeProtected(ctx, node, true)
+        elseif library == "error" then
+            -- error(value [, level]): a string value gets the position the
+            -- level names.
+            local count = #(node.args.exprs or {})
+            refuseUnless(count >= 1 and count <= 2, "error takes a value and an optional level")
+            return libraryCall(ctx, node, corelibrary.id("ERROR"), node.args.exprs)
+        elseif library == "select" then
+            -- select over the pack: "#" reads its count at key 0.
+            -- So is a call's results, last, as an open call's pack, and
+            -- any other values, packed in order.
+            local args = node.args.exprs or {}
+            refuseUnless(#args >= 1, "select takes an index")
+            local first = args[1]
+            local pooled = catalog(ctx).byNode[first]
+            if pooled and pooled.kind == "str" and pooled.bytes == "#" then
                 local pack = taggedcalls.selectvalues(ctx, node)
                 if pack == nil or ctx.block == nil then
-                    ctx.release(held)
                     return nil
                 end
-                local value = ctx.emit(node, "LibCall", {corelibrary.id("SELECT"), pack, ctx.readHeld(held)}, "tagged")
+                local zero = ctx.emit(node, "K", {pool(ctx, "int64", "0")}, "tagged")
+                return ctx.emit(node, "GetIdx", {pack, zero}, "tagged") as integer
+            end
+            local index = ctx.expression(first, "tagged")
+            if index == nil then
+                return nil
+            end
+            local held = ctx.hold(index)
+            local pack = taggedcalls.selectvalues(ctx, node)
+            if pack == nil or ctx.block == nil then
                 ctx.release(held)
-                return value as integer
-            elseif library == "table.createset" then
-                return taggedsets.create(ctx, node, arguments)
-            elseif library == "table.pack" then
-                -- table.pack(...): a fresh table of its values, their count
-                -- as `n`, which is a named vararg's own table (PACK_NAMED).
-                local pack = taggedcalls.valuespack(ctx, node, node.args.exprs or {})
-                if pack == nil or ctx.block == nil then
-                    return nil
-                end
-                return ctx.emit(node, "LibCall", {corelibrary.id("PACK_NAMED"), pack}, "tagged") as integer
-            elseif library == "setmetatable"
-                or library == "getmetatable"
-                or library == "rawget"
-                or library == "rawset"
-            then
-                -- Metatables: __index and __newindex tables are followed by
-                -- GetIdx and SetIdx; the library calls set and read them.
-                local spec: {
-                    [string]: {integer}
-                } = {
-                    setmetatable = {corelibrary.id("SETMETATABLE"), 2},
-                    getmetatable = {corelibrary.id("GETMETATABLE"), 1},
-                    rawget = {corelibrary.id("RAWGET"), 2},
-                    rawset = {corelibrary.id("RAWSET"), 3}
-                }
-                local form: {integer} = need(spec[library as string], "metatable library call")
-                need(#(node.args.exprs or {}) == form[2], tostring(library) .. " argument count is not admitted")
-                return libraryCall(ctx, node, form[1], node.args.exprs)
-            elseif library == "string.format" then
-                return libraryCall(ctx, node, corelibrary.id("STRING_FORMAT"), node.args.exprs or {})
-            elseif library == "print" then
-                return printValues(ctx, node)
-            elseif library == "math.random" then
-                -- Without arguments a placeholder nil selects a floating draw.
-                local args = node.args.exprs or {}
-                need(#args <= 2, "math.random takes at most two arguments")
-                if #args == 0 then
-                    local none = ctx.emit(node, "Nil", {}, "tagged")
-                    return ctx.emit(node, "LibCall", {corelibrary.id("MATH_RANDOM_FLOAT"), none}, "tagged") as integer
-                end
-                return libraryCall(ctx, node, corelibrary.id("MATH_RANDOM"), args)
-            elseif library == "table.sort" then
-                -- Without a comparator the sort step compares with `<` itself.
-                local count = #(node.args.exprs or {})
-                need(count == 1 or count == 2, "table.sort takes a table and an optional comparator")
-                if count == 2 then
-                    return sortWith(ctx, node)
-                end
-                return libraryCall(ctx, node, corelibrary.id("TABLE_SORT"), node.args.exprs)
-            elseif library == "type" then
-                need(#(node.args.exprs or {}) == 1, "type takes one value")
-                return libraryCall(ctx, node, corelibrary.id("TYPE"), node.args.exprs)
-            elseif library == "os.getenv" then
-                need(#(node.args.exprs or {}) == 1, "os.getenv takes one name")
-                return libraryCall(ctx, node, corelibrary.id("OS_GETENV"), node.args.exprs)
-            elseif library == "hostcalls.collector" then
-                need(#(node.args.exprs or {}) == 1, "hostcalls.collector takes its struct word count")
-                return libraryCall(ctx, node, corelibrary.id("FOREIGN_COLLECTOR"), node.args.exprs)
-            elseif library == "os.monotonic" or library == "hostcalls.arguments" then
-                -- No arguments: a placeholder nil is the call's one value.
-                need(#(node.args.exprs or {}) == 0, tostring(library) .. " takes no arguments")
+                return nil
+            end
+            local value = ctx.emit(node, "LibCall", {corelibrary.id("SELECT"), pack, ctx.readHeld(held)}, "tagged")
+            ctx.release(held)
+            return value as integer
+        elseif library == "table.createset" then
+            return taggedsets.create(ctx, node, arguments)
+        elseif library == "table.pack" then
+            -- table.pack(...): a fresh table of its values, their count
+            -- as `n`, which is a named vararg's own table (PACK_NAMED).
+            local pack = taggedcalls.valuespack(ctx, node, node.args.exprs or {})
+            if pack == nil or ctx.block == nil then
+                return nil
+            end
+            return ctx.emit(node, "LibCall", {corelibrary.id("PACK_NAMED"), pack}, "tagged") as integer
+        elseif library == "setmetatable" or library == "getmetatable" or library == "rawget" or library == "rawset" then
+            -- Metatables: __index and __newindex tables are followed by
+            -- GetIdx and SetIdx; the library calls set and read them.
+            local spec: {
+                [string]: {integer}
+            } = {
+                setmetatable = {corelibrary.id("SETMETATABLE"), 2},
+                getmetatable = {corelibrary.id("GETMETATABLE"), 1},
+                rawget = {corelibrary.id("RAWGET"), 2},
+                rawset = {corelibrary.id("RAWSET"), 3}
+            }
+            local form: {integer} = need(spec[library as string], "metatable library call")
+            refuseUnless(#(node.args.exprs or {}) == form[2], tostring(library) .. " argument count is not admitted")
+            return libraryCall(ctx, node, form[1], node.args.exprs)
+        elseif library == "string.format" then
+            return libraryCall(ctx, node, corelibrary.id("STRING_FORMAT"), node.args.exprs or {})
+        elseif library == "print" then
+            return printValues(ctx, node)
+        elseif library == "math.random" then
+            -- Without arguments a placeholder nil selects a floating draw.
+            local args = node.args.exprs or {}
+            refuseUnless(#args <= 2, "math.random takes at most two arguments")
+            if #args == 0 then
                 local none = ctx.emit(node, "Nil", {}, "tagged")
-                local id = library == "os.monotonic" and corelibrary.id("OS_MONOTONIC")
-                    or corelibrary.id("HOST_ARGUMENTS")
-                return ctx.emit(node, "LibCall", {id, none}, "tagged") as integer
-            elseif corelibrary.operation(library) then
-                -- The file calls are one library call, the operation first.
-                local spec = need(corelibrary.operation(library), "file call")
-                local args = node.args.exprs or {}
-                need(#args == spec.arguments, tostring(library) .. " argument count is not admitted")
-                local evaluated = taggedOperands(ctx, args)
-                if evaluated == nil then
-                    return nil
-                end
-                local operation = ctx.emit(node, "K", {pool(ctx, "int64", tostring(spec.operation))}, "tagged")
-                local operands: {any} = {corelibrary.opcall(library as string), operation}
-                for _, value in ipairs(evaluated) do
-                    operands[#operands + 1] = value
-                end
-                return landed(ctx, node, ctx.emit(node, "LibCall", operands, "tagged")) as integer
-            elseif library == "collectgarbage" then
-                -- collectgarbage(opt, ...): without an option, "collect";
-                -- "param" takes a name and a value.
-                local args = node.args.exprs or {}
-                need(#args <= 3, "collectgarbage takes an option and two arguments")
-                if #args == 0 then
-                    local none = ctx.emit(node, "Nil", {}, "tagged")
-                    return landed(
-                        ctx,
-                        node,
-                        ctx.emit(node, "LibCall", {corelibrary.id("COLLECTGARBAGE"), none}, "tagged")
-                    ) as integer
-                end
-                return libraryCall(ctx, node, corelibrary.id("COLLECTGARBAGE"), args)
-            elseif coroutinepacked[library or ""] then
-                -- Kept as one value: its pack's first.
-                local pack = coroutinepack(ctx, node)
-                if pack == nil then
-                    return nil
-                end
-                local key = ctx.emit(node, "K", {pool(ctx, "int64", "1")}, "tagged")
-                return ctx.emit(node, "GetIdx", {pack, key}, "tagged") as integer
-            elseif library == "coroutine.isyieldable" then
-                need(#(node.args.exprs or {}) == 0, "coroutine.isyieldable takes no arguments")
+                return ctx.emit(node, "LibCall", {corelibrary.id("MATH_RANDOM_FLOAT"), none}, "tagged") as integer
+            end
+            return libraryCall(ctx, node, corelibrary.id("MATH_RANDOM"), args)
+        elseif library == "table.sort" then
+            -- Without a comparator the sort step compares with `<` itself.
+            local count = #(node.args.exprs or {})
+            refuseUnless(count == 1 or count == 2, "table.sort takes a table and an optional comparator")
+            if count == 2 then
+                return sortWith(ctx, node)
+            end
+            return libraryCall(ctx, node, corelibrary.id("TABLE_SORT"), node.args.exprs)
+        elseif library == "type" then
+            refuseUnless(#(node.args.exprs or {}) == 1, "type takes one value")
+            return libraryCall(ctx, node, corelibrary.id("TYPE"), node.args.exprs)
+        elseif library == "os.getenv" then
+            refuseUnless(#(node.args.exprs or {}) == 1, "os.getenv takes one name")
+            return libraryCall(ctx, node, corelibrary.id("OS_GETENV"), node.args.exprs)
+        elseif library == "hostcalls.collector" then
+            refuseUnless(#(node.args.exprs or {}) == 1, "hostcalls.collector takes its struct word count")
+            return libraryCall(ctx, node, corelibrary.id("FOREIGN_COLLECTOR"), node.args.exprs)
+        elseif library == "os.monotonic" or library == "hostcalls.arguments" then
+            -- No arguments: a placeholder nil is the call's one value.
+            refuseUnless(#(node.args.exprs or {}) == 0, tostring(library) .. " takes no arguments")
+            local none = ctx.emit(node, "Nil", {}, "tagged")
+            local id = library == "os.monotonic" and corelibrary.id("OS_MONOTONIC") or corelibrary.id("HOST_ARGUMENTS")
+            return ctx.emit(node, "LibCall", {id, none}, "tagged") as integer
+        elseif corelibrary.operation(library) then
+            -- The file calls are one library call, the operation first.
+            local spec = need(corelibrary.operation(library), "file call")
+            local args = node.args.exprs or {}
+            refuseUnless(#args == spec.arguments, tostring(library) .. " argument count is not admitted")
+            local evaluated = taggedOperands(ctx, args)
+            if evaluated == nil then
+                return nil
+            end
+            local operation = ctx.emit(node, "K", {pool(ctx, "int64", tostring(spec.operation))}, "tagged")
+            local operands: {any} = {corelibrary.opcall(library as string), operation}
+            for _, value in ipairs(evaluated) do
+                operands[#operands + 1] = value
+            end
+            return landed(ctx, node, ctx.emit(node, "LibCall", operands, "tagged")) as integer
+        elseif library == "collectgarbage" then
+            -- collectgarbage(opt, ...): without an option, "collect";
+            -- "param" takes a name and a value.
+            local args = node.args.exprs or {}
+            refuseUnless(#args <= 3, "collectgarbage takes an option and two arguments")
+            if #args == 0 then
                 local none = ctx.emit(node, "Nil", {}, "tagged")
-                return ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_ISYIELDABLE"), none}, "tagged") as integer
-            elseif library == "string.char" and #(node.args.exprs or {}) > 1 then
-                -- Several bytes: each one's string, joined in order. An
-                -- out-of-range byte is reported as the first argument.
-                local args = node.args.exprs
-                local last = args[#args]
-                need(
-                    last.kind ~= "vararg" and not graph.expandsResults(last),
-                    "string.char cannot spread its last argument yet"
-                )
-                local operands = taggedOperands(ctx, args)
-                if operands == nil then
-                    return nil
-                end
-                local held = {}
-                for index, value in ipairs(operands) do
-                    held[index] = ctx.hold(value)
-                end
-                local text: any = nil
-                for index = 1, #held do
-                    local byte = landed(
-                        ctx,
-                        node,
-                        ctx.emit(node, "LibCall", {corelibrary.id("STRING_CHAR"), ctx.readHeld(held[index])}, "tagged")
-                    )
-                    if byte ~= nil and ctx.block ~= nil and text ~= nil then
-                        local before = text
-                        byte = landed(
-                            ctx,
-                            node,
-                            ctx.emit(node, "LibCall", {corelibrary.id("CONCAT2"), ctx.readHeld(before), byte}, "tagged")
-                        )
-                        ctx.release(before)
-                        text = nil
-                    end
-                    if byte == nil or ctx.block == nil then
-                        if text ~= nil then
-                            ctx.release(text)
-                        end
-                        for previous = #held, 1, -1 do
-                            ctx.release(held[previous])
-                        end
-                        return nil
-                    end
-                    text = ctx.hold(byte)
-                end
-                local result = ctx.readHeld(text)
-                ctx.release(text)
-                for index = #held, 1, -1 do
-                    ctx.release(held[index])
-                end
-                return result as integer
-            elseif library == "coroutine.create" and #(node.args.exprs or {}) > 1 then
-                -- create(f, ...): the arguments after f bound, as one pack.
-                local args = node.args.exprs
-                local body = ctx.expression(args[1], "tagged")
-                if body == nil then
-                    return nil
-                end
-                local held = ctx.hold(body)
-                local rest = {}
-                for index = 2, #args do
-                    rest[#rest + 1] = args[index]
-                end
-                local pack = valuespack(ctx, node, rest)
-                if pack == nil then
-                    ctx.release(held)
-                    return nil
-                end
-                local value = ctx.readHeld(held)
-                ctx.release(held)
                 return landed(
                     ctx,
                     node,
-                    ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_CREATE"), value, pack}, "tagged")
+                    ctx.emit(node, "LibCall", {corelibrary.id("COLLECTGARBAGE"), none}, "tagged")
                 ) as integer
-            elseif stringSpec(library) then
-                local spec: {integer} = need(stringSpec(library), "string library call")
-                local count = #(node.args.exprs or {})
-                need(count >= spec[2] and count <= spec[3], tostring(library) .. " argument count is not admitted")
-                return libraryCall(ctx, node, spec[1], node.args.exprs)
-            elseif library == "math.floor" then
-                need(#(node.args.exprs or {}) == 1, "math.floor takes one number")
-                local operand = ctx.expression(node.args.exprs[1], "tagged")
-                if operand == nil then
-                    return nil
-                end
-                return ctx.emit(node, "MathFloor", {operand}, "tagged") as integer
             end
-            need(expected == nil or expected == "tagged", "call requires tagged destination")
-
-            return invoke(ctx, node, true, true)
-        end
-        -- s:format(...) on a checked string.
-        profile.methodCall = function(ctx: any, node: any, expected: string?): integer?
-            need(expected == nil or expected == "tagged", "method call requires tagged destination")
-            -- `("%?"):format(v)`, which would otherwise call the string's
-            -- format method as it runs.
-            if node.formatIntrinsic then
-                return taggedcalls.debugformat(ctx, node)
+            return libraryCall(ctx, node, corelibrary.id("COLLECTGARBAGE"), args)
+        elseif coroutinepacked[library or ""] then
+            -- Kept as one value: its pack's first.
+            local pack = coroutinepack(ctx, node)
+            if pack == nil then
+                return nil
             end
-            local site = catalog(ctx).callByNode[node]
-            if site and site.method then
-                return invokeMethod(ctx, node, true)
-            end
-            local library = graph.coreLibraryCall(node)
-            -- A thread's methods (`co:resume(x)`) are the coroutine library's.
-            if coroutinepacked[library or ""] then
-                local pack = coroutinepack(ctx, node)
-                if pack == nil then
-                    return nil
-                end
-                local key = ctx.emit(node, "K", {pool(ctx, "int64", "1")}, "tagged")
-                return ctx.emit(node, "GetIdx", {pack, key}, "tagged") as integer
-            end
-            need(
-                library == "string.format" or stringSpec(library) ~= nil,
-                "only string library method calls are admitted"
+            local key = ctx.emit(node, "K", {pool(ctx, "int64", "1")}, "tagged")
+            return ctx.emit(node, "GetIdx", {pack, key}, "tagged") as integer
+        elseif library == "coroutine.isyieldable" then
+            refuseUnless(#(node.args.exprs or {}) == 0, "coroutine.isyieldable takes no arguments")
+            local none = ctx.emit(node, "Nil", {}, "tagged")
+            return ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_ISYIELDABLE"), none}, "tagged") as integer
+        elseif library == "string.char" and #(node.args.exprs or {}) > 1 then
+            -- Several bytes: each one's string, joined in order. An
+            -- out-of-range byte is reported as the first argument.
+            local args = node.args.exprs
+            local last = args[#args]
+            refuseUnless(
+                last.kind ~= "vararg" and not graph.expandsResults(last),
+                "string.char cannot spread its last argument yet"
             )
-            local arguments = {node.obj}
-            for _, argument in ipairs(node.args.exprs or {}) do
-                arguments[#arguments + 1] = argument
+            local operands = taggedOperands(ctx, args)
+            if operands == nil then
+                return nil
             end
-            if library == "string.format" then
-                return libraryCall(ctx, node, corelibrary.id("STRING_FORMAT"), arguments)
+            local held = {}
+            for index, value in ipairs(operands) do
+                held[index] = ctx.hold(value)
             end
-            local spec: {integer} = need(stringSpec(library), "string library call")
-            need(
-                #arguments >= spec[2] and #arguments <= spec[3],
-                tostring(library) .. " argument count is not admitted"
-            )
-
-            return libraryCall(ctx, node, spec[1], arguments)
-        end
-        profile.statementCall = function(ctx: any, node: any): nil
-            local site = catalog(ctx).callByNode[node]
-            if catalog(ctx).logSites[node] ~= nil then
-                logSite(ctx, node)
-            elseif node.kind == "safeCall" then
-                taggedcalls.safeinvoke(ctx, node, false)
-            elseif node.layoutOf
-                or graph.dynamicRequire(node)
-                or node.ownershipIntrinsic
-                or scalarwitness(ctx, node)
-            then
-                profile.call(ctx, node, nil)
-            elseif node.runtimeLoader == "require" then
-                statementCall(ctx, node)
-            elseif node.kind == "methodCall" and node.formatIntrinsic then
-                profile.methodCall(ctx, node, nil)
-            elseif node.kind == "methodCall" and site and site.method then
-                invokeMethod(ctx, node, false)
-            elseif node.kind == "methodCall" and coroutinepacked[graph.coreLibraryCall(node) or ""] then
-                profile.methodCall(ctx, node, nil)
-            elseif graph.coreLibraryCall(node) == "pcall" or graph.coreLibraryCall(node) == "xpcall" then
-                invokeProtected(ctx, node, false)
-            elseif node.kind == "call" and graph.coreLibraryCall(node) ~= nil then
-                -- error, setmetatable and the other library calls made for
-                -- their effect.
-                profile.call(ctx, node, nil)
-            else
-                invoke(ctx, node, false, true)
-            end
-        end
-        profile.unary = function(ctx: any, node: any, expected: string?): integer?
-            if node.fixedArithmetic then
-                return taggedstatements.scalar(ctx, node, node.fixedArithmetic, {node.operand})
-            elseif node.op
-                and node.op.text == "~"
-                and typeKind(node.inferredType) == "int32"
-                and node.fixedWidthEstablished
-                and node.fixedWidthEstablished.int32
-            then
-                return taggedstatements.scalar(ctx, node, "i32.notBits", {node.operand})
-            end
-            if node.op and (node.op.kind or node.op.text) == "not" then
-                need(expected == nil or expected == "tagged", "negation requires tagged destination")
-                local operand = ctx.expression(node.operand, "tagged")
-                if operand == nil then
-                    return nil
-                end
-                return ctx.emit(node, "Not", {operand}, "tagged") as integer
-            end
-            if node.op and node.op.text == "#" then
-                need(expected == nil or expected == "tagged", "length requires tagged destination")
-                local operand = ctx.expression(node.operand, "tagged")
-                if operand == nil then
-                    return nil
-                end
-                local view = indexedviews.describe(node.operand.inferredType)
-                local marked = node.indexedLength
-                if marked ~= nil or view ~= nil then
-                    indexedaccess.descriptor(
-                        node.operand,
-                        marked,
-                        "indexed length lacks its checked sealed view descriptor"
+            local text: any = nil
+            for index = 1, #held do
+                local byte = landed(
+                    ctx,
+                    node,
+                    ctx.emit(node, "LibCall", {corelibrary.id("STRING_CHAR"), ctx.readHeld(held[index])}, "tagged")
+                )
+                if byte ~= nil and ctx.block ~= nil and text ~= nil then
+                    local before = text
+                    byte = landed(
+                        ctx,
+                        node,
+                        ctx.emit(node, "LibCall", {corelibrary.id("CONCAT2"), ctx.readHeld(before), byte}, "tagged")
                     )
-                    local slot = fieldSlot(ctx, node.operand.inferredType, "count")
-                    need(
-                        slot ~= nil or keyedByName((view as indexedviews.Descriptor).nominal),
-                        "indexed length count layout is unavailable"
-                    )
-                    local origin = recordOrigin(node.operand.inferredType)
-                    local key = slot ~= nil and origin ~= nil and taggedvalues.slotKey(ctx, node, origin, "count")
-                        or ctx.emit(node, "K", {pool(ctx, "str", "count")}, "tagged")
-                    return ctx.emit(node, "GetIdx", {operand, key}, "tagged") as integer
+                    ctx.release(before)
+                    text = nil
                 end
-                return ctx.emit(node, "Len", {operand}, "tagged") as integer
-            end
-            -- `-x` as `x * -1`, which is Lua's negation for both kinds: it
-            -- flips a float's sign (so -0.0 survives) and wraps an integer.
-            if node.op and node.op.text == "-" and catalog(ctx).byNode[node] == nil then
-                need(expected == nil or expected == "tagged", "negation requires tagged destination")
-                local operand = ctx.expression(node.operand, "tagged")
-                if operand == nil then
+                if byte == nil or ctx.block == nil then
+                    if text ~= nil then
+                        ctx.release(text)
+                    end
+                    for previous = #held, 1, -1 do
+                        ctx.release(held[previous])
+                    end
                     return nil
                 end
-                -- An operand not known to be a number may be a table with
-                -- __unm, which the library call tries first.
-                local kind = typeKind(node.operand.inferredType)
-                if kind ~= "number" and kind ~= "float64" and kind ~= "int64" then
-                    return ctx.emit(node, "LibCall", {corelibrary.id("UNM"), operand}, "tagged") as integer
-                end
-                local held = ctx.hold(operand)
-                local minusOne = ctx.emit(node, "K", {pool(ctx, "int64", "-1")}, "tagged")
-                operand = ctx.readHeld(held)
+                text = ctx.hold(byte)
+            end
+            local result = ctx.readHeld(text)
+            ctx.release(text)
+            for index = #held, 1, -1 do
+                ctx.release(held[index])
+            end
+            return result as integer
+        elseif library == "coroutine.create" and #(node.args.exprs or {}) > 1 then
+            -- create(f, ...): the arguments after f bound, as one pack.
+            local args = node.args.exprs
+            local body = ctx.expression(args[1], "tagged")
+            if body == nil then
+                return nil
+            end
+            local held = ctx.hold(body)
+            local rest = {}
+            for index = 2, #args do
+                rest[#rest + 1] = args[index]
+            end
+            local pack = valuespack(ctx, node, rest)
+            if pack == nil then
                 ctx.release(held)
-                return ctx.emit(node, "Mul", {operand, minusOne}, "tagged") as integer
+                return nil
             end
-
-            -- `~x`, a core library call (guestnumbers).
-            if node.op and node.op.text == "~" and catalog(ctx).byNode[node] == nil then
-                need(expected == nil or expected == "tagged", "bitwise not requires tagged destination")
-                return libraryCall(ctx, node, corelibrary.id("BNOT"), {node.operand})
+            local value = ctx.readHeld(held)
+            ctx.release(held)
+            return landed(
+                ctx,
+                node,
+                ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_CREATE"), value, pack}, "tagged")
+            ) as integer
+        elseif stringSpec(library) then
+            local spec: {integer} = need(stringSpec(library), "string library call")
+            local count = #(node.args.exprs or {})
+            refuseUnless(count >= spec[2] and count <= spec[3], tostring(library) .. " argument count is not admitted")
+            return libraryCall(ctx, node, spec[1], node.args.exprs)
+        elseif library == "math.floor" then
+            refuseUnless(#(node.args.exprs or {}) == 1, "math.floor takes one number")
+            local operand = ctx.expression(node.args.exprs[1], "tagged")
+            if operand == nil then
+                return nil
             end
+            return ctx.emit(node, "MathFloor", {operand}, "tagged") as integer
+        end
+        need(expected == nil or expected == "tagged", "call requires tagged destination")
 
-            return unary(ctx, node, expected)
+        return invoke(ctx, node, true, true)
+    end
+    -- s:format(...) on a checked string.
+    profile.methodCall = function(ctx: any, node: any, expected: string?): integer?
+        need(expected == nil or expected == "tagged", "method call requires tagged destination")
+        -- `("%?"):format(v)`, which would otherwise call the string's
+        -- format method as it runs.
+        if node.formatIntrinsic then
+            return taggedcalls.debugformat(ctx, node)
+        end
+        local site = catalog(ctx).callByNode[node]
+        if site and site.method then
+            return invokeMethod(ctx, node, true)
+        end
+        local library = graph.coreLibraryCall(node)
+        -- A thread's methods (`co:resume(x)`) are the coroutine library's.
+        if coroutinepacked[library or ""] then
+            local pack = coroutinepack(ctx, node)
+            if pack == nil then
+                return nil
+            end
+            local key = ctx.emit(node, "K", {pool(ctx, "int64", "1")}, "tagged")
+            return ctx.emit(node, "GetIdx", {pack, key}, "tagged") as integer
+        end
+        refuseUnless(
+            library == "string.format" or stringSpec(library) ~= nil,
+            "only string library method calls are admitted"
+        )
+        local arguments = {node.obj}
+        for _, argument in ipairs(node.args.exprs or {}) do
+            arguments[#arguments + 1] = argument
+        end
+        if library == "string.format" then
+            return libraryCall(ctx, node, corelibrary.id("STRING_FORMAT"), arguments)
+        end
+        local spec: {integer} = need(stringSpec(library), "string library call")
+        refuseUnless(
+            #arguments >= spec[2] and #arguments <= spec[3],
+            tostring(library) .. " argument count is not admitted"
+        )
+
+        return libraryCall(ctx, node, spec[1], arguments)
+    end
+    profile.statementCall = function(ctx: any, node: any): nil
+        local site = catalog(ctx).callByNode[node]
+        if catalog(ctx).logSites[node] ~= nil then
+            logSite(ctx, node)
+        elseif node.kind == "safeCall" then
+            taggedcalls.safeinvoke(ctx, node, false)
+        elseif node.layoutOf or graph.dynamicRequire(node) or node.ownershipIntrinsic or scalarwitness(ctx, node) then
+            profile.call(ctx, node, nil)
+        elseif node.runtimeLoader == "require" then
+            statementCall(ctx, node)
+        elseif node.kind == "methodCall" and node.formatIntrinsic then
+            profile.methodCall(ctx, node, nil)
+        elseif node.kind == "methodCall" and site and site.method then
+            invokeMethod(ctx, node, false)
+        elseif node.kind == "methodCall" and coroutinepacked[graph.coreLibraryCall(node) or ""] then
+            profile.methodCall(ctx, node, nil)
+        elseif graph.coreLibraryCall(node) == "pcall" or graph.coreLibraryCall(node) == "xpcall" then
+            invokeProtected(ctx, node, false)
+        elseif node.kind == "call" and graph.coreLibraryCall(node) ~= nil then
+            -- error, setmetatable and the other library calls made for
+            -- their effect.
+            profile.call(ctx, node, nil)
+        else
+            invoke(ctx, node, false, true)
         end
     end
-
-    if version >= 8 then
-        profile.finish = function(ctx: any): nil
-            local g = ctx.g
-            need(
-                g.native == nil and g.exactTypes == nil and g.nativePhysical == nil,
-                "transport compaction requires a tagged source graph"
-            )
-            for _, kind in ipairs(g.types) do
-                need(kind == "v", "transport compaction requires tagged values")
-            end
-            need(g.counts.i == 0 and g.counts.f == 0 and g.counts.x == 0, "tagged graph has physical slot hints")
-            -- The frontend verified the original graph. Remove only unused
-            -- transport, then compact hints before the core's bounded copy.
-            compactTagged(g)
-            if ctx.hasSetUnion then
-                setownership.apply(g)
-            end
-            graph.verify(g)
-            if ctx.hasRecordConstruction then
-                localrecord.analyze(g, catalog(ctx), eliminateRecords ~= false)
-                local decisions = localrecord.decisions(g)
-                local rewrites: any = nil
-                local flow: any = nil
-                if eliminateRecords ~= false then
-                    rewrites, decisions, flow = recordscalars.plan(g, decisions)
-                end
-                local reused = #decisions > 1 and constructionreuse.apply(g, decisions)
-                if rewrites or flow then
-                    recordscalars.apply(g, rewrites, flow)
-                    compactTagged(g)
-                end
-                if rewrites or flow or reused then
-                    graph.verify(g)
-                end
-            end
+    profile.unary = function(ctx: any, node: any, expected: string?): integer?
+        if node.fixedArithmetic then
+            return taggedstatements.scalar(ctx, node, node.fixedArithmetic, {node.operand})
+        elseif node.op
+            and node.op.text == "~"
+            and typeKind(node.inferredType) == "int32"
+            and node.fixedWidthEstablished
+            and node.fixedWidthEstablished.int32
+        then
+            return taggedstatements.scalar(ctx, node, "i32.notBits", {node.operand})
         end
-        local withCleanup: any = nil
-        profile.forOwner = function(p: any, owner: any): any
-            -- Plain Lua chunks have no checked ownership. A checked Nupp
-            -- module instance keeps the same cleanups as a linked module.
-            if (p.chunk and not p.chunkModule) or not (p.cleanupOwners and p.cleanupOwners[owner.id]) then
-                return profile
+        if node.op and (node.op.kind or node.op.text) == "not" then
+            need(expected == nil or expected == "tagged", "negation requires tagged destination")
+            local operand = ctx.expression(node.operand, "tagged")
+            if operand == nil then
+                return nil
             end
-            withCleanup = withCleanup or cleanupProfile(profile)
-
-            return withCleanup
+            return ctx.emit(node, "Not", {operand}, "tagged") as integer
         end
-        laneOperations(profile)
-        columnarOperations(profile)
+        if node.op and node.op.text == "#" then
+            need(expected == nil or expected == "tagged", "length requires tagged destination")
+            local operand = ctx.expression(node.operand, "tagged")
+            if operand == nil then
+                return nil
+            end
+            local view = indexedviews.describe(node.operand.inferredType)
+            local marked = node.indexedLength
+            if marked ~= nil or view ~= nil then
+                indexedaccess.descriptor(
+                    node.operand,
+                    marked,
+                    "indexed length lacks its checked sealed view descriptor"
+                )
+                local slot = fieldSlot(ctx, node.operand.inferredType, "count")
+                need(
+                    slot ~= nil or keyedByName((view as indexedviews.Descriptor).nominal),
+                    "indexed length count layout is unavailable"
+                )
+                local origin = recordOrigin(node.operand.inferredType)
+                local key = slot ~= nil and origin ~= nil and taggedvalues.slotKey(ctx, node, origin, "count")
+                    or ctx.emit(node, "K", {pool(ctx, "str", "count")}, "tagged")
+                return ctx.emit(node, "GetIdx", {operand, key}, "tagged") as integer
+            end
+            return ctx.emit(node, "Len", {operand}, "tagged") as integer
+        end
+        -- `-x` as `x * -1`, which is Lua's negation for both kinds: it
+        -- flips a float's sign (so -0.0 survives) and wraps an integer.
+        if node.op and node.op.text == "-" and catalog(ctx).byNode[node] == nil then
+            need(expected == nil or expected == "tagged", "negation requires tagged destination")
+            local operand = ctx.expression(node.operand, "tagged")
+            if operand == nil then
+                return nil
+            end
+            -- An operand not known to be a number may be a table with
+            -- __unm, which the library call tries first.
+            local kind = typeKind(node.operand.inferredType)
+            if kind ~= "number" and kind ~= "float64" and kind ~= "int64" then
+                return ctx.emit(node, "LibCall", {corelibrary.id("UNM"), operand}, "tagged") as integer
+            end
+            local held = ctx.hold(operand)
+            local minusOne = ctx.emit(node, "K", {pool(ctx, "int64", "-1")}, "tagged")
+            operand = ctx.readHeld(held)
+            ctx.release(held)
+            return ctx.emit(node, "Mul", {operand, minusOne}, "tagged") as integer
+        end
+
+        -- `~x`, a core library call (guestnumbers).
+        if node.op and node.op.text == "~" and catalog(ctx).byNode[node] == nil then
+            need(expected == nil or expected == "tagged", "bitwise not requires tagged destination")
+            return libraryCall(ctx, node, corelibrary.id("BNOT"), {node.operand})
+        end
+
+        return unary(ctx, node, expected)
     end
+    profile.finish = function(ctx: any): nil
+        local g = ctx.g
+        need(
+            g.native == nil and g.exactTypes == nil and g.nativePhysical == nil,
+            "transport compaction requires a tagged source graph"
+        )
+        for _, kind in ipairs(g.types) do
+            need(kind == "v", "transport compaction requires tagged values")
+        end
+        need(g.counts.i == 0 and g.counts.f == 0 and g.counts.x == 0, "tagged graph has physical slot hints")
+        -- The frontend verified the original graph. Remove only unused
+        -- transport, then compact hints before the core's bounded copy.
+        compactTagged(g)
+        if ctx.hasSetUnion then
+            setownership.apply(g)
+        end
+        graph.verify(g)
+        if ctx.hasRecordConstruction then
+            localrecord.analyze(g, catalog(ctx), not keepRecords)
+            local decisions = localrecord.decisions(g)
+            local rewrites: any = nil
+            local flow: any = nil
+            if not keepRecords then
+                rewrites, decisions, flow = recordscalars.plan(g, decisions)
+            end
+            local reused = #decisions > 1 and constructionreuse.apply(g, decisions)
+            if rewrites or flow then
+                recordscalars.apply(g, rewrites, flow)
+                compactTagged(g)
+            end
+            if rewrites or flow or reused then
+                graph.verify(g)
+            end
+        end
+    end
+    local withCleanup: any = nil
+    profile.forOwner = function(p: any, owner: any): any
+        -- Plain Lua chunks have no checked ownership. A checked Nupp
+        -- module instance keeps the same cleanups as a linked module.
+        if (p.chunk and not p.chunkModule) or not (p.cleanupOwners and p.cleanupOwners[owner.id]) then
+            return profile
+        end
+        withCleanup = withCleanup or cleanupProfile(profile)
+
+        return withCleanup
+    end
+    laneOperations(profile)
+    columnarOperations(profile)
 
     return profile
 end
@@ -3177,7 +3018,7 @@ export function exportStatement(ctx: any, stat: any): nil
 end
 
 export function returnStatement(ctx: any, stat: any): nil
-    need(#stat.exprs <= 1, "multiple results are unsupported")
+    refuseUnless(#stat.exprs <= 1, "multiple results are unsupported")
     local value = stat.exprs[1] and ctx.expression(stat.exprs[1], "tagged") or nil
     ctx.block.term = {kind = "return", value = value, edges = {}, pos = ctx.position(stat)}
     ctx.block = nil

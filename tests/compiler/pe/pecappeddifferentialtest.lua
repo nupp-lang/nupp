@@ -1,8 +1,7 @@
--- The differential with no skip list (differential.lua): each chunk and
--- module instance of differentialcases.lua through `functiongraph`, as
--- `nupp run` runs it, and routed, as the build runs it; and each generated
--- program under each option set, compiled by the graph stage and run on the
--- interpreter, on arm64, the one host the graph stage runs on.
+-- The differential with no skip list (differential.lua): each chunk and module instance
+-- of differentialcases.lua, held to what Lua answers for it; and each generated program
+-- under each option set, compiled by the graph stage and run on the interpreter, on
+-- arm64, the one host the graph stage runs on.
 --
 -- An ordinary suite run, with none of the settings below, runs the chunks
 -- and module instances for 10 s. CI's Differential job runs every kind,
@@ -15,62 +14,19 @@
 local test = require("assert")
 local paths = require("helpers.paths")
 local scratchdir = require("helpers.scratchdir")
-local tagged = require("nupp.compiler.vm.taggedprofile")
-local route = require("nupp.compiler.pe.route")
 local M = {}
 
 local HERE = paths.tests .. "/compiler/pe/"
 local cases = dofile(HERE .. "differentialcases.lua")
 local differential = dofile(HERE .. "differential.lua")
 local skips = dofile(HERE .. "differentialskips.lua")
-local VERSION = cases.VERSION
 
-local function chunkCase(case)
+-- The case that runs `case` by `run` and holds it to its expected answer.
+local function answers(case, run)
     return function()
-        local lowered = cases.ran(case, cases.bytes(case, tagged.forVersion(VERSION)))
-        if not lowered:find("^boolean:true") then
-            return "functiongraph raised: " .. lowered
-        elseif case.expected and lowered ~= case.expected then
-            return "functiongraph answers " .. lowered .. " for " .. case.expected
-        end
-        local routed = cases.ran(case, cases.bytes(case, route.profile(tagged.forVersion(VERSION))))
-        if routed ~= lowered then
-            return "routed answers " .. routed .. " where functiongraph answers " .. lowered
-        end
-    end
-end
-
-local function moduleCase(case)
-    return function()
-        local problems = {}
-        local plain = cases.moduleRan(case, tagged.forVersion(VERSION))
-        if plain ~= case.expected then
-            problems[#problems + 1] = "functiongraph answers " .. plain .. " for " .. case.expected
-        end
-        local fell = {}
-        local routed = cases.moduleRan(case, route.profile(tagged.forVersion(VERSION)), fell)
-        if routed ~= case.expected then
-            problems[#problems + 1] = "routed answers " .. routed .. " for " .. case.expected
-        end
-        local met = {}
-        for _, owner in ipairs(fell) do
-            local said = false
-            for at, pattern in ipairs(case.falls or {}) do
-                if owner.why:find(pattern, 1, true) then
-                    said, met[at] = true, true
-                end
-            end
-            if not said then
-                problems[#problems + 1] = "functiongraph built " .. owner.name .. ": " .. owner.why
-            end
-        end
-        for at, pattern in ipairs(case.falls or {}) do
-            if not met[at] then
-                problems[#problems + 1] = "no owner fell for: " .. pattern
-            end
-        end
-        if #problems > 0 then
-            return table.concat(problems, "; ")
+        local answer = run(case)
+        if answer ~= case.expected then
+            return "answers " .. answer .. " for " .. case.expected
         end
     end
 end
@@ -153,14 +109,13 @@ local function readLines(path)
     return out
 end
 
--- base-passes: it holds two lowerings to each other, which agree on this base
 function M.everyCaseAgreesWithinTheCap()
     local all = {}
     for _, case in ipairs(cases.CHUNKS) do
-        all[#all + 1] = {id = "chunk:" .. case.name, kind = "chunk", run = chunkCase(case)}
+        all[#all + 1] = {id = "chunk:" .. case.name, kind = "chunk", run = answers(case, cases.ran)}
     end
     for _, case in ipairs(cases.MODULES) do
-        all[#all + 1] = {id = "module:" .. case.name, kind = "module", run = moduleCase(case)}
+        all[#all + 1] = {id = "module:" .. case.name, kind = "module", run = answers(case, cases.moduleRan)}
     end
     -- An ordinary suite run, with none of the settings, takes the chunks and
     -- module instances alone: pegraphstagetest runs the graph-stage
@@ -231,7 +186,7 @@ end
 -- base-passes: it tests the differential's own order, which lives in tests/
 function M.theCapRunsTouchedAreasFirstAndListsWhatItDidNotReach()
     test.eq(next(differential.touched({"src/nupp/compiler/s0/nativegraph.nupp"})), "graphstage")
-    local touched = differential.touched({"src/nupp/compiler/vm/functiongraph.nupp", "docs/x.md"})
+    local touched = differential.touched({"src/nupp/compiler/vm/taggedprofile.nupp", "docs/x.md"})
     test(touched.chunk and touched.module and not touched.graphstage)
     local all = fakes({"graphstage:a:1", "graphstage:a:2", "chunk:x", "module:y", "graphstage:a:3"})
     local ordered = differential.order(all, {chunk = true, module = true}, "abc")
@@ -266,7 +221,7 @@ end
 -- base-passes: it tests the differential's own skip rules, which live in tests/
 function M.aSkipNeedsAReasonAndFailsOnceItsCasePasses()
     local all = fakes({"chunk:bad", "chunk:good", "module:fine"})
-    local report = differential.run(all, {skips = {["chunk:bad"] = "routed loses the sign"}})
+    local report = differential.run(all, {skips = {["chunk:bad"] = "loses the sign"}})
     test.eq(#report.failures, 0, table.concat(report.failures, "\n"))
     test.eq(report.skippedFailing[1], "chunk:bad: differs")
     report = differential.run(all, {skips = {["chunk:good"] = "flaky once"}})
