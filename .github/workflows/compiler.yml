@@ -1460,23 +1460,8 @@ jobs:
           --part ${{ matrix.shard }}/${{ matrix.shards }} --jobs ${{ matrix.jobs }}
           ${{ matrix.select }}
 
-      # A leg that failed saves what it compiled too: a selection is keyed by
-      # its inputs and kept before its program runs, so a failing check says
-      # nothing against it. An entry is renamed into place whole and sealed, so
-      # a harness its watchdog killed leaves at most an aside file, dropped here.
-      - name: Drop unfinished guest selections
-        if: ${{ !cancelled() && matrix.kind == 'core' }}
-        shell: bash
-        run: |
-          mkdir -p ~/.cache/nupp/programs
-          find ~/.cache/nupp/programs -name '.part-*' -type f -delete
-          du -sh ~/.cache/nupp/programs
-
       - name: Save compiled macOS guest selections
-        if: >-
-          ${{ !cancelled() && matrix.kind == 'core'
-          && steps.guest-selections.outcome == 'success'
-          && steps.guest-selections.outputs.cache-hit != 'true' }}
+        if: matrix.kind == 'core' && steps.guest-selections.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
