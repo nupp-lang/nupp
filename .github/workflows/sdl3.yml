@@ -1,9 +1,10 @@
 name: SDL3
 # Builds the Linux SDL3 library from the pinned source archive, and checks that
-# the pinned Windows, macOS and Linux libraries install. Publishing is a
-# manual dispatch with `publish` set: it attaches the two Linux archives to a
-# pre-release of this repository, and the pins file then names their URL and
-# digest.
+# the pinned Windows, macOS and Linux libraries install. The conformance jobs
+# hold the SDL3 bindings to the pinned headers and run the device suites
+# against the library on each system. Publishing is a manual dispatch with
+# `publish` set: it attaches the two Linux archives to a pre-release of this
+# repository, and the pins file then names their URL and digest.
 on:
   workflow_dispatch:
     inputs:
@@ -24,6 +25,13 @@ on:
       - 'scripts/sdl3.pins.json'
       - 'notices/SDL3-LICENSE.txt'
       - 'tests/tools/toolchain/sdl3pintest.py'
+      - '.github/scripts/test-sdl3-conformance.py'
+      - 'native/corebridge/main.c'
+      - 'tests/groups.lua'
+      - 'src/nupp/runtime/provider/sdl.nupp'
+      - 'src/nupp/runtime/provider/sdlruntime.nupp'
+      - 'tests/fixtures/sdl3/**'
+      - 'tests/stdlib/io/device/**'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: *inputs
@@ -103,6 +111,64 @@ jobs:
           name: sdl3-${{ matrix.target }}
           path: ${{ runner.temp }}/out/*
           if-no-files-found: error
+
+  conformance:
+    name: SDL3 conformance / ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Linux arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu}
+          - {name: Windows x64, runner: windows-2022, target: x86_64-pc-windows-msvc}
+          - {name: macOS arm64, runner: macos-15, target: aarch64-apple-darwin}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Prepare the native compiler
+        uses: ./.github/actions/prepare
+
+      # Until the Linux library is published and pinned, the job builds it from
+      # the pinned source archive, as the linux job does.
+      - name: Build the Linux library from the pinned source archive
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config binutils \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libgl-dev libgles-dev \
+            libdrm-dev libgbm-dev libudev-dev libdbus-1-dev libasound2-dev libpulse-dev libpipewire-0.3-dev
+          url=$(python3 -c "import json; print(json.load(open('scripts/sdl3.pins.json'))['source']['url'])")
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/source.tar.gz" "$url"
+          python3 scripts/sdl3-linux-build ${{ matrix.target }} --source-archive "$RUNNER_TEMP/source.tar.gz" \
+            --work "$RUNNER_TEMP/work" --output "$RUNNER_TEMP/out"
+          printf 'SDL3_ARCHIVE=%s\n' "$(ls "$RUNNER_TEMP"/out/*.zip)" >> "$GITHUB_ENV"
+
+      - name: Name the Windows test shells
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          bash_path=$(command -v bash)
+          sh_path=$(dirname "$bash_path")/sh.exe
+          test -f "$sh_path"
+          {
+            echo "NUPP_TEST_BASH=$(cygpath -w "$bash_path")"
+            echo "NUPP_TEST_SH=$(cygpath -w "$sh_path")"
+          } >> "$GITHUB_ENV"
+
+      - name: Hold the bindings to the pinned headers and run the device suites
+        shell: bash
+        run: python3 .github/scripts/test-sdl3-conformance.py ${SDL3_ARCHIVE:+--archive "$SDL3_ARCHIVE"}
+
+      - name: Upload the conformance receipt
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v5
+        with:
+          name: sdl3-conformance-${{ matrix.target }}
+          path: build/sdl3-conformance/*.json
+          if-no-files-found: warn
 
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish && inputs.release_tag != '' && github.ref == 'refs/heads/core-dev'
