@@ -56,10 +56,8 @@ Times today, from merge queue run
 The `Differential` test step took 261 to 409 s in the six runs measured
 on 2026-12-15. Its graph-stage programs also run in `pegraphstagetest`,
 and its chunks and module instances in `pechunktest`, so it repeats them.
-Both of the latter compare against `functiongraph`, which
-`derived-aot-delete` in the
-[partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#tasks)
-removes. The random programs below replace the job.
+Both of the latter hold each program to its recorded answer. The random
+programs below replace the job.
 
 ### What has to be true first
 
