@@ -1,0 +1,21 @@
+-- Checks a guest project, packages, and checks it again: the second binds the
+-- libraries beside its bundle, and the first does not. Prints "done".
+local fs = require("nupp.compiler.fs")
+local guestbuild = require("nupp.core.guestbuild")
+
+local root = os.tmpname()
+os.remove(root)
+local ok, problem = pcall(function()
+    assert(fs.writeFile(root .. "/src/only.nupp", "return 1\n"))
+    local before = guestbuild.checkedProject(root, true)
+    assert(before.env.config._nativeLibraryBindings == nil, "an unpackaged project has packaged bindings")
+    guestbuild.packageLibraries()
+    local after = guestbuild.checkedProject(root, true)
+    assert(after ~= before, "the package reuses the project checked before it")
+    assert(after.env.config._nativeLibraryBindings ~= nil, "the package binds no library beside itself")
+    guestbuild.packageLibraries()
+    assert(guestbuild.checkedProject(root, true) == after, "packaging twice drops the packaged project")
+end)
+os.remove(root, true)
+assert(ok, problem)
+print("done")

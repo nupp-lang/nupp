@@ -39,29 +39,16 @@ function M.resolvesTheStandardSidecarNamedByTheBundle()
 end
 
 -- A process may check a guest program before it packages one, as a test worker
--- does: the package then binds its own project rather than refusing to start. A
--- fresh instance of the module, so neither state reaches the suites beside it.
+-- does: the package then binds its own project rather than refusing to start.
+-- Packaging is for good, so this is a process of its own.
 function M.aProcessThatBuiltAGuestProgramCanStillPackageOne()
-    local fs = require("nupp.compiler.fs")
-    local root = os.tmpname()
-    os.remove(root)
-    local original = package.loaded["nupp.core.guestbuild"]
-    package.loaded["nupp.core.guestbuild"] = nil
-    local ok, problem = pcall(function()
-        assert(fs.writeFile(root .. "/src/only.nupp", "return 1\n"))
-        local guestbuild = require("nupp.core.guestbuild")
-        local before = guestbuild.checkedProject(root, true)
-        assert(before.env.config._nativeLibraryBindings == nil, "an unpackaged project has packaged bindings")
-        guestbuild.packageLibraries()
-        local after = guestbuild.checkedProject(root, true)
-        assert(after ~= before, "the package reuses the project checked before it")
-        assert(after.env.config._nativeLibraryBindings ~= nil, "the package binds no library beside itself")
-        guestbuild.packageLibraries()
-        assert(guestbuild.checkedProject(root, true) == after, "packaging twice drops the packaged project")
-    end)
-    package.loaded["nupp.core.guestbuild"] = original
-    os.remove(root, true)
-    assert(ok, problem)
+    local status, output = require("nupp.compiler.process").capture({
+        ROOT .. "/bin/nupp",
+        "run",
+        require("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/packageafterbuild.lua"
+    })
+    require("assert").eq(output, "done\n")
+    require("assert").eq(status, 0)
 end
 
 -- The fixture builtin: the closure fixtures' `crcfixture` module over nuppcrc.
