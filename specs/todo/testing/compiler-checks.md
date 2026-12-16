@@ -202,11 +202,8 @@ paths are read only by this repository's own hook, CI and tests.
 
 ### Landing
 
-The spec is in no stage, as author-checks is: it changes only checks, and
-no gate waits on it. Its row in the
-[landing order](../planning/rewrite-nupp.md#design) is added once
-[#854](https://github.com/nupp-lang/nupp/pull/854), which rewrites that
-table, has landed.
+The spec has no stage, as author-checks has none, and no spec waits on
+it. The [landing order](../planning/rewrite-nupp.md#design) lists it.
 
 <!-- task-graph -->
 ```mermaid
