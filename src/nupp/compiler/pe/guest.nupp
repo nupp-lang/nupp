@@ -92,17 +92,11 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     end
     -- A held value is a builder variable, so a lowering may `write` it and
     -- read it where paths meet. Until it is written it reads as the value it
-    -- held. A value held where no block is open yet (a pending merge) gets no
-    -- variable, since writing one would open the merge early.
+    -- held. Where no block holds the point yet, an arm or a merge of paths,
+    -- its block is made now, so the value held there can be written.
     ctx.hold = function(value: integer): any
         local handle: any = {value}
-        local pending = b.current
-        if type(pending) == "table" and #pending.entries == 1 and #pending.selections == 0 then
-            -- An arm no block holds yet, which one edge reaches: its block
-            -- is made now, so the value held there can be written.
-            builder.block(b)
-        end
-        if type(b.current) == "number" then
+        if builder.block(b) ~= nil then
             handle.var = builder.temp(b)
             builder.write(b, handle.var, value)
         end
@@ -118,7 +112,7 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     end
     ctx.write = function(handle: any, value: integer): nil
         if handle.var == nil or not builder.reachable(b) then
-            return refuse("write of a value held before its block opened")
+            return refuse("write of a value held where no path reaches")
         end
         handle.written = true
         builder.write(b, handle.var, value)
@@ -204,6 +198,7 @@ export function context(ev: any, p: any, owner: any, operand: any): any
             spread = spread,
             open = open == true or nil
         }
+        ev.calling()
         local results = at(node, function(): any
             return builder.invoke(b, term, keepResult and 1 or 0, "v")
         end)
@@ -219,6 +214,7 @@ export function context(ev: any, p: any, owner: any, operand: any): any
         spread: integer?
     ): {integer}
         local term = {kind = "invoke", callee = callee, args = args, contract = contract, spread = spread}
+        ev.calling()
 
         return at(node, function(): any
             return builder.invoke(b, term, count, "v")
@@ -260,7 +256,9 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     -- The pack of extra arguments of a variadic function: its parameter
     -- after the fixed ones, which every block reads.
     ctx.varargPack = function(): integer
-        if ev.pack == nil then
+        if ev.pack == nil and ev.chunkPack ~= nil then
+            return ev.storage(ev.chunkPack)
+        elseif ev.pack == nil then
             return refuse("`...` outside a variadic function")
         end
 

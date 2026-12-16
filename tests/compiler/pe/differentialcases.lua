@@ -35,7 +35,6 @@ return seen, type(print), tostring(pechunkMissing)
         name = "globalFunction",
         -- A function statement naming a global, and a read of that global
         -- from another function.
-        falls = true,
         text = [[
 function pechunkDouble(n)
     return n * 2
@@ -102,7 +101,6 @@ return total, table.concat(words, " "), n, table.concat(keys, ",")
     {
         name = "gotos",
         -- A goto other than to the label that ends its loop.
-        falls = true,
         text = [[
 local n = 0
 do
@@ -237,6 +235,198 @@ return count, reason
 ]],
         expected = "boolean:true nil:nil string:unavailable"
     },
+    {
+        name = "labels",
+        -- Labels in nested blocks and loops, whose regions overlap.
+        text = [[
+local log = {}
+local function f(a, b)
+    do
+        if a then
+            goto one
+        end
+        log[#log + 1] = "x"
+        do
+            if b then
+                goto two
+            end
+        end
+        log[#log + 1] = "y"
+        ::one::
+        log[#log + 1] = "1"
+        ::two::
+        log[#log + 1] = "2"
+    end
+    while a do
+        for _, k in ipairs({1, 2, 3}) do
+            if k == 2 and b then
+                goto done
+            end
+            if k == 3 then
+                goto again
+            end
+            log[#log + 1] = k
+        end
+        ::again::
+        a = false
+    end
+    ::done::
+    return #log
+end
+return f(false, false), f(true, false), f(false, true), f(true, true), table.concat(log, " ")
+]],
+        expected = "boolean:true number:4 number:8 number:10 number:13 string:x y 1 2 1 2 1 2 x 2 1 2 1"
+    },
+    {
+        name = "headerTransfers",
+        -- `break` and `continue` in the test of a `while` or `repeat` are the
+        -- loop's that one stands in.
+        text = [[
+local log = {}
+for i = 1, 3 do
+    while do
+        if i == 1 then continue
+        elseif i == 2 then break end
+        yield false
+    end do
+        log[#log + 1] = "body"
+    end
+    log[#log + 1] = "a" .. i
+end
+for i = 1, 4 do
+    for k = 1, 2 do
+        repeat
+            log[#log + 1] = "r" .. i
+            if i == 4 then break end
+        until do if i == 1 then continue end if i == 2 then break end yield true end
+        log[#log + 1] = "b" .. i
+        do break end
+    end
+end
+local n = 0
+for i = 1, 3 do
+    while do
+        while do if n % 3 == 1 then n = n + 1 break end n = n + 1 yield false end do end
+        yield n < 8
+    end do
+        log[#log + 1] = "c" .. i
+    end
+end
+return table.concat(log, " "), n
+]],
+        expected = "boolean:true string:r1 r1 r2 r3 b3 r4 b4 c1 number:2"
+    },
+    {
+        name = "loopGotos",
+        -- A goto that continues its loop, one past the end of it, and one out
+        -- of two loops, with a capture made on the way.
+        text = [[
+local r = {}
+for i = 1, 4 do
+    local x = i * 2
+    if i == 2 then
+        goto skip
+    end
+    if i == 3 then
+        goto tail
+    end
+    r[#r + 1] = "a" .. x
+    ::skip::
+    r[#r + 1] = "b" .. i
+    do
+        local f = function()
+            return x
+        end
+        if f() == 8 then
+            goto tail
+        end
+    end
+    r[#r + 1] = "c" .. i
+    ::tail::
+end
+local last
+while true do
+    for j = 1, 10 do
+        if j == 4 then
+            goto out
+        end
+        last = j
+    end
+end
+::out::
+return table.concat(r, " "), last
+]],
+        expected = "boolean:true string:a2 b1 c1 b2 c2 a8 b4 number:3"
+    },
+    {
+        name = "stoppedLoops",
+        -- Loops of known bounds that meet a value known only as they run: what
+        -- a call answers, a raise and a limit that is text.
+        text = [[
+local total = 0
+for i = 1, 3 do
+    total = total + #tostring(i)
+    if total > 2 then
+        total = total + 10
+    end
+end
+local compared, why = pcall(function()
+    local n = 0
+    for i = 1, 3 do
+        if i < "a" then
+            n = n + 1
+        end
+    end
+    return n
+end)
+local stepped, zero = pcall(function()
+    local n = 0
+    for i = 1, 3, 0 do
+        n = n + 1
+    end
+    return n
+end)
+return total, compared, why, stepped, zero
+]],
+        expected = "boolean:true number:13 boolean:false string:stoppedLoops:11: attempt to compare number with string boolean:false string:stoppedLoops:19: 'for' step is zero"
+    },
+    {
+        name = "globalLoop",
+        -- A global a loop stores.
+        text = [[
+for i = 1, 3 do
+    pechunkLast = i
+end
+local last = pechunkLast
+pechunkLast = nil
+return last
+]],
+        expected = "boolean:true number:3"
+    },
+    {
+        name = "heldLibrary",
+        -- A library table as a value two paths give.
+        text = [[
+local library = os and math or string
+local name = print and "max" or "min"
+return library[name](1, 2), library.max(4, 3)
+]],
+        expected = "boolean:true number:2 number:4"
+    },
+    {
+        name = "undeclaredMember",
+        -- A function stored in a table no local names.
+        text = [[
+pechunkTable = {}
+function pechunkTable.sum(a, b)
+    return a + b
+end
+local sum = pechunkTable.sum(1, 2)
+pechunkTable = nil
+return sum
+]],
+        expected = "boolean:true number:3"
+    },
     {name = "fenced", text = "x = 1\ny = (y or 0) + 2\nreturn x + y, print == nil", sandboxed = true},
     {name = "empty", text = ""},
     {name = "varargTail", text = "local function f(...) return ... end\nreturn f(...)", arguments = {1, nil, 3}}
@@ -271,10 +461,8 @@ return total, #("abc" .. total)
         expected = "number:18 number:5"
     },
     {
-        -- A record a function declares, which the core form does not have:
-        -- `functiongraph` builds that function.
+        -- A record a function declares.
         name = "localRecord",
-        falls = {"core form: unsupported statement recordDecl"},
         text = [[
 local record Point
     x: integer
@@ -282,6 +470,349 @@ end
 return Point(x = 2).x
 ]],
         expected = "number:2"
+    },
+    {
+        -- operatortest / customaryOperatorsMeanTheClassicOnes: each skips its
+        -- right side as the word it stands for does.
+        name = "customaryOperators",
+        text = [[
+local calls = 0
+local function told(value: any): any
+    calls += 1
+    return value
+end
+local function pick(a: any, b: any): string
+    local both = a && told(b)
+    local either = a || told(b)
+    local out = tostring(both) .. tostring(either) .. tostring(!a) .. tostring(a != b)
+    if !a && b != nil || a == b then
+        out ..= "t"
+    end
+    while !(a && b) || calls > 90 do
+        out ..= "w"
+        break
+    end
+    return out
+end
+return pick(1, 2) .. " " .. pick(nil, 2) .. " " .. pick(false, nil) .. " " .. pick(3, 3) .. " " .. calls
+]],
+        expected = "string:21falsetrue nil2truetruetw falseniltruetruew 33falsefalset 4"
+    },
+    {
+        -- operatortest / compoundNilCoalescingAssign and
+        -- compoundAssignmentEvaluatesThePrefixOnce: the place is evaluated
+        -- once, the value only where the place holds nil, and the place is
+        -- written either way.
+        name = "coalescingAssignment",
+        text = [[
+local log: {string} = {}
+local function say(text: string, value: any): any
+    log[#log + 1] = text
+    return value
+end
+local function fill(value: any): any
+    value ??= say("v", 5)
+    return value
+end
+local writes = 0
+local held: any = setmetatable({}, {
+    __index = function(_: any, key: any): any return key == "has" and 1 or nil end,
+    __newindex = function(_: any, key: any, value: any): nil
+        writes += 1
+        log[#log + 1] = tostring(key) .. "=" .. tostring(value)
+    end
+})
+local first, second, third = fill(nil), fill(false), fill(1)
+say("o", held).has ??= say("no", 2)
+say("o", held)[say("k", "lacks")] ??= say("yes", 3)
+local captured: any = nil
+local function set(): nil
+    captured ??= say("c", 7)
+end
+set()
+set()
+return tostring(first) .. tostring(second) .. tostring(third) .. tostring(captured), writes, table.concat(log, " ")
+]],
+        expected = "string:5false17 number:2 string:v o has=1 o k yes lacks=3 c"
+    },
+    {
+        -- operatortest / safeNavigationAssignmentTargets: a suppressed
+        -- assignment evaluates neither its key nor its value, and the
+        -- receiver is evaluated once.
+        name = "optionalTargets",
+        text = [[
+local log: {string} = {}
+local function say(text: string, value: any): any
+    log[#log + 1] = text
+    return value
+end
+local function write(t: any): string
+    say("r", t)?.x = say("v", 1)
+    say("r", t)?.[say("k", "y")] = say("v", 2)
+    t?.x += 4
+    t?.z ??= say("d", 9)
+    t?.[say("k", "y")] *= 3
+    say("e", nil)
+    if t == nil then
+        return "nil"
+    end
+    return t.x .. "," .. t.y .. "," .. t.z
+end
+local function looped(list: any): integer
+    local count: integer = 0
+    for i = 1, 4 do
+        list[i]?.n += do
+            if i == 3 then
+                continue
+            end
+            yield i
+        end
+        count += 1
+    end
+    return count
+end
+local rows: any = {{n = 1}, nil, {n = 3}, {n = 4}}
+local count = looped(rows)
+return write({}), write(nil), count, rows[1].n + rows[3].n * 10 + rows[4].n * 100, table.concat(log, "")
+]],
+        expected = "string:5,6,9 string:nil number:3 number:832 string:rvrkvdkerre"
+    },
+    {
+        -- Loops of known bounds around calls that are made, not computed:
+        -- each is left a loop, so one checked call is one call site.
+        name = "loopsThatCall",
+        prelude = [[
+local count: integer = 0
+local function bump(): nil
+    count += 1
+end
+local function add(by: integer): integer
+    count += by
+    return count
+end
+local function square(value: integer): integer
+    return value * value
+end
+local function checked(value: integer): integer
+    if value == 2 then
+        error("two", 0)
+    end
+    return value
+end
+]],
+        text = [[
+local function skips(a: any): nil
+    for i = 1, 3 do
+        bump()
+    end
+    if a then
+        goto done
+    end
+    bump()
+    ::done::
+end
+local function denies(a: any): any
+    for i = 1, 2 do
+        for j = 1, 2 do
+            bump()
+        end
+    end
+    return !a
+end
+local function negates(a: any): string
+    local total: integer = 0
+    for i = 1, 2 do
+        total += square(i) + add(i)
+    end
+    for i = 1, 2 do
+        total += square(i)
+    end
+    return tostring(not a) .. total
+end
+local function raises(): integer
+    local total: integer = 0
+    for i = 1, 3 do
+        total += checked(i)
+    end
+    return total
+end
+skips(1)
+skips(nil)
+local denied = denies(1)
+local negated = negates(nil)
+local ok, why = pcall(raises)
+return denied, negated, ok, why, count
+]],
+        expected = "boolean:false string:true36 boolean:false string:two number:14"
+    },
+    {
+        -- Dropped owners refilled by one assignment, the last from a call
+        -- that ends its list: each stays open to the end of the function.
+        name = "refillsOfSeveralOwners",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    log[#log + 1] = "o" .. id
+    return R(id = id)
+end
+local function use(borrows r: R): integer
+    log[#log + 1] = "u" .. r.id
+    return r.id
+end
+]],
+        text = [[
+local function run(again: any): integer
+    local a = open(1)
+    local b = open(2)
+    own.drop(a)
+    own.drop(b)
+    a, b = open(3), open(4)
+    local total = use(a) + use(b)
+    if again then
+        own.drop(b)
+        local count: integer
+        count, b = 7, open(5)
+        total += count + use(b)
+    end
+    return total
+end
+return run(nil), run(true), table.concat(log, " ")
+]],
+        expected = "number:7 number:19 string:o1 o2 c1 c2 o3 o4 u3 u4 c4 c3 o1 o2 c1 c2 o3 o4 u3 u4 c4 o5 u5 c5 c3"
+    },
+    {
+        -- A value an optional target receives is the temporary's of the
+        -- assignment, which closes where the target is present; the key and
+        -- the value run in order.
+        name = "optionalTargetsThatReadOwners",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    log[#log + 1] = "o" .. id
+    return R(id = id)
+end
+local function use(borrows r: R): integer
+    log[#log + 1] = "u" .. r.id
+    return r.id
+end
+]],
+        text = [[
+local function run(t: any): any
+    t?.x = use(open(1))
+    t?.[use(open(2))] = use(open(3))
+    t?.x += use(open(4))
+    log[#log + 1] = "|"
+    return t and t.x + t[2]
+end
+return run({}), run(nil), table.concat(log, " ")
+]],
+        expected = "number:8 nil:nil string:o1 u1 c1 o2 u2 o3 u3 c3 c2 o4 u4 c4 | |"
+    },
+    {
+        -- automaticdestructiontest /
+        -- aFieldMovedOnOnePathIsStillDroppedWithTheRecordOnTheOther.
+        name = "dropOfAPartlyMovedOwner",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    return R(id = id)
+end
+local record Pair
+    first: affine(R, close)
+    second: affine(R, close)
+end
+local function consume(takes r: affine(R, close)): nil
+    log[#log + 1] = "t" .. r.id
+    own.drop(r)
+end
+]],
+        text = [[
+local function run(flag: boolean): nil
+    local pair = Pair(first = open(1), second = open(2))
+    if flag then
+        consume(pair.first)
+    end
+    own.drop(pair)
+    log[#log + 1] = "|"
+end
+run(true)
+run(false)
+return table.concat(log, " ")
+]],
+        expected = "string:t1 c1 c2 | c2 c1 |"
+    },
+    {
+        -- comptimetest: compile-time declarations inside a function and a
+        -- nested block, which nothing runs.
+        name = "comptimeDeclarations",
+        text = [[
+@comptime local function double(value: integer): integer
+    return value * 2
+end
+local total: integer = 1
+do
+    @comptime local function addDouble(left: integer, right: integer): integer
+        return left + double(right)
+    end
+    const ANSWER: integer = comptime do
+        return addDouble(2, 20)
+    end
+    total += ANSWER
+end
+return total
+]],
+        expected = "number:43"
+    },
+    {
+        -- ownershiptest: a foreign function declared inside a function, which
+        -- one inside it calls.
+        name = "nestedForeign",
+        text = [[
+cdef function strlen(s: cstring): integer
+local function measure(s: string): integer
+    return strlen(s)
+end
+local function twice(s: string): integer
+    local function inner(): integer
+        return strlen(s) * 2
+    end
+    return inner()
+end
+return measure("abc"), twice("ab")
+]],
+        expected = "number:3 number:4"
+    },
+    {
+        -- comptimetest / materializesAFactoryWithOrdinaryRuntimeInputs: a
+        -- compile-time value that is code, whose closures are not in the
+        -- source.
+        name = "materializedFactory",
+        text = [[
+const build: function(nupp.__MaterializationTestInput): nupp.__MaterializedTest = comptime do
+    return nupp.__materializationTest.factory()
+end
+const made = build({value = 37} as nupp.__MaterializationTestInput)
+return made.value, made.nodes
+]],
+        expected = "number:37 number:1"
     },
     {
         -- vmfornumtest / integerCountersStopBeforeSignedOverflowAndKeepTheirSubtype
@@ -536,6 +1067,641 @@ local view = particles:read()
 return view[1].x, view[2].x, view[3].y, view[1].y, calls
 ]],
         expected = "number:7.0 number:1.0 number:5.0 number:7.0 number:3"
+    },
+    {
+        -- Records, an interface, a struct and a foreign function declared inside
+        -- functions and loops, one capturing a local of the function around it.
+        name = "localRecords",
+        prelude = [[
+local out = 0
+for i = 1, 2 do
+    local record P
+        x: integer
+        record Q
+            z: integer
+        end
+        function again(self, n: integer): integer
+            if n == 0 then
+                return self.x
+            end
+            return P(x = self.x + 1):again(n - 1)
+        end
+    end
+    out += P(x = i):again(3) + P.Q(z = 3).z
+end
+]],
+        text = [[
+local function outer(k: integer): function(integer): integer
+    local base = k * 2
+    local record Counter
+        n: integer
+        function bump(self, by: integer): integer
+            base += by
+            self.n += base
+            return self.n
+        end
+    end
+    local c = Counter(n = 1)
+    return function(by: integer): integer
+        return c:bump(by)
+    end
+end
+local function plain(): number
+    local interface Shape
+        n: integer
+    end
+    local type Name = integer | string
+    cdef function abs(n: int32): int32
+    return abs(-4)
+end
+local f, g = outer(1), outer(5)
+return out, f(1), f(1), g(1), plain()
+]],
+        expected = "number:15 number:4 number:8 number:12 number:4"
+    },
+    {
+        -- Binding patterns inside a function.
+        name = "localPatterns",
+        prelude = [[
+local record T
+    a: integer
+    b: integer
+end
+]],
+        text = [[
+local function f(t: T): integer
+    local {a, b} = t
+    const {a as c} = t
+    return a * 100 + b * 10 + c
+end
+return f(T(a = 1, b = 2))
+]],
+        expected = "number:121"
+    },
+    {
+        -- A yield before the end of a do expression and of a switch arm.
+        name = "earlyYields",
+        text = [[
+local function nested(n: integer): any
+    local v: any = do
+        for i = 1, 5 do
+            if i == n then
+                yield i * 10
+            end
+        end
+        local q = 3
+        if n > 10 then
+            yield q
+        end
+        q += 1
+        do
+            local z = q
+            if n == 9 then
+                yield z
+            end
+        end
+        yield 0
+    end
+    return v
+end
+local function arm(n: integer): integer
+    return switch n do
+        case 1 -> do
+            for i = 1, 3 do
+                if i == 2 then
+                    yield i
+                end
+            end
+            yield 9
+        end
+        case 2 -> 5
+        else -> 1
+    end
+end
+local function among(t: {integer}, x: integer): any
+    return 100 + (do
+        for i, v in ipairs(t) do
+            if v == x then
+                yield i
+            end
+        end
+        yield 0
+    end)
+end
+return nested(3), nested(11), nested(9), nested(7), arm(1), arm(2), arm(3), among({1, 2}, 2), among({1}, 3)
+]],
+        expected = "number:30 number:3 number:4 number:0 number:2 number:5 number:1 number:102 number:100"
+    },
+    {
+        -- A log call evaluates its arguments only where its level is on.
+        name = "filteredLogs",
+        prelude = [[
+local calls: integer = 0
+local function costly(n: integer): integer
+    calls = calls + n
+    return calls
+end
+]],
+        text = [[
+local kept = 1
+debug.log.debug("%d", costly(1))
+debug.log.debug("%d", do
+    kept = 5
+    yield costly(2)
+end)
+for i = 1, 2 do
+    debug.log.debug("%d", do
+        if i == 1 then
+            break
+        end
+        yield costly(4)
+    end)
+    kept = kept + 10
+end
+return calls, kept
+]],
+        expected = "number:0 number:21"
+    },
+    {
+        -- A `goto` by the owners a block declares: past one no path reaches,
+        -- past a nested block's, to a label ending a `for` body, and from
+        -- after one.
+        name = "gotosByOwners",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    return R(id = id)
+end
+]],
+        text = [[
+local function unreached(a: any): string
+    do
+        if a then
+            goto past
+        end
+        do
+            return "r"
+        end
+        local owner = open(1)
+        ::past::
+        log[#log + 1] = "u"
+    end
+    return "s"
+end
+local function nested(a: any): nil
+    if a then
+        goto past
+    end
+    do
+        local owner = open(2)
+    end
+    ::past::
+    log[#log + 1] = "n"
+end
+local function ending(a: any): nil
+    for i = 3, 4 do
+        if a and i == 3 then
+            goto last
+        end
+        local owner = open(i)
+        ::last::
+    end
+end
+local function after(a: any): nil
+    local n = 0
+    repeat
+        n = n + 1
+        local owner = open(5)
+        if a then
+            goto past
+        end
+        log[#log + 1] = "a"
+        ::past::
+    until n > 1
+end
+local first, second = unreached(true), unreached(nil)
+nested(true)
+nested(nil)
+ending(true)
+ending(nil)
+after(true)
+after(nil)
+return first, second, table.concat(log, " ")
+]],
+        expected = "string:s string:r string:u n c2 n c4 c3 c4 c5 c5 a c5 a c5"
+    },
+    {
+        -- A loop that is a function's first statement and leaves its first
+        -- pass: the graph's places start with the first statement's.
+        name = "leadingLoop",
+        prelude = "local log: {string} = {}",
+        text = [[
+local function first(): integer
+    for j = 1, 3 do
+        log[j] = "pass"
+        if true then
+            break
+        end
+    end
+    return #log
+end
+return first(), first()
+]],
+        expected = "number:1 number:1"
+    },
+    {
+        -- A `do` or `switch` among other operands that every path leaves.
+        name = "leftOperands",
+        text = [[
+local function g(a: integer, b: any): integer
+    return a
+end
+local function one(): integer
+    return g(1, do return 7 end) + 1
+end
+local function either(n: integer): integer
+    for i = 1, 3 do
+        local q = g(i, switch n do case 1 -> do return 4 end else -> do return 5 end end)
+    end
+    return 9
+end
+local function added(n: integer): integer
+    for i = 1, 3 do
+        local sum = i + (do
+            if n == 1 then
+                return 6
+            end
+            return 8
+        end)
+    end
+    return 2
+end
+return one(), either(1), either(2), added(1), added(2)
+]],
+        expected = "number:7 number:4 number:5 number:6 number:8"
+    },
+    {
+        -- The owners a goto or a yield leaves close on its path, innermost first.
+        name = "ownersLeft",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    return R(id = id)
+end
+]],
+        text = [[
+local function f(n: integer): integer
+    local a = open(1)
+    for i = 1, 3 do
+        local b = open(10 + i)
+        do
+            local c = open(20 + i)
+            if i == n then
+                goto out
+            end
+            if n == 9 then
+                goto cont
+            end
+            log[#log + 1] = "b" .. (b.id + c.id)
+        end
+        log[#log + 1] = "t"
+        ::cont::
+    end
+    log[#log + 1] = "e"
+    ::out::
+    log[#log + 1] = "o"
+    return a.id
+end
+local function g(n: integer): any
+    local v = do
+        local a = open(1)
+        for i = 1, 3 do
+            local b = open(10 + i)
+            if i == n then
+                yield b.id
+            end
+        end
+        yield a.id
+    end
+    return v
+end
+f(0)
+f(2)
+f(9)
+log[#log + 1] = "|"
+local x, y = g(2), g(7)
+return x, y, table.concat(log, " ")
+]],
+        expected = "number:12 number:1 string:b32 c21 t c11 b34 c22 t c12 b36 c23 t c13 e o c1 b32 c21 t c11 c22 c12 o c1 c21 c11 c22 c12 c23 c13 e o c1 | c11 c12 c1 c11 c12 c13 c1"
+    },
+    {
+        -- Loops over uint64 words, past the int64 range and of no iteration, and
+        -- one of known words.
+        name = "unsignedFor",
+        text = [[
+local function f(a: uint64, b: uint64, s: uint64): string
+    local out = ""
+    for i = a, b, s do
+        out = out .. i .. ","
+    end
+    return out
+end
+local known = ""
+for i = 1ULL, 3ULL do
+    known = known .. i
+end
+return f(1ULL, 5ULL, 2ULL), f(18446744073709551613ULL, 18446744073709551615ULL, 1ULL), f(5ULL, 1ULL, 1ULL), known
+]],
+        expected = "string:1,3,5, string:18446744073709551613,18446744073709551614,18446744073709551615, string: string:123"
+    },
+    {
+        -- Loops whose test or body computes on known uint64 words, which the
+        -- evaluator leaves to the profile.
+        name = "unsignedLoops",
+        text = [[
+local largest: uint64 = 18446744073709551615ULL
+local n = 0
+while largest > 18446744073709551610ULL do
+    largest -= 1ULL
+    n += 1
+end
+for i = 1, 2 do
+    if largest < 0ULL then
+        n += 100
+    end
+end
+return tostring(largest), n, tostring(largest // 3ULL)
+]],
+        expected = "string:18446744073709551610 number:5 string:6148914691236517203"
+    },
+    {
+        -- A limit that is text, read through `any`.
+        name = "typedLimit",
+        text = [[
+local limit: any = "3"
+local total = 0
+for i = 1, limit do
+    total = total + i
+end
+return total
+]],
+        expected = "number:6"
+    },
+    {
+        -- The layout of a foreign struct.
+        name = "foreignLayout",
+        prelude = [[
+cdef struct Pair
+    x: int32
+    y: float64
+end
+]],
+        text = [[
+local layouts: {[string]: any} = {Pair = types.layoutof(Pair)}
+return layouts.Pair.size
+]],
+        expected = "number:16"
+    },
+    {
+        -- A foreign function nothing holds as a value, declared before a branch.
+        name = "foreignDeclarations",
+        prelude = [[
+cdef function malloc(size: uint64): voidptr
+cdef function free(takes block: voidptr)
+local score = 0
+if os.time() > 1 then
+    score = score + 1
+end
+local pointer = malloc(8ULL)
+free(pointer)
+]],
+        text = [[
+return score
+]],
+        expected = "number:1"
+    },
+    {
+        -- Words compared, joined as text and made floats right after a call in
+        -- a function that holds an owner, whose failure check is still to meet
+        -- the path that goes on.
+        name = "heldMerges",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    return R(id = id)
+end
+local function same(v: uint64): uint64
+    return v
+end
+]],
+        text = [[
+local function compared(a: uint64, b: uint64): string
+    local held = open(1)
+    local out = ""
+    if a >= same(b) then
+        out = "y"
+    end
+    return out .. tostring(same(a) == same(b)) .. held.id
+end
+local function joined(a: uint64, b: uint64): string
+    local held = open(2)
+    return "<" .. a .. same(b) .. ">" .. held.id
+end
+local function divided(a: uint64, b: uint64): number
+    local held = open(3)
+    return a / same(b) + held.id
+end
+local largest = 18446744073709551615ULL
+return compared(1ULL, 2ULL), compared(largest, 2ULL), compared(2ULL, 2ULL), joined(largest, 3ULL), divided(largest, 2ULL), table.concat(log, " ")
+]],
+        expected = "string:false1 string:yfalse1 string:ytrue1 string:<184467440737095516153>2 number:9.223372036854776e18 string:c1 c1 c1 c2 c3"
+    },
+    {
+        -- A path into another module, read through the environment's `require`.
+        name = "modulePaths",
+        text = [[
+local function option(i: integer): string?
+    return io.cli.args[i]
+end
+return option(1000), type(io.cli.args)
+]],
+        expected = "nil:nil string:table"
+    },
+    {
+        -- A switch on types whose patterns bind fields, read once the type
+        -- matched and before the guard, which goes on to the next arm.
+        name = "patternFields",
+        prelude = [[
+local record C
+    r: integer
+    k: string?
+end
+local record S
+    w: integer
+end
+]],
+        text = [[
+local function area(s: C | S | integer): string
+    return switch s do
+        case is C as c {r as q, k} where q > 2 -> "big" .. tostring(q) .. (k or "-") .. tostring(c.r)
+        case is C {r} -> do
+            for i = 1, r do
+                if i == 2 then
+                    local two = "two"
+                    yield two
+                end
+            end
+            local small = "small" .. tostring(r)
+            yield small
+        end
+        case is S {w} where w == 5 -> "five"
+        case 7 -> "seven"
+        else -> "other"
+    end
+end
+return area(C(r = 3)), area(C(r = 4, k = "k")), area(C(r = 2)), area(C(r = 1)), area(S(w = 5)), area(S(w = 4)), area(7), area(8)
+]],
+        expected = "string:big3-3 string:big4k4 string:two string:small1 string:five string:other string:seven string:other"
+    },
+    {
+        -- A `switch` or `do` that gives an owner, and an or-exit that does,
+        -- where a call or a record among other operands takes it.
+        name = "ownersChosen",
+        prelude = [[
+local log: {string} = {}
+local record R
+    id: integer
+end
+local function close(takes r: R): nil
+    log[#log + 1] = "c" .. r.id
+end
+local function open(id: integer): affine(R, close)
+    log[#log + 1] = "o" .. id
+    return R(id = id)
+end
+local function use(a: integer, takes r: affine(R, close)): integer
+    local n = r.id
+    own.drop(r)
+    return a + n
+end
+local function may(n: integer): affine(R, close)?
+    if n == 1 then
+        return nil
+    end
+    return open(n)
+end
+local record Holder
+    r: affine(R, close)
+end
+]],
+        text = [[
+local function switched(n: integer): integer
+    return use(
+        1,
+        switch n do
+            case 1 -> open(1)
+            else -> do
+                local x = open(5)
+                if n == 3 then
+                    error("bad", 0)
+                end
+                yield open(6)
+            end
+        end
+    )
+end
+local function moved(n: integer): integer
+    local a = open(1)
+    return use(1, do
+        if n == 1 then
+            yield a
+        end
+        yield open(6)
+    end)
+end
+local function pair(n: integer): integer
+    local a, b = switch n do
+        case 1 -> open(1)
+        else -> open(3)
+    end, open(4)
+    local h = Holder(r = do
+        yield open(7)
+    end)
+    return a.id + b.id + h.r.id
+end
+local function exits(n: integer): integer?
+    local keep = open(9)
+    return use(1, may(n) or return)
+end
+local out = switched(1) + switched(2)
+local ok, why = pcall(switched, 3)
+log[#log + 1] = "|"
+out += moved(1) + moved(2)
+log[#log + 1] = "|"
+out += pair(1) + pair(2)
+log[#log + 1] = "|"
+return out, ok, why, exits(1), exits(2), table.concat(log, " ")
+]],
+        expected = "number:44 boolean:false string:bad nil:nil number:3 string:o1 c1 o5 o6 c5 c6 o5 c5 | o1 c1 o1 o6 c6 c1 | o1 o4 o7 c7 c4 c1 o3 o4 o7 c7 c4 c3 | o9 c9 o9 o2 c2 c9"
+    },
+    {
+        -- A record whose constructor names one declared after it, at the top
+        -- level and in a loop: the table of each is made as its block starts.
+        name = "laterRecord",
+        prelude = [[
+local function invoke(make: any, ...: any): any
+    return make(...)
+end
+local record Forward
+    answer: integer
+    constructor(self, value: Later)
+        self.answer = 3
+    end
+    constructor(self, value: string)
+        self.answer = 4
+    end
+end
+local early = pcall(invoke, Forward, setmetatable({}, {}))
+local record Later
+end
+]],
+        text = [[
+local total = 0
+for i = 1, 3 do
+    local record Pick
+        answer: integer
+        constructor(self, value: After)
+            self.answer = i
+        end
+        constructor(self, value: string)
+            self.answer = 10 * i
+        end
+    end
+    local record After
+    end
+    total += invoke(Pick, invoke(After)).answer + invoke(Pick, "text").answer
+end
+return early, invoke(Forward, invoke(Later)).answer, invoke(Forward, "text").answer, total
+]],
+        expected = "boolean:false number:3 number:4 number:66"
     }
 }
 

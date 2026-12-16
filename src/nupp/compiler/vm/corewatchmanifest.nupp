@@ -4,6 +4,7 @@ const bytecode = require("nupp.compiler.vm.corebytecode")
 const contracts = require("nupp.compiler.vm.coregraphcontracts")
 const piece = require("nupp.compiler.vm.corepiece")
 const codec = require("nupp.compiler.project.plaincodec")
+const cst = require("nupp.compiler.syntax.cst")
 const hash = require("nupp.compiler.hash")
 const escapeeffects = require("nupp.compiler.escapeeffects")
 const types = require("nupp.compiler.types")
@@ -126,6 +127,98 @@ local function shapes(catalog: any): string
     return table.concat(lines, "\n")
 end
 
+-- What each local the chunk's top level declares is given, in an order of the
+-- descriptions' own. A lowering may leave no instruction for a local nothing
+-- reads, so these say its value where the instructions do not. A name is
+-- spelled as the description of what it names, so renaming a local or moving
+-- its declaration changes none, and a nested function's body is that
+-- function's. Any other binding is its key in `bindings`.
+local function declarations(catalog: any, root: any, entry: integer, bindings: {string}): {string}
+    local keyOf: {[any]: string} = {}
+    for index, binding in ipairs(catalog.bindings) do
+        keyOf[binding.definition] = bindings[index]
+    end
+    local givenTo: {[any]: any} = {}
+    local writes: {any} = {}
+    local find: any
+    find = function(node: any): nil
+        if type(node) ~= "table" or cst.isToken(node) or cst.FUNCTION_DECLARATIONS[node.kind] then
+            return
+        elseif node.kind == "localStmt" then
+            for position, token in ipairs(node.names) do
+                if token.definition ~= nil then
+                    givenTo[token.definition] = {position = position, stat = node}
+                end
+            end
+        elseif node.kind == "assignStmt" or node.kind == "compoundAssign" then
+            writes[#writes + 1] = node
+        end
+        for _, child in ipairs(node) do
+            find(child)
+        end
+    end
+    find(root)
+    local described: {[any]: string} = {}
+    local describe: any
+
+    local function spell(node: any, out: {string}): nil
+        if type(node) ~= "table" then
+            return
+        elseif cst.isToken(node) then
+            out[#out + 1] = node.definition ~= nil and describe(node.definition) or node.text
+            return
+        elseif cst.FUNCTION_DECLARATIONS[node.kind] then
+            out[#out + 1] = "function"
+            return
+        end
+        for _, child in ipairs(node) do
+            spell(child, out)
+        end
+    end
+
+    describe = function(definition: any): string
+        local given = givenTo[definition]
+        if given == nil then
+            return keyOf[definition] or definition.token and definition.token.text or "?"
+        end
+        local known = described[definition]
+        if known ~= nil then
+            return known
+        end
+        -- A name in its own initializer is another binding; this one ends
+        -- a walk that would come back.
+        described[definition] = "local"
+        local out: {string} = {"local", tostring(given.position)}
+        spell(given.stat.patternSource, out)
+        local field = given.stat.patternSource ~= nil and given.stat.pattern[given.position] or nil
+        if field ~= nil and field.sourceName ~= nil then
+            out[#out + 1] = field.sourceName.text
+        end
+        for _, expr in ipairs(given.stat.exprs or {}) do
+            out[#out + 1] = ","
+            spell(expr, out)
+        end
+        local made = hash.digest(codec.encode(out, true))
+        described[definition] = made
+
+        return made
+    end
+    local result: {string} = {}
+    for index, binding in ipairs(catalog.bindings) do
+        if binding.owner == entry then
+            result[#result + 1] = givenTo[binding.definition] and describe(binding.definition) or bindings[index]
+        end
+    end
+    for _, node in ipairs(writes) do
+        local out: {string} = {}
+        spell(node, out)
+        result[#result + 1] = hash.digest(codec.encode(out, true))
+    end
+    table.sort(result)
+
+    return result
+end
+
 -- A manifest names the local owners of one admitted chunk and the physical
 -- and lexical layouts checked before another chunk can supply their bodies.
 export function describe(catalog: any, code: any, graphs: {any}): any
@@ -142,15 +235,9 @@ export function describe(catalog: any, code: any, graphs: {any}): any
     local functions: {any} = {}
     -- What the chunk's top level declares is part of what it is: a lowering
     -- may leave no instruction for a declaration nothing reads, and adding
-    -- one still changes the top level's structure. Their order is not:
-    -- the instructions say where it matters.
-    local declared: {string} = {}
-    for index, binding in ipairs(catalog.bindings) do
-        if binding.owner == code.entry then
-            declared[#declared + 1] = bindings[index]
-        end
-    end
-    table.sort(declared)
+    -- one or giving it another value still changes the top level. Their
+    -- order is not: the instructions say where it matters.
+    local declared = declarations(catalog, module.parsed.root, code.entry, bindings)
     for index, owner in ipairs(catalog.owners) do
         local physical = code.semantic.catalog[index]
         local signature = code.semantic.signatures[physical.signature + 1]

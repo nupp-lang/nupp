@@ -44,25 +44,6 @@ export const FORMAT = "nupp-evaluator-routes/3"
 --- The key the summary lists a module initializer under.
 export const INITIALIZER = "<module>"
 
--- A refusal as it is; any other error, which is the evaluator's own fault,
--- with the evaluator's frames that raised it, innermost first, so the
--- report says where to look.
-local function crashed(problem: any): string
-    local text = tostring(problem)
-    if text:find("^evaluate: ") or text:find("^core form: ") then
-        return text
-    end
-    local frames: {string} = {}
-    for line in debug.traceback("", 2):gmatch("[^\n]+") do
-        local at = line:match("(pe/[%w]+%.nupp:%d+)")
-        if at ~= nil and #frames < 4 then
-            frames[#frames + 1] = at
-        end
-    end
-
-    return text .. " [" .. table.concat(frames, " < ") .. "]"
-end
-
 -- Why module initializer graph `g` does not load each of its checked require
 -- `sites` where the site stands, or nil. An initializer also loads what the
 -- profile loads as a module starts or declares, which no checked site
@@ -158,8 +139,9 @@ end
 
 --- `base`, the tagged profile of the evaluator's graph version (`guest.VERSION`),
 --- with each function owner built by the evaluator where it can be. A profile
---- already routed is its own.
-export function profile(base: any): any
+--- already routed is its own. With `replaceable`, an edit may replace the
+--- module's functions while one runs, so none holds what another computed.
+export function profile(base: any, replaceable: boolean?): any
     if base.routes ~= nil then
         return base
     end
@@ -205,7 +187,14 @@ export function profile(base: any): any
             problem = "core form: the module was not parsed"
         else
             local sites = coverage.sites(module.parsed.root)
-            local ok, result = pcall(coreform.desugar, module.parsed.root, module.path, refused, sites)
+            local ok, result = pcall(
+                coreform.desugar,
+                module.parsed.root,
+                module.path,
+                refused,
+                sites,
+                p.materializations
+            )
             if ok then
                 core = result
             else
@@ -229,7 +218,7 @@ export function profile(base: any): any
             why = refused[owner.body]
         end
         if why == nil then
-            local ok, g = xpcall(evaluate.ownerGraph, crashed, core, p, owner, nil)
+            local ok, g = xpcall(evaluate.ownerGraph, evaluate.fault, core, p, owner, {replaceable = replaceable})
             if ok then
                 -- The evaluator's graph meets the gates `functiongraph`'s
                 -- does, or the owner is lowered through `functiongraph`

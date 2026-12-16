@@ -7,6 +7,8 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
+local coreform = require("nupp.compiler.pe.coreform")
+local corechunk = require("nupp.compiler.vm.corechunk")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local recordfactory = require("helpers.recordfactory")
 local tagged = require("nupp.compiler.vm.taggedprofile")
@@ -65,8 +67,8 @@ local function bump(): integer
     return counter
 end
 
--- An unsigned numeric loop and a goto to a label ending no loop, constructs the core
--- form lacks, each reported.
+-- A function the core form is made to refuse (`refusing`): `functiongraph`
+-- builds it, and each refusal is reported.
 local function widen(value: any): integer
     local n: integer = 0
     for i = 1ULL, 2ULL do
@@ -160,7 +162,29 @@ local function built()
     return assert(own, "the program's own piece"), graphs, taken
 end
 
-local piece, graphs, wholeRoutes = built()
+-- `make`, with the core form refusing the body of function `widen` for two
+-- reasons: no construct is left that it refuses and `functiongraph` builds.
+local function refusing(make)
+    local desugar = coreform.desugar
+    coreform.desugar = function(root, filename, refused, sites)
+        local core = desugar(root, filename, refused, sites)
+        local widen = core.byName.widen
+        if refused ~= nil and widen ~= nil then
+            refused[
+                widen.node
+            ] = {"core form: unsupported first construct at 60:5", "core form: unsupported second construct at 63:5"}
+        end
+
+        return core
+    end
+    local results = table.pack(pcall(make))
+    coreform.desugar = desugar
+    assert(results[1], results[2])
+
+    return table.unpack(results, 2, results.n)
+end
+
+local piece, graphs, wholeRoutes = refusing(built)
 
 local function routes()
     local out = {}
@@ -210,8 +234,8 @@ function M.theRestFallBackWithTheirReason()
     test.eq(type(reasons), "table")
     local all = table.concat(reasons, "; ")
     assert(#reasons >= 2, all)
-    assert(all:find("goto other than to the end of its loop", 1, true), all)
-    assert(all:find("unsigned numeric for", 1, true), all)
+    assert(all:find("unsupported first construct", 1, true), all)
+    assert(all:find("unsupported second construct", 1, true), all)
 end
 
 -- The routed profile holds each graph to the build's gates itself, so the
@@ -231,6 +255,22 @@ end
 function M.onlyCallsWithoutEffectsRunAtBuildTime()
     test.eq(invokes(graphs.answer), 0, "twice(21) is computed")
     assert(invokes(graphs.greet) >= 1, "say(\"hi\") prints when the program runs, not while it is built")
+end
+
+-- A watched chunk's functions are replaced as it runs, so a loop already
+-- running calls the new one: no function holds what another computed.
+function M.aReplaceableFunctionIsCalledNotComputed()
+    local p = recordfactory.describe({checked()}, NAME)
+    local profile = route.profile(tagged.forVersion(corepiece.VERSION), true)
+    local seen = 0
+    for _, owner in ipairs(p.owners) do
+        if owner.kind == "function" and owner.name == "answer" then
+            seen = seen + 1
+            test.eq(invokes(program.ownerGraph(p, owner, profile)), 1, "twice(21) is called")
+            test.eq(route.taken(profile, owner), true)
+        end
+    end
+    test.eq(seen, 1)
 end
 
 function M.theSummaryCountsEachPath()
@@ -355,6 +395,34 @@ function M.aFunctionsRequiresAreItsCheckedSites()
         "evaluate: graph refused: 1 checked require sites have no Require",
         "a site with no Require"
     )
+end
+
+-- A library function called through its value, as a program that carries the
+-- library's values calls one the core does not make itself, is loaded before
+-- the arguments are evaluated, which may load another.
+function M.aLibraryValueIsLoadedBeforeTheArgumentsOfItsCall()
+    local name = "nupp.runtime.libraryvalues"
+    local catalog, problem = corechunk.describeModule(
+        "module "
+        .. name
+        .. "\nexport const functions: {[string]: any} = {\n"
+        .. "    refuse = function(value: any): any\n"
+        .. "        error(string.format(\"got %s\", type(value)), 2)\n    end\n}\n",
+        "libraryvalues.nupp",
+        "@libraryvalues.nupp",
+        "libraryvalues"
+    )
+    assert(catalog, problem)
+    local profile = route.profile(tagged.forVersion(corepiece.VERSION))
+    local functions = 0
+    for _, owner in ipairs(catalog.owners) do
+        if owner.kind == "function" then
+            program.ownerGraph(catalog, owner, profile)
+            test.eq(route.taken(profile, owner), true, tostring(owner.name))
+            functions = functions + 1
+        end
+    end
+    assert(functions >= 1, "the module's function is routed")
 end
 
 -- An initializer's graph loads each checked site's module at the site's
