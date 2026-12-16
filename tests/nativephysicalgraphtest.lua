@@ -81,14 +81,8 @@ end
 
 local function compile(text, name)
     local owners = checked(PRELUDE .. text)
-    local g = units.graph(
-        owners[name or "read"],
-        unitoptions.of(owners[name or "read"], {
-            abi = "leaf",
-            physicalTarget = TARGET
-        }),
-        profile
-    )
+    local owner = owners[name or "read"]
+    local g = units.graph(owner, unitoptions.of(owner, {abi = "leaf", physicalTarget = TARGET}), profile)
     G.verify(g)
 
     return g, owners
@@ -240,12 +234,15 @@ local function entry(pc: voidptr, regs: voidptr, ints: voidptr,
 end
 ]]
     )
-    for _, abi in ipairs({"handler", "support"}) do
+    for abi, why in pairs({
+        handler = "physical graphs require leaf ABI",
+        support = "unsupported support ABI unit"
+    }) do
         refuses(
             function()
                 units.graph(owners.entry, unitoptions.of(owners.entry, {abi = abi, physicalTarget = TARGET}), profile)
             end,
-            "physical graphs require leaf ABI"
+            why
         )
     end
     local g = units.graph(owners.entry, unitoptions.of(owners.entry, {abi = "leaf", physicalTarget = TARGET}), profile)
@@ -279,7 +276,7 @@ function M.existingBorrowedServicesAndTypedPointerBoundariesStillRefuse()
         function()
             units.graph(owners.read, unitoptions.of(owners.read, {abi = "leaf"}), profile)
         end,
-        "exact native local kind required"
+        "physical pointer casts require explicit target"
     )
     owners.read.parameterTypes[1] = T.voidptr
     refuses(

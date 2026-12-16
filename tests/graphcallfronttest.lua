@@ -552,11 +552,39 @@ return choose]]
     end
 end
 
+-- The operations of `g` whose values reach `value`, through the parameters that
+-- carry them.
+local function origins(g, value, found, seen)
+    found, seen = found or {}, seen or {}
+    if seen[value] then
+        return found
+    end
+    seen[value] = true
+    for _, block in ipairs(g.blocks) do
+        for index, param in ipairs(block.params) do
+            if param == value then
+                for _, from in ipairs(g.blocks) do
+                    for _, edge in ipairs(from.term.edges) do
+                        if edge.target == block.id then
+                            origins(g, edge.args[index], found, seen)
+                        end
+                    end
+                end
+
+                return found
+            end
+        end
+    end
+    found[#found + 1] = value
+
+    return found
+end
+
 function M.voidLeafArgumentsRetainEarlierValuesAcrossBranches()
     local p = checked(
         [[local function sink(first: boolean, second: boolean): nil return end
 local function caller(a: integer, b: integer): nil
-    sink(a < b, true and a < b)
+    sink(a < b, b < a and a < b)
 end
 return caller]]
     )
@@ -571,7 +599,9 @@ return caller]]
     graph.verify(g)
     local comparisons, invoked = operations(g, "NativeICmp"), operations(g, "NativeLeafCall")
     assert(#invoked == 1 and invoked[1].dst == 0 and invoked[1].args[1].result == "nil")
-    assert(invoked[1].args[2] ~= comparisons[1].dst, "void-call first operand was not reloaded")
+    local first = origins(g, invoked[1].args[2])
+    assert(#first == 1 and first[1] == comparisons[1].dst, "the first argument is another value after the branch")
+    assert(#origins(g, invoked[1].args[3]) == 2, "the second argument is made on both paths")
 end
 
 function M.closedGuestFixtureRetainsOuterComparisonAcrossLogicalRHS()
@@ -595,24 +625,8 @@ function M.closedGuestFixtureRetainsOuterComparisonAcrossLogicalRHS()
     assert(#calls(g) == 0 and #operations(g, "Lt") == 2 and #operations(g, "Eq") == 2)
     -- The comparison before the branch reaches the one after it on each path.
     local first, outer = operations(g, "Lt")[1].dst, operations(g, "Eq")[2]
-    local joined
-    for _, block in ipairs(g.blocks) do
-        for index, param in ipairs(block.params) do
-            if param == outer.args[1] then
-                joined = {id = block.id, index = index}
-            end
-        end
-    end
-    local paths = 0
-    for _, block in ipairs(g.blocks) do
-        for _, edge in ipairs(block.term.edges) do
-            if joined and edge.target == joined.id then
-                assert(edge.args[joined.index] == first, "the outer comparison lost its computed left operand")
-                paths = paths + 1
-            end
-        end
-    end
-    assert(joined and paths == 2 or not joined and outer.args[1] == first)
+    local reached = origins(g, outer.args[1])
+    assert(#reached == 1 and reached[1] == first, "the outer comparison lost its computed left operand")
 end
 
 function M.coreClocksUseTheSharedTimerProvider()

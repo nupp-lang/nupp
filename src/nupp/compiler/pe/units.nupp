@@ -416,14 +416,23 @@ end
 -- of its targets, by target, found once.
 local function written(d: any, target: any): any
     if d.assigned == nil then
-        d.assigned = {}
-        for _, node in pairs(unit.occurrences(d.owner)) do
-            if node.kind == "assignStmt" then
+        local assigned: {[any]: any} = {}
+        d.assigned = assigned
+
+        local function walk(node: any): nil
+            if cst.isToken(node) then
+                return
+            elseif node.kind == "assignStmt" then
                 for index, place in ipairs(node.targets) do
-                    d.assigned[place] = node.exprs[index]
+                    assigned[place] = node.exprs[index]
                 end
             end
+            for _, child in ipairs(node) do
+                walk(child)
+            end
         end
+
+        walk(d.owner.body)
     end
 
     return d.assigned[target]
@@ -460,7 +469,8 @@ local function hooks(d: any): any
     local made: any = {}
     made.kind = function(t: any): string?
         if d.g == nil or d.g.nativePhysical == nil then
-            return nil
+            -- A parameter the unit only reads is the value it borrows.
+            return t.tag == "borrowed" and nativegraph.kind(t) == "voidptr" and "voidptr" or nil
         elseif physical.pointerType(t) then
             return "voidptr"
         end
