@@ -21,7 +21,7 @@ local numberType = taggedvalues.numberType
 local numericType = taggedvalues.numericType
 local ordering = taggedvalues.ordering
 local pool = taggedvalues.pool
-local graphimage = require("nupp.compiler.vm.graphimage")
+local imagebytes = require("nupp.compiler.vm.imagebytes")
 local recipe = require("nupp.runtime.core.integerrecipe")
 local typeKind = taggedvalues.typeKind
 local setoperations = require("nupp.runtime.setoperations")
@@ -261,7 +261,7 @@ local function exactChain(
 end
 
 local function floatConstant(ctx: any, node: any, value: number): integer
-    return ctx.emit(node, "K", {pool(ctx, "num", graphimage.floatBytes(value))}, "tagged") as integer
+    return ctx.emit(node, "K", {pool(ctx, "num", imagebytes.floatbytes(value))}, "tagged") as integer
 end
 
 local function bits(ctx: any, node: any, name: string, left: integer, right: integer): integer
@@ -699,7 +699,7 @@ export function numericFor(ctx: any, stat: any): any
         if stat.step == nil or typeKind(stat.step.inferredType) ~= "float64" then
             stepInteger = integral(3)
         end
-        local zero = ctx.emit(stat, "K", {pool(ctx, "num", graphimage.floatBytes(0.0))}, "tagged")
+        local zero = ctx.emit(stat, "K", {pool(ctx, "num", imagebytes.floatbytes(0.0))}, "tagged")
         local converted = ctx.emit(stat, "Add", {ctx.readHeld(held[1]), zero}, "tagged")
         if startInteger ~= nil then
             converted = ctx.select(stat, ctx.readHeld(startInteger), converted, ctx.readHeld(held[1]))

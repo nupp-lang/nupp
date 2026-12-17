@@ -7,13 +7,11 @@ const assert2 = require("assert")
 -- structured event sequence as three parallel arrays, so a backend consumes
 -- it with a numeric loop rather than a callback per event.
 
---- The event kinds, in the order a structured backend sees them: "loop",
---- "block", "exit", "edge", "endloop", "if", "else", "endif", "return",
---- "raise", "break" and "continue". A return or raise ends the path it is
---- on wherever it is. A path that reaches the innermost loop's exit or
---- continue block other than as where it stops breaks or continues that
---- loop: after the edge that leaves, "break" or "continue" names the loop's
---- header.
+--- The event kinds, in the order a structured backend sees them: "loop", "block",
+--- "exit", "edge", "endloop", "if", "else", "endif", "return", "break" and "continue".
+--- A return ends the path it is on wherever it is. A path that reaches the innermost
+--- loop's exit or continue block other than as where it stops breaks or continues that
+--- loop: after the edge that leaves, "break" or "continue" names the loop's header.
 --- @raises string when the region annotations do not describe the graph's blocks
 --- and edges.
 export function events(g: any): any
@@ -92,11 +90,8 @@ export function events(g: any): any
                 if t.kind == "jump" then
                     visit("edge", b, t.edges[1])
                     id = t.edges[1].target
-                elseif t.kind == "return" or t.kind == "returns" then
+                elseif t.kind == "return" then
                     visit("return", b, nil)
-                    id = stop
-                elseif t.kind == "raise" then
-                    visit("raise", b, nil)
                     id = stop
                 else
                     error("unexpected region exit", 0)

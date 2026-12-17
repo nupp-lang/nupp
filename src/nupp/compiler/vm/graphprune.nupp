@@ -1,7 +1,7 @@
 module nupp.compiler.vm.graphprune
 
 --- Passes over a verified graph: pruning transport values, dropping
---- unreachable blocks, and finding the regions lowering lays out.
+--- unreachable blocks, and finding the regions its annotations describe.
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
 
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")
@@ -221,23 +221,20 @@ export function prune(g: any): nil
     end
 end
 
---- The region tree the frontend's annotations describe, as parallel columns:
---- region `r` has `kinds[r]` ("body", "loop", "then" or "else"), `parents[r]`
---- (0 at the root), `heads[r]` (the loop header or the branching block),
---- `entries[r]` (the first block inside, 0 for an empty arm), `continues[r]`
---- (a loop's continue block) and `merges[r]` (the block after it). Every
---- block belongs to exactly one region, in `blockRegion`. A frontend annotates
---- a loop header with `{kind = "loop", merge, continuing}` and a branching
---- block with `{kind = "selection", merge}` (`"guard"` when one arm raises,
---- `"clamp"` for a tail clamp, which the structured GPU walk does not take);
---- an arm may end in a return or a raise instead of reaching the merge, or
---- leave the innermost loop by jumping to its exit or continue block. A
---- selection whose arms all leave names merge 0: its arms record merge 0
---- and run to where the enclosing region stops, and nothing follows it. An
---- arm whose edge goes straight to where it ends has entry 0.
---- Nothing is inferred: an unannotated
---- branch, a block reached twice, or a block the tree never reaches is an
---- error.
+--- The region tree the frontend's annotations describe, as parallel columns: region `r`
+--- has `kinds[r]` ("body", "loop", "then" or "else"), `parents[r]` (0 at the root),
+--- `heads[r]` (the loop header or the branching block), `entries[r]` (the first block
+--- inside, 0 for an empty arm), `continues[r]` (a loop's continue block) and
+--- `merges[r]` (the block after it). Every block belongs to exactly one region, in
+--- `blockRegion`. A frontend annotates a loop header with `{kind = "loop", merge,
+--- continuing}` and a branching block with `{kind = "selection", merge}` (`"guard"`
+--- when one arm leaves, `"clamp"` for a tail clamp, which the structured GPU walk does
+--- not take); an arm may end in a return instead of reaching the merge, or leave the
+--- innermost loop by jumping to its exit or continue block. A selection whose arms all
+--- leave names merge 0: its arms record merge 0 and run to where the enclosing region
+--- stops, and nothing follows it. An arm whose edge goes straight to where it ends has
+--- entry 0. Nothing is inferred: an unannotated branch, a block reached twice, or a
+--- block the tree never reaches is an error.
 --- @raises string when the annotations do not describe the graph.
 export function regions(g: any): any
     local blocks = g.blocks
@@ -323,12 +320,10 @@ export function regions(g: any): any
                 if r then
                     error("region on a non-branch", 0)
                 end
-                if t.kind == "jump" or t.kind == "park" or t.kind == "invoke" then
+                if t.kind == "jump" or t.kind == "invoke" then
                     id = t.edges[1].target
-                elseif t.kind == "switch" then
-                    error("switch regions are outside this slice", 0)
                 else
-                    -- A return or raise ends the path wherever it is.
+                    -- A return ends the path wherever it is.
                     id = stop
                 end
             end

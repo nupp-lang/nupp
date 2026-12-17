@@ -22,61 +22,20 @@ local function closed(captures, parameters)
     return g, block, value
 end
 
--- Inspect derived register copies and snapshot constructor inputs. This is
--- not a closure allocator, guest interpreter or collector execution fixture.
-local function constructionInputs(derived, parameters)
-    local registers, observations = {}, {}
-    for slot, value in ipairs(parameters or {}) do
-        registers[slot] = value
-    end
-    for _, instruction in ipairs(derived.code) do
-        local op = instruction[1]
-        if op == "K" then
-            registers[instruction[2]] = derived.consts[instruction[3] + 1].value
-        elseif op == "Move" then
-            local value = assert(registers[instruction[3]], "copy read an unstaged value")
-            registers[instruction[2]] = value
-        elseif op == "NewClosure" then
-            local captures = {}
-            for index = 1, instruction[5] do
-                local slot = instruction[4] + index
-                assert(slot < derived.nregs, "capture lies outside the tagged window")
-                captures[index] = assert(registers[slot], "capture was not staged")
-            end
-            observations[#observations + 1] = {target = instruction[3], captures = captures}
-            registers[instruction[2]] = observations[#observations]
-        else
-            assert(op == "Ret" or op == "RetNil", "unexpected instruction in copy fixture: " .. op)
-        end
-    end
-
-    return observations
-end
-
 function M.explicitTaggedCapturesIncludeParametersAndDuplicates()
     local g, block = closed({91, 2, 1, 2}, 2)
     graph.verify(g)
     local target, count = graph.closureTarget(block.op[1], block.args[1])
     assert(target == 91 and count == 3)
-    local original = {block.args[1][1], block.args[1][2], block.args[1][3], block.args[1][4]}
-    local derived = graph.lower(g)
-    local seen = constructionInputs(derived, {"left", "right"})
-    assert(#seen == 1 and seen[1].target == 91)
-    assert(table.concat(seen[1].captures, ",") == "right,left,right")
-    for index, value in ipairs(original) do
-        assert(block.args[1][index] == value, "derived staging mutated the source graph")
-    end
-    assert(block.op[1] == "Closure", "lowering erased the graph contract")
-    assert(derived.nregs == 9)
 end
 
-function M.zeroCapturesNeedNoOperandCopies()
-    local g = closed({0})
-    local derived = graph.lower(g)
-    assert(#derived.code == 2 and derived.code[1][1] == "NewClosure")
-    assert(derived.code[1][3] == 0 and derived.code[1][5] == 0)
-    assert(#constructionInputs(derived)[1].captures == 0)
-    local target, count = graph.closureTarget("NewClosure", {8, 2, 7})
+-- base-passes: a closure keeps its target and captures without the lowerer.
+function M.closureTargetsCountTheirCapturesAndRawWindowsHaveNone()
+    local g, block = closed({0})
+    graph.verify(g)
+    local target, count = graph.closureTarget(block.op[1], block.args[1])
+    assert(target == 0 and count == 0)
+    target, count = graph.closureTarget("NewClosure", {8, 2, 7})
     assert(target == nil and count == nil, "raw executable windows acquired SSA semantics")
 end
 
@@ -94,25 +53,15 @@ function M.captureOnlyUsesSurvivePruningRemappingAndEdgeCycles()
     local closure = graph.emit(g, joined, "Closure", {73, a, b, a})
     returned(joined, closure)
     graph.verify(g)
-    local before = constructionInputs(graph.lower(g))[1]
     graph.prune(g)
     graph.verify(g)
     assert(#joined.params == 2 and #entry.term.edges[1].args == 2)
     assert(joined.params[1] ~= a and joined.params[2] ~= b, "fixture did not renumber captures")
     local args = joined.args[1]
     assert(args[1] == 73 and args[2] == joined.params[1] and args[3] == joined.params[2] and args[4] == args[2])
-    local derived = graph.lower(g)
-    local after = constructionInputs(derived)[1]
-    assert(table.concat(before.captures, ",") == "right,left,right")
-    assert(table.concat(after.captures, ",") == table.concat(before.captures, ","))
-    local copyScratch = g.nparams + 2 + g.counts.v
-    local sawCycleBreak = false
-    for _, instruction in ipairs(derived.code) do
-        if instruction[1] == "Move" and instruction[2] == copyScratch then
-            sawCycleBreak = true
-        end
-    end
-    assert(sawCycleBreak, "fixture did not exercise a parallel-copy cycle")
+    -- The edge carries the two captures crosswise, as it did before pruning.
+    local crossed = entry.term.edges[1].args
+    assert(crossed[1] == entry.dst[2] and crossed[2] == entry.dst[1])
 end
 
 function M.resultCanReuseAPredecessorSlotAfterCaptureTransport()
@@ -126,8 +75,7 @@ function M.resultCanReuseAPredecessorSlotAfterCaptureTransport()
     local result = graph.emit(g, joined, "Closure", {7, transported, transported}, nil, nil, 0)
     returned(joined, result)
     assert(g.slots[source] == g.slots[result])
-    local observed = constructionInputs(graph.lower(g))[1]
-    assert(table.concat(observed.captures, ",") == "kept,kept")
+    graph.verify(g)
 end
 
 function M.sameBlockAliasHintsRemainRejected()
@@ -142,29 +90,6 @@ function M.sameBlockAliasHintsRemainRejected()
         end,
         "overlapping graph slot hints"
     )
-end
-
-function M.captureWindowIsReusedAndCopiesRetainSourcePositions()
-    local g = graph.new(2)
-    local block = graph.block(g)
-    local position = graph.position(g, 23, 7)
-    graph.emit(g, block, "Closure", {4, 1, 2, 1}, position)
-    local result = graph.emit(g, block, "Closure", {5, 2}, position)
-    returned(block, result)
-    local derived = graph.lower(g)
-    local bases = {}
-    for _, instruction in ipairs(derived.code) do
-        if instruction[1] ~= "Ret" then
-            assert(instruction.line == 23)
-        end
-        if instruction[1] == "NewClosure" then
-            bases[#bases + 1] = instruction[4]
-        end
-    end
-    assert(#bases == 2 and bases[1] == bases[2])
-    assert(derived.nregs == bases[1] + 4, "staging windows accumulated instead of reusing the maximum")
-    local seen = constructionInputs(derived, {"a", "b"})
-    assert(table.concat(seen[1].captures, ",") == "a,b,a" and seen[2].captures[1] == "b")
 end
 
 function M.captureOperandsMustBeDefinedTaggedValuesInTheirBlock()
@@ -182,15 +107,18 @@ function M.captureOperandsMustBeDefinedTaggedValuesInTheirBlock()
         end,
         "graph use outside its closed block"
     )
+    -- An untagged value reaches a block only as its parameter.
     g = graph.new(0)
+    returned(graph.block(g))
     block = graph.block(g)
-    local integer = graph.emit(g, block, "IK", {1})
+    local integer = graph.value(g, "i")
+    block.params = {integer}
     returned(block, graph.emit(g, block, "Closure", {0, integer}))
     refuses(
         function()
             graph.verify(g)
         end,
-        "graph value class mismatch"
+        "graph value class mismatch: value " .. integer .. " in block 2 by Closure"
     )
     g = graph.new(0)
     local first, second = graph.block(g), graph.block(g)
@@ -231,24 +159,6 @@ function M.functionIdentityMustBeAnExactNonnegativeIndex()
     )
 end
 
-function M.derivedCaptureCapacityIncludesEveryTaggedStagingSlot()
-    local captures = {7}
-    for _ = 1, 245 do
-        captures[#captures + 1] = 1
-    end
-    local g = closed(captures, 1)
-    graph.verify(g)
-    assert(graph.lower(g).nregs == 250)
-    captures[#captures + 1] = 1
-    graph.verify(g)
-    refuses(
-        function()
-            graph.lower(g)
-        end,
-        "graph register capacity"
-    )
-end
-
 function M.v5RefusesClosureBeforeVerificationOrEncodingAndKeepsItsState()
     assert(image.VERSION == 5)
     local plain = graph.new(0)
@@ -267,7 +177,7 @@ function M.v5RefusesClosureBeforeVerificationOrEncodingAndKeepsItsState()
     encoder.add(plain)
     assert(encoder.finish({}) == image.encode({functions = {plain, plain}}))
     returned(block, block.dst[1])
-    graph.lower(g)
+    graph.verify(g)
     refuses(
         function()
             image.encode({functions = {g}})
@@ -282,8 +192,6 @@ function M.rawNewClosureKeepsItsExistingFixedOperandContract()
     local block = graph.block(g)
     returned(block, graph.emit(g, block, "NewClosure", {9, 0, 0}))
     graph.verify(g)
-    local instruction = graph.lower(g).code[1]
-    assert(instruction[1] == "NewClosure" and instruction[3] == 9 and instruction[4] == 2 and instruction[5] == 0)
     assert(type(image.encode({functions = {g}})) == "string")
 end
 

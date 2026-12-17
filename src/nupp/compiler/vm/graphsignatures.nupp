@@ -5,45 +5,20 @@ module nupp.compiler.vm.graphsignatures
 --- classes every pass reads.
 local opcodes = require("nupp.compiler.vm.opcodes")
 
--- One signature per opcode: the result class is the uppercase letter, at the
--- position the VM's operand order puts it; every other letter is one operand.
---   v i f x   a value, integer, float or vector register value
---   #         a small immediate (a count, width, kind, flag or offset)
+-- One signature per operation, its operands in order, a letter each:
+--   v i f x   a value, integer, float or vector register value, uppercase
+--             where the operation defines it
+--   w         a value-slot immediate: the base of a register window
+--   a         a register of any class
 --   k         a constant-pool index
 --   n         a function index in the image
---   h         a shape index in the image
---   s         a named immediate (a SIMD operation or element kind)
---   w         a value-slot immediate: a register window's base, raw until
---             P4 gives windows ids; a call's window base is its result
---   L  D      a wide signed integer or a float literal
---   j  t      a jump offset or table, only on terminator opcodes
+--   j         a jump offset, only on terminator opcodes
+--   #         a small immediate (a count, width, kind, flag or offset)
 -- An opcode listed under `terminators` never appears inside a block: the
--- terminator records produce it. Graph-only macros expand when lowered.
---
--- A signature spells one instruction's operands in order, a letter each: a
--- register of class v, i, f or x, uppercase where the instruction defines
--- it; `w` a window base register; `k` a constant index, `j` a jump offset,
--- `n` a function id, `t` a jump table, `h` a shape, `s` a name; `#`, `L` and
--- `D` immediates, the last two a wide integer and a double, which the image
--- codec spells differently. Every VM opcode's signature derives from the
--- opcode table, so the graph keeps no second account of an instruction.
--- What the table cannot say is pinned here: which immediates are wide or
--- double, and the class a kind operand decides for the SIMD scalar ops,
--- since a graph value has one class.
-local payloads = {
-    IK = {[2] = "L"},
-    IAddK = {[3] = "L"},
-    FK = {[2] = "D"},
-    VLoadM = {[4] = "L"},
-    VStoreM = {[4] = "L"},
-    VLoad = {[4] = "L"},
-    VStore = {[4] = "L"},
-    LoopFact = {[2] = "L"}
-}
-
-local pinned = {VSplatN = "Xf#", VExtractN = "Fx##"}
-
-local classLetters = {k = "k", j = "j", fn = "n", t = "t", s = "h", name = "s", n = "#"}
+-- terminator records produce it. An opcode's signature derives from the opcode
+-- table, so the graph keeps no second account of an instruction; the graph's
+-- own operations are spelled below.
+local classLetters = {k = "k", j = "j", fn = "n", n = "#"}
 
 local function derive(name: string): string
     local described = assert(opcodes.describe(name), name)
@@ -60,9 +35,7 @@ local function derive(name: string): string
         local operand = operands[position]
         local class, mode = operand.class, operand.mode
         local letter: string
-        if class == "v" or class == "i" or class == "f" or class == "x" then
-            -- A register both read and written is a use: a kernel's graph
-            -- never holds one, and register-form code names registers.
+        if class == "v" or class == "i" or class == "f" then
             if mode == "def" then
                 letter = class:upper()
             elseif bases[position] then
@@ -71,11 +44,7 @@ local function derive(name: string): string
                 letter = class
             end
         else
-            letter = classLetters[class] or (class:sub(1, 2) == "sk" and (mode == "def" and "S" or "s")) or "?"
-        end
-        local payload = payloads[name]
-        if payload and payload[position] then
-            letter = payload[position] as string
+            letter = classLetters[class]
         end
         letters[position] = letter
     end
@@ -85,37 +54,21 @@ end
 
 export const signatures: {[string]: string} = {}
 
-for _, name in ipairs(opcodes.names()) do
-    signatures[name] = pinned[name] or derive(name)
+for _, name in ipairs(opcodes.order) do
+    signatures[name] = derive(name)
 end
 
--- Graph-only macros, expanded by the lowering.
 -- A closure's captures are tagged SSA uses. The executable NewClosure
 -- window is derived only after verification and value transport.
 signatures.Closure = "Vn"
 
--- Core-only library intrinsics: the final core implements them as opcodes
--- outside the frozen VM's table (corebytecode.coreOnly).
+-- Library intrinsics, which the core runs as opcodes of their own.
 signatures.MathFloor = "Vv"
 
 signatures.LibCall = "V#"
 
 -- An affine value's destructor called on it at the end of its scope.
 signatures.Destroy = "vv"
-
-signatures.U32Load = "Ivi"
-
-signatures.U32Store = "vii"
-
-signatures.U32Add = "Iii"
-
-signatures.U32Sub = "Iii"
-
-signatures.SpanEqual = "vvk"
-
-signatures.VSplatI = "Xi#"
-
-signatures.VExtractI = "Ix##"
 
 -- Native systems operations use the same closed-block graph. Their exact
 -- Nupp kinds and static contracts are verified before machine emission.
@@ -316,35 +269,9 @@ end
 
 export const nativeFloatKinds = {float32 = true, float64 = true}
 
-local terminators = {
-    Jmp = true,
-    JmpIf = true,
-    JmpIfNot = true,
-    JmpIfIZero = true,
-    IJmpIfUle = true,
-    IJmpIfUlt = true,
-    Switch = true,
-    Ret = true,
-    RetNil = true,
-    RetN = true,
-    FRet = true,
-    Raise = true,
-    Park = true
-}
+local terminators = {Jmp = true, JmpIf = true, JmpIfNot = true, Ret = true}
 
-local macros = {
-    Closure = true,
-    MathFloor = true,
-    LibCall = true,
-    Destroy = true,
-    U32Load = true,
-    U32Store = true,
-    U32Add = true,
-    U32Sub = true,
-    SpanEqual = true,
-    VSplatI = true,
-    VExtractI = true
-}
+local macros = {Closure = true, MathFloor = true, LibCall = true, Destroy = true}
 
 -- Each signature parsed once: the result class, its position among the
 -- operands, and one class letter per operand, so no verifier or lowering pass

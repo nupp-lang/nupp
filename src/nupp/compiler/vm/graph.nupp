@@ -1,19 +1,17 @@
 module nupp.compiler.vm.graph
 
---- The typed closed-block control-flow graph every backend consumes: the VM
---- image, Cranelift and the GPU emitters. Blocks are closed: a value a block
---- reads is one of its parameters, defined earlier in the block, or one of
---- the function's parameters, which are immutable and visible everywhere.
---- SSA value ids are distinct from the slot hints the derived instruction
---- stream lays registers out by. Columns are plain tables; nothing here
---- allocates a table per instruction.
+--- The typed closed-block control-flow graph every backend consumes: the core's
+--- bytecode, generated C and the owned machine code backend. Blocks are closed: a value
+--- a block reads is one of its parameters, defined earlier in the block, or one of the
+--- function's parameters, which are immutable and visible everywhere. SSA value ids are
+--- distinct from the slot hints the bytecode lays registers out by. Columns are plain
+--- tables; nothing here allocates a table per instruction.
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 
 local graphnative = require("nupp.compiler.vm.graphnative")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local graphverify = require("nupp.compiler.vm.graphverify")
 local graphprune = require("nupp.compiler.vm.graphprune")
-local graphlower = require("nupp.compiler.vm.graphlower")
 local lowered = graphsignatures.lowered
 local nativeArithmetic = graphsignatures.nativeArithmetic
 local nativeClasses = graphsignatures.nativeClasses
@@ -172,8 +170,8 @@ export function parameters(body: any): {any}
     return params
 end
 
--- The graph's signatures, native contracts, call contracts, verifier, passes and
--- lowering, each its subject module's.
+-- The graph's signatures, native contracts, call contracts, verifier and
+-- passes, each its subject module's.
 export const closureTarget = graphsignatures.closureTarget
 -- A function, not a constant: native modules that graph reaches back through
 -- read it before graph's constants are bound.
@@ -218,4 +216,3 @@ export const verify = graphverify.verify
 export const verifyGuestStructure = graphverify.verifyGuestStructure
 export const prune = graphprune.prune
 export const regions = graphprune.regions
-export const lower = graphlower.lower

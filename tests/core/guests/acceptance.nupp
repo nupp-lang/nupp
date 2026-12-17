@@ -18,9 +18,12 @@
 --                    fail the run
 --   --target TRIPLE  refuse to run anywhere but that host
 --   --timeout N      seconds one bridge or guard run may take (default 1800)
---   --part I/N       only the I-th of N slices of the selections: a CI job
---                    that splits the run, or an inventory refreshed a
---                    slice at a time
+--   --part I/N       only the I-th of N slices of the selections, dealt by the
+--                    costs in tests/core/guests/costs.json: a CI job that
+--                    splits the run, or an inventory refreshed a slice at a
+--                    time
+--   --costs          run nothing: take the costs measured by earlier runs, the
+--                    files named, into tests/core/guests/costs.json
 --   --group NAME     all, catalog (including units), or compiler workloads
 --   --mode MODE      only normal or spill, for a compiler workload shard
 --   --jobs N         bridge and guard runs at once (default 2)
@@ -33,16 +36,24 @@
 -- The inventory is a regression baseline, not acceptance of the core: a
 -- failing row names the open task that owns it, and a row only leaves it
 -- by passing.
+--
+-- A run that covers both modes leaves what each selection it finished cost in
+-- build/core-acceptance/costs.json, which CI keeps as the core-guest-costs
+-- artifacts. The deal reads only the committed costs: every part of a run has to
+-- deal alike, and a rerun of the same commit finds its programs in the same
+-- part's store.
 local json = require("serde.json")
 
 const INVENTORY_SCHEMA = 1
+const COSTS_SCHEMA = 1
 const DEFAULT_TIMEOUT = 1800
 const DEFAULT_JOBS = 2
 -- A whole harness process is bounded too, by this many job timeouts: what
 -- runs outside a bridge or guard run (selection, building) cannot hang it.
 const PROCESS_TIMEOUTS = 4
 -- And the guest run, which selects its cases one after another, by this many
--- seconds more for each case it runs.
+-- seconds more for each case it runs, or by what the case cost when recorded if
+-- that is more: a slice of few costly cases takes as long as one of many.
 const CASE_SECONDS = 120
 -- The guest run is one process of this many shards by default, which share
 -- the jobs. Each shard selects in a compiler of its own, gigabytes large.
@@ -143,6 +154,7 @@ const NUPP = ROOT .. "/bin/nupp"
 const GUESTS = ROOT .. "/tests/core/guests"
 const UNITS = ROOT .. "/tests/core/units"
 const INVENTORY = GUESTS .. "/inventory.json"
+const COSTS = GUESTS .. "/costs.json"
 const OUT = ROOT .. "/build/core-acceptance"
 if read(GUESTS .. "/run.lua") == nil then
     fail("run from the repository root, or name it in NUPP_COMPILER_ROOT")
@@ -153,6 +165,7 @@ end
 local options: {
     inventory: boolean,
     ci: boolean,
+    costs: boolean,
     target: string?,
     timeout: integer,
     jobs: integer,
@@ -165,6 +178,7 @@ local options: {
 } = {
     inventory = false,
     ci = false,
+    costs = false,
     timeout = DEFAULT_TIMEOUT,
     jobs = DEFAULT_JOBS,
     shards = DEFAULT_SHARDS,
@@ -202,6 +216,8 @@ do
             options.inventory = true
         elseif given == "--ci" then
             options.ci = true
+        elseif given == "--costs" then
+            options.costs = true
         elseif given == "--target" then
             options.target = value(given)
         elseif given == "--timeout" then
@@ -375,6 +391,69 @@ end
 
 const ALL, BY_NAME = selections()
 
+-- Costs -----------------------------------------------------------------------
+
+-- The seconds each selection took in both modes, by `guest:NAME` or
+-- `unit:NAME`, as `path` records them.
+local function readCosts(path: string): {[string]: number}
+    local text = read(path)
+    if text == nil then
+        fail("no recorded costs in " .. path)
+    end
+    local decoded: any = json.decodevalue(text as string)
+    if type(decoded) ~= "table" or decoded.schema ~= COSTS_SCHEMA or type(decoded.seconds) ~= "table" then
+        fail(path .. " does not record costs of schema " .. COSTS_SCHEMA)
+    end
+    local costs: {[string]: number} = {}
+    for id, seconds in pairs(decoded.seconds) do
+        local number = tonumber(seconds)
+        if number == nil then
+            fail(path .. " has no number for " .. tostring(id))
+        end
+        costs[tostring(id)] = number as number
+    end
+
+    return costs
+end
+
+-- One selection a line in name order, so a change of one cost is one line.
+local function writeCosts(path: string, costs: {[string]: number}): nil
+    local ids: {string} = {}
+    for id in pairs(costs) do
+        ids[#ids + 1] = id
+    end
+    table.sort(ids)
+    local lines: {string} = {}
+    for index, id in ipairs(ids) do
+        lines[index] = ("    %s: %d"):format(json.encodevalue(id), math.ceil(costs[id] as number))
+    end
+    write(path, ('{\n  "schema": %d,\n  "seconds": {\n%s\n  }\n}\n'):format(COSTS_SCHEMA, table.concat(lines, ",\n")))
+end
+
+if options.costs then
+    if #options.names == 0 then
+        fail("--costs needs the files of measured costs")
+    end
+    local known = readCosts(COSTS)
+    for _, path in ipairs(options.names) do
+        for id, seconds in pairs(readCosts(path)) do
+            known[id] = seconds
+        end
+    end
+    local kept: {[string]: number} = {}
+    for _, selection in ipairs(ALL) do
+        local id = selection.kind .. ":" .. selection.name
+        local seconds = known[id]
+        if seconds ~= nil then
+            kept[id] = seconds as number
+        end
+    end
+    writeCosts(COSTS, kept)
+    os.exit(0)
+end
+
+const RECORDED = readCosts(COSTS)
+
 -- What this run attempts, in the harnesses' own order.
 local chosen: {Selection} = {}
 if #options.names > 0 then
@@ -398,9 +477,15 @@ elseif options.inventory or options.ci then
     end
 end
 if options.parts > 1 then
+    local ids: {string} = {}
+    for index, selection in ipairs(chosen) do
+        ids[index] = selection.kind .. ":" .. selection.name
+    end
+    local shardplan: any = dofile(GUESTS .. "/shardplan.lua")
+    local held: any = shardplan.slice(ids, RECORDED, options.jobs, options.part, options.parts)
     local slice: {Selection} = {}
     for index, selection in ipairs(chosen) do
-        if (index - 1) % options.parts == options.part - 1 then
+        if held[ids[index]] then
             slice[#slice + 1] = selection
         end
     end
@@ -437,6 +522,8 @@ local type Row = {
 }
 
 local rows: {[string]: Row} = {}
+-- What each selection cost in this run, by `guest:NAME` or `unit:NAME`.
+local measured: {[string]: number} = {}
 
 local function rowId(kind: string, name: string, mode: string?): string
     return mode ~= nil and ("%s:%s:%s"):format(kind, name, mode) or ("%s:%s"):format(kind, name)
@@ -481,6 +568,11 @@ local function guestLine(line: string): nil
     local name, mode = line:match("^RESULT (%w+) (%a+)$")
     if name ~= nil then
         rowFor(rowId("guest", tostring(name), tostring(mode))).finished = true
+        return
+    end
+    local costly, seconds = line:match("^COST (%w+) (%d+)$")
+    if costly ~= nil then
+        measured["guest:" .. tostring(costly)] = tonumber(seconds) as number
         return
     end
     local label = line:match("^FAIL (.*)$")
@@ -582,9 +674,12 @@ local function runGuests(guests: {Selection}): nil
         return
     end
     local names: {string} = {}
-    local limit = options.timeout * PROCESS_TIMEOUTS + CASE_SECONDS * #guests
+    local limit = options.timeout * PROCESS_TIMEOUTS
     for _, selection in ipairs(guests) do
         names[#names + 1] = selection.name
+        limit = limit + math.max(CASE_SECONDS, math.ceil(RECORDED["guest:" .. selection.name] or 0))
+    end
+    for _, selection in ipairs(guests) do
         limit = math.max(limit, guestLimit(selection))
     end
     print(("acceptance: %d guest cases, log in %s/guests.log"):format(#names, OUT))
@@ -649,8 +744,14 @@ local function runUnits(units: {Selection}): nil
         write(
             bounded,
             (
-                "perl -e %s %d %s > %s 2>&1\n"
-            ):format(quote(WATCHDOG), limit, quote(script), quote(OUT .. "/unit-" .. selection.name .. ".log"))
+                "began=$(date +%%s)\nperl -e %s %d %s > %s 2>&1\necho $(($(date +%%s) - began)) > %s\n"
+            ):format(
+                quote(WATCHDOG),
+                limit,
+                quote(script),
+                quote(OUT .. "/unit-" .. selection.name .. ".log"),
+                quote(OUT .. "/unit-" .. selection.name .. ".seconds")
+            )
         )
         lines[#lines + 1] = bounded
     end
@@ -662,6 +763,10 @@ local function runUnits(units: {Selection}): nil
         local printed = read(OUT .. "/unit-" .. selection.name .. ".log") or ""
         for line in printed:gmatch("[^\n]+") do
             unitLine(line)
+        end
+        local seconds = tonumber(read(OUT .. "/unit-" .. selection.name .. ".seconds") or "")
+        if seconds ~= nil then
+            measured["unit:" .. selection.name] = seconds as number
         end
         local killed = printed:find(TIMED_OUT, 1, true) ~= nil
         for _, mode in ipairs(MODES) do
@@ -690,6 +795,18 @@ end
 const started = os.time()
 runGuests(guests)
 runUnits(units)
+
+-- Only what finished in both modes says what a whole run of it costs.
+if #MODES == #ALL_MODES then
+    for _, selection in ipairs(chosen) do
+        for _, mode in ipairs(MODES) do
+            if not rowFor(rowId(selection.kind, selection.name, mode)).finished then
+                measured[selection.kind .. ":" .. selection.name] = nil
+            end
+        end
+    end
+    writeCosts(OUT .. "/costs.json", measured)
+end
 
 -- Each selection's sources, digested, so a row says what it ran.
 local function digest(paths: {string}): string?

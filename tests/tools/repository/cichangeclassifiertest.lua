@@ -217,12 +217,11 @@ function M.linuxOnlyDropsEveryNonLinuxJob()
     end
 end
 
--- Frozen whole-language emission still consumes the live graph's guest APIs.
 -- Graph work must retain the shared-lane and compiler-rebuild obligations.
-function M.graphChangesKeepFrozenToolchainChecks()
+-- base-passes: the paths that stay keep their jobs.
+function M.graphChangesKeepToolchainChecks()
     for _, path in ipairs({
         "src/nupp/compiler/vm/graph.nupp",
-        "src/nupp/compiler/vm/graphemit.nupp",
         "src/nupp/compiler/vm/graphimage.nupp",
         "src/nupp/compiler/vm/taggedprofile.nupp"
     }) do

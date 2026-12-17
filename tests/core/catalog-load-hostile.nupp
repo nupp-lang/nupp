@@ -64,6 +64,26 @@ const OPCODE: {
     frameGet: integer,
     unknown: integer
 } = {k = 0, move = 1, jmp = 9, callK = 50, ret = 56, newClosure = 100, getUpval = 104, frameGet = 247, unknown = 200}
+-- The ids of the core's opcodes between its first twelve and its last twelve
+-- (tests/coreopcodeidstest.lua writes out them all).
+const SHIPPED: {
+    [integer]: boolean
+} = {
+    [32] = true,
+    [36] = true,
+    [50] = true,
+    [56] = true,
+    [58] = true,
+    [59] = true,
+    [60] = true,
+    [86] = true,
+    [88] = true,
+    [100] = true,
+    [101] = true,
+    [102] = true,
+    [103] = true,
+    [104] = true
+}
 const FUNCTION_KIND = 1
 -- More copies than the service ledger has mappings for (256), so many
 -- more functions than the catalog's first room holds.
@@ -197,6 +217,19 @@ local kFunction, _, kAt = find(OPCODE.k)
 check(8, kFunction ~= nil and refused(put(chunk, kAt + 1, bytes(255, 1))))
 check(9, kFunction ~= nil and refused(put(chunk, kAt, bytes(OPCODE.unknown, 1))))
 if kFunction ~= nil then
+    -- Every id no opcode has, among them those an earlier format gave to
+    -- instructions the core does not run.
+    local unnamed, refusedIds = 0, 0
+    for id = 0, 255 do
+        local shipped = id <= 11 or id >= 244 or SHIPPED[id] == true
+        if not shipped then
+            unnamed = unnamed + 1
+            if refused(put(chunk, kAt, bytes(id, 1))) then
+                refusedIds = refusedIds + 1
+            end
+        end
+    end
+    check(33, unnamed == 218 and refusedIds == unnamed)
     -- A constant past the function's, and one below zero.
     local count = field(kFunction, RECORD.constants)
     check(10, refused(put(chunk, kAt + 4, bytes(count, 4))) and refused(put(chunk, kAt + 4, bytes(-1, 4))))

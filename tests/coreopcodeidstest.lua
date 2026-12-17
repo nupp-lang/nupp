@@ -53,14 +53,11 @@ local SHIPPED = {
     {"PCall", "P_CALL", 255}
 }
 
--- The frozen VM's ids at which the guest also runs a core handler.
-local ALIASES = {[35] = "RetN", [90] = "PCall"}
-
 -- The handler every one of the 256 ids dispatches to.
 local function expectedDispatch()
     local result = {}
     for id = 0, 255 do
-        result[id] = ALIASES[id] or "Invalid"
+        result[id] = "Invalid"
     end
     for _, row in ipairs(SHIPPED) do
         result[row[3]] = row[1]
@@ -124,13 +121,9 @@ function M.theGuestDispatchesEachIdToItsHandler()
     for id = 0, 255 do
         test.eq(names[dispatch[id + 1]], expected[id], "guest dispatch of " .. id)
     end
-    -- A profile without a handler dispatches its ids, aliases included, to
-    -- the invalid one.
+    -- A profile without a handler dispatches its id to the invalid one.
     byName.RetN = nil
-    dispatch = guestlayout.dispatch(byName)
-    for _, id in ipairs({35, 252}) do
-        test.eq(dispatch[id + 1], 1000)
-    end
+    test.eq(guestlayout.dispatch(byName)[252 + 1], 1000)
 end
 
 function M.theCRuntimeDispatchesEachIdToItsHandler()

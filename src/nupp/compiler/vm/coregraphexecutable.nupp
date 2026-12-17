@@ -6,7 +6,7 @@ local copies = require("nupp.compiler.vm.graphcopies")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
-local graphimage = require("nupp.compiler.vm.graphimage")
+local imagebytes = require("nupp.compiler.vm.imagebytes")
 local coretarget = require("nupp.compiler.vm.coretarget")
 const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays")
 local framearrays = require("nupp.compiler.vm.framearrays")
@@ -653,7 +653,7 @@ export function derive(g: any, catalog: any): any
     local constants = copy(g.constants)
 
     local function integerConstant(value: integer): integer
-        local text = graphimage.wideTextBytes(tostring(value))
+        local text = imagebytes.widetextbytes(tostring(value))
         for index, constant in ipairs(constants) do
             if constant.kind == "int64" and constant.value == text then
                 return index - 1

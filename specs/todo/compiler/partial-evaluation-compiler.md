@@ -1022,7 +1022,7 @@ A group is ticked once every task under it is.
 - [x] `cfg-consumer-contracts` Reconcile remaining graph consumer contracts (**PHASE**)
   - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer's contract belongs to [gpu-kernels](gpu-kernels.md#tasks)' `gpu-map-kernels`, which builds it over the evaluator's graph.
   - `docs/evidence/graph-consumer-contracts/` lists each resume/recovery and retained cache consumer difference and its resolution, and a test per consumer covers each resolved difference.
-- [ ] `cfg-retire-legacy-lowering` Remove the opcodes and handlers only the legacy emitter used (**PHASE**)
+- [x] `cfg-retire-legacy-lowering` Remove the opcodes and handlers only the legacy emitter used (**PHASE**)
   - Door: one-way: the retired IDs stay reserved, so no later opcode takes one and no runtime runs one.
   - Use the [opcode retirement design](#retiring-legacy-opcodes) to remove the rows nothing live writes from `vm/opcodes.nupp`, with their graph signatures, terminators, macros and dispatch aliases, `native/opcodes.table`, `vm/graphlower.nupp` and `vm/graphemit.nupp`.
   - A program and a loaded chunk that name a retired ID are each refused, and a graph refuses a retired operation and a retired terminator.

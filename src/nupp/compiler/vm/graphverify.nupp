@@ -24,18 +24,7 @@ local parsed = graphsignatures.parsed
 local resultOffset = graphsignatures.resultOffset
 local verifyNativeOperation = graphnative.verifyNativeOperation
 
-local edgeCounts = {
-    invoke = 1,
-    jump = 1,
-    branch = 2,
-    ["return"] = 0,
-    returns = 0,
-    raise = 0,
-    park = 1,
-    dispatch = 0,
-    enter = 0,
-    nativeFail = 0
-}
+local edgeCounts = {invoke = 1, jump = 1, branch = 2, ["return"] = 0, dispatch = 0, enter = 0, nativeFail = 0}
 
 local function verifyGraph(g: any, invokeArity: any): nil
     local blocks, types, slots, counts = g.blocks, g.types, g.slots, g.counts
@@ -457,13 +446,6 @@ local function verifyGraph(g: any, invokeArity: any): nil
             if not (usable(t.value) and (types[t.value] == "i" or types[t.value] == "v")) then
                 error("graph branch condition", 0)
             end
-        elseif kind == "switch" then
-            if not (usable(t.value) and types[t.value] == "i") then
-                error("graph switch index", 0)
-            end
-            if not (#edges >= 1) then
-                error("switch without a default edge", 0)
-            end
         elseif kind == "return" then
             if t.value then
                 if not (
@@ -480,25 +462,11 @@ local function verifyGraph(g: any, invokeArity: any): nil
             if t.spread ~= nil and not (usable(t.spread) and types[t.spread] == "v") then
                 error("graph return spread", 0)
             end
-        elseif kind == "park" then
-            if not (usable(t.value) and (types[t.value] == "f" or types[t.value] == "v")) then
-                error("graph park value", 0)
-            end
-        elseif kind == "returns" then
-            if not (t.value and usable(t.value) and types[t.value] == "v" and type(t.count) == "number") then
-                error("graph returns window", 0)
-            end
-        elseif kind == "raise" then
-            if not (t.constant >= 0 and t.constant < #g.constants) then
-                error("raise constant outside the pool", 0)
-            end
         elseif kind ~= "jump" then
             error("unknown terminator", 0)
         end
-        if kind ~= "switch" then
-            if not (#edges == edgeCounts[kind]) then
-                error("assertion failed", 0)
-            end
+        if not (#edges == edgeCounts[kind]) then
+            error("assertion failed", 0)
         end
         for ei = 1, #edges do
             local e = edges[ei]

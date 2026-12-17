@@ -9,7 +9,7 @@ recipe's data built as the table literal main renders.
 module nupp.compiler.vm.derivedmembers
 
 local derivedrecipes = require("nupp.compiler.vm.derivedrecipes")
-local graphimage = require("nupp.compiler.vm.graphimage")
+local imagebytes = require("nupp.compiler.vm.imagebytes")
 local values = require("nupp.compiler.vm.taggedvalues")
 local calls = require("nupp.compiler.vm.graphcalls")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
@@ -49,7 +49,7 @@ data = function(ctx: any, node: any, value: any): integer
         if math.type(value) == "integer" then
             return constant(ctx, node, "int64", tostring(value))
         end
-        return constant(ctx, node, "num", graphimage.floatBytes(value))
+        return constant(ctx, node, "num", imagebytes.floatbytes(value))
     elseif kind == "nil" then
         return ctx.emit(node, "Nil", {}, "tagged")
     end
