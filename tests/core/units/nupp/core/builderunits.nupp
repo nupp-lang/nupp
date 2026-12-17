@@ -16,6 +16,8 @@ const backing = require("nupp.runtime.vm.backing")
 const WORD: uint64 = 0x3837363534333231ULL
 const POISON: uint64 = 0xaaaaaaaaaaaaaaaaULL
 const MAPPED: uint64 = 16777216ULL
+-- More slots than either pool here has free ones that were used before.
+const TAKES: uint64 = 64ULL
 
 local function bit(ok: boolean, mask: uint64): uint64
     if ok then
@@ -24,32 +26,31 @@ local function bit(ok: boolean, mask: uint64): uint64
     return 0ULL
 end
 
--- A returned slot occurs exactly once, independent of other pooled owners.
-local function reclaimed(poolAddress: uint64, first: uint64, second: uint64): boolean
-    if poolAddress == 0ULL or first == second then
-        return false
-    end
+-- Whether the slot at `base`, of `words` words, was given back once: the next
+-- slots taken from its pool hold it once, however the pool keeps its free ones.
+local function reclaimed(h: heap.Heap*, words: uint64, base: uint64): boolean
     @unsafe do
-        local pool = native.pointer(poolAddress) as arena.Pool*
-        local cursor = pool.free
-        local checkpoint = pool.free
-        local distance, span = 0ULL, 1ULL
-        local firstCount, secondCount = 0ULL, 0ULL
-        while cursor ~= nil do
-            local base = native.address(cursor as voidptr) + backing.wordBackingPrefix()
-            firstCount, secondCount = firstCount + bit(base == first, 1ULL), secondCount + bit(base == second, 1ULL)
-            cursor = cursor.next
-            distance = distance + 1ULL
-            if cursor ~= nil and cursor == checkpoint then
+        local found, taken, held = 0ULL, 0ULL, 0ULL
+        while taken < TAKES and found < 2ULL do
+            local slot = backing.wordBackingTake(h, words)
+            if slot == 0ULL then
                 return false
             end
-            if distance == span then
-                checkpoint = cursor
-                distance = 0ULL
-                span = span * 2ULL
+            found = found + bit(slot == base, 1ULL)
+            if found < 2ULL then
+                -- Each slot holds the one taken before it.
+                native.store64(native.pointer(slot), 0, held)
+                held = slot
+                taken = taken + 1ULL
             end
         end
-        return firstCount == 1ULL and secondCount == 1ULL and pool.live >= 0
+        while held ~= 0ULL do
+            local before = native.load64(native.pointer(held), 0)
+            backing.wordBackingRelease(held)
+            held = before
+        end
+
+        return found == 1ULL
     end
 end
 
@@ -57,8 +58,6 @@ export function lifetime(minorFirst: uint64): uint64
     local state = strings.Builder(0ULL, 0ULL)
     local nested = strings.Builder(0ULL, 0ULL)
     local finalBase, finalCap, finalDescriptor = 0ULL, 0ULL, 0ULL
-    local finalPool: uint64 = 0ULL
-    local samePool = false
     local heldData, heldOther = 0ULL, 0ULL
     local answer: uint64 = 0ULL
     do
@@ -125,9 +124,6 @@ export function lifetime(minorFirst: uint64): uint64
                 finalDescriptor = native.address(d as voidptr)
                 finalBase = d.base
                 finalCap = d.cap
-                finalPool = native.load64(native.pointer(finalBase - backing.wordBackingPrefix()), 0)
-                samePool = finalPool ~= 0ULL
-                    and native.load64(native.pointer(finalDescriptor - backing.wordBackingPrefix()), 0) == finalPool
                 h.stress = true
                 local result = strings.finish(h, b)
                 h.stress = false
@@ -167,7 +163,12 @@ export function lifetime(minorFirst: uint64): uint64
                 | bit(oracle, 256ULL)
             backing.wordBackingRelease(heldData)
             backing.wordBackingRelease(heldOther)
-            answer = answer | bit(samePool and reclaimed(finalPool, finalBase, finalDescriptor), 512ULL)
+            local words = (native.sizeOf<storage.Storage>() + 7ULL) // 8ULL
+            answer = answer
+                | bit(
+                    reclaimed(h, (finalCap + 7ULL) // 8ULL, finalBase) and reclaimed(h, words, finalDescriptor),
+                    512ULL
+                )
             heap.destroy(h)
         end
     end

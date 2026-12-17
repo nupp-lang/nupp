@@ -7,6 +7,10 @@ local bundled = require("nupp.compiler.bundled")
 const files = require("io.internal.files")
 local resource: any = {source = bundled.source,}
 
+-- Where a build keeps its caches. A checkout's `src` gains one when the library
+-- is checked as a project of its own, and it is no file the compiler carries.
+const BUILD_STATE = ".nupp"
+
 -- The files under `directory`, spelled as `prefix` and the path below it.
 local function walk(directory: string, prefix: string): {string}
     local found, pending = {}, {""}
@@ -16,7 +20,7 @@ local function walk(directory: string, prefix: string): {string}
         if entries then
             for name, kind in entries do
                 local child = below .. "/" .. name
-                if kind == "directory" then
+                if kind == "directory" and name ~= BUILD_STATE then
                     pending[#pending + 1] = child
                 elseif kind == "file" then
                     found[#found + 1] = prefix .. child

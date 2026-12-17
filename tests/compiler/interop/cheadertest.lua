@@ -67,6 +67,18 @@ function M.completeDirectDeclaratorsDecode()
     testAssert.eq(T.tostring(res.exports.nupp_complete_get_row), "function(): int32[4]*?")
 end
 
+-- A header read again in other pieces keeps its types whatever else the process
+-- declared, unless that can change what the pieces mean.
+function M.declarationsReplayUntilTheirMeaningCanChange()
+    local status, output = require("nupp.compiler.process").capture({
+        require("helpers.paths").root .. "/bin/nupp",
+        "run",
+        HERE .. "/fixtures/cdeclreplay.lua"
+    })
+    testAssert.eq(output, "done\n")
+    testAssert.eq(status, 0)
+end
+
 local function scratchHeader(name, text)
     local dir = os.tmpname()
     os.remove(dir)

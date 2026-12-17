@@ -38,6 +38,41 @@ function M.resolvesTheStandardSidecarNamedByTheBundle()
     assert(lookups == 1)
 end
 
+-- What the fixture that builds a program binding a library prints after `steps`,
+-- in a process of its own (packaging is for good) over the piece store `store`.
+local function packaged(store, steps)
+    local status, output = require(
+        "nupp.compiler.process"
+    ).capture(
+        {
+            ROOT .. "/bin/nupp",
+            "run",
+            require("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/packageafterbuild.lua"
+        },
+        {env = {NUPP_CACHE_HOME = store, NUPP_PACKAGE_STEPS = steps}}
+    )
+    require("assert").eq(status, 0, output)
+
+    return output
+end
+
+-- A process may build a guest program before it packages one, as a test worker
+-- does: the package then binds the libraries beside its bundle, and takes no
+-- piece, of this process or an earlier one, that names where this machine keeps
+-- them. The second process's first build is all kept pieces.
+function M.aPackageTakesNoPieceOfAnUnpackagedBuild()
+    local fs = require("nupp.compiler.fs")
+    local store = os.tmpname()
+    os.remove(store)
+    assert(fs.mkdir(store))
+    local ok, problem = pcall(function()
+        require("assert").eq(packaged(store, "build"), "build: path\n")
+        require("assert").eq(packaged(store, "build package package"), "build: path\npackage: @lib\npackage: @lib\n")
+    end)
+    os.remove(store, true)
+    assert(ok, problem)
+end
+
 -- The fixture builtin: the closure fixtures' `crcfixture` module over nuppcrc.
 local ENTRY = {
     modules = {"crcfixture", "crcfixture.*"},

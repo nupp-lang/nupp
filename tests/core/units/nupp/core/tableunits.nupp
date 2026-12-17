@@ -265,16 +265,16 @@ export function traversal(count: uint64): uint64
             local visits: uint64 = 0ULL
             local sum: uint64 = 0ULL
             local key = tables.nextKey(t, values.NIL)
-            while key ~= values.NIL and key ~= values.TRUE do
+            while key ~= values.NIL and key ~= tables.ABSENT do
                 visits = visits + 1ULL
                 sum = sum + payload(key) + payload(tables.get(t, key))
                 key = tables.nextKey(t, key)
             end
-            if key == values.TRUE then
+            if key == tables.ABSENT then
                 visits = visits + 1000ULL
             end
             local refused: uint64 = 0ULL
-            if tables.nextKey(t, int(999999ULL)) == values.TRUE then
+            if tables.nextKey(t, int(999999ULL)) == tables.ABSENT then
                 refused = 1ULL
             end
             answer = visits * BILLION + sum * 10ULL + refused

@@ -46,6 +46,9 @@ local FIXTURE_ROOTS = {
     "nullLoad",
     "presentLoad",
     "nullSlot",
+    "sameLoads",
+    "differentLoads",
+    "sameAsPresent",
     "nullResult",
     "nullBinding",
     "stagedAcrossBlocks",
@@ -679,6 +682,31 @@ function M.aNativePointerComparedWithNilIsTested()
         -- The call is kept: what it answers is what the unit tests.
         test.eq(2, calls, name .. ": one call a run")
     end
+end
+
+-- Two pointers that may be nil compare as their words do: a null equals a null
+-- and nothing else, which a walk that keeps the node it last marked relies on.
+function M.nativePointersThatMayBeNilCompareAsTheirWords()
+    local r = runtime()
+
+    local function pair(a, b)
+        local words = {}
+        for index = 1, 16 do
+            words[256 + index] = 0
+        end
+        words[257], words[265] = a, b
+
+        return words
+    end
+
+    for _, case in ipairs({{0, 0, true}, {64, 64, true}, {0, 64, false}, {64, 0, false}, {64, 72, false}}) do
+        local words = pair(case[1], case[2])
+        local label = case[1] .. " beside " .. case[2]
+        test.eq(case[3] and 1 or 2, answer(fixture(r, "sameLoads"), 256, words), label)
+        test.eq(case[3] and 2 or 1, answer(fixture(r, "differentLoads"), 256, words), label)
+    end
+    test.eq(2, answer(fixture(r, "sameAsPresent"), 256, pair(0, 0)), "a pointer beside a null")
+    test.eq(2, answer(fixture(r, "sameAsPresent"), 256, pair(64, 0)), "a pointer beside another")
 end
 
 -- The address `image` holds in the word at `address`.
