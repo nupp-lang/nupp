@@ -30,12 +30,14 @@ graph TD
     device_window_frames["device-window-frames Add io.window with the deterministic test provider"]
     device_surface_registry["device-surface-registry Add the surface-source registry and the D-1 native registration"]
     device_window_sdl["device-window-sdl Open the window through SDL3 and register its surface source"]
-    device_window_run["device-window-run Run the SDL3 window on macOS, Windows, X11 and Wayland"]
   end
   subgraph phase_device_gamepad["device-gamepad Build io.gamepad on SDL3"]
     device_gamepad_slots["device-gamepad-slots Add io.gamepad with the deterministic test provider"]
     device_pump_task["device-pump-task Pump SDL3 on the main thread while no window is open"]
     device_gamepad_sdl["device-gamepad-sdl Drive io.gamepad from SDL3"]
+  end
+  subgraph phase_device_window_run["device-window-run Run the SDL3 window on macOS, Windows, X11 and Wayland"]
+    device_window_run["device-window-run Run the SDL3 window on macOS, Windows, X11 and Wayland"]
   end
   spec_device_pads_audio[["spec device-pads-audio"]]
   device_sdl_pin --> device_sdl_linux_build
@@ -45,10 +47,10 @@ graph TD
   device_sdl_pump --> device_window_frames
   device_window_frames --> device_surface_registry
   device_surface_registry --> device_window_sdl
-  device_window_sdl --> device_window_run
-  device_window_run --> device_gamepad_slots
+  device_window_sdl --> device_gamepad_slots
   device_gamepad_slots --> device_pump_task
   device_pump_task --> device_gamepad_sdl
+  device_gamepad_sdl --> device_window_run
   spec_device_pads_audio --> device_gamepad_slots
 ```
 <!-- /task-graph -->
@@ -66,12 +68,13 @@ needs the track before GG-7.
   SDL publishes no Linux binary, so Nupp builds its own from the pinned
   source archive in a provisioning job and publishes it. Publishing is a
   person's step, `device-sdl-linux-publish`.
-- DS-2 is the phase `device-minimal-window`. It adds no public lease or
-  lending operation; DS-3 adds the lease as a method on the window, as the
+- DS-2 is the phases `device-minimal-window` and `device-window-run`. It
+  adds no public lease or lending operation; DS-3 adds the lease as a
+  method on the window, as the
   [GPU design](../../design/graphics/graphics-surface/gpu-graphics-surface.md#d-1-the-surface-seam-and-who-owns-a-window)
   gives it. A person runs the window on the four systems in
-  `device-window-run`, because the repository has no display server for
-  X11 or Wayland in CI.
+  `device-window-run`, the last phase, because the repository has no
+  display server for X11 or Wayland in CI.
 - Between drains the driver sleeps on a scheduler timer, as the window
   design's
   [platform driver](../../design/graphics/graphics-surface/window-design.md#platform-driver)
@@ -82,8 +85,7 @@ needs the track before GG-7.
   [device pads and audio](../../done/graphics/device-pads-audio.md) spec, which writes the
   gamepad and audio designs, and it builds the windowless pump with
   `io.gamepad`. It comes after `device-minimal-window` because the pump's
-  test needs the frame loop; the list form also makes it wait on
-  `device-window-run`, which it does not need.
+  test needs the frame loop.
 
 These milestones have no tasks yet:
 
@@ -136,11 +138,6 @@ These milestones have no tasks yet:
     - A test shows the provider takes its platform tag from the running video driver, gives each of the four D-1 rows its tag, and rejects a video driver the table has no row for.
     - On a Linux host with no display server, a test shows `open` raises and does not hang.
     - A headless program still loads no SDL3 library, and a test shows a program that opens no window keeps SDL3 out of its package closure.
-  - [ ] `device-window-run` Run the SDL3 window on macOS, Windows, X11 and Wayland (**MANUAL**)
-    - On each of the four, a person runs a window program: the window opens, `frames()` runs and ends when the person closes the window, and a size or scale change raises `revision`.
-    - On each of the four, the run shows that `open` registered the surface source the D-1 table gives for the platform and that the source was leased and released while the window was open.
-    - On each of the four, a second task on the main thread makes progress between frames and while the window is minimized.
-    - The phase PR records the run on each of the four, which wait the driver uses between frames, and whether a bare `nupp run` process opens a window on macOS.
 - [ ] `device-gamepad` Build `io.gamepad` on SDL3 (**PHASE**)
   - [ ] `device-gamepad-slots` Add `io.gamepad` with the deterministic test provider
     - Depends on spec: `device-pads-audio`
@@ -154,3 +151,8 @@ These milestones have no tasks yet:
   - [ ] `device-gamepad-sdl` Drive `io.gamepad` from SDL3
     - The SDL3 provider initializes the gamepad subsystem through the SDL runtime module, opens each pad on `SDL_EVENT_GAMEPAD_ADDED`, closes it on `SDL_EVENT_GAMEPAD_REMOVED`, and sets `SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS`.
     - With SDL3 and no pad attached, a test shows `io.gamepad` initializes with no video subsystem and reports no pads, and a program that uses no pad keeps SDL3 out of its package closure.
+- [ ] `device-window-run` Run the SDL3 window on macOS, Windows, X11 and Wayland (**MANUAL**) (**PHASE**)
+  - On each of the four, a person runs a window program: the window opens, `frames()` runs and ends when the person closes the window, and a size or scale change raises `revision`.
+  - On each of the four, the run shows that `open` registered the surface source the D-1 table gives for the platform and that the source was leased and released while the window was open.
+  - On each of the four, a second task on the main thread makes progress between frames and while the window is minimized.
+  - The phase PR records the run on each of the four, which wait the driver uses between frames, and whether a bare `nupp run` process opens a window on macOS.
