@@ -32,15 +32,19 @@ cdef struct SDL_Int
     value: int32
 end
 
---- The part of `SDL_DisplayMode` up to the refresh rate. Its floats are C
---- `float`, which is `float32`; Nupp's `float` is a C `double`.
+--- `SDL_DisplayMode`, which `tests/fixtures/sdl3/abi.c` prints from the pinned
+--- headers for the SDL3 conformance check to hold [](layoutinfo) to. Its
+--- floats are C `float`, which is `float32`; Nupp's `float` is a C `double`.
 cdef struct SDL_DisplayMode
     displayID: uint32
     format: uint32
     w: int32
     h: int32
-    pixelDensity: float32
-    refreshRate: float32
+    pixel_density: float32
+    refresh_rate: float32
+    refresh_rate_numerator: int32
+    refresh_rate_denominator: int32
+    internal: voidptr?
 end
 
 cdef function SDL_GetCurrentVideoDriver(): cstring?
@@ -127,7 +131,7 @@ export function refreshrate(window: voidptr): number?
     if mode == nil then
         return nil
     end
-    local rate = @unsafe mode.refreshRate as number
+    local rate = @unsafe mode.refresh_rate as number
 
     return rate > 0 and rate or nil
 end
@@ -166,4 +170,16 @@ end
 --- Destroys a view [](metalview) made. Main thread only.
 export function destroymetalview(view: voidptr): nil
     SDL_Metal_DestroyView(view)
+end
+
+--- `SDL_DisplayMode`'s size, alignment and field offsets, to hold against the
+--- headers.
+export function layoutinfo(): {[string]: any}
+    local layout = types.layoutof(SDL_DisplayMode)
+    local fields: {[string]: integer} = {}
+    for _, field in ipairs(layout.fields) do
+        fields[field.name] = field.offset
+    end
+
+    return {SDL_DisplayMode = {size = layout.size, alignment = layout.alignment, fields = fields}}
 end

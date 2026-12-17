@@ -4,7 +4,8 @@
  *
  * The SDL3 header layout probe: a test-only program that prints, as JSON,
  * the size, alignment and field offsets of every SDL3 structure the runtime
- * declares for itself (nupp.runtime.provider.sdl). It is compiled against the
+ * declares for itself (nupp.runtime.provider.sdl and
+ * nupp.runtime.provider.sdlvideo). It is compiled against the
  * headers of the pinned release, and the SDL3 conformance check
  * (tests/stdlib/io/device/sdlbindingstest.nupp, given the output through
  * NUPP_SDL3_ABI) holds each of the runtime's layouts to what these headers
@@ -137,6 +138,26 @@ int main (void) {
   FIELD(SDL_Event, gaxis);
   putchar(',');
   FIELD(SDL_Event, padding);
+  puts("}},");
+
+  TYPE(SDL_DisplayMode);
+  FIELD(SDL_DisplayMode, displayID);
+  putchar(',');
+  FIELD(SDL_DisplayMode, format);
+  putchar(',');
+  FIELD(SDL_DisplayMode, w);
+  putchar(',');
+  FIELD(SDL_DisplayMode, h);
+  putchar(',');
+  FIELD(SDL_DisplayMode, pixel_density);
+  putchar(',');
+  FIELD(SDL_DisplayMode, refresh_rate);
+  putchar(',');
+  FIELD(SDL_DisplayMode, refresh_rate_numerator);
+  putchar(',');
+  FIELD(SDL_DisplayMode, refresh_rate_denominator);
+  putchar(',');
+  FIELD(SDL_DisplayMode, internal);
   puts("}},");
 
   printf("\"constants\":{");
