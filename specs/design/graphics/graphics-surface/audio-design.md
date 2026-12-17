@@ -9,7 +9,8 @@ category: Graphics
 
 Status: design. It fixes the API of the audio output device from the
 [device design's Audio output device section](device-surface.md#audio-output-device).
-No task builds it yet.
+The [device track](../../../todo/graphics/device-track.md#tasks) spec's
+`device-audio-output` phase builds its push stream.
 
 ### What a program writes
 
@@ -162,5 +163,5 @@ and `underruns` are tested without hardware. Neither is public surface.
 
 ## Implementation
 
-This spec provides design context. No task builds it yet; the device
-track's DS-7 gets tasks in a spec of their own.
+This spec provides design context. The device track spec's
+`device-audio-output` phase builds DS-7's push stream.

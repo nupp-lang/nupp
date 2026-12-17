@@ -251,10 +251,20 @@ graph TD
   subgraph phase_worker_core_channels["worker-core-channels Core channels and endpoint ownership"]
     worker_core_channels["worker-core-channels Core channels and endpoint ownership"]
   end
-  subgraph phase_worker_core_checkpoints["worker-core-checkpoints Worker state in checkpoints and reload"]
-    worker_core_checkpoints["worker-core-checkpoints Worker state in checkpoints and reload"]
+  subgraph phase_worker_core_channel_capture["worker-core-channel-capture Channel state in checkpoints"]
+    worker_core_channel_capture["worker-core-channel-capture Channel state in checkpoints"]
   end
-  worker_core_channels --> worker_core_checkpoints
+  subgraph phase_worker_core_checkpoints["worker-core-checkpoints Worker state in checkpoints"]
+    worker_core_checkpoints["worker-core-checkpoints Worker state in checkpoints"]
+  end
+  subgraph phase_worker_core_reload_devices["worker-core-reload-devices Device streams and reload in worker checkpoints"]
+    worker_core_reload_devices["worker-core-reload-devices Device streams and reload in worker checkpoints"]
+  end
+  spec_device_track[["spec device-track"]]
+  worker_core_channels --> worker_core_channel_capture
+  worker_core_channel_capture --> worker_core_checkpoints
+  worker_core_checkpoints --> worker_core_reload_devices
+  spec_device_track --> worker_core_reload_devices
 ```
 <!-- /task-graph -->
 
@@ -263,6 +273,13 @@ graph TD
 - [x] `worker-core-channels` Core channels and endpoint ownership (**PHASE**)
   - A stress test runs the worker channel contract suite on the core with a collection at every allocation and randomized scheduling, covering queue bounds, moved identity, roots and endpoint teardown.
   - Tests show cancellation at checkpoints and endpoints dropped outside their scope, with the expected close and refusal behavior.
-- [ ] `worker-core-checkpoints` Worker state in checkpoints and reload (**PHASE**)
-  - A coordinated snapshot taken while a dedicated worker has queued messages, a pending wait, outstanding credits and a cancellation request restores with the same observable channel state, rebuilding identities and routes instead of OS handles.
-  - A snapshot that holds a live device stream is refused under the runtime's external-resource policy, and reload applies at each worker's safe points.
+- [ ] `worker-core-channel-capture` Channel state in checkpoints (**PHASE**)
+  - A checkpoint taken while a channel has queued messages and outstanding credits restores with the same observable channel state: the same messages in order, the same message and byte bounds and the same closed ends.
+  - A restored endpoint is rebuilt with a new channel identity instead of the old one, and its scope still owns and closes the restored channel.
+- [ ] `worker-core-checkpoints` Worker state in checkpoints (**PHASE**)
+  - A coordinated snapshot taken while a dedicated worker has queued messages, a pending wait and a cancellation request restores with the same observable channel and task state.
+  - The restore rebuilds the worker's identity and the routes to it instead of its OS handles.
+- [ ] `worker-core-reload-devices` Device streams and reload in worker checkpoints (**PHASE**)
+  - Depends on spec: `device-track`
+  - A snapshot that holds a live device stream is refused under the runtime's external-resource policy.
+  - Reload applies at each worker's safe points.

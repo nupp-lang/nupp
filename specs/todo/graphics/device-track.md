@@ -10,7 +10,7 @@ and the [window design](../../design/graphics/graphics-surface/window-design.md)
 describe the window, input, gamepad and audio modules, which are built on
 SDL3. This spec holds the tasks of the device design's
 [device track](../../design/graphics/graphics-surface/device-surface.md#milestones).
-DS-1 and DS-2 have tasks here. The
+DS-1, DS-2, DS-6 and DS-7 have tasks here. The
 [graphics surface](graphics-surface/graphics-surface.md) spec holds the
 GPU design's GG-1 tasks, and neither spec waits on the other.
 
@@ -36,6 +36,9 @@ graph TD
     device_pump_task["device-pump-task Pump SDL3 on the main thread while no window is open"]
     device_gamepad_sdl["device-gamepad-sdl Drive io.gamepad from SDL3"]
   end
+  subgraph phase_device_audio_output["device-audio-output Play audio through an io.audio push stream on the default device"]
+    device_audio_output["device-audio-output Play audio through an io.audio push stream on the default device"]
+  end
   subgraph phase_device_window_run["device-window-run Run the SDL3 window on macOS, Windows, X11 and Wayland"]
     device_window_run["device-window-run Run the SDL3 window on macOS, Windows, X11 and Wayland"]
   end
@@ -50,14 +53,15 @@ graph TD
   device_window_sdl --> device_gamepad_slots
   device_gamepad_slots --> device_pump_task
   device_pump_task --> device_gamepad_sdl
-  device_gamepad_sdl --> device_window_run
+  device_gamepad_sdl --> device_audio_output
+  device_audio_output --> device_window_run
   spec_device_pads_audio --> device_gamepad_slots
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
-This list schedules DS-1 and DS-2 of the device track.
+This list schedules DS-1, DS-2, DS-6 and DS-7 of the device track.
 
 **The device track lands early.** It needs only `cdef` FFI, which the
 wgpu-native provider already uses, so none of its tasks depends on
@@ -85,6 +89,10 @@ needs the track before GG-7.
   gamepad and audio designs, and it builds the windowless pump with
   `io.gamepad`. It comes after `device-minimal-window` because the pump's
   test needs the frame loop.
+- DS-7 is the phase `device-audio-output`, the push `Output` of the
+  [audio design](../../design/graphics/graphics-surface/audio-design.md).
+  It needs DS-1 and the windowless pump DS-6 builds, and no window, so it
+  comes after `device-gamepad`.
 
 These milestones have no tasks yet:
 
@@ -95,9 +103,6 @@ These milestones have no tasks yet:
   [Window control](../../design/graphics/graphics-surface/window-design.md#window-control)
   section. DS-5, windowed input, under `io.window` through
   `window.events`.
-- DS-7, the audio output device, whose API the
-  [audio design](../../design/graphics/graphics-surface/audio-design.md)
-  gives.
 
 - [ ] `device-sdl-provisioning` Pin SDL3 and add the Linux provisioning job (**PHASE**)
   - [x] `device-sdl-pin` Pin SDL3 and fetch the upstream Windows and macOS archives
@@ -150,6 +155,12 @@ These milestones have no tasks yet:
   - [x] `device-gamepad-sdl` Drive `io.gamepad` from SDL3
     - The SDL3 provider initializes the gamepad subsystem through the SDL runtime module, opens each pad on `SDL_EVENT_GAMEPAD_ADDED`, closes it on `SDL_EVENT_GAMEPAD_REMOVED`, and sets `SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS`.
     - With SDL3 and no pad attached, a test shows `io.gamepad` initializes with no video subsystem and reports no pads, and a program that uses no pad keeps SDL3 out of its package closure.
+- [ ] `device-audio-output` Play audio through an `io.audio` push stream on the default device (**PHASE**)
+  - Door: one-way: adds the public `io.audio` module with `open`, `OpenOptions` and `Output`, as the audio design's push stream gives them.
+  - `audio.open` starts the audio subsystem through the SDL runtime module with no video subsystem, opens a device stream on the default playback device with `SDL_OpenAudioDeviceStream` and resumes it, and answers an affine `Output` that closes with `with`.
+  - `push` queues interleaved 32-bit float samples with `SDL_PutAudioStreamData`, and `wanted` answers how many frames keep `leadMs` queued, 50 by default.
+  - A keeper in the C bridge, installed as the stream's get-callback, adds one to an atomic counter when SDL3 wants more than is queued and supplies no data, and `underruns` reads that counter. On the deterministic provider, a test shows a drain that wants more bytes than are queued raises `underruns` by one.
+  - A test shows `open` raises off the main thread, and a program that opens no audio keeps SDL3 out of its package closure.
 - [ ] `device-window-run` Run the SDL3 window on macOS, Windows, X11 and Wayland (**MANUAL**) (**PHASE**)
   - On each of the four, a person runs a window program: the window opens, `frames()` runs and ends when the person closes the window, and a size or scale change raises `revision`.
   - On each of the four, the run shows that `open` registered the surface source the D-1 table gives for the platform and that the source was leased and released while the window was open.
