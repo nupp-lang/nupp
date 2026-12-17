@@ -1223,6 +1223,10 @@ function M.adapterComputeRoundTripWhenAvailable()
         end
         assert(#timings == 2, #timings)
         for _, timing in ipairs(timings) do
+            -- The period is a C float: read as a double it decodes as a
+            -- tiny number, about 5e-315 for a period of one nanosecond.
+            local period = timing.gpuTickPeriodNs
+            assert(period >= 0.001 and period <= 1000000, "timestamp period " .. tostring(period))
             local first = memory.new("uint64_t", tonumber(timing.gpuTicksBegin))
             local last = memory.new("uint64_t", tonumber(timing.gpuTicksEnd))
             local _, reason = device.timestampmilliseconds(first, last, timing.gpuTickPeriodNs)
