@@ -50,7 +50,7 @@ graph TD
 - [ ] `graph-stage` Compile a guest function through the graph stage and the owned backend (**PHASE**)
   - [x] `pe-tier-experiments-start` Confirm the tier experiments may start (**MANUAL**)
     - A person ticks this task on the phase PR once the owner lets the tier experiments start.
-  - [ ] `graph-specializer` Specialize native graphs
+  - [x] `graph-specializer` Specialize native graphs
     - Folding, branch pruning, inlining of known callees and promotion of frame window slots run over native graphs through the builder, the policy and the specialization cache, and every output passes `graph.verify`.
     - Derived handlers and runtime functions lowered through the owned backend on ARM64 go through it first, agree with the generated-C runtime on the full suite, and no handler compiles to more instructions than before.
     - `s0/inline.nupp` is deleted.
