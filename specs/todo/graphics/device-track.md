@@ -70,8 +70,7 @@ needs the track before GG-7.
   person's step, `device-sdl-linux-publish`.
 - DS-2 is the phases `device-minimal-window` and `device-window-run`. It
   adds no public lease or lending operation; DS-3 adds the lease as a
-  method on the window, as the
-  [GPU design](../../design/graphics/graphics-surface/gpu-graphics-surface.md#d-1-the-surface-seam-and-who-owns-a-window)
+  method on the window, as the [GPU design](../../design/graphics/graphics-surface/gpu-graphics-surface.md#d-1-the-surface-seam-and-who-owns-a-window)
   gives it. A person runs the window on the four systems in
   `device-window-run`, the last phase, because the repository has no
   display server for X11 or Wayland in CI.

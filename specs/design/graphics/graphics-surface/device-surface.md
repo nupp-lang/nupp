@@ -794,7 +794,8 @@ spec of its own that fixes its API from the sections above. DS-6 builds the
 windowless pump of
 [One vocabulary and one pump per process](#one-vocabulary-and-one-pump-per-process)
 with `io.gamepad`, and the pump's test needs DS-2's frame loop, so DS-6
-comes after DS-2. DS-7 needs DS-1 and that pump, and no window milestone.
+comes after that loop lands. It does not wait on DS-2's run on the four
+systems. DS-7 needs DS-1 and that pump, and no window milestone.
 Each device's design says what owns the pump while that device is held, so
 a program that holds only the audio device pumps too. Terminal input
 is outside this track and has its own spec.
