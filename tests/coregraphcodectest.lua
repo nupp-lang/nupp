@@ -9,6 +9,7 @@ local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local codec = require("nupp.compiler.vm.coregraphcodec")
+local executable = require("nupp.compiler.vm.coregraphexecutable")
 local M = {}
 local NONE = 4294967295
 
@@ -67,6 +68,65 @@ local function refuses(action, text)
     if text then
         assert(tostring(message):find(text, 1, true), tostring(message))
     end
+end
+
+-- base-passes: covers existing derivation from detached graph tables.
+function M.derivesTheSameBytecodeFromCopiedGraphAndCatalog()
+    local normalized, checked = source(
+        [[
+local function flip(left: integer, right: integer, turns: integer): integer
+    while turns > 0 do
+        left, right = right, left
+        turns = turns - 1
+    end
+    return left - right
+end
+return flip(3, 8, 1)
+]],
+        8
+    )
+    local compiled = executable.fromChecked(checked, 8)
+    local detached = copy(normalized)
+    semantic.semantic(detached)
+    local cycled, hasCall = false, false
+    for index, body in ipairs(detached.graphs) do
+        local actual = executable.derive(body, detached)
+        local expected = compiled.functions[index]
+        test.eq(actual.code, expected.code)
+        test.eq(actual.valueCount, expected.valueCount)
+        test.eq(actual.callBase, expected.callBase)
+        test.eq(actual.maximumArguments, expected.maximumArguments)
+        equal(actual.calls, expected.calls)
+        equal(actual.lines, expected.lines)
+        equal(actual.positions, expected.positions)
+        equal(actual.blockPCs, expected.blockPCs)
+        hasCall = hasCall or #actual.calls > 0
+        for _, instruction in ipairs(actual.instructions) do
+            if instruction[1] == "Move" and instruction[2] == actual.copyScratch then
+                cycled = true
+            end
+        end
+    end
+    assert(cycled, "the loop's backedge swaps two slots through the copy scratch")
+    assert(hasCall, "the initializer derives a call row")
+
+    local malformed = copy(detached)
+    malformed.graphs[1].programOwner = #malformed.catalog
+    refuses(
+        function()
+            semantic.semantic(malformed)
+        end,
+        "graph owner/signature differs"
+    )
+
+    local unsupported = copy(detached)
+    unsupported.schema.capabilities.native = true
+    refuses(
+        function()
+            semantic.semantic(unsupported)
+        end,
+        "canonical schema"
+    )
 end
 
 local function word(value)
