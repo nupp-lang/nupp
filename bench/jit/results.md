@@ -155,3 +155,46 @@ code (78 to 887 microseconds); after, it stays between 49 and 65.
 Each loop's compiled code is the same words before and after (the `code`
 rows), so it runs as fast: the tiered times differ between runs only as the
 machine's load did, by as much in one direction as the other.
+
+## Graph stage compile cost
+
+On December 17, 2026, the seven loops in the tier-up measurement ran on an
+Apple M5 Pro with macOS 26.6. The compiler was `c3f7d25f3` with the generated
+core call table from #901. Catalog tests ran concurrently.
+
+```sh
+NUPP_PE_MEASURE=1 ./bin/nupp test --fresh --case=petieruptest/measuredLoops
+```
+
+Each pass shows processor microseconds per machine IR instruction handed to
+the allocator. The table divides the best processor time for each pass
+across three runs by the instruction count for that loop.
+
+| pass | branchy | floats | moves | narrow | sum | sums | toggle |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| instructions | 1420 | 1558 | 1175 | 1567 | 1232 | 1567 | 1718 |
+| bits | 71.35 | 105.03 | 75.95 | 110.36 | 89.94 | 110.20 | 66.64 |
+| allocate | 55.94 | 54.50 | 63.71 | 57.40 | 53.77 | 60.32 | 56.62 |
+| prune | 23.95 | 19.65 | 22.35 | 21.90 | 19.53 | 21.32 | 20.02 |
+| promote | 21.61 | 21.05 | 23.53 | 23.89 | 21.27 | 24.67 | 12.36 |
+| decide | 20.16 | 19.87 | 21.80 | 21.67 | 20.33 | 20.80 | 17.04 |
+| build | 14.94 | 15.68 | 13.71 | 15.69 | 16.29 | 16.73 | 10.78 |
+| number | 13.22 | 14.67 | 13.19 | 13.66 | 15.34 | 14.98 | 12.34 |
+| lower | 12.45 | 12.47 | 12.66 | 12.69 | 12.73 | 12.66 | 13.66 |
+| literals | 8.30 | 8.55 | 8.38 | 9.21 | 8.33 | 8.77 | 8.25 |
+| parameters | 8.11 | 7.87 | 9.91 | 7.96 | 7.78 | 8.36 | 8.83 |
+| thread | 8.61 | 8.99 | 7.97 | 8.20 | 8.91 | 8.98 | 6.66 |
+| select | 7.19 | 7.25 | 7.39 | 7.26 | 7.45 | 7.17 | 8.93 |
+| hoist | 4.44 | 7.12 | 4.47 | 7.90 | 5.17 | 7.77 | 2.18 |
+| disjoin | 2.70 | 2.86 | 2.82 | 2.87 | 2.85 | 2.50 | 3.92 |
+| merge | 2.84 | 2.99 | 2.77 | 2.94 | 3.03 | 2.92 | 2.47 |
+| sink | 2.51 | 2.50 | 2.71 | 2.57 | 2.45 | 2.58 | 3.70 |
+| split | 2.18 | 2.81 | 2.50 | 2.32 | 2.37 | 2.31 | 1.84 |
+| choose | 1.22 | 1.27 | 1.15 | 1.27 | 1.28 | 1.27 | 1.10 |
+| unnegate | 0.61 | 0.65 | 0.58 | 0.64 | 0.67 | 0.64 | 0.53 |
+| rotate | 0.48 | 0.93 | 0.48 | 0.51 | 0.53 | 0.50 | 0.48 |
+| peel | 0.29 | 0.32 | 0.28 | 0.30 | 0.33 | 0.30 | 1.12 |
+| forward | 0.43 | 0.46 | 0.42 | 0.45 | 0.46 | 0.45 | 0.37 |
+| vectorize | 0.27 | 0.31 | 0.26 | 0.65 | 0.30 | 0.61 | 0.34 |
+| carry | 0.05 | 0.06 | 0.05 | 0.06 | 0.06 | 0.06 | 0.07 |
+| orient | 0.04 | 0.03 | 0.03 | 0.04 | 0.03 | 0.04 | 0.04 |
