@@ -59,7 +59,7 @@ local MODULE = "src/nupp/runtime/chunkfiles.nupp"
 
 -- Compiles MODULE's `text` through the core chunk compiler, keeps it in a fresh
 -- directory and calls `body` with what it needs to ask for it again.
-local function keptFixture(body, facts)
+local function keptFixture(body, facts, fixture)
     local ok, corechunk = pcall(require, "nupp.compiler.vm.corechunk")
     local root = os.getenv("NUPP_COMPILER_ROOT")
     if not ok or root == nil or rawget(_G, "__nupp_load_image") ~= nil then
@@ -90,11 +90,16 @@ local function keptFixture(body, facts)
         variables.NUPP_CORE_SELF_BUILD_TARGET = false
     end
     withVariables(variables, function()
-        local path = root .. "/" .. MODULE
-        local text = assert(fs.readFile(path))
-        local key = assert(entry(text, MODULE))
+        local relative = fixture and "src/nupp/cachefixture.nupp" or MODULE
+        local display = fixture and directory .. "/fixture/" .. relative or relative
+        local path = fixture and display or root .. "/" .. relative
+        local text = fixture or assert(fs.readFile(path))
+        if fixture then
+            assert(fs.writeFile(path, text))
+        end
+        local key = assert(entry(text, relative))
         assert(corechunk.keptModule(directory, path, key, text) == nil)
-        local chunk = assert(corechunk.compileModule(text, MODULE, "@" .. MODULE))
+        local chunk = assert(corechunk.compileModule(text, display, "@" .. display))
         -- What an earlier edit of the module left, which keeping this one drops
         -- (aModuleKeepsOneChunk). Planted rather than compiled: a second compile
         -- of the module doubles what this suite holds in memory.
@@ -102,7 +107,7 @@ local function keptFixture(body, facts)
         assert(fs.mkdir(directory .. "/chunks"))
         assert(fs.writeFile(directory .. "/chunks/" .. edges.contentDigest(path) .. "-stale.buf", "old"))
         corechunk.keepModule(directory, path, key, text, chunk)
-        local ran, problem = pcall(body, corechunk, directory, path, key, text, chunk, factsPath)
+        local ran, problem = pcall(body, corechunk, directory, path, key, text, chunk, factsPath, display)
         if project then
             corechunk.useEnvironment(previous)
         end
@@ -231,23 +236,37 @@ function M.aChunkAnswersOnlyForTheRuntimeItWasDerivedFor()
 end
 
 function M.aModuleChunkTracksFactsReplacedAtTheSamePath()
+    if not require("nupp.compiler.vm.framearrays").enabled then
+        test.suite.skip("needs frame arrays")
+    end
     local codec = require("nupp.compiler.project.nativeplaincodec")
-    local first = codec.encode({dispatch = {"K"}})
-    local second = codec.encode({dispatch = {"Invalid"}})
+    local fixture = [[
+module nupp.cachefixture
+
+export function choose(key: any, left: any, right: any): any
+    local values: {any} = {left, right}
+    return values[key]
+end
+]]
+    local slot = require("nupp.compiler.vm.corebytecode").coreOnly().FrameGet + 1
+    local first = codec.encode({dispatch = {[slot] = "FrameGet"}})
+    local second = codec.encode({dispatch = {}})
     keptFixture(
-        function(corechunk, directory, path, key, text, chunk, factsPath)
+        function(corechunk, directory, path, key, text, chunk, factsPath, display)
             local before = corechunk.captureTarget()
             test.eq(corechunk.keptModule(directory, path, key, text, before), chunk)
 
             assert(fs.writeFile(factsPath, second))
             local after = corechunk.captureTarget()
             test.eq(corechunk.keptModule(directory, path, key, text, after), nil)
-            local compiled = assert(corechunk.compileModule(text, MODULE, "@" .. MODULE, after))
+            local compiled = assert(corechunk.compileModule(text, display, "@" .. display, after))
+            test(compiled ~= chunk, "FrameGet admission changes the emitted chunk")
             corechunk.keepModule(directory, path, key, text, compiled)
             local kept = corechunk.keptModule(directory, path, key, text, corechunk.captureTarget())
             test(kept == compiled, "the next operation reuses the new chunk: " .. tostring(corechunk.lastMiss()))
         end,
-        first
+        first,
+        fixture
     )
 end
 

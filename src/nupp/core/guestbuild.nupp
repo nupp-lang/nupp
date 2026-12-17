@@ -3032,13 +3032,13 @@ export function projectGuest(
     name: string,
     path: string,
     inc: any,
+    target: coretarget.Snapshot,
     embedded: string?,
     inspect: function({any}, string)?,
     rocks: {[string]: string}?,
     catalog: boolean?,
     pathBudget: function(integer)?
 ): any
-    local target = coretarget.capture()
     local fixture = require("nupp.compiler.fs").absolute(path)
     local caseName = "project:" .. fixture
     local compiled = compileProgram(

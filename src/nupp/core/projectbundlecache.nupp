@@ -1,6 +1,7 @@
 module nupp.core.projectbundlecache
 
 local fs = require("nupp.compiler.fs")
+local coretarget = require("nupp.compiler.vm.coretarget")
 local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
 local stable = require("nupp.compiler.stable")
 local trace = require("nupp.tools.build.trace")
@@ -39,10 +40,15 @@ export function open(
     inc: any,
     library: any,
     embedded: string?,
-    rocks: any
+    rocks: any,
+    target: coretarget.Snapshot
 ): any
-    local store = require("nupp.core.piecestore").project(root)
-    if store == nil or os.getenv("NUPP_GUEST_PIECES") == "compare" then
+    if target.facts == nil or os.getenv("NUPP_GUEST_PIECES") == "compare" then
+        return nil
+    end
+    -- The producer key includes the layout captured for this build.
+    local store = require("nupp.core.piecestore").project(root, target)
+    if store == nil then
         return nil
     end
     local environment = builds.environment()
@@ -100,12 +106,6 @@ export function open(
 
     sources(inc)
     sources(library)
-    local runtime = assert(os.getenv("NUPP_CORE_RUNTIME"))
-    local layout = fs.join(fs.dirname(runtime), "catalog-facts")
-    if not fs.exists(layout) then
-        return nil
-    end
-    add(layout, (fs.readFile(layout)))
     add(path, inc.fileText(path))
     if embedded ~= nil then
         add(embedded, inc.fileText(embedded))
