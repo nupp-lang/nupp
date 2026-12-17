@@ -140,7 +140,7 @@ Five layers. Each knows nothing about the ones beside it.
    `nupp fixpoint` stays byte-identical.
 5. **Specialization cache.** Keyed by function, the pattern of known
    arguments, and the body and dependency identities that
-   [shared incremental compilation](shared-incremental-compiler.md#design)
+   [shared incremental compilation](../../todo/compiler/shared-incremental-compiler.md#design)
    uses. Known values in a key compare by representation, not by `==`: the
    value's kind and exact bits, so `+0.0` and `-0.0` are different keys and
    integers and floats never share one. Tables and other references key by
@@ -445,31 +445,31 @@ current speeds.
 1. **The definitional interpreter is the canonical semantics.** Handlers,
    compiled tiers, exits and the loader's admission tables derive from it.
    [Runtime contracts 5.3](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design)
-   and [frames and calls](../../done/runtime/core-design-frames-and-calls.md#design)
+   and [frames and calls](../runtime/core-design-frames-and-calls.md#design)
    are amended to say so. Equivalence with today's handlers is a migration
    gate, not a permanent obligation.
 2. **The graph stays the only semantic IR.** The core form is desugared
    input to the evaluator: nothing optimizes it, caches it as a contract or
    reads it below the evaluator. Evaluation without source reads graphs
    (the [graph stage](#graph-stage)), never a persisted core form.
-   [Allocation elimination's Decision 3](../performance/nupp-allocation-elimination.md#design)
+   [Allocation elimination's Decision 3](../../todo/performance/nupp-allocation-elimination.md#design)
    holds unchanged.
 3. **The evaluator does not optimize.** It emits straightforwardly. Dead
    code, redundancy and escape analysis stay graph passes. Partial escape
-   analysis is the [allocation-elimination](../performance/nupp-allocation-elimination.md#design)
+   analysis is the [allocation-elimination](../../todo/performance/nupp-allocation-elimination.md#design)
    pass over evaluator output. Tracking field values inside the evaluator is
    added only where a measured function shows the graph pass cannot reach
    the same result. The graph stage tracks one thing: the frame window's
    slots, which are interpreter state and not guest objects. Folding reads
    of a known, deeply immutable guest object is a rule that
-   [text patterns](../standard-library/nupp-text-patterns.md#design)'
+   [text patterns](../../todo/standard-library/nupp-text-patterns.md#design)'
    `patterns-dynamic-templates` adds, as a fold and not as object tracking.
 4. **The compiler derives bytecode from normalized graphs.** The evaluator
    turns checked core into the semantic graph. The compiler verifies the
    normalized graph and catalog and derives bytecode through
    `coregraphexecutable.derive(g, catalog)`. The executable carries the
    derived bytecode and the metadata that native admission checks. See
-   [frames and calls](../../done/runtime/core-design-frames-and-calls.md#persistent-graph-and-bounded-loader)
+   [frames and calls](../runtime/core-design-frames-and-calls.md#persistent-graph-and-bounded-loader)
    for that boundary. Derivation must agree byte for byte when repeated
    from the normalized tables with the same target and settings.
 5. **Profiles never become verifier facts.** The bytecode verifier
@@ -829,12 +829,12 @@ others:
 
 | Spec | Tasks |
 | --- | --- |
-| [graph-stage](graph-stage.md#tasks) | `graph-specializer`, `graph-function-compile` |
-| [compiled-tiers](compiled-tiers.md#tasks) | `graph-regalloc-speed`, `background-jit`, `graph-retire-stitching`, `guest-aot`, and the call-target, plugin, generator, on-stack entry and JIT goal tasks |
-| [owned-backend-x86-64](owned-backend-x86-64.md#tasks) | `clang-comparison`, `owned-x86-64` |
-| [owned-runtime](owned-runtime.md#tasks) | `owned-runtime-arm64`, `owned-runtime-x86-64`, `owned-runtime-accept`, `owned-runtime-seed`, `delete-cemit` |
-| [gpu-kernels](gpu-kernels.md#tasks) | `gpu-map-kernels` |
-| [vectorization](vectorization.md#tasks) | `graph-vectorize`, `vector-x86-64`, `vector-loop-shapes`, `simd-native-route` |
+| [graph-stage](../../todo/compiler/graph-stage.md#tasks) | `graph-specializer`, `graph-function-compile` |
+| [compiled-tiers](../../todo/compiler/compiled-tiers.md#tasks) | `graph-regalloc-speed`, `background-jit`, `graph-retire-stitching`, `guest-aot`, and the call-target, plugin, generator, on-stack entry and JIT goal tasks |
+| [owned-backend-x86-64](../../todo/compiler/owned-backend-x86-64.md#tasks) | `clang-comparison`, `owned-x86-64` |
+| [owned-runtime](../../todo/compiler/owned-runtime.md#tasks) | `owned-runtime-arm64`, `owned-runtime-x86-64`, `owned-runtime-accept`, `owned-runtime-seed`, `delete-cemit` |
+| [gpu-kernels](../../todo/compiler/gpu-kernels.md#tasks) | `gpu-map-kernels` |
+| [vectorization](../../todo/compiler/vectorization.md#tasks) | `graph-vectorize`, `vector-x86-64`, `vector-loop-shapes`, `simd-native-route` |
 
 ### Evaluator foundation
 
@@ -1017,7 +1017,7 @@ A group is ticked once every task under it is.
   - `vm/functiongraph.nupp`, `vm/lower.nupp`, `programgraph`'s fallback to `functiongraph.compile` and `nativegraph.compile` are deleted.
   - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
 - [x] `cfg-consumer-contracts` Reconcile remaining graph consumer contracts (**PHASE**)
-  - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer's contract belongs to [gpu-kernels](gpu-kernels.md#tasks)' `gpu-map-kernels`, which builds it over the evaluator's graph.
+  - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer's contract belongs to [gpu-kernels](../../todo/compiler/gpu-kernels.md#tasks)' `gpu-map-kernels`, which builds it over the evaluator's graph.
   - `docs/evidence/graph-consumer-contracts/` lists each resume/recovery and retained cache consumer difference and its resolution, and a test per consumer covers each resolved difference.
 - [x] `cfg-retire-legacy-lowering` Remove the opcodes and handlers only the legacy emitter used (**PHASE**)
   - Door: one-way: the retired IDs stay reserved, so no later opcode takes one and no runtime runs one.

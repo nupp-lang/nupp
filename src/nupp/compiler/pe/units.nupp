@@ -1,6 +1,6 @@
 --[[
 The partial evaluator's lowering of the runtime's native units
-(specs/todo/compiler/partial-evaluation-compiler.md, Migration): every unit
+(specs/done/compiler/partial-evaluation-compiler.md, Migration): every unit
 of the runtime is built by the evaluator, and one it refuses is an error
 that names the unit. A unit of a closed final frame construction
 (nupp.compiler.vm.nativeframecontract) is the evaluator's too: the producer

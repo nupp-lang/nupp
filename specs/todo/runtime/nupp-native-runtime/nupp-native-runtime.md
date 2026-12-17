@@ -39,12 +39,12 @@ owns self-build and frontend speed work.
 
 - The checker and shared graph own language semantics, effects, lowering and
   optimization. The core uses Nupp handlers and generated C. The
-  [partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#design)
+  [partial-evaluation compiler](../../../done/compiler/partial-evaluation-compiler.md#design)
   derives the compiler, the JIT and the handlers from one definitional
   interpreter, and owns the JIT specialization tasks.
 - The design is one route to machine code, shared by ahead-of-time builds
   and the JIT: source, core form, the partial evaluator, the
-  [graph stage](../../compiler/partial-evaluation-compiler.md#graph-stage)
+  [graph stage](../../../done/compiler/partial-evaluation-compiler.md#graph-stage)
   and the
   [owned backend](../../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design).
   The evaluator is the only lowering. The legacy lowerer and emitter, the

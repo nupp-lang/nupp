@@ -1,6 +1,6 @@
 --[[
 The partial evaluator's specialization cache: layer 5 of the design in
-specs/todo/compiler/partial-evaluation-compiler.md.
+specs/done/compiler/partial-evaluation-compiler.md.
 
 An entry is keyed by the function, the profile it was evaluated under, the
 pattern of its known arguments, and two identities in the sense

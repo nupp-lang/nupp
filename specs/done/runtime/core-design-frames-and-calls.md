@@ -99,7 +99,7 @@ The compiler verifies graph references, SSA definitions, block availability,
 value classes, edge arguments and invoke continuations before deriving
 bytecode. Native admission checks bounded extents, instruction operands,
 register windows and call targets against the runtime catalog. See the
-[partial-evaluation compiler](../../todo/compiler/partial-evaluation-compiler.md#graph-stage)
+[partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#graph-stage)
 for the derivation step and its inputs.
 
 ### Raw directory admission
@@ -154,7 +154,7 @@ graph TD
 ## Tasks
 
 The completed tasks record the earlier loader design. See
-[`derived-aot-cold-load`](../../todo/compiler/partial-evaluation-compiler.md#tasks)
+[`derived-aot-cold-load`](../compiler/partial-evaluation-compiler.md#tasks)
 for the current compiler-side derivation check.
 
 - [x] `frame-admission-boundaries` Verify independent admission and publication boundaries (**PARALLEL**) (**PHASE**)
@@ -165,4 +165,4 @@ for the current compiler-side derivation check.
     - Keep executable catalog lifetime tied to validated views, exact output size and accepted entry identity.
 - [x] `frame-admission-agreement` Verify agreement between admission and execution (**PHASE**)
   - Use normal and forced-spill guests for accepted boundaries and adversarial refusals. Cover wrapped offsets in any scalar cursor calculation used to prove a span access. Preserve observable output on a refusal.
-  - Exact agreement between compiler and loader derivation is `derived-aot-cold-load`'s acceptance in the [partial-evaluation compiler](../../todo/compiler/partial-evaluation-compiler.md#tasks): the loader does not derive bytecode until it lands.
+  - Exact agreement between compiler and loader derivation is `derived-aot-cold-load`'s acceptance in the [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#tasks): the loader does not derive bytecode until it lands.

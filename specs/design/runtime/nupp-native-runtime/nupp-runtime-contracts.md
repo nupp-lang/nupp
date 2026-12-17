@@ -10,7 +10,7 @@ category: Runtime
 These are the architecture contracts for the
 [native runtime](../../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#design). The shipped core uses
 Nupp handlers, generated C and a C platform bridge; the
-[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design)
+[partial-evaluation compiler](../../../done/compiler/partial-evaluation-compiler.md#design)
 replaces generated C with the owned backend (`owned-runtime`). The
 [landing receipt](../../../done/runtime/native-core-landing.md#native-runtime-landing)
 records compiler, bootstrap and runtime acceptance on core-dev.
@@ -18,7 +18,7 @@ records compiler, bootstrap and runtime acceptance on core-dev.
 The design is one route to machine code, for code built ahead of time and
 code built while a program runs. Source becomes the
 core form, the partial evaluator turns it into the shared graph, the
-[graph stage](../../../todo/compiler/partial-evaluation-compiler.md#graph-stage)
+[graph stage](../../../done/compiler/partial-evaluation-compiler.md#graph-stage)
 specializes native graphs, and the
 [owned backend](../../compiler/partial-evaluation-compiler/nupp-owned-backend.md#design)
 emits the code. Generated C still builds the runtime until the
@@ -589,7 +589,7 @@ Calls go to compiled callees directly, or through the frame driver for
 callees not yet compiled or that may suspend. Every compiled tier's code, its exits included, is
 derived from the handlers (amended 2026-12-04): handlers and compiled tiers
 both derive from the definitional interpreter of the
-[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design).
+[partial-evaluation compiler](../../../done/compiler/partial-evaluation-compiler.md#design).
 An exit also rebuilds inlined frames and materializes virtual objects before
 the interpreter resumes. There is one compiled tier: a
 function's handler graphs specialized on its bytecode by the graph stage and
@@ -882,7 +882,7 @@ are tested by lexical cleanup slot, not by value equality.
 compiled at build time is stored in its bundle, keyed by graph identity and
 backend version, checked at load, and entered and left the same way as code
 compiled at run time (the
-[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design)'s
+[partial-evaluation compiler](../../../done/compiler/partial-evaluation-compiler.md#design)'s
 Decision 11). No object code is linked into the host, and no process-global
 address table is shared by workers. Bytecode stays authoritative: a load
 whose compiled code is absent or stale runs interpreted with the same

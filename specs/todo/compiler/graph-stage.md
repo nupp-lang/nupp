@@ -10,7 +10,7 @@ projected: true
 The graph stage compiles a guest function from its bytecode: it specializes
 the interpreter's handler graphs on the function's instructions and hands
 one native graph to the owned backend. Its design, evidence and decisions
-are in the [partial-evaluation compiler](partial-evaluation-compiler.md#graph-stage),
+are in the [partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#graph-stage),
 and the backend's are in the [owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design).
 
 `graph-function-compile` is the gate for the compiler work after it. The

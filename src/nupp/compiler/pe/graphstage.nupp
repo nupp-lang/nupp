@@ -1,6 +1,6 @@
 --[[
 The graph stage, as a prototype: partial evaluation whose input is a native
-graph (specs/todo/compiler/partial-evaluation-compiler.md, "Graph stage").
+graph (specs/done/compiler/partial-evaluation-compiler.md, "Graph stage").
 `compose` compiles a run of bytecode instructions into one handler-ABI native
 graph by specializing each instruction's derived handler graph
 (nupp.compiler.pe.handlers) on the instruction it runs:

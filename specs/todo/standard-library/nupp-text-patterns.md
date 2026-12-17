@@ -67,7 +67,7 @@ remain proposed. `corepattern.nupp` stays as a behavior control in
 tests for Lua-syntax fixtures. `patterns-adoption` inventories any
 remaining legacy main callers.
 
-The [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
+The [partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#design)
 lowers functions through one evaluator. Its policy layer and
 specialization cache already specialize a function on the pattern of its
 known arguments. The pattern work below uses that evaluator and adds no
@@ -101,7 +101,7 @@ compiler of its own.
    parsed, validated and specialized during the build, so static calls
    neither parse nor specialize at startup. A dynamic pattern is parsed at
    run time and specialized by the
-   [graph stage](../compiler/partial-evaluation-compiler.md#graph-stage):
+   [graph stage](../../done/compiler/partial-evaluation-compiler.md#graph-stage):
    it evaluates the matcher's graph with the Pattern AST known, and the
    owned backend lowers the result on a worker. This is a second level of
    specialization over compiling a guest function, where only the bytecode
@@ -117,7 +117,7 @@ compiler of its own.
    immutability is what lets compiled code stay valid. Compiled code and
    per-call state are separate.
 8. Below the evaluator, a specialized matcher is an ordinary
-   [semantic graph](../compiler/partial-evaluation-compiler.md#the-semantic-graph),
+   [semantic graph](../../done/compiler/partial-evaluation-compiler.md#the-semantic-graph),
    lowered by the [owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design).
    Patterns add nothing below the graph.
 9. Regex-to-Pattern translation is deferred. A later frontend may produce the
@@ -229,7 +229,7 @@ specialized code keeps it too.
 Folding needs reads of the fields of a known, deeply immutable value to
 fold. The partial-evaluation compiler's Decision 3 keeps the evaluator
 from tracking field values and makes this a rule of the
-[graph stage](../compiler/partial-evaluation-compiler.md#graph-stage), a
+[graph stage](../../done/compiler/partial-evaluation-compiler.md#graph-stage), a
 fold and not object tracking. Static and dynamic patterns use the one
 rule: the build runs the graph stage over the matcher's graph with the
 static pattern's AST known, and a running program does the same for a hot
@@ -248,7 +248,7 @@ same rule if it lands first.
   settings and Unicode version. The matcher is an interpreter of the AST,
   as the bytecode step function is an interpreter of bytecode, so its
   run-time tier is the same one: the
-  [graph stage](../compiler/partial-evaluation-compiler.md#graph-stage).
+  [graph stage](../../done/compiler/partial-evaluation-compiler.md#graph-stage).
   The bundle carries the matcher's graph. When a Pattern gets hot, the
   graph stage evaluates that graph with the Pattern's AST known and the
   subject, start offset and captures unknown. With the rule

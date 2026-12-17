@@ -4,7 +4,7 @@ partial evaluator's semantics rules are written against.
 
 It is input, not an IR. Nothing transforms it, nothing below the evaluator reads
 it, and it records no decision; the semantic graph stays the only IR. See
-specs/todo/compiler/partial-evaluation-compiler.md.
+specs/done/compiler/partial-evaluation-compiler.md.
 
 What it removes from the surface syntax:
 

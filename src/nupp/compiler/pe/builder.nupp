@@ -1,6 +1,6 @@
 --[[
 The partial evaluator's graph builder: layer 3 of the design in
-specs/todo/compiler/partial-evaluation-compiler.md. It owns graph construction
+specs/done/compiler/partial-evaluation-compiler.md. It owns graph construction
 and knows nothing about Nupp's semantics.
 
 Variables are read and written through it, keyed by the core form's variable

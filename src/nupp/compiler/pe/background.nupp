@@ -1,6 +1,6 @@
 --[[
 Compiling off the running task, as a prototype
-(specs/todo/compiler/partial-evaluation-compiler.md, "Graph stage").
+(specs/done/compiler/partial-evaluation-compiler.md, "Graph stage").
 
 A compile is a function of data: the bytecode, the handler graphs of its
 opcodes and the options in, the code's words out. `request` writes the first
