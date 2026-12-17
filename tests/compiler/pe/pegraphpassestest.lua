@@ -19,6 +19,40 @@ local INPUT, BOUND, WORD = 0, 8, 16
 local LOAD = {kind = "int64", signed = true, source = "borrowed", width = 8, write = false}
 local STORE = {kind = "int64", signed = true, source = "borrowed", width = 8, write = true}
 
+function M.inlinedInstructionsKeepTheCallSitesSourcePosition()
+    local callee = graph.newNative({"int64"}, "int64", "leaf")
+    local body = graph.block(callee)
+    local ownPosition = graph.position(callee, 70, 1)
+    local value = graph.emitNative(callee, body, "NativeConstant", {"5"}, "int64", ownPosition)
+    body.term = {kind = "return", value = value, edges = {}, pos = ownPosition}
+
+    local caller = graph.newNative({"int64"}, "int64", "leaf")
+    local entry = graph.block(caller)
+    local before, site, after = graph.position(
+        caller,
+        10,
+        1
+    ), graph.position(caller, 11, 1), graph.position(caller, 12, 1)
+    local declaration = {abi = "leaf", moduleName = "m", name = "f", params = {"int64"}, result = "int64"}
+    local argument = graph.emitNative(caller, entry, "NativeConstant", {"2"}, "int64", before)
+    local called = graph.emitNative(caller, entry, "NativeLeafCall", {declaration, argument}, "int64", site)
+    local answer = graph.emitNative(caller, entry, "IAdd", {called, argument}, "int64", after)
+    entry.term = {kind = "return", value = answer, edges = {}, pos = after}
+
+    local inlined = graphstage.inline(caller, function(target)
+        test.eq(target, declaration)
+        return callee
+    end)
+    graph.verify(inlined)
+    test.eq(inlined.positions[site].line, 11)
+    test.eq(inlined.blocks[1].pos[1], before)
+    test.eq(inlined.blocks[1].term.pos, site)
+    test.eq(inlined.blocks[2].pos[1], after)
+    test.eq(inlined.blocks[2].term.pos, after)
+    test.eq(inlined.blocks[3].pos[1], site)
+    test.eq(inlined.blocks[3].term.pos, site)
+end
+
 -- A leaf graph of the handler's six parameters, the fifth the context,
 -- and what builds it: `emit`, `literal`, `load` and `store` of a context
 -- word, `block` of as many parameters (of `kind`, an integer otherwise),
@@ -77,6 +111,20 @@ end
 local function ran(g, name)
     local report = graphstage.optimize(g, {pipeline = {{name = name, passes = {name}}}, check = true})
     return report.passes[name].changes
+end
+
+function M.leafPassKeepsAnArgumentForABlockLocalValue()
+    local g = graph.newNative({"int64"}, "int64", "leaf")
+    local entry, exit = graph.block(g), graph.block(g)
+    local result = graph.emitNative(g, entry, "IAdd", {1, 1}, "int64")
+    local received = graph.nativeValue(g, "int64")
+    entry.term = {kind = "jump", edges = {{target = exit.id, args = {result}}}, pos = 0}
+    exit.params[1] = received
+    exit.term = {kind = "return", value = received, edges = {}, pos = 0}
+
+    test.eq(ran(g, "parameters"), 0)
+    graph.verify(g)
+    test.eq(graphrun.run(g, {21}), 42)
 end
 
 -- What `g` answers over a context of `words`, and the context it leaves.

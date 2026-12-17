@@ -192,6 +192,68 @@ end
 const X64_WINDOWS = "x86_64-pc-windows-msvc"
 const X64_LINUX = "x86_64-unknown-linux-gnu"
 
+-- Resolve a call against the checked catalog. An inlined call must meet
+-- the same source, service and physical ABI contracts as an emitted call.
+local function resolvedLeaf(g: any, declaration: any, resolved: any): (string, any)
+    local symbol = declaration.moduleName .. "." .. declaration.name
+    local target = resolved and resolved[symbol]
+    assert(target and target.owner and target.graph, "S0 graph: unresolved leaf " .. symbol)
+    local other, owner = target.graph, target.owner
+    -- A handler restores no preserved register (ir.Function.chained).
+    assert(other.native.abi ~= "handler", "S0 graph: a leaf call of a handler")
+    local checked = graph.nativeLeafDeclaration(
+        owner,
+        g.nativePhysical and g.nativePhysical.context or nil,
+        nil,
+        nil,
+        declaration.service
+    )
+    if declaration.physical or checked.physical then
+        assert(
+            declaration.physical
+            and checked.physical
+            and other.nativePhysical
+            and other.nativePhysical.signature
+            and physical.sameSignature(declaration.physical, checked.physical)
+            and physical.sameSignature(declaration.physical, other.nativePhysical.signature),
+            "S0 graph: checked pointer leaf signature mismatch"
+        )
+    end
+    if declaration.service then
+        service.verify(other)
+        assert(other.nativeService == declaration.service, "S0 graph: service closure differs")
+    else
+        assert(other.nativeService == nil, "S0 graph: missing service ABI")
+    end
+    assert(
+        other.native.abi == "leaf"
+        and other.native.result == declaration.result
+        and #other.native.params == #declaration.params,
+        "S0 graph: leaf signature mismatch"
+    )
+    assert(
+        other.source.module == declaration.moduleName
+        and other.source.name == declaration.name
+        and type(declaration.source) == "table"
+        and declaration.source.path == other.source.path
+        and declaration.source.module == other.source.module
+        and declaration.source.name == other.source.name
+        and other.source.path == owner.scope.path
+        and owner.scope.name == declaration.moduleName
+        and owner.name == declaration.name,
+        "S0 graph: leaf source mismatch"
+    )
+    assert(
+        checked.result == declaration.result and #checked.params == #declaration.params,
+        "S0 graph: checked leaf signature mismatch"
+    )
+    for at, kind in ipairs(declaration.params) do
+        assert(other.native.params[at] == kind and checked.params[at] == kind, "S0 graph: leaf parameter mismatch")
+    end
+
+    return symbol, target
+end
+
 -- Prototype: private compiler-result provenance is checked before public data
 -- can be observed. Loader opcode/tag and integer-window authority remain pending.
 -- The returned artifact retains the exact body owner through linking/execution.
@@ -441,64 +503,9 @@ local function lower(
                 case "NativeLeafCall" -> do
                     assert(unbound, "S0 graph: resolved leaf call requires compiler input")
                     local declaration = args[1]
-                    local symbol = declaration.moduleName .. "." .. declaration.name
-                    local target = resolved and resolved[symbol]
-                    assert(target and target.owner and target.graph, "S0 graph: unresolved leaf " .. symbol)
-                    local other, owner = target.graph, target.owner
-                    -- A handler restores no preserved register (ir.Function.chained).
-                    assert(other.native.abi ~= "handler", "S0 graph: a leaf call of a handler")
-                    local checked = graph.nativeLeafDeclaration(
-                        owner,
-                        g.nativePhysical and g.nativePhysical.context or nil,
-                        nil,
-                        nil,
-                        declaration.service
-                    )
-                    if declaration.physical or checked.physical then
-                        assert(
-                            declaration.physical
-                            and checked.physical
-                            and other.nativePhysical
-                            and other.nativePhysical.signature
-                            and physical.sameSignature(declaration.physical, checked.physical)
-                            and physical.sameSignature(declaration.physical, other.nativePhysical.signature),
-                            "S0 graph: checked pointer leaf signature mismatch"
-                        )
-                    end
-                    if declaration.service then
-                        service.verify(other)
-                        assert(other.nativeService == declaration.service, "S0 graph: service closure differs")
-                    else
-                        assert(other.nativeService == nil, "S0 graph: missing service ABI")
-                    end
-                    assert(
-                        other.native.abi == "leaf"
-                        and other.native.result == declaration.result
-                        and #other.native.params == #declaration.params,
-                        "S0 graph: leaf signature mismatch"
-                    )
-                    assert(
-                        other.source.module == declaration.moduleName
-                        and other.source.name == declaration.name
-                        and type(declaration.source) == "table"
-                        and declaration.source.path == other.source.path
-                        and declaration.source.module == other.source.module
-                        and declaration.source.name == other.source.name
-                        and other.source.path == owner.scope.path
-                        and owner.scope.name == declaration.moduleName
-                        and owner.name == declaration.name,
-                        "S0 graph: leaf source mismatch"
-                    )
-                    assert(
-                        checked.result == declaration.result and #checked.params == #declaration.params,
-                        "S0 graph: checked leaf signature mismatch"
-                    )
+                    local symbol, target = resolvedLeaf(g, declaration, resolved)
                     local kinds: {integer} = {}
                     for at, kind in ipairs(declaration.params) do
-                        assert(
-                            other.native.params[at] == kind and checked.params[at] == kind,
-                            "S0 graph: leaf parameter mismatch"
-                        )
                         kinds[at] = ir.kind(machineKind(kind))
                     end
                     local index = imported(
@@ -1236,11 +1243,18 @@ local function compilerGraph(
     owner: any,
     resolved: any?,
     context: any?,
-    target: string?
+    target: string?,
+    specialize: any?
 ): sink.Result
     local authenticated = finalframe.requireOriginal(g, owner)
     if authenticated then
         finalframe.requireContext(g, owner, context)
+    elseif specialize ~= nil and target == nil and service.isTestGraph(g) then
+        graph.verify(g)
+        specialize(g, function(declaration)
+            local _, target = resolvedLeaf(g, declaration, resolved)
+            return target.graph
+        end)
     end
     local result = lower({graph = g, body = owner, pc = 0, count = 1}, name, true, resolved, context, target)
     if authenticated then
@@ -1292,9 +1306,10 @@ function sink.compilerGraph(
     owner: any,
     resolved: any?,
     context: any?,
-    target: string?
+    target: string?,
+    specialize: any?
 ): sink.Result
-    return compilerGraph(g, name, owner, resolved, context, target)
+    return compilerGraph(g, name, owner, resolved, context, target, specialize)
 end
 
 -- This object input keeps native calls and relocations bound
@@ -1411,75 +1426,6 @@ function sink.win64PageSize(issued: any): (string, integer, string)
     local selector = require("nupp.compiler.s0.win64leaf")
 
     return selector.selectPageSize(result.machine)
-end
-
--- The most graph operations a leaf may have to be lowered for inlining; the
--- inliner (nupp.compiler.s0.inline) decides by its machine instructions.
-const INLINE_GRAPH_LIMIT: 48 = 48
-
--- Whether checked graph `g` is a leaf small enough to inline: no calls of
--- any kind and no transfer out of it but a return.
-local function inlinableGraph(g: any): boolean
-    if g.native.abi ~= "leaf" then
-        return false
-    end
-    local count = 0
-    for _, block in ipairs(g.blocks) do
-        local term = block.term.kind
-        if term ~= "return" and term ~= "jump" and term ~= "branch" then
-            return false
-        end
-        for _, op in ipairs(block.op) do
-            count = count + 1
-            if count > INLINE_GRAPH_LIMIT
-                or (op as string):find("Call", 1, true)
-                or (op as string):find("Tail", 1, true)
-            then
-                return false
-            end
-        end
-    end
-
-    return true
-end
-
--- Inlines the small leaves `result`'s machine IR calls, lowered from their
--- checked graphs, before it is allocated. Copied instructions keep the call
--- site's place in the source.
-local function inlineLeaves(result: sink.Result, held: any): nil
-    local inline = require("nupp.compiler.s0.inline")
-    local lowered: {[string]: ir.Function} = {}
-    inline.all(
-        result.machine,
-        function(symbol: string): ir.Function?
-            local item = held.callees[symbol]
-            if item == nil or not inlinableGraph(item.graph) then
-                return nil
-            end
-            if lowered[symbol] == nil then
-                local bound = {graph = item.graph, body = item.owner, pc = 0, count = 1}
-                lowered[symbol] = lower(bound, symbol, true, nil, held.context, held.target).machine
-            end
-
-            return lowered[symbol]
-        end,
-        function(site: integer, first: integer, last: integer): nil
-            for at = first, last do
-                result.instructionPosition[at] = result.instructionPosition[site]
-                result.instructionOperation[at] = result.instructionOperation[site]
-                result.instructionSegment[at] = result.instructionSegment[site]
-                result.instructionBlock[at] = result.instructionBlock[site]
-            end
-        end
-    )
-end
-
--- Inlines the small leaves a Result's machine IR calls (inlineLeaves), for a
--- caller that allocates and selects it itself: an issued one's retained
--- callees, or what the Result itself says it calls. A leaf lowers with no
--- context, which only a handler needs.
-function sink.inlineSmall(result: sink.Result): nil
-    inlineLeaves(result, issuedResults[result] or {callees = result.callees})
 end
 
 export = sink

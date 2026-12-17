@@ -7,6 +7,7 @@ module nupp.core.unitrunner
 -- authenticates graphs, code or links.
 local arm = require("nupp.compiler.s0.arm64")
 local allocate = require("nupp.compiler.s0.allocate")
+local graphstage = require("nupp.compiler.pe.graphstage")
 local selector = require("nupp.compiler.s0.select")
 local service = require("nupp.compiler.vm.nativeservice")
 local nativeunit = require("nupp.compiler.vm.nativeunit")
@@ -102,8 +103,6 @@ local function selectCode(result: any, mode: string): any
     if mode == "spill" then
         target.integerRegisters, target.floatRegisters = {}, {}
     end
-    -- A small leaf it calls is copied in, as C inlines a small static function.
-    sink.inlineSmall(result)
     local allocation = allocate.run(result.machine, target)
 
     local code: any = selector.run(result.machine, allocation)
@@ -115,6 +114,17 @@ local function selectCode(result: any, mode: string): any
     }
 
     return code
+end
+
+local function selectHandler(item: any, name: string, resolved: any, context: any, mode: string, decisions: any): any
+    local inlined = sink.compilerGraph(item.graph, name, item.owner, resolved, context, nil, function(g, resolve)
+        graphstage.inlineUnit(g, resolve, decisions)
+    end)
+    local direct = selectCode(inlined, mode)
+    graphstage.foldUnit(item.graph)
+    local folded = selectCode(sink.compilerGraph(item.graph, name, item.owner, resolved, context), mode)
+
+    return #folded.words < #direct.words and folded or direct
 end
 
 -- The literal raises (`error("...")`) in an owner's body, by the site its
@@ -284,7 +294,15 @@ export function select(
             missing[#missing + 1] = name
         end
     end
-    table.sort(missing)
+    -- Handlers inline the original leaf bodies before selection changes them.
+    table.sort(missing, function(a: string, b: string): boolean
+        local aHandler, bHandler = derived[a] ~= nil, derived[b] ~= nil
+        if aHandler ~= bHandler then
+            return aHandler
+        end
+
+        return a < b
+    end)
     for _, name in ipairs(missing) do
         local item = lowered(name)
         for _, block in ipairs(item.graph.blocks) do
@@ -297,11 +315,21 @@ export function select(
         end
     end
     phase("lowering")
+    local decisions = graphstage.unitCache()
     for _, name in ipairs(missing) do
         local item = resolved[name]
         local bound = item.owner.nativeABI == "handler" and context or nil
-        local result = sink.compilerGraph(item.graph, derived[name] or item.owner.name, item.owner, resolved, bound)
-        codes[name] = selectCode(result, mode)
+        local handler = derived[name]
+        local canFold = service.isTestGraph(item.graph) and not service.recordsLayout(item.graph)
+        if handler ~= nil and canFold then
+            codes[name] = selectHandler(item, handler, resolved, bound, mode, decisions)
+        else
+            if canFold then
+                graphstage.foldUnit(item.graph)
+            end
+            local result = sink.compilerGraph(item.graph, handler or item.owner.name, item.owner, resolved, bound)
+            codes[name] = selectCode(result, mode)
+        end
         if cacheDirectory then
             -- Written aside and renamed into place: processes sharing the
             -- cache, in any checkout, never read a part-written entry.

@@ -41,14 +41,17 @@ module nupp.compiler.pe.graphstage
 
 local allocate = require("nupp.compiler.s0.allocate")
 local arm = require("nupp.compiler.s0.arm64")
+local cache = require("nupp.compiler.pe.cache")
 local graph = require("nupp.compiler.vm.graph")
 local graphcommon = require("nupp.compiler.pe.graphcommon")
 local graphinline = require("nupp.compiler.pe.graphinline")
 local graphloops = require("nupp.compiler.pe.graphloops")
 local graphpasses = require("nupp.compiler.pe.graphpasses")
+local graphprune = require("nupp.compiler.vm.graphprune")
 local graphrules = require("nupp.compiler.pe.graphrules")
 local graphshape = require("nupp.compiler.pe.graphshape")
 local graphsimplify = require("nupp.compiler.pe.graphsimplify")
+local policy = require("nupp.compiler.pe.policy")
 local selector = require("nupp.compiler.s0.select")
 local sink = require("nupp.compiler.s0.nativegraph")
 local vectorize = require("nupp.compiler.pe.vectorize")
@@ -415,6 +418,70 @@ export function optimize(g: any, options: any?): any
         check = opts.check and malformed or nil,
         makers = ANALYSES
     })
+end
+
+local UNIT_INLINE = policy.profile("build", {branching = "always", inlineSize = 24})
+local UNIT_FOLD = {
+    {name = "literals", passes = {"literals", "thread", "merge", "parameters", "prune"}, rounds = 5},
+    {name = "merge", passes = {"merge"}, required = true},
+}
+
+--- Keeps decisions for the fixed callee catalog of one unit build.
+export function unitCache(): any
+    return cache.new({entries = 256, bytes = 16384})
+end
+
+local function inlineCost(callee: any): integer
+    if #callee.blocks > 6 then
+        return 0
+    end
+    local size: integer = 0
+    for _, block in ipairs(callee.blocks) do
+        size += #block.op
+        for _, op in ipairs(block.op) do
+            if op:find("Call", 1, true) or op:find("Tail", 1, true) then
+                return 0
+            end
+        end
+    end
+
+    return math.max(1, size)
+end
+
+--- Replaces calls of small verified leaves. The trusted backend resolves a
+--- call against the same catalog it uses for the calls the graph keeps.
+export function inlineUnit(g: any, resolve: any, decisions: any): integer
+    local state = policy.start(UNIT_INLINE)
+
+    local function candidate(declaration: any): any
+        local callee = resolve(declaration)
+        local key = declaration.moduleName .. "." .. declaration.name
+        local kept = cache.lookup(decisions, key)
+        if kept == nil then
+            kept = {size = inlineCost(callee)}
+            cache.store(decisions, key, kept, #key + 8)
+        end
+        local size: integer = kept.size
+        if size ~= 0 and policy.call(state, {
+            callable = true,
+            size = size,
+            depth = 1,
+            branches = #callee.blocks > 1
+        }) == "inline" and policy.spend(state, size, nil) then
+            return callee
+        end
+
+        return nil
+    end
+
+    return graphinline.inlineInPlace(g, candidate, 128, true)
+end
+
+--- Folds the known values and prunes their dead branches in a unit.
+export function foldUnit(g: any): nil
+    optimize(g, {pipeline = UNIT_FOLD, budget = {work = UNIT_INLINE.work}})
+    graphprune.prune(g)
+    graph.verify(g)
 end
 
 --- Removes from `g` what the full pipeline finds, but for promotion.
