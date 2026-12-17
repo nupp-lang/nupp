@@ -1,0 +1,62 @@
+-- Data shared by core-form lowering and the interpreter.
+module nupp.compiler.pe.coreformtypes
+
+--- A numbered variable. `owner` is the function whose frame holds it, or nil
+--- for a module binding: a function, a record or a record method. `state`
+--- marks module state, and `held` a binding the module holds that the core
+--- form does not declare, such as a foreign function.
+export type Var = {
+    name: string,
+    definition: any,
+    type: any,
+    owner: integer?,
+    state: boolean?,
+    held: boolean?
+}
+
+--- A desugared function. `params` are variable numbers; `effects` is the
+--- checker's effect summary of the body and `signature` its function type.
+--- `vararg`, in a variadic function, is its last parameter: the checked
+--- `node` and, for a named one, the `var` its table binds.
+export type Function = {
+    index: integer,
+    name: string,
+    var: integer?,
+    params: {integer},
+    vararg: any?,
+    modes: {[integer]: string},
+    generic: boolean,
+    body: {any},
+    signature: any,
+    effects: any,
+    line: integer?,
+    col: integer?,
+    node: any,
+    nested: boolean?,
+    parent: integer?,
+    -- Whether a variable or an expression of the body is a `uint64`, whose
+    -- word a host integer holds without saying so: interpreting the body
+    -- would compute on the word as signed.
+    unsigned: boolean?
+}
+
+--- A record: its stored fields in declaration order and its methods' variables.
+export type Record = {
+    name: string,
+    var: integer,
+    fields: {string},
+    methods: {[string]: integer}
+}
+
+--- The core form of one module: its functions, its records and every variable.
+export type Module = {
+    functions: {Function},
+    byName: {[string]: Function},
+    records: {[integer]: Record},
+    vars: {Var},
+    requires: {string}?,
+    -- The module initializer, a function of no parameters, or every refusal
+    -- of it in `initializerRefused`.
+    initializer: any?,
+    initializerRefused: {string}?
+}

@@ -933,6 +933,31 @@ return KEYS
     )
 end
 
+-- base-passes: Reflected values could already be inspected before quoting.
+function M.inspectsALargeReflectedValue()
+    local size = 524289
+    local source = (
+        [[
+@annotation(targets = {"record"})
+local record wire
+    name: string
+end
+@wire(name = "%s")
+local record Item
+    n: integer
+end
+const LENGTH: integer = comptime do
+    local info = types.reflect(Item)
+    local argument = info.annotations[1].arguments[1]
+    return #argument.value
+end
+return LENGTH
+]]
+    ):format(string.rep("x", size))
+
+    testAssert.eq(run("comptimetest.inspectsALargeReflectedValue", source), size)
+end
+
 function M.stopsEndlessRecursionOfBlocks()
     local codes = errorsOf("return comptime do return comptime do return 1 end end")
     testAssert.eq(codes[1], "NUPP2411", "a nested block is refused")

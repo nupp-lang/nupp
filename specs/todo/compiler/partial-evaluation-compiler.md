@@ -1028,6 +1028,6 @@ A group is ticked once every task under it is.
   - Copy the normalized graph and catalog as plain data. Verify the copy and derive each function with the original target and settings, using only those tables.
   - Compare encoded instructions, frame windows, call rows and source and block PC mappings with the compiler's output, including a control-flow case with a parallel-copy cycle.
   - Exercise rejection of a malformed graph and an unsupported capability at graph verification. The existing program and chunk formats continue to carry bytecode for native admission.
-- [ ] `pe-comptime` Replace compile-time evaluation with all-known evaluation (**PHASE**)
+- [x] `pe-comptime` Replace compile-time evaluation with all-known evaluation (**PHASE**)
   - `comptime/` evaluation runs through the evaluator with the current refusals and diagnostics unchanged, including `NUPP2412` for an endless loop and for exceeded helper call depth, and module initializers never run at build time.
   - The same `pairs` loop iterates in sorted order inside a `comptime` block and in insertion order when ordinary runtime code is folded.
