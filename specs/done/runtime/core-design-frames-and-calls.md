@@ -83,12 +83,11 @@ guest program completed.
 
 ### Persistent graph and bounded loader
 
-The core keeps one semantic graph and one checked-source frontend. The
-native loader uses bounded raw sections and scratch storage. Its physical
-verifier and derivation share generated canonical operation and signature
-contracts with the compiler graph, so there is no second IR or opcode
-list. Checked source evidence stays with compilation. The graph persists
-semantic owner, signature and effect references, never checker objects.
+The compiler keeps one semantic graph and one checked-source frontend.
+Normalized graphs hold semantic owner, signature and effect references.
+The program and chunk formats carry derived bytecode and runtime metadata.
+The native loader uses bounded raw sections and scratch storage to admit
+those artifacts before publication.
 
 A nil result type is not a void ABI. The graph keeps `return` with no
 value separate from `return nil`, and return arity stays explicit.
@@ -96,30 +95,13 @@ value separate from `return nil`, and return arity stays explicit.
 `State.lastResultCount` records the produced count only on a successful
 return. Zero-capture creation keeps a fresh instance handle distinct from
 the logical target ID (see [core values](core-design-values.md#design)).
-The loader refuses unsupported operations and capabilities, physical
-pointers, unknown effects and variadic signatures before publication. It
-recomputes effects for admitted operations and acyclic calls instead of
-trusting serialized flags.
-
-The raw verifier checks bounded extents and work, unique SSA definitions,
-block availability, value classes, slot occupancy, edge arguments and
-invoke continuations. Loader-derived bytecode is authoritative. Cached
-bytecode, when present, must match fresh derivation byte for byte,
-including slot and PC mappings, before publication. The graph stage,
-at build time and in a running program, receives the same validated
-immutable graph and catalog used by execution.
-
-Admission is two physical implementations of the same rules: the compiler
-and the native loader. Both are generated from canonical definitions, not
-from image claims or a handwritten table. Once the
-[partial-evaluation compiler](../../todo/compiler/partial-evaluation-compiler.md#design)
-derives the lowering, the canonical definitions are its definitional
-interpreter. The evaluator stops at the persisted graph; the loader and the
-compiler both derive bytecode from it through the one shared
-graph-to-bytecode step, so cached bytecode still matches fresh derivation
-byte for byte. Compiled code in a bundle is a cache beside that bytecode,
-never an input to admission: the loader checks its graph identity and
-backend version, and runs the function interpreted when either differs.
+The compiler verifies graph references, SSA definitions, block availability,
+value classes, edge arguments and invoke continuations before deriving
+bytecode. Native admission checks bounded extents, instruction operands,
+register windows and call targets against the runtime catalog. See the
+[partial-evaluation compiler](../../todo/compiler/partial-evaluation-compiler.md#graph-stage)
+for the derivation step and its inputs, including the revised acceptance for
+`derived-aot-cold-load` cited in the completed tasks below.
 
 ### Raw directory admission
 
