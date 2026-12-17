@@ -11,8 +11,7 @@ local builtinextensions = require("nupp.compiler.builtinextensions")
 local taggedvalues = require("nupp.compiler.vm.taggedvalues")
 local taggedstructs = require("nupp.compiler.vm.taggedstructs")
 local opcodes = require("nupp.compiler.vm.opcodes")
-local graphimage = require("nupp.compiler.vm.graphimage")
-local graphemit = require("nupp.compiler.vm.graphemit")
+local imagebytes = require("nupp.compiler.vm.imagebytes")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local scalartypeof = require("nupp.compiler.vm.scalartypeof")
 local ownedcallables = require("nupp.compiler.vm.ownedcallables")
@@ -477,7 +476,7 @@ const HEX_DIGITS = 16
 const MATERIALIZED_CHILDREN = {"callee", "object", "value", "args", "array", "fields", "body"}
 
 -- Values are kept beside their source and exact bytes. Integers never pass
--- through tonumber; float NaNs use the graph image's canonical quiet NaN.
+-- through tonumber; float NaNs take the canonical quiet NaN.
 local function literal(node: any): any
     if node.kind == "paren" then
         return literal(node.expr)
@@ -497,7 +496,7 @@ local function literal(node: any): any
         end
         text = (negative and "-" or "") .. text
         if integer then
-            return {kind = ty == "uint64" and "uint64" or "int64", text = text, bytes = graphimage.wideTextBytes(text)}
+            return {kind = ty == "uint64" and "uint64" or "int64", text = text, bytes = imagebytes.widetextbytes(text)}
         end
         local number = need(tonumber(text), "unsupported float literal " .. text)
         -- Unary negation of a parsed positive zero retains its IEEE sign even
@@ -505,7 +504,7 @@ local function literal(node: any): any
         if negative and number == 0 then
             number = -0.0
         end
-        return {kind = "num", text = text, bytes = graphimage.floatBytes(number)}
+        return {kind = "num", text = text, bytes = imagebytes.floatbytes(number)}
     elseif value.kind == "string" then
         return {kind = "str", bytes = need(lexer.literalstring(value.token.text), "unsupported string literal")}
     elseif value.kind == "dedentString" then
@@ -4029,10 +4028,7 @@ end
 local function explicitOperands(op: string): nil
     local described = opcodes.describe(op)
     if described then
-        need(
-            #described.windows == 0 and not described.frame,
-            "core program requires explicit SSA operands instead of implicit windows/frame reads: " .. op
-        )
+        need(#described.windows == 0, "core program requires explicit SSA operands instead of implicit windows: " .. op)
     end
 end
 
@@ -4093,9 +4089,6 @@ export function verifyOwner(p: any, owner: any, g: any): nil
                     "invoke callee belongs to another catalog"
                 )
             end
-        end
-        if block.term.kind == "returns" then
-            explicitOperands("RetN")
         end
     end
     for _, constant in ipairs(g.constants) do
@@ -4233,9 +4226,4 @@ export function inventory(p: any, profile: any): any
         owners = refused,
         unresolved = unresolved
     }
-end
-
-export function image(p: any, profile: any): string
-    local complete = compile(p, profile)
-    return graphemit.image(complete.graphs, complete.header)
 end

@@ -1160,6 +1160,20 @@ export function finish(s: any): any
     return g
 end
 
+--- Leaves finished graph `g` without what only its evaluator reads: the inlined
+--- frames, the safepoints and the region annotations. They name the values and
+--- blocks `finish` numbered, so a pass that renumbers either would leave them
+--- naming others, and a graph a compiler keeps or is sent carries none.
+export function settle(g: any): nil
+    g.safepoints, g.frames = nil, nil
+    for _, b in ipairs(g.blocks) do
+        b.frame, b.region = nil, nil
+        if b.term ~= nil then
+            b.term.frame = nil
+        end
+    end
+end
+
 --- What building cost and kept: `work`, the reads, carries and operand
 --- visits done, which grows with the graph emitted; `removed`, the trivial
 --- parameters removed; `emitted`, the instructions emitted.

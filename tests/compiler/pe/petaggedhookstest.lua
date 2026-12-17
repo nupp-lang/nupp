@@ -170,7 +170,7 @@ export const result = guarded(false) + plain(2)
         end
     end
     -- `lanes()` is called; the arm's closure is not made.
-    graphops.hold(graphs, {"invoke", "Closure", "CallMethod"}, {guarded = "2 0 0", plain = "1 0 0"})
+    graphops.hold(graphs, {"invoke", "Closure"}, {guarded = "2 0", plain = "1 0"})
 end
 
 -- All-known interpretation of the core form answers what the core runs.

@@ -78,7 +78,7 @@ function M.checkedSourceKeepsSemanticResultAndSeparateCallDiagnostics()
     end
 end
 
-function M.oldProfileEightWithoutPrimitiveKeepsLegacyEnvelope()
+function M.profileEightWithoutPrimitiveHasNoDiagnostics()
     local output = executable.fromChecked(
         checked(
             [[
@@ -94,8 +94,13 @@ export = nil
     )
     executable.validate(output)
     assert(output.diagnostics == nil and output.semantic.schema.version == 8)
-    local encoded = codec.encode(output.semantic)
-    assert(type(encoded) == 'string' and #encoded > 0)
+    -- The persistent graph holds one profile, and a later one would decode as it.
+    refuses(
+        function()
+            codec.encode(output.semantic)
+        end,
+        "only graphs of the wire's profile are encoded"
+    )
 end
 
 function M.copiedMissingOrMutatedDiagnosticsCannotAuthorizeExecution()

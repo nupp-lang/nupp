@@ -32,10 +32,10 @@ which holds for the handlers' `charge`, `fail`, `cellHeader` and
 `backEdge`: a compile of opcodes whose calls nobody has held to that asks
 for the reads.
 
-What the prototype leaves out: one entry only, at the first instruction, so
-no resumption at a later one; no builder, policy or cache; and no value is
-kept out of the window across a safepoint, which a recovery record would
-allow.
+What the prototype leaves out: a graph has one entry, the instruction
+`options.entry` names, so a function entered at several has a graph for each;
+no builder, policy or cache; and no value is kept out of the window across a
+safepoint, which a recovery record would allow.
 ]]
 module nupp.compiler.pe.graphstage
 

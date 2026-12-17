@@ -1468,6 +1468,18 @@ jobs:
           path: ~/.cache/nupp/programs
           key: ${{ steps.guest-selections.outputs.cache-primary-key }}
 
+      # What tests/core/guests/costs.json is refreshed from.
+      - name: Upload what each core guest cost
+        continue-on-error: true
+        if: ${{ !cancelled() && matrix.kind == 'core' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-guest-costs-${{ matrix.id }}
+          path: build/core-acceptance/costs.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
+
       - name: Save core guest diagnostics
         continue-on-error: true
         if: matrix.kind == 'core' && (failure() || cancelled())
@@ -1700,6 +1712,11 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
+      # An account runs five macOS jobs at once, and a nightly that holds all
+      # five leaves a merge group's smoke test waiting for an hour or more. The
+      # nightly's only other macOS job is `build-macos`, which every leg waits
+      # on, so it never adds a fifth.
+      max-parallel: ${{ github.event_name == 'schedule' && 4 || 256 }}
       matrix:
         include: ${{ fromJSON(needs.classify.outputs.macos-legs) }}
     steps: *leg-steps

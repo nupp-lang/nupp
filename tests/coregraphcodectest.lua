@@ -12,7 +12,7 @@ local codec = require("nupp.compiler.vm.coregraphcodec")
 local M = {}
 local NONE = 4294967295
 
-local function source(text)
+local function source(text, version)
     local path, name = "=core_codec_fixture.nupp", "core_codec_fixture"
     local parsed = parser.parse(text, path)
     test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
@@ -28,7 +28,7 @@ local function source(text)
     local catalog = program.describe({{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}, name)
     local checked = program.compile(catalog, route.profile())
 
-    return contracts.normalize(checked), checked
+    return contracts.normalize(checked, version), checked
 end
 
 local function fixture()
@@ -203,18 +203,13 @@ function M.emptyReturnAndNilSSAStayDistinct()
     test.eq(taggedNil.graphs[1].blocks[1].op[1], "Nil")
 end
 
-function M.sourceAndFrozenSinksDoNotAcceptNumericContracts()
+-- base-passes: the remaining consumers keep their refusals.
+function M.sourceAndImageSinksDoNotAcceptNumericContracts()
     local p = fixture()
     local g = p.graphs[1]
     refuses(function()
         graph.verify(g)
     end)
-    refuses(
-        function()
-            graph.lower(g)
-        end,
-        "invoke"
-    )
     local image = require("nupp.compiler.vm.graphimage")
     refuses(
         function()
@@ -621,6 +616,42 @@ function M.scalarJoinsRoundTripAndCyclesRefuse()
             codec.encode(p)
         end,
         "cyclic or unreachable"
+    )
+end
+
+-- The wire is one profile's: a later profile's program would decode as that
+-- one's, a return of no results among them as a return of nil.
+function M.onlyTheWiresOwnProfileIsEncoded()
+    local text = "local function nothing(): nil end\nnothing()\nreturn true"
+    local later = source(text, 8)
+    test.eq(later.schema.version, 8)
+    refuses(
+        function()
+            codec.encode(later)
+        end,
+        "only graphs of the wire's profile are encoded"
+    )
+    local p = fixture()
+    test.eq(codec.decode(codec.encode(p)).schema.version, schema.wire().policy.version)
+end
+
+function M.aChunkNameTheWireHasNoFieldForIsRefused()
+    local p = fixture()
+    local held = false
+    for _, g in ipairs(p.graphs) do
+        for _, position in ipairs(g.positions) do
+            if position.source then
+                position.source.chunkname = "@fixture.nupp"
+                held = true
+            end
+        end
+    end
+    assert(held, "the fixture's positions name their source")
+    refuses(
+        function()
+            codec.encode(p)
+        end,
+        "a chunk name has no field"
     )
 end
 

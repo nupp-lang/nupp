@@ -1,7 +1,7 @@
 module nupp.compiler.vm.taggedprofile
 
 local graph = require("nupp.compiler.vm.graph")
-local graphimage = require("nupp.compiler.vm.graphimage")
+local imagebytes = require("nupp.compiler.vm.imagebytes")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local cst = require("nupp.compiler.syntax.cst")
@@ -455,7 +455,7 @@ local function comptimeData(ctx: any, node: any, value: any): integer
         if math.type(value) == "integer" then
             return ctx.emit(node, "K", {pool(ctx, "int64", tostring(value))}, "tagged") as integer
         end
-        return ctx.emit(node, "K", {pool(ctx, "num", graphimage.floatBytes(value as number))}, "tagged") as integer
+        return ctx.emit(node, "K", {pool(ctx, "num", imagebytes.floatbytes(value as number))}, "tagged") as integer
     end
     need(kind == "table", "a comptime value is plain data")
     local keys = {}
@@ -1543,7 +1543,7 @@ export function hooks(keepRecords: boolean?): any
         local libraryField = graph.coreLibraryField(node)
         if libraryField == "math.huge" or libraryField == "math.pi" then
             local number = libraryField == "math.pi" and math.pi or math.huge
-            return ctx.emit(node, "K", {pool(ctx, "num", graphimage.floatBytes(number))}, "tagged") as integer
+            return ctx.emit(node, "K", {pool(ctx, "num", imagebytes.floatbytes(number))}, "tagged") as integer
         elseif libraryField == "math.maxinteger" then
             return ctx.emit(node, "K", {pool(ctx, "int64", "9223372036854775807")}, "tagged") as integer
         elseif libraryField == "math.mininteger" then
