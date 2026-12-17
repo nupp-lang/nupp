@@ -130,7 +130,7 @@ Lowering reads things the checker does not. Each is recorded as an edge:
 - Dependency bodies used for inlining or constant specialization. The core
   chunk compiler does not inline across modules today. A producer that
   starts to records the body's content digest as an edge. The
-  [partial-evaluation compiler](../../todo/compiler/partial-evaluation-compiler.md#design)'s
+  [partial-evaluation compiler](partial-evaluation-compiler.md#design)'s
   evaluator is such a producer when it inlines or folds across modules. Its
   specialization cache keys on body and same-module callee identity, which
   is not a record edge, so a body it reads from another module is recorded

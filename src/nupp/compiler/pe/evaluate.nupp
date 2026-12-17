@@ -1,6 +1,6 @@
 --[[
 The partial evaluator's scalar semantics: layer 2 of the design in
-specs/todo/compiler/partial-evaluation-compiler.md. One rule per core
+specs/done/compiler/partial-evaluation-compiler.md. One rule per core
 construct, written as an interpreter would be: a rule computes when its inputs
 are known and otherwise asks the builder to emit. Rules make no blocks and no
 block parameters; the builder owns those.

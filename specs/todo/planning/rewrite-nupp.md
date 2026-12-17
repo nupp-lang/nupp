@@ -20,7 +20,7 @@ to machine code, shared by ahead-of-time builds and the JIT: source, core
 form, partial evaluator, graph stage, Nupp-owned backend. The evaluator is
 the only lowering. Today generated C still builds the runtime and no running
 program tiers up into compiled code. The
-[partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
+[partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#design)
 and the specs split from it retire each (`owned-runtime` and
 `delete-cemit`, `graph-retire-stitching`).
 
@@ -48,7 +48,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 
 | Member | Stage | Role in the rewrite |
 | --- | --- | --- |
-| [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers, with one route to machine code through the graph stage and the owned backend, and the removal of the opcodes only the legacy emitter used. It holds the design the next six specs share. |
+| [partial-evaluation-compiler](../../done/compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers, with one route to machine code through the graph stage and the owned backend, and the removal of the opcodes only the legacy emitter used. It holds the design the next six specs share. |
 | [graph-stage](../compiler/graph-stage.md#design) | 1 | Guest functions compiled from their bytecode through the graph stage. |
 | [compiled-tiers](../compiler/compiled-tiers.md#design) | 1 | The background JIT, ahead-of-time guest code, speculation and the JIT goals. |
 | [owned-backend-x86-64](../compiler/owned-backend-x86-64.md#design) | 1 | The owned backend on x86-64, and the comparison with clang. |

@@ -1,6 +1,6 @@
 --[[
 The interpreter row of the partial-evaluation design
-(specs/todo/compiler/partial-evaluation-compiler.md): each opcode's handler is
+(specs/done/compiler/partial-evaluation-compiler.md): each opcode's handler is
 the bytecode step function, nupp.runtime.core.gueststep's `step`, evaluated
 with its instruction's opcode byte known and every operand unknown.
 

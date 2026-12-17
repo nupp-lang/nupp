@@ -1,7 +1,7 @@
 --[[
 The profile a guest program lowers through: the partial evaluator builds the
 graph of every function and module initializer (Migration in
-specs/todo/compiler/partial-evaluation-compiler.md).
+specs/done/compiler/partial-evaluation-compiler.md).
 
 `profile` extends the tagged profile, whose hooks the evaluator lowers with. Its
 `ownerGraph` evaluates an owner from the core form of the owner's module and

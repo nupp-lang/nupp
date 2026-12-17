@@ -2,7 +2,7 @@ module nupp.runtime.core.gueststep
 
 --[[
 The bytecode step function the interpreter's handlers are derived from
-(specs/todo/compiler/partial-evaluation-compiler.md, "Design"). `step` is a
+(specs/done/compiler/partial-evaluation-compiler.md, "Design"). `step` is a
 handler: it reads the opcode of the instruction at `pc`, decodes its operands,
 updates the frame's value window, applies the operation, advances the pc and
 dispatches. Evaluating it with the opcode byte known and every operand unknown

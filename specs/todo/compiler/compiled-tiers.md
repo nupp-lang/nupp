@@ -9,7 +9,7 @@ projected: true
 
 The JIT and ahead-of-time guest code run what the
 [graph stage](graph-stage.md#design) compiles. Their design is in the
-[partial-evaluation compiler](partial-evaluation-compiler.md#performance-goals):
+[partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#performance-goals):
 the performance goals, what the JIT speculates on, and Decisions 10 to 16.
 
 `graph-regalloc-speed` needs no other spec. It measures the loops
@@ -104,4 +104,4 @@ graph TD
     - Validate on-stack entry, invalidation and recovery.
     - A test enters compiled code at a loop back edge of a running interpreter frame, invalidates it, and recovers to the interpreter at the same pc with the same frame values.
   - [ ] `jit-goals` Measure the JIT and ahead-of-time code against the performance goals
-    - `bench/jit/results.md` records the warmed typed workloads the runtime plan names, JIT-compiled and built ahead of time, beside `clang -O2` builds of the same algorithms and at least one production JIT for a statically typed managed language and one for a dynamic language, each named with its version, and names the cause of each gap against the [performance goals](partial-evaluation-compiler.md#performance-goals).
+    - `bench/jit/results.md` records the warmed typed workloads the runtime plan names, JIT-compiled and built ahead of time, beside `clang -O2` builds of the same algorithms and at least one production JIT for a statically typed managed language and one for a dynamic language, each named with its version, and names the cause of each gap against the [performance goals](../../done/compiler/partial-evaluation-compiler.md#performance-goals).
