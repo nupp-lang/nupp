@@ -79,7 +79,7 @@ local groups = {
     ["gpu"] = {"gputest", "gpudevicetest"},
     -- The SDL3 device bindings and runtime module, which a live SDL3 library
     -- turns from skips into conformance.
-    ["device"] = {"sdlbindingstest", "sdlruntimetest", "sdlwindowtest"},
+    ["device"] = {"gamepadtest", "sdlbindingstest", "sdlgamepadtest", "sdlpumptest", "sdlruntimetest", "sdlwindowtest"},
 
     -- Worker-channel delivery runs in a leg of its own, one suite at a time:
     -- the suites failed when dealt across the shards (19 November). Every
@@ -241,11 +241,11 @@ rusttoolchaintest toolchaintest
 end
 
 for name in (
-    "compressiontest digestboundarytest eventstest gpudevicetest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlruntimetest sdlwindowtest streamadapterstest"
+    "compressiontest digestboundarytest eventstest gpudevicetest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
-for name in ("pooltest structpooltest randomtest nuppsuitetest windowtest"):gmatch("%S+") do
+for name in ("pooltest structpooltest randomtest nuppsuitetest windowtest gamepadtest"):gmatch("%S+") do
     scopes[name] = "component"
 end
 scopes.serdecheckcontracttest = "component"
@@ -872,6 +872,8 @@ requires(
     "the SDL3 device bindings and the C bridge's lifecycle keeper, which only the core has",
     [[
 sdlbindingstest
+sdlgamepadtest
+sdlpumptest
 sdlruntimetest
 sdlwindowtest
 ]]

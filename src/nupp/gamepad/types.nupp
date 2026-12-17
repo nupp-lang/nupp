@@ -1,0 +1,106 @@
+@!internal
+
+--[[
+The gamepad types `io.gamepad` re-exports.
+
+The public surface is the interfaces [](Pad) and [](Pads), the buttons and
+axes, and the events. `nupp.gamepad.table` holds the slot table every provider
+fills.
+]]
+module nupp.gamepad.types
+
+local events = require("events")
+
+--- SDL3's standard gamepad buttons, by position.
+export type Button = "south"
+    | "east"
+    | "west"
+    | "north"
+    | "back"
+    | "guide"
+    | "start"
+    | "leftStick"
+    | "rightStick"
+    | "leftShoulder"
+    | "rightShoulder"
+    | "dpadUp"
+    | "dpadDown"
+    | "dpadLeft"
+    | "dpadRight"
+    | "misc1"
+    | "misc2"
+    | "misc3"
+    | "misc4"
+    | "misc5"
+    | "misc6"
+    | "rightPaddle1"
+    | "leftPaddle1"
+    | "rightPaddle2"
+    | "leftPaddle2"
+    | "touchpad"
+
+--- SDL3's standard gamepad axes. Sticks run from -1 to 1, triggers from 0 to 1.
+export type Axis = "leftX" | "leftY" | "rightX" | "rightY" | "leftTrigger" | "rightTrigger"
+
+--- A pad was added and took `slot`.
+@derive(events.event)
+export record Connected
+    slot: integer
+    name: string
+end
+
+--- The pad in `slot` was removed.
+@derive(events.event)
+export record Disconnected
+    slot: integer
+end
+
+--- A button went down.
+@derive(events.event)
+export record ButtonDown
+    slot: integer
+    button: Button
+end
+
+--- A button came up.
+@derive(events.event)
+export record ButtonUp
+    slot: integer
+    button: Button
+end
+
+--- An axis moved to `value`.
+@derive(events.event)
+export record AxisMoved
+    slot: integer
+    axis: Axis
+    value: number
+end
+
+--- One connected pad, valid while it stays in its slot.
+export interface Pad
+    @readonly slot: integer
+
+    --- The name SDL3 gives the pad.
+    @readonly name: string
+
+    --- The current value of an axis.
+    @readonly axis: function(borrows self: Pad, which: Axis): number
+
+    --- Whether a button is held now.
+    @readonly button: function(borrows self: Pad, which: Button): boolean
+end
+
+--- The open gamepad subsystem.
+export interface Pads is own.Closeable
+    --- Pad edges, addressed by slot.
+    @readonly events: events.MessageBus<integer>
+
+    --- The pad in `slot`, or nil.
+    @readonly get: function(borrows self: Pads, slot: integer): Pad?
+
+    --- The occupied slots, lowest first.
+    @readonly slots: function(borrows self: Pads): {integer}
+
+    close: function(takes self: Pads): nil
+end

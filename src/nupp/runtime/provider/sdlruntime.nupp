@@ -19,6 +19,18 @@ per event and does nothing else. [](pump) takes the flags on the main thread at
 its next drain, and [](lifecycle) answers them as level state: once set, a flag
 stays set.
 
+While a device handle is open and no frame loop pumps, the module pumps the
+queue itself, on the main thread's scheduler ([](attach)). Every device handle
+(the gamepad's `Pads`, the audio design's `Output`) holds an internal task scope
+that no public API names, and registers it here. The module keeps the handles
+open now, oldest first, and at most one pump child runs, in the scope of the
+oldest one. It drains as [](pump) does and sleeps on a scheduler timer between
+drains. A frame loop that calls [](pump) parks the child until no frame loop has
+pumped for one interval. When the handle whose scope runs the child detaches,
+the module cancels the child and, in the same turn, starts a new one in the
+scope of the next oldest. So the pump stops only when the last handle detaches
+or the last subsystem is released.
+
 SDL3 itself is opened by the first [](acquire), never by loading this module.
 ]]
 
@@ -47,6 +59,12 @@ export type Lifecycle = {
 local holders: {[integer]: integer} = {}
 local running = false
 local watching = false
+
+--- How long the windowless pump sleeps between drains, in milliseconds, and how
+--- long a frame loop's last pump keeps it parked.
+--- shortcut: one fixed interval, 8 ms, a little over a 120 Hz frame; make it a
+--- setting when a program asks for lower latency or less wakeup cost.
+export const PUMP_INTERVAL_MS: integer = 8
 
 -- The event type ranges and the source each is routed to.
 local routes: {{
@@ -86,6 +104,11 @@ local function keeper(): voidptr
     return found as voidptr
 end
 
+-- The windowless pump. `startpump` and `stoppump` are defined below, after the
+-- drain they run.
+local startpump: function(): nil
+local stoppump: function(): nil
+
 --- Starts each subsystem `flags` names that this process does not hold yet,
 --- opening SDL3 and installing the lifecycle keeper the first time.
 --- @raises string off the main thread, or when SDL3 cannot start one
@@ -119,6 +142,7 @@ export function acquire(flags: integer): nil
     for _, bit in ipairs(wanted) do
         holders[bit] = (holders[bit] or 0) + 1
     end
+    startpump()
 end
 
 --- Gives back each subsystem `flags` names, stopping one when its last holder
@@ -140,6 +164,9 @@ export function release(flags: integer): nil
         running = sdl.wasinit(0) ~= 0
         -- Stopping the events subsystem drops its watches.
         watching = watching and running
+        if not running then
+            stoppump()
+        end
     end
 end
 
@@ -204,12 +231,14 @@ end
 -- The event each drain reads into, made on the first drain.
 local buffer: sdl.Event? = nil
 
---- Drains SDL3's queue on the main thread: hands each queued event to its
---- source, then takes the lifecycle flags, so a lifecycle event the pump
---- gathered shows in this drain. Answers how many events were drained.
---- With no subsystem running it only takes the flags.
---- @raises string off the main thread, or what a source raises
-export function pump(): integer
+-- When a frame loop last pumped, on the monotonic clock in milliseconds.
+local lastframepump: number = -1e18
+
+-- How many drains the windowless pump has made.
+local windowlessdrains: integer = 0
+
+-- Drains SDL3's queue on the main thread.
+local function drain(): integer
     mainthread("pumping SDL3's events")
     if not running then
         takelifecycle()
@@ -229,6 +258,115 @@ export function pump(): integer
     takelifecycle()
 
     return drained
+end
+
+--- Drains SDL3's queue on the main thread: hands each queued event to its
+--- source, then takes the lifecycle flags, so a lifecycle event the pump
+--- gathered shows in this drain. Answers how many events were drained.
+--- With no subsystem running it only takes the flags.
+---
+--- A frame loop pumps through this, which parks the windowless pump.
+--- @raises string off the main thread, or what a source raises
+export function pump(): integer
+    lastframepump = os.monotonic()
+
+    return drain()
+end
+
+-- One device handle: the scope its pump child would run in.
+local record Handle
+    id: integer
+    scope: any?
+end
+
+-- The handles open now, oldest first, and the pump child with the handle it
+-- runs for.
+local handles: {Handle} = {}
+local nextid: integer = 0
+local child: any = nil
+local childowner: integer? = nil
+
+-- The pump child: drains whenever no frame loop has pumped for an interval.
+-- A source that raises ends only that drain: no program reads the child's
+-- error, and the child must keep running while its handle stays open. The
+-- events still queued go to the next drain.
+local function windowless(): nil
+    while true do
+        if os.monotonic() - lastframepump >= PUMP_INTERVAL_MS then
+            windowlessdrains = windowlessdrains + 1
+            pcall(drain)
+        end
+        coroutine.sleep(PUMP_INTERVAL_MS)
+    end
+end
+
+startpump = function(): nil
+    local oldest = handles[1]
+    if child ~= nil or oldest == nil or not running then
+        return
+    end
+    child = (oldest.scope as any):spawn(windowless)
+    childowner = oldest.id
+end
+
+stoppump = function(): nil
+    local task = child
+    child = nil
+    childowner = nil
+    if task ~= nil then
+        task:cancel("the SDL3 windowless pump stopped")
+    end
+end
+
+--- A device handle's registration with the windowless pump. It owns the
+--- handle's internal task scope.
+export record Attachment
+    id: integer
+
+    --- Removes the handle and closes its scope. When the handle runs the pump
+    --- child, the child is cancelled and the next oldest handle starts a new
+    --- one in the same turn.
+    function detach(self): nil
+        local scope: any = nil
+        for index, handle in ipairs(handles) do
+            if handle.id == self.id then
+                scope = handle.scope
+                table.remove(handles, index)
+                break
+            end
+        end
+        if childowner == self.id then
+            stoppump()
+            startpump()
+        end
+        if scope ~= nil then
+            local owned = @unsafe own.adopt<coroutine.Scope>(scope)
+            owned:close()
+        end
+    end
+end
+
+--- Registers a device handle: makes its internal task scope, which the oldest
+--- registered handle uses to run the windowless pump while a subsystem is held.
+--- @raises string off the main thread
+export function attach(): Attachment
+    mainthread("attaching a device handle")
+    nextid = nextid + 1
+    local scope = coroutine.scope()
+    handles[#handles + 1] = Handle(id = nextid, scope = @unsafe own.release(scope))
+    startpump()
+
+    return Attachment(id = nextid)
+end
+
+--- Whether a pump child exists, and the id of the attachment it runs for.
+export function windowlessowner(): integer?
+    return childowner
+end
+
+--- How many drains the windowless pump has made.
+export function windowlessdrained(): integer
+    return windowlessdrains
 end
 
 --- Hands `event` to the lifecycle keeper as SDL3's event watch does, for a

@@ -1,0 +1,60 @@
+--[[
+`io.gamepad` reports the gamepads attached to the machine.
+
+Nupp owns the slots: a slot is an integer from 1, a pad that is added takes the
+lowest free one, and a pad that is removed frees its slot for a pad added later.
+Pad edges arrive as typed events at the slot's address on `events`, and `axis`
+and `button` answer the level now.
+
+```nupp:fragment
+with pads = gamepad.open()
+
+pads.events:observe(1, gamepad.ButtonDown, |event| -> print(event.button))
+
+local pad = pads:get(1)
+if pad ~= nil then
+    print(pad:axis("leftX"))
+end
+```
+
+`open` starts the gamepad subsystem and does not need a window. While no window
+pumps the platform's events, the subsystem pumps them itself, on the main
+thread. Pad input reaches a windowed program while it is unfocused.
+
+Every operation runs on the process main thread. `open` called from a worker
+raises, and so does `open` when no provider can start the subsystem.
+]]
+module io.gamepad
+
+local types = require("nupp.gamepad.types")
+local registry = require("nupp.gamepad.registry")
+local lanes = require("nupp.runtime.workerlanes")
+
+export type Button = types.Button
+export type Axis = types.Axis
+export type Pad = types.Pad
+export type Pads = types.Pads
+export type Connected = types.Connected
+export const Connected = types.Connected
+export type Disconnected = types.Disconnected
+export const Disconnected = types.Disconnected
+export type ButtonDown = types.ButtonDown
+export const ButtonDown = types.ButtonDown
+export type ButtonUp = types.ButtonUp
+export const ButtonUp = types.ButtonUp
+export type AxisMoved = types.AxisMoved
+export const AxisMoved = types.AxisMoved
+
+--- Starts the gamepad subsystem.
+--- @raises string when no provider can start it, or off the main thread
+export function open(): affine(Pads)
+    if lanes.inworker() then
+        error("io.gamepad.open must run on the process main thread, not on a worker", 2)
+    end
+    local provider = registry.select()
+    if provider == nil then
+        error("io.gamepad.open: no gamepad provider can start here", 2)
+    end
+
+    return provider.open()
+end
