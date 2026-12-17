@@ -269,9 +269,23 @@ local function flatten(p: any, wire: any): any
     return tables
 end
 
+-- The wire holds programs of its own profile alone. A later profile's several
+-- or absent results, spread arguments and protected calls have no field here,
+-- and neither has a chunk name, so a program written without them would decode
+-- as another.
+local function held(p: any, wire: any): nil
+    need(p.schema.version == wire.policy.version, "only graphs of the wire's profile are encoded")
+    for _, g in ipairs(p.graphs) do
+        for _, position in ipairs(g.positions) do
+            need(position.source == nil or position.source.chunkname == nil, "a chunk name has no field")
+        end
+    end
+end
+
 export function encode(p: any): string
     semantic.semantic(p)
     local wire = schema.wire()
+    held(p, wire)
     local tables = flatten(p, wire)
     shape.rows(tables, wire, p.entry)
     local payloads, directory, offset = {}, {}, wire.headerBytes + #wire.sections * wire.directoryBytes

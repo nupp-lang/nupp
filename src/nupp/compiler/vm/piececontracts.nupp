@@ -16,6 +16,11 @@ module nupp.compiler.vm.piececontracts
 -- * refined types: every signature is of the scalar kinds a refinement erases
 --   to, an initializer takes nothing, and a call is by the signature of what
 --   it calls;
+-- * resumption and roots: each call record names a call instruction of its
+--   function, in order, resumes at the next one, and keeps its callee, its
+--   arguments and its results inside the function's frame, so a frame parked
+--   there resumes at a pc and in slots the code has;
+-- * source identity: a function has a line for each instruction, or none;
 -- * checked effects: every call is effectful, and an owner recorded as pure
 --   makes no call, require or closure.
 --
@@ -38,6 +43,8 @@ end
 
 local NEW_CLOSURE, GET_UPVAL, REQUIRE = opcode("NewClosure"), opcode("GetUpval"), opcode("Require")
 local relocated = bytecode.functionOperands()
+-- The instructions a call record names.
+const CALLS: {[integer]: boolean} = {[opcode("CallK")] = true, [opcode("CallV")] = true, [opcode("PCall")] = true}
 
 -- The refusal raised by `need`, told apart from a fault in the checks.
 local Refused = {}
@@ -160,6 +167,32 @@ local function contracts(piece: any): {integer}
     return calls
 end
 
+-- The places `fn` is resumed at: what the runtime's catalog holds a call record
+-- to (nupp.runtime.core.guestcatalog), so a kept piece that fails it is built
+-- again rather than refused when its program loads.
+local function resumptions(fn: any, size: integer): nil
+    local frame = fn.valueCount
+    need(math.type(frame) == "integer", "a function records no frame")
+    local last = -1
+    for _, call in ipairs(fn.calls) do
+        need(index(call.pc, size - 1) and call.pc > last, "a call resumes outside its function")
+        last = call.pc as integer
+        need(CALLS[fn.code:byte(last * INSTRUCTION_BYTES + 1)] == true, "a call record names no call")
+        need(call.resumePC == last + 1, "a call does not resume at the next instruction")
+        need(
+            index(call.argumentBase, frame)
+            and index(call.argumentBase + call.argumentCount, frame)
+            and index(call.argumentBase + call.wanted, frame)
+            and call.argumentCount <= bytecode.CALL_ARGUMENTS
+            and call.wanted >= 1
+            and call.wanted <= bytecode.CALL_RESULTS
+            and (not call.spread or call.argumentBase + bytecode.CALL_WINDOW <= frame)
+            and call.resultSlot == call.argumentBase + 1,
+            "a call's window is past its frame"
+        )
+    end
+end
+
 -- Owner `at`'s function: its calls are its contracts, its requires name
 -- modules, and its code names only what the piece has.
 local function code(piece: any, at: integer, calls: integer): nil
@@ -181,6 +214,8 @@ local function code(piece: any, at: integer, calls: integer): nil
             "a call differs from its contract"
         )
     end
+    resumptions(fn, size as integer)
+    need(fn.lines == nil or list(fn.lines) == 0 or #fn.lines == size, "lines differ from code")
     local count = #piece.owners
     for _, target in ipairs(fn.requires or {}) do
         need(

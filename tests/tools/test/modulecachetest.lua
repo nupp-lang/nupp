@@ -6,35 +6,9 @@
 local test = require("assert")
 local chunkfiles = require("nupp.runtime.chunkfiles")
 local fs = require("nupp.compiler.fs")
+local withVariables = require("helpers.variables").with
 
 local M = {}
-
--- Runs `body` with `variables` set (false unsets one), then puts back what the
--- process had.
-local function withVariables(variables, body)
-    local calls = rawget(_G, "__NUPP_TEST_HOST_CALLS")
-    if type(calls) ~= "table" or calls.setenv == nil then
-        test.suite.skip("needs the runner's environment host calls")
-    end
-    local saved = {}
-    for name, value in pairs(variables) do
-        saved[name] = os.getenv(name) or false
-        if value then
-            calls.setenv(name, value, 1)
-        else
-            calls.unsetenv(name)
-        end
-    end
-    local ok, problem = pcall(body, calls)
-    for name, value in pairs(saved) do
-        if value then
-            calls.setenv(name, value, 1)
-        else
-            calls.unsetenv(name)
-        end
-    end
-    assert(ok, problem)
-end
 
 local TEXT = "module nupp.example\nexport function one(): integer return 1 end\n"
 
@@ -225,6 +199,26 @@ function M.aChunkSealedByAnotherUsersKeyIsNotAnswered()
         withVariables({NUPP_CACHE_HOME = other}, function()
             test.eq(corechunk.keptModule(directory, path, key, text), nil, "another key's seal misses")
         end)
+    end)
+end
+
+function M.aChunkAnswersOnlyForTheRuntimeItWasDerivedFor()
+    keptFixture(function(corechunk, directory, path, key, text, chunk)
+        withVariables({NUPP_CORE_SELF_BUILD_TARGET = "1"}, function()
+            test.eq(corechunk.keptModule(directory, path, key, text), nil, "another runtime's dispatch misses")
+        end)
+        -- A runtime named only by where it is, as an installed one is.
+        withVariables(
+            {
+                NUPP_CORE_SELF_BUILD_TARGET = false,
+                NUPP_CORE_RUNTIME_FACTS = false,
+                NUPP_CORE_RUNTIME = directory .. "/runtime"
+            },
+            function()
+                test.eq(corechunk.keptModule(directory, path, key, text), nil, "a runtime without facts misses")
+            end
+        )
+        test.eq(corechunk.keptModule(directory, path, key, text), chunk)
     end)
 end
 

@@ -62,13 +62,20 @@ const REPORTING = {"EMIT_SURVEY", "EMIT_TRACE", "EMIT_STUBS", "DEBUG_REGS", "NUP
 local tracing = os.getenv("NUPP_GUEST_PIECE_TRACE") == "1"
 local contentDigest = fingerprint.contentDigest(true)
 
--- The producer's identity under `root`, computed once per process, or nil
--- when nothing may be kept: the generation the running bundle is kept under.
+-- The producer's identity, or nil when nothing may be kept: the generation the
+-- running bundle is kept under, and the runtime its pieces are derived for. The
+-- first is read once per process. The second is asked each time, as the
+-- derivation asks it (`coretarget`), and names the identity held.
 local producer: string? = nil
+local producedFor: string? = nil
 local disabled = false
 
 local function producerOf(root: string): string?
-    if producer ~= nil or disabled then
+    if disabled then
+        return nil
+    end
+    local target = coretarget.cacheInput(contentDigest)
+    if producer ~= nil and producedFor == target then
         return producer
     end
     disabled = os.getenv("NUPP_GUEST_PIECE_STORE") == "0"
@@ -82,13 +89,14 @@ local function producerOf(root: string): string?
     local core = fingerprint.coreCompilerIdentity()
     disabled = core == nil
     if core ~= nil then
+        producedFor = target
         producer = contentDigest(
             table.concat(
                 {
                     FORMAT,
                     corepiece.FORMAT,
                     core as string,
-                    coretarget.cacheInput(contentDigest),
+                    target,
                     os.getenv("NUPP_FRAME_ARRAYS") == "0" and "heap" or "auto",
                     os.getenv("NUPP_TASK_STACKS") == "0" and "heap" or "stacks"
                 },

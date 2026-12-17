@@ -3,53 +3,81 @@ module nupp.compiler.vm.coretarget
 -- A paired self-build emits both sides through the same compiler. If no
 -- paired target is selected, the attached runtime's facts describe the
 -- handlers the installed compiler can use. Older facts have no dispatch.
-local paired = os.getenv("NUPP_CORE_SELF_BUILD_TARGET") == "1"
-local explicit = os.getenv("NUPP_CORE_RUNTIME_FACTS")
-local resolved = false
+local function paired(): boolean
+    return os.getenv("NUPP_CORE_SELF_BUILD_TARGET") == "1"
+end
+
+local function explicit(): string?
+    return os.getenv("NUPP_CORE_RUNTIME_FACTS")
+end
+
+-- What the facts file read last holds, and its path (empty for no target).
+-- The dispatch is decoded when it is first asked for, and the bytes digested
+-- once for each digest: a build that reuses everything needs one digest and
+-- no decoding.
+local resolved: string? = nil
 local facts: string? = nil
+local decoded = false
 local dispatch: {string}? = nil
+local digested: {[any]: string} = {}
 
 local function resolve(): nil
-    if resolved then
-        return
-    end
-    resolved = true
+    local path = explicit()
     local runtime = os.getenv("NUPP_CORE_RUNTIME")
-    if explicit == nil and runtime == nil then
+    if path == nil and runtime ~= nil then
+        local fs = require("nupp.compiler.fs")
+        path = fs.join(fs.dirname(runtime), "catalog-facts")
+    end
+    if resolved == (path or "") then
         return
     end
-    local fs = require("nupp.compiler.fs")
-    local path = explicit or fs.join(fs.dirname(runtime as string), "catalog-facts")
-    local bytes = fs.readFile(path)
-    if bytes == nil then
-        return
+    resolved, facts, decoded, dispatch, digested = path or "", nil, false, nil, {}
+    if path ~= nil then
+        facts = require("nupp.compiler.fs").readFile(path)
     end
-    local codec = require("nupp.compiler.project.nativeplaincodec")
-    local ok, held = pcall(codec.decode, bytes)
-    if ok and type(held) == "table" and type(held.dispatch) == "table" then
-        facts, dispatch = bytes, held.dispatch
+end
+
+local function dispatched(): {string}?
+    resolve()
+    if not decoded then
+        decoded = true
+        if facts ~= nil then
+            local codec = require("nupp.compiler.project.nativeplaincodec")
+            local ok, held = pcall(codec.decode, facts)
+            if ok and type(held) == "table" and type(held.dispatch) == "table" then
+                dispatch = held.dispatch
+            end
+        end
     end
+
+    return dispatch
 end
 
 export function supports(name: string, opcode: integer): boolean
-    if paired then
+    if paired() then
         return true
     end
-    resolve()
+    local names = dispatched()
 
-    return dispatch ~= nil and dispatch[opcode + 1] == name
+    return names ~= nil and names[opcode + 1] == name
 end
 
--- The immutable package identity already includes installed runtime facts.
--- An explicitly selected target may differ from the running package.
+-- The runtime code is derived for, as a key holds it: the content of its
+-- facts, however they were named. A compiler's identity does not name the
+-- runtime attached to it, so an installed one is digested too.
 export function cacheInput(digest: function(string): string): string
-    if paired then
+    if paired() then
         return "paired"
     end
-    if explicit ~= nil then
-        resolve()
-        return facts and digest(facts) or "no-dispatch"
+    resolve()
+    if facts == nil then
+        return "no-facts"
+    end
+    local known = digested[digest]
+    if known == nil then
+        known = digest(facts)
+        digested[digest] = known
     end
 
-    return "installed"
+    return known
 end
