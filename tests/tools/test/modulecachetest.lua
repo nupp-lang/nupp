@@ -59,7 +59,7 @@ local MODULE = "src/nupp/runtime/chunkfiles.nupp"
 
 -- Compiles MODULE's `text` through the core chunk compiler, keeps it in a fresh
 -- directory and calls `body` with what it needs to ask for it again.
-local function keptFixture(body)
+local function keptFixture(body, facts)
     local ok, corechunk = pcall(require, "nupp.compiler.vm.corechunk")
     local root = os.getenv("NUPP_COMPILER_ROOT")
     if not ok or root == nil or rawget(_G, "__nupp_load_image") ~= nil then
@@ -81,7 +81,15 @@ local function keptFixture(body)
     if project then
         corechunk.useEnvironment(nil)
     end
-    withVariables({NUPP_CACHE_HOME = home}, function()
+    local variables = {NUPP_CACHE_HOME = home}
+    local factsPath
+    if facts then
+        factsPath = directory .. "/catalog-facts"
+        assert(fs.writeFile(factsPath, facts))
+        variables.NUPP_CORE_RUNTIME_FACTS = factsPath
+        variables.NUPP_CORE_SELF_BUILD_TARGET = false
+    end
+    withVariables(variables, function()
         local path = root .. "/" .. MODULE
         local text = assert(fs.readFile(path))
         local key = assert(entry(text, MODULE))
@@ -94,7 +102,7 @@ local function keptFixture(body)
         assert(fs.mkdir(directory .. "/chunks"))
         assert(fs.writeFile(directory .. "/chunks/" .. edges.contentDigest(path) .. "-stale.buf", "old"))
         corechunk.keepModule(directory, path, key, text, chunk)
-        local ran, problem = pcall(body, corechunk, directory, path, key, text, chunk)
+        local ran, problem = pcall(body, corechunk, directory, path, key, text, chunk, factsPath)
         if project then
             corechunk.useEnvironment(previous)
         end
@@ -220,6 +228,27 @@ function M.aChunkAnswersOnlyForTheRuntimeItWasDerivedFor()
         )
         test.eq(corechunk.keptModule(directory, path, key, text), chunk)
     end)
+end
+
+function M.aModuleChunkTracksFactsReplacedAtTheSamePath()
+    local codec = require("nupp.compiler.project.nativeplaincodec")
+    local first = codec.encode({dispatch = {"K"}})
+    local second = codec.encode({dispatch = {"Invalid"}})
+    keptFixture(
+        function(corechunk, directory, path, key, text, chunk, factsPath)
+            local before = corechunk.captureTarget()
+            test.eq(corechunk.keptModule(directory, path, key, text, before), chunk)
+
+            assert(fs.writeFile(factsPath, second))
+            local after = corechunk.captureTarget()
+            test.eq(corechunk.keptModule(directory, path, key, text, after), nil)
+            local compiled = assert(corechunk.compileModule(text, MODULE, "@" .. MODULE, after))
+            corechunk.keepModule(directory, path, key, text, compiled)
+            local kept = corechunk.keptModule(directory, path, key, text, corechunk.captureTarget())
+            test(kept == compiled, "the next operation reuses the new chunk: " .. tostring(corechunk.lastMiss()))
+        end,
+        first
+    )
 end
 
 return M

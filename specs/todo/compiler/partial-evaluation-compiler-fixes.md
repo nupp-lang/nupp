@@ -40,11 +40,11 @@ graph TD
 
 ## Tasks
 
-- [ ] `coherent-runtime-targets` Keep runtime capabilities and cache identity together (**PHASE**)
+- [x] `coherent-runtime-targets` Keep runtime capabilities and cache identity together (**PHASE**)
   - [x] `capture-target` Capture the runtime facts for an operation (R1, R3)
     - Compiler lowering and any workers it starts use the captured opcode set for that operation.
     - A test replaces facts with different bytes of the same length at the same path. The active operation retains its captured facts and the next operation observes the change. Cover paired mode, missing dispatch facts, and unchanged facts.
-  - [ ] `key-retained-target` Use the captured target in retained consumers (R2)
+  - [x] `key-retained-target` Use the captured target in retained consumers (R2)
     - Kept module chunks, selected guest code, and compiler pieces use their derivation target for lookup and publication.
     - Exercise the three consumers across two operations using different facts at one path. Verify each operation's keys and opcode decisions agree with its target, and unchanged facts still hit the caches.
     - Run the relevant cache and compiler suites and the pinned-seed fixpoint.

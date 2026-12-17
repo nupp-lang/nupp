@@ -494,6 +494,45 @@ function M.projectPiecesTravelAcrossRootsAndFollowTheCurrentProgram()
     assert(build("/fourth", changed) > 0, "relocating pieces into a different program lost all reuse")
 end
 
+function M.projectPiecesTrackFactsReplacedAtTheSamePath()
+    local projects = require("nupp.core.projectpieces")
+    local storeFor = require("nupp.core.piecestore").project
+    local target = require("nupp.compiler.vm.coretarget")
+    local codec = require("nupp.compiler.project.nativeplaincodec")
+    local fs = require("nupp.compiler.fs")
+    local withVariables = require("helpers.variables").with
+    local root = require("helpers.paths").root
+    local home = os.tmpname()
+    os.remove(home)
+    local file = home .. "/catalog-facts"
+    local input = sources()
+
+    local function build(warm)
+        local catalog = checkedProgram(input)
+        catalog.runtimeTarget = target.capture()
+        local store = storeFor(root, catalog.runtimeTarget)
+        if store == nil then
+            test.suite.skip("needs a compiler that can name its pieces")
+        end
+        local pieces, reused = projects.compile(catalog, store)
+        test.eq(reused, warm and #pieces or 0)
+        same(corelink.link(pieces, "pieces.main"), executable.fromChecked(program.compile(catalog, route.profile()), 8))
+    end
+
+    withVariables(
+        {NUPP_CACHE_HOME = home, NUPP_CORE_RUNTIME_FACTS = file, NUPP_CORE_SELF_BUILD_TARGET = false},
+        function()
+            assert(fs.writeFile(file, codec.encode({dispatch = {"K"}})))
+            build(false)
+            build(true)
+            assert(fs.writeFile(file, codec.encode({dispatch = {"Invalid"}})))
+            build(false)
+            build(true)
+        end
+    )
+    os.remove(home, true)
+end
+
 function M.unannotatedImportedMethodsRetainTheirOpenResultSummary()
     local alpha = ALPHA:gsub(
         "    function bump",
