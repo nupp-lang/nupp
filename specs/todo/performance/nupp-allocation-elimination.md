@@ -43,7 +43,7 @@ evidence show whether an allocation disappeared.
    machine IR of the
    [owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design)
    is a CPU representation. No second semantic IR or Rust service is added.
-   The [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
+   The [partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#design)
    produces graphs this plan's passes consume; its core form is desugared
    input, not a semantic IR, and escape analysis stays a graph pass.
    Bytecode and all machine code, ahead of time and in the JIT, come from

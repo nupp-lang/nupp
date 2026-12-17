@@ -34,7 +34,7 @@ and measurements as controls.
 
 The compiler under measurement has one route to machine code, shared by
 ahead-of-time builds and the JIT: the
-[partial-evaluation compiler](partial-evaluation-compiler.md#design)'s
+[partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#design)'s
 evaluator, its graph stage and the owned backend. The self-build still
 builds the runtime as generated C and runs the compiler as bytecode on it,
 until `guest-aot` in [compiled-tiers](compiled-tiers.md#tasks) compiles
@@ -91,7 +91,7 @@ These are source observations, not daemon performance results:
   from application at a host-selected safe point.
 - The runtime plan records the per-module image cache landing at `6ea81f68b`,
   and a separate warm-build bottleneck that rechecks for const specialization.
-  The [partial-evaluation compiler](partial-evaluation-compiler.md#design)
+  The [partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#design)
   replaces const specialization with its specialization cache, keyed by the
   identities this plan defines.
   Neither its historical timings nor fixing that bottleneck establishes a

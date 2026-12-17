@@ -1,6 +1,6 @@
 --[[
 Tier-up's compiler, in the program it compiles for
-(specs/todo/compiler/partial-evaluation-compiler.md, Decision 13). A running
+(specs/done/compiler/partial-evaluation-compiler.md, Decision 13). A running
 program whose loop header is hot queues a request on the bridge's channel
 (nupp.runtime.core.tiering); `poll` takes each one, reads the function's
 bytecode where the request names it, compiles the loop through the graph

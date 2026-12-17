@@ -9,7 +9,7 @@ projected: true
 
 `gpu-map-kernels` rebuilds the GPU kernel emitter over the evaluator's
 graph, in the design of the
-[partial-evaluation compiler](partial-evaluation-compiler.md#design). It
+[partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#design). It
 reads that graph before the graph stage, so it needs no other spec. The
 [graphics design](../../design/graphics/graphics-surface/gpu-graphics-surface.md#shaders)
 builds on its emitter.

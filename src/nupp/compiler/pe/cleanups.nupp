@@ -1,6 +1,6 @@
 --[[
 The owners a function the partial evaluator builds holds, and where it releases them
-(specs/todo/compiler/partial-evaluation-compiler.md): a local that binds an affine value,
+(specs/done/compiler/partial-evaluation-compiler.md): a local that binds an affine value,
 and the temporaries a statement makes, which it releases when it ends. Each is an entry of
 what the function holds, its value and whether it is still live. The live ones a scope
 declared release, last registered first, where it ends (`close`): a block's end, an `if`

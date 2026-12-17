@@ -9,7 +9,7 @@ category: Compiler
 
 The owned backend is the one route from a native graph to machine code.
 It serves code generated while a program runs: the
-[compiled tier](../../../todo/compiler/partial-evaluation-compiler.md#graph-stage), its exits
+[compiled tier](../../../done/compiler/partial-evaluation-compiler.md#graph-stage), its exits
 into the interpreter and the patchable code its inline caches need. It also
 serves code built ahead of time: guest functions compiled into their bundle,
 and then the runtime itself. Generated C, which the
@@ -164,11 +164,11 @@ build baseline work has since shortened that cycle.
 7. **The bridge grows by one export.** Executable memory, the macOS JIT write
    toggle and instruction cache flushes stay in the bridge, behind a single
    code-publication export (map, write-protect, flush, free) that the
-   [partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design)'s
+   [partial-evaluation compiler](../../../done/compiler/partial-evaluation-compiler.md#design)'s
    Decision 12 adds. Encoding, relocation and patching policy are Nupp.
 8. **Pulled by the partial-evaluation compiler's tasks.** Backend work beyond what exists lands when a
    task of the
-   [partial-evaluation compiler or the specs split from it](../../../todo/compiler/partial-evaluation-compiler.md#tasks)
+   [partial-evaluation compiler or the specs split from it](../../../done/compiler/partial-evaluation-compiler.md#tasks)
    needs it: the graph stage's compiled functions, `guest-aot`,
    `owned-x86-64`, `graph-vectorize` and `owned-runtime`. The baseline
    prototype answered the earlier question: stitched templates ran no
@@ -422,7 +422,7 @@ Report, per workload:
   `cemit.handlergraph` until that task lands. Owned code should sit well
   clear of the interpreter and be no slower than clang's.
 - Total time including compilation, which decides whether a tier pays.
-- Comparison with the JIT's [performance goals](../../../todo/compiler/partial-evaluation-compiler.md#performance-goals)
+- Comparison with the JIT's [performance goals](../../../done/compiler/partial-evaluation-compiler.md#performance-goals)
   where the runtime plan names a workload.
 
 Use paired, interleaved runs with serialized builds and the runtime plan's
@@ -473,5 +473,5 @@ practical margins.
 ## Implementation
 
 This spec provides design context. Its implementation work is tracked in the
-[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#tasks)
+[partial-evaluation compiler](../../../done/compiler/partial-evaluation-compiler.md#tasks)
 and the five specs its Tasks section names.

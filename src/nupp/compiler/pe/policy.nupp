@@ -1,6 +1,6 @@
 --[[
 The partial evaluator's policy: layer 4 of the design in
-specs/todo/compiler/partial-evaluation-compiler.md. It decides how far
+specs/done/compiler/partial-evaluation-compiler.md. It decides how far
 evaluation goes, and nothing else: whether a loop runs at evaluation time, is
 unrolled or stays a loop, whether a call is inlined or called, and what
 happens when a budget runs out. The semantics rules ask it and do what it

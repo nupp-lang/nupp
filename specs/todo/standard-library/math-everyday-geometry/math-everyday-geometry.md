@@ -243,7 +243,7 @@ change to Tecs itself is outside this spec.
 CPU scalar and batch SIMD are required. Unsupported Wasm and GPU forms are
 explicit refusals and do not silently change representation. Native code
 for all of it comes from the one route in the
-[partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#tasks),
+[partial-evaluation compiler](../../../done/compiler/partial-evaluation-compiler.md#tasks),
 and GPU kernels are built by `gpu-map-kernels` in
 [gpu-kernels](../../compiler/gpu-kernels.md#tasks).
 In [vectorization](../../compiler/vectorization.md#tasks), `graph-vectorize` brings the first integer vector operations,
