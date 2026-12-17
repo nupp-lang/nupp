@@ -19,6 +19,7 @@ local program = require("nupp.compiler.vm.programgraph")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local route = require("nupp.compiler.pe.route")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
+local coretarget = require("nupp.compiler.vm.coretarget")
 local writer = require("nupp.compiler.vm.coreartifact")
 local watchmanifest = require("nupp.compiler.vm.corewatchmanifest")
 local lexer = require("nupp.compiler.syntax.lexer")
@@ -824,7 +825,8 @@ const BLOCK = 64
 
 -- What every kept chunk and record is stamped with, or nil where the running
 -- compiler cannot name itself: the core bundle, the runtime under it, the
--- declarations it carries, and the roots module instances are checked against.
+-- declarations it carries, the roots module instances are checked against, and
+-- the runtime its code is derived for, which a build may name.
 local stampMemo: string | boolean | nil = nil
 
 local function cacheStamp(): string?
@@ -847,7 +849,12 @@ local function cacheStamp(): string?
             or false
     end
 
-    return stampMemo ~= false and stampMemo as string or nil
+    if stampMemo == false then
+        return nil
+    end
+    local digest = cache().edges.contentDigest
+
+    return digest((stampMemo as string) .. "\0" .. coretarget.cacheInput(digest))
 end
 
 -- The per-user key, made on first use, or nil where it cannot be read or made.
@@ -994,6 +1001,11 @@ local function trace(path: string, why: string): nil
     end
 end
 
+-- What the native libraries of `session` resolve to, digested.
+local function librariesOf(session: any): string
+    return cache().edges.contentDigest(session.env.nativeLibraryFingerprint or "")
+end
+
 --- The chunk kept in `directory` under `entry` (the module's text, names and
 --- settings, as `nupp.runtime.chunkfiles.moduleEntry` spells them) for the
 --- checkout's module at `path` whose text is `text`, or nil. It is answered only
@@ -1030,6 +1042,10 @@ export function keptModule(directory: string, path: string, entry: string, text:
         return nil
     end
     local session = recordingSession()
+    if value.record.libraries ~= librariesOf(session) then
+        trace(path, "the native libraries it may bind resolve to others")
+        return nil
+    end
     local records = {directory = directory, stamp = stamp as string}
     local holding, why = cache().edges.holds(records, session, value.record, text)
     if not holding then
@@ -1068,6 +1084,9 @@ export function keepModule(directory: string, path: string, entry: string, text:
     end
     local done = written[directory] or {}
     written[directory] = done
+    -- A chunk names the library of each foreign function it calls.
+    local noted: any = record
+    noted.libraries = librariesOf(session)
     cache().edges.keepChecked(records, session, done)
     local file = chunkFile(directory, path, entry)
     local kept = cache().store.openValue(file, stamp as string)

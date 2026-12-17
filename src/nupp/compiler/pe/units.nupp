@@ -66,6 +66,7 @@ the evaluator builds and holds each to what it answers and writes.
 module nupp.compiler.pe.units
 
 const {type Module} = require("nupp.compiler.pe.coreform")
+local builder = require("nupp.compiler.pe.builder")
 local cleanups = require("nupp.compiler.pe.cleanups")
 local constructions = require("nupp.compiler.vm.construction")
 local cst = require("nupp.compiler.syntax.cst")
@@ -991,10 +992,7 @@ local function attempt(owner: any, options: any, profile: any, rolled: any): any
             carried(d, rules)
         end,
         finish = function(done: any): nil
-            -- A terminator's inlined frame is the evaluator's metadata.
-            for _, block in ipairs(done.blocks) do
-                block.term.frame = nil
-            end
+            builder.settle(done)
             if records then
                 service.closeGraph(done)
             end

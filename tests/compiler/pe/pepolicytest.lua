@@ -653,6 +653,129 @@ function M.cacheKeysKeepSignedZerosAndIdentities()
     )
 end
 
+-- A result is reused only by a request told the same: the limits it ran under,
+-- and the path its residual calls declare.
+function M.cacheKeysHoldWhatAnEvaluationIsTold()
+    local c = cache.new({entries = 16, bytes = 1 << 20})
+    local shallow = specialize("walk", nil, "jit", {cache = c, limits = {inlineDepth = 0}})
+    local whole = specialize("walk", nil, "jit", {cache = c})
+    test.eq(cache.stats(c).hits, 0, "limits are part of the key")
+    local _, _, shallowCalls = size(shallow.graph)
+    local _, _, wholeCalls = size(whole.graph)
+    assert(shallowCalls > wholeCalls, "the limits decide what is inlined")
+    specialize("walk", nil, "jit", {cache = c, limits = {inlineDepth = 0}})
+    test.eq(cache.stats(c).hits, 1, "equal limits are one key")
+
+    local function declared(g)
+        for _, block in ipairs(g.blocks) do
+            for at, op in ipairs(block.op) do
+                if op == "NativeLeafCall" then
+                    return block.args[at][1].source.path
+                end
+            end
+        end
+    end
+
+    test.eq(declared(shallow.graph), corpus.options.path)
+    local moved = specialize("walk", nil, "jit", {cache = c, limits = {inlineDepth = 0}, path = "moved.nupp"})
+    test.eq(declared(moved.graph), "moved.nupp", "a residual call declares the path it was asked for")
+end
+
+-- Whether `first` and `second`, one function `f` each, share a cache entry, and
+-- that each answers the graph it gets on its own.
+local function sharesAnEntry(first, second)
+    local c = cache.new({entries = 8, bytes = 1 << 20})
+    for _, text in ipairs({first, second}) do
+        local core = load(nil, "zz", text).core
+        local alone = evaluate.specialize(core, "f", nil, {module = "zz", path = "zz.nupp", profile = "build"})
+        local kept = evaluate.specialize(core, "f", nil, {
+            module = "zz",
+            path = "zz.nupp",
+            profile = "build",
+            cache = c
+        })
+        test.eq(cache.encode(kept.graph or kept.values), cache.encode(alone.graph or alone.values), text)
+    end
+
+    return cache.stats(c).hits > 0
+end
+
+-- The rules read the checked type of an expression, not only of a variable: a
+-- constant's says whether its bits are a signed or an unsigned word.
+function M.cacheKeysHoldTheTypesOfExpressions()
+    -- The same bits at the same columns.
+    local signed = "local function f(x: int64): boolean\n    return 0xffffffffffffffff    < 0x1\nend\nreturn f\n"
+    local unsigned = "local function f(x: int64): boolean\n    return 0xffffffffffffffffULL < 0x1ULL\nend\nreturn f\n"
+    test(sharesAnEntry(signed, signed), "equal bodies share an entry")
+    test(not sharesAnEntry(signed, unsigned), "a literal's type is part of the key")
+
+    local constants = "const K: %s = 0xffffffffffffffff%s\nconst L: %s = 0x1%s\n"
+        .. "local function f(x: int64): boolean\n    return K < L\nend\nreturn f\n"
+    test(
+        not sharesAnEntry(
+            constants:format("int64 ", "   ", "int64 ", "   "),
+            constants:format("uint64", "ULL", "uint64", "ULL")
+        ),
+        "a module constant's type is part of the key"
+    )
+    local callee = "local function g(x: int64): boolean return 0xffffffffffffffff%s < 0x1%s end\n"
+        .. "local function f(x: int64): boolean\n    return g(x)\nend\nreturn f\n"
+    test(
+        not sharesAnEntry(callee:format("   ", "   "), callee:format("ULL", "ULL")),
+        "so is the type of a constant in a function it calls"
+    )
+end
+
+-- A graph starts at its function's place, which its body's places do not say.
+function M.cacheKeysHoldWhereAFunctionIs()
+    local body = "    return x + 1\nend\nreturn f\n"
+    local header = "local function f(x: int64): int64\n"
+    test(not sharesAnEntry(header .. "\n" .. body, "\n" .. header .. body), "a moved function is another key")
+end
+
+-- A record's methods and defaults reach a body that only names the record.
+function M.cacheKeysHoldTheRecordsABodyNames()
+    local text = "local record Pair\n    left: integer\n    function sum(self): integer return self.left + %d end\nend\n"
+        .. "local function f(x: integer): integer\n    return Pair(left = x).left\nend\nreturn f\n"
+    local c = cache.new({entries = 4, bytes = 1 << 20})
+
+    local function keyed(by)
+        local core = load(nil, "zz", text:format(by)).core
+        return cache.key(c, core, core.byName.f, {}, "build")
+    end
+
+    test.eq(keyed(1), keyed(1), "equal modules are one key")
+    test(keyed(1) ~= keyed(2), "a method of a record the body names is part of the key")
+end
+
+-- A function a body makes has a body of its own, which the making does not hold.
+function M.cacheKeysHoldTheFunctionsABodyMakes()
+    local text = "local function f(x: integer): integer\n"
+        .. "    local function g(y: integer): integer return y + %d end\n    return g(x)\nend\nreturn f\n"
+    local c = cache.new({entries = 4, bytes = 1 << 20})
+
+    local function keyed(by)
+        local core = load(nil, "zz", text:format(by)).core
+        return cache.key(c, core, core.byName.f, {}, "build")
+    end
+
+    test.eq(keyed(1), keyed(1), "equal functions are one key")
+    test(keyed(1) ~= keyed(2), "the body of a function it makes is part of the key")
+end
+
+-- What a caller does to its graph does not reach what the cache retains.
+function M.aRetainedGraphIsTheCachesOwn()
+    local c = cache.new({entries = 4, bytes = 1 << 20})
+    local first = specialize("sumTimes", nil, "build", {cache = c})
+    local want = cache.encode(first.graph)
+    first.graph.blocks[1].term = nil
+    local second = specialize("sumTimes", nil, "build", {cache = c})
+    test.eq(cache.encode(second.graph), want, "the caller that stored it changed its own graph")
+    second.graph.blocks[1].op[1] = "Changed"
+    test.eq(cache.encode(specialize("sumTimes", nil, "build", {cache = c}).graph), want, "so did one it answered")
+    test.eq(cache.stats(c).hits, 2)
+end
+
 -- Bullet 3: retention stays under the bounds while fresh keys stream past.
 function M.retentionStaysBoundedUnderFreshKeys()
     local first = specialize("sumTimes", {nil, 1}, "build")
