@@ -21,8 +21,8 @@ export const CALL_ARGUMENTS = 63
 export const CALL_WINDOW = 64
 export const CALL_RESULTS = 16
 
--- Final-core byte recipes. These are not the frozen VM's serialized image ABI.
--- Each tuple binds one canonical operand to its byte offset and encoded width.
+-- Final-core byte recipes. Each tuple binds one canonical operand to its byte
+-- offset and encoded width.
 local recipes: any = {
     K = {{"v", "def", 1, 1}, {"k", "use", 4, 4}},
     Require = {{"v", "def", 1, 1}, {"k", "use", 4, 4}},
@@ -125,10 +125,13 @@ local policies: any = {
 }
 -- Each final-core opcode's id: the byte its encoding starts with, which
 -- admission and dispatch read. These are the shipped format, written out
--- rather than taken from a table's order, so they never move. The opcodes
--- the frozen VM also ran keep its ids; the core-only ones, with no frozen VM
--- counterpart, take ids from CORE_ONLY_FIRST up. An id no row names stays
--- reserved: a published image may carry it, so it is never reused.
+-- rather than taken from a table's order, so they never move. The opcodes of
+-- the opcode table (nupp.compiler.vm.opcodes) keep the ids they were first
+-- published under; the core-only ones, whose operands are the core's own,
+-- take ids from CORE_ONLY_FIRST up. An id no row names is reserved:
+-- an earlier format gave those below 168 to instructions the core does not
+-- run. Admission refuses one, dispatch answers it with the invalid handler,
+-- and it is never reused.
 const CORE_ONLY_FIRST = 244
 local ids: {
     [string]: integer
@@ -172,9 +175,6 @@ local ids: {
     RetV = 254,
     PCall = 255
 }
--- The frozen VM's ids for RetN and PCall, which the guest also dispatches to
--- their core handlers. Admission refuses both, so no chunk reaches them.
-local dispatchAliases: {[integer]: string} = {[35] = "RetN", [90] = "PCall"}
 
 local coreIds: any = {}
 local named: {[integer]: string} = {}
@@ -189,16 +189,13 @@ end
 for name in pairs(recipes) do
     assert(ids[name] and policies[name], "recipe without an opcode id")
 end
-for id, name in pairs(dispatchAliases) do
-    assert(ids[name] and named[id] == nil, "dispatch alias collides")
-end
 
 -- Both instruction tables are fixed when their modules load. Check the
 -- layouts once and leave each instruction's operand checks in encode.
 for name, fields in pairs(recipes) do
     if not coreIds[name] then
         local canonical = assert(opcodes.describe(name))
-        assert(#canonical.operands == #fields and not canonical.frame, "canonical operand recipe differs")
+        assert(#canonical.operands == #fields, "canonical operand recipe differs")
         local policy = policies[name]
         assert(
             canonical.flow == policy[1] and table.concat(canonical.windows, " ") == policy[2],
@@ -206,10 +203,7 @@ for name, fields in pairs(recipes) do
         )
         for index, field in ipairs(fields) do
             local operand = canonical.operands[index]
-            assert(
-                operand.class == field[1] and operand.mode == field[2] and not operand.optional,
-                "canonical operand recipe differs"
-            )
+            assert(operand.class == field[1] and operand.mode == field[2], "canonical operand recipe differs")
         end
     end
 end
@@ -240,14 +234,11 @@ export function opcodeIds(): {[string]: integer}
     return result
 end
 
--- The handler each dispatched id runs, by id: every opcode's own id and the
--- aliases beside them. An id absent here dispatches to the invalid handler.
+-- The handler each dispatched id runs, by id. An id absent here dispatches
+-- to the invalid handler.
 export function dispatchNames(): {[integer]: string}
     local result: {[integer]: string} = {}
     for name, id in pairs(ids) do
-        result[id] = name
-    end
-    for id, name in pairs(dispatchAliases) do
         result[id] = name
     end
 

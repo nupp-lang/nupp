@@ -416,7 +416,7 @@ local CASES = {
     -- byte inverted in turn; a copy suspended in a coroutine meanwhile,
     -- while later loads move the catalog into larger mappings, then
     -- finished.
-    {"loadhostile", 0x7FFF0001FFFFFFFF},
+    {"loadhostile", 0x7FFF0003FFFFFFFF},
     -- A chunk installs only at exactly its header's size, and only the entry
     -- install answers starts as its module: a carried module's initializer
     -- ends the program as invalid (STATUS).
@@ -1149,7 +1149,7 @@ SETUP.yamlsuite = (
 )
 
 -- Wall seconds by phase and by case, for the summary the run ends with.
-local timing = {phase = "setup", case = "setup", phases = {}, cases = {}}
+local timing = {phase = "setup", case = "setup", phases = {}, cases = {}, reused = {}}
 
 local function account(seconds)
     timing.phases[timing.phase] = (timing.phases[timing.phase] or 0) + seconds
@@ -1868,7 +1868,7 @@ local function shards(selectedCases, bridge, guard)
         local log = read(("%s/shard-%d.log"):format(OUT, index)) or ""
         local done, bad = log:match("shard result (%d+) (%d+)")
         for line in log:gmatch("[^\n]+") do
-            if line:match("^FAIL ") or line:match("^RESULT ") then
+            if line:match("^FAIL ") or line:match("^RESULT ") or line:match("^COST ") then
                 print(line)
             end
         end
@@ -2042,6 +2042,7 @@ local function main()
         if selected and type(version) == "table" and math.type(version.version) == "integer" then
             version = version.version
             kept = kept + 1
+            timing.reused[name] = true
         else
             compiler()
             selected = producer.selectUnits(name, mode, tostring(SCRATCH), sharedcache.directory("kernels"))
@@ -2268,6 +2269,11 @@ local function main()
         refused("site-arguments", siteAt + 6 * word, u64(callerValues))
         refused("return-window", returnAt + 1, string.char(get64(data, recordAt(returner, 7)) - 1))
         refused("return-count", returnAt + 2, string.char(17))
+        -- Ids an earlier format gave to a jump table, a window of results, a
+        -- return of nothing, a protected call and a vector store.
+        for _, id in ipairs({12, 35, 57, 90, 164}) do
+            refused("retired-" .. id, returnAt, string.char(id))
+        end
         refused("frame-values", recordAt(caller, 7), u64(1))
         -- Functions: a call past the catalog or to an initializer, a closure
         -- of a function not nested in its maker, a parent past the catalog,
@@ -2731,6 +2737,14 @@ local function main()
             done = function()
                 for _, mode in ipairs(REFUSED[name] and {} or MODES) do
                     print(("RESULT %s %s"):format(name, mode))
+                end
+                -- What the case cost, which acceptance.nupp deals its parts by.
+                -- Said as each case ends, so a run killed later keeps it. One
+                -- whose program came from the store did not pay for it, so it
+                -- says nothing.
+                if not timing.reused[name] then
+                    local audits = timing.cases["audit " .. name] or 0
+                    print(("COST %s %d"):format(name, (timing.cases[name] or 0) + audits))
                 end
                 io.stdout:flush()
             end

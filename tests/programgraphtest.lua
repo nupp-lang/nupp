@@ -5,7 +5,7 @@ local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
 local graph = require("nupp.compiler.vm.graph")
-local graphimage = require("nupp.compiler.vm.graphimage")
+local imagebytes = require("nupp.compiler.vm.imagebytes")
 local route = require("nupp.compiler.pe.route")
 local json = require("serde.json")
 local recordfactory = require("helpers.recordfactory")
@@ -498,9 +498,8 @@ return constants
     test.eq(constants["-0.0"].bytes, string.rep("\0", 7) .. "\128")
     test.eq(constants["a\0\255z"].kind, "str")
     test.eq(constants["long\nbytes"].kind, "str")
-    -- The catalog deliberately shares the image's NaN policy rather than
-    -- inventing a payload-preserving numeric conversion.
-    test.eq(graphimage.floatBytes(0 / 0), "\0\0\0\0\0\0\248\127")
+    -- A NaN constant has one spelling, not its payload's.
+    test.eq(imagebytes.floatbytes(0 / 0), "\0\0\0\0\0\0\248\127")
 end
 
 function M.selectedGraphsResolveTheirTopLevelConstants()
@@ -614,7 +613,6 @@ function M.everyOwnersGraphIsInTheProgram()
     local complete = program.compile(p, route.profile())
     test.eq(#complete.graphs, #p.owners)
     test.eq(complete.header.entry, p.entry)
-    assert(#program.image(describe("return 42"), route.profile()) > 0)
     refuses(
         function()
             program.compile(p, {})
@@ -712,54 +710,12 @@ function M.completeGraphsValidateExplicitClosureTargetsParentsAndCounts()
     end
 end
 
-function M.coreRefusesCanonicalImplicitWindowsAndFrameReads()
+function M.coreRefusesCanonicalImplicitWindows()
     local cases = {
-        {
-            "Call",
-            function(fid, value)
-                return {fid, 0}
-            end
-        },
-        {
-            "CallT",
-            function(fid, value)
-                return {fid, value, 0, 0}
-            end
-        },
-        {
-            "CallDyn",
-            function(fid, value)
-                return {value, 0}
-            end
-        },
         {
             "CallK",
             function(fid, value)
                 return {fid, value, 0, 1}
-            end
-        },
-        {
-            "CallMethod",
-            function(fid, value)
-                return {0, 0}
-            end
-        },
-        {
-            "PCall",
-            function(fid, value)
-                return {0}
-            end
-        },
-        {
-            "PadResults",
-            function(fid, value)
-                return {0, 1}
-            end
-        },
-        {
-            "VarargN",
-            function(fid, value)
-                return {0, 1}
             end
         },
     }
@@ -767,49 +723,39 @@ function M.coreRefusesCanonicalImplicitWindowsAndFrameReads()
         local catalog, graphs = closureGraphs()
         local g, op = graphs[1], case[1]
         local block = g.blocks[1]
-        g.constants = {{kind = "str", value = "method"}}
         graph.emit(g, block, op, case[2](owner(catalog, "child").id, block.dst[1]))
         graph.verify(g)
         refuses(
             function()
                 program.verifyGraphs(catalog, graphs)
             end,
-            "implicit windows/frame reads: " .. op
+            "implicit windows: " .. op
         )
-
-        -- The low-level operation and its v5 encoding retain their existing
-        -- contract; this test grants no execution admission to either path.
-        local raw = graph.new(0)
-        raw.name, raw.constants = "rawWindow", g.constants
-        local rawBlock = graph.block(raw)
-        local value = graph.emit(raw, rawBlock, "Nil", {})
-        graph.emit(raw, rawBlock, op, case[2](0, value))
-        rawBlock.term = {kind = "return", edges = {}}
-        graph.verify(raw)
-        graph.lower(raw)
-        assert(type(graphimage.encode({functions = {raw}})) == "string")
     end
 end
 
-function M.coreRefusesImplicitMultipleReturnWindows()
-    local catalog, graphs = closureGraphs()
-    local g = graphs[1]
-    g.blocks[1].term = {kind = "returns", value = g.blocks[1].dst[1], count = 2, edges = {}}
-    graph.verify(g)
-    refuses(
-        function()
-            program.verifyGraphs(catalog, graphs)
-        end,
-        "implicit windows/frame reads: RetN"
-    )
-    local raw = graph.new(0)
-    raw.name = "rawReturns"
-    local block = graph.block(raw)
-    local value = graph.emit(raw, block, "Nil", {})
-    block.term = {kind = "returns", value = value, count = 2, edges = {}}
-    graph.verify(raw)
-    assert(graph.lower(raw).code[2][1] == "RetN")
-    assert(type(graphimage.encode({functions = {raw}})) == "string")
+-- A block leaves by a jump, a branch, a return or an invoke. A window of
+-- results, a raise, a park and a jump table are not terminators of a graph.
+function M.retiredTerminatorsAreRefused()
+    for _, term in ipairs({
+        {kind = "returns", count = 2, edges = {}},
+        {kind = "raise", constant = 0, edges = {}},
+        {kind = "park", edges = {{target = 2, args = {}}}},
+        {kind = "switch", edges = {{target = 2, args = {}}}},
+    }) do
+        local g = graph.new(1)
+        g.constants = {{kind = "str", value = "message"}}
+        local entry = graph.block(g)
+        graph.block(g).term = {kind = "return", edges = {}}
+        term.value = term.kind ~= "raise" and 1 or nil
+        entry.term = term
+        refuses(
+            function()
+                graph.verify(g)
+            end,
+            "unknown terminator"
+        )
+    end
 end
 
 function M.graphReferencesRequireExactCaptureAndFunctionIds()
@@ -1632,7 +1578,6 @@ function M.taggedLiteralConstantsRetainExactValues()
         if k.kind == "num" then
             local negativeZero = string.rep("\0", 7) .. "\128"
             test.eq(k.value, negativeZero)
-            assert(program.image(p, route.profile()):find(negativeZero, 1, true), "graph image lost negative zero")
         end
     end
     local nilGraph = program.compile(describe("return nil"), route.profile()).graphs[1]
@@ -1642,7 +1587,7 @@ function M.taggedLiteralConstantsRetainExactValues()
     -- runtime makes.
     local nan = program.compile(describe("return 0 / 0"), route.profile()).graphs[1]
     local made = defining(nan, nan.blocks[1].term.value)
-    assert(made.op == "Div" or nan.constants[made.args[1] + 1].value == "\0\0\0\0\0\0\248\127", made.op)
+    test.eq(nan.constants[made.args[1] + 1].value, "\0\0\0\0\0\0\248\127")
 end
 
 function M.loopsAndFunctionContractsCompile()

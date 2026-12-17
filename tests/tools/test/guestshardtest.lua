@@ -35,7 +35,55 @@ local function signature(members)
     return table.concat(result, ";")
 end
 
+local function parts(ids, cost, jobs, count)
+    local result = {}
+    for part = 1, count do
+        result[part] = planner.slice(ids, cost, jobs, part, count)
+    end
+
+    return result
+end
+
 return {
+    acceptancePartsHoldEverySelectionOnce = function()
+        local ids, cost = {}, {}
+        for index, name in ipairs(names(30)) do
+            ids[index] = (index % 3 == 0 and "unit:" or "guest:") .. name
+            cost[ids[index]] = index % 4 ~= 0 and index * 10 or nil
+        end
+        for _, costs in ipairs({cost, {}}) do
+            local seen = {}
+            for _, held in ipairs(parts(ids, costs, 2, 8)) do
+                assert(next(held) ~= nil, "a part with nothing to run fails its leg")
+                for id in pairs(held) do
+                    assert(not seen[id], "selection in two parts")
+                    seen[id] = true
+                end
+            end
+            for _, id in ipairs(ids) do
+                assert(seen[id], "selection in no part")
+            end
+        end
+    end,
+    acceptancePartsAreDealtByCost = function()
+        -- One guest costs as much as the rest together.
+        local ids, cost = {"guest:heavy", "guest:a", "guest:b", "guest:c"}, {["guest:heavy"] = 300}
+        cost["guest:a"], cost["guest:b"] = 100, 100
+        cost["guest:c"] = 100
+        local held = parts(ids, cost, 1, 2)
+        assert(held[1]["guest:heavy"] and next(held[1], next(held[1])) == nil)
+        assert(held[2]["guest:a"] and held[2]["guest:b"] and held[2]["guest:c"])
+    end,
+    unmeasuredSelectionsWeighTheMeanOfTheirKind = function()
+        -- Guest `new` weighs (300 + 20 + 10) / 3 = 110, so it goes beside
+        -- nothing else; the two units run at once weigh half their cost.
+        local ids = {"guest:a", "guest:b", "guest:c", "guest:new", "unit:x", "unit:y"}
+        local cost = {["guest:a"] = 300, ["guest:b"] = 20, ["guest:c"] = 10, ["unit:x"] = 100, ["unit:y"] = 100}
+        local held = parts(ids, cost, 2, 3)
+        assert(held[1]["guest:a"] and next(held[1], next(held[1])) == nil)
+        assert(held[2]["guest:new"] and not held[2]["unit:x"] and not held[2]["unit:y"])
+        assert(held[3]["unit:x"] and held[3]["unit:y"])
+    end,
     missingAuditsDoNotReserveAShard = function()
         local selected = names(16)
         local members = planner.plan(selected, {["audit absent"] = 1000}, {absent = true}, 4)

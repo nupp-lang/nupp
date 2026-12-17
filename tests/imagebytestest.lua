@@ -97,11 +97,6 @@ function M.binary64KeepsSpecialValuesAndExactMantissas()
     }) do
         assert(hex(bytes.floatbytes(row[1])) == row[2], row[2])
     end
-    for _, image in ipairs({graphimage}) do
-        assert(image.floatBytes == bytes.floatbytes)
-        assert(image.wideBytes == bytes.widebytes)
-        assert(image.wideTextBytes == bytes.widetextbytes)
-    end
 end
 
 local function fixture()

@@ -955,6 +955,45 @@ function M.parallelCopiesPreserveCyclesDuplicatesAndIdentity()
     )
 end
 
+-- base-passes: it covers the lowering that stays, which no test held to this.
+function M.stagedCapturesKeepTheirClosuresSourceLine()
+    local input = checked(
+        [[
+local function make(left: string, right: string, hold: function(any): nil): nil
+    hold(left)
+    hold(function(): string return left .. right end)
+    hold(right)
+    hold(
+        function(): string
+            return right .. left
+        end
+    )
+end
+return make
+]]
+    )
+    local owner = program.select(input.catalog, "core_executable", "make")
+    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local found = {}
+    for pc, instruction in ipairs(output.instructions) do
+        if instruction[1] == "NewClosure" then
+            local base, count = instruction[4], instruction[5]
+            test.eq(count, 2)
+            found[#found + 1] = output.lines[pc]
+            -- Each capture is moved into the window just before its closure.
+            for index = 1, count do
+                local at = pc - count + index - 1
+                local move = output.instructions[at]
+                test.eq(move[1], "Move")
+                test.eq(move[2], base + index)
+                test.eq(output.lines[at], output.lines[pc], "capture " .. index .. " of the closure at " .. pc)
+                test.eq(output.positions[at], output.positions[pc])
+            end
+        end
+    end
+    test.eq(table.concat(found, " "), "3 6")
+end
+
 function M.absentReturnsRefuseIncludingUnusedCatalogOwners()
     refuses(
         function()
@@ -1094,16 +1133,6 @@ function M.copiedOrMutatedExecutableDoesNotRetainCheckedBinding()
             executable.validate(output)
         end,
         "metadata changed"
-    )
-end
-
-function M.frozenGraphRouteStillRefusesInvoke()
-    local input = identity("boolean", "true")
-    refuses(
-        function()
-            graph.lower(input.graphs[1])
-        end,
-        "invoke requires final-core"
     )
 end
 
