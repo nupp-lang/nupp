@@ -14,7 +14,7 @@ each, with `stack` holding the frames running; it may raise to stop.
 ]]
 module nupp.compiler.pe.interpret
 
-const {type Module} = require("nupp.compiler.pe.coreform")
+const {type Module} = require("nupp.compiler.pe.coreformtypes")
 local numeric = require("nupp.compiler.pe.numeric")
 
 -- How a block ended: normally, or by `break`, `continue`, `return` or the
