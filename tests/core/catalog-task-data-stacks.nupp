@@ -7,9 +7,12 @@ module nupp.core.catalogtaskdatastacks
 -- deep and restored while the original's stacks are still mapped, then
 -- again after the original finishes and gives them back, and once more from
 -- the snapshot bytes (coresnapshot.saveThread, loadThread), each copy
--- resuming to the uninterrupted result.
+-- resuming to the uninterrupted result. A coroutine restored with a finished
+-- function of coroutine.wrap in a local gives it owners, which each close.
 const hostcalls = require("nupp.runtime.hostcalls")
 const coresnapshot = require("nupp.runtime.provider.coresnapshot")
+-- The `coroutine.wrap` programs call, which a fixture does not.
+const constructors = require("nupp.runtime.coroutineconstructors")
 
 const PUSH = 0
 const VALUE = 1
@@ -76,5 +79,49 @@ saved = nil
 collectgarbage("collect")
 -- Through the byte format, after the original gave its stacks back.
 assert(finish(coresnapshot.loadThread(assert(bytes))) == expected)
+
+local record Item
+    closed: {integer}
+    id: integer
+end
+
+local function close(takes item: Item): nil
+    item.closed[#item.closed + 1] = item.id
+end
+
+local function open(closed: {integer}, id: integer): affine(Item, close)
+    return Item(closed = closed, id = id)
+end
+
+local function eat(takes item: affine(Item, close)): integer
+    local id = item.id
+    close(item)
+
+    return id
+end
+
+local function wrapping(): integer
+    local closed: {integer} = {}
+    local wrapped = constructors.wrap(eat)
+    assert(wrapped(open(closed, 1)) == 1)
+    coroutine.yield(1)
+    for id = 2, 3 do
+        local ran, problem = pcall(function(): any
+            local item = open(closed, id)
+            return wrapped(item)
+        end)
+        assert(not ran and tostring(problem):find("cannot resume dead coroutine", 1, true))
+    end
+
+    return #closed * 100 + closed[#closed]
+end
+
+do
+    local original = coroutine.create(wrapping)
+    assert(coroutine.resume(original))
+    const stopped = coresnapshot.saveThread(original)
+    assert(finish(original) == 303)
+    assert(finish(coresnapshot.loadThread(stopped)) == 303)
+end
 
 export const result = finish(late)

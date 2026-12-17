@@ -2496,8 +2496,8 @@ end
 
 -- A `switch`, `do` or or-exit expression among other operands: its statements,
 -- run where it stands, then its value. An owner an arm or a `yield` gives
--- passes to that value (`delivered`), which no temporary holds; the one a
--- protected call's or-exit gives does.
+-- passes to that value (`delivered`), which a temporary holds until what
+-- receives it takes it, as one holds what a protected call's or-exit gives.
 local function guestSequence(ev: any, e: any): any
     local b = ev.b
     local mark = #ev.undo
@@ -2538,7 +2538,7 @@ local function guestSequence(ev: any, e: any): any
     end
 
     local value = eval(ev, e.value)
-    if ev.cleanups ~= nil and e.node ~= nil and e.node.kind == "orExitExpr" and functioncleanup.freshOwner(e.node) then
+    if ev.cleanups ~= nil and e.node ~= nil and functioncleanup.freshOwner(e.node) then
         return owned(ev, e.node, lift(ev, e, value))
     end
 
@@ -2971,7 +2971,7 @@ local function loopFacts(ev: any, s: any): any
                 expression(st.test)
                 statements(st.yes)
                 statements(st.no)
-            elseif kind == "continue" then
+            elseif kind == "break" or kind == "continue" then
                 outward = outward or st.out ~= nil
             elseif kind == "region" then
                 statements(st.body)
@@ -3141,7 +3141,7 @@ local function leadingTest(ev: any, s: any): any
         return nil
     end
     local leaves = function(stats: {any}): boolean
-        return #stats == 1 and stats[1].kind == "break"
+        return #stats == 1 and stats[1].kind == "break" and stats[1].out == nil
     end
     if #first.yes == 0 and leaves(first.no) then
         return {stay = true, node = first}
@@ -3586,11 +3586,24 @@ local function plannedLoop(ev: any, s: any): nil
     end
 end
 
-local function returnFrom(ev: any, s: any): nil
+local returnFrom: function(any, any): nil
+returnFrom = function(ev: any, s: any): nil
     local b = ev.b
     local f = frame(ev)
     if f.decision ~= nil then
         decide(ev, s.values[1] or {kind = "const", value = nil}, f.decision.yes, f.decision.no)
+        return
+    end
+    if ev.cleanups ~= nil and s.node ~= nil and cleanups.handsOn(ev, s.node) then
+        -- Nothing is held past the call, so it is the function's end, as in one
+        -- that holds nothing.
+        local held = ev.cleanups
+        cleanups.handOver(ev, s.node)
+        ev.cleanups = nil
+        ev.profile.withoutCleanups(ev.ctx, function(): nil
+            returnFrom(ev, s)
+        end)
+        ev.cleanups = held
         return
     end
     if ev.cleanups ~= nil and ev.unit == nil then
@@ -3847,9 +3860,9 @@ local function region(ev: any, s: any): nil
     ev.regions[s] = at
     local mark = #ev.undo
     exec(ev, s.body)
-    -- A `goto` to the label ending here passed no owner's declaration: the
-    -- owner closes where its block ends, which is past the label.
-    if s.ends and at.depth ~= nil and builder.reachable(b) and (opened(ev) as integer) > (at.depth as integer) then
+    -- A `goto` to a label its block passes went past no owner's declaration:
+    -- the owner closes where its block ends, which is past the label.
+    if s.passes and at.depth ~= nil and builder.reachable(b) and (opened(ev) as integer) > (at.depth as integer) then
         refuse(ev, s, "goto past an owner's declaration")
     end
     closed(ev, at.depth)
@@ -4574,6 +4587,10 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     end
     if initializing then
         initializerEntry(ev, chosen, fn)
+    elseif ev.cleanups ~= nil then
+        cleanups.parameters(ev, owner.body, graph.parameters(owner.body), function(index: integer): integer
+            return read(ev, varSlot(ev, fn.params[index])) as integer
+        end)
     end
     exec(ev, fn.body)
     if builder.reachable(b) and initializing and ev.cleanups == nil then

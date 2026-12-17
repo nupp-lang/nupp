@@ -26,8 +26,8 @@ function M.chunksRunToTheirRecordedAnswers()
     test.eq(#differing, 0, table.concat(differing, "\n"))
 end
 
--- A `goto` past the declaration of an owner, which closes where its block
--- ends and so past the label, is refused where the owner is declared. What
+-- A `goto` past the declaration of an owner to a label its block goes on from,
+-- with the owner still held, is refused where the owner is declared. What
 -- never runs is refused too: evaluation proves it of the last three, and the
 -- source alone decides.
 function M.aGotoPastAnOwnersDeclarationIsRefused()
@@ -289,28 +289,178 @@ function M.aGotoToTheEndOfALoopContinuesIt()
     end
 end
 
--- A `goto` the evaluator does not build to the label of an inner block is
--- refused where it is written, or where the owner it passes is declared. The
--- loop around it ends in a label of the same name, which is not the one meant.
+-- A `goto` whose label is in an inner block goes there, whatever the loop around
+-- it ends in: past the declaration of an owner that block closes, out of an
+-- expression, and back to a label already passed. Each body runs as it is,
+-- where the loop's label has the same name, and with another name there.
 function M.aGotoToAnInnerLabelIsNeverTheOuterOne()
     local cases = {
         {
             name = "pastAnOwner",
-            body = "for i = 1, 2 do do if a then goto c end local o = open(i) ::c:: end tell(i) ::c:: end",
-            at = "local o",
-            why = "goto past an owner's declaration"
+            body = "for i = 1, 2 do do if a then goto c end local o = open(i) ::c:: end tell(i) ::OUT:: end",
+            expected = "1 2 | o1 c1 1 o2 c2 2"
         },
         {
             name = "outOfAnExpression",
-            body = "for i = 1, 2 do do local v = 1 + (do if a then goto c end yield i end) ::c:: tell(i) end tell(0) ::c:: end",
-            at = "goto c",
-            why = "goto to a label that does not follow it in an enclosing block"
+            body = "for i = 1, 2 do do local v = 1 + (do if a then goto c end yield i end) tell(v) ::c:: tell(i) end"
+            .. " tell(0) ::OUT:: end",
+            expected = "1 0 2 0 | 2 1 0 3 2 0"
+        },
+        {
+            name = "outOfASwitch",
+            body = "for i = 1, 2 do do local v = switch i do case 1 -> do goto c end else -> i end tell(v) ::c:: tell(0) end"
+            .. " ::OUT:: end",
+            expected = "0 2 0 | 0 2 0"
         },
         {
             name = "backward",
-            body = "for i = 1, 2 do local k: integer = 0 do ::c:: k += 1 if k < 4 then goto c end end tell(k) ::c:: end",
-            at = "goto c",
-            why = "goto to a label that does not follow it in an enclosing block"
+            body = "for i = 1, 2 do local k: integer = 0 do ::c:: k += 1 if k < 4 then goto c end end tell(k) ::OUT:: end",
+            expected = "4 4 | 4 4"
+        }
+    }
+    for _, case in ipairs(cases) do
+        for _, out in ipairs({"c", "out"}) do
+            local answer = moduleRan({
+                name = case.name,
+                prelude = TELLING,
+                text = "local function f(a: any): string\n    log = {}\n" .. case.body:gsub(
+                    "OUT",
+                    out
+                ) .. "\n    return table.concat(log, \" \")\nend\nreturn f(true) .. \" | \" .. f(nil)\n"
+            })
+            test.eq(answer, "string:" .. case.expected, case.name .. " " .. out)
+        end
+    end
+end
+
+-- A `goto` back to a label repeats the statements from it to the end of its
+-- block, each time with names of their own, and closing what they own. A
+-- `break`, `continue`, `return` or `yield` among them is still of what is
+-- written around it.
+function M.aGotoBackRepeatsTheStatementsFromItsLabel()
+    local cases = {
+        {
+            name = "closesWhatItOwns",
+            body = "local k: integer = 0 ::top:: k += 1 local o = open(k) if k < 3 then goto top end tell(o.id)",
+            expected = "o1 c1 o2 c2 o3 3 c3"
+        },
+        {
+            name = "keepsWhatIsAroundIt",
+            body = "local o = open(7) local k: integer = 0 ::top:: k += 1 tell(o.id) if k < 2 then goto top end tell(k)",
+            expected = "o7 7 7 2 c7"
+        },
+        {
+            name = "break",
+            body = "for i = 1, 3 do local k: integer = 0 ::top:: k += 1 if k < 2 then goto top end"
+            .. " if i == 2 then break end tell(i) end",
+            expected = "1"
+        },
+        {
+            name = "continue",
+            body = "for i = 1, 3 do local k: integer = 0 ::top:: k += 1 if k < 2 then goto top end"
+            .. " if i == 2 then continue end tell(i) end",
+            expected = "1 3"
+        },
+        {
+            name = "breakInATest",
+            body = "for i = 1, 3 do local k: integer = 0 ::top:: k += 1"
+            .. " while (do if i == 2 then break end yield false end) do end if k < 2 then goto top end tell(i) end",
+            expected = "1"
+        },
+        {
+            name = "continueOuter",
+            body = "for i = 1, 2 do for j = 1, 2 do local k: integer = 0 ::top:: k += 1 if k < 2 then goto top end"
+            .. " if j == 2 then goto next end tell(10 * i + j) end ::next:: end",
+            expected = "11 21"
+        },
+        {
+            name = "fromAnInnerLoop",
+            body = "local k: integer = 0 ::top:: k += 1"
+            .. " for j = 1, 3 do if j == 2 and k < 3 then goto top end tell(10 * k + j) end",
+            expected = "11 21 31 32 33"
+        },
+        {
+            name = "nested",
+            body = "local i: integer = 0 ::a:: i += 1 local j: integer = 0 ::b:: j += 1 tell(10 * i + j)"
+            .. " if j < 2 then goto b end if i < 2 then goto a end",
+            expected = "11 12 21 22"
+        },
+        {
+            name = "yield",
+            body = "tell(do local k: integer = 0 ::top:: k += 1 if k == 3 then yield 30 end if k < 9 then goto top end yield k end)",
+            expected = "30"
+        },
+        {
+            name = "closure",
+            body = "local gs = {} local k: integer = 0 ::top:: k += 1 local x = k gs[k] = function(): integer return x end"
+            .. " if k < 3 then goto top end tell(gs[1]()) tell(gs[2]()) tell(gs[3]())",
+            expected = "1 2 3"
+        },
+        {
+            name = "inARepeat",
+            body = "local n: integer = 0 repeat n += 1 local k: integer = 0 ::top:: k += 1 if n == 2 then continue end"
+            .. " if k < 2 then goto top end tell(n) until n == 3",
+            expected = "1 3"
+        },
+        {
+            name = "skipped",
+            body = "for i = 1, 2 do local k: integer = 0 if i == 1 then goto done end ::top:: k += 1"
+            .. " if k < 4 then goto top end ::done:: tell(k) end",
+            expected = "0 4"
+        },
+        {
+            name = "leftForALaterLabel",
+            body = "local k: integer = 0 do ::top:: k += 1 tell(k) tell(k) tell(k) if k == 2 then goto done end"
+            .. " if k < 9 then goto top end tell(0) ::done:: end tell(k)",
+            expected = "1 1 1 2 2 2 2"
+        },
+        {
+            name = "crossed",
+            body = "local k: integer = 0 ::a:: k += 1 ::b:: k += 1 tell(k) if k == 2 then goto a end"
+            .. " if k == 4 then goto b end tell(0)",
+            expected = "2 4 5 0"
+        },
+        {
+            name = "throughAForwardOne",
+            body = "local k: integer = 0 ::top:: k += 1 if k == 5 then goto done end if k < 9 then goto top end tell(0)"
+            .. " ::done:: tell(k)",
+            expected = "5"
+        }
+    }
+    for _, case in ipairs(cases) do
+        local answer = moduleRan({
+            name = case.name,
+            prelude = TELLING,
+            text = "local function f(): string\n    log = {}\n    do "
+            .. case.body
+            .. " end\n    return table.concat(log, \" \")\nend\nreturn f()\n"
+        })
+        test.eq(answer, "string:" .. case.expected, case.name)
+    end
+    local top = moduleRan({
+        name = "topLevel",
+        prelude = TELLING,
+        text = "local k: integer = 0\n::top::\nk += 1\ntell(k)\nif k < 3 then goto top end\nreturn table.concat(log, \" \")\n"
+    })
+    test.eq(top, "string:1 2 3", "topLevel")
+end
+
+-- The statements a `goto` repeats are a block of their own, so a `goto` into
+-- them from before their label, and an `until` that reads a name they declare,
+-- are refused where they are written.
+function M.whatAGotoRepeatsIsABlockOfItsOwn()
+    local cases = {
+        {
+            name = "into",
+            body = "local k: integer = 0 if a then goto mid end ::top:: k += 1 ::mid:: if k < 3 then goto top end tell(k)",
+            at = "goto mid",
+            why = "goto into statements another goto repeats"
+        },
+        {
+            name = "until",
+            body = "repeat local k: integer = 0 ::top:: k += 1 local t = k if k < 2 then goto top end until t == 2",
+            at = "t == 2",
+            why = "`until` that reads a local declared in statements a goto repeats"
         }
     }
     for _, case in ipairs(cases) do

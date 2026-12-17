@@ -9,11 +9,13 @@ module nupp.runtime.core.tasks
 -- reactor's wait takes over once there are I/O sources.
 const native = require("nupp.runtime.vm.intrinsics")
 const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
 const clock = require("nupp.runtime.core.hostclock")
 const context = require("nupp.runtime.core.context")
 const guestscope = require("nupp.runtime.core.guestscope")
 const ints = require("nupp.runtime.core.coreintegers")
 const threads = require("nupp.runtime.core.threads")
+const tables = require("nupp.runtime.core.coretables")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 
 -- The call is librarycalls.TASKS; its operations, librarylayouts' TASK_ ones,
@@ -66,6 +68,32 @@ export function switching(
     end
 
     return threads.REFUSED
+end
+
+-- Whether the pack a generic function kept holds `value`, which then leaves
+-- it: what it holds was not handed on, so it is still the caller's. Nil asks
+-- for the pack.
+local function kept(ctx: voidptr, value: uint64): uint64
+    local pack = native.load64(services(ctx), native.fieldOffset<guestscope.Services>("unhanded"))
+    if value == values.NIL then
+        return native.chooseWord(pack == 0ULL, values.NIL, pack)
+    elseif pack == 0ULL then
+        return values.FALSE
+    end
+    local t = pack & values.PAYLOAD
+    local count = ints.bitsOf(tables.get(t, values.TAG_INTEGER))
+    local at: uint64 = 1ULL
+    while at <= count do
+        local key = values.TAG_INTEGER | at
+        if tables.get(t, key) == value then
+            -- The key is there, so this takes no memory.
+            local _ = tables.set(native.pointer(threads.heapof(ctx)) as heap.Heap*, t, key, values.FALSE)
+            return values.TRUE
+        end
+        at = at + 1ULL
+    end
+
+    return values.FALSE
 end
 
 -- The value of an operation that switched nothing.
@@ -121,6 +149,15 @@ export function answer(ctx: voidptr, op: uint64, b: uint64, c: uint64): uint64
         native.store64(services(ctx), native.fieldOffset<guestscope.Services>("threadmeta"), b)
         native.store64(services(ctx), native.fieldOffset<guestscope.Services>("closetask"), c)
         return values.NIL
+    elseif op == librarylayouts.TASK_KEEP then
+        native.store64(
+            services(ctx),
+            native.fieldOffset<guestscope.Services>("unhanded"),
+            native.chooseWord(b == values.NIL, 0ULL, b)
+        )
+        return values.NIL
+    elseif op == librarylayouts.TASK_KEPT then
+        return kept(ctx, b)
     end
 
     return values.NIL

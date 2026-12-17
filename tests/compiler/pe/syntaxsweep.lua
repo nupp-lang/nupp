@@ -125,6 +125,107 @@ end]]},
         "consume",
         "local function consume(takes o: affine(O, close)): integer\n    local n = o.id\n    own.drop(o)\n    return n\nend"
     },
+    {
+        "spoil",
+        "local function spoil(takes o: affine(O, close)): integer\n    error('spoilt', 0)\n    own.drop(o)\n    return 0\nend"
+    },
+    {
+        "handed",
+        "local function handed<A..., R...>(b: boolean, scoped f: function(A...): R..., ...: A...): R...\n"
+        .. "    if b then\n        error('kept', 0)\n    end\n    return f(...)\nend"
+    },
+    -- What a generic function below is given to call, with an integer or an owner.
+    {"gReturns", "local function gReturns(n: integer): integer\n    return n + 1\nend"},
+    {"gRaises", "local function gRaises(n: integer): integer\n    error('raised', 0)\n    return n\nend"},
+    {"gSeveral", "local function gSeveral(n: integer): (integer, integer)\n    return n + 1, n + 2\nend"},
+    {"gYields", "local function gYields(n: integer): integer\n    coroutine.yield(n)\n    return n + 1\nend"},
+    {
+        "gYieldsRaises",
+        "local function gYieldsRaises(n: integer): integer\n    coroutine.yield(n)\n    error('raised', 0)\n    return n\nend"
+    },
+    {
+        "oReturns",
+        "local function oReturns(takes o: affine(O, close)): integer\n    local n = o.id\n    own.drop(o)\n    return n + 1\nend"
+    },
+    {
+        "oRaises",
+        "local function oRaises(takes o: affine(O, close)): integer\n    error('raised', 0)\n    own.drop(o)\n    return 1\nend"
+    },
+    {
+        "oSeveral",
+        "local function oSeveral(takes o: affine(O, close)): (integer, integer)\n    local n = o.id\n    own.drop(o)\n"
+        .. "    return n + 1, n + 2\nend"
+    },
+    {
+        "oYields",
+        "local function oYields(takes o: affine(O, close)): integer\n    local n = o.id\n    own.drop(o)\n"
+        .. "    coroutine.yield(n)\n    return n + 1\nend"
+    },
+    {
+        "oYieldsRaises",
+        "local function oYieldsRaises(takes o: affine(O, close)): integer\n    local n = o.id\n"
+        .. "    own.drop(o)\n    coroutine.yield(n)\n    error('raised', 0)\n    return 1\nend"
+    },
+    -- Generic functions, by what each does before it calls what it is given. One
+    -- told to `stop` raises there.
+    {
+        "gPlain",
+        "local function gPlain<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n    return f(...)\nend"
+    },
+    {
+        "gGuard",
+        "local function gGuard<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
+        .. "    if stop then\n        error('stopped', 0)\n    end\n    return f(...)\nend"
+    },
+    {
+        "gCheck",
+        "local function gCheck(stop: boolean): nil\n    if stop then\n        error('stopped', 0)\n    end\nend"
+    },
+    {
+        "gCalls",
+        "local function gCalls<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
+        .. "    gCheck(stop)\n    return f(...)\nend"
+    },
+    {
+        "gNests",
+        "local function gNests<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
+        .. "    local n = gGuard(false, gReturns, 1)\n    gCheck(stop or n ~= 2)\n    return f(...)\nend"
+    },
+    {
+        "gFaults",
+        "local function gFaults<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
+        .. "    local n = gGuard(false, gReturns, 1)\n    local t: any = stop and {} or {x = {y = n}}\n"
+        .. "    local y = t.x.y\n    return f(...)\nend"
+    },
+    {
+        "gPlainOuter",
+        "local function gPlainOuter<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
+        .. "    if off() then\n        error('outer', 0)\n    end\n    return gPlain(stop, f, ...)\nend"
+    },
+    {
+        "gGuardOuter",
+        "local function gGuardOuter<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
+        .. "    if off() then\n        error('outer', 0)\n    end\n    return gGuard(stop, f, ...)\nend"
+    },
+    {
+        "gCallsOuter",
+        "local function gCallsOuter<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
+        .. "    if off() then\n        error('outer', 0)\n    end\n    return gCalls(stop, f, ...)\nend"
+    },
+    {
+        "gNestsOuter",
+        "local function gNestsOuter<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
+        .. "    if off() then\n        error('outer', 0)\n    end\n    return gNests(stop, f, ...)\nend"
+    },
+    {
+        "gFaultsOuter",
+        "local function gFaultsOuter<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
+        .. "    if off() then\n        error('outer', 0)\n    end\n    return gFaults(stop, f, ...)\nend"
+    },
+    {
+        "why",
+        "local function why(e: any): any\n    return type(e) == 'string' and e:find('index', 1, true) and 'stopped' or e\nend"
+    },
     {"noise", 'local noise = ""'},
     {"peek", "local function peek(borrows o: O): $T?\n    return o.id > 0 and held or nil\nend"},
     {"gone", "local function gone(borrows o: O): $T?\n    return o.id < 0 and held or nil\nend"},
@@ -263,6 +364,14 @@ M.OPERANDS = {
     {"lentCast", "lend(open(3)) as any", differs = true, owner = true},
     {"movedOwner", "consume(open(3))", classes = {int = true}, differs = true, owner = true},
     {"castOwner", "use(open(3)) as any", classes = {int = true}, differs = true, owner = true},
+    {"yieldedOwner", "use(do yield open(3) end)", classes = {int = true}, differs = true, owner = true},
+    {
+        "switchedOwner",
+        "consume(switch one() do case 1 -> open(3) else -> open(4) end)",
+        classes = {int = true},
+        differs = true,
+        owner = true
+    },
     {"ownerOrReturn", "(peek(open(3)) or return)", differs = true, owner = true, exits = true},
     {"ownerOrBreak", "(peek(open(3)) or break)", differs = true, owner = true, exits = true},
     {"ownerOrContinue", "(peek(open(3)) or continue)", differs = true, owner = true, exits = true},
@@ -483,6 +592,9 @@ M.STATEMENTS = {
     {"forForeign", "for k = 1, 2 do say(labs(-k)) end"},
     {"goto", "do if on() then goto past end say(1) ::past:: end say(2)"},
     {"gotoLoop", "for k = 1, 2 do if k == 1 then goto next end say(k) ::next:: end"},
+    {"gotoBack", "do local k: integer = 0 ::again:: k += 1 if k < 3 then goto again end say(k) end"},
+    {"gotoPastOwner", "do if on() then goto past end local o = open(1) say(o.id) ::past:: end say(2)"},
+    {"gotoFromOperand", "do local v = 1 + (do if on() then goto past end yield one() end) say(v) ::past:: say(2) end"},
     {"do", "do local a = one() say(a) end"},
     {"doReturn", "say((function(): integer do return 1 end end)())"},
     {"return", "do if off() then return end end say(1)"},
@@ -494,6 +606,16 @@ M.STATEMENTS = {
     {"ownerDropped", "local o = open(1) own.drop(o) say(1)"},
     {"ownerMoved", "local o = open(1) say(consume(o))"},
     {"ownerOnOnePath", "local o = open(1) if on() then say(consume(o)) end say(2)"},
+    {"ownerProtected", "say(pcall(consume, open(1)))"},
+    {"ownerProtectedRaise", "local o = open(1) say(pcall(spoil, o))"},
+    {"ownerTakenRaise", "say(pcall(function(): any return spoil(open(1)) end))"},
+    {"ownerHandedOn", "say(handed(off(), consume, open(1)))"},
+    {"ownerKeptBack", "local o = open(1) say(pcall(function(): any return handed(on(), consume, open(2)) end))"},
+    {"ownerWrapped", "local w = coroutine.wrap(consume) say(w(open(1)))"},
+    {
+        "ownerWrappedDead",
+        "local w = coroutine.wrap(consume) w(open(1)) for k = 2, 3 do local o = open(k) say((pcall(function(): any return w(o) end))) end"
+    },
     {"ownerInLoop", "for k = 1, 2 do local o = open(k) if k == 1 then continue end say(o.id) end"},
     {"ownerCaptured", "local o = open(1) local c = function(): nil takes (o) say(o.id) end c()"},
     {"ownerPassed", "goto past ::past:: local n = use(open(1)) + use(open(2)) say(n)"},
@@ -725,6 +847,132 @@ function M.program(entries, surrounding, class)
     local _, before = text:sub(1, at - 1):gsub("\n", "")
 
     return text, before + 1
+end
+
+-- Generic functions that do something before they call what they are given:
+-- each kind with each kind of function to call, with and without an owner, two
+-- deep or not, protected and in a coroutine, resumed to its end or closed. Each
+-- entry has what it `expected`ly says.
+function M.generics()
+    local entries = {}
+    local befores = {"gPlain", "gGuard", "gCalls", "gNests", "gFaults"}
+    local calls = {"Returns", "Raises", "Several", "Yields", "YieldsRaises"}
+
+    local function add(b, f, owner, stop, depth, under, tail)
+        local yields = f:find("^Yields") ~= nil
+        local given = owner == "none" and "4" or owner == "fresh" and "open(4)" or "p"
+        local call = befores[
+            b
+        ] .. (
+            depth == 2 and "Outer(" or "("
+        ) .. tostring(stop) .. ", " .. (owner == "none" and "g" or "o") .. f .. ", " .. given .. ")"
+        local body = "local h = open(9) say(h.id) " .. (
+            owner == "named" and "local p = open(4) " or ""
+        ) .. (tail and "return " .. call or "local r = " .. call .. " say('back') return r")
+        local made = "function(): ...any " .. body .. " end"
+        -- What it says, as the program should.
+        local said = {"1,9"}
+
+        local function closed(id)
+            said[#said + 1] = "2,closed," .. id
+        end
+
+        local function taken()
+            if owner ~= "none" then
+                closed(4)
+            end
+        end
+
+        local stopped = stop and b > 1
+        local results, failure = f == "Several" and tail and "5,6" or "5", nil
+        if stopped then
+            failure = "stopped"
+        elseif f:find("Raises$") then
+            failure = "raised"
+        end
+        local suspended = yields and not stopped
+        local count = select(2, results:gsub("%d", "")) + 1
+        local answer = failure and "2,false," .. failure or count .. ",true," .. results
+
+        local function ending()
+            if not tail and not failure then
+                said[#said + 1] = "1,back"
+            end
+            closed(9)
+        end
+
+        local code
+        if under == "pcall" then
+            if yields then
+                return
+            end
+            code = "local ok, x, y = pcall("
+                .. made
+                .. ") if not ok then say(ok, why(x)) elseif y == nil then say(ok, x) "
+                .. "else say(ok, x, y) end"
+            taken()
+            ending()
+            said[#said + 1] = answer
+        else
+            code = "local co = coroutine.create(" .. made .. ") local ok, x, y = coroutine.resume(co) "
+            if suspended then
+                code = code .. "say(ok, x) "
+                taken()
+                said[#said + 1] = "2,true,4"
+                if under == "closed" then
+                    code = code .. "say((coroutine.close(co))) say(coroutine.status(co))"
+                    closed(9)
+                    said[#said + 1] = "1,true"
+                else
+                    code = code .. "ok, x, y = coroutine.resume(co) "
+                end
+            elseif under == "closed" then
+                return
+            end
+            if under ~= "closed" then
+                code = code
+                    .. "if not ok then say(ok, why(x)) elseif y == nil then say(ok, x) else say(ok, x, y) end "
+                    .. "say(coroutine.status(co))"
+                if not suspended then
+                    taken()
+                end
+                ending()
+                said[#said + 1] = answer
+            end
+            said[#said + 1] = "1,dead"
+        end
+        entries[
+            #entries + 1
+        ] = {
+            name = table.concat(
+                {befores[b], f, owner, stop and "stop" or "go", depth, under, tail and "tail" or "local"},
+                " "
+            ),
+            code = code,
+            owner = owner ~= "none",
+            expected = table.concat(said, ";") .. ";"
+        }
+    end
+
+    for b = 1, #befores do
+        for _, f in ipairs(calls) do
+            for _, owner in ipairs({"none", "fresh", "named"}) do
+                for _, stop in ipairs({false, true}) do
+                    for depth = 1, 2 do
+                        for _, under in ipairs({"pcall", "coroutine", "closed"}) do
+                            -- What stops, stops before any function it is given.
+                            if not stop or b > 1 and (f == "Returns" or f == "Several") then
+                                add(b, f, owner, stop, depth, under, true)
+                                add(b, f, owner, stop, depth, under, false)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return entries
 end
 
 return M

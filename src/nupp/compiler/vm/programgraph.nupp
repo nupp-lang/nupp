@@ -2665,6 +2665,34 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 end
             end
         end
+        -- A parameter the function takes is released where the body raises
+        -- before discharging it.
+        if node == owner.body.body and owner.body.takenParameters then
+            for _, taken in ipairs(owner.body.takenParameters) do
+                cleanupToken(owner.body, taken.type, taken.token or cst.firstToken(node) or cst.firstToken(owner.body))
+            end
+        end
+        -- A generic function keeps the pack it leaves without handing on.
+        if node == owner.body.body and owner.body.handsPack then
+            p.cleanupOwners[owner.id] = p.cleanupOwners[owner.id] or "pack"
+        end
+        -- A constructor releases what it stored where it raises.
+        if node == owner.body.body and owner.body.constructorFields then
+            for _, held in ipairs(owner.body.constructorFields) do
+                cleanupToken(held.target, held.type, cst.firstToken(held.target))
+            end
+        end
+        -- A generic function may give back what moves into its `...`: a field's
+        -- value, or a construction, whose cleanup the call then runs.
+        local generic = (node.kind == "call" or node.kind == "methodCall") and node.signatureType or nil
+        if generic ~= nil and generic.tag == "func" and #(generic.packParams or {}) > 0 then
+            for _, argument in ipairs(node.args.exprs or {}) do
+                local given = functioncleanup.source(argument)
+                if functioncleanup.lends(given) then
+                    cleanupToken(given, given.inferredType, cst.firstToken(given))
+                end
+            end
+        end
         if functioncleanup.freshOwner(node) then
             local anchor = need(cst.firstToken(node), "temporary cleanup lacks a source anchor")
             cleanupToken(node, node.inferredType, anchor)

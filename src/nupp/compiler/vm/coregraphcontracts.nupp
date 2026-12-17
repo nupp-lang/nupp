@@ -1,6 +1,7 @@
 module nupp.compiler.vm.coregraphcontracts
 
 local program = require("nupp.compiler.vm.programgraph")
+local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graph = require("nupp.compiler.vm.graph")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local semantic = require("nupp.compiler.vm.coregraphverify")
@@ -606,7 +607,8 @@ end
 
 local function tailcalls(p: any, owner: any): {[any]: boolean}
     local found: {[any]: boolean} = {}
-    if p.cleanupOwners[owner.id] then
+    local cleanups = p.cleanupOwners[owner.id]
+    if cleanups and cleanups ~= "pack" then
         return found
     end
     local walk: function(any): nil
@@ -618,7 +620,11 @@ local function tailcalls(p: any, owner: any): {[any]: boolean}
         if nested and nested ~= owner then
             return
         end
-        if node.kind == "returnStmt" and #node.exprs == 1 then
+        -- One that holds nothing but its `...` is done once it hands that on.
+        if node.kind == "returnStmt"
+            and #node.exprs == 1
+            and (not cleanups or functioncleanup.handsOn(p, owner, node, graph.coreLibraryCall(node.exprs[1])))
+        then
             local call = node.exprs[1]
             local site = (call.kind == "call" or call.kind == "methodCall") and p.callByNode[call]
             if site and site.owner == owner.id then

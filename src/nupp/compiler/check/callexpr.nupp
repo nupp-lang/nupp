@@ -1779,6 +1779,9 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 if threadType and threadType.tag == "affine" then
                     threadType = threadType.inner
                 end
+                -- What the coroutine takes an owner into, where its type says:
+                -- a parameter of its body, or what a typed `yield` answers.
+                local receives: {any} = {}
                 if threadType and threadType.tag == "protocolThread" then
                     local threadArg = argExprs[1]
                     local threadEntry = threadArg
@@ -1798,6 +1801,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                         or phase == "started" and threadType.resumePack
                         or phase == "dead" and threadType.resumePack
                         or T.packUnion({threadType.startPack, threadType.resumePack})
+                    receives = accepted.alternatives or {accepted}
                     if accepted.alternatives then
                         local fits = false
                         local suppliedHead = {}
@@ -1838,6 +1842,21 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                         })
                     })
                     first, rets = T.packAt(pack, 1) or T.boolean, pack.head
+                end
+                for j = 2, #actual.head do
+                    local typed = #receives > 0
+                    for _, arm in ipairs(receives) do
+                        local slot = arm.head[j - 1]
+                        typed = typed and slot ~= nil and rawType(slot) ~= T.any
+                    end
+                    if actual.head[j].tag == "affine" and not typed then
+                        c.diag(
+                            "NUPP2611",
+                            argExprs[j] or node,
+                            "a live capability cannot cross an untyped resume; "
+                            .. "type what the coroutine is resumed with"
+                        )
+                    end
                 end
             elseif intrinsic == "yield" then
                 local expected = c.yieldPackStack[#c.yieldPackStack]

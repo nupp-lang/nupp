@@ -155,6 +155,8 @@ function http.reader(takes reader: Reader, len: integer?, contenttype: string?):
         or (type((reader as any).readinto) ~= "function" and type((reader as any).readspan) ~= "function")
         or type((reader as any).close) ~= "function"
     then
+        -- Not a reader, so there is nothing to close.
+        local _ = @unsafe own.release(reader)
         error("nupp: HTTP reader body needs a reader", 2)
     end
     if len ~= nil then

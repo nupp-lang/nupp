@@ -55,26 +55,26 @@ than by the whole text.
 
 ### goto
 
-The native runtime admits a `goto` only to a label that ends the body of a
-loop enclosing it: the `continue` that Lua programs write as
-`goto continue`. The loop may be an outer one, so a `goto` can leave an inner
-loop for the next iteration of the loop around it:
+A `goto` reaches the labels Lua lets it reach: one later in an enclosing
+block, the one that ends a loop's body, as in `goto continue`, and one already
+passed, which repeats the statements after the label. The compiler builds the
+repeated statements as a loop: those from the label to the last `goto` back to
+it, or to the end of the label's block where they declare a local:
 
 ```lua
-for _, row in ipairs({{1, 2}, {3, 4}}) do
-    for _, cell in ipairs(row) do
-        if cell == 2 then
-            goto nextrow
-        end
-    end
-    ::nextrow::
+local n = 0
+::again::
+n = n + 1
+if n < 3 then
+    goto again
 end
 ```
 
-A `goto` to any other label, backward or forward within a block, fails to
-compile. The compiler builds each loop with one entry and fixed exits, and
-a `goto` to the end of a loop body is one of those exits. A jump to any
-other place in a function is not.
+Two programs Lua accepts fail to compile for it. One jumps over the label into
+the statements it repeats, as a `goto middle` written before `::again::` would
+if `::middle::` followed `n = n + 1`. The other is a `repeat` whose `until`
+reads a local declared among such statements of its body. Declare the local
+before the label.
 
 ## Environments
 

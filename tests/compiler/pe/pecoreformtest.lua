@@ -431,8 +431,8 @@ end
 function M.unsupportedSyntaxIsRefusedByName()
     local refused = {}
     local core, parsed = desugared(
-        "local function f(x: integer): integer\n    ::again::\n    x = x + 1\n"
-        .. "    if x < 3 then goto again end\n"
+        "local function f(x: integer): integer\n    if x < 1 then goto middle end\n"
+        .. "    if x < 2 then goto middle end\n    ::again::\n    x = x + 1\n    ::middle::\n"
         .. "    local g = function(): integer return x end\n"
         .. "    if g() < 4 then goto again end\n    return x\nend\nreturn f\n",
         "pegoto.nupp",
@@ -445,9 +445,9 @@ function M.unsupportedSyntaxIsRefusedByName()
         end
     end
     test.eq(#reasons, 2, table.concat(reasons, "; "))
-    local what = "unsupported goto to a label that does not follow it in an enclosing block at "
-    assert(reasons[1]:find(what .. "4:19", 1, true), reasons[1])
-    assert(reasons[2]:find(what .. "6:21", 1, true), reasons[2])
+    local what = "unsupported goto into statements another goto repeats at "
+    assert(reasons[1]:find(what .. "2:19", 1, true), reasons[1])
+    assert(reasons[2]:find(what .. "3:19", 1, true), reasons[2])
     local inner
     for _, fn in ipairs(core.functions) do
         if fn.name == "<function>" then
@@ -458,7 +458,7 @@ function M.unsupportedSyntaxIsRefusedByName()
     assert(inner.body[1] and inner.body[1].kind == "return", "the closure's body is read")
     local ok, problem = pcall(coreform.desugar, parsed.root, "pegoto.nupp")
     test(not ok, "goto desugared")
-    assert(tostring(problem):find(what .. "4:19", 1, true), tostring(problem))
+    assert(tostring(problem):find(what .. "2:19", 1, true), tostring(problem))
 end
 
 return M

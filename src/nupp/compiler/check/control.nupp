@@ -348,7 +348,7 @@ export function install(c: state.Checker): state.StatHandlers
                     end
                 end
                 if held then
-                    if state.automaticOwner then
+                    if state.automaticOwner and not state.auditedFields then
                         state.conditionalMovedFields = state.conditionalMovedFields or {}
                         state.conditionalMovedFields[field] = true
                     elseif state.auditedFields then
@@ -605,7 +605,7 @@ export function install(c: state.Checker): state.StatHandlers
                     end
                 end
                 if held then
-                    if state.automaticOwner then
+                    if state.automaticOwner and not state.auditedFields then
                         state.conditionalMovedFields = state.conditionalMovedFields or {}
                         state.conditionalMovedFields[field] = true
                     elseif state.auditedFields then

@@ -136,7 +136,7 @@ local function services(ctx: voidptr): voidptr
     return native.loadPointer(ctx, context.SERVICE_SCOPE)
 end
 
-local function heapof(ctx: voidptr): uint64
+export function heapof(ctx: voidptr): uint64
     return native.load64(services(ctx), native.fieldOffset<guestscope.Services>("heap"))
 end
 
@@ -274,6 +274,10 @@ end
 export function setdata(ctx: voidptr, value: uint64, record: uint64): nil
     local t = bodyof(value)
     if t == 0ULL then
+        -- A function of `coroutine.wrap`: each has the same code, so one a
+        -- snapshot restored is known too.
+        local services = guestscope.scopeof(ctx)
+        native.store64(services, native.fieldOffset<guestscope.Services>("wrapping"), target(value))
         return
     end
     @unsafe do
@@ -417,6 +421,64 @@ export function checkpointMain(ctx: voidptr): uint64
     end
 
     return main
+end
+
+-- The thread a call of `value` resumes, or 0 for any other value.
+local function resumedby(ctx: voidptr, value: uint64): uint64
+    local thread = wrapped(value)
+    local called = target(value)
+    if thread ~= 0ULL
+        or called == 0ULL
+        or called ~= native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("wrapping"))
+    then
+        return thread
+    end
+    local header = native.pointer(value & values.PAYLOAD)
+    local count = native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
+    local slots = native.pointer(native.load64(header, native.fieldOffset<heap.Header>("auxPtr")))
+    local at: uint64 = 0ULL
+    while at < count do
+        local held = native.load64(slots, native.index(at * 8ULL))
+        if guestvalues.objkind(held) == heap.KIND_CELL then
+            local cell = native.pointer(held & values.PAYLOAD)
+            held = native.load64(native.loadPointer(cell, native.fieldOffset<heap.Header>("auxPtr")), 0)
+        end
+        if bodyof(held) ~= 0ULL then
+            return held
+        end
+        at = at + 1ULL
+    end
+
+    return 0ULL
+end
+
+-- Whether a resume of thread `value`, or a call of the function it is, gets to
+-- run it, which a value that is no function never does. A wrapped function's
+-- thread may itself start by calling one.
+export function enters(ctx: voidptr, value: uint64): uint64
+    local at = value
+    while true do
+        local thread = at
+        if bodyof(at) == 0ULL then
+            thread = resumedby(ctx, at)
+            if thread == 0ULL then
+                return native.chooseWord(at & values.TAG_MASK == values.TAG_OBJ, values.TRUE, values.FALSE)
+            end
+        end
+        local body = native.pointer(bodyof(thread))
+        local state = native.load64(body, native.fieldOffset<Thread>("status"))
+        if native.load64(body, native.fieldOffset<Thread>("flags")) & FLAG_TASK ~= 0ULL then
+            -- Only its scheduler runs a task.
+            return values.FALSE
+        elseif state == SUSPENDED or state == QUANTUM_PAUSED then
+            return values.TRUE
+        elseif state ~= FRESH then
+            return values.FALSE
+        end
+        at = native.load64(body, native.fieldOffset<Thread>("body"))
+    end
+
+    return values.FALSE
 end
 
 -- coroutine.running(): the pack {thread, whether it is the main one}.
@@ -1903,7 +1965,8 @@ end
 
 -- The coroutine library calls that switch nothing: create, status, wrap,
 -- running (a pack) and isyieldable, with their argument `a` (and for
--- create, `b`, the pack of arguments it binds, or nil).
+-- create, `b`, the pack of arguments it binds, or nil). Status with true as
+-- `b` is `enters`.
 export function call(ctx: voidptr, id: uint64, a: uint64, b: uint64): uint64
     if id == librarycalls.COROUTINE_CREATE then
         -- create(f, ...): the arguments after f come as one pack.
@@ -1913,6 +1976,8 @@ export function call(ctx: voidptr, id: uint64, a: uint64, b: uint64): uint64
         end
 
         return create(ctx, a, b, 0ULL)
+    elseif id == librarycalls.COROUTINE_STATUS and b == values.TRUE then
+        return enters(ctx, a)
     elseif id == librarycalls.COROUTINE_STATUS then
         return status(ctx, a)
     elseif id == librarycalls.COROUTINE_WRAP then

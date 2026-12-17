@@ -22,7 +22,8 @@ local record taskcalls
     --- The running task, or nil.
     current: function(): any
 
-    --- A task's record, and setting it to `record`.
+    --- A task's record, and setting it to `record`. Setting a function's says
+    --- that each function with its code resumes the coroutine it captured.
     data: function(task: any): any
 
     setdata: function(task: any, record: any): any
@@ -41,6 +42,14 @@ local record taskcalls
     setclock: function(now: number): any
     hasclock: function(): boolean
     waituntil: function(deadline: number): nil
+
+    --- Keeps `pack`, the argument pack of a generic function that did not hand
+    --- it on. The compiler makes this call, and `kept`'s.
+    keep: function(pack: any): nil
+
+    --- Whether the pack last kept holds `value`, which is then out of it; that
+    --- pack itself, or nil, where `value` is nil.
+    kept: function(value: any): any
 end
 
 local calls: taskcalls

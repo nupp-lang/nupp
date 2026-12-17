@@ -125,6 +125,10 @@ export type Ops = {
     --- Lets a non-retaining call keep a produced owner through its full statement.
     expireTemporaryAfterStatement: function(node: any): nil,
 
+    --- Records that an expression just moved fills a field of the instance constructor
+    --- `body` builds.
+    storeConstructorField: function(body: any, target: any, expr: any, t: any): nil,
+
     --- Records that an owned temporary was moved, bound, returned, or reported.
     markTemporaryConsumed: function(node: any): nil,
 
@@ -1381,6 +1385,22 @@ export function install(c: state.Checker): Ops
         end
     end
 
+    -- `expr`, an owner just moved, fills `target`, a field of the instance that
+    -- constructor `body` builds. The body still holds what it stored until it
+    -- returns: where it raises, no instance is left to close it.
+    function own.storeConstructorField(body, target, expr, t)
+        if expr == nil then
+            return
+        end
+        local held: any = {constructorField = true, target = target}
+        if t.tag == "affine" and #(t.cleanups or {}) > 0 then
+            held.type = t
+            body.constructorFields = body.constructorFields or {}
+            body.constructorFields[#body.constructorFields + 1] = held
+        end
+        expr.fillsConstructorField = held
+    end
+
     function own.moveExpression(expr, t, reason, expectedKind, allowPartial)
         expectedKind = expectedKind or "affine"
         -- Whatever the transfer decides, the temporary's fate is being judged here.
@@ -1417,6 +1437,28 @@ export function install(c: state.Checker): Ops
                 if rootState then
                     rootState.movedFields = rootState.movedFields or {}
                     rootState.movedFields[field] = true
+                end
+                local held = rootState and rootState.automaticOwner or nil
+                if held then
+                    held.movedFields = held.movedFields or {}
+                    held.movedFields[field] = true
+                    -- The body still holds the other fields where it raises. A
+                    -- record its own cleanup closes loses the field to nil, so
+                    -- that cleanup finds none; one that cannot hold nil there is
+                    -- the body's to finish from here.
+                    local whole = false
+                    for _, cleanup in ipairs(held.cleanups) do
+                        whole = whole or (cleanup.kind ~= "field" and cleanup.kind ~= "dropfield")
+                    end
+                    local behind = rawType(own.resourceBehind(rootState.t))
+                    local declared = behind.tag == "nominal" and behind.byname[field] or nil
+                    local fieldType = declared and rawType(declared) or nil
+                    if whole and not (fieldType and fieldType.tag == "union" and fieldType.hasNil) then
+                        expr.automaticOwnerMove = held
+                    else
+                        expr.fieldTake = whole or nil
+                        expr.automaticOwnerMove = {owner = held, field = field, clearField = whole}
+                    end
                 end
                 return true
             end

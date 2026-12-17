@@ -26,6 +26,12 @@ owner meet paths that did not. A release clears its entry for the path that
 releases: where that path ends, the paths built after it find the entry as it
 was.
 
+A generic function cannot close the owners in its `...`, whose cleanups only its
+caller knows. So it holds the pack itself until it hands it on (`body.handsPack`),
+and where it leaves before that it keeps the pack for its caller. A call that
+gives owners to what may be such a function asks for each of them after it
+(`lend` and `askBack`): one in the pack kept was never taken, and is released there.
+
 `refusal` names every other cleanup construct a function holds, which the
 evaluator refuses before it starts.
 
@@ -53,6 +59,9 @@ local freshOwner = functioncleanup.freshOwner
 --- Why the evaluator does not build a function that acquires cleanups.
 export const REFUSAL = "evaluate: unsupported function that acquires cleanups"
 
+-- A fresh owner made in an expression only some paths evaluate.
+const CONDITIONAL = "owning temporary in a condition"
+
 -- Statements whose expressions decide what runs: a fresh owner made in one
 -- would need a release on some paths only, which is refused. A `for`'s controls
 -- are evaluated once, before the loop, and a `repeat`'s test in its body, whose
@@ -64,7 +73,8 @@ const CONTROL: {
 const LOGICAL: {[string]: boolean} = {["and"] = true, ["or"] = true, ["??"] = true}
 
 -- The parameter modes of the callee call `node` makes, read before the call, or
--- nil where it has no closed signature.
+-- nil where it has no closed signature. A generic callee's are the call's own:
+-- what `pcall` hands on is taken where the function it calls takes it.
 local function modes(node: any): any
     local t = node.kind == "methodCall" and (node.calleeType or node.signatureType) or node.obj.inferredType
     if t and t.tag ~= "func" then
@@ -72,6 +82,10 @@ local function modes(node: any): any
         if t.tag ~= "func" and node.signatureType and node.signatureType.tag == "func" then
             t = node.signatureType
         end
+    end
+    local checked = node.signatureType
+    if t and t.tag == "func" and #(t.packParams or {}) > 0 and checked and checked.tag == "func" then
+        t = checked
     end
 
     return t and t.tag == "func" and t.paramPack and (t.paramPack.modes or {}) or nil
@@ -105,6 +119,18 @@ const REFILLS: {[string]: boolean} = {call = true, methodCall = true, name = tru
 -- The ownership intrinsics a scoped unit lowers: both lend a value.
 const LENDS: {[string]: boolean} = {borrow = true, borrowFrom = true}
 
+--- Whether the call `node` moves an owner other than a parameter the function
+--- around it takes, which a unit holds no release of.
+export function movesHeld(node: any): boolean
+    for _, move in ipairs(node.automaticOwnerMoves or {}) do
+        if not (move.owner or move).parameter then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- What of checked `node` a scoped unit does not release, or nil: what the
 -- native profile's cleanup variant has no lowering for, and what the
 -- evaluator lowers for a guest function alone.
@@ -134,7 +160,7 @@ local function unsupportedInUnit(node: any): string?
         -- The native profile passes a pointer by an ordinary call only as lent,
         -- so a unit whose call takes one is refused.
         local taken = modes(node)
-        local takes = #(node.automaticOwnerMoves or {}) > 0 or kind == "methodCall" and node.takesReceiver == true
+        local takes = movesHeld(node) or kind == "methodCall" and node.takesReceiver == true
         local lent = false
         for index, argument in ipairs(node.args and node.args.exprs or {}) do
             local source = functioncleanup.source(argument)
@@ -178,10 +204,49 @@ local function unsupportedInUnit(node: any): string?
     return nil
 end
 
+-- Whether `node` is a `do` or `switch` expression. The temporary one is ends
+-- where what receives it takes it, so it may stand where only some paths go.
+local function chosen(node: any): boolean
+    return node.kind == "doExpr" or node.kind == "switchExpr"
+end
+
+-- Adds to `handed` the `do` and `switch` expressions checked `node`, a call,
+-- always takes the owners of, or releases where it cannot.
+local function hands(node: any, handed: {[any]: boolean}): nil
+    if node.kind ~= "call" and node.kind ~= "methodCall" then
+        return
+    end
+
+    local function add(argument: any): nil
+        local source = argument and functioncleanup.source(argument)
+        if source and chosen(source) then
+            handed[source] = true
+        end
+    end
+
+    if construction.plain(node) then
+        for _, binding in ipairs(node.recordFields or {}) do
+            if binding.takesInitializer then
+                add(binding.node)
+            end
+        end
+        return
+    elseif node.kind == "methodCall" and node.takesReceiver then
+        add(node.obj)
+    end
+    local taken = modes(node) or {}
+    for index, argument in ipairs(node.args and node.args.exprs or {}) do
+        if taken[index] == "takes" or node.ownershipIntrinsic == "drop" then
+            add(argument)
+        end
+    end
+end
+
 -- What of checked `node` this slice does not release, or nil. `conditional`
--- when it is in an expression only some paths evaluate, and `unit` for a
--- scoped unit's.
-local function unsupported(node: any, conditional: boolean, unit: boolean?): string?
+-- when it is in an expression only some paths evaluate, where `handed` are the
+-- expressions a call there takes the owners of, and `unit` for a scoped
+-- unit's.
+local function unsupported(node: any, conditional: boolean, unit: boolean?, handed: {[any]: boolean}): string?
     local kind = node.kind
     local narrower = unit and unsupportedInUnit(node) or nil
     if narrower ~= nil then
@@ -230,8 +295,8 @@ local function unsupported(node: any, conditional: boolean, unit: boolean?): str
             end
         end
     end
-    if kind == "call" and freshOwner(node) and conditional then
-        return "owning temporary in a condition"
+    if conditional and freshOwner(node) and (kind == "call" or chosen(node) and not handed[node]) then
+        return CONDITIONAL
     end
     if (kind == "call" or kind == "methodCall") and node.args then
         local exprs = node.args.exprs or {}
@@ -243,7 +308,7 @@ local function unsupported(node: any, conditional: boolean, unit: boolean?): str
                     if library ~= "assert" then
                         return "owner among the results a library call spreads"
                     end
-                elseif modes(node) == nil and node.ownershipIntrinsic == nil then
+                elseif modes(node) == nil and node.ownershipIntrinsic == nil and not construction.plain(node) then
                     return "owning argument to a call with no closed signature"
                 end
             elseif source and source.kind == "tableExpr" and source.affineAggregate then
@@ -310,16 +375,19 @@ export function refusal(p: any, owner: any, unit: boolean?): string?
     -- present: a key, or arguments. An optional target's are a statement's own.
     local guarded: {[any]: boolean} = {}
     local targets: {[any]: boolean} = {}
+    local handed: {[any]: boolean} = {}
     local walk: function(any, boolean): string?
     walk = function(node: any, conditional: boolean): string?
         if type(node) ~= "table" or cst.isToken(node) then
             return nil
         end
-        local what = unsupported(node, conditional, unit)
+        hands(node, handed)
+        local what = unsupported(node, conditional, unit, handed)
         if what ~= nil then
             local token = cst.firstToken(node)
             local at = token and string.format(" at %d:%d", token.line, token.col) or ""
-            return REFUSAL .. ": " .. what .. at .. " in " .. tostring(owner.name)
+            local remedy = what == CONDITIONAL and "; bind it to a local first" or ""
+            return REFUSAL .. ": " .. what .. at .. " in " .. tostring(owner.name) .. remedy
         end
         -- What a closure made here does is its own.
         local nested = p.byBody[node]
@@ -442,7 +510,7 @@ local function register(ev: any, site: any, owner: any, t: any, value: integer, 
     if state.byOwner[owner] ~= nil then
         error(REFUSAL .. ": an owner registered twice", 0)
     end
-    local plan = state.profile.cleanupPlan(ev.ctx, site, t, t.cleanups, owner)
+    local plan = owner == state.pack and {pack = true} or state.profile.cleanupPlan(ev.ctx, site, t, t.cleanups, owner)
     local b = ev.b
     local entry = {
         owner = owner,
@@ -473,11 +541,28 @@ local function transfer(ev: any, owner: any): nil
     end
 end
 
+--- The `...` the function holds is another's from here, or its caller's again
+--- where it is `returned`. A caller that counts it as kept until then is told.
+export function handOver(ev: any, node: any, returned: boolean?): nil
+    local state = ev.cleanups
+    if not returned then
+        transfer(ev, state.pack)
+    end
+    if state.owner.body.packFaults and state.lent[node] == nil and builder.reachable(ev.b) then
+        state.profile.keepPack(ev.ctx, node, nil)
+    end
+end
+
 -- Checked move `move` at `node`, of an owner or of a field of one: an owner's
 -- obligation is another's from here, on this path; a field moved out of a
 -- record that stays ours is cleared there, and the record closes without it.
 local function take(ev: any, node: any, move: any): nil
     local moved = functioncleanup.move(move)
+    local held = moved.owner or moved
+    if held.parameter and ev.cleanups.byOwner[held] == nil then
+        -- A unit holds no release of what it takes.
+        return
+    end
     if moved.field == nil then
         transfer(ev, moved)
         return
@@ -489,6 +574,30 @@ local function take(ev: any, node: any, move: any): nil
     if builder.reachable(ev.b) then
         ev.cleanups.profile.clearOwnedField(ev.ctx, node, builder.read(ev.b, entry.value), moved.field)
     end
+end
+
+-- Forgets `entry`, which nothing holds any more.
+local function forget(ev: any, entry: any): nil
+    local state = ev.cleanups
+    for index = #state.entries, 1, -1 do
+        if state.entries[index] == entry then
+            table.remove(state.entries, index)
+            break
+        end
+    end
+    state.byOwner[entry.owner] = nil
+end
+
+-- Forgets `owner`, the temporary of a `do` or `switch` expression whose
+-- obligation is another's on every path from here: paths that did not evaluate
+-- it may meet this one before the statement ends.
+local function settled(ev: any, owner: any): nil
+    local state = ev.cleanups
+    local entry = state.byOwner[owner]
+    if entry == nil or not entry.temporary or not chosen(entry.site) then
+        return
+    end
+    forget(ev, entry)
 end
 
 -- Whether `entry` is live here: a known Boolean, or the graph value that
@@ -525,6 +634,39 @@ export function track(ev: any, node: any, value: integer): nil
     register(ev, node, node.statementOwner or node, functioncleanup.affine(node.inferredType), value)
 end
 
+--- The parameters function body `body` takes, each held from its entry: the checker has
+--- the body discharge them, so a raise before that is what releases one, or a return
+--- past an operand that moves one and did not run. `params` are its parameters and
+--- `value` reads one by index. The fields a constructor fills hold nothing yet.
+export function parameters(ev: any, body: any, params: {any}, value: function(integer): integer): nil
+    if ev.cleanups.pack ~= nil then
+        -- The first held, so the last released: what is kept is still there
+        -- when the caller asks.
+        register(ev, body, ev.cleanups.pack, nil, ev.ctx.varargPack())
+    end
+    for _, owner in ipairs(body.takenParameters or {}) do
+        for index, param in ipairs(params) do
+            if param.name ~= nil
+                and (param.name == owner.token or owner.token == nil and param.name.text == owner.name)
+            then
+                local given = value(index)
+                local live: integer? = nil
+                if owner.optional and builder.reachable(ev.b) then
+                    local none = ev.ctx.emit(body, "Nil", {}, "tagged")
+                    local absent = ev.ctx.emit(body, "Eq", {given, none}, "tagged")
+                    live = ev.ctx.emit(body, "Not", {absent}, "tagged")
+                end
+                register(ev, body, owner, owner.type, given, false, live)
+                break
+            end
+        end
+    end
+    for _, held in ipairs(body.constructorFields or {}) do
+        local none = ev.cleanups.profile.missingLocal(ev.ctx, body, nil)
+        register(ev, held.target, held, held.type, none, true)
+    end
+end
+
 --- `local function` statement `stat`, whose closure `value` takes what it
 --- captures, owns that closure from here.
 export function owns(ev: any, stat: any, value: integer): nil
@@ -541,7 +683,10 @@ end
 -- Runs `entry`'s release: in a unit, where the profile allows it here.
 local function terminal(ev: any, entry: any, node: any, reason: string): nil
     local profile, ctx, b = ev.cleanups.profile, ev.ctx, ev.b
-    if not ev.cleanups.unit then
+    if entry.plan.pack then
+        profile.keepPack(ctx, node, builder.read(b, entry.value))
+        return
+    elseif not ev.cleanups.unit then
         profile.cleanupRun(ctx, node, entry.plan, builder.read(b, entry.value), reason)
         return
     end
@@ -624,16 +769,154 @@ local function fail(ev: any, node: any): nil
     restore(ev, saved)
 end
 
+-- Before the call `node`, which may come back without having taken what it is
+-- given: the owners it is given, each with the value to ask for after it.
+-- `argument` reads the value of one by its index. Where it `faults`, it may raise
+-- without saying what it took, so what it is given counts as kept until then.
+local function lend(ev: any, node: any, argument: function(integer): integer?, faults: boolean): nil
+    local state, b = ev.cleanups, ev.b
+    if not builder.reachable(b) then
+        return
+    end
+    local lent: {any} = {}
+
+    local function add(owner: any, value: integer?): nil
+        local entry = owner ~= nil and state.byOwner[owner] or nil
+        if entry ~= nil then
+            local asked = entry.value
+            if value ~= nil then
+                asked = builder.temp(b)
+                builder.write(b, asked, value)
+            end
+            lent[#lent + 1] = {entry = entry, asked = asked}
+        end
+    end
+
+    local exprs = node.args and node.args.exprs or {}
+    for index, given in ipairs(exprs) do
+        local source = functioncleanup.source(given)
+        local value = argument(index)
+        if given.kind == "vararg" then
+            if index == #exprs and state.pack ~= nil then
+                lent[#lent + 1] = {entry = state.byOwner[state.pack], pack = true}
+            end
+        elseif source.kind == "tableExpr" and source.affineAggregate and value ~= nil then
+            -- Its owners are in the table, so they come back with it.
+            for _, field in ipairs(source.fields or {}) do
+                local owner = expressionOwner(field.value)
+                add(owner, value)
+            end
+        elseif functioncleanup.lends(source) and value ~= nil and ev.p.cleanupTokens[source] ~= nil then
+            local owner = {lent = true}
+            register(ev, source, owner, functioncleanup.affine(source.inferredType), value, true)
+            lent[
+                #lent + 1
+            ] = {entry = state.byOwner[owner], asked = state.byOwner[owner].value, made = construction.bare(source)}
+        else
+            add(expressionOwner(given), nil)
+        end
+    end
+    if #lent == 0 then
+        return
+    end
+    state.lent[node] = lent
+    local kept: integer? = nil
+    if faults and lent[#lent].pack then
+        kept = builder.read(b, lent[#lent].entry.value)
+    elseif faults then
+        local values: {integer} = {}
+        for index, item in ipairs(lent) do
+            values[index] = builder.read(b, item.asked)
+        end
+        kept = state.profile.packOf(ev.ctx, node, values)
+    end
+    state.profile.keepPack(ev.ctx, node, kept)
+end
+
+-- After that call: an owner it came back without having taken is live again.
+local function askBack(ev: any, node: any, lent: {any}): nil
+    local b, ctx, profile = ev.b, ev.ctx, ev.cleanups.profile
+    for _, item in ipairs(lent) do
+        if item.pack then
+            local pack = profile.keptPack(ctx, node, nil)
+            local absent = ctx.emit(node, "Eq", {pack, ctx.emit(node, "Nil", {}, "tagged")}, "tagged")
+            builder.write(b, item.entry.flag, ctx.emit(node, "Not", {absent}, "tagged"))
+            builder.write(b, item.entry.value, pack)
+        else
+            local back = profile.keptPack(ctx, node, builder.read(b, item.asked))
+            local live = liveness(ev, item.entry)
+            -- On a path that never made the call it was not given away.
+            item.before = builder.temp(b)
+            builder.write(b, item.before, builder.read(b, item.entry.flag))
+            item.back = builder.temp(b)
+            builder.write(b, item.back, back)
+            if live == false then
+                builder.write(b, item.entry.flag, back)
+            elseif live ~= true then
+                builder.write(b, item.entry.flag, ctx.select(node, live, live, back))
+            end
+        end
+    end
+end
+
+-- `drop(owner)` of `entry`: its release runs now where it is live, as its
+-- scope's end would run it, and it is not live from here on this path.
+local function drop(ev: any, entry: any, node: any): nil
+    local live = liveness(ev, entry)
+    if live == false then
+        return
+    end
+    builder.write(ev.b, entry.flag, {known = true, value = false})
+    run(ev, entry, node, "drop", live)
+end
+
 -- After a call or a release that may raise, whose `success` says whether
 -- an error landed: the failure edge where one did; `value` goes on.
 local function afterCall(ev: any, node: any, value: integer?, success: integer): integer?
     local b = ev.b
+    local state = ev.cleanups
+    local lent = node ~= nil and state.lent[node] or nil
+    if lent ~= nil then
+        state.lent[node] = nil
+    end
+    if lent ~= nil and builder.reachable(b) then
+        askBack(ev, node, lent)
+    end
     local sel = builder.select(b, success)
     builder.arm(b, sel, 2)
     fail(ev, node)
     builder.join(b, sel)
+    if lent == nil then
+        return value
+    end
+    -- Where it returned, one it did not take has no other holder.
+    local kept: integer? = nil
+    if value ~= nil and builder.reachable(b) then
+        kept = builder.temp(b)
+        builder.write(b, kept as integer, value)
+    end
+    local dropped = false
+    for index = #lent, 1, -1 do
+        local item = lent[index]
+        if not item.pack then
+            if builder.reachable(b) then
+                builder.write(b, item.entry.flag, builder.read(b, item.back))
+                drop(ev, item.entry, node)
+                builder.write(b, item.entry.flag, builder.read(b, item.before))
+                dropped = true
+            end
+            if item.entry.owner.lent then
+                forget(ev, item.entry)
+            else
+                settled(ev, item.entry.owner)
+            end
+        end
+    end
+    if dropped then
+        afterCall(ev, node, nil, state.profile.cleanupStatus(ev.ctx, node))
+    end
 
-    return value
+    return kept ~= nil and builder.read(b, kept as integer) or value
 end
 
 -- Whether a release that just ran landed an error, which then fails.
@@ -937,18 +1220,39 @@ export function ret(ev: any, node: any, falling: boolean, value: integer?): nil
     end
     local plan = state.unit and profile.rootReturn(ctx, node, stage, {}) or {}
     local retained: {[any]: boolean} = {}
+    local last = not falling and node.exprs and node.exprs[#node.exprs] or nil
+    if state.pack ~= nil and last ~= nil then
+        local args = last.args and last.args.exprs or {}
+        if last.kind == "vararg" then
+            retained[state.byOwner[state.pack]] = true
+            handOver(ev, node, true)
+        elseif #args > 0 and args[#args].kind == "vararg" and not state.handed then
+            -- `return assert(...)`: a library call answers the pack itself.
+            handOver(ev, node)
+        end
+    end
     for _, value in ipairs(not falling and node.exprs or {}) do
         local owner = expressionOwner(value)
         if owner ~= nil and owner.field ~= nil then
             -- A field moved out of a record that stays ours: the field is
             -- cleared, and the record closes without it.
             take(ev, node, owner)
-        elseif owner ~= nil then
+        elseif owner ~= nil and not (owner.parameter and state.byOwner[owner] == nil) then
             local entry = state.byOwner[owner]
             if entry == nil then
                 error(REFUSAL .. ": a returned owner the function does not hold", 0)
             end
             retained[entry] = true
+        end
+    end
+    for _, entry in ipairs(state.entries) do
+        if entry.owner.parameter and entry.owner.movedFields ~= nil then
+            -- A record the body takes apart is discharged field by field, which
+            -- the checker has every return do, and not by its own cleanup.
+            builder.write(ev.b, entry.flag, {known = true, value = false})
+        elseif entry.owner.constructorField then
+            -- What a constructor stored is the instance's once it returns.
+            builder.write(ev.b, entry.flag, {known = true, value = false})
         end
     end
     local saved = cleared(ev)
@@ -959,6 +1263,13 @@ export function ret(ev: any, node: any, falling: boolean, value: integer?): nil
         profile.finishReturn(ctx, node, stage, stage.values, plan)
     end
     restore(ev, saved)
+end
+
+--- Whether return statement `node` hands on the `...` a generic function holds,
+--- which holds nothing else.
+export function handsOn(ev: any, node: any): boolean
+    return ev.cleanups.pack ~= nil
+        and functioncleanup.handsOn(ev.p, ev.cleanups.owner, node, graph.coreLibraryCall(node.exprs[1]))
 end
 
 -- Every owner checked `node`, a function's body, moves or reinitializes:
@@ -998,21 +1309,29 @@ local function moves(
         end
     elseif reinit ~= nil then
         reinits[functioncleanup.source(node)] = false
+    elseif node.fillsConstructorField then
+        local held = node.fillsConstructorField
+        if held.type ~= nil then
+            into[held], refilled[held] = true, true
+        end
+        reinits[functioncleanup.source(node)] = held.type ~= nil and held or false
     end
     for _, child in ipairs(node.kind == "block" and node.stats or node) do
         moves(child, into, refilled, reinits, chosen, drops)
     end
 end
 
--- `drop(owner)` of `entry`: its release runs now where it is live, as its
--- scope's end would run it, and it is not live from here on this path.
-local function drop(ev: any, entry: any, node: any): nil
-    local live = liveness(ev, entry)
-    if live == false then
-        return
+-- Calls `visit` for each fresh owner call `node` gives what it calls.
+local function eachGiven(node: any, visit: function(any): nil): nil
+    local exprs = node.args and node.args.exprs or {}
+    local taken = modes(node) or {}
+    for index, argument in ipairs(exprs) do
+        local source = functioncleanup.source(argument)
+        local spreading = index == #exprs and graph.coreLibraryCall(node) and graph.spreadsLast(node)
+        if source and freshOwner(source) and not spreading and taken[index] == "takes" then
+            visit(source)
+        end
     end
-    builder.write(ev.b, entry.flag, {known = true, value = false})
-    run(ev, entry, node, "drop", live)
 end
 
 --- Starts holding owners in `ev`, which builds function owner `owner` and
@@ -1038,8 +1357,20 @@ export function start(ev: any, profile: any, owner: any, unit: boolean?): nil
         reinits = reinits,
         chosen = chosen,
         drops = drops,
+        -- The owners given to a call not yet made, by the call's node.
+        lent = {},
+        -- The `...` of a generic function that may leave before it hands it
+        -- on, as an owner.
+        pack = nil as any,
+        owner = owner,
+        -- Whether a call was seen to hand that pack on.
+        handed = false,
         unit = unit == true
     }
+    if not unit and owner.body ~= nil and owner.body.handsPack then
+        state.pack = {}
+        moved[state.pack], refilled[state.pack] = true, true
+    end
     ev.cleanups = state
     local ctx = ev.ctx
     local b = ev.b
@@ -1053,12 +1384,31 @@ export function start(ev: any, profile: any, owner: any, unit: boolean?): nil
         track(ev, node, value)
     end
     ctx.afterCall = function(node: any, value: integer?, success: integer): integer?
-        return afterCall(ev, node, value, success)
+        local answer = afterCall(ev, node, value, success)
+        if state.pack ~= nil and owner.body.packFaults and builder.reachable(b) then
+            -- What it called may have kept a pack of its own over this one.
+            local entry = state.byOwner[state.pack]
+            local live = liveness(ev, entry)
+            if live == false then
+                return answer
+            end
+            local pack = builder.read(b, entry.value)
+            if live ~= true then
+                pack = ctx.select(node, live, pack, ctx.emit(node, "Nil", {}, "tagged"))
+            end
+            state.profile.keepPack(ctx, node, pack)
+        end
+
+        return answer
+    end
+    ctx.lendOwners = function(node: any, argument: function(integer): integer?, faults: boolean): nil
+        lend(ev, node, argument, faults)
     end
     -- Called once the callee and every argument are evaluated, right before the
     -- call: the owners it moves, a fresh receiver a taking method takes and the
-    -- fresh arguments its signature takes are the callee's from here.
-    ctx.beforeCall = function(node: any): nil
+    -- fresh arguments its signature takes are the callee's from here, on this
+    -- path alone where `some`.
+    ctx.beforeCall = function(node: any, some: boolean?): nil
         if not builder.reachable(b) then
             return
         end
@@ -1069,9 +1419,21 @@ export function start(ev: any, profile: any, owner: any, unit: boolean?): nil
             local receiver = functioncleanup.source(node.obj)
             if receiver and freshOwner(receiver) and state.byOwner[receiver.statementOwner or receiver] ~= nil then
                 transfer(ev, receiver.statementOwner or receiver)
+                settled(ev, receiver)
             end
         end
         local exprs = node.args and node.args.exprs or {}
+        -- `assert` may raise with the pack still here; what it answers the
+        -- return hands on.
+        if state.pack ~= nil
+            and #exprs > 0
+            and exprs[#exprs].kind == "vararg"
+            and graph.coreLibraryCall(node) ~= "assert"
+            and node.aotGuardBuiltin ~= "assert"
+        then
+            handOver(ev, node)
+            state.handed = true
+        end
         local taken = modes(node)
         for index, argument in ipairs(exprs) do
             local source = functioncleanup.source(argument)
@@ -1080,6 +1442,9 @@ export function start(ev: any, profile: any, owner: any, unit: boolean?): nil
             local spreading = index == #exprs and graph.coreLibraryCall(node) and graph.spreadsLast(node)
             if source and freshOwner(source) and not spreading and taken and taken[index] == "takes" then
                 transfer(ev, source.statementOwner or source)
+                if not some and state.lent[node] == nil then
+                    settled(ev, source)
+                end
             elseif source and source.kind == "tableExpr" and source.affineAggregate then
                 -- A table built to be taken holds its owners: the callee
                 -- takes the fresh ones with it, as it takes the moved ones.
@@ -1094,6 +1459,31 @@ export function start(ev: any, profile: any, owner: any, unit: boolean?): nil
                 end
             end
         end
+    end
+    -- Before a call sure to raise without taking anything: the fresh owners it
+    -- was made for have no other holder, and are released. One a name holds
+    -- stays its own.
+    ctx.refuseCall = function(node: any): nil
+        eachGiven(node, function(source: any): nil
+            local entry = state.byOwner[source.statementOwner or source]
+            if entry ~= nil and builder.reachable(b) then
+                drop(ev, entry, node)
+            end
+        end)
+        for _, item in ipairs(state.lent[node] or {}) do
+            if item.made and builder.reachable(b) then
+                builder.write(b, item.entry.flag, {known = true, value = true})
+                drop(ev, item.entry, node)
+            end
+        end
+    end
+    -- Where the ways past the two above meet.
+    ctx.settleCall = function(node: any): nil
+        eachGiven(node, function(source: any): nil
+            if state.lent[node] == nil then
+                settled(ev, source)
+            end
+        end)
     end
     -- A closure that takes a capture: what the capture's cleanup is, and
     -- the owner it takes, which is the closure's from here.
@@ -1112,6 +1502,7 @@ export function start(ev: any, profile: any, owner: any, unit: boolean?): nil
         local taken = builder.reachable(b) and expressionOwner(argument) or nil
         if taken ~= nil then
             take(ev, argument, taken)
+            settled(ev, taken)
         end
     end
     -- `drop(v)`: an owner the function holds releases as `drop` does; any other
@@ -1132,6 +1523,7 @@ export function start(ev: any, profile: any, owner: any, unit: boolean?): nil
             if named or held == argument or argument and held == argument.statementOwner then
                 if builder.reachable(b) then
                     drop(ev, entry, node)
+                    settled(ev, held)
                 end
                 return true
             end

@@ -333,4 +333,28 @@ function M.ownersCloseBeforeTheNextStatement()
     assert(tried > 100, "the slice holds " .. tried .. " pairs")
 end
 
+-- A generic function that does something before it calls what it is given answers,
+-- raises, yields and closes what its caller does, with an owner or without.
+function M.genericFunctionsHandOnWhatTheyAreGiven()
+    local refused, differing, tried = {}, {}, 0
+    local entries = {}
+    for index, entry in ipairs(sweep.generics()) do
+        if ALL or index % 3 == 0 then
+            entry.name, entry.group = "generic " .. entry.name, {name = "generics"}
+            entries[#entries + 1] = entry
+        end
+    end
+    for index, said in pairs(answers(entries, sweep.SURROUNDINGS[1], sweep.CLASSES.int, refused)) do
+        local entry = entries[index]
+        tried = tried + 1
+        if said ~= entry.expected then
+            differing[
+                #differing + 1
+            ] = ("%s (%s): %s for %s"):format(entry.name, entry.code, tostring(said), entry.expected)
+        end
+    end
+    report(refused, differing)
+    assert(tried > 150, "the slice holds " .. tried .. " programs")
+end
+
 return M

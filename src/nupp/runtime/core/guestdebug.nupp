@@ -159,7 +159,7 @@ local function callingrow(ctx: voidptr, at: uint64): uint64
     if parent == 0ULL or guesterrors.clibrary(ctx, parent) then
         return 0ULL
     end
-    local row = guesterrors.waitingrow(native.loadPointer(ctx, context.CATALOG), parent, false)
+    local row = guesterrors.waitingrow(native.loadPointer(ctx, context.CATALOG), parent)
     if row == 0ULL
         or native.load64(native.pointer(row), native.fieldOffset<catalog.CallDiagnostic>("method"))
         & catalog.CALL_TAIL ~= 0ULL
