@@ -64,7 +64,8 @@ local function composed(s, program, options, timed)
     if with.speculate and os.getenv("NUPP_PE_INTEGERS") then
         with.integers = true
     end
-    local g, report = graphstage.compose(s.graphs, program.code, 0, #program.code // 16 - 1, with)
+    local last = program.last or #program.code // 16 - 1
+    local g, report = graphstage.compose(s.graphs, program.code, 0, last, with)
 
     return g, report
 end
@@ -108,6 +109,8 @@ local function agree(s, programs, options, label)
             )
         end
     end
+
+    return actual
 end
 
 -- Each option set of the shared cases (differentialcases.lua), which the
@@ -230,6 +233,34 @@ local function program(w)
         status = 0,
         regs = w.regs or {TRUE, FALSE, 0, 0, 0, CELL, 0, 0}
     }
+end
+
+-- base-passes: The finalized phase adds direct coverage of the existing exit ABI.
+function M.aFunctionCanExitAtEveryInstructionBoundary()
+    if not harness.arm64() then
+        return
+    end
+    local instructions = {
+        {op = opcode("Not"), a = 1, b = 1},
+        {op = opcode("JmpIfNot"), a = 1, d = 1},
+        {op = opcode("Move"), a = 2, b = 1},
+        {op = opcode("Nil"), a = 3},
+        {op = opcode("Move"), a = 4, b = 2},
+    }
+    local stopped, resumed = {}, {}
+    for cut = 1, #instructions do
+        stopped[cut] = program({body = {table.unpack(instructions, 1, cut)}})
+        resumed[cut] = program({body = instructions})
+        resumed[cut].last = cut - 1
+    end
+    local s = harness.built()
+    -- Halt at the boundary to compare the state the compiled prefix exposes.
+    local rows = agree(s, stopped, nil, "state at the forced exit")
+    for cut, run in ipairs(rows) do
+        test.eq(run[1][6], cut + 1, "the prefix exits at the next instruction")
+    end
+    -- Give the interpreter the original suffix to check that it can resume there.
+    agree(s, resumed, nil, "resume after the forced exit")
 end
 
 local function show(g)
