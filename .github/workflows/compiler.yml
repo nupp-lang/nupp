@@ -1830,8 +1830,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/fixpoint-seed-cache/pieces
-          key: nupp-fixpoint-seed-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.seed.outputs.digest }}-${{ github.sha }}
-          restore-keys: nupp-fixpoint-seed-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.seed.outputs.digest }}-
+          key: nupp-fixpoint-seed-pieces-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.seed.outputs.digest }}-${{ github.sha }}
+          restore-keys: nupp-fixpoint-seed-pieces-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.seed.outputs.digest }}-
 
       # The fixpoint's stage one, as runCore runs it, into the store saved below.
       - name: Build stage one for the seed's pieces
