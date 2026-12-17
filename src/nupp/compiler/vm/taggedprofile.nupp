@@ -2935,7 +2935,11 @@ export function hooks(keepRecords: boolean?): any
             -- __unm, which the library call tries first.
             local kind = typeKind(node.operand.inferredType)
             if kind ~= "number" and kind ~= "float64" and kind ~= "int64" then
-                return ctx.emit(node, "LibCall", {corelibrary.id("UNM"), operand}, "tagged") as integer
+                return taggedvalues.landed(
+                    ctx,
+                    node,
+                    ctx.emit(node, "LibCall", {corelibrary.id("UNM"), operand}, "tagged")
+                ) as integer
             end
             local held = ctx.hold(operand)
             local minusOne = ctx.emit(node, "K", {pool(ctx, "int64", "-1")}, "tagged")

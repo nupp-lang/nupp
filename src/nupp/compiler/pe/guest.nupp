@@ -86,7 +86,12 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     end
     ctx.emit = function(node: any, op: string, args: any, kind: string?): integer?
         return at(node, function(): integer?
-            return builder.emit(b, op, args)
+            local value = builder.emit(b, op, args)
+            if ctx.afterOperation ~= nil and taggedvalues.faultingOperations[op] then
+                ctx.afterOperation(node)
+            end
+
+            return value
         end)
     end
     -- A held value is a builder variable, so a lowering may `write` it and

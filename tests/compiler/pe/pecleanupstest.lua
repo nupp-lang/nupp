@@ -20,6 +20,8 @@ local recordfactory = require("helpers.recordfactory")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
+local corelibrary = require("nupp.compiler.vm.corelibrary")
+local taggedvalues = require("nupp.compiler.vm.taggedvalues")
 local route = require("nupp.compiler.pe.route")
 local M = {}
 
@@ -584,6 +586,38 @@ local function count(g, wanted)
     return n
 end
 
+-- Count lexical exits and call failures. The owner-call suite checks the
+-- failure edges of individual guest operations by running the emitted code.
+local function lexicalAndCallDestructions(g)
+    local total, seen, pending = 0, {}, {1}
+    local landed = corelibrary.id("LANDED")
+    while #pending > 0 do
+        local block = g.blocks[table.remove(pending)]
+        if not seen[block.id] then
+            seen[block.id] = true
+            for _, op in ipairs(block.op) do
+                if op == "Destroy" then
+                    total = total + 1
+                end
+            end
+            local term, last = block.term, #block.op
+            local operationCheck = term.kind == "branch"
+                and block.dst[last] == term.value
+                and block.op[last] == "LibCall"
+                and block.args[last][1] == landed
+                and block.op[last - 1] == "Nil"
+                and taggedvalues.faultingOperations[block.op[last - 2]]
+            for index, edge in ipairs(term.edges) do
+                if not operationCheck or index == 1 then
+                    pending[#pending + 1] = edge.target
+                end
+            end
+        end
+    end
+
+    return total
+end
+
 local function invokes(g)
     local n = 0
     for _, block in ipairs(g.blocks) do
@@ -717,7 +751,7 @@ end
 function M.everyPathOutReleases()
     local graphs = byName(complete)
     for name, paths in pairs(PATHS) do
-        test.eq(count(graphs[name], "Destroy"), paths, name)
+        test.eq(lexicalAndCallDestructions(graphs[name]), paths, name)
     end
 end
 
@@ -733,7 +767,7 @@ end
 local function releases(body, paths)
     local graphs = compiled(body)
     for name, wanted in pairs(paths) do
-        test.eq(count(graphs[name], "Destroy"), wanted, name)
+        test.eq(lexicalAndCallDestructions(graphs[name]), wanted, name)
         assert(invokes(graphs[name]) > 0, name .. " calls")
     end
 end
