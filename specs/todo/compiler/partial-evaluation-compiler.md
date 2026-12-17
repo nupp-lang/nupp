@@ -1024,7 +1024,7 @@ A group is ticked once every task under it is.
   - Use the [opcode retirement design](#retiring-legacy-opcodes) to remove the rows nothing live writes from `vm/opcodes.nupp`, with their graph signatures, terminators, macros and dispatch aliases, `native/opcodes.table`, `vm/graphlower.nupp` and `vm/graphemit.nupp`.
   - A program and a loaded chunk that name a retired ID are each refused, and a graph refuses a retired operation and a retired terminator.
   - A cold self-build and the core fixpoint pass, and a test that writes out the 38 shipped opcode IDs passes.
-- [ ] `derived-aot-cold-load` Verify bytecode derivation from normalized graphs (**PHASE**)
+- [x] `derived-aot-cold-load` Verify bytecode derivation from normalized graphs (**PHASE**)
   - Copy the normalized graph and catalog as plain data. Verify the copy and derive each function with the original target and settings, using only those tables.
   - Compare encoded instructions, frame windows, call rows and source and block PC mappings with the compiler's output, including a control-flow case with a parallel-copy cycle.
   - Exercise rejection of a malformed graph and an unsupported capability at graph verification. The existing program and chunk formats continue to carry bytecode for native admission.
