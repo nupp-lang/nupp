@@ -14,6 +14,7 @@ local test = require("assert")
 local paths = require("helpers.paths")
 local scratchdir = require("helpers.scratchdir")
 local graphstage = require("nupp.compiler.pe.graphstage")
+local handlers = require("nupp.compiler.pe.handlers")
 local harness = dofile(paths.tests .. "/compiler/pe/codeharness.lua")
 local cases = dofile(paths.tests .. "/compiler/pe/differentialcases.lua")
 local GRAPH_STAGE = cases.GRAPH_STAGE
@@ -521,37 +522,40 @@ local function wsumHandler(model)
     return g
 end
 
--- The build with the arithmetic opcodes' handlers added, their helpers
--- inlined, and every runtime function they still call answering zero: the
--- loops here stay on immediate integers, which call none.
+-- Add a handler to both sides, with its small helpers inlined. The harness
+-- gives the remaining helpers no effects. These inputs use immediate values
+-- and stay on the paths that handle them directly.
+local function addHandler(s, name)
+    local code = opcode(name)
+    local g = graphstage.inline(handlers.derive(s.step, code, s.build).graph, s.resolve)
+    s.graphs[code] = g
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "NativeLeafCall" or op == "NativeHelperCall" then
+                local declaration = block.args[at][1]
+                local callee = declaration.moduleName .. "." .. declaration.name
+                if not harness.CALLEES[callee] then
+                    harness.EXTRA.callees[callee] = true
+                end
+                s.callees[callee] = true
+            end
+        end
+    end
+    harness.EXTRA.opcodes[#harness.EXTRA.opcodes + 1] = {name = name, code = code}
+end
+
 local function extended()
     local s = harness.built()
     if s.resolve then
         return s
     end
-    local handlers = require("nupp.compiler.pe.handlers")
     s.resolve = resolver(s)
-    local callees = {}
-    for k in pairs(harness.CALLEES) do
-        callees[k] = true
+    s.callees = {}
+    for name in pairs(harness.CALLEES) do
+        s.callees[name] = true
     end
     for _, name in ipairs(ARITHMETIC) do
-        local code = opcode(name)
-        local g = graphstage.inline(handlers.derive(s.step, code, s.build).graph, s.resolve)
-        s.graphs[code] = g
-        for _, b in ipairs(g.blocks) do
-            for at, op in ipairs(b.op) do
-                if op == "NativeLeafCall" then
-                    local d = b.args[at][1]
-                    local callee = d.moduleName .. "." .. d.name
-                    if not harness.CALLEES[callee] then
-                        harness.EXTRA.callees[callee] = true
-                    end
-                    callees[callee] = true
-                end
-            end
-        end
-        harness.EXTRA.opcodes[#harness.EXTRA.opcodes + 1] = {name = name, code = code}
+        addHandler(s, name)
     end
     for _, name in ipairs(REDERIVED) do
         local code = opcode(name)
@@ -560,10 +564,92 @@ local function extended()
     assert(s.graphs[WSUM] == nil, "WSum's opcode is taken")
     s.graphs[WSUM] = wsumHandler(s.graphs[opcode("Move")])
     harness.EXTRA.opcodes[#harness.EXTRA.opcodes + 1] = {name = "WSum", code = WSUM}
-    s.callees = callees
     s.effects = effects(s)
 
     return s
+end
+
+-- These scalar corpus functions work in the harness's eight-slot window
+-- with immediate operands and return through a single result slot.
+local SCALAR_BRANCHES = {
+    clamp = {{{-5, 0, 100}, 0}, {{50, 0, 100}, 50}, {{250, 0, 100}, 100}, {{3, 3, 3}, 3}},
+    maxOf = {{{3, 8}, 8}, {{8, 3}, 8}, {{-1, -1}, -1}},
+    inRange = {{{5, 1, 9}, true}, {{0, 1, 9}, false}, {{10, 1, 9}, false}},
+    exclusive = {{{true, true}, false}, {{true, false}, true}, {{false, true}, true}, {{false, false}, false}},
+    gcd = {{{12, 18}, 6}, {{7, 13}, 1}, {{100, 4}, 4}, {{21, 14}, 7}}
+}
+
+local function immediate(value)
+    if type(value) == "boolean" then
+        return value and TRUE or FALSE
+    end
+
+    return INT | (value & PAYLOAD)
+end
+
+-- base-passes: This adds differential coverage of scalar source functions through the
+-- existing graph emitter.
+function M.scalarBranchesResumeAtEveryInstructionBoundary()
+    if not harness.arm64() then
+        return
+    end
+    local chunk = require("nupp.compiler.vm.corechunk")
+    local programgraph = require("nupp.compiler.vm.programgraph")
+    local route = require("nupp.compiler.pe.route")
+    local executable = require("nupp.compiler.vm.coregraphexecutable")
+    local path = paths.tests .. "/compiler/pe/corpus/scalar.nupp"
+    local catalog = assert(chunk.describeModule(harness.source(path), path, "@" .. path, "pecorpus"))
+    local derived = executable.fromChecked(programgraph.compile(catalog, route.profile()), 8, true)
+    local s = extended()
+    for _, name in ipairs({"Jmp", "Le", "Eq", "Sub"}) do
+        addHandler(s, name)
+    end
+    s.effects = effects(s)
+    local ret = opcode("Ret")
+    local programs, found = {}, {}
+    for _, fn in ipairs(derived.functions) do
+        local name = catalog.owners[fn.owner + 1].name
+        if SCALAR_BRANCHES[name] then
+            found[name] = true
+            test(s.graphs[fn.code:byte(1)] ~= nil, name .. " enters compiled code")
+            for pc = 0, fn.instructionCount - 1 do
+                local op = fn.code:byte(pc * 16 + 1)
+                test(op == ret or s.graphs[op] ~= nil, name .. " has a handler at instruction " .. pc)
+            end
+            for _, input in ipairs(SCALAR_BRANCHES[name]) do
+                local regs = {0, 0, 0, 0, 0, 0, 0, 0}
+                for index, value in ipairs(input[1]) do
+                    regs[index + 1] = immediate(value)
+                end
+                for cut = 0, fn.instructionCount - 1 do
+                    programs[
+                        #programs + 1
+                    ] = {
+                        code = fn.code,
+                        remaining = -1,
+                        cancelled = 0,
+                        status = 0,
+                        regs = regs,
+                        last = cut,
+                        answer = immediate(input[2]),
+                        name = name
+                    }
+                end
+            end
+        end
+    end
+    for name in pairs(SCALAR_BRANCHES) do
+        test(found[name], "missing scalar function " .. name)
+    end
+    local rows = agree(s, programs, nil, "scalar prefix and resumed interpreter")
+    for index, p in ipairs(programs) do
+        local registers = rows[index][1]
+        local exit = (registers[6] - 1) * 16
+        local label = ("%s case %d, compiled through instruction %d"):format(p.name, index, p.last)
+        test.eq(p.code:byte(exit + 1), ret, label .. " reaches a return")
+        local result = p.code:byte(exit + 2)
+        test.eq(registers[9 + result], p.answer, label .. " returns the scalar answer")
+    end
 end
 
 function M.test_survey()
