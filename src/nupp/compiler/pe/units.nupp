@@ -872,11 +872,9 @@ local function plain(profile: any): boolean
     return true
 end
 
---- The evaluator's graph of unit `owner` under `options`, the options its
---- unit session issued for it, and `profile`, the native profile or, for a
---- scoped service unit, its cleanup variant. Raises why the evaluator does
---- not build it.
-export function evaluated(owner: any, options: any, profile: any): any
+-- `evaluated`, with each loop `rolled` holds built as written. Raises
+-- `{rolled = LOOP}` for a loop it started to run and cannot finish.
+local function attempt(owner: any, options: any, profile: any, rolled: any): any
     need(plain(profile), "unsupported native profile variant")
     unit.authorize(owner, options)
     -- A unit session reads each checked module. No build of the runtime gives
@@ -950,6 +948,7 @@ export function evaluated(owner: any, options: any, profile: any): any
         profile = "build",
         abi = abi,
         residual = true,
+        rolled = rolled,
         module = owner.scope.name,
         graph = g,
         externals = externals(d),
@@ -1017,6 +1016,29 @@ export function evaluated(owner: any, options: any, profile: any): any
     end
 
     return built
+end
+
+--- The evaluator's graph of unit `owner` under `options`, the options its
+--- unit session issued for it, and `profile`, the native profile or, for a
+--- scoped service unit, its cleanup variant. Raises why the evaluator does
+--- not build it. A loop whose inputs are all known is run as the graph is
+--- built, until it tests what a call answered: the graph is then made again,
+--- on a fresh one, with that loop left a loop.
+export function evaluated(owner: any, options: any, profile: any): any
+    local rolled: any = {}
+    while true do
+        local ok, g = pcall(attempt, owner, options, profile, rolled)
+        if ok then
+            return g
+        elseif type(g) ~= "table" or (g as any).rolled == nil then
+            error(g, 0)
+        end
+        local loop = (g as any).rolled
+        -- The construction of a final frame issues one graph to a unit.
+        need(not finalframe.issues(owner), "unsupported loop a call decides in a final frame's unit")
+        assert(not rolled[loop], "a loop built as written runs as its unit is built")
+        rolled[loop] = true
+    end
 end
 
 -- Whether `why`, raised by `evaluated`, refuses the unit: the evaluator
