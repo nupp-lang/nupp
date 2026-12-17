@@ -338,8 +338,8 @@ local function constant(value)
     return {kind = "const", value = value}
 end
 
-local function operation(run, args)
-    return {kind = "call", callee = constant(run), args = args or {}, single = true}
+local function operation(run, args, checksSize)
+    return {kind = "call", callee = constant(run), args = args or {}, single = true, checksSize = checksSize}
 end
 
 local function effect(run, args)
@@ -405,6 +405,16 @@ local function evalArgs(state, argsNode)
     return evalList(state, expressions)
 end
 
+local function checkSize(node, value)
+    if type(value) == "string" and #value > MAX_RESULT_BYTES then
+        fail("NUPP2416", node, "comptime value exceeds the 524288-byte result limit")
+    end
+
+    return value
+end
+
+-- Values returned directly by a provider can be inspected before they are
+-- quoted. The ordinary results of these operations still get the size check.
 local function unary(state, node, operand)
     local answer
     if materializeProviders.isOpaque(state, operand) then
@@ -437,7 +447,7 @@ local function unary(state, node, operand)
         unsupported(node, ("the %s operator"):format(tostring(op)))
     end
 
-    return answer
+    return checkSize(node, answer)
 end
 
 local function binary(state, node, op, left, right)
@@ -487,7 +497,7 @@ local function binary(state, node, op, left, right)
         unsupported(node, ("the %s operator"):format(tostring(op)))
     end
 
-    return answer
+    return checkSize(node, answer)
 end
 
 local function orExit(state, node)
@@ -643,7 +653,7 @@ local function indexValue(state, node, object)
         )
     end
 
-    return value
+    return checkSize(node, value)
 end
 
 local function readName(state, node)
@@ -746,7 +756,8 @@ local function binaryForm(state, node)
         function(left, right)
             return binary(state, node, op, left, right)
         end,
-        {expression(state, node.lhs), expression(state, node.rhs)}
+        {expression(state, node.lhs), expression(state, node.rhs)},
+        true
     )
 end
 
@@ -769,7 +780,8 @@ local function expressionForm(state, node)
             function(operand)
                 return unary(state, node, operand)
             end,
-            {expression(state, node.operand)}
+            {expression(state, node.operand)},
+            true
         )
         case "binop" -> binaryForm(state, node)
         case "ternary" -> choose(
@@ -792,7 +804,8 @@ local function expressionForm(state, node)
             function(object)
                 return indexValue(state, node, object)
             end,
-            {expression(state, node.obj)}
+            {expression(state, node.obj)},
+            true
         )
         case "call", "safeCall", "methodCall" -> operation(function()
             return evalMulti(state, node)[1]
@@ -811,6 +824,15 @@ expression = function(state, node)
     end
     local form = state.expressions[node]
     if form == nil then
+        local value = expressionForm(state, node)
+        if not value.checksSize then
+            value = operation(
+                function(result)
+                    return checkSize(node, result)
+                end,
+                {value}
+            )
+        end
         form = {
             kind = "seq",
             stats = {
@@ -818,16 +840,7 @@ expression = function(state, node)
                     step(state, node)
                 end)
             },
-            value = operation(
-                function(value)
-                    if type(value) == "string" and #value > MAX_RESULT_BYTES then
-                        fail("NUPP2416", node, "comptime value exceeds the 524288-byte result limit")
-                    end
-
-                    return value
-                end,
-                {expressionForm(state, node)}
-            )
+            value = value
         }
         state.expressions[node] = form
     end
