@@ -7,9 +7,9 @@ projected: true
 
 ## Design
 
-The proposed API adds `coroutine.queue` and `coroutine.report`, plus queue
-and key arguments for `coroutine.scope` and report fields for
-`coroutine.checkpoint`.
+The proposed API adds `coroutine.queue` and `coroutine.report`, plus the
+queue's `keyed` method, a `queue` argument for `coroutine.scope` and report
+fields for `coroutine.checkpoint`.
 
 ### Decision
 
@@ -61,20 +61,23 @@ Implementation entry points:
 
 ### Shared queues
 
-A server creates a queue and assigns request scopes to it. Nested scopes inherit
-queue membership and the scheduling key unless the application explicitly
-selects another queue. Creating more nested scopes must not buy more scheduling
-weight.
-
-Scope attachment:
+A server creates a queue and assigns request scopes to it through a keyed
+handle. `requests:keyed(id)` returns a handle to the same queue with the
+scheduling key `id`, and a scope takes it as its one `queue` argument:
 
 ```nupp
 local requests = coroutine.queue(limit = 256)
 
-with scope = coroutine.scope(queue = requests, key = request.tenantId) do
+with scope = coroutine.scope(queue = requests:keyed(request.tenantId)) do
     scope:fork(input, jobs.process):await()
 end
 ```
+
+A handle is a cheap view of its queue. It adds no capacity, admission bound or
+scheduling weight. Passing the bare queue uses one default key. Nested scopes
+inherit the handle unless the application explicitly passes another queue or
+handle. All handles for one key share one fairness turn, so creating more
+handles or more nested scopes must not buy more scheduling weight.
 
 The queue outlives scopes borrowing it. Queue membership does not allow a task
 handle to escape its scope, give the queue ownership of results, or make one
@@ -326,7 +329,7 @@ finished queue.
       - The Shared queues section states queue accounting, lifetime rules, nesting and slot lending, overflow behavior, policy failures and native/browser effect differences, with the `coroutine.queue` parameters.
   - [ ] `fair-queue-fifo` Add shared FIFO and scheduling-key fairness with bounded admission.
     - [ ] `fair-queue-fifo-keys` Add the shared queue with FIFO and scheduling-key fairness
-      - Door: one-way: adds `coroutine.queue` and the `queue` and `key` arguments of `coroutine.scope`, which the server example in "Shared queues" uses.
+      - Door: one-way: adds `coroutine.queue`, the queue's `keyed` method and the `queue` argument of `coroutine.scope`, which the server example in "Shared queues" uses.
       - `coroutine.queue` provides FIFO with fairness between scheduling keys: with 100 pending jobs for one key and one for another, the second key's job starts before the first key's backlog drains.
     - [ ] `fair-queue-bounded-admission` Bound queued jobs and bytes with waiting and rejecting admission
       - Door: one-way: adds the waiting and rejecting admission modes and the rejection result that servers turn into a response.
