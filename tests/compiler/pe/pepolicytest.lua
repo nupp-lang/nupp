@@ -491,6 +491,57 @@ local function interpreted(name, full)
     return interpret.run(corpus.core, name, full)[1]
 end
 
+-- base-passes: This phase preserves the orders across the switch to shared evaluation.
+function M.pairsUsesTheOrderOfItsEvaluationEnvironment()
+    local loop = [[
+    local keys = ""
+    for key in pairs({zebra = 1, apple = 2, mango = 3}) do
+        keys ..= key
+    end
+    return keys
+]]
+    local text = "local function collect(): string\n"
+        .. loop
+        .. "end\n"
+        .. "local function collectedAtComptime(): string\n"
+        .. "    return comptime do\n"
+        .. loop
+        .. "    end\nend\n"
+    local loaded = load(nil, "pepairsonly", text)
+    local options = {module = loaded.options.module, path = loaded.options.path, profile = "build"}
+    local explicit = loaded.parsed.root.blocks[1].stats[2].body.body.stats[1].exprs[1]
+    test.eq(explicit.comptimeValue, '"applemangozebra"')
+    test.eq(evaluate.specialize(loaded.core, "collect", {}, options).values[1], "zebraapplemango")
+end
+
+-- base-passes: The existing ban on build-time initializers must survive the migration.
+function M.foldingNeverRunsTheModuleInitializer()
+    local loaded = load(
+        nil,
+        "peinitializer",
+        [[
+local function initialize(): number
+    error("the module initializer ran")
+end
+
+local state = initialize()
+
+local function independent(): number
+    return 41
+end
+
+local function dependent(): number
+    return state
+end
+]]
+    )
+    local options = {module = loaded.options.module, path = loaded.options.path, profile = "build"}
+    test.eq(evaluate.specialize(loaded.core, "independent", {}, options).values[1], 41)
+    local ok, problem = pcall(evaluate.specialize, loaded.core, "dependent", {}, options)
+    test(not ok, "module state cannot become a build-time value")
+    test(tostring(problem):find("read of module state state", 1, true), tostring(problem))
+end
+
 -- Bullet 1: budgets bound unrolling, inlining and evaluation-time work; the
 -- build and JIT profiles fall back to residual code, comptime reports NUPP2412.
 function M.budgetsStopWorkAndFallBackToResidualCode()
