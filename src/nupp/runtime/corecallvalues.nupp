@@ -311,6 +311,12 @@ export const modules: {[string]: {[string]: any}} = {
         end,
         waituntil = function(a1: any): any
             return taskcalls.waituntil(a1)
+        end,
+        keep = function(a1: any): any
+            return taskcalls.keep(a1)
+        end,
+        kept = function(a1: any): any
+            return taskcalls.kept(a1)
         end
     },
     ["nupp.runtime.timecalls"] = {
