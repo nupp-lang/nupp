@@ -37,6 +37,10 @@ on:
       - 'src/nupp/runtime/bindings/window.nupp'
       - 'src/io/window/**'
       - 'tests/stdlib/io/window/**'
+      - 'src/nupp/runtime/provider/sdlgamepad.nupp'
+      - 'src/nupp/runtime/bindings/gamepad.nupp'
+      - 'src/io/gamepad/**'
+      - 'src/nupp/gamepad/**'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: *inputs

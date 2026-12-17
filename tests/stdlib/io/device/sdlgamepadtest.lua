@@ -180,6 +180,16 @@ function M.aPadThatWasRemovedAnswersAtRest()
     end)
 end
 
+function M.theProviderRoutesOnlyTheGamepadEventsItReads()
+    live()
+    using(sdlgamepad.create(backend({})), function()
+        assert(sdlruntime.dispatch(sdl.newevent(sdl.EVENT_GAMEPAD_AXIS_MOTION)))
+        assert(sdlruntime.dispatch(sdl.newevent(sdl.EVENT_GAMEPAD_REMOVED)))
+        -- `SDL_EVENT_GAMEPAD_REMAPPED`, the next gamepad event, is left to another source.
+        assert(not sdlruntime.dispatch(sdl.newevent(sdl.EVENT_GAMEPAD_REMOVED + 1)))
+    end)
+end
+
 function M.aSecondOpenWhileOneIsOpenRaises()
     live()
     local provider = sdlgamepad.create(backend({}))

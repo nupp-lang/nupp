@@ -78,6 +78,34 @@ function M.theWindowlessPumpDrainsAPushedEventWhileAnotherTaskRuns()
     end)
 end
 
+function M.aSourceThatRaisesInTheWindowlessPumpLeavesItRunning()
+    live()
+    withEvents(function()
+        local kind = sdl.registerevents(1)
+        local seen = {}
+        local unroute = sdlruntime.route(kind, kind, function(event)
+            local code = sdl.usercode(event)
+            if code == 1 then
+                error("the source failed", 0)
+            end
+            seen[#seen + 1] = code
+        end)
+        local attachment = sdlruntime.attach()
+        sdl.pushevent(sdl.userevent(kind, 1))
+        sdl.pushevent(sdl.userevent(kind, 2))
+        until_(function()
+            return #seen == 1
+        end, "the pump to drain the event after the one that raised")
+        assert(seen[1] == 2)
+        sdl.pushevent(sdl.userevent(kind, 3))
+        until_(function()
+            return #seen == 2
+        end, "the pump to drain a later event")
+        attachment:detach()
+        unroute()
+    end)
+end
+
 function M.thePumpStopsWhenTheLastSubsystemIsReleased()
     live()
     sdlruntime.acquire(sdl.INIT_EVENTS)

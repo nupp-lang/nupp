@@ -76,9 +76,10 @@ end
 -- `SDL_GAMEPAD_AXIS_LEFT_TRIGGER`: from here up the axes are triggers.
 const FIRST_TRIGGER = 4
 
--- The first and last event type of the gamepad block this provider routes.
+-- The first and last event type this provider routes: the gamepad events it
+-- reads, each one the ABI probe checks.
 const FIRST_EVENT = sdl.EVENT_GAMEPAD_AXIS_MOTION
-const LAST_EVENT = 0x65f
+const LAST_EVENT = sdl.EVENT_GAMEPAD_REMOVED
 
 --- What the provider asks of the pads, by SDL3 device id.
 export record Backend

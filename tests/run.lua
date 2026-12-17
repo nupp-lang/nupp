@@ -2983,6 +2983,9 @@ local PROCESS_ISOLATED = {
     bundlededicatedtest = true,
 
     deriveinternalprovidertest = true,
+    deriveexportprovidertest = true,
+    derivepublicprovidertest = true,
+    deriveexternalprovidertest = true,
 
     -- SDL3 stays mapped in the process once a suite opens it, and the bindings
     -- suite asserts a headless program maps none.
@@ -2990,9 +2993,6 @@ local PROCESS_ISOLATED = {
     sdlgamepadtest = true,
     sdlpumptest = true,
     sdlruntimetest = true,
-    deriveexportprovidertest = true,
-    derivepublicprovidertest = true,
-    deriveexternalprovidertest = true,
 
     derivediagnostictest = true,
     deriveidentitytest = true,

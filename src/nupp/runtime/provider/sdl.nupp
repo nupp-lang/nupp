@@ -160,7 +160,6 @@ export const EVENT_WILL_ENTER_BACKGROUND: integer = 0x103
 export const EVENT_WINDOW_FIRST: integer = 0x202
 export const EVENT_WINDOW_LAST: integer = 0x21a
 export const EVENT_GAMEPAD_AXIS_MOTION: integer = 0x650
-
 export const EVENT_GAMEPAD_BUTTON_DOWN: integer = 0x651
 export const EVENT_GAMEPAD_BUTTON_UP: integer = 0x652
 export const EVENT_GAMEPAD_ADDED: integer = 0x653

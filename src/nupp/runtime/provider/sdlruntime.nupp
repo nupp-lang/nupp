@@ -287,11 +287,14 @@ local child: any = nil
 local childowner: integer? = nil
 
 -- The pump child: drains whenever no frame loop has pumped for an interval.
+-- A source that raises ends only that drain: no program reads the child's
+-- error, and the child must keep running while its handle stays open. The
+-- events still queued go to the next drain.
 local function windowless(): nil
     while true do
         if os.monotonic() - lastframepump >= PUMP_INTERVAL_MS then
             windowlessdrains = windowlessdrains + 1
-            drain()
+            pcall(drain)
         end
         coroutine.sleep(PUMP_INTERVAL_MS)
     end
