@@ -10,7 +10,7 @@ and the [window design](../../design/graphics/graphics-surface/window-design.md)
 describe the window, input, gamepad and audio modules, which are built on
 SDL3. This spec holds the tasks of the device design's
 [device track](../../design/graphics/graphics-surface/device-surface.md#milestones).
-DS-1, DS-2, DS-6 and DS-7 have tasks here. The
+DS-1, DS-2, DS-6 and DS-7's push `Output` have tasks here. The
 [graphics surface](graphics-surface/graphics-surface.md) spec holds the
 GPU design's GG-1 tasks, and neither spec waits on the other.
 
@@ -61,7 +61,7 @@ graph TD
 
 ## Tasks
 
-This list schedules DS-1, DS-2, DS-6 and DS-7 of the device track.
+This list schedules DS-1, DS-2, DS-6 and DS-7's push `Output` of the device track.
 
 **The device track lands early.** It needs only `cdef` FFI, which the
 wgpu-native provider already uses, so none of its tasks depends on
@@ -89,8 +89,9 @@ needs the track before GG-7.
   gamepad and audio designs, and it builds the windowless pump with
   `io.gamepad`. It comes after `device-minimal-window` because the pump's
   test needs the frame loop.
-- DS-7 is the phase `device-audio-output`, the push `Output` of the
-  [audio design](../../design/graphics/graphics-surface/audio-design.md).
+- The phase `device-audio-output` builds DS-7's push `Output`, as the
+  [audio design](../../design/graphics/graphics-surface/audio-design.md)
+  gives it.
   It needs DS-1 and the windowless pump DS-6 builds, and no window, so it
   comes after `device-gamepad`.
 
@@ -103,6 +104,10 @@ These milestones have no tasks yet:
   [Window control](../../design/graphics/graphics-surface/window-design.md#window-control)
   section. DS-5, windowed input, under `io.window` through
   `window.events`.
+- The rest of DS-7, with the API the
+  [audio design](../../design/graphics/graphics-surface/audio-design.md)
+  gives: the native fill function `openNative`, recording, and device
+  enumeration and events.
 
 - [ ] `device-sdl-provisioning` Pin SDL3 and add the Linux provisioning job (**PHASE**)
   - [x] `device-sdl-pin` Pin SDL3 and fetch the upstream Windows and macOS archives

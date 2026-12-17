@@ -198,11 +198,11 @@ owning-heap publication of compiled code hold on the core. Retain
 See the [byte types plan](../../design/runtime/nupp-native-runtime/byte-types.md#design).
 
 Coordinated snapshots include dedicated workers, endpoints, queued messages,
-pending waits, credits and cancellation state. A restore recreates identities
-and routes rather than persisting OS handles. Live device streams follow the
-runtime's external-resource policy; an audio device is not silently
-checkpointable. Reload applies at each worker's safe points under the
-existing reload contract.
+pending waits, browser transport credits and cancellation state. A restore
+recreates identities and routes rather than persisting OS handles. Live
+device streams follow the runtime's external-resource policy; an audio
+device is not silently checkpointable. Reload applies at each worker's safe
+points under the existing reload contract.
 
 A Tecs audio worker built on these channels is a Tecs change, outside this
 spec. The generic library has no audio-specific worker class or command
@@ -274,7 +274,7 @@ graph TD
   - A stress test runs the worker channel contract suite on the core with a collection at every allocation and randomized scheduling, covering queue bounds, moved identity, roots and endpoint teardown.
   - Tests show cancellation at checkpoints and endpoints dropped outside their scope, with the expected close and refusal behavior.
 - [ ] `worker-core-channel-capture` Channel state in checkpoints (**PHASE**)
-  - A checkpoint taken while a channel has queued messages and outstanding credits restores with the same observable channel state: the same messages in order, the same message and byte bounds and the same closed ends.
+  - A checkpoint taken while a channel has queued messages restores with the same observable channel state: the same messages in order, the same message and byte bounds and the same closed ends.
   - A restored endpoint is rebuilt with a new channel identity instead of the old one, and its scope still owns and closes the restored channel.
 - [ ] `worker-core-checkpoints` Worker state in checkpoints (**PHASE**)
   - A coordinated snapshot taken while a dedicated worker has queued messages, a pending wait and a cancellation request restores with the same observable channel and task state.
