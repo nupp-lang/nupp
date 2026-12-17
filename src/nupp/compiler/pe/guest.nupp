@@ -84,9 +84,14 @@ export function context(ev: any, p: any, owner: any, operand: any): any
 
         return graph.position(ev.g, first.line, first.col)
     end
-    ctx.emit = function(node: any, op: string, args: any, kind: string?): integer?
+    ctx.emit = function(node: any, op: string, args: any, kind: string?, mayFault: boolean?): integer?
         return at(node, function(): integer?
-            return builder.emit(b, op, args)
+            local value = builder.emit(b, op, args)
+            if mayFault ~= false and ctx.afterOperation ~= nil and taggedvalues.faultingOperations[op] then
+                ctx.afterOperation(node)
+            end
+
+            return value
         end)
     end
     -- A held value is a builder variable, so a lowering may `write` it and

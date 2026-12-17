@@ -687,7 +687,10 @@ local function terminal(ev: any, entry: any, node: any, reason: string): nil
         profile.keepPack(ctx, node, builder.read(b, entry.value))
         return
     elseif not ev.cleanups.unit then
+        local releasing = ev.cleanups.releasing
+        ev.cleanups.releasing = true
         profile.cleanupRun(ctx, node, entry.plan, builder.read(b, entry.value), reason)
+        ev.cleanups.releasing = releasing
         return
     end
     local sel = builder.select(b, profile.cleanupAllowed(ctx, node, entry.plan))
@@ -767,6 +770,15 @@ local function fail(ev: any, node: any): nil
     unwind(ev, node, "failure")
     ev.cleanups.profile.failure(ev.ctx, node)
     restore(ev, saved)
+end
+
+-- A landed error releases the owners on the failing path.
+local function checkFailure(ev: any, node: any, success: integer): nil
+    local b = ev.b
+    local sel = builder.select(b, success)
+    builder.arm(b, sel, 2)
+    fail(ev, node)
+    builder.join(b, sel)
 end
 
 -- Before the call `node`, which may come back without having taken what it is
@@ -882,10 +894,7 @@ local function afterCall(ev: any, node: any, value: integer?, success: integer):
     if lent ~= nil and builder.reachable(b) then
         askBack(ev, node, lent)
     end
-    local sel = builder.select(b, success)
-    builder.arm(b, sel, 2)
-    fail(ev, node)
-    builder.join(b, sel)
+    checkFailure(ev, node, success)
     if lent == nil then
         return value
     end
@@ -1357,6 +1366,7 @@ export function start(ev: any, profile: any, owner: any, unit: boolean?): nil
         reinits = reinits,
         chosen = chosen,
         drops = drops,
+        releasing = false,
         -- The owners given to a call not yet made, by the call's node.
         lent = {},
         -- The `...` of a generic function that may leave before it hands it
@@ -1400,6 +1410,21 @@ export function start(ev: any, profile: any, owner: any, unit: boolean?): nil
         end
 
         return answer
+    end
+    if not unit then
+        ctx.afterOperation = function(node: any): nil
+            -- Cleanup lowering handles its errors as a chain. The lookups it
+            -- emits here must not build further cleanup edges.
+            if state.releasing then
+                return
+            end
+            for _, entry in ipairs(state.entries) do
+                if liveness(ev, entry) ~= false then
+                    checkFailure(ev, node, profile.cleanupStatus(ctx, node))
+                    return
+                end
+            end
+        end
     end
     ctx.lendOwners = function(node: any, argument: function(integer): integer?, faults: boolean): nil
         lend(ev, node, argument, faults)

@@ -9,6 +9,23 @@ local corelibrary = require("nupp.compiler.vm.corelibrary")
 -- fields), whose calls report ownership moves to it.
 export const cleanupGraphs: {[any]: boolean} = setmetatable({}, {__mode = "k"})
 
+-- These instructions can raise a guest error directly or through a metamethod.
+export const faultingOperations: {
+    [string]: boolean
+} = {
+    GetIdx = true,
+    SetIdx = true,
+    Add = true,
+    Sub = true,
+    Mul = true,
+    Mod = true,
+    Len = true,
+    Lt = true,
+    Le = true,
+    Eq = true,
+    MathFloor = true
+}
+
 -- After a call in a function that owns affine values: when an error landed
 -- here, the failure path destroys the owners and raises it again.
 export function landed(ctx: any, node: any, result: any): any

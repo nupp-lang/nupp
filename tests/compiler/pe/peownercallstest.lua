@@ -568,6 +568,55 @@ function M.aRaiseClosesWhatTheFunctionTook()
     })
 end
 
+function M.aFaultDuringAnOperationClosesLiveOwners()
+    closeOnce({
+        {"index", "local t: any = {} local a = open(1) local b = open(2) local q = t.x.y", "o1 o2 c2 c1 raised"},
+        {"arithmetic", "local t: any = {} local a = open(1) local q = t.x + 1", "o1 c1 raised"},
+        {"negation", "local t: any = {} local a = open(1) local q = -t.x", "o1 c1 raised"},
+        {
+            "interpolation",
+            "local t: any = setmetatable({}, {__tostring = function(): string return fail('display') as any end}) "
+            .. "local a = open(1) return `value ${t}`",
+            "o1 c1 raised"
+        },
+        {
+            "printArguments",
+            "local t: any = setmetatable({}, {__tostring = function(): string return fail('display') as any end}) "
+            .. "local other: any = setmetatable({}, {__tostring = function(): string say('later') return 'text' end}) "
+            .. "local a = open(1) print(t, other)",
+            "o1 c1 raised"
+        },
+        {"modulo", "local zero = yes and 0 or 1 local a = open(1) local q = 1 % zero", "o1 c1 raised"},
+        {
+            "unsignedDivision",
+            "local zero = yes and 0ULL or 1ULL local a = open(1) local q = 1ULL // zero",
+            "o1 c1 raised"
+        },
+        {"write", "local t: any = {} local a = open(1) t.x.y = 2", "o1 c1 raised"},
+        {"length", "local t: any = {} local a = open(1) local q = #t.x", "o1 c1 raised"},
+        {
+            "takingParameter",
+            "local t: any = {} local function g(takes a: affine(H, close)): any "
+            .. "local q = t.x.y own.drop(a) return q end "
+            .. "say((pcall(g, open(1))))",
+            "o1 c1 false"
+        },
+        {
+            "indexerRaises",
+            "local t: any = setmetatable({}, {__index = function(): integer return fail('index') end}) "
+            .. "local function g(): any local a = open(1) return t.x end "
+            .. "say(xpcall(g, handler))",
+            "o1 h c1 false handled index"
+        },
+        {
+            "handlerRunsBeforeCleanup",
+            "local t: any = {} local function g(): any local a = open(1) return t.x.y end "
+            .. "say((xpcall(g, handler)))",
+            "o1 h c1 false"
+        }
+    })
+end
+
 -- A record whose fields own closes those its taker has not moved out.
 function M.aRaiseClosesTheFieldsTheFunctionStillHolds()
     local pair = "local p = Pair(a = open(1), b = open(2)) "

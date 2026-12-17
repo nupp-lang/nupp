@@ -364,7 +364,8 @@ local function unsignedDivision(ctx: any, node: any, operation: string): integer
     local wide = ctx.emit(node, "Lt", {divisor, integerConstant(ctx, node, "0")}, "tagged") as integer
     local short = below(dividend, divisor)
     local half = bits(ctx, node, "SHR", dividend, one)
-    local estimate = bits(ctx, node, "SHL", bits(ctx, node, "FLOOR_DIVIDE", half, divisor), one)
+    local divided = taggedvalues.landed(ctx, node, bits(ctx, node, "FLOOR_DIVIDE", half, divisor)) as integer
+    local estimate = bits(ctx, node, "SHL", divided, one)
     local product = ctx.emit(node, "Mul", {estimate, divisor}, "tagged") as integer
     local exact = below(ctx.emit(node, "Sub", {dividend, product}, "tagged") as integer, divisor)
     local next = ctx.emit(node, "Add", {estimate, one}, "tagged") as integer
@@ -432,7 +433,11 @@ local function ordinaryBinary(ctx: any, node: any, expected: string?): integer?
         end
         local action = ctx.emit(node, "K", {pool(ctx, "int64", tostring(setBits[operation] as integer))}, "tagged")
 
-        return ctx.emit(node, "LibCall", {corelibrary.id("SET_BITWISE"), action, operands[1], operands[2]}, "tagged")
+        return taggedvalues.landed(
+            ctx,
+            node,
+            ctx.emit(node, "LibCall", {corelibrary.id("SET_BITWISE"), action, operands[1], operands[2]}, "tagged")
+        )
     end
     if node.fixedArithmetic then
         return scalar(ctx, node, node.fixedArithmetic, {node.lhs, node.rhs})
