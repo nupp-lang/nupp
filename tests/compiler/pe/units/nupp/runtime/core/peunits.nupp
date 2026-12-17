@@ -840,6 +840,42 @@ export function fieldInLoop(pair: Pair*, count: uint64): uint64
     end
 end
 
+local function parity(word: uint64): uint64
+    return word & 1ULL
+end
+
+-- A loop whose inputs are all known, which the evaluator runs as it builds the
+-- unit until the loop tests what a call answered, and then leaves a loop. The
+-- second holds such a loop in another.
+export function probedLoop(): uint64
+    local at = 0ULL
+    while at < 4ULL do
+        if parity(at) == at + 2ULL then
+            return at
+        end
+        at = at + 1ULL
+    end
+
+    return 9ULL
+end
+
+export function probedLoops(): uint64
+    local found = 0ULL
+    local row = 0ULL
+    while row < 3ULL do
+        local at = 0ULL
+        while at < 2ULL do
+            if parity(row * 2ULL + at) == at then
+                found = found + 1ULL
+            end
+            at = at + 1ULL
+        end
+        row = row + 1ULL
+    end
+
+    return found
+end
+
 -- Handlers: units of the handler ABI, which take the six handler arguments
 -- and end in a transfer. One reads its instruction's opcode and calls a
 -- function that may fail, fails, enters code at an address or dispatches

@@ -1458,6 +1458,11 @@ return imported]],
     test.eq(#loads, 1)
     test.eq(g.positions[loads[1].pos].line, 2)
     test.eq(g.constants[loads[1].args[1] + 1].value, "lexical_dependency")
+    -- The operation names the module: a profile without strings takes no
+    -- constant of the name as a value.
+    for _, constant in ipairs(operations(g, "K")) do
+        test.ne(g.constants[constant.args[1] + 1].value, "lexical_dependency")
+    end
     test.eq(g.blocks[1].term.value, loads[1].dst)
     site.target = 0
     refuses(
