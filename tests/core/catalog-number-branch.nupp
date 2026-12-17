@@ -1,8 +1,9 @@
 module nupp.core.catalognumberbranch
 
-local function choose(): boolean
-    if 1.5 < 2.0 then
-        if -0.0 < 0.0 then
+-- The operands are arguments, so each comparison is made as the guest runs.
+local function choose(a: number, b: number, below: number, zero: number): boolean
+    if a < b then
+        if below < zero then
             return false
         else
             return true
@@ -14,4 +15,4 @@ end
 
 -- Graph profiles before version 8 have no tables to export from, so the
 -- module value is the result itself.
-export = choose()
+export = choose(1.5, 2.0, -0.0, 0.0)

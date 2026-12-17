@@ -92,6 +92,8 @@ local FIXTURE_ROOTS = {
     "fieldPastTest",
     "fieldPastTwoTests",
     "fieldInLoop",
+    "probedLoop",
+    "probedLoops",
     "stepped"
 }
 
@@ -1080,6 +1082,57 @@ function M.aPointerAFieldHoldsIsReadPastTheBlockThatLoadsIt()
     end
     evaluated(r, "nupp.runtime.vm.heap.retire")
     evaluated(r, "nupp.runtime.vm.heap.recycle")
+end
+
+-- A loop whose inputs are all known, but whose test is a call's answer, makes each
+-- call its source makes, in order, and no other.
+function M.aLoopOfKnownInputsCanTestWhatACallAnswers()
+    local r = runtime()
+
+    local function run(name, probe)
+        local asked = {}
+        local result = oracle.run(
+            fixture(r, name),
+            {},
+            {bytes = table.move(image, 1, BYTES, 1, {}), stackBase = STACK},
+            {
+                call = function(_, _, passed)
+                    asked[#asked + 1] = tostring(passed[1])
+
+                    return oracle.OK, probe(passed[1]), 0
+                end
+            },
+            1000
+        )
+        test.eq(oracle.OK, result.status)
+
+        return result.word .. " after " .. table.concat(asked, " ")
+    end
+
+    test.eq(
+        run("probedLoop", function()
+            return 4
+        end),
+        "2 after 0 1 2"
+    )
+    test.eq(
+        run("probedLoop", function()
+            return 7
+        end),
+        "9 after 0 1 2 3"
+    )
+    test.eq(
+        run("probedLoops", function(word)
+            return word & 1
+        end),
+        "6 after 0 1 2 3 4 5"
+    )
+    test.eq(
+        run("probedLoops", function()
+            return 1
+        end),
+        "3 after 0 1 2 3 4 5"
+    )
 end
 
 -- The memory `memory` with `bytes` at address `at`.

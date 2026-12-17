@@ -787,9 +787,24 @@ end
 -- A reference interpreter for the derived instructions, with Lua 5.5 numeric
 -- semantics from the host. It checks the frontend's control flow and the
 -- executable derivation, not the native handlers, which the native proof runs.
+-- It starts at the program's entry and follows its calls. It answers the
+-- program's value and how many jumps went backwards.
 local function interpret(result)
-    local fn = result.functions[#result.functions]
-    local constants, regs, pc, steps = fn.constants, {}, 1, 0
+    local steps, turns = 0, 0
+    local fn, constants, regs, pc = nil, nil, nil, 1
+    local callers = {}
+
+    local function enter(index, arguments)
+        fn = result.functions[index + 1]
+        constants, regs, pc = fn.constants, arguments, 1
+    end
+
+    local function jump(offset)
+        if offset < 0 then
+            turns = turns + 1
+        end
+        pc = pc + offset
+    end
 
     local function constant(index)
         local c = constants[index + 1]
@@ -824,6 +839,7 @@ local function interpret(result)
         return c.kind == "true"
     end
 
+    enter(result.entry, {})
     while true do
         steps = steps + 1
         assert(steps < 100000, "interpreted program does not finish")
@@ -867,17 +883,36 @@ local function interpret(result)
             test.eq(ins[3], require("nupp.compiler.vm.corelibrary").id("ERROR"))
             error(regs[ins[4] + 1], 0)
         elseif op == "Jmp" then
-            pc = pc + ins[2]
+            jump(ins[2])
         elseif op == "JmpIf" then
             if regs[ins[2]] then
-                pc = pc + ins[3]
+                jump(ins[3])
             end
         elseif op == "JmpIfNot" then
             if not regs[ins[2]] then
-                pc = pc + ins[3]
+                jump(ins[3])
             end
+        elseif op == "NewClosure" then
+            test.eq(ins[5], 0, "the reference interpreter has no captures")
+            regs[ins[2]] = {owner = ins[3]}
+        elseif op == "CallK" then
+            -- The window holds the callee, then its arguments. Its one answer
+            -- goes where the first argument was.
+            local base, arguments = ins[4], {}
+            test.eq(regs[base].owner, ins[2])
+            for index = 1, ins[5] do
+                arguments[index] = regs[base + index]
+            end
+            callers[#callers + 1] = {fn = fn, regs = regs, pc = pc, answer = base + 1}
+            enter(ins[2], arguments)
         elseif op == "Ret" then
-            return regs[ins[2]]
+            local value, caller = regs[ins[2]], table.remove(callers)
+            if caller == nil then
+                return value, turns
+            end
+            fn, regs, pc = caller.fn, caller.regs, caller.pc
+            constants = fn.constants
+            regs[caller.answer] = value
         else
             error("reference interpreter: unexpected " .. op)
         end
@@ -1056,7 +1091,9 @@ function M.nativeNumericFixturesInterpretToTheirLuaResults()
         local file = assert(io.open(path, "rb"))
         local source = file:read("*a")
         file:close()
-        same(interpret(numericProgram(source, path)), expected)
+        local value, turns = interpret(numericProgram(source, path))
+        same(value, expected)
+        assert(turns > 0, "the loops of catalog-numeric-" .. name .. " did not run")
     end
 end
 

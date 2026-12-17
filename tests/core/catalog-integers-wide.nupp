@@ -1,6 +1,9 @@
 module nupp.core.catalogintegerswide
 
-local x = 100000000 * 100000000
+-- A factor the compiler does not know, so the first multiplication runs. Its
+-- line is the one the allocation profile's check names.
+local factor = tonumber("100000000") as integer
+local x = factor * factor
 local y = x * 3 + 7
 local wrapped = x * x
 local z = (y + wrapped % 1000) % 1000003

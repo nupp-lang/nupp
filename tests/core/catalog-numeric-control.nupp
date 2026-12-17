@@ -1,54 +1,61 @@
 module nupp.core.catalognumericcontrol
 
-local nested = 0
-for i = 1, 5 do
-    for j = 1, 5 do
-        if j > i then
+-- The module calls `count` with the loops' bounds: a call is made as the guest runs,
+-- so the compiler cannot run its loops and leave only their answer.
+local function count(five: integer, zero: number): number
+    local nested = 0
+    for i = 1, five do
+        for j = 1, 5 do
+            if j > i then
+                break
+            end
+            nested = nested + j
+        end
+    end
+    local skipped = 0
+    for i = 1, five * 2 do
+        if i % 3 == 0 then
+            continue
+        end
+        skipped = skipped + i
+    end
+    local odd = 0
+    local k = 0
+    while k < five * 2 do
+        k = k + 1
+        if k % 2 == 0 then
+            continue
+        end
+        odd = odd + k
+    end
+    local doubled = 0
+    local n = 0
+    repeat
+        local d = n * 2
+        doubled = doubled + d
+        n = n + 1
+    until d >= five + 3
+    local stopped = 0
+    while true do
+        stopped = stopped + 3
+        if stopped > five * 2 then
             break
         end
-        nested = nested + j
     end
-end
-local skipped = 0
-for i = 1, 10 do
-    if i % 3 == 0 then
-        continue
+    local same = 0
+    if five == 5.0 then
+        same = same + 1
     end
-    skipped = skipped + i
-end
-local odd = 0
-local k = 0
-while k < 10 do
-    k = k + 1
-    if k % 2 == 0 then
-        continue
+    if zero == -zero then
+        same = same + 2
     end
-    odd = odd + k
-end
-local doubled = 0
-local n = 0
-repeat
-    local d = n * 2
-    doubled = doubled + d
-    n = n + 1
-until d >= 8
-local stopped = 0
-while true do
-    stopped = stopped + 3
-    if stopped > 10 then
-        break
+    if five == 2 then
+        same = same + 4
     end
+
+    return (((nested * 100 + skipped) * 100 + odd) * 100 + doubled) * 1000 + stopped * 10 + same
 end
-local same = 0
-if 3 == 3.0 then
-    same = same + 1
-end
-if 0.0 == -0.0 then
-    same = same + 2
-end
-if 1 == 2 then
-    same = same + 4
-end
+
 -- Graph profiles before version 8 have no tables to export from, so the
 -- module value is the result itself.
-export = (((nested * 100 + skipped) * 100 + odd) * 100 + doubled) * 1000 + stopped * 10 + same
+export = count(5, 0.0)

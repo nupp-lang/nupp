@@ -2456,7 +2456,11 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         return refuse(ev, e, "call whose arguments are not one value each")
     end
     for i, arg in ipairs(exprs) do
-        prepared[arg] = lift(ev, e, args[i])
+        -- A static `require` names its module in the operation itself, so its
+        -- argument has no value of its own unless the profile asks for one.
+        if node.runtimeLoader ~= "require" or not isKnown(args[i]) then
+            prepared[arg] = lift(ev, e, args[i])
+        end
     end
     -- The callee is read after its arguments here, which no checked program
     -- can tell: it is a declaration the module never reassigns.
@@ -3762,8 +3766,9 @@ local function conditional(ev: any, s: any): nil
     local loops = frame(ev).loops
     if #loops > 0 and loops[#loops].static then
         -- Every input is known and the test is not: a fold in it raises, so
-        -- the operation is left to raise as it runs.
-        assert(ev.tagged, "an unknown test where every input is known")
+        -- the operation is left to raise as it runs, or a native unit tests
+        -- what a call answered, which no input decides.
+        assert(ev.tagged or ev.options.rolled ~= nil, "an unknown test where every input is known")
         rollBack(ev, loops[#loops].statement)
     end
     local sel = builder.select(b, test)
@@ -4293,7 +4298,7 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
     end
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.nullTests, ev.writtenNots = {}, {}
-    ev.rolled, ev.planned, ev.regions = {}, {}, {}
+    ev.rolled, ev.planned, ev.regions = options.rolled or {}, {}, {}
     ev.wanted, ev.unvalued = {}, {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
