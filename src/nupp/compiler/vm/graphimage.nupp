@@ -4,10 +4,9 @@ const assert2 = require("assert")
 
 --- The graph image: every function's graph with its constants, source positions,
 --- certificates and region tree, beside the image's shapes, modules, extension
---- declarations and entry. No bytecode: the runtime derives its instruction stream when
---- it loads the image. The format is versioned and little-endian; every count is a
---- 32-bit word, every id is zero-based, and NONE is the all-ones word. The runtime's
---- graph decoder and this writer must move together.
+--- declarations and entry, with the `gpu` block of a graph that has one. The format is
+--- versioned and little-endian; every count is a 32-bit word, every id is zero-based,
+--- and NONE is the all-ones word. No build writes one and no runtime reads one.
 local G = require("nupp.compiler.vm.graph")
 
 export const MAGIC = "NUPPGRAF"
@@ -15,7 +14,9 @@ export const VERSION = 5
 
 export const NONE = 4294967295
 
-export const termKinds = {jump = 0, branch = 1, switch = 2, ["return"] = 3, raise = 4, park = 5, returns = 6}
+-- The kinds 2 and 4 to 6 are reserved, as are a terminator's constant and
+-- count words: version 5 gave them to terminators a graph no longer has.
+export const termKinds = {jump = 0, branch = 1, ["return"] = 3}
 export const regionKinds = {body = 0, loop = 1, ["then"] = 2, ["else"] = 3}
 export const constantKinds = {
     ["nil"] = 0,
@@ -34,9 +35,7 @@ local two32 = 4294967296
 
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local varint = imagebytes.varint
-export const wideBytes = imagebytes.widebytes
-export const wideTextBytes = imagebytes.widetextbytes
-export const floatBytes = imagebytes.floatbytes
+local floatBytes = imagebytes.floatbytes
 
 --- A word as the image stores it: shifted by one so NONE is a single zero
 --- byte, then seven bits per byte, low bits first, the high bit marking
@@ -58,7 +57,6 @@ local NONE_BYTE = string.char(0)
 --- once it is added, so a lowering can encode as it converts.
 export function encoder(): any
     local strings, stringIndex, nstrings = {}, {}, 0
-    local wides, wideIndex, nwides = {}, {}, 0
     local floats, floatIndex, nfloats = {}, {}, 0
 
     local function str(s: string): integer
@@ -67,19 +65,6 @@ export function encoder(): any
             at = nstrings
             nstrings = nstrings + 1
             strings[nstrings], stringIndex[s] = s, at
-        end
-
-        return at
-    end
-
-    local function wide(given: number | string): integer
-        -- The lowering spells wide immediates as text, exact past 2^53.
-        local bytes = type(given) == "string" and wideTextBytes(given as string) or wideBytes(given as number)
-        local at = wideIndex[bytes]
-        if at == nil then
-            at = nwides
-            nwides = nwides + 1
-            wides[nwides], wideIndex[bytes] = bytes, at
         end
 
         return at
@@ -198,12 +183,6 @@ export function encoder(): any
                 local letter, arg = argClasses[argAt], args[argAt]
                 if G.classes[letter] then
                     word(register(arg))
-                elseif letter == "L" then
-                    word(wide(arg))
-                elseif letter == "D" then
-                    word(float(arg))
-                elseif letter == "s" then
-                    word(str(type(arg) == "string" and arg or tostring(arg)))
                 else
                     word(arg)
                 end
@@ -221,8 +200,8 @@ export function encoder(): any
     end
 
     --- Encodes verified graph `g` as the image's next function.
-    --- @raises string when the graph does not verify, a wide literal is not
-    --- an exact integer, or a region annotation does not describe its graph.
+    --- @raises string when the graph does not verify or a region annotation
+    --- does not describe it.
     local function add(g: any): nil
         assert2(g.native == nil, "native-system graphs cannot be encoded as VM images")
         -- V5 has fixed operand lists and no capture-layout catalog. Refuse
@@ -275,8 +254,8 @@ export function encoder(): any
             local t = b.term
             word((assert2(termKinds[t.kind], "unknown terminator")))
             word(t.value and t.value - 1 or NONE)
-            word(t.constant or NONE)
-            word(t.count or NONE)
+            word(NONE)
+            word(NONE)
             local edges = t.edges
             word(#edges)
             for ei = 1, #edges do
@@ -366,10 +345,8 @@ export function encoder(): any
             parts[#parts + 1] = varint(#strings[i])
             parts[#parts + 1] = strings[i]
         end
-        parts[#parts + 1] = varint(nwides)
-        for i = 1, nwides do
-            parts[#parts + 1] = wides[i]
-        end
+        -- The pool of wide immediates, which no operation has.
+        parts[#parts + 1] = varint(0)
         parts[#parts + 1] = varint(nfloats)
         for i = 1, nfloats do
             parts[#parts + 1] = floats[i]
@@ -385,8 +362,8 @@ end
 
 --- Encodes an image whose graphs are `functions`, beside the optional
 --- `shapes`, `modules`, `extensions` and `entry`.
---- @raises string when a graph does not verify, a wide literal is not an
---- exact integer, or a region annotation does not describe its graph.
+--- @raises string when a graph does not verify or a region annotation does
+--- not describe it.
 export function encode(img: any): string
     local session = encoder()
     for _, g in ipairs(img.functions) do

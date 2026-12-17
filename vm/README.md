@@ -20,4 +20,3 @@ The rest of the runtime is elsewhere:
 | `src/nupp/runtime/vm` | the heap, collector, value layout and the declarations the runtime is checked against |
 | `src/nupp/runtime/core` | the native core: image loading, the interpreter step function, guest services and foreign calls |
 | `native/corebridge`, `native/corec` | the C startup transport and platform calls |
-| `native/opcodes.table` | the opcode table, held equal to the compiler's by `tests/vmopcodetabletest.lua` |

@@ -31,9 +31,16 @@ local NATIVE = {
 }
 
 local ARITHMETIC = {["+"] = "IAdd", ["-"] = "ISub", ["*"] = "NativeIMul"}
--- A guest graph is never run, only encoded, so its stand-in for a product
--- need only be an integer operation.
-local GUEST = {["+"] = "IAdd", ["-"] = "ISub", ["*"] = "IAnd", ["<"] = "ICmpLt"}
+local GUEST = {["+"] = "Add", ["-"] = "Sub", ["*"] = "Mul", ["<"] = "Lt"}
+
+-- The numbers a guest graph's programs name, as its constant pool.
+local function number(g, value)
+    local constants = g.constants
+    constants[#constants + 1] = {kind = "num", value = value}
+
+    return {#constants - 1}
+end
+
 local FOLD = {
     ["+"] = function(a, b)
         return a + b
@@ -74,8 +81,8 @@ local function compile(program, nparams, options)
     for i = 1, nparams do
         kinds[i] = "int64"
     end
-    -- A guest graph, for the graph image: every value is an integer register
-    -- and nothing is known, so a constant or parameter is an instruction.
+    -- A guest graph, for the graph image: every value is tagged and nothing
+    -- is known, so a constant or parameter is an instruction.
     local guest = options.guest
     local g = guest and graph.new(0) or graph.newNative(kinds, options.result or "int64", "leaf")
     if guest then
@@ -95,7 +102,7 @@ local function compile(program, nparams, options)
     eval = function(e)
         local tag = e[1]
         if guest and (tag == "k" or tag == "p") then
-            return builder.emit(b, "IK", {tag == "k" and e[2] or 7 * e[2]})
+            return builder.emit(b, "K", number(g, tag == "k" and e[2] or 7 * e[2]))
         elseif tag == "k" then
             return K(e[2])
         elseif tag == "p" then
@@ -189,7 +196,7 @@ local function compile(program, nparams, options)
         if options.result == "nil" then
             builder.ret(b, nil)
         elseif guest then
-            builder.ret(b, builder.emit(b, "IK", {0}))
+            builder.ret(b, builder.emit(b, "K", number(g, 0)))
         else
             builder.ret(b, lift(K(0)))
         end
@@ -566,8 +573,8 @@ local function consumers(g)
             test(lp ~= nil and walked.kinds[i - 1] == "edge", kind .. " names its loop after the edge")
             local target = walked.edges[i - 1].target
             test.eq(target, kind == "break" and r.merges[lp] or r.continues[lp])
-        elseif kind == "return" or kind == "raise" then
-            test(b.term.kind == kind or kind == "return" and b.term.kind == "returns")
+        elseif kind == "return" then
+            test.eq(b.term.kind, kind)
         end
     end
 
@@ -722,21 +729,21 @@ function M.structuredLoopsAndSelectionsWalkForTheGpuConsumer()
 end
 
 function M.guestGraphsEncodeThroughTheGraphImage()
-    -- A guest graph, with its own value classes: a counted loop over integer
-    -- registers, built with no known values at all.
+    -- A guest graph, whose values are tagged: a counted loop built with no
+    -- known values at all.
     local g = graph.new(0)
     g.name = "counted"
     local b = builder.new(g)
-    builder.write(b, 1, builder.emit(b, "IK", {0}))
-    builder.write(b, 2, builder.emit(b, "IK", {0}))
-    local limit = builder.emit(b, "IK", {10})
+    builder.write(b, 1, builder.emit(b, "K", number(g, 0)))
+    builder.write(b, 2, builder.emit(b, "K", number(g, 0)))
+    local limit = builder.emit(b, "K", number(g, 10))
     local lp = builder.loop(b)
-    builder.test(b, lp, builder.emit(b, "ICmpLt", {builder.read(b, 1), limit}))
-    local one = builder.emit(b, "IK", {1})
-    builder.write(b, 1, builder.emit(b, "IAdd", {builder.read(b, 1), one}))
-    local sel = builder.select(b, builder.emit(b, "ICmpLt", {builder.read(b, 1), builder.emit(b, "IK", {5})}))
+    builder.test(b, lp, builder.emit(b, "Lt", {builder.read(b, 1), limit}))
+    local one = builder.emit(b, "K", number(g, 1))
+    builder.write(b, 1, builder.emit(b, "Add", {builder.read(b, 1), one}))
+    local sel = builder.select(b, builder.emit(b, "Lt", {builder.read(b, 1), builder.emit(b, "K", number(g, 5))}))
     builder.arm(b, sel, 1)
-    builder.write(b, 2, builder.emit(b, "IAdd", {builder.read(b, 2), builder.read(b, 1)}))
+    builder.write(b, 2, builder.emit(b, "Add", {builder.read(b, 2), builder.read(b, 1)}))
     builder.join(b, sel)
     builder.endLoop(b, lp)
     builder.ret(b, builder.read(b, 2))

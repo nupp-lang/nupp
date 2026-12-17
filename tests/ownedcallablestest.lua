@@ -23,7 +23,7 @@ local function compiler()
             "graphcalls",
             "graphverify",
             "graphprune",
-            "graphimage",
+            "imagebytes",
             "indexedaccess",
             "programgraph",
             "functioncleanup",

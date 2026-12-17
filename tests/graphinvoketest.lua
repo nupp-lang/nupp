@@ -301,8 +301,12 @@ function M.checkedCallArityCannotBeForgedTogetherWithSSAInputs()
 end
 
 function M.typedLanesAndAdditionalTerminatorPayloadsRefuse()
+    -- An untagged value reaches a block only as its parameter.
     local g, entry = fixture()
-    entry.term.args[1] = graph.emit(g, entry, "IK", {7})
+    local untagged = graph.block(g)
+    untagged.params = {graph.value(g, "i")}
+    untagged.term, entry.term = entry.term, {kind = "return", edges = {}}
+    untagged.term.args[1] = untagged.params[1]
     refuses(
         function()
             graph.verify(g)
@@ -444,7 +448,8 @@ function M.aSelfCallIsCheckedThroughItsOwnersSignature()
     assert(contract.callSignature == call.calleeType and #contract.signature.rets == 2)
 end
 
-function M.nativeGraphsAndFrozenConsumersExplicitlyRefuse()
+-- base-passes: the remaining consumers keep their refusals.
+function M.nativeGraphsTheImageAndTheGpuWalkRefuseAnInvoke()
     local g, entry = fixture()
     local native = graph.newNative({"voidptr", "voidptr", "voidptr"}, "uint64", "leaf")
     native.blocks = g.blocks
@@ -456,12 +461,6 @@ function M.nativeGraphsAndFrozenConsumersExplicitlyRefuse()
     )
     local original, result = entry.term, entry.term.result
     entry.term.contract = nil -- The unsupported form must fail before generic validation.
-    refuses(
-        function()
-            graph.lower(g)
-        end,
-        "invoke requires final-core call lowering"
-    )
     refuses(
         function()
             image.encode({functions = {g}})

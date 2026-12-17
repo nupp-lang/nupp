@@ -1,6 +1,6 @@
 local G = require("nupp.compiler.vm.graph")
 local image = require("nupp.compiler.vm.graphimage")
-local graphemit = require("nupp.compiler.vm.graphemit")
+local imagebytes = require("nupp.compiler.vm.imagebytes")
 local helpercontract = require("nupp.compiler.vm.helpercontract")
 local framecontract = require("nupp.compiler.vm.framecontract")
 local M = {}
@@ -32,31 +32,6 @@ local function rejects(call, message)
     if message then
         assert(tostring(problem):find(message, 1, true), tostring(problem))
     end
-end
-
-function M.imageAndListingConsumeVerifiedGraphsOnly()
-    local g = G.new(0)
-    g.name = "graphOnly"
-    G.block(g).term = {kind = "return", edges = {}}
-    local seen = 0
-    local encoded = graphemit.image({g}, {shapes = {}, modules = {}}, function(value)
-        assert(value == g)
-        seen = seen + 1
-    end)
-    assert(seen == 1 and encoded == image.encode({functions = {g}}))
-    local listing = graphemit.listing({name = g.name, id = 0, nparams = 0}, g)
-    assert(#listing.instructions == 1 and listing.instructions[1].op == "RetNil")
-    local invalidSeen = false
-    rejects(function()
-        graphemit.image({{graph = g}}, {shapes = {}, modules = {}}, function()
-            invalidSeen = true
-        end)
-    end)
-    assert(not invalidSeen)
-    rejects(function()
-        graphemit.listing({name = g.name}, {blocks = {{code = {}, term = {kind = "return"}}}})
-    end)
-    assert(image.encoder().addRegisters == nil)
 end
 
 function M.floatingConstantPoolsPreserveSignedZero()
@@ -97,8 +72,8 @@ function M.floatingConstantPoolsPreserveSignedZero()
     local wides = varint()
     offset = offset + wides * 8
     assert(varint() == 2, "floating constants lost zero sign or failed to intern")
-    assert(encoded:sub(offset, offset + 7) == image.floatBytes(positive))
-    assert(encoded:sub(offset + 8, offset + 15) == image.floatBytes(negative))
+    assert(encoded:sub(offset, offset + 7) == imagebytes.floatbytes(positive))
+    assert(encoded:sub(offset + 8, offset + 15) == imagebytes.floatbytes(negative))
 end
 
 function M.nativeLeafGraphsRetainExactKindsContractsAndPositions()
@@ -333,23 +308,18 @@ function M.nativeDispatchRequiresTheEntryFrameWindowsAndContext()
     )
 end
 
-function M.nativeGraphsCannotDeriveOrSerializeAsGuestInstructions()
+-- base-passes: the encoder and the verifier keep their refusals.
+function M.nativeGraphsCannotSerializeAsGuestGraphs()
     local g, b = fresh()
     dispatch(b)
     G.verify(g)
-    rejects(
-        function()
-            G.lower(g)
-        end,
-        "native graph requires machine emission"
-    )
     rejects(
         function()
             image.encoder().add(g)
         end,
         "native-system graphs cannot be encoded"
     )
-    -- A guest graph cannot smuggle a systems operation into its VM derivation.
+    -- A guest graph cannot smuggle a systems operation in.
     g = G.new(0)
     b = G.block(g)
     G.emit(g, b, "NativeConstant", {"1"})
