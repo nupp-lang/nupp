@@ -573,6 +573,19 @@ function M.aFaultDuringAnOperationClosesLiveOwners()
         {"index", "local t: any = {} local a = open(1) local b = open(2) local q = t.x.y", "o1 o2 c2 c1 raised"},
         {"arithmetic", "local t: any = {} local a = open(1) local q = t.x + 1", "o1 c1 raised"},
         {"negation", "local t: any = {} local a = open(1) local q = -t.x", "o1 c1 raised"},
+        {
+            "interpolation",
+            "local t: any = setmetatable({}, {__tostring = function(): string return fail('display') as any end}) "
+            .. "local a = open(1) return `value ${t}`",
+            "o1 c1 raised"
+        },
+        {
+            "printArguments",
+            "local t: any = setmetatable({}, {__tostring = function(): string return fail('display') as any end}) "
+            .. "local other: any = setmetatable({}, {__tostring = function(): string say('later') return 'text' end}) "
+            .. "local a = open(1) print(t, other)",
+            "o1 c1 raised"
+        },
         {"modulo", "local zero = yes and 0 or 1 local a = open(1) local q = 1 % zero", "o1 c1 raised"},
         {
             "unsignedDivision",

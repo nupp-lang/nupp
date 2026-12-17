@@ -1024,7 +1024,9 @@ export function valuespack(ctx: any, node: any, exprs: any, texts: boolean?, pac
         unsignedtexts(ctx, fixed, operands)
         for index, operand in ipairs(operands) do
             if not unsignedword(fixed[index]) and mayhavemeta(fixed[index].inferredType) then
-                operands[index] = ctx.emit(node, "LibCall", {corelibrary.id("TOSTRING"), operand}, "tagged")
+                operands[
+                    index
+                ] = landed(ctx, node, ctx.emit(node, "LibCall", {corelibrary.id("TOSTRING"), operand}, "tagged"))
             end
         end
     end
@@ -1034,7 +1036,7 @@ export function valuespack(ctx: any, node: any, exprs: any, texts: boolean?, pac
     local pack = ctx.emit(node, "NewTable", {}, "tagged")
     for index, operand in ipairs(operands) do
         local key = ctx.emit(node, "K", {pool(ctx, "int64", tostring(index))}, "tagged")
-        ctx.emit(node, "SetIdx", {pack, key, operand}, nil)
+        ctx.emit(node, "SetIdx", {pack, key, operand}, nil, false)
     end
     if tail then
         local held = ctx.hold(pack)
@@ -1058,7 +1060,7 @@ export function valuespack(ctx: any, node: any, exprs: any, texts: boolean?, pac
     else
         local zero = ctx.emit(node, "K", {pool(ctx, "int64", "0")}, "tagged")
         local count = ctx.emit(node, "K", {pool(ctx, "int64", tostring(#operands))}, "tagged")
-        ctx.emit(node, "SetIdx", {pack, zero, count}, nil)
+        ctx.emit(node, "SetIdx", {pack, zero, count}, nil, false)
     end
 
     return pack

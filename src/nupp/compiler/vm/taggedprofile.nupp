@@ -1508,8 +1508,9 @@ export function hooks(keepRecords: boolean?): any
         end
         local record = ctx.emit(node, "NewTable", {}, "tagged")
         local block, allocation = ctx.block, #ctx.block.op
+        -- These writes use checked keys on a fresh table before it has a metatable.
         for index, value in ipairs(values) do
-            ctx.emit(node, "SetIdx", {record, taggedvalues.slotKey(ctx, node, origin, slots[index]), value}, nil)
+            ctx.emit(node, "SetIdx", {record, taggedvalues.slotKey(ctx, node, origin, slots[index]), value}, nil, false)
         end
         local held = ctx.hold(record)
         ctx.emit(
@@ -1574,10 +1575,12 @@ export function hooks(keepRecords: boolean?): any
         local member = node.overloadMember or node.name.text
         local key = ctx.emit(node, "K", {pool(ctx, "str", member)}, "tagged")
 
+        local block = ctx.block
+        local at = #block.op + 1
         local value = ctx.emit(node, "GetIdx", {object, key}, "tagged")
         local origin = slot and recordOrigin(node.obj.inferredType)
         if origin and member == node.name.text then
-            recordfacts.access(ctx.g, ctx.block, #ctx.block.op, origin, member, false, node.inferredType)
+            recordfacts.access(ctx.g, block, at, origin, member, false, node.inferredType)
         end
 
         return value as integer
@@ -1658,17 +1661,12 @@ export function hooks(keepRecords: boolean?): any
             return
         end
         need(indexedaccess.write(node) == nil, "indexed span lacks its issued setter")
-        ctx.emit(node, "SetIdx", {receiver, ctx.readHeld(target.heldIndex), value}, nil)
+        local key = ctx.readHeld(target.heldIndex)
+        local block = ctx.block
+        local at = #block.op + 1
+        ctx.emit(node, "SetIdx", {receiver, key, value}, nil)
         if target.recordOrigin then
-            recordfacts.access(
-                ctx.g,
-                ctx.block,
-                #ctx.block.op,
-                target.recordOrigin,
-                target.recordName,
-                true,
-                target.valueType
-            )
+            recordfacts.access(ctx.g, block, at, target.recordOrigin, target.recordName, true, target.valueType)
         end
     end
 
@@ -2056,7 +2054,11 @@ export function hooks(keepRecords: boolean?): any
                 held = ctx.hold(value)
                 return
             end
-            local joined = ctx.emit(node, "LibCall", {corelibrary.id("CONCAT2"), ctx.readHeld(held), value}, "tagged")
+            local joined = landed(
+                ctx,
+                node,
+                ctx.emit(node, "LibCall", {corelibrary.id("CONCAT2"), ctx.readHeld(held), value}, "tagged")
+            )
             ctx.release(held)
             held = ctx.hold(joined)
         end
@@ -2085,7 +2087,13 @@ export function hooks(keepRecords: boolean?): any
                 if typeKind(child.inferredType) == "uint64" then
                     join(taggedcalls.unsignedtext(ctx, child, value))
                 else
-                    join(ctx.emit(child, "LibCall", {corelibrary.id("TOSTRING"), value}, "tagged") as integer)
+                    join(
+                        landed(
+                            ctx,
+                            child,
+                            ctx.emit(child, "LibCall", {corelibrary.id("TOSTRING"), value}, "tagged")
+                        ) as integer
+                    )
                 end
             end
         end
