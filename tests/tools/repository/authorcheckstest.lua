@@ -560,6 +560,56 @@ function M.aPhasePrChangesItsSpecOnlyByTicks()
     test(joined(found):find("only by ticks", 1, true))
 end
 
+function M.aSpecArchivePreservesParsedLinkDestinations()
+    local old, done = "specs/todo/t/s.md", "specs/done/t/s.md"
+    local inbound = "specs/done/r/reader.md"
+    local base, head, reports = {}, {}, {}
+
+    local function spec(slug, target, isLink)
+        local address = "[spec](" .. target .. ")"
+        local line = "    - See " .. (isLink and address or "`" .. address .. "`")
+        local source = "- [x] `" .. slug .. "` Complete\n" .. line
+        local first, last = line:find(address, 1, true)
+        reports[source] = isLink
+            and ('<link sourcepos="2:%d-2:%d" destination="%s" title="">'):format(first, last, target)
+            or ""
+
+        return source
+    end
+
+    local function check()
+        local c = fixture(base, head, {[old] = done})
+        c.body = "<!-- spec-phase:" .. old .. " phase:p -->"
+        local ctx = context()
+        ctx.run = function(command)
+            if command == "sh scripts/toolchain cmark" then
+                return "/mock-cmark", true
+            end
+            local path = assert(command:match("'([^']+)'$"))
+            local input = assert(io.open(path, "rb"))
+            local source = input:read("*a")
+            input:close()
+
+            return assert(reports[source], source), true
+        end
+
+        return text.ticked(c, ctx)
+    end
+
+    base[old] = spec("a", "neighbor.md#tasks", true)
+    head[done] = spec("a", "../../todo/t/neighbor.md#tasks", true)
+    base[inbound] = spec("b", "../../todo/t/s.md#tasks", true)
+    head[inbound] = spec("b", "../t/s.md#tasks", true)
+    test.eq(#check().problems, 0)
+
+    head[inbound] = spec("b", "../t/s.md#different", true)
+    test(joined(check()):find("changes ticked task `b`", 1, true))
+
+    base[inbound] = spec("b", "../../todo/t/s.md#tasks", false)
+    head[inbound] = spec("b", "../t/s.md#tasks", false)
+    test(joined(check()):find("changes ticked task `b`", 1, true))
+end
+
 local function withScripts(fn)
     local saved = text.avoozl.scripts
     text.avoozl.scripts = function()

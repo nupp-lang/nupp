@@ -4,6 +4,7 @@
 
 local change = dofile("scripts/authorchecks/change.lua")
 local markdown = dofile("scripts/authorchecks/markdown.lua")
+local archive = dofile("scripts/authorchecks/archive.lua")
 local avoozl = dofile("scripts/authorchecks/avoozl.lua")
 local M = {avoozl = avoozl}
 
@@ -422,12 +423,47 @@ local function withoutDeadWaits(block, names)
     return table.concat(out, "\n")
 end
 
+local function archiveNormalizer(c, ctx)
+    local moved = {}
+    for _, file in ipairs(c.files) do
+        if file.status == "R"
+            and isTodoSpec(file.old)
+            and file.path == file.old:gsub("^specs/todo/", "specs/done/")
+        then
+            moved[file.old] = file.path
+            moved[file.path] = file.path
+        end
+    end
+    local read = archive.reader(ctx)
+    local result = {}
+
+    return function(path, lines, before)
+        if next(moved) == nil or not table.concat(lines, "\n"):find("](", 1, true) then
+            return lines
+        end
+        local key = (before and "base:" or "head:") .. path
+        if result[key] == nil then
+            result[key] = read(lines, function(target)
+                local file, anchor = split(target)
+                local resolved = file and (file == "" and path or M.resolve(path, file))
+                if resolved and (moved[path] or moved[resolved]) then
+                    local canonical = before and (moved[resolved] or resolved) or resolved
+                    return canonical .. (anchor and "#" .. anchor or "")
+                end
+            end)
+        end
+
+        return result[key]
+    end
+end
+
 --- Ticked tasks keep their box and lines, but for a wait on a spec the head
 --- no longer has, which the graph would refuse; a phase PR changes its spec
---- only by ticks.
+--- only by ticks and relative links retargeted during a verified archive move.
 function M.ticked(c, ctx)
     local problems = {}
     local names
+    local normalize = archiveNormalizer(c, ctx)
 
     -- Whether `now` is `before` but for waits on specs that are gone.
     local function kept(before, now)
@@ -447,7 +483,7 @@ function M.ticked(c, ctx)
     local heads = {}
     for _, file in ipairs(c.files) do
         if file.path and file.path:match("^specs/.+%.md$") then
-            for _, task in ipairs(markdown.tasks(headLines(c, file.path) or {})) do
+            for _, task in ipairs(markdown.tasks(normalize(file.path, headLines(c, file.path) or {}, false))) do
                 heads[task.slug] = heads[task.slug] or {path = file.path, task = task}
             end
         end
@@ -459,7 +495,9 @@ function M.ticked(c, ctx)
         end
         if file.old and file.old:match("^specs/.+%.md$") then
             local baseText = c.base(file.old)
-            for _, task in ipairs(baseText and markdown.tasks(change.lines(baseText)) or {}) do
+            for _, task in ipairs(
+                baseText and markdown.tasks(normalize(file.old, change.lines(baseText), true)) or {}
+            ) do
                 if task.ticked then
                     local now = heads[task.slug]
                     if not now then
@@ -482,8 +520,8 @@ function M.ticked(c, ctx)
         local done = spec:gsub("^specs/todo/", "specs/done/")
         local file = c.byOld[spec]
         if file and (file.path == spec or file.path == done) then
-            local before = untickedText(change.lines(c.base(spec) or ""))
-            local after = untickedText(headLines(c, file.path) or {})
+            local before = untickedText(normalize(spec, change.lines(c.base(spec) or ""), true))
+            local after = untickedText(normalize(file.path, headLines(c, file.path) or {}, false))
             if before ~= after then
                 problems[#problems + 1] = spec .. ": a phase PR changes its spec only by ticks and its task graph block"
             end
