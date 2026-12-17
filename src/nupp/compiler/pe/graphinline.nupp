@@ -60,7 +60,7 @@ export function compact(g: any): any
 end
 
 -- Whether leaf graph `c` can stand in place of a call of it: every way out
--- of it is a return.
+-- of it is a return, and its storage can move with its instructions.
 local function inlinable(c: any): boolean
     if c.native == nil or c.native.abi ~= "leaf" or #c.blocks[1].params > 0 then
         return false
@@ -69,6 +69,11 @@ local function inlinable(c: any): boolean
         local kind = b.term.kind
         if kind ~= "return" and kind ~= "jump" and kind ~= "branch" then
             return false
+        end
+        for _, op in ipairs(b.op) do
+            if op == "NativeLocal" or op == "NativeStackBytes" then
+                return false
+            end
         end
     end
 

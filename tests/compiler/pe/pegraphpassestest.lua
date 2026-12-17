@@ -53,6 +53,46 @@ function M.inlinedInstructionsKeepTheCallSitesSourcePosition()
     test.eq(inlined.blocks[3].term.pos, site)
 end
 
+function M.handlerKeepsCallsToLeavesWithLocalStorage()
+    local callee = graph.newNative({"uint64"}, "uint64", "leaf")
+    callee.source = {path = "m.nupp", module = "m", name = "f"}
+    local body = graph.block(callee)
+    graph.emitNative(callee, body, "NativeStackBytes", {32}, "voidptr")
+    body.term = {kind = "return", value = 1, edges = {}, pos = 0}
+    graph.verify(callee)
+
+    local caller = graph.newNative(
+        {"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"},
+        "uint64",
+        "handler"
+    )
+    local entry = graph.block(caller)
+    local declaration = {
+        abi = "leaf",
+        moduleName = "m",
+        name = "f",
+        params = {"uint64"},
+        result = "uint64",
+        source = callee.source,
+    }
+    local argument = graph.emitNative(caller, entry, "NativeConstant", {"1"}, "uint64")
+    graph.emitNative(caller, entry, "NativeLeafCall", {declaration, argument}, "uint64")
+    entry.term = {kind = "dispatch", args = {1, 2, 3, 4, 5, 6}, edges = {}, pos = 0}
+    graph.verify(caller)
+
+    local count = graphstage.inlineUnit(
+        caller,
+        function(target)
+            test.eq(target, declaration)
+            return callee
+        end,
+        graphstage.unitCache()
+    )
+    test.eq(count, 0)
+    test.eq(entry.op[2], "NativeLeafCall")
+    graph.verify(caller)
+end
+
 -- A leaf graph of the handler's six parameters, the fifth the context,
 -- and what builds it: `emit`, `literal`, `load` and `store` of a context
 -- word, `block` of as many parameters (of `kind`, an integer otherwise),
