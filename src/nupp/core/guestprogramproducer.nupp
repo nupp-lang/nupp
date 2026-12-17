@@ -8,6 +8,7 @@ require("nupp.compiler.vm.programgraph")
 require("nupp.compiler.vm.taggedprofile")
 local shim = require("nupp.core.guestshim")
 local guestbuild = require("nupp.core.guestbuild")
+local coretarget = require("nupp.compiler.vm.coretarget")
 local auditshim = require("nupp.core.guestauditshim")
 local writer = require("nupp.core.guestartifact")
 local sharedcache = require("nupp.core.sharedcache")
@@ -109,13 +110,14 @@ export function selectUnits(
     mode: string,
     capacityText: string,
     cacheDirectory: string?,
-    scenario: string?
+    scenario: string?,
+    runtimeTarget: coretarget.Snapshot?
 ): any
     assert(mode == "normal" or mode == "spill")
     local capacity = assert(tonumber(capacityText)) as integer
     assert(capacity == 65536 or capacity == 131072 or capacity == 1048576)
     local timings = guestbuild.timings
-    local source = guestbuild.guest(caseName, mode, cacheDirectory, scenario ~= nil)
+    local source = guestbuild.guest(caseName, mode, cacheDirectory, scenario ~= nil, nil, runtimeTarget)
     local built = os.clock()
     local output = shim.build(source, source.selected, capacity)
     if scenario then

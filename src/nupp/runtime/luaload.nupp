@@ -410,6 +410,7 @@ local function compiled(
         return nil, chunkid(chunkname) .. ": text chunks need the compiler, which did not load: " .. missing
     end
     if module then
+        local target: any = compile.captureTarget()
         -- Kept across processes beside the record of what its check read, and
         -- answered while that still holds (corechunk.keptModule).
         local directory, entry, file = nil, nil, nil
@@ -418,16 +419,16 @@ local function compiled(
         end
         local held: string? = nil
         if entry ~= nil then
-            held = compile.keptModule(directory as string, file as string, entry as string, text)
+            held = compile.keptModule(directory as string, file as string, entry as string, text, target)
             if held ~= nil and os.getenv(chunkfiles.VERIFY_VARIABLE) ~= "1" then
                 return held, nil
             end
         end
         local bytes, problem
         if requiredName ~= nil then
-            bytes, problem = compile.compileProgram(text, chunkid(chunkname), chunkname, requiredName)
+            bytes, problem = compile.compileProgram(text, chunkid(chunkname), chunkname, requiredName, nil, target)
         else
-            bytes, problem = compile.compileModule(text, chunkid(chunkname), chunkname)
+            bytes, problem = compile.compileModule(text, chunkid(chunkname), chunkname, target)
         end
         if held ~= nil then
             -- Verify mode: a kept chunk the compile does not reproduce is a missed

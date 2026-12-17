@@ -489,7 +489,8 @@ end
 -- `catalog` answers its contracts and modules by the ids its graph names,
 -- which its instructions carry: a whole program's, or a module piece's
 -- symbols (nupp.compiler.vm.corepiece).
-export function derive(g: any, catalog: any): any
+export function derive(g: any, catalog: any, target: coretarget.Snapshot?): any
+    local snapshot = target or coretarget.capture()
     local maximumArguments: integer = 0
     local array: FrameArrayLayout? = nil
     -- A proven array longer than the frame's private slots hold, or one the
@@ -624,7 +625,10 @@ export function derive(g: any, catalog: any): any
     local objectBase = valueBase + slotCount
     local argumentSlots = math.max(maximumArguments, 1) as integer
     if array
-        and (objectBase + array.size + 1 + argumentSlots >= 250 or not coretarget.supports("FrameGet", frameGet))
+        and (
+            objectBase + array.size + 1 + argumentSlots >= 250
+            or not coretarget.supports(snapshot, "FrameGet", frameGet)
+        )
     then
         if taskStorage and stacked == nil then
             stacked = array
@@ -633,7 +637,7 @@ export function derive(g: any, catalog: any): any
     end
     if stacked then
         for _, name in ipairs(DATA_ARRAY_OPS) do
-            if not coretarget.supports(name, assert(bytecode.coreOnly()[name])) then
+            if not coretarget.supports(snapshot, name, assert(bytecode.coreOnly()[name])) then
                 stacked = nil
                 break
             end
@@ -1314,11 +1318,11 @@ local function assemble(semantic: any, functions: {any}): any
     }
 end
 
-local function deriveCatalog(normalized: any): any
+local function deriveCatalog(normalized: any, target: coretarget.Snapshot): any
     semantic.semantic(normalized)
     local functions = {}
     for index, g in ipairs(normalized.graphs) do
-        functions[index] = derive(g, normalized)
+        functions[index] = derive(g, normalized, target)
     end
 
     return assemble(normalized, functions)
@@ -1378,13 +1382,14 @@ end
 -- errors or read call names at the chunk's own calls, so it always carries
 -- its calls' rows.
 export function fromChecked(compiled: any, version: integer?, chunk: boolean?): any
+    local target: coretarget.Snapshot = compiled.catalog.runtimeTarget or coretarget.capture()
     local normalized, diagnostics = contracts.normalize(compiled, version)
     need(
         #normalized.modules <= 3 or normalized.schema.version >= 8,
         "at most three module initializers are executable before v8"
     )
     need(normalized.modules[#normalized.modules].chunk == normalized.entry, "entry module must initialize last")
-    local result = deriveCatalog(normalized)
+    local result = deriveCatalog(normalized, target)
     described(result, compiled.catalog)
     -- Argument errors name the call they are positioned at, and
     -- debug.getinfo the names calls give the functions they call.

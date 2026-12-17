@@ -1,6 +1,7 @@
 local test = require("assert")
 local sharedcache = require("nupp.core.sharedcache")
 local selectioncache = require("nupp.core.selectioncache")
+local coretarget = require("nupp.compiler.vm.coretarget")
 local fs = require("nupp.compiler.fs")
 local paths = require("helpers.paths")
 local withVariables = require("helpers.variables").with
@@ -96,6 +97,76 @@ function M.test_kept_pieces_follow_the_runtime_they_are_derived_for()
                 test.eq(piecestore.recall(paths.root, "record").made, "there", "the same facts by another name")
             end)
             test.eq(piecestore.recall(paths.root, "record").made, "here")
+        end
+    )
+    os.remove(home, true)
+end
+
+function M.runtimeFactsStayFixedForEachOperation()
+    local codec = require("nupp.compiler.project.nativeplaincodec")
+    local digest = require("nupp.compiler.hash").sha256
+    local opcode = require("nupp.compiler.vm.corebytecode").coreOnly().FrameGet
+    local first = codec.encode({dispatch = {[opcode + 1] = "FrameGet"}, note = "a"})
+    local second = codec.encode({dispatch = {[opcode + 1] = "Invalid"}, note = "bb"})
+    test.eq(#first, #second)
+    local file = os.tmpname()
+    withVariables({NUPP_CORE_RUNTIME_FACTS = file, NUPP_CORE_SELF_BUILD_TARGET = false}, function()
+        assert(fs.writeFile(file, first))
+        local before = coretarget.capture()
+        test.eq(coretarget.supports(before, "FrameGet", opcode), true)
+        test.eq(coretarget.cacheInput(digest, before), digest(first))
+        assert(fs.writeFile(file, first))
+        test.eq(coretarget.capture(), before, "equal facts reuse the snapshot")
+
+        assert(fs.writeFile(file, second))
+        local after = coretarget.capture()
+        test.eq(coretarget.supports(after, "FrameGet", opcode), false)
+        test.eq(coretarget.cacheInput(digest, after), digest(second))
+        test.eq(coretarget.supports(before, "FrameGet", opcode), true)
+        test.eq(coretarget.cacheInput(digest, before), digest(first))
+
+        assert(fs.writeFile(file, codec.encode({})))
+        test.eq(coretarget.supports(coretarget.capture(), "FrameGet", opcode), false, "older facts have no dispatch")
+        assert(os.remove(file))
+        test.eq(coretarget.cacheInput(digest, coretarget.capture()), "no-facts")
+        withVariables({NUPP_CORE_SELF_BUILD_TARGET = "1"}, function()
+            local paired = coretarget.capture()
+            test.eq(coretarget.supports(paired, "FrameGet", opcode), true)
+            test.eq(coretarget.cacheInput(digest, paired), "paired")
+        end)
+    end)
+end
+
+function M.selectionsAndPieceRecordsReuseTheOperationTarget()
+    local codec = require("nupp.compiler.project.nativeplaincodec")
+    local piecestore = require("nupp.core.piecestore")
+    local home = os.tmpname()
+    os.remove(home)
+    assert(fs.mkdir(home))
+    local file = home .. "/catalog-facts"
+    local parts = {"case", "mode", "0", "units"}
+    withVariables(
+        {NUPP_CACHE_HOME = home, NUPP_CORE_RUNTIME_FACTS = file, NUPP_CORE_SELF_BUILD_TARGET = false},
+        function()
+            assert(fs.writeFile(file, codec.encode({dispatch = {"K"}})))
+            local before = coretarget.capture()
+            if not selectioncache.keep(paths.root, parts, {name = "first", programs = {}}, {version = 8}, before) then
+                test.suite.skip("needs a compiler that can name itself")
+            end
+            piecestore.remember(paths.root, "record", {name = "first"}, before)
+            test.eq(selectioncache.lookup(paths.root, parts, coretarget.capture()).name, "first")
+            test.eq(piecestore.recall(paths.root, "record", coretarget.capture()).name, "first")
+
+            assert(fs.writeFile(file, codec.encode({dispatch = {"Invalid"}})))
+            local after = coretarget.capture()
+            test.eq(selectioncache.lookup(paths.root, parts, after), nil)
+            test.eq(piecestore.recall(paths.root, "record", after), nil)
+            assert(selectioncache.keep(paths.root, parts, {name = "second", programs = {}}, {version = 8}, after))
+            piecestore.remember(paths.root, "record", {name = "second"}, after)
+            test.eq(selectioncache.lookup(paths.root, parts, coretarget.capture()).name, "second")
+            test.eq(piecestore.recall(paths.root, "record", coretarget.capture()).name, "second")
+            test.eq(selectioncache.lookup(paths.root, parts, before).name, "first")
+            test.eq(piecestore.recall(paths.root, "record", before).name, "first")
         end
     )
     os.remove(home, true)

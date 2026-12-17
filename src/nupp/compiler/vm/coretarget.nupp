@@ -1,82 +1,88 @@
 module nupp.compiler.vm.coretarget
 
--- A paired self-build emits both sides through the same compiler. If no
--- paired target is selected, the attached runtime's facts describe the
--- handlers the installed compiler can use. Older facts have no dispatch.
-local function paired(): boolean
-    return os.getenv("NUPP_CORE_SELF_BUILD_TARGET") == "1"
-end
+-- A snapshot keeps the inputs to lowering and keys together. It is plain
+-- data so compiler workers receive the same facts as their coordinator.
+export type Snapshot = {
+    paired: boolean,
+    facts: string?
+}
 
-local function explicit(): string?
-    return os.getenv("NUPP_CORE_RUNTIME_FACTS")
-end
+const PAIRED: Snapshot = {paired = true}
+const UNATTACHED: Snapshot = {paired = false}
+local last: Snapshot = UNATTACHED
 
--- What the facts file read last holds, and its path (empty for no target).
--- The dispatch is decoded when it is first asked for, and the bytes digested
--- once for each digest: a build that reuses everything needs one digest and
--- no decoding.
-local resolved: string? = nil
-local facts: string? = nil
-local decoded = false
-local dispatch: {string}? = nil
-local digested: {[any]: string} = {}
-
-local function resolve(): nil
-    local path = explicit()
+-- A paired self-build emits both sides through the same compiler. For an
+-- attached runtime, read its facts for each operation and reuse the previous
+-- snapshot if the bytes are identical.
+export function capture(): Snapshot
+    if os.getenv("NUPP_CORE_SELF_BUILD_TARGET") == "1" then
+        return PAIRED
+    end
+    local path = os.getenv("NUPP_CORE_RUNTIME_FACTS")
     local runtime = os.getenv("NUPP_CORE_RUNTIME")
     if path == nil and runtime ~= nil then
         local fs = require("nupp.compiler.fs")
         path = fs.join(fs.dirname(runtime), "catalog-facts")
     end
-    if resolved == (path or "") then
-        return
+    local facts = path and require("nupp.compiler.fs").readFile(path) or nil
+    if facts == nil then
+        return UNATTACHED
     end
-    resolved, facts, decoded, dispatch, digested = path or "", nil, false, nil, {}
-    if path ~= nil then
-        facts = require("nupp.compiler.fs").readFile(path)
+    if last.facts ~= facts then
+        last = {paired = false, facts = facts}
     end
+
+    return last
 end
 
-local function dispatched(): {string}?
-    resolve()
-    if not decoded then
-        decoded = true
-        if facts ~= nil then
-            local codec = require("nupp.compiler.project.nativeplaincodec")
-            local ok, held = pcall(codec.decode, facts)
-            if ok and type(held) == "table" and type(held.dispatch) == "table" then
-                dispatch = held.dispatch
-            end
-        end
+-- A build that reuses everything needs a digest and no decoding. Keep both
+-- lazy and share them among consumers of the same snapshot.
+local decoded: {[any]: any} = setmetatable({}, {__mode = "k"})
+local digested: {[any]: {[any]: string}} = setmetatable({}, {__mode = "k"})
+
+export function layout(snapshot: Snapshot): any
+    local held = decoded[snapshot]
+    if held == nil and snapshot.facts ~= nil then
+        local codec = require("nupp.compiler.project.nativeplaincodec")
+        local ok, value = pcall(codec.decode, snapshot.facts)
+        held = ok and type(value) == "table" and value or false
+        decoded[snapshot] = held
     end
 
-    return dispatch
+    return held or nil
 end
 
-export function supports(name: string, opcode: integer): boolean
-    if paired() then
+export function supports(snapshot: Snapshot, name: string, opcode: integer): boolean
+    if snapshot.paired then
         return true
     end
-    local names = dispatched()
+    local held = layout(snapshot)
+    local names = held and held.dispatch
 
-    return names ~= nil and names[opcode + 1] == name
+    return type(names) == "table" and names[opcode + 1] == name
 end
 
 -- The runtime code is derived for, as a key holds it: the content of its
 -- facts, however they were named. A compiler's identity does not name the
 -- runtime attached to it, so an installed one is digested too.
-export function cacheInput(digest: function(string): string): string
-    if paired() then
+export function cacheInput(digest: function(string): string, target: Snapshot?): string
+    local snapshot = target or capture()
+    if snapshot.paired then
         return "paired"
     end
-    resolve()
+    local facts = snapshot.facts
     if facts == nil then
         return "no-facts"
     end
-    local known = digested[digest]
+    local byFunction = digested[snapshot]
+    if byFunction == nil then
+        byFunction = {}
+        digested[snapshot] = byFunction
+    end
+    local known = byFunction[digest]
     if known == nil then
         known = digest(facts)
-        digested[digest] = known
+        byFunction[digest] = known
     end
 
     return known
