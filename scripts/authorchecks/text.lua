@@ -444,11 +444,18 @@ local function archiveNormalizer(c, ctx)
         local key = (before and "base:" or "head:") .. path
         if result[key] == nil then
             result[key] = read(lines, function(target)
-                local file, anchor = split(target)
-                local resolved = file and (file == "" and path or M.resolve(path, file))
+                local address, anchor = split(target)
+                if address == nil then
+                    return nil
+                end
+                local file, query = address:match("^([^?]*)(.*)$")
+                if file:find("[%%\\]") then
+                    return nil
+                end
+                local resolved = file == "" and path or M.resolve(path, file)
                 if resolved and (moved[path] or moved[resolved]) then
                     local canonical = before and (moved[resolved] or resolved) or resolved
-                    return canonical .. (anchor and "#" .. anchor or "")
+                    return canonical .. query .. (anchor and "#" .. anchor or "")
                 end
             end)
         end

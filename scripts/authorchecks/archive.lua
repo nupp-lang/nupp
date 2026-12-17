@@ -4,24 +4,48 @@ local M = {}
 
 local entities = {amp = "&", lt = "<", gt = ">", quot = '"', apos = "'"}
 
+local function addressAt(link, target, title)
+    if link:sub(1, 1) ~= "[" or link:sub(-1) ~= ")" then
+        return nil
+    end
+    local body = link:sub(1, -2):gsub("%s+$", "")
+    local titled = false
+    for _, quoted in ipairs({'"' .. title .. '"', "'" .. title .. "'", "(" .. title .. ")"}) do
+        if body:sub(-#quoted) == quoted then
+            local prefix = body:sub(1, -#quoted - 1)
+            if prefix:match("%s$") then
+                body, titled = prefix:gsub("%s+$", ""), true
+                break
+            end
+        end
+    end
+    if title ~= "" and not titled then
+        return nil
+    end
+    local angle = "<" .. target .. ">"
+    local bracketed = body:sub(-#angle) == angle
+    local raw = bracketed and angle or target
+    local prefix = #body - #raw
+    if body:sub(prefix + 1) == raw and body:sub(1, prefix):match("%]%(%s*$") then
+        return prefix + (bracketed and 2 or 1)
+    end
+end
+
 local function addresses(lines, xml, destination)
     local edits = {}
-    for first, start, last, finish, escaped in xml:gmatch(
-        '<link sourcepos="(%d+):(%d+)%-(%d+):(%d+)" destination="([^"]*)"'
+    for first, start, last, finish, escaped, title in xml:gmatch(
+        '<link sourcepos="(%d+):(%d+)%-(%d+):(%d+)" destination="([^"]*)" title="([^"]*)"'
     ) do
         local line, from, to = tonumber(first), tonumber(start), tonumber(finish)
         if first == last and lines[line] and from >= 1 and from <= to and to <= #lines[line] then
             local link = lines[line]:sub(from, to)
             local target = escaped:gsub("&(%a+);", entities)
-            local angle = "](<" .. target .. ">)"
-            local bracketed = link:sub(-#angle) == angle
-            local close = bracketed and ">)" or ")"
-            local suffix = bracketed and angle or "](" .. target .. ")"
-            if link:sub(1, 1) == "[" and link:sub(-#suffix) == suffix then
+            local startAt = addressAt(link, target, (title:gsub("&(%a+);", entities)))
+            if startAt then
                 local key = destination(target)
                 if key then
                     edits[line] = edits[line] or {}
-                    local begin = to - #close - #target + 1
+                    local begin = from + startAt - 1
                     edits[line][#edits[line] + 1] = {first = begin, last = begin + #target - 1, key = key}
                 end
             end
