@@ -130,6 +130,13 @@ function M.openRaisesWithoutAPresentableDisplayAndRegistersASourceWithOne()
     assert2(os.monotonic() - started < 30000, "open did not return promptly")
     if ok then
         assert2(not hasNoDisplay(), "a window opened where no display server can present")
+        -- SDL3's floats are C floats: read as doubles they decode as tiny
+        -- numbers, the logical size is infinite and frames never come.
+        local opened = problem
+        assert2(opened.scale >= 1 and opened.scale <= 8, "display scale " .. tostring(opened.scale))
+        assert2(math.abs(opened.width - 800) <= 1, "logical width " .. tostring(opened.width))
+        local hertz = video.refreshrate(opened.handle)
+        assert2(hertz == nil or (hertz >= 1 and hertz <= 1000), "refresh rate " .. tostring(hertz))
         -- A host with a display: the source carries the running driver's tag,
         -- and closing the window gives back everything it held.
         local lease = surfaces.acquire()

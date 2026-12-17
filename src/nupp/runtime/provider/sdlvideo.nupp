@@ -32,13 +32,15 @@ cdef struct SDL_Int
     value: int32
 end
 
---- The part of `SDL_DisplayMode` up to the refresh rate.
+--- The part of `SDL_DisplayMode` up to the refresh rate. Its floats are C
+--- `float`, which is `float32`; Nupp's `float` is a C `double`.
 cdef struct SDL_DisplayMode
+    displayID: uint32
     format: uint32
     w: int32
     h: int32
-    pixelDensity: float
-    refreshRate: float
+    pixelDensity: float32
+    refreshRate: float32
 end
 
 cdef function SDL_GetCurrentVideoDriver(): cstring?
@@ -46,9 +48,9 @@ cdef function SDL_CreateWindow(title: string, w: int32, h: int32, flags: uint64)
 cdef function SDL_DestroyWindow(borrows window: voidptr)
 cdef function SDL_GetWindowID(borrows window: voidptr): uint32
 cdef function SDL_GetWindowSizeInPixels(borrows window: voidptr, borrows w: voidptr, borrows h: voidptr): boolean
-cdef function SDL_GetWindowDisplayScale(borrows window: voidptr): float
+cdef function SDL_GetWindowDisplayScale(borrows window: voidptr): float32
 cdef function SDL_GetPrimaryDisplay(): uint32
-cdef function SDL_GetDisplayContentScale(display: uint32): float
+cdef function SDL_GetDisplayContentScale(display: uint32): float32
 cdef function SDL_GetDisplayForWindow(borrows window: voidptr): uint32
 cdef function SDL_GetCurrentDisplayMode(display: uint32): SDL_DisplayMode*?
 cdef function SDL_GetWindowProperties(borrows window: voidptr): uint32
