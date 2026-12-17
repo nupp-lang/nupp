@@ -100,8 +100,7 @@ value classes, edge arguments and invoke continuations before deriving
 bytecode. Native admission checks bounded extents, instruction operands,
 register windows and call targets against the runtime catalog. See the
 [partial-evaluation compiler](../../todo/compiler/partial-evaluation-compiler.md#graph-stage)
-for the derivation step and its inputs, including the revised acceptance for
-`derived-aot-cold-load` cited in the completed tasks below.
+for the derivation step and its inputs.
 
 ### Raw directory admission
 
@@ -153,6 +152,10 @@ graph TD
 <!-- /task-graph -->
 
 ## Tasks
+
+The completed tasks record the earlier loader design. See
+[`derived-aot-cold-load`](../../todo/compiler/partial-evaluation-compiler.md#tasks)
+for the current compiler-side derivation check.
 
 - [x] `frame-admission-boundaries` Verify independent admission and publication boundaries (**PARALLEL**) (**PHASE**)
   - [x] `frame-instruction-capacities` Verify raw instruction admission capacities
