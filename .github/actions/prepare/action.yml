@@ -42,7 +42,7 @@ runs:
         prefix="$family${ImageVersion:-$RUNNER_NAME}-"
         echo "core-family=$family" >> "$GITHUB_OUTPUT"
         echo "artifact=nupp-compiler-v1-$family" >> "$GITHUB_OUTPUT"
-        echo "pieces-artifact=nupp-compiler-pieces-v1-$family" >> "$GITHUB_OUTPUT"
+        echo "pieces-artifact=nupp-compiler-pieces-v2-$family" >> "$GITHUB_OUTPUT"
         echo "core-prefix=$prefix" >> "$GITHUB_OUTPUT"
         mode=full
         key="$prefix$CORE_INPUTS"
@@ -130,7 +130,7 @@ runs:
           printf '%s\n' "$keys"
           echo "EOF"
           echo "pieces<<EOF"
-          printf '%s\n' "$keys" | sed '/./s/^/pieces-/'
+          printf '%s\n' "$keys" | sed '/./s/^/pieces-v2-/'
           echo "EOF"
         } >> "$GITHUB_OUTPUT"
         if [ -n "$keys" ]; then
@@ -284,17 +284,18 @@ runs:
         fi
 
     # An exact generation needs no linker inputs. Only a build restores them.
+    # Regenerate retained piece records for the evaluator’s changed checker dependencies.
     - id: pieces
       if: steps.corecli.outputs.cache-hit != 'true' && steps.handoff-pieces.outputs.restored != 'true'
       uses: actions/cache/restore@v4
       with:
         path: .nupp-cache/compiler-build/pieces
-        key: pieces-${{ steps.keys.outputs.corecli }}
+        key: pieces-v2-${{ steps.keys.outputs.corecli }}
         restore-keys: |
-          ${{ steps.corecli.outputs.cache-matched-key && format('pieces-{0}', steps.corecli.outputs.cache-matched-key) || '' }}
+          ${{ steps.corecli.outputs.cache-matched-key && format('pieces-v2-{0}', steps.corecli.outputs.cache-matched-key) || '' }}
           ${{ steps.ancestor.outputs.pieces }}
-          ${{ steps.keys.outputs.mode == 'full' && format('pieces-{0}', steps.keys.outputs.core-prefix) || '' }}
-          ${{ steps.keys.outputs.mode == 'full' && format('pieces-{0}', steps.keys.outputs.core-family) || '' }}
+          ${{ steps.keys.outputs.mode == 'full' && format('pieces-v2-{0}', steps.keys.outputs.core-prefix) || '' }}
+          ${{ steps.keys.outputs.mode == 'full' && format('pieces-v2-{0}', steps.keys.outputs.core-family) || '' }}
 
     # The LuaRocks pin also provisions its Lua interpreter. The native
     # launcher fetches its own compiler seed only when it needs to build.
@@ -411,7 +412,7 @@ runs:
       continue-on-error: true
       with:
         path: .nupp-cache/compiler-build/pieces
-        key: pieces-${{ steps.keys.outputs.corecli }}
+        key: pieces-v2-${{ steps.keys.outputs.corecli }}
 
     - if: inputs.save == 'true' && steps.toolchain.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4

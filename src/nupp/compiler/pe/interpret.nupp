@@ -14,7 +14,7 @@ each, with `stack` holding the frames running; it may raise to stop.
 ]]
 module nupp.compiler.pe.interpret
 
-const {type Module} = require("nupp.compiler.pe.coreform")
+const {type Module} = require("nupp.compiler.pe.coreformtypes")
 local numeric = require("nupp.compiler.pe.numeric")
 
 -- How a block ended: normally, or by `break`, `continue`, `return` or the
@@ -74,6 +74,9 @@ local function holder(f: any, n: integer): any
 end
 
 local function read(f: any, n: integer): any
+    if f.state.module == nil then
+        return f.values[n][1]
+    end
     local v = f.state.module.vars[n]
     if v.owner == nil then
         -- Module state is the initializer's, which never runs at build time.
@@ -206,14 +209,14 @@ eval = function(f: any, e: any): any
         -- own state, which the compiler's copies do not stand for:
         -- `rawget(_G, k)` here would answer what the compiler set. A call
         -- reading one is made, not folded.
-        if f.state.charge ~= nil and not BUILD_TIME_GLOBALS[e.name] then
+        if f.state.module == nil or (f.state.charge ~= nil and not BUILD_TIME_GLOBALS[e.name]) then
             error("interpret: global " .. tostring(e.name) .. " is run-time state", 0)
         end
         return _G[e.name]
     elseif kind == "module" then
         -- A required module is the run's, which a build-time
         -- interpretation does not load.
-        if f.state.charge ~= nil then
+        if f.state.module == nil or f.state.charge ~= nil then
             error("interpret: module " .. tostring(e.name) .. " is run-time state", 0)
         end
         return require(e.name)
@@ -338,7 +341,7 @@ exec = function(f: any, stats: {any}): integer
         elseif kind == "store" and s.global then
             -- A global is the run's own state, which a build-time
             -- interpretation never writes.
-            if f.state.charge ~= nil then
+            if f.state.module == nil or f.state.charge ~= nil then
                 error("interpret: global " .. tostring(s.name) .. " is run-time state", 0)
             end
             rawset(_G, s.name, eval(f, s.value))
@@ -374,6 +377,23 @@ exec = function(f: any, stats: {any}): integer
                 error("interpret: an unsigned numeric for", 0)
             end
             local signal = exec(f, s.desugared)
+            if signal ~= NORMAL then
+                return signal
+            end
+        elseif kind == "scope" then
+            -- A closed front end owns the bindings it exposes to host operations.
+            local restore = s.enter and s.enter()
+            local ok, signal = pcall(exec, f, s.body)
+            if restore then
+                restore()
+            end
+            if not ok then
+                if s.catchesBreak and signal == f.state.breakError then
+                    f.outer = 0
+                    return BREAK
+                end
+                error(signal, 0)
+            end
             if signal ~= NORMAL then
                 return signal
             end
@@ -482,4 +502,32 @@ end
 --- answers its results packed with their count in `n`.
 export function apply(state: any, fn: any, args: any): any
     return invoke(state, fn, args)
+end
+
+--- A frame for compiler-supplied closed forms. No module bindings or host
+--- globals are available. The front end supplies its capabilities explicitly.
+export function closedFrame(breakError: any): any
+    return frame({breakError = breakError})
+end
+
+--- Evaluates one closed expression.
+export function closedValue(f: any, value: any): any
+    return eval(f, value)
+end
+
+--- Evaluates a closed expression list, with normal call adjustment.
+export function closedValues(f: any, values: {any}): any
+    return evalList(f, values)
+end
+
+--- Answers a closed block's packed return, or nil on fallthrough.
+export function closedBlock(f: any, stats: {any}): any
+    local signal = exec(f, stats)
+    if signal == RETURN then
+        return f.results
+    elseif signal == BREAK then
+        error(f.state.breakError, 0)
+    end
+
+    return nil
 end

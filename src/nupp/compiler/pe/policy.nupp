@@ -147,14 +147,17 @@ export function profile(name: string?, overrides: any?): Profile
 end
 
 --- The spending of one specialization under `p`.
-export function start(p: Profile): any
-    return {profile = p, work = 0, code = 0, exhausted = false}
+export function start(p: Profile, report: any?): any
+    return {profile = p, work = 0, code = 0, exhausted = false, report = report}
 end
 
 --- A diagnostic for running out where the profile cannot fall back, raised
 --- as a table `diagnostic` recognizes.
 --- @raises table always: the `NUPP2412` diagnostic.
-local function fail(node: any, message: string, help: string): any
+local function fail(state: any, node: any, message: string, help: string): any
+    if state.report then
+        state.report("NUPP2412", node, message, help)
+    end
     error(
         {
             diagnostic = true,
@@ -194,6 +197,7 @@ export function spend(state: any, amount: integer, node: any): boolean
     end
     if not p.fallback then
         fail(
+            state,
             node,
             string.format("comptime evaluation exceeded %d steps", p.work),
             "make the computation smaller or move the unbounded work to run time"
@@ -212,6 +216,7 @@ export function enter(state: any, depth: integer, node: any): nil
     end
     if not p.fallback then
         fail(
+            state,
             node,
             string.format("comptime call depth exceeded %d frames", p.depth),
             "make the recursion shallower or move the unbounded work to run time"
