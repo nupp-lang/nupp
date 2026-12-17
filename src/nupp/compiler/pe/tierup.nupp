@@ -194,7 +194,13 @@ export function compile(kit: any, code: string, count: integer, header: integer)
     if not loops(g) then
         return nil, "no loop is left in the code"
     end
-    local emitted = graphstage.emit(g, {machine = graphstage.MACHINE, dispatch = kit.dispatch}, phases)
+    -- A loop can revisit a block with new values for its parameters. Keep
+    -- call saves at their definitions so the next iteration stores them.
+    local emitted = graphstage.emit(
+        g,
+        {machine = graphstage.MACHINE, dispatch = kit.dispatch, eagerCallSaves = true},
+        phases
+    )
     local deepest = 0
     for _, call in ipairs(emitted.calls) do
         local name = call.name as string

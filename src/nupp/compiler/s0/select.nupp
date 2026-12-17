@@ -904,7 +904,7 @@ local abiOffsets: {integer}, abiSizes: {integer}, stagedRegisters: {integer} = {
 -- The fast path's argument kinds, past its function, by signature.
 local registerParams: {[any]: {integer}} = setmetatable({}, {__mode = "k"})
 
-function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
+function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: boolean?): selector.Code
     local code = selector.Code(
         words = {},
         fixupWord = {},
@@ -1141,8 +1141,10 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
     -- `saved` lists the values with a save slot, and `exits` what each
     -- selected block leaves current.
     -- One table: every local of this function is a slot of the core's frame.
-    for _, op in ipairs(f.op) do
-        track.lazy = track.lazy or op == RETURN_CALL or op == RETURN_CALL_INDIRECT
+    if not eagerCallSaves then
+        for _, op in ipairs(f.op) do
+            track.lazy = track.lazy or op == RETURN_CALL or op == RETURN_CALL_INDIRECT
+        end
     end
     for value, slot in ipairs(a.saveSlot) do
         if slot ~= 0 then

@@ -796,7 +796,8 @@ end
 --- own, as machine code through the owned backend, with no step between
 --- the graph and the backend. `target` is `{machine, dispatch, name}`:
 --- the machine, which is `MACHINE`, the byte of the context that holds the
---- dispatch table, and optionally the name the lowering goes by. Answers
+--- dispatch table, and optionally the name the lowering goes by.
+--- `target.eagerCallSaves` keeps call saves at their definitions. Returns
 --- `{words, calls, frameBytes, instructions}`:
 ---
 --- - `words`, the code, entered at its first word with the handler ABI's
@@ -843,7 +844,7 @@ export function emit(g: any, target: any, phases: {[string]: number}?): any
     local instructions = #result.machine.op
     local allocation = allocate.run(result.machine, selector.target())
     lap("allocate")
-    local code = selector.run(result.machine, allocation)
+    local code = selector.run(result.machine, allocation, target.eagerCallSaves == true)
     lap("select")
     local words: {integer} = {}
     for at, word in ipairs(code.words) do

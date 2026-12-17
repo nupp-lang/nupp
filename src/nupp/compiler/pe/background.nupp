@@ -177,7 +177,11 @@ export function compile(text: string): string
         return encode({missing = true})
     end
     local g, report = graphstage.compose(graphs, r.code, r.first, r.last, r.options)
-    local code = graphstage.emit(g, {machine = graphstage.MACHINE, dispatch = r.dispatch})
+    local code = graphstage.emit(g, {
+        machine = graphstage.MACHINE,
+        dispatch = r.dispatch,
+        eagerCallSaves = r.options ~= nil and r.options.reread == true
+    })
     for _, call in ipairs(code.calls) do
         assert(r.callees[call.name] == true, "background: a call of a function the request does not name")
     end
