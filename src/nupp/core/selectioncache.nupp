@@ -7,10 +7,11 @@ module nupp.core.selectioncache
 -- A selection is keyed by everything it is computed from: the compiler generation
 -- running the producer, the content of every file under the trees the guest project
 -- reads its modules from (which holds the producer, the runtime, the cases and the
--- generators of the generated ones), the compiler part of the runtime kernels' keys
--- (`nupp.core.kernelcompiler`, pinned or not), and the case, mode, scratch capacity and
--- build kind. Nothing is kept or reused while a variable asks the lowering to report as
--- it goes, since a hit would skip the report.
+-- generators of the generated ones), what names the native libraries a program binds
+-- (their pins and the variables that override them), the compiler part of the runtime
+-- kernels' keys (`nupp.core.kernelcompiler`, pinned or not), and the case, mode,
+-- scratch capacity and build kind. Nothing is kept or reused while a variable asks the
+-- lowering to report as it goes, since a hit would skip the report.
 local sharedcache = require("nupp.core.sharedcache")
 local kernelcompiler = require("nupp.core.kernelcompiler")
 local fingerprint = require("nupp.compiler.project.fingerprint")
@@ -32,7 +33,20 @@ const FORMAT = "guest-selection/4"
 const KIND = "programs"
 -- The trees the guest project (tests/core/units/nupp.lua) resolves
 -- modules from, relative to the checkout root.
-const INPUTS = {"src", "native", "nupp.lua", "tests/core", "tests/fixtures/nativeheap"}
+const INPUTS = {"src", "native", "nupp.lua", "tests/core", "tests/fixtures/nativeheap", "scripts/toolchain.pins"}
+-- The variables that name a library the guest project binds, or where the
+-- pinned ones are built: a selection holds the path each resolved to.
+const LIBRARIES = {
+    "NUPP_TOOLCHAIN_DIR",
+    "NUPP_ZLIB_LIBRARY",
+    "NUPP_CRC_LIBRARY",
+    "NUPP_YAML_LIBRARY",
+    "NUPP_SQLITE_LIBRARY",
+    "NUPP_MARKDOWN_LIBRARY",
+    "NUPP_CRYPTO_LIBRARY",
+    "NUPP_SSL_LIBRARY",
+    "NUPP_CURL_LIBRARY"
+}
 const REPORTING = {"EMIT_SURVEY", "EMIT_TRACE", "EMIT_STUBS", "DEBUG_REGS", "NUPP_CORE_SYMBOLS", "NUPP_MIR_OUT"}
 const GENERATION = "/(%x+)/compiler%.image$"
 const GENERATION_LENGTH = 64
@@ -92,7 +106,16 @@ local function shared(root: string): string?
     local placement = (
         os.getenv("NUPP_FRAME_ARRAYS") == "0" and "heap" or "auto"
     ) .. (os.getenv("NUPP_TASK_STACKS") == "0" and "heap" or "stacks")
-    base = contentDigest(table.concat({FORMAT, named as string, inputs as string, kernels, placement}, "\0"))
+    local libraries: {string} = {}
+    for index, variable in ipairs(LIBRARIES) do
+        libraries[index] = variable .. "=" .. (os.getenv(variable) or "")
+    end
+    base = contentDigest(
+        table.concat(
+            {FORMAT, named as string, inputs as string, kernels, placement, table.concat(libraries, "\1")},
+            "\0"
+        )
+    )
 
     return base
 end

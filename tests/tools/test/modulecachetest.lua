@@ -188,11 +188,33 @@ function M.aRemovedModulesChunkIsGoneAfterTheNextKeep()
         end
         assert(planted, "the removed module's chunk was kept")
         assert(fs.mkdir(swept .. "/chunks"))
-        assert(fs.writeFile(swept .. "/chunks/" .. planted, assert(fs.readFile(directory .. "/first/chunks/" .. planted))))
+        assert(
+            fs.writeFile(swept .. "/chunks/" .. planted, assert(fs.readFile(directory .. "/first/chunks/" .. planted)))
+        )
         os.remove(gone)
         corechunk.keepModule(swept, path, key, text, chunk)
         test.eq(fs.exists(swept .. "/chunks/" .. planted), false, "the removed module's chunk is gone")
         test.eq(corechunk.keptModule(swept, path, key, text), chunk, "the kept module's chunk stays")
+    end)
+end
+
+-- A chunk names the library of each foreign function it calls, and its text says
+-- only the binding's name.
+function M.aChunkMissesOnceALibraryResolvesElsewhere()
+    keptFixture(function(corechunk, directory, path, key, text, chunk)
+        -- Another process's session: this one resolved its libraries already.
+        local function afresh()
+            corechunk.useEnvironment({})
+            corechunk.useEnvironment(nil)
+        end
+
+        withVariables({NUPP_CRC_LIBRARY = path}, function()
+            afresh()
+            test.eq(corechunk.keptModule(directory, path, key, text), nil, "another library misses")
+            assert(corechunk.lastMiss():find("native libraries", 1, true), corechunk.lastMiss())
+        end)
+        afresh()
+        test.eq(corechunk.keptModule(directory, path, key, text), chunk, "the library it was kept under hits")
     end)
 end
 

@@ -198,7 +198,8 @@ local function standardNotices(name: string, path: string): {string}
 end
 
 -- Bindings resolved on first use, by the bindings table they belong to, with
--- what their resolution depends on for `fingerprint`.
+-- what their resolution depends on for `fingerprint`: the pins they are built
+-- from, where they are built, and whether they are named beside the bundle.
 local LAZY: {[any]: string} = setmetatable({}, {__mode = "k"})
 
 local function regularFile(path: string): boolean
@@ -426,6 +427,9 @@ export function resolve(root: string, config: any, options: any?): Plan
             end
         end
         table.sort(inputs)
+        inputs[#inputs + 1] = "script=" .. tostring(script)
+        inputs[#inputs + 1] = "directory=" .. (getenv("NUPP_TOOLCHAIN_DIR") or "")
+        inputs[#inputs + 1] = "packaged=" .. tostring(options.packaged == true)
         LAZY[bindings] = table.concat(inputs, "\0")
         PENDING[bindings] = {deferred = deferred, script = script as string}
         setmetatable(bindings as any, {

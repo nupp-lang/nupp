@@ -1,21 +1,34 @@
--- Checks a guest project, packages, and checks it again: the second binds the
--- libraries beside its bundle, and the first does not. Prints "done".
-local fs = require("nupp.compiler.fs")
+-- Builds a program that binds a library, as NUPP_PACKAGE_STEPS says: `build`
+-- builds it, and `package` packages this process, then builds it. Prints how
+-- the program names the library after each build: "@lib" beside its bundle,
+-- "path" where this machine keeps it. Each build must reach the piece store
+-- of NUPP_CACHE_HOME as a process of its own would.
 local guestbuild = require("nupp.core.guestbuild")
 
-local root = os.tmpname()
-os.remove(root)
-local ok, problem = pcall(function()
-    assert(fs.writeFile(root .. "/src/only.nupp", "return 1\n"))
-    local before = guestbuild.checkedProject(root, true)
-    assert(before.env.config._nativeLibraryBindings == nil, "an unpackaged project has packaged bindings")
-    guestbuild.packageLibraries()
-    local after = guestbuild.checkedProject(root, true)
-    assert(after ~= before, "the package reuses the project checked before it")
-    assert(after.env.config._nativeLibraryBindings ~= nil, "the package binds no library beside itself")
-    guestbuild.packageLibraries()
-    assert(guestbuild.checkedProject(root, true) == after, "packaging twice drops the packaged project")
-end)
-os.remove(root, true)
-assert(ok, problem)
-print("done")
+local case = guestbuild.declareProgram("tests/tools/packaging/fixtures/bindslibrary")
+
+-- How the constants of `program` name zlib: every one the same way.
+local function named(program)
+    local found = nil
+    for _, fn in ipairs(program.functions) do
+        for _, constant in ipairs(fn.constants or {}) do
+            local value = type(constant) == "table" and (constant.value or constant.text or constant.bytes) or constant
+            if type(value) == "string" and value:find("libz", 1, true)
+                or type(value) == "string" and value:find("zlib", 1, true)
+            then
+                local how = value:find("@lib/", 1, true) and "@lib" or "path"
+                assert(found == nil or found == how, "the program names the library two ways")
+                found = how
+            end
+        end
+    end
+
+    return found or "nothing"
+end
+
+for step in assert(os.getenv("NUPP_PACKAGE_STEPS")):gmatch("%a+") do
+    if step == "package" then
+        guestbuild.packageLibraries()
+    end
+    print(step .. ": " .. named(guestbuild.program(case)))
+end

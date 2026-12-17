@@ -1629,7 +1629,11 @@ local function compileRetained(
             witnesses = entry.witnesses,
         }
     end
-    local store = piecestore.open(root, {modules = modules, entry = #modules - 1, cyclic = cyclic}, nil)
+    local store = piecestore.open(
+        root,
+        {modules = modules, entry = #modules - 1, cyclic = cyclic, checkedProject = project},
+        nil
+    )
     if store == nil then
         return nil
     end

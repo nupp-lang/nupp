@@ -12,6 +12,9 @@ module nupp.core.piecestore
 --   producer (`fingerprint.coreCompilerIdentity`);
 -- - the program: its modules in order, its entry and the modules a require
 --   cycle re-enters, which numbering, eager loads and forwarders follow;
+-- - the native libraries: what every library the program may bind resolves to,
+--   since a foreign function's piece names its library as the binding does, by
+--   a path on this machine or, once packaged, beside the bundle;
 -- - the module: its name, path and the bytes its check read;
 -- - what its check read: the interface of every module in the closure of the
 --   interfaces and exports it read, as position-free text
@@ -97,8 +100,17 @@ local function producerOf(root: string): string?
     return producer
 end
 
+-- What the native libraries `project` binds resolve to, for a key: "" for a
+-- project that binds none.
+export function librariesOf(project: any?): string
+    local found = project and project.env and project.env.nativeLibraryFingerprint
+
+    return found and contentDigest(found as string) or ""
+end
+
 -- What every key of checked catalog `p`'s pieces shares, made by `made`: its
--- modules in order, its entry and its cyclic modules.
+-- modules in order, its entry, its cyclic modules and the native libraries of
+-- the project it was checked in. A program with no project binds none.
 local function programOf(made: string, p: any): string
     local names: {string} = {}
     for _, module in ipairs(p.modules) do
@@ -111,7 +123,16 @@ local function programOf(made: string, p: any): string
     table.sort(cyclic)
 
     return contentDigest(
-        table.concat({made, table.concat(names, "\0"), p.modules[p.entry + 1].name, table.concat(cyclic, "\0")}, "\2")
+        table.concat(
+            {
+                made,
+                table.concat(names, "\0"),
+                p.modules[p.entry + 1].name,
+                table.concat(cyclic, "\0"),
+                librariesOf(p.checkedProject)
+            },
+            "\2"
+        )
     )
 end
 
