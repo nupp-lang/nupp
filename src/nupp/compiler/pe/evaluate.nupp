@@ -3562,11 +3562,24 @@ local function plannedLoop(ev: any, s: any): nil
     end
 end
 
-local function returnFrom(ev: any, s: any): nil
+local returnFrom: function(any, any): nil
+returnFrom = function(ev: any, s: any): nil
     local b = ev.b
     local f = frame(ev)
     if f.decision ~= nil then
         decide(ev, s.values[1] or {kind = "const", value = nil}, f.decision.yes, f.decision.no)
+        return
+    end
+    if ev.cleanups ~= nil and s.node ~= nil and cleanups.handsOn(ev, s.node) then
+        -- Nothing is held past the call, so it is the function's end, as in one
+        -- that holds nothing.
+        local held = ev.cleanups
+        cleanups.handOver(ev, s.node)
+        ev.cleanups = nil
+        ev.profile.withoutCleanups(ev.ctx, function(): nil
+            returnFrom(ev, s)
+        end)
+        ev.cleanups = held
         return
     end
     if ev.cleanups ~= nil and ev.unit == nil then

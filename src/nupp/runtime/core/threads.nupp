@@ -136,7 +136,7 @@ local function services(ctx: voidptr): voidptr
     return native.loadPointer(ctx, context.SERVICE_SCOPE)
 end
 
-local function heapof(ctx: voidptr): uint64
+export function heapof(ctx: voidptr): uint64
     return native.load64(services(ctx), native.fieldOffset<guestscope.Services>("heap"))
 end
 
@@ -453,7 +453,8 @@ local function resumedby(ctx: voidptr, value: uint64): uint64
 end
 
 -- Whether a resume of thread `value`, or a call of the function it is, gets to
--- run it. A wrapped function's thread may itself start by calling one.
+-- run it, which a value that is no function never does. A wrapped function's
+-- thread may itself start by calling one.
 export function enters(ctx: voidptr, value: uint64): uint64
     local at = value
     while true do
@@ -461,7 +462,7 @@ export function enters(ctx: voidptr, value: uint64): uint64
         if bodyof(at) == 0ULL then
             thread = resumedby(ctx, at)
             if thread == 0ULL then
-                return values.TRUE
+                return native.chooseWord(at & values.TAG_MASK == values.TAG_OBJ, values.TRUE, values.FALSE)
             end
         end
         local body = native.pointer(bodyof(thread))

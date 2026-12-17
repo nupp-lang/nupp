@@ -257,6 +257,9 @@ export struct Services
     -- The catalog function every function of `coroutine.wrap` calls, plus one,
     -- or 0 until the module defining it runs (`threads.setdata`).
     wrapping: uint64
+    -- The argument pack a generic function last left without handing on, or 0
+    -- (`tasks.kept`).
+    unhanded: uint64
 end
 
 --- Services.jit before tier-up asks the bridge for the JIT, and once it
@@ -466,6 +469,8 @@ local function initializeHeap(
         native.store64(services, native.fieldOffset<Services>("replayvalue"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("libraryanswer"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("wrapping"), 0ULL)
+        native.store64(services, native.fieldOffset<Services>("unhanded"), 0ULL)
+        collector.register(h, native.address(native.offset(services, native.fieldOffset<Services>("unhanded"))), 1ULL)
         collector.register(
             h,
             native.address(native.offset(services, native.fieldOffset<Services>("running"))),

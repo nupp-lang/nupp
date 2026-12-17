@@ -423,8 +423,11 @@ in such a parameter is closed as the raise leaves it, as a local owner is. The
 owner closes once whoever made the call: `pcall(consume, owner)`, `xpcall`,
 `coroutine.resume` of a suspended coroutine and a function generic over its
 callback's parameters each hand `owner` on to the function that takes it, and
-hold nothing afterwards. Handing one on to an untyped function this way is
-reported (NUPP2611), as calling that function with it is.
+hold nothing afterwards. Where the call ends without that function taking
+`owner`, because the coroutine had finished or the generic function raised or
+returned before it called anything, `owner` closes as the call ends. Handing one
+on to an untyped function this way is reported (NUPP2611), as calling that
+function with it is.
 
 A public forwarder also writes `preserves source`. Visible-body inference
 remains a private implementation convenience rather than part of an implicit API

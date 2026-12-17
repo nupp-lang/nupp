@@ -58,17 +58,12 @@ export function clibrary(ctx: voidptr, frame: uint64): boolean
 end
 
 -- The diagnostic row of the call `frame` waits on, at its resume pc less
--- one, or 0: no diagnostics, no catalog function or no call there, or, with
--- `nonlanding`, a function that lands its calls' errors.
-export function waitingrow(c: voidptr, frame: uint64, nonlanding: boolean): uint64
+-- one, or 0: no diagnostics, no catalog function or no call there.
+export function waitingrow(c: voidptr, frame: uint64): uint64
     local rows = catalog.diagnostics(c)
     local resume = native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("resumePC"))
     local fn = record(c, native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("functionId")))
-    if rows == 0ULL
-        or fn == 0ULL
-        or resume == 0ULL
-        or nonlanding and native.load64(native.pointer(fn), native.fieldOffset<catalog.Function>("lands")) ~= 0ULL
-    then
+    if rows == 0ULL or fn == 0ULL or resume == 0ULL then
         return 0ULL
     end
     local site = catalog.callsite(c, native.pointer(fn), resume - 1ULL)
@@ -83,9 +78,10 @@ export function waitingrow(c: voidptr, frame: uint64, nonlanding: boolean): uint
     return row
 end
 
--- Whether `frame` waits on a call it made as a tail call.
+-- Whether `frame` waits on a call it made as a tail call, whose error passes it
+-- by: it holds nothing, and has no check after the call.
 export function tailcaller(ctx: voidptr, frame: uint64): boolean
-    local row = waitingrow(native.loadPointer(ctx, context.CATALOG), frame, true)
+    local row = waitingrow(native.loadPointer(ctx, context.CATALOG), frame)
 
     return row ~= 0ULL
         and native.load64(native.pointer(row), native.fieldOffset<catalog.CallDiagnostic>("method"))
@@ -223,7 +219,7 @@ export function callerSite(ctx: voidptr, frame: voidptr): nil
     local parent = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
     local row: uint64 = 0ULL
     if not frames.isprotected(frame) and parent ~= 0ULL then
-        row = waitingrow(c, parent, false)
+        row = waitingrow(c, parent)
     end
     if row ~= 0ULL then
         owner = native.load64(native.pointer(parent), native.fieldOffset<frames.Frame>("functionId"))

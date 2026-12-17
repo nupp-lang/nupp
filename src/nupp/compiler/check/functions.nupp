@@ -13,6 +13,7 @@ local T = require("nupp.compiler.types")
 local borrowResults = require("nupp.compiler.check.borrowresults")
 local relations = require("nupp.compiler.types.relations")
 local cst = require("nupp.compiler.syntax.cst")
+local apiidentity = require("nupp.compiler.apiidentity")
 local state = require("nupp.compiler.check.state")
 local comptimeFunction = require("nupp.compiler.check.comptimefunction")
 local preferComptime = require("nupp.compiler.check.prefercomptime")
@@ -55,6 +56,143 @@ local function receiverContract(c: state.Checker, body: any, owner: Type, explic
     body.receiverContractType = contract
 
     return contract
+end
+
+-- The call that `stat` hands a function's `...` on by, where evaluating it raises
+-- nothing before the call is made: `return f(a, ...)`, `f(...)` or a `local` it
+-- gives. `return ...` hands it on too, and answers itself.
+local function handsPackOn(stat: any): any
+    if stat == nil then
+        return nil
+    end
+    local exprs = stat.kind == "callStmt" and {stat.expr}
+        or (stat.kind == "returnStmt" or stat.kind == "localStmt") and stat.exprs
+        or {}
+    local given = exprs[1]
+    if #exprs ~= 1 or given == nil then
+        return nil
+    elseif given.kind == "vararg" then
+        return stat.kind == "returnStmt" and stat or nil
+    elseif given.kind ~= "call" or given.obj.kind ~= "name" then
+        return nil
+    end
+    local arguments = given.args.exprs or {}
+    for index, argument in ipairs(arguments) do
+        local kind = argument.kind
+        if index < #arguments and kind ~= "name" and kind ~= "string" and kind ~= "number" and kind ~= "nilExpr" then
+            return nil
+        end
+    end
+
+    return #arguments > 0 and arguments[#arguments].kind == "vararg" and given or nil
+end
+
+-- Whether an operation on a value of type `t` may raise for what the value is.
+local function mayfault(t: any): boolean
+    return t == nil or t.tag == "any" or t.tag == "unknown" or t.tag == "nil" or t.tag == "union" or t.tag == "typevar"
+end
+
+-- Whether `node` is an operation that may raise and calls nothing, which a
+-- function that holds an owner does not come back from to close it: an index, or
+-- arithmetic.
+local function faults(node: any): boolean
+    local kind = node.kind
+    if kind == "dotIndex" or kind == "bracketIndex" or kind == "methodCall" then
+        return mayfault(node.obj.inferredType)
+    elseif kind == "unop" then
+        return mayfault(node.operand and node.operand.inferredType)
+    elseif kind == "binop" then
+        local op = node.op and node.op.text
+        if op == "and" or op == "or" or op == "??" or op == "==" or op == "~=" then
+            return false
+        end
+        return op == "//"
+            or op == "%"
+            or mayfault(node.lhs and node.lhs.inferredType)
+            or mayfault(node.rhs and node.rhs.inferredType)
+    elseif kind == "compoundAssign" then
+        local op = node.op.text
+        return op == "//="
+            or op == "%="
+            or mayfault(node.target.inferredType)
+            or mayfault(node.value and node.value.inferredType)
+    end
+
+    return kind == "forinStmt"
+end
+
+-- Whether evaluating `node` runs no call and raises nothing, by what it is made
+-- of: names, constants, and arithmetic and comparisons of numbers.
+local function quiet(node: any): boolean
+    local kind = node.kind
+    if kind == "paren" then
+        return node.expr ~= nil and quiet(node.expr)
+    elseif kind == "binop" then
+        local op = node.op and node.op.text
+        if op == "//" or op == "%" or not quiet(node.lhs) or not quiet(node.rhs) then
+            return false
+        elseif op == "and" or op == "or" or op == "==" or op == "~=" then
+            return true
+        end
+        for _, operand in ipairs({node.lhs, node.rhs}) do
+            local t = operand.inferredType
+            local base = t ~= nil and t.tag == "literal" and t.base or t
+            if base ~= T.integer and base ~= T.number then
+                return false
+            end
+        end
+        return op == "+" or op == "-" or op == "*" or op == "<" or op == "<=" or op == ">" or op == ">="
+    end
+
+    return kind == "name"
+        or kind == "number"
+        or kind == "string"
+        or kind == "nilExpr"
+        or kind == "trueExpr"
+        or kind == "falseExpr"
+end
+
+-- Whether a generic function may leave `body` with its `...` still its own. One
+-- that gives it to a parameter cannot, itself or by `pcall`, where nothing before
+-- that can raise or leave, nor one that only answers it; another generic function
+-- it calls may come back without taking it.
+local function keepsPack(c: any, body: any): boolean
+    local stats = body.body and body.body.stats or {}
+    for _, stat in ipairs(stats) do
+        local call = handsPackOn(stat)
+        if call == stat then
+            return false
+        elseif call ~= nil then
+            local callee = call.obj
+            local known = apiidentity.expression(c, callee)
+            if known == "pcall" or known == "xpcall" then
+                callee = call.args.exprs[1]
+            end
+            for _, parameter in ipairs(body.params or {}) do
+                if callee.kind == "name"
+                    and parameter.name
+                    and parameter.name.definition == callee.token.definition
+                then
+                    return false
+                end
+            end
+            return true
+        elseif stat.kind ~= "localStmt" and stat.kind ~= "assignStmt" then
+            return true
+        end
+        for _, target in ipairs(stat.targets or {}) do
+            if target.kind ~= "name" then
+                return true
+            end
+        end
+        for _, value in ipairs(stat.exprs or {}) do
+            if not quiet(value) then
+                return true
+            end
+        end
+    end
+
+    return true
 end
 
 --- Whether a definition fills the member its declaration described, compared on the
@@ -1391,10 +1529,16 @@ export function install(c: state.Checker): state.StatHandlers
                 if node.kind == "funcbody" or node.kind == "shortfn" then
                     return
                 end
+                body.packFaults = body.packFaults or faults(node)
                 if node.kind == "vararg" then
                     uses = uses + 1
                     return
                 elseif node.kind == "returnStmt" then
+                    local on = handsPackOn(node)
+                    node.handsPackOn = on ~= nil
+                    if on ~= nil and on ~= node then
+                        body.packCall = on
+                    end
                     local exprs = node.exprs or {}
                     local last = exprs[#exprs]
                     if isVararg(last)
@@ -1430,6 +1574,7 @@ export function install(c: state.Checker): state.StatHandlers
                     "a potentially affine generic argument pack must be " .. "forwarded exactly once"
                 )
             end
+            body.handsPack = keepsPack(c, body)
         end
         if consumingRoot then
             local terminal = ownershipState(c.lookupEntry(consumingRoot))

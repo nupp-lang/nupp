@@ -73,9 +73,15 @@ local function lands(ctx: voidptr, frame: uint64): boolean
     end
 end
 
--- 1 when `frame`'s function owns affine values: an error lands at it.
+-- Whether an error from the call `frame` waits on lands at it: its function
+-- owns affine values, and did not end by that call.
+local function landsWaiting(ctx: voidptr, frame: uint64): boolean
+    return lands(ctx, frame) and not guesterrors.tailcaller(ctx, frame)
+end
+
+-- 1 when `frame` waits on a call and holds affine values: an error lands at it.
 export function ownsaffine(ctx: voidptr, frame: uint64): uint64
-    if lands(ctx, frame) then
+    if landsWaiting(ctx, frame) then
         return 1ULL
     end
 
@@ -146,7 +152,7 @@ local function landingFrame(ctx: voidptr, state: voidptr): uint64
                 return 0ULL
             end
             local parent = native.load64(native.pointer(at), native.fieldOffset<frames.Frame>("previous"))
-            if parent ~= 0ULL and lands(ctx, parent) then
+            if parent ~= 0ULL and landsWaiting(ctx, parent) then
                 return parent
             end
             at = parent
@@ -719,7 +725,7 @@ export function recoverEntry(ctx: voidptr): uint64
         if own == 0ULL and rethrown and not closing then
             local active = native.load64(state, native.fieldOffset<frames.State>("active"))
             if active ~= 0ULL
-                and lands(ctx, active)
+                and landsWaiting(ctx, active)
                 and native.load64(native.pointer(active), native.fieldOffset<frames.Frame>("functionId")) == failedOwner
             then
                 own = active

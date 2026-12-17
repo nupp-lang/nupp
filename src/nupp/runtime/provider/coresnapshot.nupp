@@ -8,6 +8,9 @@ local admittedCode = require("nupp.runtime.coderecipe")
 local storagecalls = require("nupp.runtime.storagecalls")
 local lanes = require("nupp.runtime.workerlanes")
 local raw = require("nupp.runtime.rawcoroutine")
+-- A coroutine restored may call functions of `coroutine.wrap`, which the core
+-- knows once this has loaded, whatever else the program restoring it uses.
+local _constructors = require("nupp.runtime.coroutineconstructors")
 local libraries = require("nupp.runtime.libraryvalues")
 local filetransfers = require("nupp.runtime.filetransfers")
 local streams = require("nupp.runtime.luastreams")
