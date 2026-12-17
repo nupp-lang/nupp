@@ -37,7 +37,7 @@ local corepiece = require("nupp.compiler.vm.corepiece")
 local checkinputs = require("nupp.compiler.project.checkinputs")
 
 -- Bumped when a record's shape or meaning changes.
-const FORMAT = "guest-catalog/10"
+const FORMAT = "guest-catalog/11"
 -- The project answers that are another module's callable facts: they hold
 -- while that module is clean, and are read again once it is checked.
 const FACTS: {[string]: boolean} = {moduleCallGuarantees = true, moduleCallGuarantee = true, moduleCallableFact = true}
@@ -67,9 +67,12 @@ local function same(left: {string}, right: {string}): boolean
     return true
 end
 
--- What record `case` at profile `version` is kept as.
-local function recordName(case: string, version: integer): string
-    return FORMAT .. "\0" .. case .. "\0" .. tostring(version)
+-- What record `case` at profile `version` is kept as, for a project whose
+-- native libraries are `libraries` (`piecestore.librariesOf`): a foreign
+-- function's check names its library, so a packaged program and an unpackaged
+-- one each keep their own record.
+local function recordName(case: string, version: integer, libraries: string): string
+    return table.concat({FORMAT, case, tostring(version), libraries}, "\0")
 end
 
 -- The digest of the text `project` checks `path` as, or nil.
@@ -126,7 +129,7 @@ end
 
 -- A kept catalog and the modules whose recorded inputs changed.
 export function plan(root: string, case: string, version: integer, project: any, names: {string}): any
-    local record = piecestore.recall(root, recordName(case, version))
+    local record = piecestore.recall(root, recordName(case, version, piecestore.librariesOf(project)))
     if type(record) ~= "table" or record.format ~= FORMAT or type(record.modules) ~= "table" then
         return refuse("no record")
     elseif not same(record.names, names) then
@@ -658,7 +661,7 @@ export function replace(
         }
     end
     record.modules = modules
-    piecestore.remember(root, recordName(case, version), record)
+    piecestore.remember(root, recordName(case, version, record.libraries), record)
 end
 
 -- Whether what the dirty modules of reused catalog `p` answer now is what the
@@ -773,13 +776,20 @@ export function prepareRecord(p: any, store: any, keys: {string?}, pieces: {any}
         end
     end
 
-    return {format = FORMAT, names = p.openingRequests, cyclic = sorted(p.cyclic), outside = outside, modules = modules}
+    return {
+        format = FORMAT,
+        names = p.openingRequests,
+        cyclic = sorted(p.cyclic),
+        libraries = piecestore.librariesOf(project),
+        outside = outside,
+        modules = modules
+    }
 end
 
 -- Publishes the retained facts once the program has linked.
 export function publishRecord(root: string, case: string, version: integer, record: any): nil
     if record ~= nil then
-        piecestore.remember(root, recordName(case, version), record)
+        piecestore.remember(root, recordName(case, version, record.libraries), record)
     end
 end
 

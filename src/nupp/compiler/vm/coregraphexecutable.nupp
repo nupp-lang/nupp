@@ -515,8 +515,10 @@ export function derive(g: any, catalog: any): any
     end
 
     local metaCalls = false
-    -- A function that destroys owners lands errors from its calls.
+    -- A function that destroys owners lands errors from its calls, and so does
+    -- a generic one that keeps its `...` for its caller (TASK_KEEP).
     local lands = false
+    local checks, keeps = false, false
     -- From v8, whether a `require` of a computed name may start any module.
     local anyModule = false
     for _, block in ipairs(g.blocks) do
@@ -537,6 +539,8 @@ export function derive(g: any, catalog: any): any
                 if id == framearrays.arrayLibrary then
                     consider(block, at, true)
                 end
+                checks = checks or id == corelibrary.id("LANDED")
+                keeps = keeps or id == corelibrary.id("TASKS")
                 if catalog.schema.version >= 8 and corelibrary.meta(id) then
                     maximumArguments = math.max(maximumArguments, 3) as integer
                     metaCalls = true
@@ -1107,7 +1111,7 @@ export function derive(g: any, catalog: any): any
         metaCalls = metaCalls,
         requires = requires,
         anyModule = anyModule,
-        lands = lands,
+        lands = lands or checks and keeps,
         closureCount = closureCount
     }
 end

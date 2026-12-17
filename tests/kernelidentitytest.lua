@@ -298,4 +298,56 @@ function M.unverifiablePrivateInputsDisableKernelReuse()
     end)
 end
 
+-- The kernels' compiler part (`nupp.core.kernelcompiler`) follows every input
+-- the selection reaches and leaves out only the guest program's own lowering:
+-- an edit to an input changes it, an edit to that lowering does not.
+-- base-passes: the key was right, and only the units' copy of this check was stale.
+function M.theKernelKeyLeavesOutOnlyTheGuestProgramsLowering()
+    local kernelcompiler = require("nupp.core.kernelcompiler")
+    local root = require("helpers.paths").root
+    local covered, outside = {}, {}
+    local reached, excluded = kernelcompiler.inputs(root), kernelcompiler.excluded(root)
+    for _, path in ipairs(reached) do
+        covered[path] = true
+    end
+    for _, path in ipairs(excluded) do
+        outside[path] = true
+    end
+    -- The evaluator builds units and guest programs alike, so the tagged
+    -- profile it reaches is an input too.
+    for _, path in ipairs({
+        "src/nupp/compiler/vm/nativegraph.nupp",
+        "src/nupp/compiler/vm/taggedprofile.nupp",
+        "src/nupp/compiler/pe/units.nupp",
+        "src/nupp/compiler/pe/evaluate.nupp",
+        "src/nupp/compiler/vm/coregraphexecutable.nupp",
+        "src/nupp/compiler/check/init.nupp",
+        "src/nupp/compiler/s0/select.nupp",
+        "src/nupp/runtime/vm/intrinsics.d.nupp"
+    }) do
+        assert(covered[path], path .. " is no input")
+        assert(not outside[path], path .. " is left out")
+    end
+    local lowering = "src/nupp/compiler/vm/corelink.nupp"
+    assert(outside[lowering], lowering .. " is not left out")
+    assert(not covered[lowering], lowering .. " is an input")
+
+    local function edited(target)
+        return function(path)
+            local bytes = fs.readFile(path) or ""
+            return path == root .. "/" .. target and bytes .. "\n-- edited\n" or bytes
+        end
+    end
+
+    local base = kernelcompiler.digestOf(root, reached, edited(""))
+    assert(
+        kernelcompiler.digestOf(root, reached, edited("src/nupp/compiler/check/init.nupp")) ~= base,
+        "an edited input left the digest as it was"
+    )
+    assert(
+        kernelcompiler.digestOf(root, reached, edited(lowering)) == base,
+        "an edited guest lowering module changed the digest"
+    )
+end
+
 return M

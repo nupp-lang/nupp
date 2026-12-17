@@ -379,16 +379,219 @@ local function ffiBinding(node: any): boolean
     return type(definition) == "table" and definition.requiredModule == "ffi"
 end
 
+-- Whether the call `node` hands on `...`, whose owners a generic function
+-- keeps until then.
+local function handsPack(ctx: any, node: any): boolean
+    local exprs = node.args and node.args.exprs or {}
+
+    return ctx.fn.body ~= nil and ctx.fn.body.handsPack == true and #exprs > 0 and exprs[#exprs].kind == "vararg"
+end
+
+-- Whether the call `node` gives what it calls an owner.
+local function givesOwner(node: any): boolean
+    local signature = node.signatureType
+    local modes = signature and signature.tag == "func" and signature.paramPack.modes or {}
+    for index in ipairs(node.args.exprs or {}) do
+        if modes[index] == "takes" then
+            return true
+        end
+    end
+
+    return #(node.automaticOwnerMoves or {}) > 0
+end
+
+-- Hands call `node` its owners where `entered`, the held coroutine it resumes
+-- or the functions it calls, can run. A coroutine that cannot, one a wrapped
+-- function resumes included, takes nothing: the call raises, and its owners
+-- are this function's to close.
+local function beforeentering(ctx: any, node: any, entered: {any}): nil
+    local enters: any = nil
+    for _, handle in ipairs(entered) do
+        local yes = ctx.emit(node, "K", {pool(ctx, "true", "")}, "tagged")
+        local one = ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_STATUS"), ctx.readHeld(handle), yes}, "tagged")
+        enters = enters == nil and one or ctx.select(node, enters, one, enters)
+    end
+    local answer = ctx.hold(enters)
+    ctx.when(node, ctx.readHeld(answer), function(inner: any, at: any): nil
+        inner.beforeCall(at, true)
+    end)
+    ctx.when(
+        node,
+        ctx.readHeld(answer),
+        function(inner: any, at: any): nil
+            inner.refuseCall(at)
+        end,
+        nil,
+        true
+    )
+    ctx.release(answer)
+    ctx.settleCall(node)
+end
+
+-- The function declared in this program that `node` names, or nil.
+local function declaredFunction(ctx: any, node: any): any
+    while node ~= nil and node.kind == "paren" do
+        node = node.expr
+    end
+    local definition = node ~= nil and node.kind == "name" and node.token and node.token.definition or nil
+
+    return definition ~= nil and not definition.reassigned and catalog(ctx).functionsByDefinition[definition] or nil
+end
+
+-- Whether `node`, a function's value, may be a wrapped coroutine's.
+local function maywrap(ctx: any, node: any): boolean
+    local t = node.inferredType
+    if t ~= nil and t.tag == "affine" then
+        -- A closure that takes what it captures is a callable record.
+        if t.cleanups ~= nil and t.cleanups[1] ~= nil and t.cleanups[1].kind == "closure" then
+            return false
+        end
+        t = t.inner
+    end
+
+    return (t == nil or t.tag == "func" or t.tag == "any" or t.tag == "intersection")
+        and node.kind ~= "funcExpr"
+        and node.kind ~= "shortfn"
+        and declaredFunction(ctx, node) == nil
+end
+
+-- Whether `node`, a function's value, may be a generic one that leaves before
+-- it hands its `...` on. A value's type need not say that it is generic.
+local function mayleave(ctx: any, node: any): boolean
+    local target = declaredFunction(ctx, node)
+    if target ~= nil then
+        return target.body.handsPack ~= nil
+    end
+    local t = (node.kind == "funcExpr" or node.kind == "shortfn") and node.inferredType or nil
+
+    return t == nil or t.tag ~= "func" or #(t.packParams or {}) > 0
+end
+
+-- Whether what the call `node` calls may leave without taking an owner it is
+-- given for its `...`. `callee` is the function's node, where it has one.
+local function mayreturnowner(ctx: any, node: any, callee: any?): boolean
+    if node.aotGuardBuiltin ~= nil then
+        -- `assert` takes nothing before it answers.
+        return false
+    elseif handsPack(ctx, node) then
+        -- A parameter's type says that it takes the whole pack.
+        for _, parameter in ipairs(ctx.fn.body.params or {}) do
+            if callee ~= nil
+                and callee.kind == "name"
+                and parameter.name
+                and parameter.name.definition == callee.token.definition
+            then
+                return false
+            end
+        end
+        return true
+    end
+    local target: any = nil
+    if callee ~= nil then
+        target = declaredFunction(ctx, callee)
+        if target == nil then
+            return mayleave(ctx, callee)
+        end
+    else
+        local p = catalog(ctx)
+        local site = p.callByNode[node]
+        local definition = site and not site.dynamic and site.definition or nil
+        target = definition ~= nil and not definition.reassigned and p.functionsByDefinition[definition] or nil
+    end
+    if target == nil or target.body.handsPack then
+        return true
+    elseif target.body.handsPack == nil then
+        return false
+    end
+    -- It hands its pack on at once, to a function it was given.
+    for _, given in ipairs(node.args.exprs or {}) do
+        local t = given.inferredType
+        if (t == nil or t.tag == "func" or t.tag == "any") and mayleave(ctx, given) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Whether what the call `node` calls may raise where it cannot say what it took
+-- (`body.packFaults`), or ends by calling what may.
+local function faultsHolding(ctx: any, node: any): boolean
+    local p = catalog(ctx)
+    local site = p.callByNode[node]
+    local definition = site and not site.dynamic and site.definition or nil
+    local target = definition ~= nil and not definition.reassigned and p.functionsByDefinition[definition] or nil
+    for _ = 1, 100 do
+        local body = target and target.body
+        if not body or not body.handsPack or body.packFaults then
+            return body ~= nil and body.handsPack == true and body.packFaults == true
+        end
+        target = body.packCall and declaredFunction(ctx, body.packCall.obj) or nil
+    end
+
+    return true
+end
+
 -- Cleanup preparation can branch. Keep the complete call alive across it,
--- including a nested call's result pack, before issuing the invoke.
-local function beforecall(ctx: any, node: any, value: integer, args: any, pack: integer?): (integer, any, integer?)
+-- including a nested call's result pack, before issuing the invoke. `callee` is
+-- the checked function `value` is, where it may be a wrapped coroutine's, and
+-- `offset` how many of the call's arguments come before `args`.
+local function beforecall(
+    ctx: any,
+    node: any,
+    value: integer,
+    args: any,
+    pack: integer?,
+    callee: any?,
+    offset: integer?
+): (integer, any, integer?)
     local held = ctx.hold(value)
     local heldArgs = {}
     for index, arg in ipairs(args) do
         heldArgs[index] = ctx.hold(arg)
     end
     local heldPack = pack ~= nil and ctx.hold(pack) or nil
-    ctx.beforeCall(node)
+    local entered: {any} = {}
+    local gives = givesOwner(node)
+    if (gives or handsPack(ctx, node))
+        and mayreturnowner(ctx, node, callee ~= nil and callee.kind ~= "method" and callee or nil)
+    then
+        ctx.lendOwners(
+            node,
+            function(index: integer): integer?
+                local handle = heldArgs[index - (offset or 0)]
+                return handle and ctx.readHeld(handle)
+            end,
+            faultsHolding(ctx, node)
+        )
+    end
+    if gives then
+        if node.coroutineIntrinsic == "resume" then
+            entered[1] = heldArgs[1]
+        elseif callee ~= nil and maywrap(ctx, callee) then
+            entered[1] = held
+        end
+        -- A generic function can only hand what it takes to a function it was
+        -- given too.
+        local called = node.kind == "call" and node.obj.inferredType or nil
+        if called ~= nil and called.tag == "func" and #(called.packParams or {}) > 0 then
+            for index, handle in ipairs(heldArgs) do
+                local given = node.args.exprs[index + (offset or 0)]
+                if given ~= nil
+                    and given.inferredType ~= nil
+                    and given.inferredType.tag == "func"
+                    and maywrap(ctx, given)
+                then
+                    entered[#entered + 1] = handle
+                end
+            end
+        end
+    end
+    if #entered > 0 then
+        beforeentering(ctx, node, entered)
+    else
+        ctx.beforeCall(node)
+    end
     value = ctx.readHeld(held)
     ctx.release(held)
     for index, handle in ipairs(heldArgs) do
@@ -503,8 +706,8 @@ export function invoke(
     if args == nil then
         return nil
     end
-    if cleanupGraphs[ctx.g] and node.kind == "call" then
-        value, args, pack = beforecall(ctx, node, value, args, pack)
+    if cleanupGraphs[ctx.g] and (node.kind == "call" or handsPack(ctx, node)) then
+        value, args, pack = beforecall(ctx, node, value, args, pack, node.obj)
     end
     if count then
         return landed(ctx, node, ctx.invokeMany(node, value, args, contract, count, pack))
@@ -639,10 +842,14 @@ export function construct(ctx: any, node: any, origin: any, instantiate: any?): 
     if pack == nil then
         padOmitted(ctx, call, args, contract.callSignature)
     end
-    local first: integer = ctx.readHeld(instance)
-    table.insert(args, 1, first)
     local value = ctx.readHeld(callee)
     ctx.release(callee)
+    -- What the constructor takes is its own from here.
+    if cleanupGraphs[ctx.g] then
+        value, args, pack = beforecall(ctx, call, value, args, pack)
+    end
+    local first: integer = ctx.readHeld(instance)
+    table.insert(args, 1, first)
     -- In a function that owns affine values a constructor's error lands at
     -- its call, as any call's does, and takes the failure path there.
     landed(ctx, call, ctx.invoke(call, value, args, contract, false, pack))
@@ -699,6 +906,11 @@ export function invokeProtected(ctx: any, node: any, keepResult: boolean, count:
     end
     if handled then
         args[#args + 1] = messageHandler
+    end
+    -- What the function called takes is its own from here, whether it returns
+    -- or raises.
+    if cleanupGraphs[ctx.g] then
+        value, args, pack = beforecall(ctx, node, value, args, pack, exprs[1], handled and 2 or 1)
     end
     -- A protected call takes errors, but not a closing coroutine's
     -- unwinding, which lands here when this function owns affine values.
@@ -812,7 +1024,9 @@ export function valuespack(ctx: any, node: any, exprs: any, texts: boolean?, pac
         unsignedtexts(ctx, fixed, operands)
         for index, operand in ipairs(operands) do
             if not unsignedword(fixed[index]) and mayhavemeta(fixed[index].inferredType) then
-                operands[index] = ctx.emit(node, "LibCall", {corelibrary.id("TOSTRING"), operand}, "tagged")
+                operands[
+                    index
+                ] = landed(ctx, node, ctx.emit(node, "LibCall", {corelibrary.id("TOSTRING"), operand}, "tagged"))
             end
         end
     end
@@ -822,7 +1036,7 @@ export function valuespack(ctx: any, node: any, exprs: any, texts: boolean?, pac
     local pack = ctx.emit(node, "NewTable", {}, "tagged")
     for index, operand in ipairs(operands) do
         local key = ctx.emit(node, "K", {pool(ctx, "int64", tostring(index))}, "tagged")
-        ctx.emit(node, "SetIdx", {pack, key, operand}, nil)
+        ctx.emit(node, "SetIdx", {pack, key, operand}, nil, false)
     end
     if tail then
         local held = ctx.hold(pack)
@@ -846,7 +1060,7 @@ export function valuespack(ctx: any, node: any, exprs: any, texts: boolean?, pac
     else
         local zero = ctx.emit(node, "K", {pool(ctx, "int64", "0")}, "tagged")
         local count = ctx.emit(node, "K", {pool(ctx, "int64", tostring(#operands))}, "tagged")
-        ctx.emit(node, "SetIdx", {pack, zero, count}, nil)
+        ctx.emit(node, "SetIdx", {pack, zero, count}, nil, false)
     end
 
     return pack
@@ -1153,10 +1367,26 @@ export function coroutinepack(ctx: any, node: any): integer
         ctx.release(held)
         return nil as any
     end
+    local gives = cleanupGraphs[ctx.g] and (givesOwner(node) or handsPack(ctx, node))
+    if gives then
+        local given = ctx.hold(pack)
+        ctx.lendOwners(
+            node,
+            function(_: integer): integer?
+                return nil
+            end,
+            false
+        )
+        beforeentering(ctx, node, {held})
+        pack = ctx.readHeld(given)
+        ctx.release(given)
+    end
     local value = ctx.readHeld(held)
     ctx.release(held)
 
-    return ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_RESUME"), value, pack}, "tagged") as integer
+    local result = ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_RESUME"), value, pack}, "tagged") as integer
+
+    return gives and landed(ctx, node, result) as integer or result
 end
 
 -- A library call with several results, as the pack of them: a string
@@ -1410,7 +1640,10 @@ local function callMethod(
     -- In a function that owns affine values a method call moves what it
     -- takes, and an error lands at it, as at any call.
     if cleanupGraphs[ctx.g] then
-        value, args, pack = beforecall(ctx, node, value, args, pack)
+        -- A method read from its receiver may be a wrapped coroutine, or no
+        -- function at all.
+        local read = site.dynamic and {kind = "method"} or nil
+        value, args, pack = beforecall(ctx, node, value, args, pack, read, -1)
     end
     if count then
         return landed(ctx, node, ctx.invokeMany(node, value, args, contract, count, pack))

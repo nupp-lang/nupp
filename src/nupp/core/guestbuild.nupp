@@ -233,13 +233,15 @@ local CASES: {[string]: {
     numberNegativeZero = {fixture = "catalog-number-negative-zero", version = 3},
     numberNaN = {fixture = "catalog-number-nan", version = 3},
     numberBranch = {fixture = "catalog-number-branch", version = 4},
-    numberLoop = {fixture = "catalog-number-loop", version = 5},
-    numberLoopZero = {fixture = "catalog-number-loop-zero", version = 5},
-    numericFor = {fixture = "catalog-numeric-for", version = 6},
-    numericFloat = {fixture = "catalog-numeric-float", version = 6},
-    numericModZero = {fixture = "catalog-numeric-modzero", version = 6},
-    numericOverflow = {fixture = "catalog-numeric-overflow", version = 6},
-    numericControl = {fixture = "catalog-numeric-control", version = 6},
+    -- These loop in a function they call, so that no loop is run as the program
+    -- is compiled; version 7 is the first with both loops and calls.
+    numberLoop = {fixture = "catalog-number-loop", version = 7},
+    numberLoopZero = {fixture = "catalog-number-loop-zero", version = 7},
+    numericFor = {fixture = "catalog-numeric-for", version = 7},
+    numericFloat = {fixture = "catalog-numeric-float", version = 7},
+    numericModZero = {fixture = "catalog-numeric-modzero", version = 7},
+    numericOverflow = {fixture = "catalog-numeric-overflow", version = 7},
+    numericControl = {fixture = "catalog-numeric-control", version = 7},
     workloadLoops = {fixture = "catalog-workload-loops", version = 8},
     workloadFib = {fixture = "catalog-workload-fib", version = 8},
     callsNumeric = {fixture = "catalog-calls-numeric", version = 7},
@@ -1377,13 +1379,15 @@ end
 
 --- Binds the native libraries of every program this process builds beside
 --- its bundle, as `@lib/FILE`, where the core loads them relative to the
---- bundle, so the bundle names no path of the machine that built it. Chosen
---- before the first build; `packagedLibraries` names the files to stage.
+--- bundle, so the bundle names no path of the machine that built it. A program
+--- built before this keeps the paths it has: the projects and programs held for
+--- the next build are let go, so that build binds its own.
 export function packageLibraries(): nil
     if packagedLibraries then
         return
     end
-    assert(next(sharedProjects) == nil, "native libraries are packaged before the first guest build")
+    sharedProjects = {}
+    programs = {}
     packagedLibraries = true
 end
 
@@ -1627,7 +1631,11 @@ local function compileRetained(
             witnesses = entry.witnesses,
         }
     end
-    local store = piecestore.open(root, {modules = modules, entry = #modules - 1, cyclic = cyclic}, nil)
+    local store = piecestore.open(
+        root,
+        {modules = modules, entry = #modules - 1, cyclic = cyclic, checkedProject = project},
+        nil
+    )
     if store == nil then
         return nil
     end

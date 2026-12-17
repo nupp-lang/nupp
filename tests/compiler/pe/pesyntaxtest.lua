@@ -114,10 +114,8 @@ function M.pluckedPathsAreReadOnce()
     test.eq(graphops.count(graphops.named(built, NAME).pluckedPath, "GetIdx"), 3)
 end
 
--- What each named function requires, calls, reads and writes. The counts are
--- those of a second lowering of the fixture, since deleted, which made 16
--- library calls and 12 reads in `handled` and one call in `knownSwitch`, and
--- the same of every other. A function with no counts here fails.
+-- What each named function requires, calls, reads and writes, including its
+-- error paths. A function with no counts here fails.
 function M.functionsCallAsRecorded()
     local expected = {
         add = "0 0 0 0 0",
@@ -139,7 +137,8 @@ function M.functionsCallAsRecorded()
         grown = "0 0 1 2 0",
         guarded = "0 0 0 0 0",
         halved = "0 1 0 0 0",
-        handled = "0 7 1 4 1",
+        -- The two reads, addition and write each have a cleanup path.
+        handled = "0 19 1 8 1",
         interpolated = "0 6 0 0 0",
         knownSwitch = "0 0 0 0 0",
         labelled = "0 1 0 2 1",

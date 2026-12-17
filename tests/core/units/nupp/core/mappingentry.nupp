@@ -1,7 +1,8 @@
 module nupp.core.mappingentry
 
 const native = require("nupp.runtime.vm.intrinsics")
-local pages, servicescope = require("nupp.runtime.core.pagemappings"), require("nupp.runtime.core.servicescope")
+const pages = require("nupp.runtime.core.pagemappings")
+const servicescope = require("nupp.runtime.core.servicescope")
 const entry = require("nupp.core.unitentry")
 
 export function prepare(base: voidptr, bytes: uint64): uint64

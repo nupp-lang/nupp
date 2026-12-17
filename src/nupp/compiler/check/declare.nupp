@@ -1246,6 +1246,61 @@ export function install(
     -- Constructors
     ---------------------------------------------------------------------
 
+    --- Refuses each store of an owner in a field of `self` that a loop or a `goto`
+    --- comes back to, where the field may hold the owner stored before. `points` are
+    --- the body's, as `assignedFields` joins them. A second store written out is
+    --- refused where it is checked.
+    local function refuseRepeatedStores(body: any, points: {any}): nil
+        local at: {[any]: any} = {}
+        for _, node in ipairs(points) do
+            if node.target then
+                at[node.target] = node
+            end
+        end
+        -- The stores a loop holds. One inside an expression has no point of its own.
+        local looped: {[any]: boolean} = {}
+        local walk: function(any, boolean): nil
+        walk = function(node: any, inside: boolean): nil
+            if not node or cst.isToken(node) or node.kind == "funcbody" or node.kind == "shortfn" then
+                return
+            end
+            local kind = node.kind
+            looped[node] = inside
+            inside = inside
+                or kind == "whileStmt"
+                or kind == "repeatStmt"
+                or kind == "fornumStmt"
+                or kind == "forinStmt"
+            for _, child in ipairs(node) do
+                walk(child, inside)
+            end
+        end
+        walk(body.body, false)
+        for _, held in ipairs(body.constructorFields) do
+            local start = at[held.target]
+            local repeated = start == nil and looped[held.target] == true
+            local seen: {[any]: boolean} = {}
+            local pending = {start}
+            while #pending > 0 and not repeated do
+                local node = table.remove(pending)
+                for _, successor in ipairs(node.successors) do
+                    repeated = repeated or successor == start
+                    if not seen[successor] then
+                        seen[successor] = true
+                        pending[#pending + 1] = successor
+                    end
+                end
+            end
+            if repeated then
+                c.diag(
+                    "NUPP2602",
+                    held.target,
+                    ("assignment overwrites live affine field %q"):format(held.target.name.text)
+                )
+            end
+        end
+    end
+
     --- Fields initialized on every path that returns an instance. The small graph
     --- keeps normal exits separate from raises and nonterminating paths, and joins
     --- by intersection. Nested functions are declarations, not constructor steps.
@@ -1357,6 +1412,7 @@ export function install(
                         local field = target.kind == "dotIndex" and target.name and target.name.text or nil
                         if field then
                             entry = point({entry}, field)
+                            entry.target = target
                         end
                     end
                 end
@@ -1368,6 +1424,9 @@ export function install(
         local entry = buildBlock(body.body, finish, nil, nil)
         for _, jump in ipairs(jumps) do
             jump.node.successors = {labels[jump.key] or finish}
+        end
+        if body.constructorFields then
+            refuseRepeatedStores(body, nodes)
         end
         entry.assigned = {}
         if receiver then

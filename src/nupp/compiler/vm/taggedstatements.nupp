@@ -364,7 +364,8 @@ local function unsignedDivision(ctx: any, node: any, operation: string): integer
     local wide = ctx.emit(node, "Lt", {divisor, integerConstant(ctx, node, "0")}, "tagged") as integer
     local short = below(dividend, divisor)
     local half = bits(ctx, node, "SHR", dividend, one)
-    local estimate = bits(ctx, node, "SHL", bits(ctx, node, "FLOOR_DIVIDE", half, divisor), one)
+    local divided = taggedvalues.landed(ctx, node, bits(ctx, node, "FLOOR_DIVIDE", half, divisor)) as integer
+    local estimate = bits(ctx, node, "SHL", divided, one)
     local product = ctx.emit(node, "Mul", {estimate, divisor}, "tagged") as integer
     local exact = below(ctx.emit(node, "Sub", {dividend, product}, "tagged") as integer, divisor)
     local next = ctx.emit(node, "Add", {estimate, one}, "tagged") as integer
@@ -432,7 +433,11 @@ local function ordinaryBinary(ctx: any, node: any, expected: string?): integer?
         end
         local action = ctx.emit(node, "K", {pool(ctx, "int64", tostring(setBits[operation] as integer))}, "tagged")
 
-        return ctx.emit(node, "LibCall", {corelibrary.id("SET_BITWISE"), action, operands[1], operands[2]}, "tagged")
+        return taggedvalues.landed(
+            ctx,
+            node,
+            ctx.emit(node, "LibCall", {corelibrary.id("SET_BITWISE"), action, operands[1], operands[2]}, "tagged")
+        )
     end
     if node.fixedArithmetic then
         return scalar(ctx, node, node.fixedArithmetic, {node.lhs, node.rhs})
@@ -902,6 +907,12 @@ export function cleanupProfile(base: any): any
         return {token = token, methods = methods}
     end
     profile.cleanupAllowed = always
+    -- Lowers what `run` does as in a function that holds nothing.
+    profile.withoutCleanups = function(ctx: any, run: function(): nil): nil
+        cleanupGraphs[ctx.g] = nil
+        run()
+        cleanupGraphs[ctx.g] = true
+    end
     -- Whether a correlated pack's result owns a value: any alternative whose
     -- literal sibling results all match, each read by `slot`.
     profile.cleanupActivation = function(
@@ -957,6 +968,35 @@ export function cleanupProfile(base: any): any
     profile.cleanupStatus = function(ctx: any, node: any): integer
         local none = ctx.emit(node, "Nil", {}, "tagged")
         return ctx.emit(node, "LibCall", {corelibrary.id("LANDED"), none}, "tagged") as integer
+    end
+
+    local function keep(ctx: any, node: any, name: string, value: integer): integer
+        local operation = need(corelibrary.operation(name), "task operation")
+        local op = ctx.emit(node, "K", {pool(ctx, "int64", tostring(operation.operation))}, "tagged")
+        return ctx.emit(node, "LibCall", {corelibrary.opcall(name), op, value}, "tagged") as integer
+    end
+
+    -- The `...` a generic function leaves without handing on, whose owners
+    -- are still its caller's (`tasks.kept`); nil forgets the last one.
+    profile.keepPack = function(ctx: any, node: any, pack: integer?): nil
+        keep(ctx, node, "taskcalls.keep", pack or ctx.emit(node, "Nil", {}, "tagged"))
+    end
+    -- A pack of `values`, as a generic function's `...` is one.
+    profile.packOf = function(ctx: any, node: any, values: {integer}): integer
+        local pack = ctx.emit(node, "NewTable", {}, "tagged")
+        local count = ctx.emit(node, "K", {pool(ctx, "int64", tostring(#values))}, "tagged")
+        ctx.emit(node, "SetIdx", {pack, ctx.emit(node, "K", {pool(ctx, "int64", "0")}, "tagged"), count}, nil)
+        for index, value in ipairs(values) do
+            local key = ctx.emit(node, "K", {pool(ctx, "int64", tostring(index))}, "tagged")
+            ctx.emit(node, "SetIdx", {pack, key, value}, nil)
+        end
+
+        return pack as integer
+    end
+    -- Whether the pack kept since holds `value`, which is then out of it; that
+    -- pack itself, or nil, without one.
+    profile.keptPack = function(ctx: any, node: any, value: integer?): integer
+        return keep(ctx, node, "taskcalls.kept", value or ctx.emit(node, "Nil", {}, "tagged"))
     end
     profile.cleanupRun = function(ctx: any, node: any, plan: any, value: integer, reason: string): nil
         local held = ctx.hold(value)

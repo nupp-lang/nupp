@@ -3043,6 +3043,30 @@ export function install(c: state.Checker): Ops
         -- including its ownership mode. No collection or existential value is
         -- introduced: each original argument is checked and passed unchanged.
         local parameterTail = paramPack.tail
+
+        -- Whether argument `j` is handed on to a callable this call was given
+        -- untyped, so nothing says who holds an owner there.
+        local function handedOnUntyped(j: integer): boolean
+            local declaredTail = declaredParamPack.tail
+            if j <= #declaredParamPack.head or not (declaredTail and declaredTail.kind == "generic") then
+                return false
+            end
+            for index, declared in ipairs(declaredParamPack.head) do
+                local callable = rawType(declared)
+                local tail = callable.tag == "func" and callable.paramPack.tail or nil
+                if tail
+                    and tail.kind == "generic"
+                    and tail.var == declaredTail.var
+                    and ats[index] ~= nil
+                    and rawType(ats[index]) == T.any
+                then
+                    return true
+                end
+            end
+
+            return false
+        end
+
         for j = 1, actualCount do
             local tailSlot = j > nparams
             local mode = tailSlot
@@ -3112,6 +3136,13 @@ export function install(c: state.Checker): Ops
                         "NUPP2602",
                         argNodes[j] or node,
                         "a conditional call cannot take ownership; narrow the callee or receiver first"
+                    )
+                elseif takenKind ~= nil and takenKind ~= "borrowed" and handedOnUntyped(j) then
+                    c.diag(
+                        "NUPP2611",
+                        argNodes[j] or node,
+                        "a live capability cannot cross an untyped call; "
+                        .. "use @unsafe own.release explicitly to abandon tracking"
                     )
                 elseif takenKind == "affine" or takenKind == "pinned" then
                     local movedNode = cst.isToken(argNodes[j]) and node or argNodes[j]

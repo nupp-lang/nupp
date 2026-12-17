@@ -46,6 +46,37 @@ export function nullSlot(p: voidptr): uint64
     return native.load64(q, 0)
 end
 
+-- Two pointers that may be nil, equal where both are nil or both are one
+-- address, and one that may be beside one that may not.
+export function sameLoads(p: voidptr): uint64
+    local a: voidptr? = native.loadPointer(p, 0)
+    local b: voidptr? = native.loadPointer(p, 8)
+    if a == b then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
+export function differentLoads(p: voidptr): uint64
+    local a: voidptr? = native.loadPointer(p, 0)
+    local b: voidptr? = native.loadPointer(p, 8)
+    if a ~= b then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
+export function sameAsPresent(p: voidptr): uint64
+    local a: voidptr? = native.loadPointer(p, 0)
+    if p == a then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
 local function second(p: voidptr): voidptr
     return native.loadPointer(p, 8)
 end
@@ -807,6 +838,42 @@ export function fieldInLoop(pair: Pair*, count: uint64): uint64
 
         return sum + within(link, 8ULL).value
     end
+end
+
+local function parity(word: uint64): uint64
+    return word & 1ULL
+end
+
+-- A loop whose inputs are all known, which the evaluator runs as it builds the
+-- unit until the loop tests what a call answered, and then leaves a loop. The
+-- second holds such a loop in another.
+export function probedLoop(): uint64
+    local at = 0ULL
+    while at < 4ULL do
+        if parity(at) == at + 2ULL then
+            return at
+        end
+        at = at + 1ULL
+    end
+
+    return 9ULL
+end
+
+export function probedLoops(): uint64
+    local found = 0ULL
+    local row = 0ULL
+    while row < 3ULL do
+        local at = 0ULL
+        while at < 2ULL do
+            if parity(row * 2ULL + at) == at then
+                found = found + 1ULL
+            end
+            at = at + 1ULL
+        end
+        row = row + 1ULL
+    end
+
+    return found
 end
 
 -- Handlers: units of the handler ABI, which take the six handler arguments

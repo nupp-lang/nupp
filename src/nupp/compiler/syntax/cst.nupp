@@ -106,6 +106,7 @@ interface cst.Hints
     automaticOwnerMove: any
     automaticOwnerMoves: any
     automaticOwnerReinit: any
+    fillsConstructorField: any
 
     --- Owned expression results retained through a full statement for cleanup.
     statementCleanupOwners: any
@@ -650,6 +651,27 @@ interface cst.Hints
     --- The consuming parameter's entry when its type names a terminal the body has
     --- to discharge on every path.
     consumingEntry: any
+
+    --- The owner of each consuming parameter whose type names a terminal, which
+    --- the body releases where it raises before discharging it.
+    takenParameters: any
+
+    constructorFields: any
+
+    --- Whether this generic function can leave before it hands its argument pack
+    --- on, which may hold owners its caller has to be told of then.
+    handsPack: boolean?
+
+    --- Whether such a function may raise where it cannot tell its caller so: the
+    --- caller counts what it gave as still its own until this function says not.
+    packFaults: boolean?
+
+    --- The call such a function ends by, handing its pack on.
+    packCall: any
+
+    --- Whether this return hands its function's `...` on and evaluates nothing that
+    --- can raise before that.
+    handsPackOn: boolean?
 
     --- Capability state transported by a `preserves` result, per result slot.
     --- This call is a statement, so a named capability preserved through an ignored

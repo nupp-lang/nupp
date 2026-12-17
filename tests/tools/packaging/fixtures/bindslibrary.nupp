@@ -1,0 +1,8 @@
+module nupp.core.bindslibrary
+
+-- A program whose one foreign function is a pinned library's.
+cdef function crc32(seed: uint64, bytes: string, count: uint32): uint64 from"nuppzlib"
+
+export function result(): integer
+    return tonumber(crc32(0ULL, "nupp", 4 as uint32)) as integer
+end

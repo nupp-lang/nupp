@@ -363,6 +363,25 @@ function M.httpBodyHelpersRejectMalformedRuntimeInputs()
         )
     end
     source:close()
+
+    -- What the call took closes with it.
+    local closed = 0
+    local ok = pcall(
+        http.reader,
+        {
+            read = function()
+                return ""
+            end,
+            readinto = function()
+                return nil
+            end,
+            close = function()
+                closed = closed + 1
+            end,
+        },
+        -1
+    )
+    assert(not ok and closed == 1, "closed " .. closed)
 end
 
 function M.browserFilesUseEffectsAndRejectMalformedBoundaries()

@@ -46,7 +46,31 @@ export function affine(t: any): any
     return t
 end
 
+-- Whether return statement `node` of `owner`, a generic function of checked
+-- catalog `p` that holds nothing but its `...`, hands that on by a call it ends
+-- with, or only answers it. `library` is the library function it calls, if any:
+-- one may raise and answer the pack itself. An error from such a call passes the
+-- function by, which has no check after it.
+export function handsOn(p: any, owner: any, node: any, library: string?): boolean
+    if p.cleanupOwners[owner.id] ~= "pack" or node.handsPackOn ~= true or library ~= nil then
+        return false
+    end
+    local call = node.exprs[1]
+    if call.kind ~= "call" then
+        return true
+    elseif call.aotGuardBuiltin ~= nil then
+        return false
+    end
+    -- A function that says when it is done with the pack has to wait for another
+    -- that may.
+    local definition = call.obj.token and call.obj.token.definition
+
+    return not (owner.body.packFaults and definition ~= nil and p.functionsByDefinition[definition] ~= nil)
+end
+
 -- A fresh result needs a temporary until a local, field or argument takes it.
+-- So does what a `do` or `switch` expression gives, which took over the
+-- obligation of what an arm or a `yield` gave it.
 -- A plain construction acquires its obligation at the receiving site.
 export function freshOwner(node: any): boolean
     return node.inferredType ~= nil
@@ -54,8 +78,22 @@ export function freshOwner(node: any): boolean
         and (
             node.kind == "call" and not construction.bare(node)
             or node.kind == "orExitExpr" and node.orExitProtected
+            or node.kind == "switchExpr"
+            or node.kind == "doExpr" and node.body ~= nil
             or node.kind == "funcExpr" and #(node.body.takenCaptures or {}) > 0
         )
+end
+
+-- Whether argument `node` is an owner with no entry of its own: a field moved
+-- out of a record, or a plain construction.
+export function lends(node: any): boolean
+    local moved = node ~= nil and node.automaticOwnerMove
+
+    return node ~= nil
+        and node.inferredType ~= nil
+        and node.inferredType.tag == "affine"
+        and #(node.inferredType.cleanups or {}) > 0
+        and (moved ~= nil and moved.field ~= nil or moved == nil and node.kind == "call" and construction.bare(node))
 end
 
 export function localOwner(stat: any, index: integer): any

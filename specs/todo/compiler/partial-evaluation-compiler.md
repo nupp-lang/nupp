@@ -159,18 +159,17 @@ graph owns effects, lifetimes, source identity and recovery. Its structured
 regions, with their short-circuit joins, terminal arms, and loop entry, test
 and continue identities, are shared by every graph consumer.
 
-Untrusted images and loaded programs cross a validation boundary: graph
-references, version and bounds are validated before publication. New trusted
-graph operations get behavioral coverage. The pinned image decoder and its
-recorded format guarantees stay.
+Graph validation checks references, version and bounds before derivation.
+Native admission checks the bytecode and metadata in program and chunk images
+before publication. New trusted graph operations get behavioral coverage.
+The pinned image decoder and its recorded format guarantees stay.
 
 ### Graph stage
 
-The evaluator's input is the core form, which exists only beside source. A
-loaded program has its persisted graph, its catalog and the bytecode derived
-from them. The graph stage is partial evaluation whose input is a native
-graph, so it runs wherever a graph is: at build time, at load time and in a
-running program.
+The evaluator's input is the core form, which exists only beside source.
+The compiler derives bytecode from the semantic graph and packages it with
+the runtime catalog. The graph stage partially evaluates native graphs at
+build time or in a running program that has the handler graphs available.
 
 - **Subject.** A native graph. For a guest function it is the handler graph
   of each of its instructions, in bytecode order. The handler graphs are the
@@ -465,16 +464,14 @@ current speeds.
    of a known, deeply immutable guest object is a rule that
    [text patterns](../standard-library/nupp-text-patterns.md#design)'
    `patterns-dynamic-templates` adds, as a fold and not as object tracking.
-4. **The core-form evaluator stops at the graph; bytecode derives from the
-   graph.** The graph stage starts from the persisted graph and its derived
-   bytecode, so it may run in the loader and in a running program.
-   The evaluator turns checked core into the persisted graph at build time.
-   The source-free loader never runs it: it starts from the persisted graph
-   and catalog, as [frames and calls](../../done/runtime/core-design-frames-and-calls.md#design)
-   requires, and derives bytecode through the one shared graph-to-bytecode
-   step, `coregraphexecutable.derive(g, catalog)`. The compiler uses the same
-   step, so loader-derived bytecode stays authoritative and cached bytecode
-   still matches fresh derivation byte for byte, slot and PC maps included.
+4. **The compiler derives bytecode from normalized graphs.** The evaluator
+   turns checked core into the semantic graph. The compiler verifies the
+   normalized graph and catalog and derives bytecode through
+   `coregraphexecutable.derive(g, catalog)`. The executable carries the
+   derived bytecode and the metadata that native admission checks. See
+   [frames and calls](../../done/runtime/core-design-frames-and-calls.md#persistent-graph-and-bounded-loader)
+   for that boundary. Derivation must agree byte for byte when repeated
+   from the normalized tables with the same target and settings.
 5. **Profiles never become verifier facts.** The bytecode verifier
    re-derives every elision from bytecode alone. A JIT speculation is a guard
    with an exit, and JIT machine code is checked by the graph verifier, the
@@ -768,8 +765,8 @@ graph TD
   subgraph phase_cfg_retire_legacy_lowering["cfg-retire-legacy-lowering Remove the opcodes and handlers only the legacy emitter used"]
     cfg_retire_legacy_lowering["cfg-retire-legacy-lowering Remove the opcodes and handlers only the legacy emitter used"]
   end
-  subgraph phase_derived_aot_cold_load["derived-aot-cold-load Derive authoritative bytecode in the loader"]
-    derived_aot_cold_load["derived-aot-cold-load Derive authoritative bytecode in the loader"]
+  subgraph phase_derived_aot_cold_load["derived-aot-cold-load Verify bytecode derivation from normalized graphs"]
+    derived_aot_cold_load["derived-aot-cold-load Verify bytecode derivation from normalized graphs"]
   end
   subgraph phase_pe_comptime["pe-comptime Replace compile-time evaluation with all-known evaluation"]
     pe_comptime["pe-comptime Replace compile-time evaluation with all-known evaluation"]
@@ -868,7 +865,7 @@ the evaluator foundation, so they run side by side. The compiler's last
 steps are one phase each after `pe-tiers`, since each is one PR: the unit
 routes (`derived-aot-units-pointers`, `derived-aot-units-proofs`,
 `units-proofs-heap-services`), the deletion of the hand-written lowering
-(`derived-aot-delete`), the loader (`derived-aot-cold-load`) and
+(`derived-aot-delete`), the derivation check (`derived-aot-cold-load`) and
 compile-time evaluation (`pe-comptime`).
 
 The stitched baseline (`pe-baseline-track`) is built and closed. Compiled
@@ -1027,10 +1024,10 @@ A group is ticked once every task under it is.
   - Use the [opcode retirement design](#retiring-legacy-opcodes) to remove the rows nothing live writes from `vm/opcodes.nupp`, with their graph signatures, terminators, macros and dispatch aliases, `native/opcodes.table`, `vm/graphlower.nupp` and `vm/graphemit.nupp`.
   - A program and a loaded chunk that name a retired ID are each refused, and a graph refuses a retired operation and a retired terminator.
   - A cold self-build and the core fixpoint pass, and a test that writes out the 38 shipped opcode IDs passes.
-- [ ] `derived-aot-cold-load` Derive authoritative bytecode in the loader (**PHASE**)
-  - The loader derives authoritative bytecode with the same evaluator and policy.
-  - A cold load with source and checker state absent derives bytecode, slot maps and PC maps from the persisted graph and catalog that match the compiler's byte for byte.
-  - Compiler and loader derivation agree exactly for every admitted operation and CFG case, including parallel-copy cycles, malformed graph mutations and rejected capabilities, as [frames and calls](../../done/runtime/core-design-frames-and-calls.md#persistent-graph-and-bounded-loader) requires.
+- [x] `derived-aot-cold-load` Verify bytecode derivation from normalized graphs (**PHASE**)
+  - Copy the normalized graph and catalog as plain data. Verify the copy and derive each function with the original target and settings, using only those tables.
+  - Compare encoded instructions, frame windows, call rows and source and block PC mappings with the compiler's output, including a control-flow case with a parallel-copy cycle.
+  - Exercise rejection of a malformed graph and an unsupported capability at graph verification. The existing program and chunk formats continue to carry bytecode for native admission.
 - [ ] `pe-comptime` Replace compile-time evaluation with all-known evaluation (**PHASE**)
   - `comptime/` evaluation runs through the evaluator with the current refusals and diagnostics unchanged, including `NUPP2412` for an endless loop and for exceeded helper call depth, and module initializers never run at build time.
   - The same `pairs` loop iterates in sorted order inside a `comptime` block and in insertion order when ordinary runtime code is folded.

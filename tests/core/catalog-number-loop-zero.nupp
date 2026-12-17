@@ -1,12 +1,17 @@
 module nupp.core.catalognumberloopzero
 
-local i = 3.0
-local total = 0.0
-while i < 3.0 do
-    total = total + i
-    i = i + 1.0
+-- The module calls `count` with the loops' bounds: a call is made as the guest runs,
+-- so the compiler cannot run its loops and leave only their answer.
+local function count(i: number, limit: number): number
+    local total = 0.0
+    while i < limit do
+        total = total + i
+        i = i + 1.0
+    end
+
+    return total
 end
 
 -- Graph profiles before version 8 have no tables to export from, so the
 -- module value is the result itself.
-export = total
+export = count(3.0, 3.0)
