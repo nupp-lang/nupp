@@ -1001,6 +1001,11 @@ local function trace(path: string, why: string): nil
     end
 end
 
+-- What the native libraries of `session` resolve to, digested.
+local function librariesOf(session: any): string
+    return cache().edges.contentDigest(session.env.nativeLibraryFingerprint or "")
+end
+
 --- The chunk kept in `directory` under `entry` (the module's text, names and
 --- settings, as `nupp.runtime.chunkfiles.moduleEntry` spells them) for the
 --- checkout's module at `path` whose text is `text`, or nil. It is answered only
@@ -1037,6 +1042,10 @@ export function keptModule(directory: string, path: string, entry: string, text:
         return nil
     end
     local session = recordingSession()
+    if value.record.libraries ~= librariesOf(session) then
+        trace(path, "the native libraries it may bind resolve to others")
+        return nil
+    end
     local records = {directory = directory, stamp = stamp as string}
     local holding, why = cache().edges.holds(records, session, value.record, text)
     if not holding then
@@ -1075,6 +1084,9 @@ export function keepModule(directory: string, path: string, entry: string, text:
     end
     local done = written[directory] or {}
     written[directory] = done
+    -- A chunk names the library of each foreign function it calls.
+    local noted: any = record
+    noted.libraries = librariesOf(session)
     cache().edges.keepChecked(records, session, done)
     local file = chunkFile(directory, path, entry)
     local kept = cache().store.openValue(file, stamp as string)

@@ -46,6 +46,9 @@ local FIXTURE_ROOTS = {
     "nullLoad",
     "presentLoad",
     "nullSlot",
+    "sameLoads",
+    "differentLoads",
+    "sameAsPresent",
     "nullResult",
     "nullBinding",
     "stagedAcrossBlocks",
@@ -89,6 +92,8 @@ local FIXTURE_ROOTS = {
     "fieldPastTest",
     "fieldPastTwoTests",
     "fieldInLoop",
+    "probedLoop",
+    "probedLoops",
     "stepped"
 }
 
@@ -681,6 +686,31 @@ function M.aNativePointerComparedWithNilIsTested()
     end
 end
 
+-- Two pointers that may be nil compare as their words do: a null equals a null
+-- and nothing else, which a walk that keeps the node it last marked relies on.
+function M.nativePointersThatMayBeNilCompareAsTheirWords()
+    local r = runtime()
+
+    local function pair(a, b)
+        local words = {}
+        for index = 1, 16 do
+            words[256 + index] = 0
+        end
+        words[257], words[265] = a, b
+
+        return words
+    end
+
+    for _, case in ipairs({{0, 0, true}, {64, 64, true}, {0, 64, false}, {64, 0, false}, {64, 72, false}}) do
+        local words = pair(case[1], case[2])
+        local label = case[1] .. " beside " .. case[2]
+        test.eq(case[3] and 1 or 2, answer(fixture(r, "sameLoads"), 256, words), label)
+        test.eq(case[3] and 2 or 1, answer(fixture(r, "differentLoads"), 256, words), label)
+    end
+    test.eq(2, answer(fixture(r, "sameAsPresent"), 256, pair(0, 0)), "a pointer beside a null")
+    test.eq(2, answer(fixture(r, "sameAsPresent"), 256, pair(64, 0)), "a pointer beside another")
+end
+
 -- The address `image` holds in the word at `address`.
 local function wordAt(address)
     return (address // 8 * 40 + 64) % STACK
@@ -1052,6 +1082,57 @@ function M.aPointerAFieldHoldsIsReadPastTheBlockThatLoadsIt()
     end
     evaluated(r, "nupp.runtime.vm.heap.retire")
     evaluated(r, "nupp.runtime.vm.heap.recycle")
+end
+
+-- A loop whose inputs are all known, but whose test is a call's answer, makes each
+-- call its source makes, in order, and no other.
+function M.aLoopOfKnownInputsCanTestWhatACallAnswers()
+    local r = runtime()
+
+    local function run(name, probe)
+        local asked = {}
+        local result = oracle.run(
+            fixture(r, name),
+            {},
+            {bytes = table.move(image, 1, BYTES, 1, {}), stackBase = STACK},
+            {
+                call = function(_, _, passed)
+                    asked[#asked + 1] = tostring(passed[1])
+
+                    return oracle.OK, probe(passed[1]), 0
+                end
+            },
+            1000
+        )
+        test.eq(oracle.OK, result.status)
+
+        return result.word .. " after " .. table.concat(asked, " ")
+    end
+
+    test.eq(
+        run("probedLoop", function()
+            return 4
+        end),
+        "2 after 0 1 2"
+    )
+    test.eq(
+        run("probedLoop", function()
+            return 7
+        end),
+        "9 after 0 1 2 3"
+    )
+    test.eq(
+        run("probedLoops", function(word)
+            return word & 1
+        end),
+        "6 after 0 1 2 3 4 5"
+    )
+    test.eq(
+        run("probedLoops", function()
+            return 1
+        end),
+        "3 after 0 1 2 3 4 5"
+    )
 end
 
 -- The memory `memory` with `bytes` at address `at`.

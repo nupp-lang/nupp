@@ -2,8 +2,10 @@ module nupp.core.mappingunits
 
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
-local pages, servicescope = require("nupp.runtime.core.pagemappings"), require("nupp.runtime.core.servicescope")
-local arena, heap = require("nupp.runtime.vm.arena"), require("nupp.runtime.vm.heap")
+const pages = require("nupp.runtime.core.pagemappings")
+const servicescope = require("nupp.runtime.core.servicescope")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
 const arrays = require("nupp.runtime.vm.valuearray")
 const values = require("nupp.runtime.vm.values")
 

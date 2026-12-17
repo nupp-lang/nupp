@@ -795,9 +795,26 @@ local function wordPair(ev: any, a: any, b: any): (any, any)
     return a, b
 end
 
+-- `a` and `b` where both are native pointers and either may be nil: each as the
+-- pointer, null where nil, so comparing the words compares the values.
+local function pointerPair(ev: any, a: any, b: any): (any, any)
+    if ev.tagged or not (isOptional(a) or isOptional(b)) then
+        return a, b
+    end
+    local pa, pb = isOptional(a) and a.some or a, isOptional(b) and b.some or b
+    if kindOf(ev, pa) ~= "voidptr" or kindOf(ev, pb) ~= "voidptr" then
+        return a, b
+    end
+
+    return pa, pb
+end
+
 -- `a op b` for a comparison.
 local function compare(ev: any, node: any, op: string, a: any, b: any): any
     a, b = wordPair(ev, a, b)
+    if op == "==" then
+        a, b = pointerPair(ev, a, b)
+    end
     local word = words(ev, a, b)
     if word ~= nil then
         if isKnown(a) and isKnown(b) then
@@ -927,6 +944,9 @@ local INVERSE: {[string]: string} = {["=="] = "~=", ["<"] = ">=", ["<="] = ">", 
 -- `not (a op b)`, which is how the core form spells `~=`: the inverse
 -- comparison where there is one, rather than a comparison and its negation.
 local function compareNot(ev: any, node: any, op: string, a: any, b: any): any
+    if op == "==" then
+        a, b = pointerPair(ev, a, b)
+    end
     if not (isKnown(a) and isKnown(b)) and not isOptional(a) and not isOptional(b) then
         local ka, kb = kindOf(ev, a), kindOf(ev, b)
         if ka == kb
@@ -2436,7 +2456,11 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         return refuse(ev, e, "call whose arguments are not one value each")
     end
     for i, arg in ipairs(exprs) do
-        prepared[arg] = lift(ev, e, args[i])
+        -- A static `require` names its module in the operation itself, so its
+        -- argument has no value of its own unless the profile asks for one.
+        if node.runtimeLoader ~= "require" or not isKnown(args[i]) then
+            prepared[arg] = lift(ev, e, args[i])
+        end
     end
     -- The callee is read after its arguments here, which no checked program
     -- can tell: it is a declaration the module never reassigns.
@@ -3755,8 +3779,9 @@ local function conditional(ev: any, s: any): nil
     local loops = frame(ev).loops
     if #loops > 0 and loops[#loops].static then
         -- Every input is known and the test is not: a fold in it raises, so
-        -- the operation is left to raise as it runs.
-        assert(ev.tagged, "an unknown test where every input is known")
+        -- the operation is left to raise as it runs, or a native unit tests
+        -- what a call answered, which no input decides.
+        assert(ev.tagged or ev.options.rolled ~= nil, "an unknown test where every input is known")
         rollBack(ev, loops[#loops].statement)
     end
     local sel = builder.select(b, test)
@@ -4286,7 +4311,7 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
     end
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.nullTests, ev.writtenNots = {}, {}
-    ev.rolled, ev.planned, ev.regions = {}, {}, {}
+    ev.rolled, ev.planned, ev.regions = options.rolled or {}, {}, {}
     ev.wanted, ev.unvalued = {}, {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
