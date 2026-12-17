@@ -41,6 +41,7 @@ local function withEvents(body)
     end
 end
 
+-- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs run it live
 function M.theWindowlessPumpDrainsAPushedEventWhileAnotherTaskRuns()
     live()
     withEvents(function()
@@ -78,6 +79,7 @@ function M.theWindowlessPumpDrainsAPushedEventWhileAnotherTaskRuns()
     end)
 end
 
+-- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs run it live
 function M.aSourceThatRaisesInTheWindowlessPumpLeavesItRunning()
     live()
     withEvents(function()
@@ -106,6 +108,7 @@ function M.aSourceThatRaisesInTheWindowlessPumpLeavesItRunning()
     end)
 end
 
+-- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs run it live
 function M.thePumpStopsWhenTheLastSubsystemIsReleased()
     live()
     sdlruntime.acquire(sdl.INIT_EVENTS)
@@ -120,6 +123,7 @@ function M.thePumpStopsWhenTheLastSubsystemIsReleased()
     sdlruntime.release(sdl.INIT_EVENTS)
 end
 
+-- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs run it live
 function M.thePumpMovesToTheNextOldestHandleWhenItsOwnerCloses()
     live()
     withEvents(function()
@@ -136,6 +140,7 @@ function M.thePumpMovesToTheNextOldestHandleWhenItsOwnerCloses()
     end)
 end
 
+-- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs run it live
 function M.aFrameLoopThatPumpsStopsTheWindowlessPumpAndItStartsAgainWhenNoneDoes()
     live()
     withEvents(function()
