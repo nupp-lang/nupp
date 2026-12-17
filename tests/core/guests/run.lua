@@ -1149,7 +1149,7 @@ SETUP.yamlsuite = (
 )
 
 -- Wall seconds by phase and by case, for the summary the run ends with.
-local timing = {phase = "setup", case = "setup", phases = {}, cases = {}}
+local timing = {phase = "setup", case = "setup", phases = {}, cases = {}, reused = {}}
 
 local function account(seconds)
     timing.phases[timing.phase] = (timing.phases[timing.phase] or 0) + seconds
@@ -1865,7 +1865,7 @@ local function shards(selectedCases, bridge, guard)
         local log = read(("%s/shard-%d.log"):format(OUT, index)) or ""
         local done, bad = log:match("shard result (%d+) (%d+)")
         for line in log:gmatch("[^\n]+") do
-            if line:match("^FAIL ") or line:match("^RESULT ") then
+            if line:match("^FAIL ") or line:match("^RESULT ") or line:match("^COST ") then
                 print(line)
             end
         end
@@ -2039,6 +2039,7 @@ local function main()
         if selected and type(version) == "table" and math.type(version.version) == "integer" then
             version = version.version
             kept = kept + 1
+            timing.reused[name] = true
         else
             compiler()
             selected = producer.selectUnits(name, mode, tostring(SCRATCH), sharedcache.directory("kernels"))
@@ -2727,6 +2728,14 @@ local function main()
             done = function()
                 for _, mode in ipairs(REFUSED[name] and {} or MODES) do
                     print(("RESULT %s %s"):format(name, mode))
+                end
+                -- What the case cost, which acceptance.nupp deals its parts by.
+                -- Said as each case ends, so a run killed later keeps it. One
+                -- whose program came from the store did not pay for it, so it
+                -- says nothing.
+                if not timing.reused[name] then
+                    local audits = timing.cases["audit " .. name] or 0
+                    print(("COST %s %d"):format(name, (timing.cases[name] or 0) + audits))
                 end
                 io.stdout:flush()
             end

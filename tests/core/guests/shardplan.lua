@@ -56,4 +56,31 @@ local function plan(names, cost, audited, requested)
     return members
 end
 
-return {plan = plan}
+-- The ids part `part` of `parts` holds, as a set: the selections of an
+-- acceptance run, `guest:NAME` and `unit:NAME`, dealt by what each cost in
+-- `cost`, in seconds. Every part must deal the same ids by the same costs, or
+-- a selection can be in two parts or in none. Guests are selected one after
+-- another and units run `jobs` at once, so a unit weighs that much less. One
+-- with no recorded cost weighs the mean of its kind: a few guests hold most of
+-- the cost, so the median would say next to nothing about the unmeasured ones.
+local function slice(ids, cost, jobs, part, parts)
+    local sum, count = {}, {}
+    for _, id in ipairs(ids) do
+        local kind = id:match("^(%a+):")
+        sum[kind], count[kind] = (sum[kind] or 0) + (cost[id] or 0), (count[kind] or 0) + (cost[id] and 1 or 0)
+    end
+    local items = {}
+    for index, id in ipairs(ids) do
+        local kind = id:match("^(%a+):")
+        local seconds = math.max(1, cost[id] or sum[kind] / math.max(1, count[kind]))
+        items[index] = {name = id, cost = kind == "unit" and seconds / jobs or seconds}
+    end
+    local held = {}
+    for id, bin in pairs((deal.deal(items, parts))) do
+        held[id] = bin == part or nil
+    end
+
+    return held
+end
+
+return {plan = plan, slice = slice}
