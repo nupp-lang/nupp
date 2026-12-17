@@ -16,6 +16,7 @@
 local json = require("serde.json")
 local sharedcache = require("nupp.core.sharedcache")
 local selectioncache = require("nupp.core.selectioncache")
+local coretarget = require("nupp.compiler.vm.coretarget")
 -- The producer and the guest build carry the compiler, and a checkout that has
 -- not lowered them yet spends a minute doing so as they load. A run whose every
 -- selection is kept in the shared store (`nupp.core.selectioncache`) never needs
@@ -2038,16 +2039,24 @@ local function main()
         if ROOTED[name] then
             parts[#parts + 1] = assert(sharedcache.treeDigest(ROOT, {ROOTED[name]}))
         end
-        local selected, version = selectioncache.lookup(ROOT, parts)
+        local target = coretarget.capture()
+        local selected, version = selectioncache.lookup(ROOT, parts, target)
         if selected and type(version) == "table" and math.type(version.version) == "integer" then
             version = version.version
             kept = kept + 1
             timing.reused[name] = true
         else
             compiler()
-            selected = producer.selectUnits(name, mode, tostring(SCRATCH), sharedcache.directory("kernels"))
+            selected = producer.selectUnits(
+                name,
+                mode,
+                tostring(SCRATCH),
+                sharedcache.directory("kernels"),
+                nil,
+                target
+            )
             version = guestbuild.version(name)
-            selectioncache.keep(ROOT, parts, selected, {version = version})
+            selectioncache.keep(ROOT, parts, selected, {version = version}, target)
         end
         account(os.time() - began)
         selectedSeconds = selectedSeconds + os.time() - began

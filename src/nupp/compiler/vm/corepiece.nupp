@@ -20,6 +20,7 @@ local programgraph = require("nupp.compiler.vm.programgraph")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
+local coretarget = require("nupp.compiler.vm.coretarget")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local route = require("nupp.compiler.pe.route")
 
@@ -81,6 +82,7 @@ end
 -- kinds are filled in as their pieces are built, in module order. The partial
 -- evaluator lowers each function (`nupp.compiler.pe.route`).
 export function program(p: any): any
+    local target: coretarget.Snapshot = p.runtimeTarget or coretarget.capture()
     programgraph.admit(p)
     local owners: {{any}} = {}
     local byScope: {[any]: integer} = {}
@@ -100,6 +102,7 @@ export function program(p: any): any
 
     return {
         catalog = p,
+        runtimeTarget = target,
         profile = route.profile(),
         admission = contracts.admit(p, VERSION, #p.modules),
         owners = owners,
@@ -305,7 +308,12 @@ end
 -- Once the lane has prepared its last module, emission needs only lowered
 -- graphs, their declaration locations, and the results of required modules.
 export function emissionState(state: any): any
-    return {started = state.started, carried = state.carried, results = state.results}
+    return {
+        started = state.started,
+        carried = state.carried,
+        results = state.results,
+        runtimeTarget = state.runtimeTarget
+    }
 end
 
 -- The carried modules whose initializer result a prepared piece can read.
@@ -363,7 +371,7 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
     local functions: {any}, placed: {{{integer}}} = {}, {}
     local output = unit.output
     for at, g in ipairs(output.graphs) do
-        local fn = executable.derive(g, checked)
+        local fn = executable.derive(g, checked, state.runtimeTarget)
         if fn.chunk ~= nil then
             fn.defined, fn.source = definitions[at].lines, definitions[at].source
         end

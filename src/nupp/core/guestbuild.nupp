@@ -25,6 +25,8 @@ local taggedforeign = require("nupp.compiler.vm.taggedforeign")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local corelink = require("nupp.compiler.vm.corelink")
+local coretarget = require("nupp.compiler.vm.coretarget")
+local fingerprint = require("nupp.compiler.project.fingerprint")
 local route = require("nupp.compiler.pe.route")
 local coverage = require("nupp.compiler.coverage")
 local piecestore = require("nupp.core.piecestore")
@@ -720,8 +722,10 @@ local RUNTIME = {
 local runtimes: {[string]: any} = {}
 local sessions: {[string]: any} = {}
 -- Each case's program, compiled once for the process: the program does not
--- depend on the mode or the audit, and nothing downstream changes it.
+-- depend on the mode or the audit, and nothing downstream changes it. Its
+-- compiler profile and runtime target are part of its key.
 local programs: {[string]: any} = {}
+local targetDigest = fingerprint.contentDigest(true)
 
 --- Every handler a runtime dispatches, by name: each is derived from the
 --- step function (nupp.compiler.pe.handlers.dispatched), and every one is
@@ -1610,7 +1614,8 @@ local function compileRetained(
     kept: any,
     jobs: number,
     follow: boolean,
-    staging: boolean
+    staging: boolean,
+    target: coretarget.Snapshot
 ): (any, boolean?)
     local record = kept.record
     local cyclic: {[string]: boolean} = {}
@@ -1633,7 +1638,7 @@ local function compileRetained(
     end
     local store = piecestore.open(
         root,
-        {modules = modules, entry = #modules - 1, cyclic = cyclic, checkedProject = project},
+        {modules = modules, entry = #modules - 1, cyclic = cyclic, checkedProject = project, runtimeTarget = target},
         nil
     )
     if store == nil then
@@ -1822,6 +1827,7 @@ local function compileRetained(
         coreInterfaceFor = interfaceFor,
         coreProgram = {
             version = version,
+            runtimeTarget = target,
             modules = modules,
             entry = entry,
             entryExport = ENTRY_EXPORT,
@@ -1980,7 +1986,8 @@ local function coldStore(
     project: any,
     plan: any,
     records: {[string]: any},
-    read: {[string]: any}
+    read: {[string]: any},
+    target: coretarget.Snapshot
 ): any
     local checked: {[string]: any} = {}
     for name, record in pairs(records) do
@@ -1990,7 +1997,7 @@ local function coldStore(
             checked[name] = facts
         end
     end
-    local observed = piecestore.observe(root, project, plan.modules, true, checked, read)
+    local observed = piecestore.observe(root, project, plan.modules, true, checked, read, target)
     if observed == nil then
         return nil
     end
@@ -1998,7 +2005,7 @@ local function coldStore(
     -- the ones this session makes by checking what their checks read.
     local compared = os.getenv("NUPP_GUEST_PIECES") == "compare"
         and next(read) ~= nil
-        and piecestore.observe(root, project, plan.modules, true, checked)
+        and piecestore.observe(root, project, plan.modules, true, checked, nil, target)
         or nil
     local catalog: any = {
         modules = plan.modules,
@@ -2006,6 +2013,7 @@ local function coldStore(
         requests = plan.requests,
         openingRequests = names,
         checkedProject = project,
+        runtimeTarget = target,
         cyclic = forwardedexports.cyclic(plan.modules),
         stubs = {},
         dynamicModules = plan.dynamicModules,
@@ -2092,6 +2100,7 @@ local function discoverCold(
     jobs: number,
     follow: boolean,
     staging: boolean,
+    target: coretarget.Snapshot,
     emit: boolean?,
     lowerAll: boolean?
 ): ({any}?, {[string]: any}?, any?, string?)
@@ -2156,7 +2165,7 @@ local function discoverCold(
 
     local function keptPieces(plan: any, read: {[string]: any}): {[string]: string}
         local keying = os.monotonic()
-        local made, problem = pcall(coldStore, root, names, project, plan, discovered, read)
+        local made, problem = pcall(coldStore, root, names, project, plan, discovered, read, target)
         keyed = os.monotonic() - keying
         if not made then
             progress("guest cold catalog: could not key pieces: ", tostring(problem), "\n")
@@ -2186,6 +2195,7 @@ local function discoverCold(
             discovery = true,
             roots = roots,
             version = version,
+            runtimeTarget = target,
             entryExport = ENTRY_EXPORT,
             packagedLibraries = packagedLibraries,
             follow = follow,
@@ -2212,7 +2222,20 @@ local function discoverCold(
             -- Every module is lowered again, as a serial build does.
             progress("guest cold catalog: lowering every module again: ", tostring(problem), "\n")
 
-            return discoverCold(root, caseName, names, fixture, project, version, jobs, follow, staging, emit, true)
+            return discoverCold(
+                root,
+                caseName,
+                names,
+                fixture,
+                project,
+                version,
+                jobs,
+                follow,
+                staging,
+                target,
+                emit,
+                true
+            )
         elseif not ok then
             error(problem, 0)
         end
@@ -2245,6 +2268,7 @@ local function programCatalog(
     caseName: string,
     fixture: string,
     version: integer,
+    target: coretarget.Snapshot,
     fresh: boolean?,
     projectEntry: ProjectEntry?,
     compileJobs: number?,
@@ -2456,14 +2480,14 @@ local function programCatalog(
     local function observe(modules: {any}): nil
         if observePieces then
             local began = os.clock()
-            observed = piecestore.observe(root, project, modules)
+            observed = piecestore.observe(root, project, modules, nil, nil, nil, target)
             timings["compile piece store"] = (timings["compile piece store"] or 0) + os.clock() - began
         end
     end
 
     local catalog: any = nil
     if projectEntry == nil and project ~= nil and version >= 8 and not fresh then
-        local kept = keptcatalog.plan(root, caseName, version, project, names)
+        local kept = keptcatalog.plan(root, caseName, version, project, names, target)
         -- Workers that refused the kept catalog found what a serial reuse
         -- would refuse too. The cold catalog checks on every worker instead,
         -- and still reuses each piece kept under what its check read.
@@ -2471,7 +2495,17 @@ local function programCatalog(
         if kept ~= nil then
             if compileJobs ~= nil and version == corepiece.VERSION and os.getenv("NUPP_GUEST_PIECES") ~= "compare" then
                 local linked
-                linked, declined = compileRetained(root, caseName, version, project, kept, compileJobs, follow, staging)
+                linked, declined = compileRetained(
+                    root,
+                    caseName,
+                    version,
+                    project,
+                    kept,
+                    compileJobs,
+                    follow,
+                    staging,
+                    target
+                )
                 if linked ~= nil then
                     project.persist()
 
@@ -2503,6 +2537,7 @@ local function programCatalog(
                     compileJobs,
                     follow,
                     staging,
+                    target,
                     automatic or probe == "emit"
                 )
                 if declined ~= nil then
@@ -2568,6 +2603,7 @@ local function programCatalog(
     end
     -- What a kept piece is keyed by: what each module's check read.
     catalog.checkedProject = project
+    catalog.runtimeTarget = target
     catalog.pieceInputs = observed
     if project ~= nil then
         project.persist()
@@ -2690,8 +2726,10 @@ local function compileProgram(
     fixture: string,
     version: integer,
     fresh: boolean?,
-    projectEntry: ProjectEntry?
+    projectEntry: ProjectEntry?,
+    target: coretarget.Snapshot?
 ): any
+    local snapshot = target or coretarget.capture()
     local began = os.clock()
     local compileJobs: number? = nil
     if single and os.getenv("NUPP_CORE_CATALOG") == "1" then
@@ -2710,6 +2748,7 @@ local function compileProgram(
         caseName,
         fixture,
         version,
+        snapshot,
         fresh,
         projectEntry,
         compileJobs,
@@ -2751,7 +2790,7 @@ local function compileProgram(
         return compiled
     end
     if projectEntry ~= nil then
-        local store = piecestore.project(assert(os.getenv("NUPP_COMPILER_ROOT")))
+        local store = piecestore.project(assert(os.getenv("NUPP_COMPILER_ROOT")), snapshot)
         if store == nil then
             return executable.fromChecked(programgraph.compile(catalog, profile), version)
         end
@@ -2795,7 +2834,7 @@ local function compileProgram(
         -- What the kept catalog stands for changed, or a piece it needs is
         -- gone: the whole program is checked and described again.
         progress("guest pieces: checking ", caseName, " afresh\n")
-        return compileProgram(caseName, fixture, version, true, projectEntry)
+        return compileProgram(caseName, fixture, version, true, projectEntry, snapshot)
     end
     progress(
         (
@@ -2830,7 +2869,7 @@ local function compileProgram(
     local ok, result = pcall(corelink.link, pieces, entry)
     if not ok and kept then
         progress("guest pieces: checking ", caseName, " afresh: ", tostring(result), "\n")
-        return compileProgram(caseName, fixture, version, true, projectEntry)
+        return compileProgram(caseName, fixture, version, true, projectEntry, snapshot)
     elseif not ok and reused > 0 then
         -- A kept piece no longer links: what it read of another module, a
         -- callee's signature or an initializer's result, has changed. Every
@@ -2849,7 +2888,7 @@ local function compileProgram(
         local recording = os.clock()
         local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
         if record ~= nil then
-            keptcatalog.publishRecord(root, caseName, version, record)
+            keptcatalog.publishRecord(root, caseName, version, record, snapshot)
         else
             keptcatalog.remember(root, caseName, version, catalog, store, keys, pieces)
         end
@@ -2859,7 +2898,10 @@ local function compileProgram(
         local linkedAt = os.clock()
         -- A catalog with stubs is compared with the whole program it stands for.
         local whole = executable.fromChecked(
-            programgraph.compile(catalog.kept and programCatalog(caseName, fixture, version, true) or catalog, profile),
+            programgraph.compile(
+                catalog.kept and programCatalog(caseName, fixture, version, snapshot, true) or catalog,
+                profile
+            ),
             version
         )
         timings["compile whole"] = (timings["compile whole"] or 0) + os.clock() - linkedAt
@@ -2890,18 +2932,20 @@ end
 -- across its whole closure rather than stopping at the first refusal.
 export function inventory(caseName: string): any
     local case = assert(CASES[caseName], "unknown guest case: " .. caseName)
-    local catalog = programCatalog(caseName, caseFixture(case), case.version)
+    local catalog = programCatalog(caseName, caseFixture(case), case.version, coretarget.capture())
 
     return programgraph.inventory(catalog, route.profile())
 end
 
 -- Fixture `name` compiled at profile `version` as a binary chunk's program:
 -- a program of its own, which a case loads (`chunks`).
-export function chunk(name: string, version: integer): any
-    local compiled = programs[name]
+export function chunk(name: string, version: integer, target: coretarget.Snapshot?): any
+    local snapshot = target or coretarget.capture()
+    local key = name .. "\0" .. tostring(version) .. "\0" .. coretarget.cacheInput(targetDigest, snapshot)
+    local compiled = programs[key]
     if compiled == nil then
-        compiled = compileProgram(name, name, version)
-        programs[name] = compiled
+        compiled = compileProgram(name, name, version, nil, nil, snapshot)
+        programs[key] = compiled
     end
 
     return compiled
@@ -2988,6 +3032,7 @@ export function projectGuest(
     name: string,
     path: string,
     inc: any,
+    target: coretarget.Snapshot,
     embedded: string?,
     inspect: function({any}, string)?,
     rocks: {[string]: string}?,
@@ -2996,26 +3041,21 @@ export function projectGuest(
 ): any
     local fixture = require("nupp.compiler.fs").absolute(path)
     local caseName = "project:" .. fixture
-    local compiled = compileProgram(caseName, fixture, 8, nil, {
-        module = name,
-        inc = inc,
-        embedded = embedded,
-        inspect = inspect,
-        pathBudget = pathBudget,
-        rocks = rocks,
-    })
+    local compiled = compileProgram(
+        caseName,
+        fixture,
+        8,
+        nil,
+        {module = name, inc = inc, embedded = embedded, inspect = inspect, pathBudget = pathBudget, rocks = rocks,},
+        target
+    )
     if catalog then
         -- These are the layout and raise table emitted with the runtime this
         -- binary will carry. Older installations compute them from source.
-        local runtime = os.getenv("NUPP_CORE_RUNTIME")
-        local fs = require("nupp.compiler.fs")
-        local bytes = runtime and fs.readFile(fs.join(fs.dirname(runtime), "catalog-facts"))
-        if bytes then
-            local ok, held = pcall(require("nupp.compiler.project.nativeplaincodec").decode, bytes)
-            if ok and type(held) == "table" and type(held.facts) == "table" and type(held.raises) == "table" then
-                progress("project bundle: reused installed runtime layout\n")
-                return {executable = compiled, facts = held.facts, raises = held.raises, chunks = {}}
-            end
+        local held = coretarget.layout(target)
+        if held ~= nil and type(held.facts) == "table" and type(held.raises) == "table" then
+            progress("project bundle: reused installed runtime layout\n")
+            return {executable = compiled, facts = held.facts, raises = held.raises, chunks = {}}
         end
         local held = catalogRuntime()
         return {executable = compiled, scopes = held.scopes, raises = held.raises, chunks = {}}
@@ -3047,8 +3087,10 @@ export function guest(
     mode: string,
     cacheDirectory: string?,
     audited: boolean?,
-    catalog: boolean?
+    catalog: boolean?,
+    runtimeTarget: coretarget.Snapshot?
 ): any
+    local target = runtimeTarget or coretarget.capture()
     -- Generated oracle programs (tests/core/guests/oracle.lua) live under build.
     local case = CASES[caseName]
     if case == nil and caseName:match("^generated%d+$") then
@@ -3071,10 +3113,10 @@ export function guest(
     -- Keyed by the entry's text too: a generated case may be rewritten.
     local fixturePath = rooted(case.fixture as string) and case.fixture .. ".nupp"
         or assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/tests/core/" .. case.fixture .. ".nupp"
-    local key = caseName .. "\0" .. read(fixturePath)
+    local key = table.concat({caseName, coretarget.cacheInput(targetDigest, target), read(fixturePath)}, "\0")
     local cached = programs[key]
     if cached == nil then
-        cached = compileProgram(caseName, case.fixture, case.version)
+        cached = compileProgram(caseName, case.fixture, case.version, nil, nil, target)
         programs[key] = cached
         if single then
             sharedProjects = {}
@@ -3083,18 +3125,22 @@ export function guest(
     end
     if catalog then
         assert(not audited and not case.chunks and not case.instances, "catalog bundle cannot carry test chunks")
-        local path = single and os.getenv("NUPP_CORE_RUNTIME_FACTS") or nil
+        -- The paired emitter may publish its layout while this compiler
+        -- works. Its dispatch was chosen by the same compiler either way.
+        local path = target.paired and single and os.getenv("NUPP_CORE_RUNTIME_FACTS") or nil
         local bytes = path and require("nupp.compiler.fs").readFile(path)
         if bytes ~= nil then
             progress("guest runtime layout reused the C emitter's checked facts\n")
         end
-        local held = bytes and require("nupp.compiler.project.nativeplaincodec").decode(bytes) or catalogRuntime()
+        local held = bytes and require("nupp.compiler.project.nativeplaincodec").decode(bytes)
+            or coretarget.layout(target)
+        held = held and type(held.facts) == "table" and type(held.raises) == "table" and held or catalogRuntime()
         return {executable = cached, scopes = held.scopes, facts = held.facts, raises = held.raises, chunks = {}}
     end
     -- Its chunks compile before the runtime's selection, as its program
     -- does: a chunk checked after the runtime's session is refused.
     for _, name in ipairs(case.chunks or {}) do
-        chunk(name, case.version)
+        chunk(name, case.version, target)
     end
     -- Its chunks, each written as `<fixture>.chunk`: first its module
     -- instance chunks, compiled as the core compiles a module's source for an
@@ -3112,7 +3158,9 @@ export function guest(
         local display = "tests/core/" .. name .. ".nupp"
         local bytes, problem = corechunk.compileModule(
             read(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. display),
-            display
+            display,
+            nil,
+            target
         )
         chunks[#chunks + 1] = {name = name, bytes = assert(bytes, problem)}
     end
@@ -3126,7 +3174,7 @@ export function guest(
     end
     -- Then its chunks that are each a program of its own.
     for _, name in ipairs(case.chunks or {}) do
-        chunks[#chunks + 1] = {name = name, bytes = writer.chunk(chunk(name, case.version), held.scopes)}
+        chunks[#chunks + 1] = {name = name, bytes = writer.chunk(chunk(name, case.version, target), held.scopes)}
     end
 
     return {

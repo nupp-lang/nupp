@@ -75,7 +75,8 @@ function M.reader(ctx)
     local parser
     return function(lines, destination)
         if not parser then
-            local prefix, ok = ctx.run("sh scripts/toolchain cmark")
+            -- A cold runner may have to download and build cmark first.
+            local prefix, ok = ctx.provision("sh scripts/toolchain cmark", 45)
             assert(ok, "cannot provision the Markdown parser for a spec archive")
             parser = change.quote(prefix:gsub("%s+$", "") .. "/bin/cmark-gfm")
         end

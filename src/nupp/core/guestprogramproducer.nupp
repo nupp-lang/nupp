@@ -8,6 +8,7 @@ require("nupp.compiler.vm.programgraph")
 require("nupp.compiler.vm.taggedprofile")
 local shim = require("nupp.core.guestshim")
 local guestbuild = require("nupp.core.guestbuild")
+local coretarget = require("nupp.compiler.vm.coretarget")
 local auditshim = require("nupp.core.guestauditshim")
 local writer = require("nupp.core.guestartifact")
 local sharedcache = require("nupp.core.sharedcache")
@@ -109,13 +110,14 @@ export function selectUnits(
     mode: string,
     capacityText: string,
     cacheDirectory: string?,
-    scenario: string?
+    scenario: string?,
+    runtimeTarget: coretarget.Snapshot?
 ): any
     assert(mode == "normal" or mode == "spill")
     local capacity = assert(tonumber(capacityText)) as integer
     assert(capacity == 65536 or capacity == 131072 or capacity == 1048576)
     local timings = guestbuild.timings
-    local source = guestbuild.guest(caseName, mode, cacheDirectory, scenario ~= nil)
+    local source = guestbuild.guest(caseName, mode, cacheDirectory, scenario ~= nil, nil, runtimeTarget)
     local built = os.clock()
     local output = shim.build(source, source.selected, capacity)
     if scenario then
@@ -209,6 +211,7 @@ export function projectBundle(
     inspect: function({any}, string)?,
     rocks: {[string]: string}?
 ): string
+    local target = coretarget.capture()
     if os.getenv("NUPP_CORE_CATALOG") == "1" then
         local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
         local trace = require("nupp.tools.build.trace")
@@ -221,7 +224,7 @@ export function projectBundle(
             end
             return require(
                 "nupp.core.projectbundlecache"
-            ).open(root, entry, path, inc, guestbuild.checkedProject(root, true), embedded, rocks)
+            ).open(root, entry, path, inc, guestbuild.checkedProject(root, true), embedded, rocks, target)
         end)
         began = trace.phase("cache inputs", began, entry)
         if trace.enabled and (not okay or cache == nil) then
@@ -264,7 +267,7 @@ export function projectBundle(
             growth = bytes
         end
 
-        local guest = guestbuild.projectGuest(entry, path, inc, embedded, observe, rocks, true, pathBudget)
+        local guest = guestbuild.projectGuest(entry, path, inc, target, embedded, observe, rocks, true, pathBudget)
         began = trace.phase("compile and link", began, entry)
         local bytes = catalogBytes(guest, 1048576)
         began = trace.phase("encode", began, entry)
@@ -275,5 +278,5 @@ export function projectBundle(
         return bytes
     end
 
-    return bundleBytes(guestbuild.projectGuest(entry, path, inc, embedded, inspect, rocks), 1048576)
+    return bundleBytes(guestbuild.projectGuest(entry, path, inc, target, embedded, inspect, rocks), 1048576)
 end

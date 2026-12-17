@@ -494,6 +494,69 @@ function M.projectPiecesTravelAcrossRootsAndFollowTheCurrentProgram()
     assert(build("/fourth", changed) > 0, "relocating pieces into a different program lost all reuse")
 end
 
+function M.projectPiecesTrackFactsReplacedAtTheSamePath()
+    if not require("nupp.compiler.vm.framearrays").enabled then
+        test.suite.skip("needs frame arrays")
+    end
+    local projects = require("nupp.core.projectpieces")
+    local storeFor = require("nupp.core.piecestore").project
+    local target = require("nupp.compiler.vm.coretarget")
+    local codec = require("nupp.compiler.project.nativeplaincodec")
+    local fs = require("nupp.compiler.fs")
+    local withVariables = require("helpers.variables").with
+    local root = require("helpers.paths").root
+    local home = os.tmpname()
+    os.remove(home)
+    local file = home .. "/catalog-facts"
+    local input = sources()
+    input[
+        #input
+    ].text = input[
+        #input
+    ].text
+        .. [[
+export function choose(key: any, left: any, right: any): any
+    local values: {any} = {left, right}
+    return values[key]
+end
+]]
+    local slot = require("nupp.compiler.vm.corebytecode").coreOnly().FrameGet + 1
+
+    local function build(warm, frameGet)
+        local catalog = checkedProgram(input)
+        catalog.runtimeTarget = target.capture()
+        local store = storeFor(root, catalog.runtimeTarget)
+        if store == nil then
+            test.suite.skip("needs a compiler that can name its pieces")
+        end
+        local pieces, reused = projects.compile(catalog, store)
+        test.eq(reused, warm and #pieces or 0)
+        local emitted = false
+        for _, piece in ipairs(pieces) do
+            if piece.module.name == "pieces.main" then
+                for _, fn in ipairs(piece.functions) do
+                    emitted = emitted or findOp(fn, "FrameGet") ~= nil
+                end
+            end
+        end
+        test.eq(emitted, frameGet)
+        same(corelink.link(pieces, "pieces.main"), executable.fromChecked(program.compile(catalog, route.profile()), 8))
+    end
+
+    withVariables(
+        {NUPP_CACHE_HOME = home, NUPP_CORE_RUNTIME_FACTS = file, NUPP_CORE_SELF_BUILD_TARGET = false},
+        function()
+            assert(fs.writeFile(file, codec.encode({dispatch = {[slot] = "FrameGet"}})))
+            build(false, true)
+            build(true, true)
+            assert(fs.writeFile(file, codec.encode({dispatch = {}})))
+            build(false, false)
+            build(true, false)
+        end
+    )
+    os.remove(home, true)
+end
+
 function M.unannotatedImportedMethodsRetainTheirOpenResultSummary()
     local alpha = ALPHA:gsub(
         "    function bump",

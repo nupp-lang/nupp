@@ -292,6 +292,7 @@ local function describeCoreGroup(
         error(tostring(problem), 0)
     end
     catalog.entryExport = program.entryExport
+    catalog.runtimeTarget = program.runtimeTarget
 
     return catalog, descriptions, loaded
 end

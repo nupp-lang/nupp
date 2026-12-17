@@ -113,20 +113,20 @@ local function shared(root: string): string?
     return base
 end
 
-local function keyOf(root: string, parts: {string}): string?
+local function keyOf(root: string, parts: {string}, target: coretarget.Snapshot?): string?
     local common = shared(root)
     if not common then
         return nil
     end
 
-    local target = coretarget.cacheInput(contentDigest)
+    local identity = coretarget.cacheInput(contentDigest, target)
     local libraries: {string} = {}
     for index, variable in ipairs(LIBRARIES) do
         libraries[index] = variable .. "=" .. (os.getenv(variable) or "")
     end
 
     return contentDigest(
-        table.concat({common, target, table.concat(libraries, "\1"), table.concat(parts, "\0")}, "\0")
+        table.concat({common, identity, table.concat(libraries, "\1"), table.concat(parts, "\0")}, "\0")
     ) .. ".bin"
 end
 
@@ -224,8 +224,8 @@ end
 -- The kept selection for `parts` (case, mode, capacity, build kind) and the
 -- extra fields kept beside it, or nil. An entry whose pieces do not match their
 -- seal, or do not decode, is a miss.
-export function lookup(root: string, parts: {string}): (any, any)
-    local key = keyOf(root, parts)
+export function lookup(root: string, parts: {string}, target: coretarget.Snapshot?): (any, any)
+    local key = keyOf(root, parts, target)
     local text = key and sharedcache.get(sharedcache.directory(KIND), key as string)
     if not text then
         return nil, nil
@@ -266,8 +266,8 @@ end
 -- Keeps `selection` for `parts`, with `extra` beside it, when it reads back as
 -- the same data: a value the encoding cannot carry exactly is not kept. The
 -- pieces are sealed with their digest.
-export function keep(root: string, parts: {string}, selection: any, extra: any): boolean
-    local key = keyOf(root, parts)
+export function keep(root: string, parts: {string}, selection: any, extra: any, target: coretarget.Snapshot?): boolean
+    local key = keyOf(root, parts, target)
     if not key then
         return false
     end
