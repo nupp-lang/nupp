@@ -1622,7 +1622,7 @@ local function allocationProfile(printed, label)
             local owner, body, _, opcode, line, kind, objects, requested, rounded = table.unpack(fields)
             rows[#rows + 1] = numbers .. " " .. encoded
             total = total + objects
-            if opcode == mul and line == 3 and kind == 12 then
+            if opcode == mul and line == 6 and kind == 12 then
                 local source = encoded ~= "-" and fromHex(encoded) or ""
                 check(
                     owner == body and source:match("catalogintegerswide%.nupp$") ~= nil,
@@ -1688,14 +1688,17 @@ local function modulesmany()
             "module nupp.core.catalog" .. name,
             "",
             ("-- Generated module %d of %d, a chain of sixteen calls."):format(index, #names),
-            "local function f1(): boolean",
-            "    return true",
+            "-- Each passes its argument on: a call of known answer is no call at all.",
+            "local function f1(answer: boolean): boolean",
+            "    return answer",
             "end"
         }
         for k = 2, 16 do
-            lines[#lines + 1] = ("local function f%d(): boolean\n    return f%d()\nend"):format(k, k - 1)
+            lines[
+                #lines + 1
+            ] = ("local function f%d(answer: boolean): boolean\n    return f%d(answer)\nend"):format(k, k - 1)
         end
-        lines[#lines + 1] = "export = f16()"
+        lines[#lines + 1] = "export = f16(true)"
         local text = table.concat(lines, "\n") .. "\n"
         write(OUT .. "/generated/" .. name .. ".nupp", text)
         write(staged .. "/catalog" .. name .. ".nupp", text)
@@ -2561,7 +2564,11 @@ local function main()
                         local seen, backward = {}, false
                         for _, instruction in ipairs(functionBody.instructions) do
                             seen[instruction[1]] = true
-                            backward = backward or instruction[1] == "Jmp" and instruction[2] < 0
+                            -- A loop's back edge is its jump, or its test where the
+                            -- float loop ends in one.
+                            backward = backward
+                                or instruction[1] == "Jmp" and instruction[2] < 0
+                                or instruction[1] == "JmpIf" and instruction[3] < 0
                         end
                         loop = loop or seen.Le and seen.Add and seen.JmpIf and backward
                     end
@@ -2678,21 +2685,21 @@ local function main()
                     refuses(label .. "-wrong-slot", slot, empty)
                     local operand = OUT .. "/" .. label .. "-tagged-operand.bundle"
                     local constants = selected.catalogOffsets.constants
-                    write(
-                        operand,
-                        prefix .. put(data, constants[name == "numberAdd" and 1 or #constants], u64(0x7FFB000000000000))
-                    )
+                    write(operand, prefix .. put(data, constants[1], u64(0x7FFB000000000000)))
                     refuses(label .. "-tagged-operand", operand, empty)
                 end
                 local budgets = {{0, 0, 2}, {0, 1, 3}}
                 if name == "numberLoop" or name == "numericFor" or name == "modulePair" then
                     budgets[#budgets + 1], budgets[#budgets + 2] = {1, 0, 2}, {2, 0, 2}
+                    if name == "numberLoop" then
+                        budgets[#budgets + 1] = {4, 0, 2}
+                    end
                 elseif name == "nested" then
                     budgets[#budgets + 1], budgets[#budgets + 2] = {2, 0, 2}, {4, 0, 2}
                 elseif name == "moduleTriple" then
                     budgets[#budgets + 1] = {1, 0, 2}
                 elseif name == "numberLoopZero" then
-                    budgets = {}
+                    budgets[#budgets + 1] = {1, 0, 2}
                 end
                 for _, item in ipairs(budgets) do
                     local input = ("%s/%s-budget%d-cancel%d.bin"):format(OUT, label, item[1], item[2])
@@ -2708,7 +2715,9 @@ local function main()
                     refuses(("%s-budget%d-cancel%d"):format(label, item[1], item[2]), bundle, input)
                 end
                 if name == "numberLoop" or name == "numberLoopZero" then
-                    local budget = name == "numberLoop" and 3 or 0
+                    -- One for each turn, and two for the call the loop is in and
+                    -- its return. `budgets` holds one less, which runs out.
+                    local budget = name == "numberLoop" and 5 or 2
                     local input = ("%s/%s-budget%d.bin"):format(OUT, label, budget)
                     write(input, u64(budget) .. u64(0))
                     guarded(label .. " completes within budget", bundle, input, highWater, expected)
