@@ -198,3 +198,31 @@ across three runs by the instruction count for that loop.
 | vectorize | 0.27 | 0.31 | 0.26 | 0.65 | 0.30 | 0.61 | 0.34 |
 | carry | 0.05 | 0.06 | 0.05 | 0.06 | 0.06 | 0.06 | 0.07 |
 | orient | 0.04 | 0.03 | 0.03 | 0.04 | 0.03 | 0.04 | 0.04 |
+
+## Graph stage on the VM workloads
+
+On December 17, 2026, the Apple M5 Pro ran the six workloads from
+[workloads.bench.nupp](../vm/workloads.bench.nupp) at scale 1. One bundle
+built at `ebaadd374` ran with the graph tier on and off. Both modes ran the
+same workload twice to warm up, and the tiered mode processed pending
+compile requests between those runs. The warmup finished before the
+runner's seven timed rounds. Local compiler tests ran during part of the
+measurement. The tier-up kit used the same 15 opcode handler graphs as
+[petieruptest.lua](../../tests/compiler/pe/petieruptest.lua).
+
+The benchmark runner interleaved 12 pairs per case using the `--against`
+protocol, seed 2334 and a 2% equivalence margin. Checksums matched in every
+fork. Separate tiered runs with runtime counters recorded the number of
+published loops for each case.
+
+| Workload | Checksum | Interpreted median (ms) | Tiered median (ms) | Paired mean ratio | Verdict | Published loops |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| fib | 832040 | 154.00 | 154.51 | 1.002 | unchanged | 0 |
+| loops | 761038 | 7739.42 | 7445.35 | 0.960 | improved | 1 |
+| tables | 487886131 | 248.28 | 210.65 | 0.831 | improved | 2 |
+| strings | 5281858 | 415.29 | 413.71 | 1.004 | unchanged | 0 |
+| records | 800000 | 305.79 | 318.53 | 1.031 | inconclusive | 0 |
+| closures | 499892 | 259.52 | 268.43 | 1.024 | inconclusive | 0 |
+
+`records` and `closures` missed the noninferiority check. The runtime
+recorded 163,230,453 compiled entries for `loops` and 35,999,982 for `tables`.
