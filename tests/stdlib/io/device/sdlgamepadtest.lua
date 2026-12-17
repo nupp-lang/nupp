@@ -5,6 +5,7 @@
 -- NUPP_REQUIRE_SDL3 makes that a failure.
 local assertions = require("assert")
 local gamepad = require("io.gamepad")
+local bindings = require("nupp.runtime.bindings.gamepad")
 local sdl = require("nupp.runtime.provider.sdl")
 local sdlgamepad = require("nupp.runtime.provider.sdlgamepad")
 local sdlruntime = require("nupp.runtime.provider.sdlruntime")
@@ -25,7 +26,10 @@ end
 
 function M.withNoPadAttachedItInitializesWithNoVideoSubsystemAndReportsNoPads()
     live()
-    local pads = gamepad.open()
+    -- The provider the build binds is what `io.gamepad.open` uses unless a test
+    -- installed the deterministic one, which another suite in this process may have.
+    assert(bindings.provider == sdlgamepad.provider, "the build binds the SDL3 provider")
+    local pads = bindings.provider.open()
     local ok, problem = pcall(function()
         assert(sdl.wasinit(sdl.INIT_VIDEO) == 0, "the video subsystem started")
         assert(sdl.wasinit(sdl.INIT_GAMEPAD) ~= 0, "the gamepad subsystem did not start")
