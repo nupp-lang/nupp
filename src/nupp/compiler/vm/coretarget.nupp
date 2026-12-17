@@ -11,11 +11,9 @@ local function explicit(): string?
     return os.getenv("NUPP_CORE_RUNTIME_FACTS")
 end
 
--- What the facts file read last holds, and its path (empty for no target).
--- The dispatch is decoded when it is first asked for, and the bytes digested
--- once for each digest: a build that reuses everything needs one digest and
--- no decoding.
-local resolved: string? = nil
+-- The last observed contents. Replacing a facts file at its existing path
+-- changes the target. Keep the decoded dispatch and digests while its bytes
+-- match, even when the same facts are read from another path.
 local facts: string? = nil
 local decoded = false
 local dispatch: {string}? = nil
@@ -28,12 +26,12 @@ local function resolve(): nil
         local fs = require("nupp.compiler.fs")
         path = fs.join(fs.dirname(runtime), "catalog-facts")
     end
-    if resolved == (path or "") then
-        return
-    end
-    resolved, facts, decoded, dispatch, digested = path or "", nil, false, nil, {}
+    local current: string? = nil
     if path ~= nil then
-        facts = require("nupp.compiler.fs").readFile(path)
+        current = require("nupp.compiler.fs").readFile(path)
+    end
+    if current ~= facts then
+        facts, decoded, dispatch, digested = current, false, nil, {}
     end
 end
 

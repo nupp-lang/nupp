@@ -101,4 +101,27 @@ function M.test_kept_pieces_follow_the_runtime_they_are_derived_for()
     os.remove(home, true)
 end
 
+function M.replacingRuntimeFactsRefreshesTheKeyAndDispatch()
+    local target = require("nupp.compiler.vm.coretarget")
+    local codec = require("nupp.compiler.project.nativeplaincodec")
+    local digest = require("nupp.compiler.hash").sha256
+    local path = os.tmpname()
+    local before = codec.encode({dispatch = {"FrameGet"}})
+    local after = codec.encode({dispatch = {"FrameSet"}})
+    test.eq(#after, #before)
+    withVariables({NUPP_CORE_RUNTIME_FACTS = path, NUPP_CORE_SELF_BUILD_TARGET = false}, function()
+        assert(fs.writeFile(path, before))
+        test.eq(target.cacheInput(digest), digest(before))
+        test.eq(target.supports("FrameGet", 0), true)
+
+        assert(fs.writeFile(path, after))
+        test.eq(target.supports("FrameGet", 0), false)
+        test.eq(target.supports("FrameSet", 0), true)
+        test.eq(target.cacheInput(digest), digest(after))
+
+        assert(os.remove(path))
+        test.eq(target.cacheInput(digest), "no-facts")
+    end)
+end
+
 return M
