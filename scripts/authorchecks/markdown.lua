@@ -117,6 +117,27 @@ function M.links(line)
     return out
 end
 
+--- Rewrites inline link targets while preserving their labels, titles and code spans.
+function M.mapLinks(line, rewrite)
+    local first, parts = 1, {}
+
+    local function append(last)
+        local part = line:sub(first, last):gsub("(%]%(<?)([^%s%)>]+)(>?[^%)]*%))", function(open, target, close)
+            return open .. rewrite(target) .. close
+        end)
+        parts[#parts + 1] = part
+    end
+
+    for start, stop in line:gmatch("()`[^`]*`()") do
+        append(start - 1)
+        parts[#parts + 1] = line:sub(start, stop - 1)
+        first = stop
+    end
+    append(#line)
+
+    return table.concat(parts)
+end
+
 --- The task items of list form spec `lines`: each `slug`, its `line`, its
 --- `ticked` box, its `indent`, and `block`, the text of its item line and
 --- every deeper line under it.

@@ -422,12 +422,57 @@ local function withoutDeadWaits(block, names)
     return table.concat(out, "\n")
 end
 
---- Ticked tasks keep their box and lines, but for a wait on a spec the head
---- no longer has, which the graph would refuse; a phase PR changes its spec
---- only by ticks.
+local function archivePath(file)
+    if file and file.status == "R" and isTodoSpec(file.old) then
+        local done = file.old:gsub("^specs/todo/", "specs/done/")
+        if file.path == done then
+            return done
+        end
+    end
+end
+
+-- Compare local Markdown destinations by file and anchor when either end of
+-- a link is being archived. Keep labels, titles and surrounding text verbatim.
+local function archiveLinks(text, path, moves, atBase)
+    if next(moves) == nil then
+        return text
+    end
+    local sourceMoved = moves[path]
+    local lines = change.lines(text)
+    local fenced = markdown.fenced(lines)
+    for n, line in ipairs(lines) do
+        if not fenced[n] then
+            lines[n] = markdown.mapLinks(line, function(target)
+                local file, anchor = split(target)
+                local resolved = file and (file == "" and path or M.resolve(path, file))
+                if isMarkdown(resolved) then
+                    local moved = moves[resolved]
+                    if sourceMoved or moved then
+                        local destination = atBase and moved or resolved
+                        return "\0" .. destination .. "\0" .. (anchor or "")
+                    end
+                end
+
+                return target
+            end)
+        end
+    end
+
+    return table.concat(lines, "\n")
+end
+
+--- Ticked tasks keep their box and lines. A removed dependency may lose its
+--- wait, and a spec archive may preserve a link by updating its relative path.
 function M.ticked(c, ctx)
     local problems = {}
     local names
+    local moves = {}
+    for _, file in ipairs(c.files) do
+        local done = archivePath(file)
+        if done then
+            moves[file.old], moves[done] = done, done
+        end
+    end
 
     -- Whether `now` is `before` but for waits on specs that are gone.
     local function kept(before, now)
@@ -466,7 +511,10 @@ function M.ticked(c, ctx)
                         problems[
                             #problems + 1
                         ] = ("%s:%d: removes ticked task `%s`"):format(file.old, task.line, task.slug)
-                    elseif not kept(task.block, now.task.block) then
+                    elseif not kept(
+                        archiveLinks(task.block, file.old, moves, true),
+                        archiveLinks(now.task.block, now.path, moves, false)
+                    ) then
                         problems[
                             #problems + 1
                         ] = (
@@ -484,7 +532,7 @@ function M.ticked(c, ctx)
         if file and (file.path == spec or file.path == done) then
             local before = untickedText(change.lines(c.base(spec) or ""))
             local after = untickedText(headLines(c, file.path) or {})
-            if before ~= after then
+            if archiveLinks(before, spec, moves, true) ~= archiveLinks(after, file.path, moves, false) then
                 problems[#problems + 1] = spec .. ": a phase PR changes its spec only by ticks and its task graph block"
             end
         end

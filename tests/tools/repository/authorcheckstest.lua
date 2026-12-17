@@ -560,6 +560,31 @@ function M.aPhasePrChangesItsSpecOnlyByTicks()
     test(joined(found):find("only by ticks", 1, true))
 end
 
+function M.archivingASpecPreservesItsRelativeLinks()
+    local todo, done = "specs/todo/t/s.md", "specs/done/t/s.md"
+    local peer = "specs/todo/t/peer.md"
+    local source = SPEC:gsub("A works%.", "Read [the peer](peer.md#design).")
+    local incoming = SPEC:gsub("`a`", "`peer`"):gsub("A works%.", "Read [the source](s.md#tasks).")
+    local archived = source:gsub("peer%.md#design", "../../todo/t/peer.md#design")
+    local redirected = incoming:gsub("s%.md#tasks", "../../done/t/s.md#tasks")
+    local base = {[todo] = source, [peer] = incoming}
+
+    local function check(moved, linked)
+        local c = fixture(base, {[done] = moved, [peer] = linked}, {[todo] = done})
+        c.body = "<!-- spec-phase:" .. todo .. " phase:p -->"
+        return text.ticked(c, context())
+    end
+
+    local found = check(archived, redirected)
+    test.eq(#found.problems, 0, joined(found))
+    found = check(archived:gsub("#design", "#tasks"), redirected)
+    test.eq(#found.problems, 2, joined(found))
+    found = check(archived, redirected:gsub("/s%.md#", "/other.md#"))
+    test.eq(#found.problems, 1, joined(found))
+    found = check(archived, redirected:gsub("Read", "Follow"))
+    test.eq(#found.problems, 1, joined(found))
+end
+
 local function withScripts(fn)
     local saved = text.avoozl.scripts
     text.avoozl.scripts = function()
