@@ -74,7 +74,7 @@ cdef function wgpuQueueWriteBuffer(
     size: uint64
 )
 cdef function wgpuQueueSubmit(borrows queue: voidptr, count: uint64, borrows commands: voidptr)
-cdef function wgpuQueueGetTimestampPeriod(borrows queue: voidptr): float
+cdef function wgpuQueueGetTimestampPeriod(borrows queue: voidptr): float32
 cdef function wgpuQueueRelease(borrows queue: voidptr)
 cdef function wgpuBufferMapAsync(
     borrows buffer: voidptr,

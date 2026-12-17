@@ -135,8 +135,8 @@ cdef function SDL_GetWindowSizeInPixels(
     borrows width: voidptr,
     borrows height: voidptr
 ): boolean
-cdef function SDL_GetWindowPixelDensity(borrows window: voidptr): float
-cdef function SDL_GetWindowDisplayScale(borrows window: voidptr): float
+cdef function SDL_GetWindowPixelDensity(borrows window: voidptr): float32
+cdef function SDL_GetWindowDisplayScale(borrows window: voidptr): float32
 cdef function SDL_GetPointerProperty(properties: uint32, name: string, borrows fallback: voidptr?): voidptr?
 cdef function SDL_GetNumberProperty(properties: uint32, name: string, fallback: int64): int64
 cdef function SDL_Metal_CreateView(borrows window: voidptr): voidptr?

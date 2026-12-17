@@ -6,6 +6,7 @@ local assertions = require("assert")
 local json = require("nupp.codec.json.provider")
 local sdl = require("nupp.runtime.provider.sdl")
 local sdlruntime = require("nupp.runtime.provider.sdlruntime")
+local sdlvideo = require("nupp.runtime.provider.sdlvideo")
 
 local M = {}
 
@@ -20,6 +21,9 @@ function M.layoutsMatchThePinnedHeaders()
     local expected = assert(json.decode(file:read("*a")))
     file:close()
     local layouts = sdl.layoutinfo()
+    for name, layout in pairs(sdlvideo.layoutinfo()) do
+        layouts[name] = layout
+    end
     for name in pairs(expected) do
         assert(name == "constants" or layouts[name] ~= nil, "the probe prints a layout the bindings lack: " .. name)
     end
