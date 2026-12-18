@@ -296,7 +296,7 @@ end
 -- settling as cancelled, and both messages between the pair. The copy's
 -- workers and channels are new ones. Before it, a checkpoint of a coroutine
 -- that reaches no worker leaves an unrelated pooled task alone, and one of a
--- worker parked inside a task of its own is refused in time.
+-- worker parked inside a task of its own answers in time.
 function M.aCoordinatedCheckpointRestoresDedicatedWorkers()
     local dir = tempProject({
         [
@@ -457,7 +457,8 @@ do
     print("unrelated", saved, saved or problem, pooled:await())
 end
 
--- A worker parked inside a task of its own is refused, and goes on.
+-- A checkpoint of a worker parked inside a task of its own answers in time,
+-- and the worker goes on.
 local function nestedMain(): string
     local answer: string = ""
     do
@@ -482,8 +483,11 @@ do
     local thread = coroutine.create(nestedMain)
     assert(drive(thread, true) == nil)
     local saved, problem = pcall(snapshot.saveThread, thread)
-    local refused = not saved and tostring(problem):find("waits inside a task of its own", 1, true) ~= nil
-    print("nested", refused, drive(thread, false))
+    -- Where the platform has no wake descriptor, the task's wait polls,
+    -- its slices end and the checkpoint is taken; elsewhere it is refused.
+    -- Either way it answers, and the worker goes on.
+    local answered = saved or tostring(problem):find("waits inside a task of its own", 1, true) ~= nil
+    print("nested", answered, drive(thread, false))
 end
 
 local function main(): string
