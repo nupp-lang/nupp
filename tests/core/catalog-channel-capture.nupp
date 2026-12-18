@@ -3,7 +3,8 @@ module nupp.core.catalogchannelcapture
 -- A coroutine holding three channels of one scope is checkpointed
 -- (coresnapshot.saveThread, loadThread) while their queues hold messages:
 -- one at its message bound, one with too little byte room left for another
--- message, one whose sender has closed. The original and the restored copy
+-- message, one whose sender has closed; and a fourth whose receiver has
+-- closed, which refuses its sender's message. The original and the restored copy
 -- each look at their channels after the checkpoint, and find the same
 -- messages in order and the same room left. The copy's endpoints have new
 -- channel identities, and closing its scope releases its channels.
@@ -17,6 +18,7 @@ const BYTES = 4
 const CLOSED = 8
 const OWNED = 16
 const REBUILT = 32
+const REFUSED = 64
 
 local PAYLOAD = string.rep("x", 20)
 
@@ -37,6 +39,9 @@ local function body(): integer
     local ending, last = channels.create(scope, 2, 1024)
     assert(ending:trysend("last") == "sent")
     ending:close()
+    local refusing, gone = channels.create(scope, 2, 1024)
+    gone:close()
+    assert(refusing:trysend("dropped") == "closed")
     local before = handle(sender)
     coroutine.yield()
 
@@ -67,6 +72,9 @@ local function body(): integer
     if s5 == "value" and v5 == "last" and last:tryreceive() == "closed" then
         found = found | CLOSED
     end
+    if refusing:trysend("dropped") == "closed" then
+        found = found | REFUSED
+    end
     if handle(sender) ~= before then
         found = found | REBUILT
     end
@@ -88,7 +96,7 @@ local function finish(thread: thread): integer
     return value as integer
 end
 
-const SAME = ORDER | COUNT | BYTES | CLOSED | OWNED
+const SAME = ORDER | COUNT | BYTES | CLOSED | OWNED | REFUSED
 local original = coroutine.create(body)
 assert(coroutine.resume(original))
 local copy = coresnapshot.loadThread(coresnapshot.saveThread(original))
