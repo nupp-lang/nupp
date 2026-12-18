@@ -831,7 +831,9 @@ function M.test_survey()
     local graphs = s.graphs
     for _, name in ipairs(ARITHMETIC) do
         out[#out + 1] = name .. " inlined: " .. summary(graphs[opcode(name)])
-        out[#out + 1] = "  handler: " .. #graphstage.emit(graphs[opcode(name)], harness.target(s)).words .. " words"
+        local code = graphstage.emit(graphs[opcode(name)], harness.target(s))
+        local size = code.bytes and #code.bytes .. " bytes" or #code.words .. " words"
+        out[#out + 1] = "  handler: " .. size
     end
     -- Which of the core interpreter's opcodes (nupp.runtime.core.gueststep)
     -- have a handler the step function yields.
@@ -1007,8 +1009,14 @@ function M.test_disassemble()
             local g = composed(s, p, os.getenv("NUPP_PE_PLAIN") and {promote = true} or {speculate = true})
             local code = graphstage.emit(g, harness.target(s, "whole"))
             local lines = {".text", ".globl _whole", "_whole:"}
-            for _, word in ipairs(code.words) do
-                lines[#lines + 1] = ("  .long 0x%08x"):format(word)
+            if code.bytes then
+                for at = 1, #code.bytes do
+                    lines[#lines + 1] = ("  .byte 0x%02x"):format(code.bytes:byte(at))
+                end
+            else
+                for _, word in ipairs(code.words) do
+                    lines[#lines + 1] = ("  .long 0x%08x"):format(word)
+                end
             end
             harness.write(paths.root .. "/build/pe-" .. w.name .. "-owned.s", table.concat(lines, "\n") .. "\n")
             harness.write(
