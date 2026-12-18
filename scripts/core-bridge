@@ -301,10 +301,10 @@ if [ "$platform" = Darwin:arm64 ]; then
     if [ -n "$c_runtime" ]; then
         compile -g0 -c "$http/uriidna.c" -o "$stage/uriidna.o"
     else
-        compile -c "$http/uriidna.c" -o "$stage/uriidna.o"
+        compile ${NUPP_CORE_C_FLAGS:-} -c "$http/uriidna.c" -o "$stage/uriidna.o"
     fi
 else
-    compile -I"$icu_include" -c "$http/uriidna.c" -o "$stage/uriidna.o"
+    compile ${NUPP_CORE_C_FLAGS:-} -I"$icu_include" -c "$http/uriidna.c" -o "$stage/uriidna.o"
 fi
 if [ -n "$c_runtime" ]; then
     if [ "$platform" = Darwin:arm64 ]; then
@@ -324,10 +324,12 @@ if [ -n "$c_runtime" ]; then
     # shellcheck disable=SC2086
     link_bridge -g0 ${NUPP_CORE_C_FLAGS:-} -DNUPP_CORE_C_RUNTIME "$common/main.c" "$common/uv.c" "$stage"/runtime/*.o "$@" \
         -o "$stage/nupp-core"
-    mv "$stage/nupp-core" "$OUT/nupp-core$pending"
 else
-    link_bridge "$common/main.c" "$common/uv.c" -o "$OUT/nupp-core$pending"
+    link_bridge ${NUPP_CORE_C_FLAGS:-} "$common/main.c" "$common/uv.c" -o "$stage/nupp-core"
 fi
+# The Mach-O linker signs with the output's basename. Link with the final
+# name in the private staging directory, then publish it atomically.
+mv "$stage/nupp-core" "$OUT/nupp-core$pending"
 link_bridge "$common/guard.c" "$common/uv.c" "$abi_probe" \
     -o "$OUT/nupp-core-guard$pending"
 check_floor "$OUT/nupp-core$pending"

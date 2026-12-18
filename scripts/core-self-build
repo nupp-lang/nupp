@@ -101,7 +101,9 @@ build_runtime() {
 # builds the same runtime with only its ordinary interpreter.
 build_bundled() {
     "$@" __core-compiler "$output"
-    bridge=$(NUPP_CORE_BRIDGE_DIR="$output/.bridge" sh "$ROOT/scripts/core-bridge")
+    # Mach-O debug maps contain temporary object paths and timestamps.
+    bridge=$(NUPP_CORE_C_FLAGS="${NUPP_CORE_C_FLAGS:+$NUPP_CORE_C_FLAGS }-g0" \
+        NUPP_CORE_BRIDGE_DIR="$output/.bridge" sh "$ROOT/scripts/core-bridge")
     publish_runtime "$bridge"
     rm -rf "$output/.bridge"
 }
