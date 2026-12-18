@@ -220,6 +220,45 @@ static void bounds (void) {
   check(nupp_channel_direction(sender) == -1, "a released channel is gone");
 }
 
+static void described (void) {
+  int64_t key = nupp_channel_create(3, 40);
+  uint64_t sender = (uint64_t)key * 2 + 1, receiver = (uint64_t)key * 2;
+  check(nupp_channel_send(sender, "abc", 3, 9) == NUPP_CHANNEL_SENT,
+        "a message is queued");
+  check(nupp_channel_send(sender, "", 0, 0) == NUPP_CHANNEL_SENT,
+        "an empty message is queued");
+  check(nupp_channel_describe(receiver, NUPP_CHANNEL_MESSAGE_BOUND) == 3 &&
+            nupp_channel_describe(sender, NUPP_CHANNEL_BYTE_BOUND) == 40,
+        "either endpoint reads the bounds");
+  check(nupp_channel_describe(sender, NUPP_CHANNEL_QUEUED) == 2,
+        "the queued count is read");
+  check(nupp_channel_describe(sender, 99) == -EINVAL,
+        "an unknown field is refused");
+  char text[8] = {0};
+  check(nupp_channel_queued(sender, 0, text, 1) == 3 && !text[0],
+        "a short buffer answers the size and copies nothing");
+  check(nupp_channel_queued(sender, 0, text, sizeof text) == 3 &&
+            !memcmp(text, "abc", 3),
+        "a queued message is copied");
+  check(nupp_channel_queued_cost(receiver, 0) == 9,
+        "its cost is what the sender stated");
+  check(nupp_channel_queued(sender, 1, text, sizeof text) == 0 &&
+            nupp_channel_queued_cost(sender, 1) == 0,
+        "the empty message follows");
+  check(nupp_channel_queued(sender, 2, text, sizeof text) == -ENOENT &&
+            nupp_channel_queued_cost(sender, 2) == -ENOENT,
+        "nothing follows the last message");
+  check(nupp_channel_peek(receiver) == 3, "reading left the queue whole");
+  check(nupp_channel_close(sender) == 0, "the sender closes");
+  check(nupp_channel_describe(receiver, NUPP_CHANNEL_SENDER_OPEN) == 0 &&
+            nupp_channel_describe(sender, NUPP_CHANNEL_RECEIVER_OPEN) == 1,
+        "a closed endpoint still reads its channel");
+  check(nupp_channel_release(receiver) == 0, "the channel is released");
+  check(nupp_channel_describe(receiver, NUPP_CHANNEL_QUEUED) == -EBADF &&
+            nupp_channel_queued(receiver, 0, text, sizeof text) == -EBADF,
+        "a released channel reads as gone");
+}
+
 static void exchanges (void) {
   int64_t key = nupp_channel_create(1, 64);
   uint64_t sender = (uint64_t)key * 2 + 1;
@@ -252,6 +291,7 @@ int main (void) {
   replies();
   queues();
   bounds();
+  described();
   exchanges();
   nupp_worker_instance_end();
 
