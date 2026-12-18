@@ -833,7 +833,7 @@ others:
 | [compiled-tiers](../../todo/compiler/compiled-tiers.md#tasks) | `graph-regalloc-speed`, `background-jit`, `graph-retire-stitching`, `guest-aot`, and the call-target, plugin, generator, on-stack entry and JIT goal tasks |
 | [owned-backend-x86-64](../../todo/compiler/owned-backend-x86-64.md#tasks) | `clang-comparison`, `owned-x86-64` |
 | [owned-runtime](../../todo/compiler/owned-runtime.md#tasks) | `owned-runtime-arm64`, `owned-runtime-x86-64`, `owned-runtime-accept`, `owned-runtime-seed`, `delete-cemit` |
-| [gpu-kernels](../../todo/compiler/gpu-kernels.md#tasks) | `gpu-map-kernels` |
+| [gpu-kernels](gpu-kernels.md#tasks) | `gpu-map-kernels` |
 | [vectorization](../../todo/compiler/vectorization.md#tasks) | `graph-vectorize`, `vector-x86-64`, `vector-loop-shapes`, `simd-native-route` |
 
 ### Evaluator foundation
@@ -1017,7 +1017,7 @@ A group is ticked once every task under it is.
   - `vm/functiongraph.nupp`, `vm/lower.nupp`, `programgraph`'s fallback to `functiongraph.compile` and `nativegraph.compile` are deleted.
   - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
 - [x] `cfg-consumer-contracts` Reconcile remaining graph consumer contracts (**PHASE**)
-  - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer's contract belongs to [gpu-kernels](../../todo/compiler/gpu-kernels.md#tasks)' `gpu-map-kernels`, which builds it over the evaluator's graph.
+  - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer's contract belongs to [gpu-kernels](gpu-kernels.md#tasks)' `gpu-map-kernels`, which builds it over the evaluator's graph.
   - `docs/evidence/graph-consumer-contracts/` lists each resume/recovery and retained cache consumer difference and its resolution, and a test per consumer covers each resolved difference.
 - [x] `cfg-retire-legacy-lowering` Remove the opcodes and handlers only the legacy emitter used (**PHASE**)
   - Door: one-way: the retired IDs stay reserved, so no later opcode takes one and no runtime runs one.

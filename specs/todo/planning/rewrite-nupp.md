@@ -54,7 +54,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [owned-backend-x86-64](../compiler/owned-backend-x86-64.md#design) | 1 | The owned backend on x86-64, and the comparison with clang. |
 | [owned-runtime](../compiler/owned-runtime.md#design) | 1 | The runtime built by the owned backend, its seed, and the end of generated C. |
 | [vectorization](../compiler/vectorization.md#design) | 1 | Vector operations on both targets, and explicit SIMD. |
-| [gpu-kernels](../compiler/gpu-kernels.md#design) | 1 | GPU map kernels from the evaluator's graph. |
+| [gpu-kernels](../../done/compiler/gpu-kernels.md#design) | done | GPU map kernels from the evaluator's graph. |
 | [shared-incremental-compiler](../compiler/shared-incremental-compiler.md#design) | 1 | Self-build baseline, faster cold and incremental builds, and the shared compiler pilots. |
 | [edge-keyed-compile-cache](../../done/compiler/edge-keyed-compile-cache.md#design) | done | Check records and core module chunks kept by what each check read. |
 | [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
