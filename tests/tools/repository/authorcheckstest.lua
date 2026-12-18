@@ -560,6 +560,51 @@ function M.aPhasePrChangesItsSpecOnlyByTicks()
     test(joined(found):find("only by ticks", 1, true))
 end
 
+function M.provisioningKeepsTheCheckTimeAvailable()
+    local second = 0
+
+    local function now()
+        return second
+    end
+
+    local saved = runner.bounded
+    runner.bounded = function(command, seconds)
+        if command == "setup" then
+            test.eq(seconds, 45)
+            second = second + 15
+        else
+            test.eq(seconds, 8)
+        end
+
+        return "", true, false
+    end
+    local ok, rows = pcall(
+        runner.run,
+        {},
+        {
+            {
+                name = "archive",
+                bound = 10,
+                check = function(_, ctx)
+                    second = second + 2
+                    local _, prepared = ctx.provision("setup", 45)
+                    test(prepared)
+                    test(not ctx.over())
+                    local _, checked = ctx.run("check")
+                    test(checked)
+
+                    return {}
+                end,
+            }
+        },
+        {now = now, tick = now}
+    )
+    runner.bounded = saved
+    assert(ok, rows)
+    test.eq(rows[1].result, "pass", table.concat(rows[1].found.problems or {}, "\n"))
+    test.eq(rows[1].seconds, 17)
+end
+
 function M.aSpecArchivePreservesParsedLinkDestinations()
     local old, done = "specs/todo/t/s.md", "specs/done/t/s.md"
     local inbound = "specs/done/r/reader.md"
@@ -581,10 +626,12 @@ function M.aSpecArchivePreservesParsedLinkDestinations()
         local c = fixture(base, head, {[old] = done})
         c.body = "<!-- spec-phase:" .. old .. " phase:p -->"
         local ctx = context()
+        ctx.provision = function(command, bound)
+            test.eq(command, "sh scripts/toolchain cmark")
+            test.eq(bound, 45)
+            return "/mock-cmark", true
+        end
         ctx.run = function(command)
-            if command == "sh scripts/toolchain cmark" then
-                return "/mock-cmark", true
-            end
             local path = assert(command:match("'([^']+)'$"))
             local source = assert(change.readFile(path))
 

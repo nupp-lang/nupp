@@ -1,7 +1,7 @@
 -- Runs each author check under its time bound and renders the rows as one
 -- table. A check is a function of the change and a context; the context says
 -- when its bound has passed, takes what it skipped, and runs a command with
--- the time that is left.
+-- the time that is left. Dependency setup has its own bound.
 
 local change = dofile("scripts/authorchecks/change.lua")
 local M = {}
@@ -93,6 +93,12 @@ function M.run(c, checks, clock)
             end,
             run = function(cmd)
                 return M.bounded(cmd, math.max(1, deadline - tick()))
+            end,
+            provision = function(cmd, seconds)
+                local before = tick()
+                local out, succeeded, stopped = M.bounded(cmd, seconds)
+                deadline = deadline + tick() - before
+                return out, succeeded, stopped
             end,
         }
         local ok, found = pcall(entry.check, c, ctx)

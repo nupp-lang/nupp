@@ -64,18 +64,18 @@ local contentDigest = fingerprint.contentDigest(true)
 
 -- The producer's identity, or nil when nothing may be kept: the generation the
 -- running bundle is kept under, and the runtime its pieces are derived for. The
--- first is read once per process. The second is asked each time, as the
--- derivation asks it (`coretarget`), and names the identity held.
+-- first is read once per process. The second comes from the target that
+-- derives the pieces.
 local producer: string? = nil
 local producedFor: string? = nil
 local disabled = false
 
-local function producerOf(root: string): string?
+local function producerOf(target: coretarget.Snapshot?): string?
     if disabled then
         return nil
     end
-    local target = coretarget.cacheInput(contentDigest)
-    if producer ~= nil and producedFor == target then
+    local identity = coretarget.cacheInput(contentDigest, target)
+    if producer ~= nil and producedFor == identity then
         return producer
     end
     disabled = os.getenv("NUPP_GUEST_PIECE_STORE") == "0"
@@ -89,14 +89,14 @@ local function producerOf(root: string): string?
     local core = fingerprint.coreCompilerIdentity()
     disabled = core == nil
     if core ~= nil then
-        producedFor = target
+        producedFor = identity
         producer = contentDigest(
             table.concat(
                 {
                     FORMAT,
                     corepiece.FORMAT,
                     core as string,
-                    target,
+                    identity,
                     os.getenv("NUPP_FRAME_ARRAYS") == "0" and "heap" or "auto",
                     os.getenv("NUPP_TASK_STACKS") == "0" and "heap" or "stacks"
                 },
@@ -187,22 +187,22 @@ end
 
 -- A catalog holds absolute source paths. Keep a producer's record separate
 -- for each checkout, even when their installed compiler is the same.
-local function recordKey(root: string, name: string): string?
-    local made = producerOf(root)
+local function recordKey(root: string, name: string, target: coretarget.Snapshot?): string?
+    local made = producerOf(target)
 
     return made and contentDigest((made as string) .. "\0" .. fs.absolute(root) .. "\0" .. name) .. ".record" or nil
 end
 
 -- The record the producer under `root` kept as `name`, or nil.
-export function recall(root: string, name: string): any
-    local key = recordKey(root, name)
+export function recall(root: string, name: string, target: coretarget.Snapshot?): any
+    local key = recordKey(root, name, target)
 
     return key and unsealed(key as string, sharedcache.get(sharedcache.directory(KIND), key as string)) or nil
 end
 
 -- Keeps `value` as the producer under `root`'s record `name`.
-export function remember(root: string, name: string, value: any): nil
-    local key = recordKey(root, name)
+export function remember(root: string, name: string, value: any, target: coretarget.Snapshot?): nil
+    local key = recordKey(root, name, target)
     local text = key and sealed(key as string, value)
     if text then
         sharedcache.put(sharedcache.directory(KIND), key as string, text as string)
@@ -281,9 +281,10 @@ export function observe(
     modules: {any},
     checkedByWorkers: boolean?,
     checked: {[string]: any}?,
-    read: {[string]: any}?
+    read: {[string]: any}?,
+    target: coretarget.Snapshot?
 ): any
-    if project == nil or producerOf(root) == nil then
+    if project == nil or producerOf(target) == nil then
         return nil
     end
     local capture, images = keeper()
@@ -468,15 +469,15 @@ local function storeOf(root: string, made: string, p: any, observed: any?): any
 end
 
 -- Project binaries identify their pieces by the checked, relocated inputs to emission.
-export function project(root: string): any
-    local made = producerOf(root)
+export function project(root: string, target: coretarget.Snapshot?): any
+    local made = producerOf(target)
     return made and storeOf(root, made as string, nil, nil) or nil
 end
 
 -- A store for the pieces of checked catalog `p` under checkout `root`, with
 -- its previously observed cache inputs. Nil when nothing may be kept.
 export function open(root: string, p: any, observed: any?): any
-    local made = producerOf(root)
+    local made = producerOf(p.runtimeTarget)
 
     return made and storeOf(root, made as string, p, observed) or nil
 end

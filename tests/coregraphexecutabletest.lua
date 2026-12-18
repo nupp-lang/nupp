@@ -9,6 +9,8 @@ local bytecode = require("nupp.compiler.vm.corebytecode")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local framearrays = require("nupp.compiler.vm.framearrays")
 local target = require("nupp.compiler.vm.coretarget")
+local fs = require("nupp.compiler.fs")
+local withVariables = require("helpers.variables").with
 local library = require("nupp.compiler.vm.corelibrary")
 local copies = require("nupp.compiler.vm.graphcopies")
 local graph = require("nupp.compiler.vm.graph")
@@ -77,8 +79,8 @@ local function emittedRecords(input)
     return allocations, output.code
 end
 
-function M.reservesFrameArraySlotsForAProvenDynamicRead()
-    local input = checked(
+local function frameArrayInput()
+    return checked(
         [[
 local function compute(key: any, left: any, right: any): any
     local items: {any} = {left, right}
@@ -88,6 +90,10 @@ return compute(1, 17, 31)
 ]],
         route.profile()
     )
+end
+
+function M.reservesFrameArraySlotsForAProvenDynamicRead()
+    local input = frameArrayInput()
     local owner = program.select(input.catalog, "core_executable", "compute")
     local normalized = contracts.normalize(input, 8)
     local g = normalized.graphs[owner.id + 1]
@@ -101,6 +107,8 @@ return compute(1, 17, 31)
     assert(proof)
     test.eq(proof.size, 2)
 
+    local snapshot = target.capture()
+    input.catalog.runtimeTarget = snapshot
     local output = executable.fromChecked(input, 8).functions[owner.id + 1]
     local read, allocation = nil, false
     for _, instruction in ipairs(output.instructions) do
@@ -110,7 +118,7 @@ return compute(1, 17, 31)
             allocation = true
         end
     end
-    if framearrays.enabled and target.supports("FrameGet", bytecode.coreOnly().FrameGet) then
+    if framearrays.enabled and target.supports(snapshot, "FrameGet", bytecode.coreOnly().FrameGet) then
         assert(read and not allocation)
         test.eq(read[5], 2)
         test.eq(read[6], 1)
@@ -119,6 +127,40 @@ return compute(1, 17, 31)
     else
         assert(allocation and not read)
     end
+end
+
+function M.derivationUsesTheTargetsCapturedFacts()
+    if not framearrays.enabled then
+        test.suite.skip("needs frame arrays")
+    end
+    local codec = require("nupp.compiler.project.nativeplaincodec")
+    local opcode = bytecode.coreOnly().FrameGet
+    local before = codec.encode({dispatch = {[opcode + 1] = "FrameGet"}})
+    local after = codec.encode({dispatch = {[opcode + 1] = "Invalid"}})
+    local path = os.tmpname()
+    withVariables({NUPP_CORE_RUNTIME_FACTS = path, NUPP_CORE_SELF_BUILD_TARGET = false}, function()
+        assert(fs.writeFile(path, before))
+        local input = frameArrayInput()
+        local owner = program.select(input.catalog, "core_executable", "compute")
+        input.catalog.runtimeTarget = target.capture()
+        assert(fs.writeFile(path, after))
+
+        local function emitsFrameRead()
+            local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+            for _, instruction in ipairs(output.instructions) do
+                if instruction[1] == "FrameGet" then
+                    return true
+                end
+            end
+
+            return false
+        end
+
+        test.eq(emitsFrameRead(), true)
+        input.catalog.runtimeTarget = target.capture()
+        test.eq(emitsFrameRead(), false)
+    end)
+    os.remove(path)
 end
 
 function M.keepsAnArrayThatMayEscapeOnTheHeap()
@@ -153,8 +195,9 @@ local function taskStacksDispatched()
     if not framearrays.taskStacks then
         return false
     end
+    local snapshot = target.capture()
     for _, name in ipairs({"DataNew", "DataPut", "DataGet"}) do
-        if not target.supports(name, assert(bytecode.coreOnly()[name])) then
+        if not target.supports(snapshot, name, assert(bytecode.coreOnly()[name])) then
             return false
         end
     end

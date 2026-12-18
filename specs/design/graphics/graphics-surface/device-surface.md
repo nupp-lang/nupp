@@ -758,7 +758,7 @@ The device track is separate from the GPU design's GG milestones, and it
 lands early. It needs only `cdef` FFI. It does not wait on the GG-1
 transport decision. Its tasks are in a spec of their own, the
 [device track](../../../todo/graphics/device-track.md#tasks) spec, which
-schedules DS-1 and DS-2 and says what each later milestone waits on.
+schedules DS-1, DS-2, DS-6 and DS-7's push `Output` and says what each later milestone waits on.
 
 - **DS-1.** The SDL3 pin and its fetch script, modeled on
   `scripts/wgpu-native.pins.json`, the provisioning job that builds the

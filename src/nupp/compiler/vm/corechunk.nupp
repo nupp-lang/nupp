@@ -407,7 +407,8 @@ end
 local lastCheck: {
     path: string,
     text: string,
-    deps: {any}
+    deps: {any},
+    target: coretarget.Snapshot?
 }? = nil
 
 -- The source text being compiled now, which the check made for it records.
@@ -712,14 +713,22 @@ local function compiled(
     text: string,
     display: string,
     source: string?,
-    watched: boolean?
+    watched: boolean?,
+    target: coretarget.Snapshot?
 ): (any, string?)
+    local snapshot = target or coretarget.capture()
+    lastCheck = nil
     compilingText = text
     local ok, result, problem = pcall(function(): (any, string?)
         return described(describer, text, display, source, function(catalog: any): any
+            catalog.runtimeTarget = snapshot
             local compiled = program.compile(catalog, profile(watched))
             local code = executable.fromChecked(compiled, VERSION, true)
             local bytes = writer.chunk(code)
+            local recorded = lastCheck
+            if recorded ~= nil then
+                recorded.target = snapshot
+            end
             if watched then
                 return {code = bytes, manifest = watchmanifest.describe(catalog, code, compiled.graphs)}
             end
@@ -733,6 +742,8 @@ local function compiled(
 
     return result, problem
 end
+
+export const captureTarget = coretarget.capture
 
 -- Compile a module with the stable closure slots and definition keys needed
 -- to compare a later edit with the generation already in memory.
@@ -780,8 +791,13 @@ end
 --- instance of the module (describeModule): `display` names it in errors and
 --- `source` is its Lua source, "@" and `display` without it. Answers the
 --- chunk, or nil and a message.
-export function compileModule(text: string, display: string, source: string?): (string?, string?)
-    return compiled(describeModule, text, display, source)
+export function compileModule(
+    text: string,
+    display: string,
+    source: string?,
+    target: coretarget.Snapshot?
+): (string?, string?)
+    return compiled(describeModule, text, display, source, nil, target)
 end
 
 --- Compile the Nupp program `text` as compileModule does, as module `name`
@@ -792,7 +808,8 @@ export function compileProgram(
     display: string,
     source: string?,
     name: string,
-    commandLine: boolean?
+    commandLine: boolean?,
+    target: coretarget.Snapshot?
 ): (string?, string?)
     return compiled(
         function(programText: string, programDisplay: string, programSource: string?): (any, string?)
@@ -800,7 +817,9 @@ export function compileProgram(
         end,
         text,
         display,
-        source
+        source,
+        nil,
+        target
     )
 end
 
@@ -829,7 +848,7 @@ const BLOCK = 64
 -- the runtime its code is derived for, which a build may name.
 local stampMemo: string | boolean | nil = nil
 
-local function cacheStamp(): string?
+local function cacheStamp(target: coretarget.Snapshot): string?
     if stampMemo == nil then
         local core = cache().fingerprint.coreCompilerIdentity()
         stampMemo = core ~= nil
@@ -854,7 +873,7 @@ local function cacheStamp(): string?
     end
     local digest = cache().edges.contentDigest
 
-    return digest((stampMemo as string) .. "\0" .. coretarget.cacheInput(digest))
+    return digest((stampMemo as string) .. "\0" .. coretarget.cacheInput(digest, target))
 end
 
 -- The per-user key, made on first use, or nil where it cannot be read or made.
@@ -926,19 +945,18 @@ local function chunkFile(directory: string, path: string, entry: string): string
     return directory .. "/chunks/" .. chunkPrefix(path) .. cache().edges.contentDigest(entry) .. ".buf"
 end
 
--- Directories this process has swept for removed modules (`sweep`).
-local swept: {[string]: boolean} = {}
+-- The last stamp swept for each directory.
+local swept: {[string]: string} = {}
 
 -- Drops what is kept in `directory` for modules whose file is gone: each one's
 -- chunk and its record, under this stamp only. Files of the format before
--- chunks were named for their module go too. Once per process per directory:
--- it reads every chunk and record, so doing it on each keep read them all
--- again for every module kept.
+-- chunks were named for their module go too. Skip the scan while the stamp
+-- for this directory stays the same.
 local function sweep(directory: string, records: any): nil
-    if swept[directory] then
+    if swept[directory] == records.stamp then
         return
     end
-    swept[directory] = true
+    swept[directory] = records.stamp
     local chunks = directory .. "/chunks"
     local gone: {string} = {}
     local unnamed: {string} = {}
@@ -985,8 +1003,11 @@ local function prune(directory: string, path: string, keep: string): nil
     end
 end
 
--- Records already written by this process, by directory and then path.
-local written: {[string]: {[string]: boolean}} = {}
+-- Which records this process has written under each directory's current stamp.
+local written: {[string]: {
+    stamp: string,
+    paths: {[string]: boolean}
+}} = {}
 
 -- NUPP_COMPILE_CACHE_TRACE=1 says why a module's chunk is compiled again.
 local tracing = os.getenv("NUPP_COMPILE_CACHE_TRACE") == "1"
@@ -1011,7 +1032,13 @@ end
 --- checkout's module at `path` whose text is `text`, or nil. It is answered only
 --- while what its check read holds (`nupp.compiler.project.edges`) and its seal
 --- is this user's.
-export function keptModule(directory: string, path: string, entry: string, text: string): string?
+export function keptModule(
+    directory: string,
+    path: string,
+    entry: string,
+    text: string,
+    target: coretarget.Snapshot?
+): string?
     -- A project's environment (`useEnvironment`) records nothing, so nothing is
     -- asked of the cache and none of it is loaded.
     recording = false
@@ -1019,7 +1046,7 @@ export function keptModule(directory: string, path: string, entry: string, text:
         trace(path, "nothing is kept: a project's environment checks it")
         return nil
     end
-    local stamp, key = cacheStamp(), userKey()
+    local stamp, key = cacheStamp(target or coretarget.capture()), userKey()
     if stamp == nil or key == nil then
         trace(path, "nothing is kept: no compiler identity or no key")
         return nil
@@ -1063,31 +1090,34 @@ end
 --- every module the session checked on the way. Nothing is kept when the
 --- check did not go through the session or read something no record can say.
 export function keepModule(directory: string, path: string, entry: string, text: string, chunk: string): nil
-    local stamp, key = cacheStamp(), userKey()
+    -- A check that did not record its reads keeps nothing. Stamp the chunk
+    -- with the target its compile used, even if the facts file has changed.
+    local session, check = held.session, lastCheck
+    if session == nil or check == nil or check.text ~= text or check.target == nil then
+        trace(path, "not kept: the check did not go through the session")
+        return
+    end
+    local stamp, key = cacheStamp(check.target), userKey()
     if stamp == nil or key == nil then
         trace(path, "not kept: no compiler identity or no key")
         return
     end
     local records = {directory = directory, stamp = stamp as string}
     sweep(directory, records)
-    -- The reads recorded are those of the last check through the session, which
-    -- must be of this text: a compile that did not record its reads keeps nothing.
-    local session, check = held.session, lastCheck
-    if session == nil or check == nil or check.text ~= text then
-        trace(path, "not kept: the check did not go through the session")
-        return
-    end
     local record, why = cache().edges.recordOf(session, path, cache().edges.contentDigest(text), check.deps)
     if record == nil then
         trace(path, "not kept: " .. tostring(why))
         return
     end
-    local done = written[directory] or {}
-    written[directory] = done
+    local done = written[directory]
+    if done == nil or done.stamp ~= stamp then
+        done = {stamp = stamp, paths = {}}
+        written[directory] = done
+    end
     -- A chunk names the library of each foreign function it calls.
     local noted: any = record
     noted.libraries = librariesOf(session)
-    cache().edges.keepChecked(records, session, done)
+    cache().edges.keepChecked(records, session, done.paths)
     local file = chunkFile(directory, path, entry)
     local kept = cache().store.openValue(file, stamp as string)
     kept.set({entry = entry, record = record, chunk = chunk, mac = sealed(key as string, entry, record, chunk)})
