@@ -338,25 +338,23 @@ local function resolved(moduleName: string, member: string): any
     return callable
 end
 
---- Runs the call `bytes` requests, in this instance, and answers the reply
---- that carries its outcome: the request's attachments are `incoming`'s,
---- and the reply's `outgoing`'s.
-export function serve(bytes: string, incoming: valuecodec.Attachments?, outgoing: valuecodec.Attachments?): string
-    local results: valuecodec.Packed = {values = {}, count = 0}
-    local ok, problem = xpcall(
-        function(): nil
-            local moduleName, member, arguments, copied = decodeRequest(bytes, incoming)
-            local callable = copied ?? resolved(moduleName, member)
-            hostcalls.workercancellation(cancellation.create("worker task", nil))
-            local values = table.pack(callable(table.unpack(arguments.values, 1, arguments.count)))
-            hostcalls.workercancellation(nil)
-            results = {values = values as {any}, count = values.n as integer}
-        end,
-        rendered
-    )
-    if not ok then
-        return encodeOutcome(false, {values = {problem}, count = 1})
-    end
+--- The function request `bytes` names, resolved in this instance, and the
+--- arguments it is called with, whose attachments are `incoming`'s.
+--- @raises string where the bytes are not a request or name no function
+export function called(bytes: string, incoming: valuecodec.Attachments?): (any, valuecodec.Packed)
+    local moduleName, member, arguments, copied = decodeRequest(bytes, incoming)
+
+    return copied ?? resolved(moduleName, member), arguments
+end
+
+-- The reply for a call that failed with `problem`.
+local function failedReply(problem: any): string
+    return encodeOutcome(false, {values = {problem}, count = 1})
+end
+
+-- The reply carrying the results a call returned, whose attachments are
+-- `outgoing`'s, or the failure copying them raised.
+local function resultsReply(results: valuecodec.Packed, outgoing: valuecodec.Attachments?): string
     local transfer: valuecodec.TransferState = {seen = {}, records = nil, addresses = nil, attachments = outgoing}
     local refused = valuecodec.unsendable(results.values, "results", 0, transfer)
     if refused ~= nil then
@@ -368,6 +366,28 @@ export function serve(bytes: string, incoming: valuecodec.Attachments?, outgoing
     end
 
     return reply as string
+end
+
+--- Runs the call `bytes` requests, in this instance, and answers the reply
+--- that carries its outcome: the request's attachments are `incoming`'s,
+--- and the reply's `outgoing`'s.
+export function serve(bytes: string, incoming: valuecodec.Attachments?, outgoing: valuecodec.Attachments?): string
+    local results: valuecodec.Packed = {values = {}, count = 0}
+    local ok, problem = xpcall(
+        function(): nil
+            local callable, arguments = called(bytes, incoming)
+            hostcalls.workercancellation(cancellation.create("worker task", nil))
+            local values = table.pack(callable(table.unpack(arguments.values, 1, arguments.count)))
+            hostcalls.workercancellation(nil)
+            results = {values = values as {any}, count = values.n as integer}
+        end,
+        rendered
+    )
+    if not ok then
+        return failedReply(problem)
+    end
+
+    return resultsReply(results, outgoing)
 end
 
 --- In a worker's instance, its request; nil in any other.

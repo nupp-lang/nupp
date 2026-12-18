@@ -263,7 +263,7 @@ local CASES = {
     -- Arrays on task data stacks: reads, pops, a checkpoint and cancellation.
     {"taskstackarrays", 0x7FFF0000000003FF},
     -- Channels through a coroutine checkpoint: queues, room and identities.
-    {"channelcapture", 0x7FFF00000000007F},
+    {"channelcapture", 0x7FFF0000000000FF},
     {"qualifiedrecordcapture", 0x7FFF000000000008},
     {"assertvalue", 0x7FFF000000000001},
     {"threadscalls", 0x7FFF00000000003F},

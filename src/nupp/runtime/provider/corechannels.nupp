@@ -104,6 +104,10 @@ local INVALID = "nupp: invalid, closed, or moved channel endpoint"
 -- no endpoint, whatever it holds.
 local endpoints: {[any]: any} = setmetatable({}, {__mode = "k"})
 
+-- Each wrapper's state: a frame of this module holds the state as a local,
+-- and a checkpoint taken there holds it as an endpoint too.
+local states: {[any]: boolean} = setmetatable({}, {__mode = "k"})
+
 -- The endpoints this instance holds and has neither closed nor moved, by
 -- identity.
 local held: {[integer]: any} = {}
@@ -366,12 +370,31 @@ local function failed(status: integer): nil
     error(INVALID, 3)
 end
 
+-- The entry a dedicated worker's driver
+-- (`nupp.runtime.provider.coreworkerdriver`) steps, whose waits outside any
+-- task hand their park to the driver.
+local handingOff: thread? = nil
+
+--- Has a wait that `entry` itself makes, outside any task, hand its park to
+--- the driver stepping it, by yielding to it: the driver then waits, where
+--- a checkpoint finds the entry stopped with no wait of its own
+--- outstanding. Nil stops it.
+export function handOffWaits(entry: thread?): nil
+    handingOff = entry
+end
+
 -- Waits until an operation on `owner` that `cost` would not wait: a send of
 -- that cost, or with no cost on a receiver, a receive. Subscribing first
 -- means a change after the look still wakes this instance.
 local function wait(owner: any, cost: integer): nil
     nupp_channel_subscribe(owner.handle)
     if nupp_channel_ready(owner.handle, cost) ~= 1 then
+        return
+    end
+    if handingOff ~= nil and coroutine.running() == handingOff and scheduler.handsOffWaits() then
+        -- The driver waits for the next wake and steps the entry again,
+        -- which looks at the channel again.
+        coroutine.yield()
         return
     end
     wakes.park(false, "worker channel")
@@ -498,6 +521,7 @@ wrap = function(owner: any, handle: integer, direction: string): any
         )
     end
     endpoints[endpoint] = value
+    states[value] = true
     held[handle] = value
 
     return endpoint
@@ -614,6 +638,11 @@ export function ready(handle: integer, cost: integer): integer
     return nupp_channel_ready(handle, cost) as integer
 end
 
+--- Has the next change to receiver `endpoint`'s channel wake this instance.
+export function subscribe(endpoint: any): nil
+    nupp_channel_subscribe(state(endpoint, "receiver").handle)
+end
+
 --- Whether `value` is a fixed-width array.
 export function isarray(value: any): boolean
     return kind(value) == "array"
@@ -657,13 +686,18 @@ export type CapturedEndpoint = {
     key: integer,
     direction: string,
     closed: boolean,
-    channel: Captured?
+    channel: Captured?,
+    handle: integer,
+    state: boolean
 }
 
---- What one restore rebuilt: each captured channel key's new key, and the
---- endpoints made, with the key each had, for `adoptScopes`.
+--- What one restore rebuilt: each captured channel key's new key, the new
+--- keys a coordinated restore made already and gave it, and the endpoints
+--- made, with the key each had, for `adoptScopes`.
 export type Rebuilt = {
     keys: {[integer]: integer},
+    given: {[integer]: integer},
+    endpoints: {[integer]: any}?,
     made: {{
         value: any,
         key: integer
@@ -721,7 +755,14 @@ end
 --- made; nil for anything else. The channel's state travels with each of
 --- its endpoints, and its identity is rebuilt on restore, never kept.
 export function checkpointEndpoint(value: any): CapturedEndpoint?
-    local found = type(value) == "table" and endpoints[value] or nil
+    if type(value) ~= "table" then
+        return nil
+    end
+    local found = endpoints[value]
+    local isState = found == nil and states[value] == true
+    if isState then
+        found = value
+    end
     if found == nil then
         return nil
     end
@@ -732,7 +773,9 @@ export function checkpointEndpoint(value: any): CapturedEndpoint?
         key = handle // ENDPOINTS,
         direction = found.direction,
         closed = closed,
-        channel = not closed and captureChannel(handle) or nil
+        channel = not closed and captureChannel(handle) or nil,
+        handle = handle,
+        state = isState
     }
 end
 
@@ -755,6 +798,29 @@ local function rebuildChannel(captured: Captured): integer
     return key as integer
 end
 
+--- The channels scope `owner` anchors, as they stand, by key: what a
+--- coordinated checkpoint carries for the channels between its workers,
+--- which may hold no endpoint of the parent's.
+export function captureScope(owner: any): {[integer]: Captured}
+    local found: {[integer]: Captured} = {}
+    for _, anchor in ipairs(rawget(owner, "_channels") or {}) do
+        local captured = captureChannel(anchor as integer)
+        if captured ~= nil then
+            found[(anchor as integer) // ENDPOINTS] = captured
+        end
+    end
+
+    return found
+end
+
+--- Makes channel `key` again from `captured`, unless the restore made or
+--- was given it already.
+export function rebuildKey(rebuilt: Rebuilt, key: integer, captured: Captured): nil
+    if rebuilt.given[key] == nil and rebuilt.keys[key] == nil then
+        rebuilt.keys[key] = rebuildChannel(captured)
+    end
+end
+
 --- The endpoint `captured` describes, made again: the first endpoint of a
 --- channel a restore meets makes the channel again with what it queued,
 --- under a new key `rebuilt` remembers for the channel's other endpoint.
@@ -762,24 +828,48 @@ export function restoreEndpoint(captured: CapturedEndpoint, rebuilt: Rebuilt): a
     local channel = captured.channel
     local facing = captured.direction
     assert(facing == "sender" or facing == "receiver", "snapshot: invalid channel endpoint")
-    if captured.closed or channel == nil then
-        local endpoint = wrap(nil, NO_CHANNEL, facing)
-        close(endpoints[endpoint])
-
-        return endpoint
+    -- An endpoint the checkpoint holds as its wrapper and as its state is
+    -- made once.
+    local made = rebuilt.endpoints
+    if made == nil then
+        made = {}
+        rebuilt.endpoints = made
     end
-    local key = rebuilt.keys[captured.key]
-    if key == nil then
-        key = rebuildChannel(channel)
-        rebuilt.keys[captured.key] = key
+    local endpoint = made[captured.handle]
+    if endpoint == nil then
+        if captured.closed or channel == nil then
+            endpoint = wrap(nil, NO_CHANNEL, facing)
+            close(endpoints[endpoint])
+        else
+            local key = rebuilt.given[captured.key] or rebuilt.keys[captured.key]
+            if key == nil then
+                key = rebuildChannel(channel)
+                rebuilt.keys[captured.key] = key
+            end
+            endpoint = wrap(nil, key * ENDPOINTS + (facing == "sender" and 1 or 0), facing)
+            rebuilt.made[#rebuilt.made + 1] = {value = endpoints[endpoint], key = captured.key}
+        end
+        made[captured.handle] = endpoint
     end
-    local endpoint = wrap(nil, key * ENDPOINTS + (facing == "sender" and 1 or 0), facing)
-    rebuilt.made[#rebuilt.made + 1] = {value = endpoints[endpoint], key = captured.key}
 
-    return endpoint
+    return captured.state and endpoints[endpoint] or endpoint
 end
 
---- Releases every channel a restore that failed made again.
+--- Every channel identity a restore gave a captured one, made or given.
+export function identities(rebuilt: Rebuilt): {[integer]: integer}
+    local all: {[integer]: integer} = {}
+    for old, key in pairs(rebuilt.given) do
+        all[old] = key
+    end
+    for old, key in pairs(rebuilt.keys) do
+        all[old] = key
+    end
+
+    return all
+end
+
+--- Releases every channel a restore that failed made again, and none it
+--- was given.
 export function discardRebuilt(rebuilt: Rebuilt): nil
     for _, key in pairs(rebuilt.keys) do
         nupp_channel_release(key * ENDPOINTS)
@@ -805,7 +895,7 @@ export function adoptScopes(objects: {[integer]: any}, rebuilt: Rebuilt): nil
             local kept: {integer} = {}
             for _, anchor in ipairs(list) do
                 local old = anchor // ENDPOINTS
-                local key = rebuilt.keys[old]
+                local key = rebuilt.given[old] or rebuilt.keys[old]
                 if key ~= nil then
                     kept[#kept + 1] = key * ENDPOINTS
                     owners[old] = object

@@ -15,6 +15,7 @@ local libraries = require("nupp.runtime.libraryvalues")
 local filetransfers = require("nupp.runtime.filetransfers")
 local streams = require("nupp.runtime.luastreams")
 local channels = require("nupp.runtime.provider.corechannels")
+local workers = require("nupp.runtime.provider.coreworkers")
 local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
 
 local function tableMetatable(object: any): any
@@ -50,15 +51,18 @@ local callables: codec.CallableBindings = {
 -- names each bound object, `objects` finds it by name. The state those modules
 -- keep for the game travels in its threads' checkpoints under RUNTIME_STATE:
 -- each coroutine's scopes and handler, and with the `root` the ready queue.
--- `restored` collects the threads a load filled to hand it back, and
--- `channels` the channels it made again.
+-- `restored` collects the threads a load filled to hand it back,
+-- `channels` the channels it made again and `tasks` the live worker tasks
+-- it starts once those channels are made.
 local type Checkpointing = {
     root: any,
     bindings: {[any]: string},
     objects: {[string]: any},
     checked: boolean,
     restored: {{any}},
-    channels: channels.Rebuilt
+    channels: channels.Rebuilt,
+    tasks: {any},
+    reached: {any}?
 }
 
 local checkpointing: Checkpointing? = nil
@@ -440,6 +444,7 @@ end
 const STREAM_BINDING = "nupp.checkpoint.stream"
 const RUNTIME_BINDING = "nupp.checkpoint.runtime"
 const CHANNEL_BINDING = "nupp.checkpoint.channel"
+const TASK_BINDING = "nupp.checkpoint.task"
 
 -- A table of functions, or of such tables: a module's methods, never its data.
 local function functionTable(value: any, depth: integer): boolean
@@ -498,7 +503,7 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
             end
         end
     end
-    for _, module in ipairs({scheduler as any, provider as any}) do
+    for _, module in ipairs({scheduler as any, provider as any, workers as any}) do
         for _, item in next, module do
             visit(item, 1)
         end
@@ -569,6 +574,15 @@ local function captureCheckpointBinding(value: any): (string?, string?)
     if endpoint ~= nil then
         return CHANNEL_BINDING, saveData(endpoint)
     end
+    if active ~= nil and active.reached ~= nil and workers.isTask(value) then
+        -- The first pass only finds the tasks the checkpoint reaches.
+        active.reached[#active.reached + 1] = value
+        return TASK_BINDING, ""
+    end
+    local task = workers.checkpointTask(value)
+    if task ~= nil then
+        return TASK_BINDING, saveData(task)
+    end
 
     return nil, nil
 end
@@ -586,6 +600,10 @@ local function bindCheckpointResource(kind: string, descriptor: string): any
         local active = assert(checkpointing, "snapshot: only a checkpoint restores a channel endpoint")
 
         return channels.restoreEndpoint(loadData(descriptor), active.channels)
+    elseif kind == TASK_BINDING then
+        local active = assert(checkpointing, "snapshot: only a checkpoint restores a worker task")
+
+        return workers.restoreTask(loadData(descriptor), active.tasks)
     end
 
     return nil
@@ -777,9 +795,27 @@ export function saveThread(value: thread): string
         objects = objects,
         checked = false,
         restored = {},
-        channels = {keys = {}, made = {}}
+        channels = {keys = {}, made = {}, given = {}},
+        tasks = {}
     }
-    local saved, bytes = pcall(saveGraph, value, nil, nil, true, nil, nil, true)
+    -- The dedicated workers the checkpoint reaches stop for the capture, so
+    -- their continuations and the channels between them describe one moment.
+    -- A first pass, which checks nothing it captures, finds them.
+    -- shortcut: walks the graph twice; one walk would need the workers
+    -- stopped as the walk first meets each.
+    local active = checkpointing as Checkpointing
+    local reached: {any} = {}
+    active.reached = reached
+    active.checked = true
+    pcall(saveGraph, value, nil, nil, true, nil, nil, true)
+    active.reached = nil
+    active.checked = false
+    local saved, bytes = pcall(function(): string
+        workers.pauseAll(reached)
+
+        return saveGraph(value, nil, nil, true, nil, nil, true)
+    end)
+    workers.resumeAll()
     checkpointing = previous
     if not saved then
         error(bytes, 0)
@@ -794,7 +830,11 @@ export function stepThread(value: thread, instructions: integer): {[integer]: an
     return hostcalls.snapshotstepthread(value, instructions)
 end
 
-export function loadThread(bytes: string): thread
+--- The stopped chain driver checkpoint `bytes` holds, made again: its
+--- channels under new identities, or those `keys` gives for the channels a
+--- coordinated restore made already, and its live dedicated workers
+--- started again.
+export function loadThread(bytes: string, keys: {[integer]: integer}?): thread
     local scheduler = require("nupp.runtime.scheduler")
     local provider = require("nupp.suspension.internal.provider")
     local bindings, objects = runtimeBindings()
@@ -805,18 +845,23 @@ export function loadThread(bytes: string): thread
         objects = objects,
         checked = false,
         restored = {},
-        channels = {keys = {}, made = {}}
+        channels = {keys = {}, made = {}, given = keys or {}},
+        tasks = {}
     }
     checkpointing = active
 
-    -- Restored scopes take back the channels their endpoints made again.
+    -- Restored scopes take back the channels their endpoints made again,
+    -- and then the worker tasks, which start on those channels.
     local function adopt(_: any, values: {[integer]: any}): nil
+        workers.rebuildChannels(active.tasks, active.channels)
         channels.adoptScopes(values, active.channels)
+        workers.adoptTasks(values, active.tasks, channels.identities(active.channels))
     end
 
     local loaded, restored = pcall(prepareGraph, bytes, nil, nil, nil, nil, true, nil, adopt, true)
     checkpointing = previous
     if not loaded then
+        workers.discardTasks(active.tasks)
         channels.discardRebuilt(active.channels)
         error(restored, 0)
     end

@@ -113,6 +113,15 @@ export function rearm(): nil
     arm()
 end
 
+--- Drops the read whatever listens, until the next `rearm`: a checkpoint
+--- holds no read of the descriptor, which a restore makes again.
+export function release(): nil
+    if reading ~= nil then
+        reactor.cancel(reading as integer)
+        reading = nil
+    end
+end
+
 --- Parks the calling task until the next wake. A cancelled task raises its
 --- cancellation here, unless `shielded`.
 export function park(shielded: boolean, operation: string): nil

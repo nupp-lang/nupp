@@ -1,0 +1,179 @@
+@!internal
+--[[
+What a dedicated worker runs on the core: its entry function stepped in
+slices on a chain of its own, so a coordinated checkpoint can find it stopped
+between two slices and take its continuation.
+
+`nupp.runtime.provider.coreworkers` starts a dedicated worker on `drive`,
+with two private channels to its parent beside the request it runs. Between
+slices the driver answers its parent's commands: `pause` stops the entry
+until `resume`, and while it is stopped `capture` answers the entry's
+continuation (`nupp.vm.snapshot`'s `saveThread`). A channel wait the entry
+makes itself, outside any task, yields to the driver
+(`corechannels.handOffWaits`), which waits for the next wake: a stopped
+entry so holds no wait of its own, and what it waited for is the frame it
+stopped in, which looks again once it is stepped. A restored worker starts
+from a continuation in place of the request, its channels under the
+identities its parent's restore gave them.
+]]
+module nupp.runtime.provider.coreworkerdriver
+
+local lanes = require("nupp.runtime.workerlanes")
+local channels = require("nupp.runtime.provider.corechannels")
+local wakes = require("nupp.runtime.provider.corewakes")
+local hostcalls = require("nupp.runtime.hostcalls")
+local raw = require("nupp.runtime.rawcoroutine")
+local cancellation = require("nupp.suspension.cancellation")
+local taskcalls = require("nupp.runtime.taskcalls")
+
+-- How many instructions one slice runs before the driver looks for a
+-- command.
+const SLICE = 65536
+
+-- The outcome tags of a slice (coresnapshot.stepThread).
+const RETURNED = 1
+const FAILED = 2
+const YIELDED = 4
+
+-- How many times a pause tries to stop the entry where a checkpoint can
+-- resume it, and how many instructions it runs between two tries.
+const SETTLE_TRIES = 256
+const SETTLE_STEP = 16
+
+-- The snapshot provider, which a program using checkpoints carries.
+local function snapshots(): any
+    local name = "nupp.vm.snapshot"
+
+    return _G.require(name)
+end
+
+-- The entry's continuation, once it stands where a checkpoint can resume
+-- it: a slice may stop it inside a call no checkpoint resumes, so it runs a
+-- few instructions at a time until it does not. Answers the bytes, or why
+-- there are none and, when the entry ended meanwhile, its last slice.
+-- shortcut: each try takes a whole continuation; a cheaper look at whether
+-- the frames can resume would spare that.
+local function settled(entry: thread): (string?, string?, any)
+    local problem = "the entry did not stop where a checkpoint can resume it"
+    for _ = 1, SETTLE_TRIES do
+        local ok, bytes = pcall(function(): string
+            return snapshots().saveThread(entry)
+        end)
+        if ok then
+            return bytes as string, nil, nil
+        end
+        problem = tostring(bytes)
+        local result = hostcalls.snapshotstepthread(entry, SETTLE_STEP)
+        if result[1] == RETURNED or result[1] == FAILED then
+            return nil, "the worker ended as it stopped", result
+        end
+    end
+
+    return nil, problem, nil
+end
+
+-- How long the driver sleeps between two looks while its entry is stopped.
+-- shortcut: polls each millisecond; the stopped entry may be inside a
+-- change to the scheduler's state, which a wait through the scheduler
+-- would touch, so the driver waits on the host clock instead.
+const STOPPED_POLL_MS = 1
+
+-- The next command, waiting for it on the host clock: nil once the parent
+-- has closed the channel.
+local function nextCommand(control: any): any
+    while true do
+        local status, command = control:tryreceive()
+        if status == "value" then
+            return command
+        elseif status == "closed" then
+            return nil
+        end
+        taskcalls.sleep(STOPPED_POLL_MS)
+    end
+end
+
+-- Sends `reply`, waiting for room on the host clock.
+local function answer(replies: any, reply: any): nil
+    while replies:trysend(reply) == "full" do
+        taskcalls.sleep(STOPPED_POLL_MS)
+    end
+end
+
+-- Answers the command the parent sent, without waiting for one. A pause
+-- stops the entry where a checkpoint can resume it, until the parent
+-- resumes it, and answers its continuation to a capture meanwhile.
+-- Answers the entry's last slice when it ended while it stopped.
+local function serveCommands(control: any, replies: any, entry: thread): any
+    local status, command = control:tryreceive()
+    if status ~= "value" then
+        return nil
+    end
+    assert((command as any).kind == "pause", "nupp: invalid dedicated worker command")
+    local held, problem, ended = settled(entry)
+    answer(replies, {kind = "paused", number = (command as any).number})
+    while true do
+        local next = nextCommand(control)
+        if next == nil or (next as any).kind == "resume" then
+            return ended
+        end
+        assert((next as any).kind == "capture", "nupp: invalid dedicated worker command")
+        answer(replies, {kind = "captured", number = (next as any).number, ok = held ~= nil, value = held or problem})
+    end
+end
+
+--- Runs a dedicated worker's entry: the call `request` names, or the
+--- continuation `continuation` a checkpoint took, whose channels have the
+--- identities `keys` gives. Answers what the entry returns, and raises what
+--- it raises.
+export function drive(control: any, replies: any, request: string?, continuation: string?, keys: any): ...any
+    local entry: thread
+    if continuation ~= nil then
+        entry = snapshots().loadThread(continuation, keys)
+    else
+        local callable, arguments = lanes.called(request as string, channels.REQUEST)
+        -- The function is the chain's bottom frame: a frame of ours waiting
+        -- to pack its results would be one no checkpoint resumes.
+        entry = raw.create(callable, table.unpack(arguments.values, 1, arguments.count))
+    end
+    -- A restored entry that waited is stepped at once: no subscription
+    -- crossed the checkpoint, so it looks again and waits anew.
+    local waiting = false
+    -- A slice cannot run under the instruction count that checks for a
+    -- cancellation, so the driver checks between slices instead, after the
+    -- parent's commands: a checkpoint in progress finds the entry as it was
+    -- asked to stop. The entry's own checkpoints still raise it.
+    hostcalls.workercancellation(nil)
+    channels.handOffWaits(entry)
+    while true do
+        local ended = serveCommands(control, replies, entry)
+        if ended ~= nil then
+            channels.handOffWaits(nil)
+            if ended[1] == FAILED then
+                error(ended[2], 0)
+            end
+            return table.unpack(ended as {any}, 2, ended[0] as integer)
+        end
+        if lanes.cancelled() then
+            channels.handOffWaits(nil)
+            error(cancellation.create("worker task", nil), 0)
+        end
+        if waiting then
+            -- A command wakes the driver as a channel the entry waits on does.
+            channels.subscribe(control)
+            if channels.ready(control._state.handle as integer, 0) == 1 then
+                wakes.park(true, "dedicated worker")
+            end
+            waiting = false
+        end
+        local result = hostcalls.snapshotstepthread(entry, SLICE)
+        local tag = result[1]
+        if tag == RETURNED then
+            channels.handOffWaits(nil)
+            return table.unpack(result as {any}, 2, result[0] as integer)
+        elseif tag == FAILED then
+            channels.handOffWaits(nil)
+            error(result[2], 0)
+        end
+        waiting = tag == YIELDED
+    end
+end
