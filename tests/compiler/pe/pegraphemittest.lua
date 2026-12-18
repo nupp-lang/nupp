@@ -113,6 +113,38 @@ function M.anX64HandlerBindsTheSameRuntimeCalls()
     end
 end
 
+function M.anX64TailCallRestoresRegistersBeforeReusingTheArgumentArea()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local x64 = require("nupp.compiler.s0.x64")
+    local f = reader.read(
+        [[
+function %forward(i64, i64) -> i64 tail {
+    sig0 = (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64 tail
+    fn0 = %target sig0
+block0(v0:i64, v1:i64):
+    v2 = iconst.i64 10
+    v3 = iconst.i64 20
+    v4 = iconst.i64 30
+    v5 = iconst.i64 40
+    return_call fn0(v0, v1, v2, v3, v4, v5, v2, v3, v4, v5)
+}
+function %target(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64, v2:i64, v3:i64, v4:i64, v5:i64, v6:i64, v7:i64, v8:i64, v9:i64):
+    return v9
+}
+]]
+    )[1]
+    for _, systemV in ipairs({true, false}) do
+        local emitted = selector.run(f, systemV)
+        local restore = x64.memory(64, "\x8b", 3, 15, 16)
+        local overwrite = x64.memory(64, "\x89", 10, 15, 16)
+        local read = assert(emitted.bytes:find(restore, 1, true), "restore RBX from the arena")
+        local write = assert(emitted.bytes:find(overwrite, 1, true), "reuse the same word for the seventh argument")
+        test(read < write, "the outgoing argument cannot overwrite the saved register")
+    end
+end
+
 function M.theSameGraphAndTargetEmitTheSameCode()
     local g = handler()
     local first, second = graphstage.emit(g, TARGET), graphstage.emit(g, TARGET)

@@ -261,6 +261,9 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         local after: integer? = nil
         if internal then
             if tail then
+                -- A larger outgoing argument area can overlap this frame's
+                -- preserved registers. Restore them before reusing it.
+                restore()
                 for i, kind in ipairs(signature.params) do
                     local offset = layout.offsets[i]
                     if offset ~= nil then
@@ -269,7 +272,6 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
                         scalar.store(b, temp, ARENA, FIRST_ARGUMENT + offset, kind, 0)
                     end
                 end
-                restore()
             else
                 after = label()
                 code.branch(b, "\x48\x8d\x05", after) -- LEA RAX, [RIP+after]
