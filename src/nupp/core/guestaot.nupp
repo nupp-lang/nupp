@@ -30,7 +30,9 @@ local OPCODES: {
     "JmpIfNot",
     "GetCell",
     "GetUpval",
-    "GetIdx"
+    "GetIdx",
+    "SetIdx",
+    "Len"
 }
 
 --- Emits a sorted set of native entries for the requested catalog owners.
