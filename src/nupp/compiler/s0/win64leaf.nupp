@@ -4,6 +4,7 @@ local ir = require("nupp.compiler.s0.ir")
 local allocate = require("nupp.compiler.s0.allocate")
 local allocationcheck = require("nupp.compiler.s0.allocationcheck")
 local nativeos = require("nupp.compiler.vm.nativeos")
+local x64 = require("nupp.compiler.s0.x64")
 
 -- Only registers that are volatile in both x64 ABIs go to the allocator.
 -- It numbers them from one.
@@ -24,15 +25,6 @@ local type Rel32 = {
     piece: integer,
     nextByte: integer
 }
-
-local function littleEndian(value: integer, count: integer): string
-    local encoded: {string} = {}
-    for byte = 0, count - 1 do
-        encoded[byte + 1] = string.char((value >> (byte * 8)) & 255)
-    end
-
-    return table.concat(encoded)
-end
 
 local type Direct = {
     symbol: string,
@@ -167,14 +159,12 @@ local function selectBody(
     local function fix(site: Rel32, destination: integer): nil
         local delta = destination - site.nextByte
         assert(delta >= -0x80000000 and delta <= 0x7fffffff, "Win64 leaf: branch out of range")
-        pieces[site.piece] = littleEndian(delta, 4)
+        pieces[site.piece] = x64.littleEndian(delta, 4)
     end
 
-    -- REX.W and ModR/M for register and simple base-address operands.
+    -- The allocator numbers registers from one.
     local function modrm(opcode: string, mode: integer, reg: integer, rm: integer): nil
-        local r, m = reg - 1, rm - 1
-        emit(string.char(0x48 | (r >> 3) << 2 | (m >> 3)) .. opcode)
-        emit(string.char(mode | (r & 7) << 3 | (m & 7)))
+        emit(x64.modrm(64, opcode, mode, reg - 1, rm - 1))
     end
 
     local function move(to: integer, from: integer): nil
@@ -240,7 +230,7 @@ local function selectBody(
     end
 
     local function resolvePage(): nil
-        emit("\x31\xc9\xba" .. littleEndian(LOAD_NOW, 4)) -- open_library(NULL, LOAD_NOW)
+        emit("\x31\xc9\xba" .. x64.littleEndian(LOAD_NOW, 4)) -- open_library(NULL, LOAD_NOW)
         loadImport(openSlot)
         modrm("\xff", 0xc0, RDX, R11)
         refuseNull(RAX)
@@ -281,9 +271,8 @@ local function selectBody(
             local first = f.firstArg[at]
             local out = a.location[result]
             if op == ir.OP_ICONST then
-                local reg = out - 1
                 local value = f.kind[at] == ir.I8 and f.imm[at] & 255 or f.imm[at]
-                emit(string.char(0x48 | reg >> 3, 0xb8 | (reg & 7)) .. littleEndian(value, 8))
+                emit(x64.moveImmediate(out - 1, value))
             elseif op == ir.OP_IADD then
                 assert(f.kind[at] == ir.I64, "Win64 leaf: word add required")
                 local left, right = a.location[f.args[first]], a.location[f.args[first + 1]]
@@ -346,14 +335,14 @@ local function selectBody(
     end
     if badInput then
         fix(badInput, bytes)
-        emit("\xb8" .. littleEndian(BAD_INPUT, 4))
+        emit("\xb8" .. x64.littleEndian(BAD_INPUT, 4))
         ret()
     end
     if pageSize then
         for _, site in ipairs(badImports) do
             fix(site, bytes)
         end
-        emit("\xb8" .. littleEndian(BAD_IMPORT, 4))
+        emit("\xb8" .. x64.littleEndian(BAD_IMPORT, 4))
         ret()
     end
     for _, jump in ipairs(jumps) do

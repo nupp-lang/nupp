@@ -20,6 +20,24 @@ local cases = dofile(paths.tests .. "/compiler/pe/differentialcases.lua")
 local GRAPH_STAGE = cases.GRAPH_STAGE
 local M = {}
 
+function M.test_x64_encoding()
+    local x64 = require("nupp.compiler.s0.x64")
+    test.eq(x64.registers(64, "\x89", 10, 13), "\x4d\x89\xd5", "mov r13, r10")
+    test.eq(x64.registers(8, "\x88", 4, 0), "\x40\x88\xe0", "mov al, spl")
+    test.eq(x64.registers(16, "\x89", 9, 8), "\x66\x45\x89\xc8", "mov r8w, r9w")
+    test.eq(x64.memory(64, "\x8b", 0, 4, 0), "\x48\x8b\x04\x24", "mov rax, [rsp]")
+    test.eq(x64.memory(64, "\x8b", 9, 12, 0), "\x4d\x8b\x0c\x24", "mov r9, [r12]")
+    test.eq(x64.memory(64, "\x8b", 0, 5, 0), "\x48\x8b\x45\x00", "mov rax, [rbp]")
+    test.eq(x64.memory(64, "\x8b", 10, 13, -8), "\x4d\x8b\x55\xf8", "mov r10, [r13 - 8]")
+    test.eq(x64.memory(64, "\x8b", 10, 13, 128), "\x4d\x8b\x95\x80\x00\x00\x00", "mov r10, [r13 + 128]")
+    test.eq(x64.indexed(64, "\x8b", 9, 10, 12, 3, 127), "\x4f\x8b\x4c\xe2\x7f", "mov r9, [r10 + r12*8 + 127]")
+    test.eq(x64.registers(32, "\x0f\x58", 9, 10, "\xf2"), "\xf2\x45\x0f\x58\xca", "addsd xmm9, xmm10")
+    test.eq(x64.moveImmediate(9, 0x1122334455667788), "\x49\xb9\x88\x77\x66\x55\x44\x33\x22\x11", "movabs r9")
+    test.eq(x64.relative32("\xe8", -4), "\xe8\xfc\xff\xff\xff", "call rel32")
+    test.eq((pcall(x64.indexed, 64, "\x8b", 9, 10, 4, 0, 0)), false, "RSP is invalid as a SIB index")
+    test.eq((pcall(x64.relative32, "\xe8", 0x80000000)), false, "rel32 displacement overflow")
+end
+
 local FIELDS, HALT = harness.FIELDS, harness.HALT
 local opcode, encode = harness.opcode, harness.encode
 local FULL = os.getenv("NUPP_PE_MEASURE") == "1"
