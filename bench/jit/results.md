@@ -414,7 +414,7 @@ Linux ARM64 VM. Each platform reused its guest bundle and kit across pairs
 of interpreter and tier-up runs. The pairs alternated run order. Only tiered
 runs set `NUPP_CORE_JIT=1`. Every run returned checksum
 `9223090583261377789`. Each tiered run published eight loops, entered them
-over 2.1 million times, and checked over one million workload results while
+over 2.1 million times, and checked about one million workload results while
 replies were pending.
 
 The running task timed the queue drain, bytecode snapshot, request encoding,
@@ -427,13 +427,13 @@ compilation, and publication were outside the timer.
 
 | Platform | Pairs | Requests | Median scheduling (µs) | Max scheduling (µs) |
 | --- | ---: | ---: | ---: | ---: |
-| macOS ARM64 | 8 | 120 | 38.688 | 82.708 |
-| Linux ARM64 VM | 4 | 60 | 46.436 | 67.944 |
+| macOS ARM64 | 8 | 120 | 39.687 | 64.417 |
+| Linux ARM64 VM | 4 | 60 | 52.211 | 89.316 |
 
-The macOS bundle and kit digests begin `b2b718704af5` and `5596dc70463c`.
-The Linux digests begin `49a1b2b682f0` and `94a1a124614e`. Every request in
+The macOS bundle and kit digests begin `da4ee94c6e18` and `5596dc70463c`.
+The Linux digests begin `4b12a2db9d3d` and `bfad5d268f3e`. Every request in
 both series finished in under 100 µs. The macOS and Linux correctness tests
-recorded maxima of 84.083 and 48.122 µs.
+recorded maxima of 63.375 and 76.028 µs.
 
 An instrumented macOS run before the fix found a 463.376 µs handoff whose
 thread used about 463 µs of CPU time as the live heap fell by about 1.46 MiB.
