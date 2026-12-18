@@ -863,6 +863,8 @@ uint64_t tiering_backEdge (void *ctx, void *frame, void *pc, void *s) {
   return 0;
 }
 
+/* Only the ARM64 measurement cases read a hardware timer. */
+#if defined(__aarch64__) || defined(_M_ARM64)
 static inline uint64_t ticks (void) {
   uint64_t t;
   __asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(t));
@@ -874,6 +876,15 @@ static inline uint64_t frequency (void) {
   __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
   return f;
 }
+#else
+static inline uint64_t ticks (void) {
+  return 0;
+}
+
+static inline uint64_t frequency (void) {
+  return 1;
+}
+#endif
 
 static NUPP_HANDLER uint64_t recorder (void *pc, void *regs, void *ints, void *floats, void *ctx, void *frame) {
   (void)regs; (void)ints; (void)floats; (void)ctx; (void)frame;
