@@ -10,6 +10,9 @@
 # licence Nupp redistributes, refreshing notices beside it. `scripts/toolchain`
 # refuses to build a source whose notice has drifted.
 
+# The external Clang used to measure the owned backend on the same graph.
+BACKEND_CLANG_VERSION=23.1.1
+
 # LuaJIT v2.1, at 2.1.1785763465: the interpreter LuaRocks runs on, and the
 # headers C rocks build against.
 LUAJIT_REV=1edc3e52b67eaf6ce5f809be8e17d6862594b8bc

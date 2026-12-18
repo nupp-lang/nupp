@@ -22,11 +22,11 @@ local corebytecode = require("nupp.compiler.vm.corebytecode")
 local arm = require("nupp.compiler.s0.arm64")
 local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
-local handlergraph = require("nupp.compiler.cemit.handlergraph")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local H = {}
 
 local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
+local graphc = dofile(paths.tests .. "/compiler/pe/graphc.lua")
 local SHIPPED = dofile(paths.tests .. "/compiler/pe/shippedhandlers.lua")
 local SOURCE = paths.root .. "/src/"
 local env = environment.new(paths.root, {cache = false, config = {include = {"src"}}})
@@ -940,7 +940,7 @@ end
 -- With `perInstruction` a function, it answers one handler graph for the
 -- whole program (or nil), which runs as instruction 0's handler: generated C
 -- for a program compiled as one function.
-local function runInterpreted(s, programs, dir, perInstruction)
+local function runInterpreted(s, programs, dir, perInstruction, compiler)
     local whole = type(perInstruction) == "function" and perInstruction
     local parts, declarations, setups = {'#include "nuppcore.h"'}, {}, {}
 
@@ -960,7 +960,7 @@ local function runInterpreted(s, programs, dir, perInstruction)
     end
     for _, extra in ipairs(EXTRA.opcodes) do
         if not perInstruction then
-            parts[#parts + 1] = handlergraph.emit(s.graphs[extra.code], "derived_" .. extra.name)
+            parts[#parts + 1] = graphc.emit(s.graphs[extra.code], "derived_" .. extra.name)
             declare("derived_" .. extra.name)
         end
         shippedEntries[#shippedEntries + 1] = ("table[%d] = derived_%s;"):format(extra.code, extra.name)
@@ -976,12 +976,12 @@ local function runInterpreted(s, programs, dir, perInstruction)
                 local composed = whole and i == 0 and whole(program)
                 if composed then
                     local name = ("whole_%d"):format(p)
-                    parts[#parts + 1] = handlergraph.emit(composed, name)
+                    parts[#parts + 1] = graphc.emit(composed, name)
                     declare(name)
                     entries[#entries + 1] = ("table[0] = %s;"):format(name)
                 elseif not whole and s.graphs[op] then
                     local name = ("ins_%d_%d"):format(p, i)
-                    parts[#parts + 1] = handlergraph.emit(specialized(s.graphs[op], code, i * 16), name)
+                    parts[#parts + 1] = graphc.emit(specialized(s.graphs[op], code, i * 16), name)
                     declare(name)
                     entries[#entries + 1] = ("table[%d] = %s;"):format(i, name)
                 end
@@ -1067,8 +1067,9 @@ local function runInterpreted(s, programs, dir, perInstruction)
     write(dir .. "/main.c", main)
     local status, text = shellRun(
         (
-            "clang -std=c11 -O2 -w -I%s %s %s -o %s"
+            "%s -std=c11 -O2 -w -I%s %s %s -o %s"
         ):format(
+            quote(compiler or "clang"),
             quote(paths.root .. "/native/corec"),
             quote(dir .. "/handlers.c"),
             quote(dir .. "/main.c"),
@@ -1099,7 +1100,20 @@ local function arm64()
     return machine:match("arm64") or machine:match("aarch64")
 end
 
+function H.comparisonClang()
+    local pin = assert(source(paths.root .. "/scripts/toolchain.pins"):match("\nBACKEND_CLANG_VERSION=([%d.]+)\n"))
+    local found, path = shellRun("command -v clang")
+    test(found == 0, "the backend comparison requires Clang " .. pin .. " on PATH")
+    path = path:match("^%s*(.-)%s*$")
+    local status, output = shellRun(quote(path) .. " --version")
+    local version = output:match("clang version ([%d.]+)")
+    test(status == 0 and version == pin, "the backend comparison requires Clang " .. pin .. ", found " .. output)
+
+    return path, output:match("[^\r\n]+")
+end
+
 H.EXTRA = EXTRA
+H.renderGraph = graphc.emit
 H.DERIVED, H.CALLEES, H.FIELDS, H.HALT, H.QUANTUM_STATUS = DERIVED, CALLEES, FIELDS, HALT, QUANTUM_STATUS
 H.built, H.opcode, H.encode, H.generate, H.quote = built, opcode, encode, generate, quote
 H.runCompiled, H.runInterpreted, H.arm64 = runCompiled, runInterpreted, arm64
