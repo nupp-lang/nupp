@@ -227,12 +227,17 @@ local function driven(task: any, request: string?, continuation: string?, keys: 
     local replies, answers = channels.create(link, 1, LINK_BYTES)
     task.link = {scope = link, commands = commands, answers = answers}
 
+    -- The bundled driver needs only these arguments. The nested request
+    -- or saved continuation already carries its admitted code.
+
     return lanes.request(
         "nupp.runtime.provider.coreworkerdriver",
         "drive",
         support.pack(control, replies, request, continuation, keys),
         nil,
-        channels.REQUEST
+        channels.REQUEST,
+        nil,
+        false
     )
 end
 

@@ -89,4 +89,24 @@ function M.delistingHeadMiddleTailAndSingletonIsIdempotent()
     check.eq(scope._last, nil)
 end
 
+function M.dedicatedWorkerCopiesItsAdmittedCodeOnce()
+    local recipe = require("nupp.runtime.coderecipe")
+    local service = require("nupp.compiler.pe.backgroundservice")
+    require("helpers.paths")
+    assert(next(recipe.sources) ~= nil, "the caller has admitted source code")
+
+    local originalCapture = recipe.capture
+    local captures = 0
+    recipe.capture = function()
+        captures = captures + 1
+        return originalCapture()
+    end
+    local ok, answers = pcall(service.session, {})
+    recipe.capture = originalCapture
+
+    assert(ok, answers)
+    check.eq(#answers, 0)
+    check.eq(captures, 1)
+end
+
 return M
