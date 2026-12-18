@@ -427,13 +427,13 @@ compilation, and publication were outside the timer.
 
 | Platform | Pairs | Requests | Median scheduling (µs) | Max scheduling (µs) |
 | --- | ---: | ---: | ---: | ---: |
-| macOS ARM64 | 12 | 180 | 38.688 | 77.209 |
-| Linux ARM64 VM | 4 | 60 | 44.749 | 71.248 |
+| macOS ARM64 | 8 | 120 | 38.688 | 82.708 |
+| Linux ARM64 VM | 4 | 60 | 46.436 | 67.944 |
 
-The macOS bundle and kit digests begin `58f3eab99303` and `5596dc70463c`.
-The Linux digests begin `0655836a2dbd` and `6d26536f04d3`. Every request in
+The macOS bundle and kit digests begin `b2b718704af5` and `5596dc70463c`.
+The Linux digests begin `49a1b2b682f0` and `94a1a124614e`. Every request in
 both series finished in under 100 µs. The macOS and Linux correctness tests
-recorded maxima of 93.624 and 54.958 µs.
+recorded maxima of 84.083 and 48.122 µs.
 
 An instrumented macOS run before the fix found a 463.376 µs handoff whose
 thread used about 463 µs of CPU time as the live heap fell by about 1.46 MiB.
