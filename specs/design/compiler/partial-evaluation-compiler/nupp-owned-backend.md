@@ -54,7 +54,7 @@ What owning the backend buys:
   workload to that, and a workload that falls behind is a defect to fix,
   in the graph where the difference is one the graph can see. Clang
   compiles a C rendering of the graph that `clang-comparison` in
-  [owned-backend-x86-64](../../../todo/compiler/owned-backend-x86-64.md#tasks) keeps as a test tool outside
+  [owned-backend-x86-64](../../../done/compiler/owned-backend-x86-64.md#tasks) keeps as a test tool outside
   `compiler/cemit/`, with the clang version pinned, so the comparison does
   not depend on generated C.
 
@@ -293,7 +293,7 @@ the runtime as assembler data (`owned-runtime`), tracked in
 [owned-runtime](../../../todo/compiler/owned-runtime.md#tasks). The live
 work is E5, pulled by the [graph stage](../../../done/compiler/graph-stage.md#tasks).
 E4 is `owned-x86-64` in
-[owned-backend-x86-64](../../../todo/compiler/owned-backend-x86-64.md#tasks),
+[owned-backend-x86-64](../../../done/compiler/owned-backend-x86-64.md#tasks),
 and E6 is `graph-vectorize`, `vector-x86-64`, `vector-loop-shapes` and
 `simd-native-route` in
 [vectorization](../../../todo/compiler/vectorization.md#tasks).
