@@ -227,8 +227,8 @@ local function driven(task: any, request: string?, continuation: string?, keys: 
     local replies, answers = channels.create(link, 1, LINK_BYTES)
     task.link = {scope = link, commands = commands, answers = answers}
 
-    -- The bundled driver needs only these arguments. The nested request
-    -- or saved continuation already carries its admitted code.
+    -- A nested request carries its recipe. A saved continuation needs
+    -- the driver's recipe to restore the admitted code it refers to.
 
     return lanes.request(
         "nupp.runtime.provider.coreworkerdriver",
@@ -237,7 +237,7 @@ local function driven(task: any, request: string?, continuation: string?, keys: 
         nil,
         channels.REQUEST,
         nil,
-        false
+        request == nil
     )
 end
 
