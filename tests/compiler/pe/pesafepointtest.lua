@@ -36,6 +36,8 @@ local function encode(...)
     return harness.encode(...)
 end
 
+local TRUE, FALSE = 0x7ffb000000000000, 0x7ffa000000000000
+
 -- Every run of every program agrees, field by field, slice by slice.
 local function agree(compiled, interpreted, label)
     test.eq(#compiled, #interpreted, label .. ": programs")
