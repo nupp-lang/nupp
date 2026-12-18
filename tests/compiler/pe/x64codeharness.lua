@@ -210,7 +210,7 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
     load(R10, RDI, 16)
     test(R10)
     local ready, budget, stop = new(), new(), new()
-    branch(JNE, ready)
+    branch(JNE, stop)
     load(R10, RDI, 8)
     test(R10)
     branch(JE, budget)
