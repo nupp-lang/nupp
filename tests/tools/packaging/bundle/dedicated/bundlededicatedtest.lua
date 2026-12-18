@@ -485,16 +485,23 @@ do
     -- Where there is a wake descriptor (not Windows), the task's wait parks
     -- inside one slice and the checkpoint is refused for it. On Windows the
     -- wait polls on a timer, its slices end, and the worker answers the
-    -- pause: the worker's frame, inside the scheduler's poll, is refused.
-    local refusal = package.config:sub(1, 1) == "\\"
-        and "a coroutine frame waits on a call a checkpoint cannot resume"
-        or "waits inside a task of its own"
+    -- pause: its continuation is refused, stopped either inside the
+    -- scheduler's poll or with the poll's timer set.
+    local windows = package.config:sub(1, 1) == "\\"
+    local expectedRefusals: {string} = windows and {
+        "could not be captured: src/nupp/runtime/provider/coresnapshot.nupp:73: snapshot: a coroutine frame waits on a call a checkpoint cannot resume",
+        "could not be captured: snapshot: the game's tasks cannot be captured: a task or scope waits on a timer"
+    } or {"did not stop for the checkpoint: it waits inside a task of its own"}
     -- A second checkpoint, at once, finds the worker still holding the
-    -- first's pause and resume, and is refused too.
+    -- first's pause and resume, or stopping again, and is refused too.
     local refusals: integer = 0
     for _ = 1, 2 do
         local saved, problem = pcall(snapshot.saveThread, thread)
-        if not saved and tostring(problem):find(refusal, 1, true) ~= nil then
+        local known = false
+        for _, refusal in ipairs(expectedRefusals) do
+            known = known or tostring(problem):find(refusal, 1, true) ~= nil
+        end
+        if not saved and known then
             refusals += 1
         end
     end

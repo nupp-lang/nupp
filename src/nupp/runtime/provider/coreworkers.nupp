@@ -521,7 +521,10 @@ end
 
 --- Starts again every dedicated worker `pauseAll` stopped.
 export function resumeAll(): nil
-    local tasks = stopped or {}
+    local tasks = stopped
+    if tasks == nil then
+        return
+    end
     stopped = nil
     for _, task in ipairs(tasks) do
         task.captured = nil

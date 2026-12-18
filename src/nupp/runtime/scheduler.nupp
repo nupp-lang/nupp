@@ -1763,8 +1763,16 @@ end
 --- Why the scheduler's tasks cannot be captured now, or nil: a timer, a
 --- suspension source or I/O would wake one, and the capture cannot carry it.
 export function captureProblem(): string?
-    discardStaleTimers()
-    if #timers > 0 then
+    -- Reads the timers and changes nothing: a dedicated worker's driver asks
+    -- this while its entry may be stopped inside a change to them.
+    local waiting = false
+    for _, entry in ipairs(timers) do
+        if not stale(entry) then
+            waiting = true
+            break
+        end
+    end
+    if waiting then
         return "a task or scope waits on a timer"
     elseif #suspended > 0 then
         return "a task waits on a suspension source"
