@@ -382,3 +382,87 @@ int64_t nupp_channel_release (uint64_t endpoint) {
 
   return 0;
 }
+
+int64_t nupp_channel_describe (uint64_t endpoint, uint64_t field) {
+  Channel *channel = enter(endpoint);
+
+  if (!channel) {
+    return -EBADF;
+  }
+
+  int64_t answer = -EINVAL;
+
+  switch (field) {
+    case NUPP_CHANNEL_MESSAGE_BOUND:
+      answer = (int64_t)channel->messages;
+      break;
+    case NUPP_CHANNEL_BYTE_BOUND:
+      answer = (int64_t)channel->bytes;
+      break;
+    case NUPP_CHANNEL_QUEUED:
+      answer = (int64_t)channel->count;
+      break;
+    case NUPP_CHANNEL_SENDER_OPEN:
+      answer = channel->senderopen;
+      break;
+    case NUPP_CHANNEL_RECEIVER_OPEN:
+      answer = channel->receiveropen;
+      break;
+    default:
+      break;
+  }
+
+  uv_mutex_unlock(&lock);
+
+  return answer;
+}
+
+/* Queued message `index` of `channel`, under the lock, or NULL. */
+static const Message *queued (const Channel *channel, uint64_t index) {
+  const Message *message = channel->head;
+
+  while (message && index) {
+    message = message->next;
+    index--;
+  }
+
+  return message;
+}
+
+int64_t nupp_channel_queued (uint64_t endpoint, uint64_t index, void *buffer,
+                             uint64_t room) {
+  Channel *channel = enter(endpoint);
+
+  if (!channel) {
+    return -EBADF;
+  }
+
+  const Message *message = queued(channel, index);
+  int64_t answer = -ENOENT;
+
+  if (message) {
+    answer = (int64_t)message->bytes;
+
+    if (message->bytes && buffer && room >= message->bytes) {
+      memcpy(buffer, message->data, (size_t)message->bytes);
+    }
+  }
+
+  uv_mutex_unlock(&lock);
+
+  return answer;
+}
+
+int64_t nupp_channel_queued_cost (uint64_t endpoint, uint64_t index) {
+  Channel *channel = enter(endpoint);
+
+  if (!channel) {
+    return -EBADF;
+  }
+
+  const Message *message = queued(channel, index);
+  int64_t answer = message ? (int64_t)message->cost : -ENOENT;
+  uv_mutex_unlock(&lock);
+
+  return answer;
+}

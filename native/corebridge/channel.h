@@ -68,4 +68,29 @@ int64_t nupp_channel_close (uint64_t endpoint);
  * instance holds them: 0 or -EBADF. */
 int64_t nupp_channel_release (uint64_t endpoint);
 
+/** The fields nupp_channel_describe reads. */
+enum {
+  NUPP_CHANNEL_MESSAGE_BOUND = 0,
+  NUPP_CHANNEL_BYTE_BOUND = 1,
+  NUPP_CHANNEL_QUEUED = 2,
+  NUPP_CHANNEL_SENDER_OPEN = 3,
+  NUPP_CHANNEL_RECEIVER_OPEN = 4
+};
+
+/** Field `field` of the channel `endpoint` belongs to, open or not, as a
+ * checkpoint reads it: a bound, how many messages are queued, or 1 or 0
+ * for whether an end is open. -EBADF once the channel is gone, -EINVAL for
+ * another field. */
+int64_t nupp_channel_describe (uint64_t endpoint, uint64_t field);
+
+/** Copies queued message `index`, 0 the oldest, of the channel `endpoint`
+ * belongs to into `buffer`, which holds `room` bytes, and leaves it queued:
+ * the bytes it holds, copied only when they fit; -ENOENT past the last
+ * message, or -EBADF once the channel is gone. */
+int64_t nupp_channel_queued (uint64_t endpoint, uint64_t index, void *buffer,
+                             uint64_t room);
+
+/** What queued message `index` costs: as nupp_channel_queued answers. */
+int64_t nupp_channel_queued_cost (uint64_t endpoint, uint64_t index);
+
 #endif

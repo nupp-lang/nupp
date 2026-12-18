@@ -1,0 +1,106 @@
+module nupp.core.catalogchannelcapture
+
+-- A coroutine holding three channels of one scope is checkpointed
+-- (coresnapshot.saveThread, loadThread) while their queues hold messages:
+-- one at its message bound, one with too little byte room left for another
+-- message, one whose sender has closed; and a fourth whose receiver has
+-- closed, which refuses its sender's message. The original and the restored copy
+-- each look at their channels after the checkpoint, and find the same
+-- messages in order and the same room left. The copy's endpoints have new
+-- channel identities, and closing its scope releases its channels.
+const coresnapshot = require("nupp.runtime.provider.coresnapshot")
+const channels = require("nupp.runtime.provider.corechannels")
+
+-- What the coroutine found after the checkpoint, one bit each.
+const ORDER = 1
+const COUNT = 2
+const BYTES = 4
+const CLOSED = 8
+const OWNED = 16
+const REBUILT = 32
+const REFUSED = 64
+
+local PAYLOAD = string.rep("x", 20)
+
+local function handle(endpoint: any): integer
+    return endpoint._state.handle as integer
+end
+
+local function body(): integer
+    local scope: any = {}
+    local sender, receiver = channels.create(scope, 3, 1024)
+    assert(sender:trysend("one") == "sent")
+    assert(sender:trysend(nil) == "sent")
+    assert(sender:trysend({two = 2}) == "sent")
+    -- Room for one payload and a half: a second waits on bytes, not count.
+    local cost = channels.prepare(PAYLOAD).cost
+    local bounded, small = channels.create(scope, 10, cost + cost // 2)
+    assert(bounded:trysend(PAYLOAD) == "sent" and bounded:trysend(PAYLOAD) == "full")
+    local ending, last = channels.create(scope, 2, 1024)
+    assert(ending:trysend("last") == "sent")
+    ending:close()
+    local refusing, gone = channels.create(scope, 2, 1024)
+    gone:close()
+    assert(refusing:trysend("dropped") == "closed")
+    local before = handle(sender)
+    coroutine.yield()
+
+    local found: integer = 0
+    if sender:trysend("four") == "full" then
+        found = found | COUNT
+    end
+    local s1, v1 = receiver:tryreceive()
+    local s2, v2 = receiver:tryreceive()
+    local s3, v3 = receiver:tryreceive()
+    if s1 == "value"
+        and v1 == "one"
+        and s2 == "value"
+        and v2 == nil
+        and s3 == "value"
+        and (v3 as any).two == 2
+        and receiver:tryreceive() == "empty"
+        and sender:trysend("four") == "sent"
+    then
+        found = found | ORDER
+    end
+    local full = bounded:trysend(PAYLOAD) == "full"
+    local s4, v4 = small:tryreceive()
+    if full and s4 == "value" and v4 == PAYLOAD and bounded:trysend(PAYLOAD) == "sent" then
+        found = found | BYTES
+    end
+    local s5, v5 = last:tryreceive()
+    if s5 == "value" and v5 == "last" and last:tryreceive() == "closed" then
+        found = found | CLOSED
+    end
+    if refusing:trysend("dropped") == "closed" then
+        found = found | REFUSED
+    end
+    if handle(sender) ~= before then
+        found = found | REBUILT
+    end
+    local held = handle(sender)
+    channels.closeScope(scope)
+    if channels.direction(held) == -1 and not pcall(function(): any
+        return receiver:tryreceive()
+    end) then
+        found = found | OWNED
+    end
+
+    return found
+end
+
+local function finish(thread: thread): integer
+    local ok, value = coroutine.resume(thread)
+    assert(ok and coroutine.status(thread) == "dead", tostring(value))
+
+    return value as integer
+end
+
+const SAME = ORDER | COUNT | BYTES | CLOSED | OWNED | REFUSED
+local original = coroutine.create(body)
+assert(coroutine.resume(original))
+local copy = coresnapshot.loadThread(coresnapshot.saveThread(original))
+-- The original's channels are its own: finishing it first leaves the copy's.
+assert(finish(original) == SAME)
+
+export const result = finish(copy)
