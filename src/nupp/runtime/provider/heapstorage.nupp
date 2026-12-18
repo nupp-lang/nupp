@@ -31,6 +31,7 @@ local type Descriptor = {
 
 -- The element kinds the core's storage holds, by scalar name.
 const BYTE_KIND = 1
+const BOOLEAN_KIND = 13
 local kinds: {
     [string]: integer
 } = {
@@ -47,8 +48,9 @@ local kinds: {
     number = 10,
     float64 = 10,
     double = 10,
+    boolean = BOOLEAN_KIND,
 }
-local widths: {integer} = {1, 1, 2, 2, 4, 4, 8, 8, 4, 8}
+local widths: {integer} = {1, 1, 2, 2, 4, 4, 8, 8, 4, 8, [BOOLEAN_KIND] = 1}
 local descriptors: {[string]: Descriptor} = {}
 -- A struct's bytes are one element of a block kind: BLOCK plus its size
 -- (nupp.runtime.core.corestorage), which an array of structs holds.

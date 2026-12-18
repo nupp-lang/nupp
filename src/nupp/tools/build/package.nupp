@@ -497,7 +497,10 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     -- links, which joins those its index knows nothing of to the project,
     -- and a module checked again there met copies of its imports' types
     -- beside the ones it had already met ("Scope is not a Scope").
-    local guestInc = require("nupp.compiler.project.incremental").new(root, {
+    local gpuAot = target.aot == "require"
+    local guestRoot = gpuAot and fs.canonical(root) or root
+    local guestPath = gpuAot and fs.canonical(path) or path
+    local guestInc = require("nupp.compiler.project.incremental").new(guestRoot, {
         config = inc.env.config,
         nativeCompilerServices = true,
         typeRoots = inc.env.typeRoots,
@@ -512,6 +515,17 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     -- filed against.
     local covered: any = nil
     const recorded: {[string]: any} = options and options.modules or {}
+    if gpuAot then
+        local kernels = require("nupp.compiler.gpu.kernels")
+        for _, record in pairs(recorded) do
+            if record.gpuKernels ~= nil and #record.gpuKernels > 0 then
+                local sourcePath = fs.canonical(join(guestRoot, record.sourcePath))
+                local text = assert(readFile(sourcePath), "cannot read checked GPU source " .. sourcePath)
+                assert(digest(text) == record.sourceHash, "GPU source changed during build: " .. sourcePath)
+                guestInc.openGeneratedDocument(sourcePath, kernels.overlay(text, record.gpuKernels))
+            end
+        end
+    end
     if (config as any)._coverage == true and options ~= nil and options.modules ~= nil then
         local function absolute(path: string): string
             return fs.canonical(join(root, path))
@@ -538,7 +552,7 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     local built, bytes = pcall(
         require("nupp.core.guestprogramproducer").projectBundle,
         name,
-        path,
+        guestPath,
         guestInc,
         embedded,
         inspect,

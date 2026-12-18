@@ -9,7 +9,7 @@ projected: true
 
 `gpu-map-kernels` rebuilds the GPU kernel emitter over the evaluator's
 graph, in the design of the
-[partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#design). It
+[partial-evaluation compiler](partial-evaluation-compiler.md#design). It
 reads that graph before the graph stage, so it needs no other spec. The
 [graphics design](../../design/graphics/graphics-surface/gpu-graphics-surface.md#shaders)
 builds on its emitter.
@@ -25,7 +25,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `gpu-map-kernels` Emit GPU map kernels from the core lowering (**PHASE**)
+- [x] `gpu-map-kernels` Emit GPU map kernels from the core lowering (**PHASE**)
   - The kernel emitter deleted with the legacy lowerer (`compiler/gpu/`, `vm/kernels.nupp`) is rebuilt as a WGSL emitter over the evaluator's graph of a map kernel, and no path builds a kernel from `functiongraph`.
   - The emitter emits WGSL only. SPIR-V stays an intake format for modules a user supplies, and nothing emits it.
   - The emitter reads the evaluator's graph before the graph stage and before `vectorize`, so no pass of either has rewritten it.
@@ -35,4 +35,4 @@ graph TD
   - A test runs a generated shader on a device and compares every output element with the kernel's CPU definition.
   - The counted-loop differential recorded under `bench/wgpu-spike/results/counted-loops/` runs as a test: the cases of `bench/wgpu-spike/typed/counted.nupp`, nested loops and both signed extremes among them, agree with the CPU, its refused forms are positioned refusals, and the loop completion flag stays outside the `continuing` block. The emitter declares one maximum loop nesting depth as a named constant, a test at that depth agrees with the CPU, and a test one level deeper is a positioned refusal.
   - `gpu-conformance` passes on Linux and Windows.
-  - The [graphics plan](../graphics/graphics-surface/graphics-surface.md) is a consumer: its typed shader interfaces and shader entry points build on this emitter.
+  - The [graphics plan](../../todo/graphics/graphics-surface/graphics-surface.md) is a consumer: its typed shader interfaces and shader entry points build on this emitter.

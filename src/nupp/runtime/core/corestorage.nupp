@@ -127,6 +127,11 @@ export const INT64: uint64 = 8ULL
 export const FLOAT32: uint64 = 9ULL
 export const FLOAT64: uint64 = 10ULL
 export const POINTER: uint64 = 12ULL
+export const BOOLEAN: uint64 = 13ULL
+
+-- The object tag with a null address cannot be a stored guest value.
+export const READ_ERROR: uint64 = 0x7ffd000000000000ULL
+
 -- A block kind is BLOCK plus a width below BLOCK: an element of that many
 -- bytes, read as a view of them and written by copying them, as a struct in
 -- C layout is. A struct's instance is one, and an array of structs holds
@@ -142,7 +147,7 @@ end
 export function elementwidth(kind: uint64): uint64
     if isblock(kind) then
         return kind - BLOCK
-    elseif kind == UINT8 or kind == INT8 then
+    elseif kind == UINT8 or kind == INT8 or kind == BOOLEAN then
         return 1ULL
     elseif kind == UINT16 or kind == INT16 then
         return 2ULL
@@ -724,9 +729,19 @@ export function loadelement(h: heap.Heap*, kind: uint64, base: uint64, index: ui
                 b = b | 0xffffffff00000000ULL
             end
             return ints.make(h, b)
+        elseif kind == BOOLEAN then
+            if native.load8(at, offset) == 0 then
+                return values.FALSE
+            end
+
+            return values.TRUE
         end
         local b = native.load64(at, offset)
         if kind == FLOAT64 then
+            if b == READ_ERROR then
+                return values.QNAN
+            end
+
             return b
         end
 
@@ -758,12 +773,12 @@ export function storeelement(kind: uint64, base: uint64, index: uint64, bits: ui
 end
 
 -- The element at `index` as a value, an integer that does not fit inline
--- made on `h`. Answers values.TRUE when the index is outside the storage.
+-- made on `h`. Answers READ_ERROR when the element cannot be read.
 export function readelement(h: heap.Heap*, object: uint64, index: uint64): uint64
     if index >= elementcount(object)
         or not readable(object, index * elementwidth(elementkind(object)), elementwidth(elementkind(object)))
     then
-        return values.TRUE
+        return READ_ERROR
     end
 
     return loadelement(h, elementkind(object), storagebase(object), index)

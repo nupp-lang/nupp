@@ -1,0 +1,108 @@
+-- The contract of a checked compute graph before shader emission.
+module nupp.compiler.gpu.verify
+
+local INTS: {[string]: boolean} = {int32 = true, uint32 = true}
+local FLOATS: {[string]: boolean} = {float32 = true, float32x2 = true, float32x3 = true, float32x4 = true}
+local ARITHMETIC: {[string]: boolean} = {["+"] = true, ["-"] = true, ["*"] = true}
+local BITS: {[string]: boolean} = {["&"] = true, ["|"] = true, ["~"] = true}
+local COMPARES: {
+    [string]: boolean
+} = {["=="] = true, ["~="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
+
+export function entry(g: any): nil
+    local shader, signature, count = g.gpu, g.native, g.nparams
+    assert(type(shader) == "table" and type(shader.bindings) == "table", "GPU binding declarations required")
+    assert(signature.result == "nil" and shader.cursor == count, "GPU invocation signature")
+    assert(not (g.nativePhysical or g.nativeService), "GPU graph cannot carry native runtime contracts")
+    assert(
+        #signature.params == count and signature.params[count] == "uint32" and #shader.bindings == count - 1,
+        "GPU invocation cursor"
+    )
+    local countBinding = shader.bindings[shader.countBinding]
+    assert(countBinding ~= nil and countBinding.writable, "GPU dispatch count requires a writable binding")
+    for i, binding in ipairs(shader.bindings) do
+        assert(
+            binding.index == i and signature.params[i] == (binding.buffer and "gpuSpan" or binding.element.kind),
+            "GPU parameter differs from its checked binding"
+        )
+    end
+end
+
+local function storage(g: any, handle: integer): any
+    local binding = g.gpu.bindings[handle]
+    assert(binding and binding.buffer, "GPU storage must name a checked span parameter")
+    return binding
+end
+
+export function operation(g: any, name: string, args: any, result: integer): nil
+    local types = g.exactTypes
+    local kind = types[result]
+    if name == "NativeConstant" then
+        local v = type(args[1]) == "string" and tonumber(args[1]) or nil
+        assert(
+            v ~= nil
+            and math.type(v) == "integer"
+            and (
+                kind == "int32" and v >= -2147483648 and v <= 2147483647
+                or kind == "uint32" and v >= 0 and v <= 4294967295
+            ),
+            "GPU integer constant must fit its 32-bit type"
+        )
+    elseif name == "NativeBoolean" then
+        assert(kind == "boolean" and type(args[1]) == "boolean", "GPU boolean constant")
+    elseif name == "GpuFloat" then
+        assert(kind == "float32" and type(args[1]) == "number", "GPU float constant")
+    elseif name == "GpuLength" then
+        storage(g, args[1])
+        assert(kind == "uint32", "GPU span length kind")
+    elseif name == "GpuRead" then
+        local binding = storage(g, args[1])
+        assert(args[2] == g.gpu.cursor and binding.element.kind == kind, "GPU read must use its lane and element type")
+    elseif name == "GpuWrite" then
+        local binding = storage(g, args[1])
+        assert(
+            binding.writable and args[2] == g.gpu.cursor and binding.element.kind == types[args[3]],
+            "GPU write must use its own element of a writable span"
+        )
+    elseif name == "GpuBinary" then
+        local op = args[3]
+        assert(
+            types[args[1]] == kind
+            and types[args[2]] == kind
+            and (
+                ARITHMETIC[op] and (INTS[kind] or FLOATS[kind]) or INTS[kind] and BITS[op] or FLOATS[kind] and op == "/"
+            ),
+            "GPU binary operation or element type"
+        )
+    elseif name == "GpuUnary" then
+        local op = args[2]
+        assert(
+            types[args[1]] == kind
+            and (
+                op == "not" and kind == "boolean"
+                or op == "-" and (kind == "int32" or FLOATS[kind])
+                or op == "~" and INTS[kind]
+            ),
+            "GPU unary operation or element type"
+        )
+    elseif name == "GpuCompare" or name == "NativeICmp" or name == "NativeFCmp" then
+        local operand, op = types[args[1]], args[3]
+        assert(
+            kind == "boolean"
+            and operand == types[args[2]]
+            and COMPARES[op]
+            and (INTS[operand] or operand == "float32" or operand == "boolean" and (op == "==" or op == "~=")),
+            "GPU comparison or element type"
+        )
+    elseif name == "GpuCast" then
+        local before = types[args[1]]
+        assert((INTS[kind] or kind == "float32") and (INTS[before] or before == "float32"), "GPU numeric cast")
+    elseif name == "NativeSelect" then
+        assert(
+            kind ~= "gpuSpan" and types[args[1]] == "boolean" and types[args[2]] == kind and types[args[3]] == kind,
+            "GPU selection kind"
+        )
+    else
+        error("GPU graph refuses operation " .. name, 0)
+    end
+end

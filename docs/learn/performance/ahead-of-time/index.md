@@ -27,8 +27,8 @@ something outside it is an error where it is written. A target's `aot` policy is
 the VM a CPU `@aot` function is lowered with the rest of the program, so it runs
 on the same runtime as its callers.
 
-GPU entries replace the function with a checked `compile`, `bind`, and
-`dispatch` surface; the VM has no GPU provider yet, so no device opens on it. A
+A native binary target with `aot = "require"` emits WGSL for GPU map entries
+and gives them a checked `compile`, `bind`, and `dispatch` surface. A
 loop that runs in CPU vector lanes states its species, masks, and tail through
 `simd`.
 
@@ -72,4 +72,4 @@ See these pages for each part of the AOT pipeline.
   helpers, and feature tiers, with runnable examples.
 - [Numeric semantics](numeric-semantics.md) for arithmetic guarantees and
   verification.
-- [GPU compute](gpu.md) for resident buffers and workgroup kernels.
+- [GPU compute](gpu.md) for resident buffers and map kernels.

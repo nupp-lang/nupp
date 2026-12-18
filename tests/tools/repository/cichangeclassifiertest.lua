@@ -347,6 +347,15 @@ end
 function M.gpuChangeSelectsBothAdapters()
     selects("src/nupp/gpu/kernel.nupp", {"gpu-linux", "gpu-windows", "fast-checks", "linux-integration"})
     selects("src/io/gpu/kernel.nupp", {"gpu-linux", "gpu-windows", "fast-checks", "linux-integration"})
+    selects("src/nupp/compiler/gpu/wgsl.nupp", {"gpu-linux", "gpu-windows", "fast-checks", "linux-integration"})
+    selects("tests/stdlib/io/gpu/gpumapcases.lua", {"gpu-linux", "gpu-windows", "fast-checks", "linux-integration"})
+    selects("src/nupp/runtime/provider/nativegpu.nupp", {
+        "gpu-linux",
+        "gpu-windows",
+        "fast-checks",
+        "linux-integration"
+    })
+    selects("bench/wgpu-spike/typed/counted.nupp", {"gpu-linux", "gpu-windows", "fast-checks", "linux-integration"})
 end
 
 function M.prebuiltGpuProviderSelectsBothAdapters()

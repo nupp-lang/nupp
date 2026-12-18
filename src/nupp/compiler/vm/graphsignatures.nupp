@@ -172,6 +172,28 @@ signatures.NativeVBinary = "Xxx#"
 
 signatures.NativeVReduceI = "Ix#"
 
+-- GPU values use the same closed-block representation. Span handles name
+-- shader bindings, and are never native pointers.
+signatures.GpuLength = "Ii"
+signatures.GpuRead = "Iii"
+signatures.GpuWrite = "iia"
+signatures.GpuFloat = "F#"
+signatures.GpuBinary = "Iaa#"
+signatures.GpuUnary = "Ia#"
+signatures.GpuCompare = "Iaa#"
+signatures.GpuCast = "Ia"
+
+export const gpuOnly = {
+    GpuLength = true,
+    GpuRead = true,
+    GpuWrite = true,
+    GpuFloat = true,
+    GpuBinary = true,
+    GpuUnary = true,
+    GpuCompare = true,
+    GpuCast = true
+}
+
 export const nativeOnly = {
     NativeConstant = true,
     NativeHelperCall = true,
@@ -254,6 +276,19 @@ export const nativeClasses = {
     float32 = "f",
     float64 = "f",
     int64x2 = "x"
+}
+
+export const gpuClasses: {
+    [string]: string
+} = {
+    gpuSpan = "i",
+    int32 = "i",
+    uint32 = "i",
+    boolean = "i",
+    float32 = "f",
+    float32x2 = "x",
+    float32x3 = "x",
+    float32x4 = "x"
 }
 
 --- The exact kinds that are vectors, each with the kind of its lanes.

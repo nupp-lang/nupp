@@ -46,6 +46,7 @@ const SCALARS: {
     uint64 = "uint64",
     int64 = "int64",
     integer = "int64",
+    boolean = "boolean",
     float32 = "float32",
     float64 = "number",
     number = "number"

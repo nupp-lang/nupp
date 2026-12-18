@@ -17,6 +17,7 @@ local KINDS: {
     int32 = "int32",
     uint64 = "uint64",
     int64 = "int64",
+    boolean = "boolean",
     float32 = "float32",
     float64 = "number"
 }

@@ -245,7 +245,10 @@ local arrayTypes: any = {}
 export function scalar(kind: string): any
     local result = scalarTypes[kind]
     if result == nil then
-        local spelling = kind == "float" and "float" or kind == "number" and "double" or kind .. "_t"
+        local spelling = kind == "float" and "float"
+            or kind == "number" and "double"
+            or kind == "boolean" and "bool"
+            or kind .. "_t"
         result = ffi.typeof(spelling)
         scalarTypes[kind] = result
     end

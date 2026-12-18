@@ -1227,7 +1227,9 @@ local function validateKernelDescriptor(context: any, descriptor: any): nil
     if descriptor.entryPoint == "" or descriptor.entryPoint:find("\0", 1, true) then
         fail("GPU entry point must be non-empty text without NUL bytes")
     end
-    spirvwords(descriptor.spirv)
+    if descriptor.uniformSize < 0 then
+        fail("GPU uniform size cannot be negative")
+    end
     if descriptor.uniformSize % COPY_ALIGNMENT ~= 0 then
         fail(("GPU uniform size must be aligned to %d bytes"):format(COPY_ALIGNMENT))
     end
@@ -1239,8 +1241,8 @@ local function validateKernelDescriptor(context: any, descriptor: any): nil
         )
     end
     local size = descriptor.workgroupSize
-    if size[1] == 0 or size[2] == 0 or size[3] == 0 then
-        fail("GPU workgroup dimensions must be nonzero")
+    if size[1] <= 0 or size[2] <= 0 or size[3] <= 0 then
+        fail("GPU workgroup dimensions must be positive")
     end
     if size[1] > limits.maxComputeWorkgroupSizeX
         or size[2] > limits.maxComputeWorkgroupSizeY
@@ -1251,28 +1253,74 @@ local function validateKernelDescriptor(context: any, descriptor: any): nil
     end
     local readonly, writable = descriptor.readonlyBindings, descriptor.writableBindings
     local storage = limits.maxStorageBuffersPerShaderStage
-    if readonly > storage
+    if readonly < 0
+        or writable < 0
+        or readonly > storage
         or writable > storage
         or readonly > limits.maxBindingsPerBindGroup
         or writable > limits.maxBindingsPerBindGroup
         or readonly + writable > storage
+        or descriptor.wgsl ~= nil and readonly + writable + 1 > limits.maxBindingsPerBindGroup
     then
         fail("GPU storage binding count exceeds the device limit")
     end
-    local required = descriptor.uniformSize ~= 0 and 3 or (writable ~= 0 and 2 or (readonly ~= 0 and 1 or 0))
+    local required = descriptor.wgsl ~= nil and 1
+        or (descriptor.uniformSize ~= 0 and 3 or (writable ~= 0 and 2 or (readonly ~= 0 and 1 or 0)))
     if required > limits.maxBindGroups then
         fail(("GPU kernel requires %d bind groups, but the device supports %d"):format(required, limits.maxBindGroups))
     end
 end
 
-local function bindGroupLayout(context: any, label: string, count: integer, kind: integer, minimum: integer): any
-    local entries = memory.layoutentries(count, wgpu.SHADER_STAGE_COMPUTE, kind, minimum)
+local function bindGroupLayout(
+    context: any,
+    label: string,
+    count: integer,
+    kind: integer,
+    minimum: integer,
+    kinds: {integer}?
+): any
+    local entries = memory.layoutentries(count, wgpu.SHADER_STAGE_COMPUTE, kind, minimum, kinds)
     local descriptor: memory.BindGroupLayoutDescriptor = memory.new("WGPUBindGroupLayoutDescriptor")
     descriptor.label = wgpu.view(label)
     descriptor.entryCount = count
     descriptor.entries = entries
 
     return context.lib.wgpuDeviceCreateBindGroupLayout(context.device, descriptor)
+end
+
+local function generatedLayout(context: any, descriptor: any): any
+    local slots: {integer} = {}
+    for _ = 1, descriptor.readonlyBindings do
+        slots[#slots + 1] = wgpu.BUFFER_BINDING_READ_ONLY_STORAGE
+    end
+    for _ = 1, descriptor.writableBindings do
+        slots[#slots + 1] = wgpu.BUFFER_BINDING_STORAGE
+    end
+    slots[#slots + 1] = wgpu.BUFFER_BINDING_UNIFORM
+
+    return bindGroupLayout(context, "Nupp generated compute layout", #slots, 0, descriptor.uniformSize, slots)
+end
+
+local function shaderModule(context: any, code: string?, words: any, count: integer): any
+    local source: any
+    local label: string
+    if code ~= nil then
+        local wgsl: memory.ShaderSourceWGSL = memory.new("WGPUShaderSourceWGSL")
+        wgsl.chain.sType = wgpu.STYPE_SHADER_SOURCE_WGSL
+        wgsl.code = wgpu.view(code)
+        source, label = wgsl, "Nupp WGSL compute module"
+    else
+        local spirv: memory.ShaderSourceSPIRV = memory.new("WGPUShaderSourceSPIRV")
+        spirv.chain.sType = wgpu.STYPE_SHADER_SOURCE_SPIRV
+        spirv.codeSize = count
+        spirv.code = memory.raw(words)
+        source, label = spirv, "Nupp SPIR-V compute module"
+    end
+    local descriptor: memory.ShaderModuleDescriptor = memory.new("WGPUShaderModuleDescriptor")
+    descriptor.nextInChain = memory.cast("WGPUChainedStruct *", source)
+    descriptor.label = wgpu.view(label)
+
+    return context.lib.wgpuDeviceCreateShaderModule(context.device, descriptor)
 end
 
 local function emptyGroup(context: any, layout: any): any
@@ -1308,12 +1356,21 @@ end
 local function createKernel(context: any, descriptor: any): integer
     local start = costs.clock()
     validateKernelDescriptor(context, descriptor)
-    local words, count = spirvwords(descriptor.spirv)
-    checkworkgroupsize(words, count, descriptor.entryPoint, descriptor.workgroupSize)
-    -- Nothing catches a panic inside wgpu-native, so a module naga's front end
-    -- would panic on is refused before it gets there.
-    checklayout(words, count)
-    checkstructure(words, count, loopnesting(context.backend))
+    local generated = descriptor.wgsl ~= nil
+    local words: any = nil
+    local count: integer = 0
+    if generated then
+        if #descriptor.wgsl == 0 or descriptor.uniformSize == 0 or descriptor.writableBindings == 0 then
+            fail("generated compute needs WGSL, uniforms and writable storage")
+        end
+    else
+        words, count = spirvwords(descriptor.spirv)
+        checkworkgroupsize(words, count, descriptor.entryPoint, descriptor.workgroupSize)
+        -- Nothing catches a panic inside wgpu-native, so a module naga's front end
+        -- would panic on is refused before it gets there.
+        checklayout(words, count)
+        checkstructure(words, count, loopnesting(context.backend))
+    end
     local library = context.lib
     library.wgpuDevicePushErrorScope(context.device, wgpu.ERROR_FILTER_VALIDATION)
     local entry: any = {
@@ -1323,16 +1380,19 @@ local function createKernel(context: any, descriptor: any): integer
         writableBindings = descriptor.writableBindings,
         uniformSize = descriptor.uniformSize,
         workgroupSize = descriptor.workgroupSize,
+        generated = generated,
         metadata = NULL,
         dispatches = 0,
     }
     local used = {
-        [0] = descriptor.readonlyBindings ~= 0,
-        [1] = descriptor.writableBindings ~= 0,
-        [2] = descriptor.uniformSize ~= 0,
+        [0] = generated or descriptor.readonlyBindings ~= 0,
+        [1] = not generated and descriptor.writableBindings ~= 0,
+        [2] = not generated and descriptor.uniformSize ~= 0,
     }
     local groups = used[2] and 3 or (used[1] and 2 or (used[0] and 1 or 0))
-    if used[0] then
+    if generated then
+        entry.groupLayouts[0] = generatedLayout(context, descriptor)
+    elseif used[0] then
         entry.groupLayouts[
             0
         ] = bindGroupLayout(
@@ -1374,15 +1434,7 @@ local function createKernel(context: any, descriptor: any): integer
     layoutDescriptor.bindGroupLayoutCount = groups
     layoutDescriptor.bindGroupLayouts = memory.raw(layouts)
     local pipelineLayout = library.wgpuDeviceCreatePipelineLayout(context.device, layoutDescriptor)
-    local source: memory.ShaderSourceSPIRV = memory.new("WGPUShaderSourceSPIRV")
-    source.chain.sType = wgpu.STYPE_SHADER_SOURCE_SPIRV
-    source.codeSize = count
-    source.code = memory.raw(words)
-    local moduleLabel = "Nupp SPIR-V compute module"
-    local moduleDescriptor: memory.ShaderModuleDescriptor = memory.new("WGPUShaderModuleDescriptor")
-    moduleDescriptor.nextInChain = memory.cast("WGPUChainedStruct *", source)
-    moduleDescriptor.label = wgpu.view(moduleLabel)
-    local shader = library.wgpuDeviceCreateShaderModule(context.device, moduleDescriptor)
+    local shader = shaderModule(context, descriptor.wgsl, words, count)
     -- A module naga refuses comes back with no shader inside, and wgpu-native
     -- panics creating a pipeline from one, so its error is read first.
     local parsed, refusal = pcall(finishValidationScope, context)
@@ -1411,7 +1463,7 @@ local function createKernel(context: any, descriptor: any): integer
     costRecord(context, "pipelineCreate", {
         kernel = handle,
         phase = "setup",
-        bytes = #descriptor.spirv,
+        bytes = #(descriptor.wgsl or descriptor.spirv),
         entrypoint = descriptor.entryPoint,
         workgroup = descriptor.workgroupSize,
         reused = false,
@@ -1427,14 +1479,14 @@ end
 local function createWgslKernel(context: any, shader: string, workgroupSize: {integer}): integer
     local library = context.lib
     library.wgpuDevicePushErrorScope(context.device, wgpu.ERROR_FILTER_VALIDATION)
-    local source: memory.ShaderSourceWGSL = memory.new("WGPUShaderSourceWGSL")
-    source.chain.sType = wgpu.STYPE_SHADER_SOURCE_WGSL
-    source.code = wgpu.view(shader)
     local label = "Nupp GPU round-trip test"
-    local moduleDescriptor: memory.ShaderModuleDescriptor = memory.new("WGPUShaderModuleDescriptor")
-    moduleDescriptor.nextInChain = memory.cast("WGPUChainedStruct *", source)
-    moduleDescriptor.label = wgpu.view(label)
-    local module = library.wgpuDeviceCreateShaderModule(context.device, moduleDescriptor)
+    local module = shaderModule(context, shader, nil, 0)
+    local parsed, refusal = pcall(finishValidationScope, context)
+    if not parsed then
+        library.wgpuShaderModuleRelease(module)
+        error(refusal, 0)
+    end
+    library.wgpuDevicePushErrorScope(context.device, wgpu.ERROR_FILTER_VALIDATION)
     local entryPoint = "main"
     local pipelineDescriptor: memory.ComputePipelineDescriptor = memory.new("WGPUComputePipelineDescriptor")
     pipelineDescriptor.label = wgpu.view(label)
@@ -1603,7 +1655,8 @@ local function setBuffer(
         )
     end
     targets[slot + 1] = {buffer = key, offset = offset, size = size, layout = buffer.metadata}
-    releaseGroup(context, binding, writable and 1 or 0)
+    local kernel = lookup(context.resources, binding.kernel, "kernel")
+    releaseGroup(context, binding, writable and not kernel.generated and 1 or 0)
     costRecord(context, "bindBuffer", {
         binding = tonumber(bindings),
         kernel = binding.kernel,
@@ -1626,33 +1679,29 @@ local function validateStorageSlots(context: any, values: {any}, writable: boole
     end
 end
 
-local function storageGroup(context: any, layout: any, values: {any}, writable: boolean): any
-    local buffers: {any} = {}
-    for index, value in ipairs(values) do
+local function appendStorage(context: any, buffers: {any}, values: {any}): nil
+    for _, value in ipairs(values) do
         local buffer = lookup(context.resources, value.buffer, "buffer")
-        buffers[index] = {buffer = buffer.buffer, offset = value.offset, size = value.size}
+        buffers[#buffers + 1] = {buffer = buffer.buffer, offset = value.offset, size = value.size}
     end
+end
+
+local function bufferGroup(context: any, layout: any, buffers: {any}, label: string): any
     local entries = memory.groupentries(buffers)
-    local label = writable and "Nupp writable storage bind group" or "Nupp read-only storage bind group"
     local descriptor: memory.BindGroupDescriptor = memory.new("WGPUBindGroupDescriptor")
     descriptor.label = wgpu.view(label)
     descriptor.layout = layout
-    descriptor.entryCount = #values
+    descriptor.entryCount = #buffers
     descriptor.entries = entries
 
     return context.lib.wgpuDeviceCreateBindGroup(context.device, descriptor)
 end
 
-local function uniformGroup(context: any, layout: any, buffer: any, size: integer): any
-    local entries = memory.groupentries({{buffer = buffer, offset = 0, size = size}})
-    local label = "Nupp uniform bind group"
-    local descriptor: memory.BindGroupDescriptor = memory.new("WGPUBindGroupDescriptor")
-    descriptor.label = wgpu.view(label)
-    descriptor.layout = layout
-    descriptor.entryCount = 1
-    descriptor.entries = entries
-
-    return context.lib.wgpuDeviceCreateBindGroup(context.device, descriptor)
+local function storageGroup(context: any, layout: any, values: {any}, writable: boolean): any
+    local buffers: {any} = {}
+    appendStorage(context, buffers, values)
+    local label = writable and "Nupp writable storage bind group" or "Nupp read-only storage bind group"
+    return bufferGroup(context, layout, buffers, label)
 end
 
 local function describeSlots(context: any, values: {any}): {any}
@@ -1696,17 +1745,26 @@ local function prepareDispatch(context: any, bindings: any, uniformLength: integ
     validateStorageSlots(context, binding.readonly, false)
     validateStorageSlots(context, binding.writable, true)
     local used = kernel.used
-    if used[0] and needReadonly then
+    local uniform = {buffer = binding.uniform, offset = 0, size = kernel.uniformSize}
+    if kernel.generated then
+        if needReadonly then
+            local buffers: {any} = {}
+            appendStorage(context, buffers, binding.readonly)
+            appendStorage(context, buffers, binding.writable)
+            buffers[#buffers + 1] = uniform
+            binding.groups[0] = bufferGroup(context, kernel.groupLayouts[0], buffers, "Nupp generated compute bindings")
+        end
+    elseif used[0] and needReadonly then
         binding.groups[0] = storageGroup(context, kernel.groupLayouts[0], binding.readonly, false)
     end
     if used[1] and needWritable then
         binding.groups[1] = storageGroup(context, kernel.groupLayouts[1], binding.writable, true)
     end
-    if (kernel.groupLayouts[2] ~= nil and used[2]) ~= (binding.uniform ~= nil) then
+    if (kernel.generated or kernel.groupLayouts[2] ~= nil and used[2]) ~= (binding.uniform ~= nil) then
         fail("GPU internal invariant: GPU kernel uniform layout and binding disagree")
     end
     if used[2] and needUniform then
-        binding.groups[2] = uniformGroup(context, kernel.groupLayouts[2], binding.uniform, kernel.uniformSize)
+        binding.groups[2] = bufferGroup(context, kernel.groupLayouts[2], {uniform}, "Nupp uniform bind group")
     end
 
     return {
@@ -2229,6 +2287,26 @@ end
 --- Compiles a WGSL test kernel with one writable binding at group 1.
 export function createwgslkernel(context: any, shader: string, workgroupSize: {integer}): (any, string?)
     return guard(createWgslKernel, context, shader, workgroupSize)
+end
+
+--- Compiles the generated compute group whose storage slots precede its uniforms.
+export function creategenerated(
+    context: any,
+    wgsl: string,
+    entryPoint: string,
+    readonlyBindings: integer,
+    writableBindings: integer,
+    uniformSize: integer,
+    workgroupSize: {integer}
+): (any, string?)
+    return guard(createKernel, context, {
+        wgsl = wgsl,
+        entryPoint = entryPoint,
+        readonlyBindings = readonlyBindings,
+        writableBindings = writableBindings,
+        uniformSize = uniformSize,
+        workgroupSize = workgroupSize,
+    })
 end
 
 --- Associates an authored kernel or typed buffer with its native identity.

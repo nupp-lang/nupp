@@ -1351,7 +1351,7 @@ end
 -- holds after.
 chosenInto = function(st: any, out: {any}, node: any): integer
     local r = temp(st, node.inferredType)
-    push(out, {kind = "bind", vars = {r}, values = {const(nil)}})
+    push(out, {kind = "bind", vars = {r}, values = {const(nil)}, uninitialized = true})
     chosenStatements(st, out, node, function(body: {any}, value: any): nil
         push(body, {kind = "set", var = r, value = value})
     end)
@@ -1479,7 +1479,11 @@ local function numericFor(st: any, out: {any}, stat: any): nil
     for _, s in ipairs(loopBlock(st, stat.body)) do
         loopBody[#loopBody + 1] = s
     end
-    local next = {kind = "prim", op = "fornumnext", args = {var(i, t), var(limit, stop.type), var(by, step.type)}}
+    local next = position(stat, {
+        kind = "prim",
+        op = "fornumnext",
+        args = {var(i, t), var(limit, stop.type), var(by, step.type)}
+    })
     local desugared = {
         position(stat, {
             kind = "bind",

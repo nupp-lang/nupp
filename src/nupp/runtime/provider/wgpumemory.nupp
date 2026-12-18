@@ -470,14 +470,20 @@ export function new(name: string, initializer: any): any
 end
 
 --- Bind group layout entries for `count` buffer bindings from zero, at least one.
-export function layoutentries(count: integer, visibility: integer, kind: integer, minimum: integer): any
+export function layoutentries(
+    count: integer,
+    visibility: integer,
+    kind: integer,
+    minimum: integer,
+    kinds: {integer}?
+): any
     local entries = carray(WGPUBindGroupLayoutEntry, math.max(count, 1))
     @unsafe do
         for binding = 0, count - 1 do
             entries[binding].binding = binding
             entries[binding].visibility = visibility
-            entries[binding].buffer.type = kind
-            entries[binding].buffer.minBindingSize = minimum
+            entries[binding].buffer.type = kinds ~= nil and kinds[binding + 1] or kind
+            entries[binding].buffer.minBindingSize = (kinds == nil or binding == count - 1) and minimum or 0
         end
     end
 

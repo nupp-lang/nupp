@@ -1,66 +1,24 @@
 # WGPU native-runtime benchmarks
 
-The isolated checked-FFI compute provider and GPU CI path are documented in
-[prebuilt-compute.md](prebuilt-compute.md). The Rust-backed benchmark path below
-remains the historical comparison; the public VM GPU provider is not switched
-by that isolated change.
-
-These benchmarks exercise Nupp's native GPU architecture end to end:
-
-1. An ordinary checked `@aot(target = "gpu")` function lowers to canonical
-   SPIR-V.
-2. Its generated typed binding loads the Rust `nupp_native` provider.
-3. WGPU selects Metal, Vulkan, DX12, or GLES and owns the platform-specific
-   translation and device API.
-4. Resident buffers are uploaded, dispatched, synchronized, and downloaded
-   through `gpu`.
-
-There is no SDL provider, SDL build prerequisite, compiler-owned MSL artifact,
-or SPIRV-Cross step. Browser kernels use the separate WGSL/WebGPU provider.
-
-The generated surface keeps shader bytes, entrypoints, buffer slots, and FFI
-uniform packing out of user code. A context owns typed resident buffers and
-compiled kernels; commands enqueue without waiting and `synchronize()` is
-explicit. Buffers and kernels borrow the affine context, so the checker rejects
-destroying their device while they are live.
-
-## Running the benchmarks
-
-Run a benchmark from the repository root, for example:
+The repository's real WebGPU conformance run exercises the current WGSL map
+emitter. The spike's historical measurements and CPU reference sources are
+kept here. See [the pinned compute provider](prebuilt-compute.md) for adapter
+setup and conformance receipts.
 
 ```sh
-bench/wgpu-spike/run-gemm.sh
-bench/wgpu-spike/run-tiled-gemm.sh
+python3 .github/scripts/test-wgpu-conformance.py
 ```
 
-The launchers build the typed benchmark target, select
-`build/typed/lib/nupp_native`, and run with the repository's Lua paths. WGPU
-uses the best native adapter it can discover. Set `NUPP_REQUIRE_GPU=1` when an
-adapterless environment must fail instead of skipping an optional Rust probe.
+## Spike workloads
 
-`run-mojo-mandelbrot.sh` is a same-machine Mojo/MAX control and needs a Mojo
-installation:
+The `typed` build target uses `aot = "off"` to retain the checked CPU bodies.
+The shell launchers and Lua drivers record how the retired Rust-backed
+SPIR-V path exercised GEMM, strided layouts, phased workgroups, reductions,
+compaction, quantized storage, and a resident transformer chain. Its historical
+API smoke case is under `tests/`.
 
-```sh
-MOJO=/path/to/mojo bench/wgpu-spike/run-mojo-mandelbrot.sh
-```
-
-Its `--fp-mode contract=off` is required for the exact binary32 comparison.
-
-## Workloads
-
-- `run-gemm.sh` checks a generated multi-buffer naive f32 GEMM element-exactly
-  against the CPU body from the same source.
-- `run-batched-gemm.sh` covers checked strided, transposed, and broadcast
-  layouts without materializing layout conversions.
-- `run-tiled-gemm.sh` covers phased workgroups and shared scratch.
-- `run-fixed-tree-reduction.sh` covers deterministic phased reductions.
-- `run-stable-compaction.sh` covers a phased scan and compacted write.
-- `run-fast-transcendentals.sh` exercises explicitly granted native
-  transcendental operations.
-- `run-quantized-gemv.sh` exercises fixed-width integer storage.
-- `run-tiny-transformer.sh` keeps intermediate tensor views resident across a
-  six-kernel attention chain.
+The historical Mojo/MAX control is `run-mojo-mandelbrot.sh`. Its
+`--fp-mode contract=off` gives the exact binary32 comparison.
 
 ## Historical measurements
 
@@ -93,13 +51,12 @@ remain regression shapes, not portable speed promises.
 
 ### Counted-loop conformance
 
-`counted-api.lua` runs untimed GPU/CPU semantic differentials after the `typed`
-build. It checks implicit `+1` loops with signed-int32 bounds, including empty
-ranges, both int32 endpoints, one-time bound evaluation, assignments to the
-visible induction variable, and nested `break`/`continue`. Both shader backends
-support that subset. Explicit steps, fractional bounds and span-count or
-unrestricted uint32 bounds are refused at the authored source position; a wider
-induction and host range contract is outside this subset.
+The WebGPU conformance suite compiles `typed/counted.nupp` and compares
+each GPU result with the same checked CPU body. It covers implicit `+1`
+loops with signed-int32 bounds, including empty ranges, both int32
+endpoints, one-time bound evaluation, assignments to the visible induction
+variable, and nested `break` and `continue`. The emitter reports unsupported
+loop forms at their source positions.
 
-The [counted-loop conformance evidence](results/counted-loops/README.md) records
-both shader routes and a downstream continuation-translation regression.
+The [counted-loop conformance evidence](results/counted-loops/README.md)
+records the original experiments and a continuation translation regression.

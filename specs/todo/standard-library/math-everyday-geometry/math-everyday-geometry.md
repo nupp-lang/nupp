@@ -245,7 +245,7 @@ explicit refusals and do not silently change representation. Native code
 for all of it comes from the one route in the
 [partial-evaluation compiler](../../../done/compiler/partial-evaluation-compiler.md#tasks),
 and GPU kernels are built by `gpu-map-kernels` in
-[gpu-kernels](../../compiler/gpu-kernels.md#tasks).
+[gpu-kernels](../../../done/compiler/gpu-kernels.md#tasks).
 In [vectorization](../../compiler/vectorization.md#tasks), `graph-vectorize` brings the first integer vector operations,
 `vector-loop-shapes` float lanes, and `simd-native-route` compiles explicit
 `nupp.simd` values to them. The batch forms are written with explicit `nupp.simd` values
@@ -416,7 +416,7 @@ report the measurements.
   - [ ] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
     - Depends on spec: `gpu-kernels`
     - A GPU transform/dot subset with validated buffer layouts matches the CPU results under its numeric contract, or the subset is refused with a precise unsupported capability.
-    - Kernels are emitted by `gpu-map-kernels` in [gpu-kernels](../../compiler/gpu-kernels.md#tasks). The refusal is for a capability the rebuilt emitters lack, not for their absence.
+    - Kernels are emitted by `gpu-map-kernels` in [gpu-kernels](../../../done/compiler/gpu-kernels.md#tasks). The refusal is for a capability the rebuilt emitters lack, not for their absence.
 - [ ] `geometry-finish` Measure and document the geometry operations (**PHASE**)
   - [ ] `geometry-performance` Measure geometry operations and compare the Tecs control (**PARALLEL**)
     - [ ] `geometry-operation-timing` Measure single operations and long batches

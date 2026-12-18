@@ -973,7 +973,7 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                 slots.readValue(frame, regs, object),
                 slots.readValue(frame, regs, key)
             )
-            if element == values.TRUE then
+            if element == corestorage.READ_ERROR then
                 ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
                 return native.fail()
             end

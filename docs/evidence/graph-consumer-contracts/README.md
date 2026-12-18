@@ -4,7 +4,7 @@ The evaluator is the only writer of the semantic graph. Its other readers
 either resume a function, or keep something made from a graph and use it in a
 later request. This page lists where those readers disagreed, how each
 difference is resolved, and the test that holds it. The GPU consumer is
-[`gpu-map-kernels`](../../../specs/todo/compiler/gpu-kernels.md#tasks)' own.
+[`gpu-map-kernels`](../../../specs/done/compiler/gpu-kernels.md#tasks)' own.
 
 Three things have to agree between readers:
 

@@ -340,6 +340,7 @@ local function copyModuleRecord(record)
         output = record.output,
         external = record.external,
         diags = list(record.diags),
+        gpuKernels = list(record.gpuKernels),
         aotRefusals = list(record.aotRefusals),
         aotKey = record.aotKey,
         aotFamilies = list(record.aotFamilies),
@@ -648,15 +649,25 @@ function modules.compileChecked(job: modules.CompileJob): modules.Compiled
             checkedDiags[#checkedDiags + 1] = diag
         end
     end
+    local fatal = false
+    for _, diag in ipairs(checkedDiags) do
+        fatal = fatal or isFatal(diag)
+    end
+    local external = job.external
+    local gpuKernels: {any}? = nil
+    if not fatal and not external and target.aot == "require" and result.result and result.result.root then
+        local kernels = require("nupp.compiler.gpu.kernels")
+        local shaders, problems = kernels.checked(result.result.root, path)
+        gpuKernels = #shaders > 0 and jsonArray(shaders) or nil
+        for _, diag in ipairs(problems) do
+            checkedDiags[#checkedDiags + 1] = diag
+            fatal = true
+        end
+    end
     local mine = {}
     for _, diag in ipairs(checkedDiags) do
         mine[#mine + 1] = diag
     end
-    local fatal = false
-    for _, diag in ipairs(mine) do
-        fatal = fatal or isFatal(diag)
-    end
-    local external = job.external
     -- Lowered only once the checker is satisfied, as a build lowers only a source
     -- that checks: a refusal about a program already refused says nothing new.
     local refusals = jsonArray({} as {any})
@@ -726,6 +737,7 @@ function modules.compileChecked(job: modules.CompileJob): modules.Compiled
         external = external or nil,
         -- Only what checking found.
         diags = jsonArray(checkedDiags),
+        gpuKernels = gpuKernels,
         aotRefusals = refusals,
         aotKey = aotKey,
         aotFamilies = families,
