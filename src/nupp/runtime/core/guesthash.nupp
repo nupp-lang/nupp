@@ -492,27 +492,28 @@ export function sha256Bytes(ctx: voidptr, source: voidptr, count: uint64): uint6
 end
 
 -- The caller owns the scratch and admits the source and expected ranges.
--- This check runs without allocating on the guest heap.
-export function matchesSha256(
+-- The digest checks freshness of native code in an admitted bundle.
+export function matchesDigest(
     scratch: voidptr,
     scratchBytes: uint64,
     source: voidptr,
     count: uint64,
     expected: voidptr
 ): uint64
-    if scratchBytes < SHA_SCRATCH then
+    if scratchBytes < XXH_HEX + XXH_WORDS then
         return 0ULL
     end
-    shaState(scratch, source, count)
-    local actual = native.offset(scratch, native.index(HEX_AT))
-    local word: uint64 = 0ULL
-    while word < STATE_WORDS do
-        local value = native.load64(scratch, native.index(STATE_AT + word * SLOT))
-        hex(actual, value, WORD_DIGITS)
-        if native.load64(actual, 0) ~= native.load64(expected, native.index(word * WORD_DIGITS)) then
+    local words = native.offset(scratch, native.index(XXH_HEX))
+    digests(source, count, words)
+    hex(scratch, native.load64(words, 0), NIBBLES)
+    hex(native.offset(scratch, native.index(NIBBLES)), native.load64(words, 8), NIBBLES)
+    local at: uint64 = 0ULL
+    while at < XXH_HEX do
+        local offset = native.index(at)
+        if native.load64(scratch, offset) ~= native.load64(expected, offset) then
             return 0ULL
         end
-        word = word + 1ULL
+        at = at + SLOT
     end
 
     return 1ULL

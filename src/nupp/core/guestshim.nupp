@@ -128,7 +128,7 @@ export function build(
     local cacheCheck: integer = 0
     if aot then
         cacheCheck = #rootNames + 1
-        rootNames[cacheCheck] = "nupp.runtime.core.guesthash.matchesSha256"
+        rootNames[cacheCheck] = "nupp.runtime.core.guesthash.matchesDigest"
     end
     local rootSet = {}
     for index, name in ipairs(rootNames) do

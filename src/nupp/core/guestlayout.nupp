@@ -45,7 +45,7 @@ export type Plan = {
 export const DISPATCH_BYTES = 256 * 8
 export const FRAME_DISPATCH_OFFSET = DISPATCH_BYTES
 export const AOT_DIGEST_OFFSET = FRAME_DISPATCH_OFFSET + 8
-export const AOT_DIGEST_SCRATCH = 2048
+export const AOT_DIGEST_SCRATCH = 64
 
 export function plan(source: any, scratchBytes: integer, target: string, aot: boolean?): Plan
     assert(
