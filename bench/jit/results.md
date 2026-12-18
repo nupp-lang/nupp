@@ -406,3 +406,41 @@ measured wall medians, the savings recover compile CPU time after about
 | lower | 12.79 | 547.04 | 11.82 | 16.44 | 27.77 |
 | allocate | 37.13 | 46.39 | 41.86 | 38.31 | 41.51 |
 | select | 6.96 | 5.10 | 5.60 | 5.81 | 5.68 |
+
+## Background loop compilation
+
+On December 18, 2026, an Apple M5 Pro ran four interpreter and tier-up pairs
+using the same `petieruptest` guest bundle (`cf71806166d2`) and handler kit
+(`5596dc70463c`). The pairs alternated run order. Only the tiered runs set
+`NUPP_CORE_JIT=1`. A Linux build was active in a VM on the same host. All
+eight runs returned checksum `9223090583261377789`. Each tiered run
+published eight loops, entered them over 2.2 million times, and checked
+over one million more workload results while replies were pending.
+
+The running task timed the queue drain, bytecode snapshot, request encoding,
+and nonblocking send on its monotonic clock. The queue drain was charged to
+the batch's first request. Worker startup, compilation, and publication
+were outside the scheduling timer. The highest observed cost across all
+60 requests was 87.168 µs against the 100 µs target.
+
+| Fork | Requests | Median scheduling (µs) | Max scheduling (µs) |
+| --- | ---: | ---: | ---: |
+| 1 | 15 | 50.167 | 78.373 |
+| 2 | 15 | 41.084 | 87.168 |
+| 3 | 15 | 36.541 | 68.917 |
+| 4 | 15 | 40.583 | 68.917 |
+| All | 60 | 40.834 | 87.168 |
+
+The worker emitted the same ARM64 word counts on all four runs. These
+counts describe generated code before executable-page padding.
+
+| Published loop | ARM64 words |
+| --- | ---: |
+| `integers` | 739 |
+| `floats` | 1,165 |
+| `branches` | 2,707 |
+| `nested`, first published | 334 |
+| `nested`, second published | 354 |
+| `early` | 549 |
+| `texts` | 1,518 |
+| `counted` | 1,620 |

@@ -5,7 +5,9 @@ request and goes on running; the answer comes back on a channel.
 ]]
 module nupp.compiler.pe.backgroundservice
 
+local background = require("nupp.compiler.pe.background")
 local backgroundworker = require("nupp.compiler.pe.backgroundworker")
+local compiler = require("nupp.compiler.pe.tierup")
 
 -- The largest request or answer the service's channels carry: the handler
 -- graphs are sent once, and are a megabyte or two.
@@ -36,4 +38,34 @@ export function session(requests: {string}, clock: (function(): number)?, timing
     service:await()
 
     return out
+end
+
+local record RequestOwner is own.Closeable
+    state: any
+
+    function close(takes self): nil
+        compiler.abandon(self.state)
+    end
+end
+
+--- Owns the background compiler while the task runs. The kit is sent before
+--- the task enters its hot code. The endpoints stay owned by the service.
+export function tierup(
+    state: any,
+    scoped run: function(borrows requests: coroutine.Sender<string>, borrows responses: coroutine.Receiver<string>): nil
+): nil
+    local scope = coroutine.scope()
+    local toService, fromTask = scope:channel<string>(1, MESSAGE_BYTES)
+    local toTask, fromService = scope:channel<string>(1, MESSAGE_BYTES)
+    const service = scope:worker(fromTask, toTask, backgroundworker.serve)
+    toService:send("T" .. background.encode(state.kit))
+    local kind, ready = fromService:receive()
+    assert(kind == "value" and ready == "ready", "background: the tier-up compiler stopped at startup")
+    local pending = RequestOwner(state = state)
+    run(toService, fromService)
+    pending:close()
+    -- Stop explicitly. The single in-flight reply fits even if the task
+    -- returned before reading it.
+    toService:send("")
+    service:await()
 end

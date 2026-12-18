@@ -18,10 +18,10 @@ header is found, when the code would call a function the kit does not
 place, when no loop is left in the code, and when its frame with the frames
 of what it calls does not fit the handlers' own.
 
-`poll` runs on the task that calls it, so a loop is compiled between two
-runs of it and not while it runs: a worker that polls is what a later phase
-adds. The compiler is bytecode too, so its own loops get hot and ask;
-`refuse` answers what is queued with a refusal.
+The running task copies a request's bytecode before sending it to the
+background compiler. It stays responsible for placement and publication.
+`poll` also compiles on the calling task for the synchronous benchmark.
+The compiler's own loops get hot and ask; `refuse` answers queued requests.
 
 The kit is plain data (`nupp.compiler.pe.background` writes and reads it)
 made from a linked bundle runtime. No build step produces one yet:
@@ -48,13 +48,16 @@ handed no kit does not tier up. It holds:
 ]]
 module nupp.compiler.pe.tierup
 
+local background = require("nupp.compiler.pe.background")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local graphloops = require("nupp.compiler.pe.graphloops")
 local service = require("nupp.compiler.vm.nativeservice")
+local storage = require("nupp.runtime.storage")
 
 -- The bridge's code-publication export (native/corebridge/main.c), its
 -- addresses as the words they are.
 cdef function nupp_core_code(operation: uint64, code: uint64, bytes: uint64): uint64
+cdef function memcpy(borrows target: voidptr, borrows source: voidptr, count: uint64): voidptr
 
 -- nupp_core_code's operations (`enum codeoperation` in main.c).
 const MAP = 0
@@ -73,26 +76,13 @@ local function load(at: integer): integer
     return nupp_core_code(LOAD, at, 8) as integer
 end
 
--- The `count` words at `at` as a string of bytes.
+-- Copies a held function's immutable bytecode before the worker can see it.
 local function bytes(at: integer, count: integer): string
-    local parts: {string} = {}
-    for i = 0, count - 1 do
-        local word = load(at + i * 8)
-        parts[
-            i + 1
-        ] = string.char(
-            word & 255,
-            (word >> 8) & 255,
-            (word >> 16) & 255,
-            (word >> 24) & 255,
-            (word >> 32) & 255,
-            (word >> 40) & 255,
-            (word >> 48) & 255,
-            (word >> 56) & 255
-        )
-    end
+    local target: any = storage.allocateBytes(count)
+    local source: any = at
+    memcpy(target, source, count as uint64)
 
-    return table.concat(parts)
+    return storage.string(target, count)
 end
 
 -- The signed displacement in the second word of instruction `i` of `code`.
@@ -227,7 +217,7 @@ export function open(kit: any): any
         service.unitModule(name as string)
     end
 
-    return {kit = kit, compiled = 0, compiles = {}, refusals = {}}
+    return {kit = kit, compiled = 0, compiles = {}, refusals = {}, pending = nil, held = {}, staged = {}, next = 1}
 end
 
 --- Whether the bridge publishes code at all: false under the no-JIT gate.
@@ -251,9 +241,9 @@ local function fill(emitted: any, at: integer, size: number, symbols: {[string]:
     end
 end
 
--- Answers request `record`: the address of the pages its loop's code is in,
--- their bytes and what `compile` made, or nil and why it is refused.
-local function answer(kit: any, record: integer): (integer?, any, any)
+-- Copies the bytecode while its owner holds the closure. The runtime base
+-- remains on this task: the worker receives just the bytecode and indices.
+local function snapshot(kit: any, record: integer): (any, any)
     local fields = kit.record
     local pc = load(record + (fields.pc as integer))
     local code = load(record + (fields.code as integer))
@@ -262,15 +252,19 @@ local function answer(kit: any, record: integer): (integer?, any, any)
     if pc < code or (pc - code) % INSTRUCTION_BYTES ~= 0 or count <= 0 then
         return nil, "the request names no instruction"
     end
-    local made, why = compile(kit, bytes(code, count * 2), count, (pc - code) // INSTRUCTION_BYTES)
-    if made == nil then
-        return nil, why
-    end
-    local emitted = made.code
-    -- The runtime's code is where its handlers are: the dispatch table holds
-    -- the anchor's address.
     local table = load(context + (kit.dispatch as integer))
     local base = load(table + (kit.anchor.opcode as integer) * 8) - (kit.anchor.offset as integer)
+
+    return {
+        code = bytes(code, count * INSTRUCTION_BYTES),
+        count = count,
+        header = (pc - code) // INSTRUCTION_BYTES
+    }, base
+end
+
+-- Maps and fills code in the requesting thread at the addresses of that
+-- thread's runtime. A worker's response has no mapped pages or addresses.
+local function place(kit: any, emitted: any, base: integer): (integer?, any)
     local symbols: {[string]: integer} = {}
     local callees = 0
     for _, call in ipairs(emitted.calls) do
@@ -292,7 +286,107 @@ local function answer(kit: any, record: integer): (integer?, any, any)
         error(problem, 0)
     end
 
-    return at, size, made
+    return at, size
+end
+
+local function refuseRecord(state: any, record: integer, reason: string): nil
+    state.refusals[#state.refusals + 1] = reason
+    nupp_core_code(STORE64, record + (state.kit.record.answer as integer), state.kit.refused)
+end
+
+local function publish(state: any, record: integer, base: integer, made: any): nil
+    local kit = state.kit
+    local ok, at, size = pcall(place, kit, made.code, base)
+    if not ok or at == nil then
+        refuseRecord(state, record, tostring(ok and size or at))
+        return
+    end
+    if nupp_core_code(STORE64, record + (kit.record.answerBytes as integer), size) ~= 1
+        or nupp_core_code(STORE64, record + (kit.record.answer as integer), at) ~= 1
+    then
+        -- The record never names the pages, so nothing else frees them.
+        nupp_core_code(FREE, at, size)
+        refuseRecord(state, record, "the bridge refused the answer")
+        return
+    end
+    state.compiled = state.compiled + 1
+    state.compiles[#state.compiles + 1] = made
+end
+
+-- The synchronous reference for the benchmark. Both paths use the same
+-- lowering, placement, and refusal policy.
+local function synchronous(state: any, record: integer): nil
+    local request, base = snapshot(state.kit, record)
+    if request == nil then
+        refuseRecord(state, record, base as string)
+        return
+    end
+    local made, why = compile(state.kit, request.code, request.count, request.header)
+    if made == nil then
+        refuseRecord(state, record, why as string)
+        return
+    end
+    publish(state, record, base as integer, made)
+end
+
+--- Offers one staged request without waiting for compilation or channel space.
+export function schedule(state: any, borrows output: coroutine.Sender<string>): boolean
+    local request = state.staged[state.next]
+    if request == nil or state.pending ~= nil then
+        return false
+    end
+    state.next = state.next + 1
+    local began = os.monotonic()
+    local status = output:trysend(request.text)
+    if status == "sent" then
+        state.pending = request
+    else
+        refuseRecord(state, request.record, "the background compiler cannot take the request")
+    end
+    state.held[#state.held + 1] = request.held + os.monotonic() - began
+
+    return true
+end
+
+--- Publishes a response if the worker has one. An empty channel leaves the
+--- request pending and lets the task continue to interpret it.
+export function receive(state: any, borrows input: coroutine.Receiver<string>): nil
+    local pending = state.pending
+    if pending == nil then
+        return
+    end
+    local kind, text = input:tryreceive()
+    if kind == "empty" then
+        return
+    end
+    state.pending = nil
+    if text == nil then
+        refuseRecord(state, pending.record, "the background compiler stopped")
+        return
+    end
+    local response = background.decode(text)
+    if response.made == nil then
+        refuseRecord(state, pending.record, response.reason)
+        return
+    end
+    publish(state, pending.record, pending.base, response.made)
+end
+
+--- Releases the requesting runtime's hold if the service scope ends before
+--- a response is read. The worker has a copy of the code and can finish.
+export function abandon(state: any): nil
+    local answer = state.kit.record.answer as integer
+    local refused = state.kit.refused
+    local pending = state.pending
+    if pending ~= nil then
+        nupp_core_code(STORE64, pending.record + answer, refused)
+        state.pending = nil
+    end
+    for i = state.next, #state.staged do
+        nupp_core_code(STORE64, state.staged[i].record + answer, refused)
+    end
+    state.staged = {}
+    state.next = 1
 end
 
 -- Every request queued for this program now, oldest first.
@@ -309,31 +403,43 @@ local function queued(): {integer}
     return records
 end
 
+--- Captures the current requests before the task resumes its workload.
+--- Work that gets hot while scheduling or publishing stays in the next batch.
+export function stage(state: any): integer
+    assert(state.pending == nil and state.next > #state.staged, "tierup: the previous batch is still active")
+    local began = os.monotonic()
+    local records = queued()
+    local takeTime = os.monotonic() - began
+    local staged = {}
+    for i, record in ipairs(records) do
+        began = os.monotonic()
+        -- Count the entire queue drain against its first request.
+        local queueMs = i == 1 and takeTime or 0
+        local ok, request, base = pcall(snapshot, state.kit, record)
+        if not ok or request == nil then
+            refuseRecord(state, record, tostring(ok and base or request))
+            state.held[#state.held + 1] = queueMs + os.monotonic() - began
+        else
+            local text = background.tierRequest(request.header, request.code)
+            staged[#staged + 1] = {record = record, base = base, text = text, held = queueMs + os.monotonic() - began}
+        end
+    end
+    state.staged, state.next = staged, 1
+
+    return #records
+end
+
 --- Answers every request queued for this program when it is called, with
 --- `state`, which `open` made: code for the loops it compiles, a refusal
 --- for the others. A request made while it compiles, by the compiler's own
 --- loops for one, waits for the next call. Answers how many requests it
 --- took.
 export function poll(state: any): integer
-    local kit = state.kit
     local records = queued()
     for _, record in ipairs(records) do
-        local ok, at, size, made = pcall(answer, kit, record)
-        if ok and at ~= nil then
-            if nupp_core_code(STORE64, record + (kit.record.answerBytes as integer), size) == 1
-                and nupp_core_code(STORE64, record + (kit.record.answer as integer), at) == 1
-            then
-                state.compiled = state.compiled + 1
-                state.compiles[#state.compiles + 1] = made
-            else
-                -- The record never names the pages, so nothing else frees them.
-                nupp_core_code(FREE, at, size)
-                state.refusals[#state.refusals + 1] = "the bridge refused the answer"
-            end
-        else
-            -- `at` is the error when `answer` raised, `size` why it refused.
-            state.refusals[#state.refusals + 1] = tostring(ok and size or at)
-            nupp_core_code(STORE64, record + (kit.record.answer as integer), kit.refused)
+        local ok, problem = pcall(synchronous, state, record)
+        if not ok then
+            refuseRecord(state, record, tostring(problem))
         end
     end
 
