@@ -8,7 +8,7 @@ projected: true
 ## Design
 
 The JIT and ahead-of-time guest code run what the
-[graph stage](graph-stage.md#design) compiles. Their design is in the
+[graph stage](../../done/compiler/graph-stage.md#design) compiles. Their design is in the
 [partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#performance-goals):
 the performance goals, what the JIT speculates on, and Decisions 10 to 16.
 

@@ -291,7 +291,7 @@ writers: guest code in its bundle (`guest-aot`) and
 the runtime as assembler data (`owned-runtime`), tracked in
 [compiled-tiers](../../../todo/compiler/compiled-tiers.md#tasks) and
 [owned-runtime](../../../todo/compiler/owned-runtime.md#tasks). The live
-work is E5, pulled by the [graph stage](../../../todo/compiler/graph-stage.md#tasks).
+work is E5, pulled by the [graph stage](../../../done/compiler/graph-stage.md#tasks).
 E4 is `owned-x86-64` in
 [owned-backend-x86-64](../../../todo/compiler/owned-backend-x86-64.md#tasks),
 and E6 is `graph-vectorize`, `vector-x86-64`, `vector-loop-shapes` and
