@@ -19,6 +19,7 @@ const CLOSED = 8
 const OWNED = 16
 const REBUILT = 32
 const REFUSED = 64
+const STATE = 128
 
 local PAYLOAD = string.rep("x", 20)
 
@@ -43,6 +44,9 @@ local function body(): integer
     gone:close()
     assert(refusing:trysend("dropped") == "closed")
     local before = handle(sender)
+    -- A frame of the channel provider holds an endpoint's state as a local:
+    -- the copy's must be the copy's endpoint's, not the original's.
+    local state = sender._state
     coroutine.yield()
 
     local found: integer = 0
@@ -75,6 +79,9 @@ local function body(): integer
     if refusing:trysend("dropped") == "closed" then
         found = found | REFUSED
     end
+    if rawequal(state, sender._state) then
+        found = found | STATE
+    end
     if handle(sender) ~= before then
         found = found | REBUILT
     end
@@ -96,7 +103,7 @@ local function finish(thread: thread): integer
     return value as integer
 end
 
-const SAME = ORDER | COUNT | BYTES | CLOSED | OWNED | REFUSED
+const SAME = ORDER | COUNT | BYTES | CLOSED | OWNED | REFUSED | STATE
 local original = coroutine.create(body)
 assert(coroutine.resume(original))
 local copy = coresnapshot.loadThread(coresnapshot.saveThread(original))

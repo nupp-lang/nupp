@@ -482,15 +482,23 @@ do
     progress.ready = false
     local thread = coroutine.create(nestedMain)
     assert(drive(thread, true) == nil)
-    local saved, problem = pcall(snapshot.saveThread, thread)
     -- Where there is a wake descriptor (not Windows), the task's wait parks
     -- inside one slice and the checkpoint is refused for it. On Windows the
-    -- wait polls on a timer, its slices end, and the worker answers: the
-    -- checkpoint is taken or refused for that timer. Either way it returns,
-    -- and the worker goes on.
-    local refused = not saved and tostring(problem):find("waits inside a task of its own", 1, true) ~= nil
-    local answered = refused or package.config:sub(1, 1) == "\\"
-    print("nested", answered, drive(thread, false))
+    -- wait polls on a timer, its slices end, and the worker answers the
+    -- pause: the worker's frame, inside the scheduler's poll, is refused.
+    local refusal = package.config:sub(1, 1) == "\\"
+        and "a coroutine frame waits on a call a checkpoint cannot resume"
+        or "waits inside a task of its own"
+    -- A second checkpoint, at once, finds the worker still holding the
+    -- first's pause and resume, and is refused too.
+    local refusals: integer = 0
+    for _ = 1, 2 do
+        local saved, problem = pcall(snapshot.saveThread, thread)
+        if not saved and tostring(problem):find(refusal, 1, true) ~= nil then
+            refusals += 1
+        end
+    end
+    print("nested", refusals, drive(thread, false))
 end
 
 local function main(): string
@@ -549,7 +557,10 @@ local function main(): string
         answer = table.concat({
             tostring(k1), tostring(v1), tostring(k2), tostring(v2), tostring(k3),
             tostring(k4), tostring(v4), tostring(waiting:await()), spinning:status(),
-            tostring(stopped), tostring(settled), tostring(problem), tostring(spin),
+            tostring(stopped), tostring(settled), tostring(problem),
+            -- The worker itself was stopped, not ended by a failure.
+            tostring(tostring(held.ending):find("was cancelled", 1, true) ~= nil),
+            tostring(spin),
             tostring(sending:await()), tostring(taking:await()), tostring(moved)
         }, " ")
     end
@@ -573,8 +584,8 @@ assert(not lanes.inworker())
     local bounded = package.config:sub(1, 1) == "/" and "perl -e 'alarm 120; exec @ARGV' " .. EXECUTABLE or EXECUTABLE
     local output, ranOk = run(dir, bounded)
     local cancelled = "nupp: worker task was cancelled: checkpoint test"
-    local same = "value 10 value 20 empty value 21 7 cancelled true false " .. cancelled .. " 59998 1 235 "
-    local expected = "unrelated\ttrue\ttrue\t4\nnested\ttrue\t5\n" .. same .. "false\n" .. same .. "true\n"
+    local same = "value 10 value 20 empty value 21 7 cancelled true false " .. cancelled .. " true 59998 1 235 "
+    local expected = "unrelated\ttrue\ttrue\t4\nnested\t2\t5\n" .. same .. "false\n" .. same .. "true\n"
     assert(ranOk and output == expected, "a restored copy's dedicated workers go on as the original's do: " .. output)
     os.execute("rm -rf '" .. dir .. "'")
 end

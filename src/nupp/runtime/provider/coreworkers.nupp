@@ -69,6 +69,9 @@ local function finish(task: any): nil
             break
         end
     end
+    -- What the worker itself ended with, which a task asked to stop does
+    -- not report: its failure, or nil.
+    task.ending = outcome.failure
     if task.requested then
         task.state = "cancelled"
         task.problem = task.cancelled
@@ -484,7 +487,15 @@ local function ask(task: any, command: any): (any, string?)
     local link = task.link
     commandNumber += 1
     command.number = commandNumber
-    if link == nil or link.commands:trysend(command) ~= "sent" then
+    if link == nil then
+        return nil, "ended"
+    end
+    local sent = link.commands:trysend(command)
+    if sent == "full" then
+        -- A pause given up on, and the resume after it, wait for the end
+        -- of the worker's slice.
+        return nil, "busy"
+    elseif sent ~= "sent" then
         return nil, "ended"
     end
     local deadline = (taskcalls.now() as number) + ANSWER_MS
@@ -559,10 +570,13 @@ export function pauseAll(tasks: {any}): nil
         local answer, why = ask(task, {kind = "pause"})
         if answer ~= nil then
             paused[#paused + 1] = task
-        elseif why == "late" then
+        elseif why == "late" or why == "busy" then
             -- The resume waits behind the pause, which the worker takes
-            -- once it reaches the end of its slice.
-            task.link.commands:trysend({kind = "resume"})
+            -- once it reaches the end of its slice. A busy worker still
+            -- holds the pair an earlier checkpoint left.
+            if why == "late" then
+                task.link.commands:trysend({kind = "resume"})
+            end
             resumeAll()
             error(
                 (
