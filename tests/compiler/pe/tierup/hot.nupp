@@ -11,6 +11,7 @@ module nupp.core.petieruphot
 -- result, so the two ways agree when their answers do, and each run after
 -- the first must repeat the first.
 local background = require("nupp.compiler.pe.background")
+local backgroundservice = require("nupp.compiler.pe.backgroundservice")
 local tierup = require("nupp.compiler.pe.tierup")
 
 local function integers(n: integer): number
@@ -211,49 +212,118 @@ local function fold(sum: integer, value: number): integer
     return (sum * 31 + whole) % 2147483647
 end
 
-local state = kit()
-local sum: integer = 7
-local repeated: integer = 0
-for index, program in ipairs(PROGRAMS) do
-    local run = program[2] as function(integer): number
-    if state ~= nil then
-        -- What got hot before this program, the compiler's own loops
-        -- among it, stays interpreted.
-        tierup.refuse(state)
-    end
-    local first = run(program[3] as integer)
-    if state ~= nil then
-        local before = state.compiled as integer
-        local refusals = #state.refusals
-        local asked = tierup.poll(state)
-        io.stderr:write(
-            "tierup loops of ",
-            program[1] as string,
-            " ",
-            tostring(state.compiled - before),
-            " of ",
-            tostring(asked),
-            "\n"
-        )
-        for at = refusals + 1, #state.refusals do
-            io.stderr:write("tierup refused in ", program[1] as string, ": ", state.refusals[at] as string, "\n")
+local function checkStagingCallback(state: any): nil
+    local competing = tierup.open(state.kit)
+    local entered = false
+    rawset(state, "takeTime", nil)
+    setmetatable(state, {
+        __newindex = function(target: any, key: string, value: any): nil
+            rawset(target, key, value)
+            if key == "takeTime" then
+                entered = true
+                tierup.abandon(target)
+                assert(not pcall(tierup.stage, target), "a callback reentered its own staging operation")
+                assert(not pcall(tierup.stage, competing), "a callback replaced the compiler state")
+            end
         end
-    end
-    local second = run(program[3] as integer)
-    local third = run(program[3] as integer)
-    local other = run(program[4] as integer)
-    if first == second and first == third then
-        repeated = repeated + 1
-    else
-        io.stderr:write("tierup program ", tostring(index), " changed its answer\n")
-    end
-    sum = fold(fold(sum, first), other)
-end
-if state ~= nil then
-    io.stderr:write("tierup compiled ", tostring(state.compiled), "\n")
-    for _, why in ipairs(state.refusals) do
-        io.stderr:write("tierup refused: ", why as string, "\n")
-    end
+    })
+    assert(tierup.stage(state) == 0 and entered, "staging did not finish the callback's abandonment")
+    setmetatable(state, nil)
+    tierup.stage(competing)
+    tierup.abandon(competing)
 end
 
-export = sum * 16 + repeated
+local function programs(
+    state: any,
+    borrows requests: coroutine.Sender<string>?,
+    borrows responses: coroutine.Receiver<string>?
+): integer
+    local sum: integer = 7
+    local repeated: integer = 0
+    local worked: integer = 0
+    for index, program in ipairs(PROGRAMS) do
+        local run = program[2] as function(integer): number
+        if state ~= nil then
+            -- What got hot before this program, the compiler's own loops
+            -- among it, stays interpreted.
+            tierup.refuse(state)
+        end
+        local first = run(program[3] as integer)
+        if state ~= nil and requests ~= nil and responses ~= nil then
+            local before = state.compiled as integer
+            local refusals = #state.refusals
+            local asked = tierup.stage(state)
+            local expected = run(program[4] as integer)
+            while tierup.schedule(state, requests) do
+                if index == 1 and state.pending ~= nil then
+                    local competing = tierup.open(state.kit)
+                    local staged, reason = pcall(tierup.stage, competing)
+                    assert(
+                        not staged and string.find(tostring(reason), "previous batch is still active", 1, true) ~= nil,
+                        "another compiler state took requests during an active batch"
+                    )
+                    assert(tierup.refuse(competing) == 0, "a second compiler state took records to refuse")
+                end
+                while state.pending ~= nil do
+                    -- Keep interpreting the workload while its compiler runs.
+                    local during = run(program[4] as integer)
+                    assert(during == expected, "tier-up changed the running workload")
+                    worked = worked + 1
+                    tierup.receive(state, responses)
+                end
+            end
+            io.stderr:write(
+                "tierup loops of ",
+                program[1] as string,
+                " ",
+                tostring(state.compiled - before),
+                " of ",
+                tostring(asked),
+                "\n"
+            )
+            for at = refusals + 1, #state.refusals do
+                io.stderr:write("tierup refused in ", program[1] as string, ": ", state.refusals[at] as string, "\n")
+            end
+        end
+        local second = run(program[3] as integer)
+        local third = run(program[3] as integer)
+        local other = run(program[4] as integer)
+        if first == second and first == third then
+            repeated = repeated + 1
+        else
+            io.stderr:write("tierup program ", tostring(index), " changed its answer\n")
+        end
+        sum = fold(fold(sum, first), other)
+    end
+    if state ~= nil then
+        io.stderr:write("tierup compiled ", tostring(state.compiled), "\n")
+        io.stderr:write("tierup concurrent work ", tostring(worked), "\n")
+        for _, held in ipairs(state.held) do
+            io.stderr:write(("tierup schedule %.6f\n"):format(held))
+        end
+        for _, made in ipairs(state.compiles) do
+            io.stderr:write(("tierup code words %d\n"):format(#made.code.words))
+        end
+        for _, why in ipairs(state.refusals) do
+            io.stderr:write("tierup refused: ", why as string, "\n")
+        end
+    end
+
+    return sum * 16 + repeated
+end
+
+local state = kit()
+local result: integer = 0
+if state ~= nil then
+    backgroundservice.tierup(state, function(
+        borrows requests: coroutine.Sender<string>,
+        borrows responses: coroutine.Receiver<string>
+    ): nil
+        checkStagingCallback(state)
+        result = programs(state, requests, responses)
+    end)
+else
+    result = programs(state, nil, nil)
+end
+
+export = result

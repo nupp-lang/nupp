@@ -72,8 +72,8 @@ graph TD
     - Register allocation (`nupp.compiler.s0.allocate`) takes time about linear in the size of the code it allocates, which a table of allocation time against instruction count in `bench/jit/results.md` shows, and on the `toggle`, `moves`, `branchy`, `sum`, `narrow` and `floats` loops another pass takes the longest.
     - Each loop's compiled code runs no slower than before the change, and `nupp fixpoint` stays byte-identical.
     - Tests of the allocator are direct in-process calls.
-- [ ] `graph-background-jit` Compile hot functions in the background (**PHASE**)
-  - [ ] `background-jit` Compile hot functions in the background
+- [x] `graph-background-jit` Compile hot functions in the background (**PHASE**)
+  - [x] `background-jit` Compile hot functions in the background
     - Depends on spec: `graph-stage`
     - Validate publication. Measure scheduling cost and generated code separately.
     - A test compiles hot functions off the running task, publishes them while the program runs, and the program's results match the no-JIT run.

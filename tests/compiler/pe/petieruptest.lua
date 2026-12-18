@@ -4,9 +4,10 @@
 -- (tests/compiler/pe/tierup/hot.nupp, nupp.compiler.pe.tierup) runs on the
 -- bridge as the bundle runtime builds it. With NUPP_CORE_JIT=1 the back
 -- edges of its loops count per header (nupp.runtime.core.tiering), a hot
--- header queues a request, the program's own compiler answers it with
--- graph-stage code lowered by the owned backend, and the header's next back
--- edge publishes that code and enters it. Every loop answers what the
+-- header queues a request to the program's compile worker. The program
+-- keeps running while the worker produces graph-stage code with the owned
+-- backend. The header's next back edge publishes the answer and enters it.
+-- Every loop answers what the
 -- interpreter answers for it, a loop the compiler has no graph for is
 -- refused and stays interpreted, a loop in a function a loaded chunk made
 -- never asks, and without the variable nothing is asked for and nothing
@@ -15,8 +16,9 @@
 -- `NUPP_PE_MEASURE=1 ./bin/nupp test petieruptest` also times the loops of
 -- tests/compiler/pe/tierup/measure.nupp both ways, with each compile's
 -- time by pass and the allocator's time against code size, and writes
--- build/pe-tierup-measure.md (bench/jit/results.md records it). Run it
--- alone on a quiet machine.
+-- build/pe-tierup-measure.md. It writes the background scheduling samples
+-- and emitted word counts to build/pe-tierup-background.txt. Run it alone
+-- on a quiet machine (bench/jit/results.md records the measurements).
 local test = require("assert")
 local paths = require("helpers.paths")
 local fs = require("nupp.compiler.fs")
@@ -349,12 +351,31 @@ local function run(tool, dir, jit, options)
         loops[name], asked[name] = tonumber(count), tonumber(of)
     end
 
+    local scheduling, words = {}, {}
+    for sample in text:gmatch("tierup schedule ([%d.]+)") do
+        scheduling[#scheduling + 1] = assert(tonumber(sample))
+    end
+    for size in text:gmatch("tierup code words (%d+)") do
+        words[#words + 1] = assert(tonumber(size))
+    end
+    -- The joined worker prints its counters before the guest's last summary.
+    local compiled, entered
+    for count in text:gmatch("gc jitcode (%d+)") do
+        compiled = tonumber(count)
+    end
+    for count in text:gmatch("gc jitenter (%d+)") do
+        entered = tonumber(count)
+    end
+
     return {
         status = status,
         result = result,
         text = text,
-        compiled = tonumber(text:match("gc jitcode (%d+)")),
-        entered = tonumber(text:match("gc jitenter (%d+)")),
+        concurrent = tonumber(text:match("tierup concurrent work (%d+)")),
+        scheduling = scheduling,
+        words = words,
+        compiled = compiled,
+        entered = entered,
         answered = tonumber(text:match("tierup compiled (%d+)")),
         refusals = refusals,
         loops = loops,
@@ -688,6 +709,23 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
     test.eq(tiered.result & 15, 13, "every tiered loop repeats itself: " .. tiered.text)
     test.eq(interpreted.compiled, nil, "nothing counts without NUPP_CORE_JIT=1")
     test.eq(interpreted.answered, nil, "nothing is asked for without NUPP_CORE_JIT=1")
+    test.eq(interpreted.concurrent, nil, "the compile worker stays off without NUPP_CORE_JIT=1")
+    test((tiered.concurrent or 0) > 0, "the workload continues while compilation is pending")
+    test(#tiered.scheduling > 0, "scheduling reports its own elapsed time")
+    test.eq(#tiered.words, tiered.answered, "every published response reports its generated size")
+    if os.getenv("NUPP_PE_MEASURE") == "1" then
+        local samples, sizes = {}, {}
+        for i, duration in ipairs(tiered.scheduling) do
+            samples[i] = ("%.6f"):format(duration)
+        end
+        for i, words in ipairs(tiered.words) do
+            sizes[i] = tostring(words)
+        end
+        write(
+            paths.root .. "/build/pe-tierup-background.txt",
+            table.concat(samples, " ") .. "\n" .. table.concat(sizes, " ") .. "\n"
+        )
+    end
     -- The programs whose loops are of opcodes the kit has graphs for get
     -- code; the others leave the kit on every turn or at the header, and
     -- `loaded`'s loop, which a loaded chunk made, never asks.

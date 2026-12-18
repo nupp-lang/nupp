@@ -406,3 +406,51 @@ measured wall medians, the savings recover compile CPU time after about
 | lower | 12.79 | 547.04 | 11.82 | 16.44 | 27.77 |
 | allocate | 37.13 | 46.39 | 41.86 | 38.31 | 41.51 |
 | select | 6.96 | 5.10 | 5.60 | 5.81 | 5.68 |
+
+## Background loop compilation
+
+On December 18, 2026, an Apple M5 Pro ran `petieruptest` on macOS and in a
+Linux ARM64 VM. Each platform reused its guest bundle and kit across pairs
+of interpreter and tier-up runs. The pairs alternated run order. Only tiered
+runs set `NUPP_CORE_JIT=1`. Every run returned checksum
+`9223090583261377789`. Each tiered run published eight loops, entered them
+over 2.1 million times, and checked about one million workload results while
+replies were pending.
+
+The running task timed the queue drain, bytecode snapshot, request encoding,
+and nonblocking send on its monotonic clock. The queue drain was charged to
+the batch's first request. Each request copies its bytecode when the worker
+can take it. The task defers automatic collection during the drain and the
+handoff and restores its previous collection mode before returning to the
+workload. The scheduling timer includes that work. Worker startup,
+compilation, and publication were outside the timer.
+
+| Platform | Pairs | Requests | Median scheduling (µs) | Max scheduling (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| macOS ARM64 | 8 | 120 | 39.687 | 64.417 |
+| Linux ARM64 VM | 4 | 60 | 52.211 | 89.316 |
+
+The macOS bundle and kit digests begin `da4ee94c6e18` and `5596dc70463c`.
+The Linux digests begin `4b12a2db9d3d` and `bfad5d268f3e`. Every request in
+both series finished in under 100 µs. The macOS and Linux correctness tests
+recorded maxima of 63.375 and 76.028 µs.
+
+An instrumented macOS run before the fix found a 463.376 µs handoff whose
+thread used about 463 µs of CPU time as the live heap fell by about 1.46 MiB.
+Twelve alternating pairs of the same instrumented bundle compared collection
+policies during the handoff. The largest sample with collection deferred was
+91.792 µs, with every checksum and generated word count matching.
+
+The worker emitted the same ARM64 word counts on all tiered runs. These
+counts describe generated code before executable-page padding.
+
+| Published loop | ARM64 words |
+| --- | ---: |
+| `integers` | 739 |
+| `floats` | 1,165 |
+| `branches` | 2,707 |
+| `nested`, first published | 334 |
+| `nested`, second published | 354 |
+| `early` | 549 |
+| `texts` | 1,518 |
+| `counted` | 1,620 |

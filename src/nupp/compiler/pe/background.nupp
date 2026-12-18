@@ -161,6 +161,17 @@ export function request(
     })
 end
 
+--- The hot loop's header and its function's immutable bytecode.
+export function tierRequest(header: integer, code: string): string
+    return string.char(header & 255, (header >> 8) & 255, (header >> 16) & 255, (header >> 24) & 255) .. code
+end
+
+--- Reads the work submitted by `tierRequest`.
+export function tierInput(text: string): (integer, string)
+    local a, b, c, d = string.byte(text, 1, 4)
+    return a | (b << 8) | (c << 16) | (d << 24), text:sub(5)
+end
+
 -- The handler graphs this state was sent, by key.
 local kept: {[string]: any} = {}
 
