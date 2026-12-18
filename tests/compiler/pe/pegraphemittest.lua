@@ -164,6 +164,37 @@ block0(v0:i64):
     test(not emitted:find("\x0f\x7e", 1, true), "the integer bitcast stays in the integer bank")
 end
 
+function M.anX64BranchKeepsComparisonResultsOnlyWhenTheyAreUsed()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local functions = reader.read(
+        [[
+function %single(i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64):
+    v2 = icmp eq v0, v1
+    brif v2, block1(v0), block2(v1)
+block1(v3:i64):
+    return v3
+block2(v4:i64):
+    return v4
+}
+function %shared(i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64):
+    v2 = icmp eq v0, v1
+    brif v2, block1(v2), block2(v1)
+block1(v3:i8):
+    v5 = uextend.i64 v3
+    return v5
+block2(v4:i64):
+    return v4
+}
+]]
+    )
+    local materialize = "\x0f\x94"
+    test(not selector.run(functions[1], true).bytes:find(materialize, 1, true), "the branch can use the flags")
+    test(selector.run(functions[2], true).bytes:find(materialize, 1, true), "the edge still needs the boolean")
+end
+
 function M.theSameGraphAndTargetEmitTheSameCode()
     local g = handler()
     local first, second = graphstage.emit(g, TARGET), graphstage.emit(g, TARGET)
