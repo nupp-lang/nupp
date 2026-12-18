@@ -324,10 +324,19 @@ export function select(
         if handler ~= nil and canFold then
             codes[name] = selectHandler(item, handler, resolved, bound, mode, decisions)
         else
-            if canFold then
-                graphstage.foldUnit(item.graph)
-            end
-            local result = sink.compilerGraph(item.graph, handler or item.owner.name, item.owner, resolved, bound)
+            local specialize = canFold and function(g: any, resolve: any): nil
+                graphstage.inlineUnit(g, resolve, decisions)
+                graphstage.foldUnit(g)
+            end or nil
+            local result = sink.compilerGraph(
+                item.graph,
+                handler or item.owner.name,
+                item.owner,
+                resolved,
+                bound,
+                nil,
+                specialize
+            )
             codes[name] = selectCode(result, mode)
         end
         if cacheDirectory then

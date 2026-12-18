@@ -93,6 +93,43 @@ function M.handlerKeepsCallsToLeavesWithLocalStorage()
     graph.verify(caller)
 end
 
+function M.scalarRuntimeCallsReuseTheSpecializedLeaf()
+    local cache = require("nupp.compiler.pe.cache")
+    local service = require("nupp.compiler.vm.nativeservice")
+    local units = require("nupp.compiler.pe.units")
+    local native = require("nupp.compiler.vm.nativegraph")
+    local sink = require("nupp.compiler.s0.nativegraph")
+    local module = "nupp.runtime.core.coreintegers"
+    local build = service.buildUnits(
+        {{moduleName = module, path = paths.root .. "/src/nupp/runtime/core/coreintegers.nupp"}},
+        {{module, "arithmetic"}}
+    )
+
+    local function lowered(name)
+        local owner = assert(build.session.module(module).functions[name])
+        owner.nativeABI = "leaf"
+        return {owner = owner, graph = units.graph(owner, service.options(build.catalog, owner), native)}
+    end
+
+    local callee = module .. ".modulo"
+    local resolved = {[callee] = lowered("modulo")}
+    local decisions = graphstage.unitCache()
+    for _ = 1, 2 do
+        local caller = lowered("arithmetic")
+        local compiled = sink.compilerGraph(caller.graph, "arithmetic", caller.owner, resolved, nil, nil, function(
+            g,
+            resolve
+        )
+            test.eq(graphstage.inlineUnit(g, resolve, decisions), 1)
+            graphstage.foldUnit(g)
+        end)
+        test.eq(compiled.callees[callee], nil)
+    end
+    local counts = cache.stats(decisions)
+    test.eq(counts.misses, 1)
+    test.eq(counts.hits, 1)
+end
+
 -- A leaf graph of the handler's six parameters, the fifth the context,
 -- and what builds it: `emit`, `literal`, `load` and `store` of a context
 -- word, `block` of as many parameters (of `kind`, an integer otherwise),
@@ -472,13 +509,13 @@ local function calling(effects, reread)
     local callee = {abi = "leaf", moduleName = "m", name = "f", params = {"voidptr"}, result = "uint64"}
     local entry = make.block(0)
     local slot = make.literal(entry, 1)
-    local written = make.literal(entry, 7)
+    local written = make.emit(entry, "NativeConstant", {"7"}, "uint64")
     make.emit(entry, "FrameSlotWrite", {6, 2, slot, written, write})
     make.emit(entry, "NativeLeafCall", {callee, 5}, "uint64")
     make.answer(entry, make.emit(entry, "FrameSlotRead", {6, 2, slot, read}, "uint64"))
     make.g.effects, make.g.reread = effects, reread
 
-    return make.g, entry, written
+    return make.g, entry
 end
 
 -- Where `op` is first in `b`, or nil.
@@ -511,14 +548,16 @@ function M.test_promote_reads_a_slot_again_after_a_call_that_may_write_it()
 
     -- A call that only reads, and is not handed the frame, leaves the
     -- window as it was: the value written is the slot's.
-    local kept, keptEntry, keptWritten = calling({["m.f"] = "reads"}, true)
+    local kept, keptEntry = calling({["m.f"] = "reads"}, true)
     graphstage.promote(kept)
-    test.eq(keptEntry.term.value, keptWritten, "a reading call carries the value past")
+    local keptWrite = assert(first(keptEntry, "FrameSlotWrite"))
+    test.eq(keptEntry.term.value, keptEntry.args[keptWrite][4], "a reading call carries the value past")
 
     -- A graph that does not ask takes the call to leave the window alone.
-    local trusted, trustedEntry, trustedWritten = calling(nil, false)
+    local trusted, trustedEntry = calling(nil, false)
     graphstage.promote(trusted)
-    test.eq(trustedEntry.term.value, trustedWritten, "a trusted call carries the value past")
+    local trustedWrite = assert(first(trustedEntry, "FrameSlotWrite"))
+    test.eq(trustedEntry.term.value, trustedEntry.args[trustedWrite][4], "a trusted call carries the value past")
 end
 
 return M

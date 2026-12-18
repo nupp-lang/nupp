@@ -32,15 +32,15 @@ which holds for the handlers' `charge`, `fail`, `cellHeader` and
 `backEdge`: a compile of opcodes whose calls nobody has held to that asks
 for the reads.
 
-What the prototype leaves out: a graph has one entry, the instruction
-`options.entry` names, so a function entered at several has a graph for each;
-no builder, policy or cache; and no value is kept out of the window across a
-safepoint, which a recovery record would allow.
+A composed graph has one entry, the instruction `options.entry` names, so
+a function entered at several has a graph for each. Every recoverable
+value is in the window at a safepoint.
 ]]
 module nupp.compiler.pe.graphstage
 
 local allocate = require("nupp.compiler.s0.allocate")
 local arm = require("nupp.compiler.s0.arm64")
+local builder = require("nupp.compiler.pe.builder")
 local cache = require("nupp.compiler.pe.cache")
 local graph = require("nupp.compiler.vm.graph")
 local graphcommon = require("nupp.compiler.pe.graphcommon")
@@ -232,22 +232,18 @@ export function promote(g: any): boolean
             end
         end
     end
-    -- Every block but the entry takes each slot's value as a parameter.
-    local slotParams: any = {}
-    for bi, b in ipairs(g.blocks) do
-        if bi > 1 then
-            slotParams[bi] = {}
-            for _, slot in ipairs(slots) do
-                local id = graph.nativeValue(g, readContract.kind)
-                b.params[#b.params + 1] = id
-                slotParams[bi][slot] = id
-            end
-        end
+    local window = builder.extendNative(g)
+
+    local function readWindowSlot(slot: integer): nil
+        local index = builder.emit(window, "NativeConstant", {tostring(slot)}, "int64")
+        local value = builder.emit(window, "FrameSlotRead", {frame, WINDOW, index, readContract}, readContract.kind)
+        builder.write(window, slot, value)
     end
+
     for bi, b in ipairs(g.blocks) do
-        local ops, dsts, argss = b.op, b.dst, b.args
+        builder.selectBlock(window, bi)
+        local ops, dsts, argss, positions, certificates = b.op, b.dst, b.args, b.pos, b.cert
         b.op, b.dst, b.args, b.pos, b.cert = {}, {}, {}, {}, {}
-        local current: any = {}
         local alias: any = {}
 
         local function resolve(v: integer): integer
@@ -256,21 +252,22 @@ export function promote(g: any): boolean
 
         if bi == 1 then
             for _, slot in ipairs(slots) do
-                local index = constant(g, b, slot, "int64")
-                local id = graph.nativeValue(g, readContract.kind)
-                append(b, "FrameSlotRead", id, {frame, WINDOW, index, readContract})
-                current[slot] = id
+                readWindowSlot(slot)
             end
-        else
-            current = shallow(slotParams[bi])
         end
         local dirty: any = shallow(dirtyIn[bi])
 
         local function writeBack(): nil
             for _, slot in ipairs(slots) do
                 if dirty[slot] then
-                    local index = constant(g, b, slot, "int64")
-                    append(b, "FrameSlotWrite", 0, {frame, WINDOW, index, current[slot], writeContract})
+                    local index = builder.emit(window, "NativeConstant", {tostring(slot)}, "int64")
+                    builder.emit(window, "FrameSlotWrite", {
+                        frame,
+                        WINDOW,
+                        index,
+                        builder.read(window, slot),
+                        writeContract
+                    })
                 end
             end
             dirty = {}
@@ -279,23 +276,21 @@ export function promote(g: any): boolean
         for at, op in ipairs(ops) do
             local slot: integer? = slotAt[bi][at]
             if slot ~= nil and op == "FrameSlotRead" then
-                alias[dsts[at]] = current[slot]
+                alias[dsts[at]] = builder.read(window, slot)
             elseif slot ~= nil then
-                current[slot] = resolve(argss[at][4])
+                builder.write(window, slot, resolve(argss[at][4]))
                 dirty[slot] = true
             else
                 local flushed = flushes(op, argss[at])
                 if flushed or unknownAt[bi][at] then
                     writeBack()
                 end
-                append(b, op, dsts[at], mapped(op, argss[at], resolve))
+                append(b, op, dsts[at], mapped(op, argss[at], resolve), positions[at])
+                b.cert[#b.cert] = certificates[at]
                 if flushed and g.reread or unknownAt[bi][at] and op == "FrameSlotWrite" then
                     -- Any slot may have been written: read them again.
                     for _, each in ipairs(slots) do
-                        local index = constant(g, b, each, "int64")
-                        local id = graph.nativeValue(g, readContract.kind)
-                        append(b, "FrameSlotRead", id, {frame, WINDOW, index, readContract})
-                        current[each] = id
+                        readWindowSlot(each)
                     end
                 end
             end
@@ -305,12 +300,9 @@ export function promote(g: any): boolean
             writeBack()
         end
         renameTerm(term, resolve)
-        for _, e in ipairs(term.edges or {}) do
-            for _, slot in ipairs(slots) do
-                e.args[#e.args + 1] = current[slot]
-            end
-        end
     end
+    builder.finishExtension(window)
+    builder.settle(g)
 
     return true
 end
@@ -421,18 +413,18 @@ export function optimize(g: any, options: any?): any
 end
 
 local UNIT_INLINE = policy.profile("build", {branching = "always", inlineSize = 24})
-local UNIT_FOLD = {
-    {name = "literals", passes = {"literals", "thread", "merge", "parameters", "prune"}, rounds = 5},
-    {name = "merge", passes = {"merge"}, required = true},
-}
+local UNIT_FOLD: any = {name = "literals", passes = {"literals", "thread", "merge", "parameters", "prune"}, rounds = 5}
+local UNIT_MERGE: any = {name = "merge", passes = {"merge"}, required = true}
+local UNIT_LEAF = {UNIT_FOLD, UNIT_MERGE}
+local UNIT_HANDLER = {{name = "promote", passes = {"promote"}, required = true}, UNIT_FOLD, UNIT_MERGE,}
 
---- Keeps decisions for the fixed callee catalog of one unit build.
+--- Keeps scalar leaf specializations for the fixed callee catalog of one unit build.
 export function unitCache(): any
-    return cache.new({entries = 256, bytes = 16384})
+    return cache.new({entries = 256, bytes = 262144})
 end
 
 local function inlineCost(callee: any): integer
-    if #callee.blocks > 6 then
+    if #callee.blocks > 6 or not graphinline.inlinable(callee) then
         return 0
     end
     local size: integer = 0
@@ -448,9 +440,24 @@ local function inlineCost(callee: any): integer
     return math.max(1, size)
 end
 
+--- Folds the checked builder's output and promotes proven handler window slots.
+export function foldUnit(g: any): nil
+    local handler = g.native.abi == "handler"
+    if handler then
+        g.reread = true
+    end
+    optimize(g, {pipeline = handler and UNIT_HANDLER or UNIT_LEAF, budget = {work = UNIT_INLINE.work}})
+    graphprune.prune(g)
+    graph.verify(g)
+end
+
 --- Replaces calls of small verified leaves. The trusted backend resolves a
 --- call against the same catalog it uses for the calls the graph keeps.
 export function inlineUnit(g: any, resolve: any, decisions: any): integer
+    local checked = g.nativePhysical ~= nil
+    if checked and not graphinline.scalar(g) then
+        return 0
+    end
     local state = policy.start(UNIT_INLINE)
 
     local function candidate(declaration: any): any
@@ -458,30 +465,38 @@ export function inlineUnit(g: any, resolve: any, decisions: any): integer
         local key = declaration.moduleName .. "." .. declaration.name
         local kept = cache.lookup(decisions, key)
         if kept == nil then
-            kept = {size = inlineCost(callee)}
-            cache.store(decisions, key, kept, #key + 8)
+            local size = inlineCost(callee)
+            local folded: any = nil
+            local scalar = graphinline.scalar(callee)
+            -- The verified scalar body needs no service or physical
+            -- descriptor once the trusted selector binds the call.
+            if size > 0
+                and size <= UNIT_INLINE.inlineSize
+                and callee.nparams > 0
+                and (scalar or callee.nativePhysical == nil and callee.nativeService == nil)
+            then
+                graph.verify(callee)
+                local copy = graphinline.compact(callee)
+                foldUnit(copy)
+                folded = copy
+            end
+            kept = {size = size, graph = folded, scalar = scalar}
+            cache.store(decisions, key, kept, #key + #cache.encode(kept))
         end
         local size: integer = kept.size
-        if size ~= 0 and policy.call(state, {
+        if size ~= 0 and (not checked or kept.scalar) and policy.call(state, {
             callable = true,
             size = size,
             depth = 1,
             branches = #callee.blocks > 1
         }) == "inline" and policy.spend(state, size, nil) then
-            return callee
+            return kept.graph or callee
         end
 
         return nil
     end
 
     return graphinline.inlineInPlace(g, candidate, 128, true)
-end
-
---- Folds the known values and prunes their dead branches in a unit.
-export function foldUnit(g: any): nil
-    optimize(g, {pipeline = UNIT_FOLD, budget = {work = UNIT_INLINE.work}})
-    graphprune.prune(g)
-    graph.verify(g)
 end
 
 --- Removes from `g` what the full pipeline finds, but for promotion.

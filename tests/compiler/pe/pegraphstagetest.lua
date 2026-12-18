@@ -587,8 +587,7 @@ local function immediate(value)
     return INT | (value & PAYLOAD)
 end
 
--- base-passes: This adds differential coverage of scalar source functions through the
--- existing graph emitter.
+-- base-passes: Exercises scalar branches through the existing graph emitter.
 function M.scalarBranchesResumeAtEveryInstructionBoundary()
     if not harness.arm64() then
         return

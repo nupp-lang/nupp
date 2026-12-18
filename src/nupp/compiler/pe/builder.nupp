@@ -315,6 +315,37 @@ local function seal(s: any, at: integer): nil
     s.sealed[at] = true
 end
 
+local function state(g: any, options: any?, described: any): any
+    return {
+        g = g,
+        options = options or {},
+        current = nil,
+        sealed = {},
+        preds = {},
+        defs = {},
+        phis = {},
+        incomplete = {},
+        defBlock = {},
+        phiOf = {},
+        forward = {},
+        kinds = {},
+        described = described,
+        descriptors = {},
+        loopOf = {},
+        loops = {},
+        safepoints = {},
+        fixed = {},
+        emitted = 0,
+        temps = 0,
+        removed = 0,
+        work = 0,
+        pos = 0,
+        line = 0,
+        col = 0,
+        frame = 0
+    }
+end
+
 --- A builder for `g`, a graph from `graph.new` or `graph.newNative` with no
 --- blocks yet. Building starts in its entry block. `options` supplies what
 --- known values need: `kindOf(known)`, `same(a, b)` (rawequal by default) and
@@ -343,38 +374,46 @@ export function new(g: any, options: any?): any
         end
     end
     g.frames = {}
-    local s = {
-        g = g,
-        options = options or {},
-        current = nil,
-        sealed = {},
-        preds = {},
-        defs = {},
-        phis = {},
-        incomplete = {},
-        defBlock = {},
-        phiOf = {},
-        forward = {},
-        kinds = {},
-        described = described,
-        descriptors = {},
-        loopOf = {},
-        loops = {},
-        safepoints = {},
-        fixed = {},
-        emitted = 0,
-        temps = 0,
-        removed = 0,
-        work = 0,
-        pos = 0,
-        line = 0,
-        col = 0,
-        frame = 0
-    }
+    local s = state(g, options, described)
     local entry = newBlock(s)
     s.sealed[entry], s.current = true, entry
 
     return s
+end
+
+--- Adds variables to the existing native blocks of `g`. Its edges stay in
+--- place and their new parameters are resolved after all blocks are visited.
+export function extendNative(g: any): any
+    assert(g.native and #g.blocks > 0 and g.map == nil, "a native graph with blocks is required")
+    local s = state(g, nil, nil)
+    s.extended = true
+    for _, b in ipairs(g.blocks) do
+        local id = b.id
+        b.frame = b.frame or {}
+        s.preds[id], s.defs[id], s.phis[id] = {}, {}, {}
+        for _, value in ipairs(b.params) do
+            s.defBlock[value] = id
+        end
+        for _, value in ipairs(b.dst) do
+            if value ~= 0 then
+                s.defBlock[value] = id
+            end
+        end
+    end
+    for _, b in ipairs(g.blocks) do
+        for _, edge in ipairs(b.term.edges or {}) do
+            addPred(s, edge.target, b.id, edge)
+        end
+    end
+    assert(#s.preds[1] == 0, "an extended graph cannot branch to entry")
+    s.sealed[1] = true
+
+    return s
+end
+
+--- Selects an existing block for an extension.
+export function selectBlock(s: any, id: integer): nil
+    s.current = id
 end
 
 --- Whether the current point is reachable; nothing may be emitted where not.
@@ -994,14 +1033,21 @@ export function finish(s: any): any
         end
     end
     for id = 1, #blocks do
-        mapOperands(
-            blocks[id],
-            function(v: integer): integer
-                s.work = s.work + 1
-                return use(s, id, v)
-            end,
-            shared
-        )
+        local b = blocks[id]
+
+        local function close(v: integer): integer
+            s.work = s.work + 1
+            return use(s, id, v)
+        end
+
+        mapOperands(b, close, shared)
+        if s.extended then
+            for _, edge in ipairs(b.term.edges) do
+                for i, v in ipairs(edge.args) do
+                    edge.args[i] = close(v)
+                end
+            end
+        end
     end
     for id = 1, #blocks do
         for _, phi in ipairs(s.phis[id]) do
@@ -1158,6 +1204,16 @@ export function finish(s: any): any
     g.safepoints = out
 
     return g
+end
+
+--- Seals the existing blocks and closes the variables of an extension.
+export function finishExtension(s: any): any
+    s.current = nil
+    for _, b in ipairs(s.g.blocks) do
+        seal(s, b.id)
+    end
+
+    return finish(s)
 end
 
 --- Leaves finished graph `g` without what only its evaluator reads: the inlined

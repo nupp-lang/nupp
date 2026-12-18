@@ -61,7 +61,7 @@ end
 
 -- Whether leaf graph `c` can stand in place of a call of it: every way out
 -- of it is a return, and its storage can move with its instructions.
-local function inlinable(c: any): boolean
+export function inlinable(c: any): boolean
     if c.native == nil or c.native.abi ~= "leaf" or #c.blocks[1].params > 0 then
         return false
     end
@@ -74,6 +74,20 @@ local function inlinable(c: any): boolean
             if op == "NativeLocal" or op == "NativeStackBytes" then
                 return false
             end
+        end
+    end
+
+    return true
+end
+
+--- Whether the graph uses only scalar values and has no physical descriptors.
+export function scalar(g: any): boolean
+    if g.nativePhysical ~= nil and next(g.nativePhysical.values) ~= nil then
+        return false
+    end
+    for _, kind in ipairs(g.exactTypes) do
+        if kind ~= "int64" and kind ~= "uint64" and kind ~= "float64" and kind ~= "boolean" then
+            return false
         end
     end
 
@@ -326,7 +340,8 @@ end
 --- Replaces native leaf calls in `g` up to `limit`, retaining the outer
 --- graph's identity. Callers must supply a graph that can be changed.
 export function inlineInPlace(g: any, resolve: any, limit: integer?, scalarViews: boolean?): integer
-    assert(not scalarViews or g.nativePhysical == nil, "graph inline: destination has checked physical views")
+    local checked = scalarViews and g.nativePhysical ~= nil
+    assert(not checked or scalar(g), "graph inline: destination has checked physical views")
     local budget: integer = limit or 64
     local inlined: integer = 0
     local verified: any = scalarViews and {} or nil
@@ -336,7 +351,7 @@ export function inlineInPlace(g: any, resolve: any, limit: integer?, scalarViews
         for at, op in ipairs(b.op) do
             if op == "NativeLeafCall" and budget > 0 then
                 local callee = resolve(b.args[at][1])
-                if callee ~= nil and inlinable(callee) then
+                if callee ~= nil and inlinable(callee) and (not checked or scalar(callee)) then
                     if verified and not verified[callee] then
                         graph.verify(callee)
                         verified[callee] = scalarFields(callee) and "inline" or "keep"
