@@ -448,15 +448,6 @@ export function addChunkDigest(scratch: voidptr, source: voidptr, count: uint64,
     sha256Raw(scratch, pair, DIGEST_PAIR, previous)
 end
 
-local function shaHex(scratch: voidptr, out: voidptr): nil
-    local word: uint64 = 0ULL
-    while word < STATE_WORDS do
-        local value = native.load64(scratch, native.index(STATE_AT + word * SLOT))
-        hex(native.offset(out, native.index(word * WORD_DIGITS)), value, WORD_DIGITS)
-        word = word + 1ULL
-    end
-end
-
 local function sha256Text(
     ctx: voidptr,
     source: voidptr,
@@ -484,7 +475,12 @@ local function sha256Text(
             -- The raw digest pair and hex output use the same bytes, after this read.
             shaState(scratch, out, DIGEST_PAIR)
         end
-        shaHex(scratch, out)
+        local word: uint64 = 0ULL
+        while word < STATE_WORDS do
+            local value = native.load64(scratch, native.index(STATE_AT + word * SLOT))
+            hex(native.offset(out, native.index(word * WORD_DIGITS)), value, WORD_DIGITS)
+            word = word + 1ULL
+        end
 
         return values.TAG_OBJ | strings.make(h, native.address(out), SHA_HEX)
     end
@@ -509,14 +505,14 @@ export function matchesSha256(
     end
     shaState(scratch, source, count)
     local actual = native.offset(scratch, native.index(HEX_AT))
-    shaHex(scratch, actual)
-    local at: uint64 = 0ULL
-    while at < SHA_HEX do
-        local offset = native.index(at)
-        if native.load64(actual, offset) ~= native.load64(expected, offset) then
+    local word: uint64 = 0ULL
+    while word < STATE_WORDS do
+        local value = native.load64(scratch, native.index(STATE_AT + word * SLOT))
+        hex(actual, value, WORD_DIGITS)
+        if native.load64(actual, 0) ~= native.load64(expected, native.index(word * WORD_DIGITS)) then
             return 0ULL
         end
-        at = at + SLOT
+        word = word + 1ULL
     end
 
     return 1ULL
