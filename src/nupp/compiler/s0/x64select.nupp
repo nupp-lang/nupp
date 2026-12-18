@@ -305,6 +305,11 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         end
         if tail then
             if not internal then
+                for index, kind in ipairs(signature.results) do
+                    if not ir.isFloat(kind) then
+                        scalar.narrow(b, target.register(resultRegister(kind, index)), scalar.width(kind))
+                    end
+                end
                 resume()
             end
             return
@@ -516,7 +521,15 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
             end
             case OP_BITCAST -> do
                 assert(srcBits == bits, "x64: mismatched bitcast widths")
-                if ir.isFloat(kind) then
+                if ir.isFloat(kind) == ir.isFloat(srcKind) then
+                    if ir.isFloat(kind) then
+                        if dst ~= x then
+                            emit(encoding.registers(32, "\x0f\x28", dst, x))
+                        end
+                    else
+                        scalar.moveInteger(b, dst, x, 64)
+                    end
+                elseif ir.isFloat(kind) then
                     scalar.fromBits(b, dst, x, bits)
                 else
                     scalar.toBits(b, dst, x, bits)

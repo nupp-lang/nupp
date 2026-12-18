@@ -94,8 +94,9 @@ export function load(
     else
         local opcode = assert((signed and signedOpcodes or loadOpcodes)[bits], "x64: invalid load width")
         access(b, (signed or bits == 64) and 64 or 32, opcode, dst, base, offset)
-        if signed and width(kind) < 64 then
-            narrow(b, dst, width(kind))
+        local resultBits = width(kind)
+        if resultBits < bits or signed and resultBits < 64 then
+            narrow(b, dst, resultBits)
         end
     end
 end

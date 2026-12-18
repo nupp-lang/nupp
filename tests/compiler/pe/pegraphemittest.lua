@@ -145,6 +145,25 @@ block0(v0:i64, v1:i64, v2:i64, v3:i64, v4:i64, v5:i64, v6:i64, v7:i64, v8:i64, v
     end
 end
 
+function M.anX64WideLoadAndBitcastKeepTheirResultWidths()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local f = reader.read(
+        [[
+function %narrow(i64) -> i64 tail {
+block0(v0:i64):
+    v1 = uload64.i8 v0
+    v2 = uextend.i64 v1
+    v3 = bitcast.i64 v2
+    return v3
+}
+]]
+    )[1]
+    local emitted = selector.run(f, true).bytes
+    test(emitted:find("\x0f\xb6\xc0", 1, true), "zero-extend the low byte of the loaded word")
+    test(not emitted:find("\x0f\x7e", 1, true), "the integer bitcast stays in the integer bank")
+end
+
 function M.theSameGraphAndTargetEmitTheSameCode()
     local g = handler()
     local first, second = graphstage.emit(g, TARGET), graphstage.emit(g, TARGET)
