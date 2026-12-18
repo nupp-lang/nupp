@@ -6,7 +6,7 @@ local x64 = require("nupp.compiler.s0.x64")
 const FAR_JUMP_REGISTER = 11
 const RELATIVE_LIMIT = 1 << 31
 const RELATIVE_BYTES = 4
-export const VENEER_BYTES = 13
+const VENEER_BYTES = 13
 
 export type Relocation = {
     offset: integer,

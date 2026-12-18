@@ -145,6 +145,21 @@ block0(v0:i64, v1:i64, v2:i64, v3:i64, v4:i64, v5:i64, v6:i64, v7:i64, v8:i64, v
     end
 end
 
+function M.x64FloatScratchKeepsOutgoingArgumentsLive()
+    local target = require("nupp.compiler.s0.x64target")
+    for _, systemV in ipairs({true, false}) do
+        local registers = target.allocator(systemV)
+        local copy = target.FLOAT_COPY + 65
+        for _, argument in ipairs(registers.floatArguments) do
+            test(argument ~= copy, "copying a spill must preserve each outgoing argument")
+            test(argument ~= registers.scratchFloat, "breaking a move cycle must preserve each outgoing argument")
+        end
+        for _, allocated in ipairs(registers.floatRegisters) do
+            test(allocated ~= copy, "copying a spill must preserve allocated values")
+        end
+    end
+end
+
 function M.anX64WideLoadAndBitcastKeepTheirResultWidths()
     local reader = require("nupp.compiler.s0.reader")
     local selector = require("nupp.compiler.s0.x64select")

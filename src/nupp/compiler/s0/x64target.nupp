@@ -15,8 +15,10 @@ export const CONTEXT = 12
 export const FRAME = 13
 export const DISPATCH = 14
 export const ARENA = 15
-export const FLOAT_COPY = 4
-export const FLOAT_SCRATCH = 5
+-- Copies and move cycles use both scratch registers while the outgoing
+-- arguments in XMM0 through XMM7 are still live.
+export const FLOAT_COPY = 14
+export const FLOAT_SCRATCH = 15
 
 export const integerPreserved = {4, 6}
 export const win64PreservedIntegers = {7, 8}
@@ -24,7 +26,7 @@ export const win64PreservedFloats = {71, 72, 73, 74, 75, 76, 77, 78, 79, 80}
 local integerArguments = {8, 7, 3, 2, 9, 10}
 local floatArguments = {65, 66, 67, 68, 69, 70, 71, 72}
 local integerRegisters = {8, 7, 9, 10, 4, 6}
-local floatRegisters = {65, 66, 67, 68, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80}
+local floatRegisters = {65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78}
 
 export function register(location: integer): integer
     if location >= 1 and location <= 16 then
