@@ -311,7 +311,12 @@ export function build(
     emit(arm.cmp_imm(64, 0, 1, 0))
     refuse(1)
     local beginCalls: {integer}, completeCalls: {integer}, stoppedBranches: {integer} = {}, {}, {}
-    local aotChecks: {integer}, aotKeys: {integer}, aotThunks: {integer} = {}, {}, {}
+    local aotChecks: {integer}, aotKeys: {integer} = {}, {}
+    local aotInstalls: {{integer}} = {}
+    for index, _ in ipairs(aotOpcodes) do
+        aotInstalls[index] = {}
+    end
+    local aotFallbacks: {integer} = {}
     for moduleIndex = 1, slots do
         local contextOffset = (moduleIndex - 1) * contextBytes
         local moduleBindingOffset = (bindingOffset + (moduleIndex - 1) * layouts.Binding.size) as integer
@@ -473,9 +478,10 @@ export function build(
             emit(arm.cmp_imm(64, 0, 1, 0))
             local keyDiffers = #words + 1
             emit(arm.b_cond(1, 0))
-            aotThunks[#aotThunks + 1] = #words + 1
-            emit(arm.adr(12, 0))
-            for _, opcode in ipairs(aotOpcodes) do
+            for index, opcode in ipairs(aotOpcodes) do
+                local installs = aotInstalls[index]
+                installs[#installs + 1] = #words + 1
+                emit(arm.adr(12, 0))
                 emit(arm.str(8, 12, 21, opcode * 8))
             end
             local skip = #words + 1
@@ -684,11 +690,25 @@ export function build(
     local aotMap: integer, aotEntryBase: integer, aotKey: integer = 0, 0, 0
     if aot then
         local frame = layouts.Frame.offsets
+        local atEntry: {integer} = {}
+        -- Ordinary instructions branch straight to their own handlers.
+        -- Only a function's first instruction needs the native entry map.
+        for index, _ in ipairs(aotOpcodes) do
+            local thunk = #words + 1
+            for _, at in ipairs(aotInstalls[index]) do
+                words[at] = arm.adr(12, (thunk - at) * 4)
+            end
+            emit(arm.ldr(8, 16, 5, frame.code))
+            emit(arm.cmp_reg(64, 0, 16))
+            atEntry[index] = #words + 1
+            emit(arm.b_cond(0, 0))
+            aotFallbacks[index] = #words + 1
+            emit(arm.b(0))
+        end
         local thunk = #words + 1
-        emit(arm.ldr(8, 16, 5, frame.code))
-        emit(arm.cmp_reg(64, 0, 16))
-        local within = #words + 1
-        emit(arm.b_cond(1, 0))
+        for _, at in ipairs(atEntry) do
+            words[at] = arm.b_cond(0, (thunk - at) * 4)
+        end
         emit(arm.ldr(8, 16, 5, frame.functionId))
         immediate(17, #executable.functions)
         emit(arm.cmp_reg(64, 16, 17))
@@ -734,7 +754,6 @@ export function build(
         emit(arm.br(16))
         words[outside] = arm.b_cond(2, (interpret - outside) * 4)
         words[missing] = arm.cbz(64, 13, (interpret - missing) * 4)
-        words[within] = arm.b_cond(1, (interpret - within) * 4)
         words[otherCode] = arm.b_cond(1, (interpret - otherCode) * 4)
         local keyHeader = #words + 1
         emit(guestaot.VERSION)
@@ -750,9 +769,6 @@ export function build(
         words[tableAddress] = arm.adr(12, (aotMap - tableAddress) * 4)
         for _, at in ipairs(aotKeys) do
             words[at] = arm.adr(4, (keyHeader - at) * 4)
-        end
-        for _, at in ipairs(aotThunks) do
-            words[at] = arm.adr(12, (thunk - at) * 4)
         end
     end
     local linked = linker.assembleTrusted(words, roots, functions, scratchBytes - spillOffset)
@@ -795,6 +811,10 @@ export function build(
         byName[name] = linked.offsets[index]
     end
     local dispatch = guestlayout.dispatch(byName)
+    for index, at in ipairs(aotFallbacks) do
+        local interpreted = dispatch[aotOpcodes[index] + 1] as integer
+        linked.words[at] = arm.b(interpreted - (at - 1) * 4)
+    end
     if entryRoute then
         local interpreted = dispatch[entryRoute.opcode + 1] as integer
         local compiled = linked.offsets[entryRoute.root] as integer
