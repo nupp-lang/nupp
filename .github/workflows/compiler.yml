@@ -736,12 +736,8 @@ jobs:
   # the same six minutes of lowering in every job at once. This job is the one
   # that pays; the rest restore what it saves (`.github/actions/prepare`).
   #
-  # Every Linux job that runs the compiler runs on ARM64. The native core that
-  # replaces the Rust VM encodes ARM64 and nothing else yet, so the Linux legs
-  # moved while the VM still ran there, and the flip is a runtime switch rather
-  # than a new runner and a new runtime at once. Linux x64 users stay on the
-  # last release before the flip until an x86 encoder exists. The classifier
-  # and `required-ci`, which run no compiler, stay where they were.
+  # Linux's full compiler matrix runs on ARM64. The focused x86-64 job builds
+  # its own compiler and runs the backend against the Linux x64 runtime.
   mini-linux:
     name: mini/ci (linux)
     needs: classify
@@ -1071,6 +1067,35 @@ jobs:
           key: >-
             nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-${{
             hashFiles('src/**', 'nupp.lua', 'scripts/toolchain.pins') }}
+
+  owned-backend-linux-x64:
+    name: Owned backend / Linux x64
+    needs: classify
+    if: needs.classify.outputs.linux-integration == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Prepare the compiler
+        uses: ./.github/actions/prepare
+        with:
+          save: "true"
+          trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
+
+      - name: Run the x86-64 encoder and graph differentials
+        run: |
+          test "$(sh scripts/stage0-runtime --host)" = x86_64-unknown-linux-gnu
+          ./bin/nupp test pegraphemittest --fresh
+          ./bin/nupp test --jobs=1 --fresh \
+            --case=pegraphstagetest/test_x64_encoding \
+            --case=pegraphstagetest/test_x64_scalar_abi \
+            --case=pegraphstagetest/test_x64_relocation \
+            --case=pegraphstagetest/test_x64_arena_return \
+            --case=pegraphstagetest/test_the_emitted_interpreter_agrees_with_the_shipped_handlers \
+            --case=pegraphstagetest/aFunctionCanExitAtEveryInstructionBoundary \
+            --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice
 
   # The differential with no skip list (pecappeddifferentialtest): each
   # chunk and module instance against its recorded answer, and each
@@ -2121,6 +2146,7 @@ jobs:
       - build-macos
       - build-windows
       - fast-checks
+      - owned-backend-linux-x64
       - integration-linux
       - integration-macos
       - integration-windows

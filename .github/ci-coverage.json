@@ -137,7 +137,7 @@
       "steps": [
         {
           "name": "Build the compiler",
-          "guarantees": ["the compiler builds from these sources, once, for every Linux job that runs it"]
+          "guarantees": ["the compiler builds from these sources, once, for the Linux ARM64 jobs"]
         }
       ]
     },
@@ -192,6 +192,17 @@
         {
           "name": "Run the compiler's author checks",
           "guarantees": ["the repetition a change adds is listed for its review"]
+        }
+      ]
+    },
+    "owned-backend-linux-x64": {
+      "platforms": ["linux"],
+      "selectedBy": "linux-integration",
+      "steps": [
+        {
+          "name": "Run the x86-64 encoder and graph differentials",
+          "suites": ["pegraphemittest"],
+          "guarantees": ["the x86-64 encoder matches its golden bytes and native graph execution, exits and safepoints match the shipped interpreter on Linux x64"]
         }
       ]
     },
