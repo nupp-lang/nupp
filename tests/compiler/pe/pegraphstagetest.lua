@@ -48,12 +48,19 @@ end
 
 --- Every pass is held to leaving a closed graph, but where `timed`. The
 --- second result is the pass manager's report.
-local function composed(s, program, options, timed)
-    if not s.graphs[program.code:byte((program.entry or 0) * 16 + 1)] then
+local function composed(s, program, options, timed, entry)
+    entry = entry or program.entry or 0
+    if not s.graphs[program.code:byte(entry * 16 + 1)] then
         return nil
     end
     -- Compiled code counts no back edges: its function is compiled already.
-    local with = {check = not timed, entry = program.entry, effects = s.effects, context = {[TEMPLATES] = 0}}
+    local with = {
+        check = not timed,
+        entry = entry,
+        exitAt = program.exitAt,
+        effects = s.effects,
+        context = {[TEMPLATES] = 0},
+    }
     for k, v in pairs(options or {}) do
         with[k] = v
     end
@@ -75,9 +82,9 @@ end
 -- at the program's entry instruction, or nil where that instruction has no
 -- handler graph: the interpreter runs the program. `phases` takes the
 -- backend's seconds by pass.
-local function compiled(s, program, options, phases)
+local function compiled(s, program, options, phases, entry)
     local started = os.clock()
-    local g, report = composed(s, program, options, phases ~= nil)
+    local g, report = composed(s, program, options, phases ~= nil, entry)
     if not g then
         return nil
     end
@@ -96,18 +103,15 @@ end
 local function agree(s, programs, options, label)
     local dir = scratch()
     local expected = harness.runInterpreted(s, programs, dir)
-    local actual = harness.runCompiled(s, programs, dir, function(program)
-        return compiled(s, program, options)
+    local actual = harness.runCompiled(s, programs, dir, function(program, entry)
+        return compiled(s, program, options, nil, entry)
     end)
     for p in ipairs(programs) do
         test(#actual[p] == #expected[p], label .. ": program " .. p .. " runs")
-        for i, field in ipairs(FIELDS) do
-            test(
-                actual[p][1][i] == expected[p][1][i],
-                (
-                    "%s: program %d %s: %s, the interpreter %s"
-                ):format(label, p, field, tostring(actual[p][1][i]), tostring(expected[p][1][i]))
-            )
+        for slice, row in ipairs(actual[p]) do
+            for i, field in ipairs(FIELDS) do
+                test.eq(row[i], expected[p][slice][i], ("%s: program %d slice %d %s"):format(label, p, slice, field))
+            end
         end
     end
 
@@ -127,6 +131,18 @@ function M.test_generated_programs_agree_with_the_interpreter()
     for _, set in ipairs(GRAPH_STAGE.sets) do
         agree(s, cases.programsOf(set, generated), set.options, set.label)
     end
+    local exits = {}
+    for _, p in ipairs(generated) do
+        for at = 0, #p.code // graphstage.INSTRUCTION_BYTES - 1 do
+            local copy = {}
+            for field, value in pairs(p) do
+                copy[field] = value
+            end
+            copy.exitAt = at
+            exits[#exits + 1] = copy
+        end
+    end
+    agree(s, exits, nil, "generated programs with forced exits")
 end
 
 -- No compiled code at all: every instruction runs its derived handler as the
@@ -236,7 +252,6 @@ local function program(w)
     }
 end
 
--- base-passes: The finalized phase adds direct coverage of the existing exit ABI.
 function M.aFunctionCanExitAtEveryInstructionBoundary()
     if not harness.arm64() then
         return
@@ -248,17 +263,27 @@ function M.aFunctionCanExitAtEveryInstructionBoundary()
         {op = opcode("Nil"), a = 3},
         {op = opcode("Move"), a = 4, b = 2},
     }
-    local stopped, resumed = {}, {}
-    for cut = 1, #instructions do
-        stopped[cut] = program({body = {table.unpack(instructions, 1, cut)}})
-        resumed[cut] = program({body = instructions})
-        resumed[cut].last = cut - 1
+    local reference, stopped, resumed = {}, {}, {}
+    for cut = 0, #instructions do
+        local index = cut + 1
+        reference[index] = program({body = {table.unpack(instructions, 1, cut)}})
+        stopped[index] = program({body = instructions})
+        stopped[index].exitAt = cut
+        stopped[index].stopOpcode = instructions[index] and instructions[index].op or HALT
+        resumed[index] = program({body = instructions})
+        resumed[index].exitAt = cut
     end
     local s = harness.built()
-    -- Halt at the boundary to compare the state the compiled prefix exposes.
-    local rows = agree(s, stopped, nil, "state at the forced exit")
-    for cut, run in ipairs(rows) do
-        test.eq(run[1][6], cut + 1, "the prefix exits at the next instruction")
+    local dir = scratch()
+    local expected = harness.runInterpreted(s, reference, dir)
+    local actual = harness.runCompiled(s, stopped, dir, function(prog)
+        return compiled(s, prog)
+    end)
+    for index, run in ipairs(actual) do
+        test.eq(run[1][6], index, "dispatch resumes at the forced instruction")
+        for at, field in ipairs(FIELDS) do
+            test.eq(run[1][at], expected[index][1][at], field .. " at instruction " .. index)
+        end
     end
     -- Give the interpreter the original suffix to check that it can resume there.
     agree(s, resumed, nil, "resume after the forced exit")
@@ -569,6 +594,31 @@ local function extended()
     return s
 end
 
+-- base-passes: Checks the existing charge and resumption ABI across slices.
+function M.graphResumesAcrossBudgetCharges()
+    if not harness.arm64() then
+        return
+    end
+    local s = extended()
+    local loop = program({
+        body = {
+            {op = opcode("Add"), a = 1, b = 1, c = 2},
+            {op = opcode("Lt"), a = 3, b = 1, c = 4},
+            {op = opcode("JmpIf"), a = 3, d = -3},
+        },
+        regs = {TRUE, INT, INT | 1, FALSE, INT | 5, 0, 0, 0},
+        iterations = 0
+    })
+    loop.slice = 1
+    local rows = agree(s, {loop}, nil, "budget charges")[1]
+    test.eq(#rows, 5)
+    for slice = 1, 4 do
+        test.eq(rows[slice][17], 3, "resumes at the back edge")
+        test.eq(rows[slice][10], INT | slice, "counter at the safepoint")
+    end
+    test.eq(rows[5][10], INT | 5, "counter after the loop")
+end
+
 -- These scalar corpus functions work in the harness's eight-slot window
 -- with immediate operands and return through a single result slot.
 local SCALAR_BRANCHES = {
@@ -629,7 +679,7 @@ function M.scalarBranchesResumeAtEveryInstructionBoundary()
                         cancelled = 0,
                         status = 0,
                         regs = regs,
-                        last = cut,
+                        exitAt = cut,
                         answer = immediate(input[2]),
                         name = name
                     }

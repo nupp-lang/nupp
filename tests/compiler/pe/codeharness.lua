@@ -361,6 +361,8 @@ end
 -- answered for instruction `entry`, and a run that starts there starts in
 -- it: compiled code is entered at that one instruction and leaves to the
 -- interpreter through the dispatch table.
+-- With `stopOpcode`, dispatch to that opcode records the frame before its
+-- interpreter handler runs.
 --
 -- With `enter`, the words of a handler that enters the code at the address in
 -- its integer window's first word (native.enter), the entry calls that
@@ -368,7 +370,7 @@ end
 -- and the output's word after the counter's frequency is how far the exit
 -- handler's stack pointer is below the entry's call: zero when the handler
 -- entered the code without a native frame of its own.
-local function image(s, entered, code, enter)
+local function image(s, entered, code, enter, stopOpcode)
     local w = {}
 
     local function emit(word)
@@ -605,7 +607,8 @@ local function image(s, entered, code, enter)
     local handlerAt = {}
     for _, op in ipairs(ops) do
         handlerAt[op] = put(codes[op])
-        w[handlerAdr[op]] = arm.adr(10, handlerAt[op] - (handlerAdr[op] - 1) * 4)
+        local target = op == stopOpcode and halt or handlerAt[op]
+        w[handlerAdr[op]] = arm.adr(10, target - (handlerAdr[op] - 1) * 4)
     end
     while #w % 4 ~= 0 do
         emit(arm.brk(0))
@@ -642,9 +645,9 @@ local function image(s, entered, code, enter)
 end
 
 -- That code as a bundle the bridge's loader runs.
-local function bundle(s, entered, code, enter)
+local function bundle(s, entered, code, enter, stopOpcode)
     local outputs = #FIELDS + (enter and 3 or 2)
-    local made = image(s, entered, code, enter)
+    local made = image(s, entered, code, enter, stopOpcode)
     return transport.encode("aarch64", 0, made, string.rep("\0", 8), SCRATCH, outputs)
 end
 
@@ -723,7 +726,10 @@ local function runCompiled(s, programs, dir, make)
             if not bundles[entry] then
                 local code = make and make(program, entry)
                 bundles[entry] = path .. "." .. entry .. ".bundle"
-                write(bundles[entry], bundle(s, code and {code = code, entry = entry}, program.code))
+                write(
+                    bundles[entry],
+                    bundle(s, code and {code = code, entry = entry}, program.code, nil, program.stopOpcode)
+                )
             end
             write(path .. ".in", words(inputOf(run, entry, regs)))
             local status, text = shellRun(

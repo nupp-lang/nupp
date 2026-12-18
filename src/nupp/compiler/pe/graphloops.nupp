@@ -20,6 +20,36 @@ local replace = graphcommon.replace
 local madeIn = graphcommon.madeIn
 local literalIn = graphcommon.literalIn
 
+--- Whether a reachable block in the native graph can reach itself.
+export function hasCycle(g: any): boolean
+    -- 1 while a block is on the path being walked, 2 once it is left.
+    local mark: {[integer]: integer} = {[1] = 1}
+    local path: {integer} = {1}
+    local edge: {integer} = {0}
+    while #path > 0 do
+        local bi = path[#path]
+        local edges = g.blocks[bi].term.edges or {}
+        local at = edge[#path] + 1
+        edge[#path] = at
+        if at > #edges then
+            mark[bi] = 2
+            path[#path] = nil
+            edge[#edge] = nil
+        else
+            local target = edges[at].target as integer
+            if mark[target] == 1 then
+                return true
+            elseif mark[target] == nil then
+                mark[target] = 1
+                path[#path + 1] = target
+                edge[#edge + 1] = 0
+            end
+        end
+    end
+
+    return false
+end
+
 -- The first loop of a graph in reverse postorder: its header and the set
 -- of its blocks, or nil where the graph has none. A loop is the blocks
 -- that reach an edge back to a block that dominates them.

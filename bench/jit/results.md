@@ -226,3 +226,115 @@ published loops for each case.
 
 `records` and `closures` missed the noninferiority check. The runtime
 recorded 163,230,453 compiled entries for `loops` and 35,999,982 for `tables`.
+
+## Whole-function Graph Stage benchmark
+
+On December 17, 2026, the Apple M5 Pro ran the same six workloads at scale
+1 with compiler bundle `b3315ed915a3`, reproduced by the pinned self-build.
+The runner interleaved 12 pairs per workload with seed 2334 and a 2%
+practical margin. Both modes ran the same bundle and the same two warmups.
+The tier processed compile requests between warmups. No compiler tests ran
+on the host during measurement.
+
+| Workload | Checksum | Interpreted median (ms) | Tiered median (ms) | Paired ratio | Interval | Verdict | Published loops | Poll CPU (ms) |
+| --- | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: |
+| fib | 832040 | 136.18 | 137.47 | 1.003 | 0.996–1.011 | unchanged | 0 | 389.6 |
+| loops | 761038 | 7380.76 | 7256.68 | 0.982 | 0.979–0.985 | inconclusive | 1 | 1786.0 |
+| tables | 487886131 | 207.90 | 187.36 | 0.904 | 0.894–0.917 | improved | 2 | 916.7 |
+| strings | 5281858 | 391.06 | 392.06 | 1.002 | 0.997–1.006 | unchanged | 0 | 399.2 |
+| records | 800000 | 207.70 | 221.23 | 1.056 | 1.046–1.072 | regressed | 0 | 498.8 |
+| closures | 499892 | 235.44 | 244.61 | 1.033 | 1.025–1.041 | regressed | 0 | 430.4 |
+
+Every checksum matched. The two regressions occurred with tier-up enabled
+and no native loops published. At the measured medians, `loops` recovers
+the poll's CPU time after about 15 repetitions and `tables` after about 45.
+The poll includes rejected requests and code publication.
+
+The refused-header fast path reduced `Jmp`, `JmpIf`, and `JmpIfNot` by
+three ARM64 instructions each, for 11,015 words across all 39 handlers
+against the original 11,227. In a follow-up run, the benchmark released
+the decoded kit after publication and collected before the second warmup
+in both modes. For `records`, the extra live heap at guest exit fell from
+5.7 MB to 1.3 MB. Individual 12-pair reruns classified `closures` as
+unchanged (ratio 1.003, interval 0.996–1.010) and `records` as inconclusive
+(ratio 1.019, interval 1.008–1.031). Neither published a native loop.
+Repeating `records` with 24 pairs gave a ratio of 1.021 (interval 1.013–1.031).
+In a separate four-pair pilot, adding `GetIdx` to the tier-up kit published
+five loops, spent about 23 CPU seconds polling, and gave a ratio of 1.124
+on `records`. The control used the original 15 handler graphs.
+
+The next build (`d741cecf2187`) declined loop-free graphs before optimization.
+The benchmark drained setup requests before either workload warmup, released
+the tier-up kit after publication, and collected in both modes before the
+second warmup. The full run interleaved 12 pairs per workload on a quiet
+host. Every fork used program bundle `38bf70b0a366`, and the tiered forks
+used kit `50df6daadd76`. The table reports the timed rounds after warmup.
+
+| Workload | Checksum | Interpreted median (ms) | Tiered median (ms) | Paired ratio | Interval | Verdict | Published loops | Poll CPU (ms) |
+| --- | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: |
+| fib | 832040 | 137.28 | 137.38 | 0.999 | 0.995–1.003 | unchanged | 0 | 0.0 |
+| loops | 761038 | 7410.27 | 7267.89 | 0.981 | 0.980–0.983 | inconclusive | 1 | 1392.1 |
+| tables | 487886131 | 206.49 | 184.69 | 0.895 | 0.885–0.904 | improved | 2 | 532.4 |
+| strings | 5281858 | 395.54 | 395.38 | 0.997 | 0.991–1.005 | unchanged | 0 | 0.8 |
+| records | 800000 | 208.19 | 210.73 | 1.022 | 1.011–1.032 | inconclusive | 0 | 8.0 |
+| closures | 499892 | 235.28 | 235.15 | 1.001 | 0.998–1.005 | unchanged | 0 | 3.9 |
+
+The 12-pair run gave an inconclusive result for `records` against the 2%
+noninferiority margin. A separate 64-pair run of the same bundle and kit
+established noninferiority (ratio 1.015, interval 1.010–1.019). Checksums
+matched in both runs. The paired estimate for `loops` is a 1.9% reduction in
+warm runtime, with the interval crossing the 2% practical threshold.
+`tables` used 10.5% less time after warmup. The other four workloads
+published no compiled loops.
+
+Rebuilding after the channel checkpoint changes produced identical linked
+ARM64 code and the same bytecode for all 7,166 functions in the workload
+bundle. The decoded kit matched after normalizing checkout paths. All six
+checksums and publication counts matched in an interpreter and tiered rerun
+with the rebuilt bridge.
+
+The table below reports the median CPU time for one-time work outside the
+timed rounds. Polling includes compile attempts and publication. Summing
+kit and poll CPU time, the warm median savings recover that cost after
+about 11 `loops` repetitions or 30 `tables` repetitions.
+
+| Workload | Kit CPU (ms) | Setup refusal CPU (ms) | Poll CPU (ms) | Settle CPU (ms) | Collection interpreter / tiered CPU (ms) |
+| --- | ---: | ---: | ---: | ---: | --- |
+| fib | 104.0 | 0.030 | 0.0 | 0.003 | 0.68 / 1.15 |
+| loops | 104.0 | 0.034 | 1392.1 | 0.067 | 0.81 / 4.85 |
+| tables | 104.1 | 0.032 | 532.4 | 0.069 | 0.51 / 2.61 |
+| strings | 104.0 | 0.033 | 0.8 | 0.004 | 17.45 / 20.06 |
+| records | 104.3 | 0.032 | 8.0 | 0.027 | 4.65 / 5.33 |
+| closures | 103.9 | 0.034 | 3.9 | 0.023 | 0.60 / 1.15 |
+
+Each pass reports the median CPU microseconds per machine IR instruction
+across the compiled forks.
+
+| Pass | loops 1 | tables 1 | tables 2 |
+| --- | ---: | ---: | ---: |
+| IR instructions | 2770 | 1085 | 792 |
+| promote | 59.26 | 24.36 | 23.74 |
+| merge | 3.25 | 2.61 | 3.25 |
+| literals | 10.53 | 7.65 | 7.99 |
+| number | 16.27 | 15.18 | 14.58 |
+| unnegate | 0.60 | 0.65 | 0.67 |
+| prune | 25.42 | 19.73 | 20.71 |
+| split | 2.62 | 2.08 | 2.22 |
+| thread | 12.33 | 8.82 | 8.12 |
+| decide | 25.32 | 19.27 | 21.05 |
+| bits | 199.27 | 78.54 | 80.33 |
+| forward | 0.46 | 0.44 | 0.46 |
+| choose | 1.20 | 1.24 | 1.31 |
+| peel | 0.30 | 0.15 | 0.15 |
+| hoist | 17.38 | 0.09 | 0.09 |
+| rotate | 0.51 | 0.31 | 0.32 |
+| carry | 0.05 | 0.07 | 0.06 |
+| disjoin | 5.39 | 4.22 | 3.96 |
+| sink | 5.33 | 4.03 | 4.68 |
+| vectorize | 0.29 | 0.31 | 0.34 |
+| orient | 0.03 | 0.03 | 0.03 |
+| parameters | 11.49 | 5.64 | 6.52 |
+| build | 16.09 | 13.44 | 14.55 |
+| lower | 12.97 | 11.52 | 11.76 |
+| allocate | 69.38 | 51.40 | 53.79 |
+| select | 6.51 | 6.31 | 7.29 |

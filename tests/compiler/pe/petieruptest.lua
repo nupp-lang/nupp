@@ -141,9 +141,9 @@ local runtime
 -- The runtime's unit session, the handler graph of each compiled opcode
 -- with its helpers inlined, and what each function those graphs call can do
 -- to memory: one build's work, shared by the tests here.
-local function derived()
+local function derived(names)
     if runtime then
-        return runtime
+        return runtime(names or COMPILED)
     end
     local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
     local build = service.buildUnits(fixtures, roots, handlerRoots)
@@ -176,32 +176,36 @@ local function derived()
         return nil
     end
 
-    local graphs, effects = {}, {}
-    for _, name in ipairs(COMPILED) do
-        local code = opcode(name)
-        local g = graphstage.inline(handlers.derive(step, code, build).graph, resolve)
-        graphs[code] = g
-        eachCall(g, function(declaration)
-            local key = calleeOf(declaration)
-            if effects[key] == nil then
-                local callee = leaf(declaration)
-                effects[key] = callee and graphstage.summarize(callee) or false
-            end
-        end)
-    end
-
     local function constants(module)
         return coreform.exportedConstants(build.session.tree(module).root)
     end
 
-    runtime = {
-        graphs = graphs,
-        effects = effects,
-        context = constants("nupp.runtime.core.context"),
-        tiering = constants("nupp.runtime.core.tiering")
-    }
+    local context, tiering = constants("nupp.runtime.core.context"), constants("nupp.runtime.core.tiering")
+    local graphs, effects = {}, {}
+    runtime = function(requested)
+        local selected, selectedEffects = {}, {}
+        for _, name in ipairs(requested) do
+            local code = opcode(name)
+            local g = graphs[code]
+            if not g then
+                g = graphstage.inline(handlers.derive(step, code, build).graph, resolve)
+                graphs[code] = g
+            end
+            selected[code] = g
+            eachCall(g, function(declaration)
+                local key = calleeOf(declaration)
+                if effects[key] == nil then
+                    local callee = leaf(declaration)
+                    effects[key] = callee and graphstage.summarize(callee) or false
+                end
+                selectedEffects[key] = effects[key]
+            end)
+        end
 
-    return runtime
+        return {graphs = selected, effects = selectedEffects, context = context, tiering = tiering}
+    end
+
+    return runtime(names or COMPILED)
 end
 
 -- How far below the context's arena base `code` and what it calls spill, as
@@ -239,11 +243,17 @@ local function wordBytes(words)
     return table.concat(parts)
 end
 
+local function guestBundle(source, output, outputs)
+    local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
+
+    return transport.encode("aarch64", output.entry, wordBytes(output.words), packed.bytes, SCRATCH, outputs)
+end
+
 -- The program at `fixture`, a path under the checkout without its `.nupp`,
 -- as the bundle the bridge runs with the bundle runtime, and the kit its
 -- compiler needs for that runtime (nupp.compiler.pe.tierup): the handler
 -- graphs, and where the linked runtime has what their code calls.
-local function program(fixture, chunk)
+local function program(fixture, chunk, opcodes)
     local case = guestbuild.declareProgram(fixture)
     -- A chunk compiles before the runtime's selection, as the guest
     -- runner's do.
@@ -254,9 +264,8 @@ local function program(fixture, chunk)
     local source = guestbuild.guest(case, "normal", sharedcache.directory("kernels"), false)
     assert(#source.chunks == 0, "the program carries no binary chunks")
     local output = shim.build(source, source.selected, SCRATCH)
-    local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
-    local bundle = transport.encode("aarch64", output.entry, wordBytes(output.words), packed.bytes, SCRATCH, 1)
-    local r = derived()
+    local bundle = guestBundle(source, output, 1)
+    local r = derived(opcodes)
     local symbols, heights, seen = {}, {}, {}
     for _, g in pairs(r.graphs) do
         eachCall(g, function(declaration)
@@ -297,7 +306,7 @@ local function program(fixture, chunk)
         options = {speculate = true}
     }
 
-    return bundle, kit, chunkProgram and writer.chunk(chunkProgram, source.scopes)
+    return bundle, kit, chunkProgram and writer.chunk(chunkProgram, source.scopes), source
 end
 
 -- One run of the bundle at `dir`: its status, its result word (nil when it
@@ -309,9 +318,10 @@ local function run(tool, dir, jit, options)
     os.remove(dir .. "/out.bin")
     local status, text = shellRun(
         (
-            "%s GC_STATS=1 NUPP_TIERUP_KIT=%s NUPP_TIERUP_CHUNK=%s %s %s %s %s %s"
+            "env %s %s NUPP_TIERUP_KIT=%s NUPP_TIERUP_CHUNK=%s %s %s %s %s %s"
         ):format(
-            jit and "env NUPP_CORE_JIT=1" or "env -u NUPP_CORE_JIT",
+            options and options.printed and "-u GC_STATS" or "",
+            (jit and "NUPP_CORE_JIT=1" or "-u NUPP_CORE_JIT") .. (options and options.printed and "" or " GC_STATS=1"),
             quote(dir .. "/" .. (options and options.kit or "kit.bin")),
             quote(dir .. "/loaded.chunk"),
             options and options.environment or "",
@@ -438,6 +448,178 @@ function M.aGraphLoopsWhenABlockReachesItself()
     test.eq(tierup.loops(g({{2}, {2, 3}, {}})), true, "a block that branches to itself")
 end
 
+function M.compilesAWholeFunctionWithNoBackEdge()
+    if not supported() then
+        return
+    end
+    local r = derived()
+    local kit = {
+        graphs = r.graphs,
+        effects = r.effects,
+        dispatch = r.context.DISPATCH_TABLE.value,
+        templates = r.context.TEMPLATES.value,
+        symbols = {},
+        heights = {},
+        extent = 1 << 20
+    }
+    local code = instructions({{opcode("Not")}, {opcode("Move")}, {opcode("Ret")}})
+    local whole, why = tierup.compileFunction(kit, code, 3)
+    test(whole ~= nil, tostring(why))
+    test.eq(whole.last, 2)
+    test(#whole.code.words > 0)
+    for exitAt = 0, 2 do
+        local prefix, problem = tierup.compileFunction(kit, code, 3, exitAt)
+        test(prefix ~= nil, tostring(problem))
+        test.eq(prefix.last, 2)
+        test(#prefix.code.words > 0)
+    end
+end
+
+-- Linked guest bodies keep the positions of their source definitions.
+local function bodiesFor(source, fixture, names)
+    local filename = assert(fixture:match("([^/]+)$")) .. ".nupp"
+    local definitions = {}
+    local line = 0
+    for text in (assert(read(paths.root .. "/" .. fixture .. ".nupp")) .. "\n"):gmatch("([^\n]*)\n") do
+        line = line + 1
+        local name = text:match("^local function ([%w_]+)%(")
+        if name and names[name] then
+            definitions[line] = name
+        end
+    end
+    local bodies = {}
+    for _, fn in ipairs(source.executable.functions) do
+        local name = fn.defined and definitions[fn.defined[1]]
+        if name and fn.source and fn.source:gsub("^@", ""):match("([^/]+)$") == filename then
+            assert(not bodies[name], "multiple checked bodies for " .. name)
+            bodies[name] = fn
+        end
+    end
+
+    return bodies
+end
+
+local function compareFunction(tool, dir, source, kit, name, body, inputs, expected)
+    test(body ~= nil, "no checked body for " .. name)
+    for each = 0, body.instructionCount do
+        local exitAt = each < body.instructionCount and each or nil
+        local label = name .. (exitAt and " at exit " .. exitAt or " without a forced exit")
+        local ok, compiled, why = pcall(tierup.compileFunction, kit, body.code, body.instructionCount, exitAt)
+        test(ok, label .. ": " .. tostring(compiled))
+        test(compiled ~= nil, label .. ": " .. tostring(why))
+        local output = shim.build(source, source.selected, SCRATCH, {owner = body.owner, code = compiled.code})
+        write(dir .. "/program.bundle", guestBundle(source, output, 2))
+        for i, options in ipairs(inputs) do
+            local result = run(tool, dir, false, options)
+            local sample = label .. ", sample " .. i
+            test.eq(result.status, 0, sample .. ": " .. result.text)
+            local actual = assert(read(dir .. "/out.bin"))
+            test.eq(actual:sub(1, 8) .. (options.printed and result.text or ""), expected[i], sample)
+            test.eq(actual:sub(9), "\1" .. string.rep("\0", 7), "entered " .. sample)
+        end
+    end
+end
+
+local function interpretFunction(tool, dir, inputs)
+    local expected = {}
+    for i, options in ipairs(inputs) do
+        local result = run(tool, dir, false, options)
+        test.eq(result.status, 0, result.text)
+        local word = assert(read(dir .. "/out.bin"))
+        test.eq(#word, 8)
+        test(not options.printed or result.text ~= "", "the scalar fixture printed its exact result")
+        expected[i] = word .. (options.printed and result.text or "")
+    end
+
+    return expected
+end
+
+function M.aCheckedFunctionCanResumeInTheInterpreter()
+    if not supported() then
+        return
+    end
+    local fixture = "tests/compiler/pe/tierup/compiledfunction"
+    local original, kit, _, source = program(fixture, nil, {"K", "Move", "Add", "Ret"})
+    local bodies = bodiesFor(source, fixture, {twice = true})
+    local dir, tool = directory(), bridge()
+    local inputs = {{}}
+    write(dir .. "/program.bundle", original)
+    local expected = interpretFunction(tool, dir, inputs)
+    compareFunction(tool, dir, source, kit, "twice", bodies.twice, inputs, expected)
+    discard(dir, {"program.bundle", "in.bin", "out.bin"})
+end
+
+local SCALAR_CORPUS = paths.tests .. "/compiler/pe/corpus/"
+
+-- Use the scalar evaluator's definitions and inputs. An environment choice
+-- keeps the guest entry from treating those calls as compile-time constants.
+local function scalarFixture(fixture, module, names, cases)
+    local original = assert(read(SCALAR_CORPUS .. "scalar.nupp"))
+    local definitions = assert(original:match("^(.*)\nreturn {\n"))
+    local source = {
+        "module " .. module,
+        definitions,
+        'local result = switch assert(os.getenv("NUPP_PE_SCALAR_CASE")) do'
+    }
+    local inputs = {}
+    for _, name in ipairs(names) do
+        local options = {}
+        for i, sample in ipairs(cases[name]) do
+            local args = {}
+            for k, value in ipairs(sample) do
+                args[k] = tostring(value)
+            end
+            local key = name .. i
+            source[#source + 1] = ('    case "%s" -> %s(%s)'):format(key, name, table.concat(args, ", "))
+            options[i] = {environment = "NUPP_PE_SCALAR_CASE=" .. quote(key), printed = true}
+        end
+        inputs[name] = options
+    end
+    source[#source + 1] = '    else -> error("unknown scalar fixture case")'
+    source[#source + 1] = "end"
+    -- A boxed int64 such as fibPair(93) cannot cross the raw result word.
+    source[#source + 1] = "print(result)"
+    source[#source + 1] = "export = 0"
+    write(paths.root .. "/" .. fixture .. ".nupp", table.concat(source, "\n") .. "\n")
+
+    return inputs
+end
+
+function M.theScalarCorpusResumesAtEachBoundary()
+    if not supported() then
+        return
+    end
+    local cases = dofile(SCALAR_CORPUS .. "scalarsamples.lua")
+    local names = {}
+    for name in pairs(cases) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    local opcodes = {}
+    for _, name in ipairs(guestbuild.dispatchedHandlers()) do
+        if name ~= "Invalid" then
+            opcodes[#opcodes + 1] = name
+        end
+    end
+    local dir, tool = directory(), bridge()
+    local module = "pegraphscalar" .. assert(dir:match("[%w]+$")):lower()
+    local fixture = "build/" .. module
+    local inputs = scalarFixture(fixture, module, names, cases)
+    local original, kit, _, source = program(fixture, nil, opcodes)
+    local bodies = bodiesFor(source, fixture, cases)
+    local expected = {}
+    write(dir .. "/program.bundle", original)
+    for _, name in ipairs(names) do
+        expected[name] = interpretFunction(tool, dir, inputs[name])
+    end
+    for _, name in ipairs(names) do
+        compareFunction(tool, dir, source, kit, name, bodies[name], inputs[name], expected[name])
+    end
+    os.remove(paths.root .. "/" .. fixture .. ".nupp")
+    os.remove(paths.root .. "/build/core-guest-programs/source/" .. module .. ".nupp")
+    discard(dir, {"program.bundle", "in.bin", "out.bin"})
+end
+
 -- The compiler refuses what it cannot compile soundly, before it maps a
 -- page: a header whose opcode has no graph, a header nothing branches back
 -- to, a call the kit does not place and a frame past the handlers'.
@@ -483,6 +665,7 @@ function M.theCompilerRefusesWhatItDoesNotHold()
 
     test.contains(refusal(instructions({{ret}, {jmp, -2}}), 2, 0), "no handler graph")
     test.contains(refusal(instructions({{move}, {jmp, 0}}), 2, 0), "no back edge")
+    test.contains(refusal(instructions({{move}, {ret}, {jmp, -3}}), 3, 0), "no loop is left in the code")
     test.contains(refusal(loop, 2, 2), "outside the function")
     -- Without speculation the back edge's charge is a call in the loop.
     test.contains(refusal(loop, 2, 0, {symbols = {}, options = {}}), "does not place")

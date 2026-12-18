@@ -550,6 +550,8 @@ end
 --- handler ABI's arguments a dispatch to it passes. `graphs` holds the
 --- derived handler graph of each opcode that has one; an instruction
 --- without one, or outside the run, is an exit: a dispatch to its pc.
+--- `options.exitAt` forces that same exit at a selected instruction.
+--- `options.requireLoop` returns nil if the graph has no cycle before optimization.
 --- `options.promote = false` leaves the value window in memory,
 --- `options.reread` has `promote` read the window again after a call that
 --- may write it,
@@ -571,6 +573,8 @@ export function compose(
     -- The instruction the code is entered at.
     local origin: integer = options ~= nil and options.entry or first
     assert(origin >= first and origin <= last, "graphstage: entry outside the instructions")
+    local exitAt: integer? = options ~= nil and options.exitAt or nil
+    assert(exitAt == nil or exitAt >= first and exitAt <= last, "graphstage: exit outside the instructions")
     local model = assert(
         graphs[string.byte(code, origin * INSTRUCTION_BYTES + 1)],
         "graphstage: the entry instruction has no handler graph"
@@ -584,6 +588,10 @@ export function compose(
     local entry = graph.block(g)
     local entries: {[integer]: integer} = {}
     local pending: {integer} = {}
+
+    local function interpreterExit(args: {integer}): any
+        return {kind = "dispatch", args = args, edges = {}, pos = 0, leaves = true}
+    end
 
     -- The block instruction `i`'s code starts at.
     local function entryOf(i: integer): integer
@@ -614,7 +622,11 @@ export function compose(
         return prepared[opcode]
     end
 
-    entry.term = {kind = "jump", edges = {{target = entryOf(origin), args = {}}}, pos = 0}
+    if exitAt == origin then
+        entry.term = interpreterExit({1, 2, 3, 4, 5, 6})
+    else
+        entry.term = {kind = "jump", edges = {{target = entryOf(origin), args = {}}}, pos = 0}
+    end
     while #pending > 0 do
         local i = table.remove(pending) as integer
         local h = handler(string.byte(code, i * INSTRUCTION_BYTES + 1) as integer)
@@ -724,13 +736,7 @@ export function compose(
                             current = leave
                             -- `leaves`: through the dispatch table, never to
                             -- this code's own entry for that instruction.
-                            leave.term = {
-                                kind = "dispatch",
-                                args = {map(PC), 2, 3, 4, 5, 6},
-                                edges = {},
-                                pos = 0,
-                                leaves = true
-                            }
+                            leave.term = interpreterExit({map(PC), 2, 3, 4, 5, 6})
                             current = b
                             edges[#edges + 1] = {target = leave.id, args = {}}
                         elseif taken[bi] == nil or taken[bi] == ei then
@@ -753,7 +759,13 @@ export function compose(
                         same = same and hb.term.args[at + p - 1] == p
                     end
                     local to = same and origin + (target as integer) // INSTRUCTION_BYTES or -1
-                    if same and compiled(to) then
+                    if same and to == exitAt then
+                        local args: {integer} = {}
+                        for p = 1, PARAMS do
+                            args[p] = map(hb.term.args[at + p - 1])
+                        end
+                        term = interpreterExit(args)
+                    elseif same and compiled(to) then
                         term = {kind = "jump", edges = {{target = entryOf(to), args = {}}}, pos = 0}
                     else
                         if term.args then
@@ -771,6 +783,9 @@ export function compose(
         end
     end
     local opts: any = options or {}
+    if opts.requireLoop == true and not graphloops.hasCycle(g) then
+        return nil, nil
+    end
     local disabled = shallow(opts.disabled or {})
     if opts.promote == false then
         disabled.promote = true

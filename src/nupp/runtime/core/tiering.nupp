@@ -20,6 +20,8 @@ bundle's entry sets it (nupp.core.guestshim), and the generated-C runtime,
 which this code is not for, leaves it 0. Nothing counts without
 NUPP_CORE_JIT=1: the first back edge asks the bridge, and where it refuses,
 each context's TEMPLATES is cleared so its back edges stop asking.
+When a header is refused, its address goes in TEMPLATES so a back edge to
+that header can interpret directly. Other headers still count.
 
 The records live in one mapping made when the JIT is first found on
 (guestscope.Tiering), which the service scope's close unmaps, after it has
@@ -220,14 +222,12 @@ export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
         return 0ULL
     end
     local s = native.pointer(state)
-    local record = headerRecord(s, native.address(pc))
+    local address = native.address(pc)
+    local record = headerRecord(s, address)
     if record == 0ULL then
         return 0ULL
     end
     local held = native.load64(native.pointer(record), RECORD_STATE)
-    if held == DONE then
-        return 0ULL
-    end
     if held == WAITING then
         held = answered(services, s, record)
         native.store64(native.pointer(record), RECORD_STATE, held)
@@ -237,8 +237,9 @@ export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
             held = ask(ctx, frame, services, record)
         end
         native.store64(native.pointer(record), RECORD_STATE, held)
-
-        return 0ULL
+    end
+    if held == DONE then
+        native.store64(ctx, context.TEMPLATES, address)
     end
     if held <= WAITING then
         return 0ULL
