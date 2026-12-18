@@ -38,6 +38,105 @@ function M.test_x64_encoding()
     test.eq((pcall(x64.relative32, "\xe8", 0x80000000)), false, "rel32 displacement overflow")
 end
 
+function M.test_x64_scalar_abi()
+    local abi = require("nupp.compiler.s0.x64abi")
+    local ir = require("nupp.compiler.s0.ir")
+    local kinds = {
+        ir.I64,
+        ir.F64,
+        ir.I64,
+        ir.F32,
+        ir.I64,
+        ir.I64,
+        ir.I64,
+        ir.I64,
+        ir.I64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+    }
+    local win = abi.arguments(kinds, false)
+    test.eq(abi.homeBytes(false), 32)
+    test.eq(abi.name(win.registers[1]), "rcx")
+    test.eq(abi.name(win.registers[2]), "xmm1")
+    test.eq(abi.name(win.registers[3]), "r8")
+    test.eq(abi.name(win.registers[4]), "xmm3")
+    test.eq(abi.name(abi.win64IntegerArgument(2)), "rdx")
+    test.eq(win.offsets[5], 0)
+    test.eq(win.offsets[16], 88)
+    test.eq(win.stackBytes, 96)
+
+    local sys = abi.arguments(kinds, true)
+    test.eq(abi.homeBytes(true), 0)
+    test.eq(abi.name(sys.registers[1]), "rdi")
+    test.eq(abi.name(sys.registers[2]), "xmm0")
+    test.eq(abi.name(sys.registers[3]), "rsi")
+    test.eq(abi.name(sys.registers[4]), "xmm1")
+    test.eq(abi.name(sys.registers[8]), "r9")
+    test.eq(abi.name(sys.registers[15]), "xmm7")
+    test.eq(sys.offsets[9], 0)
+    test.eq(sys.offsets[16], 8)
+    test.eq(sys.stackBytes, 16)
+    test.eq(sys.floatRegisters, 8)
+end
+
+function M.test_x64_relocation()
+    local code = require("nupp.compiler.s0.x64code")
+    local builder = code.new()
+    code.label(builder, 1)
+    code.branch(builder, "\x0f\x85", 2)
+    code.link(builder, "\xe8", "callee")
+    code.link(builder, "\xe9", "alias")
+    code.label(builder, 2)
+    code.branch(builder, "\xe9", 1)
+    local emitted = code.finish(builder)
+    local prefix = "\x0f\x85\x0a\0\0\0"
+    local suffix = "\xe9\xeb\xff\xff\xff"
+    test.eq(emitted.bytes, prefix .. "\xe8\0\0\0\0\xe9\0\0\0\0" .. suffix)
+    test.eq(code.extent(emitted), #emitted.bytes + 2 * 13)
+    test.eq(
+        code.place(emitted, 0x1000, {
+            callee = 0x1020,
+            alias = 0x1000
+        }),
+        prefix .. "\xe8\x15\0\0\0\xe9\xf0\xff\xff\xff" .. suffix,
+        "call forward and jump backward"
+    )
+    local far = 0x554433221100
+    test.eq(
+        code.place(emitted, 0x1000, {
+            callee = far,
+            alias = far
+        }),
+        prefix .. "\xe8\x0a\0\0\0\xe9\x05\0\0\0" .. suffix .. "\x49\xbb\x00\x11\x22\x33\x44\x55\0\0\x41\xff\xe3",
+        "a far call and a tail jump share one veneer by address"
+    )
+    test.eq((pcall(code.place, emitted, 0x1000, {callee = far})), false, "unbound alias")
+end
+
+function M.test_x64_arena_return()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local f = reader.read(
+        [[
+function %sum(i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64):
+    v2 = iadd.i64 v0, v1
+    return v2
+}
+]]
+    )[1]
+    local sys, win = selector.run(f, true), selector.run(f, false)
+    test.eq(sys.frameBytes, 16)
+    test.eq(sys.bytes, win.bytes, "internal convention is the same on both targets")
+    test.eq(#sys.calls, 0)
+    test.eq(sys.bytes:sub(-3), "\x41\xff\x27", "jump to the return address in the arena")
+end
+
 local FIELDS, HALT = harness.FIELDS, harness.HALT
 local opcode, encode = harness.opcode, harness.encode
 local FULL = os.getenv("NUPP_PE_MEASURE") == "1"

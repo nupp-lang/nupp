@@ -1,0 +1,622 @@
+-- Selects x86-64 machine IR using the shared allocation and edge moves.
+module nupp.compiler.s0.x64select
+
+local allocate = require("nupp.compiler.s0.allocate")
+local ir = require("nupp.compiler.s0.ir")
+local abi = require("nupp.compiler.s0.x64abi")
+local encoding = require("nupp.compiler.s0.x64")
+local code = require("nupp.compiler.s0.x64code")
+local scalar = require("nupp.compiler.s0.x64scalar")
+local target = require("nupp.compiler.s0.x64target")
+
+const RETURN_ADDRESS = 0
+const FIRST_ARGUMENT = 16
+const WORD = 8
+const RAX = target.RAX
+const RCX = target.RCX
+const RDX = target.RDX
+const RSP = target.RSP
+const TMP = target.COPY
+const TMP2 = target.SCRATCH
+const FPTMP = target.FLOAT_COPY
+const FPTMP2 = target.FLOAT_SCRATCH
+const ARENA = target.ARENA
+const JUMP = "\xe9"
+const JE = "\x0f\x84"
+const JNE = "\x0f\x85"
+
+const OP_ICONST: 1 = ir.OP_ICONST as 1
+const OP_FCONST: 2 = ir.OP_FCONST as 2
+const OP_STACK_ADDR: 46 = ir.OP_STACK_ADDR as 46
+const OP_IADD: 3 = ir.OP_IADD as 3
+const OP_ISUB: 4 = ir.OP_ISUB as 4
+const OP_IMUL: 5 = ir.OP_IMUL as 5
+const OP_BAND: 12 = ir.OP_BAND as 12
+const OP_BOR: 13 = ir.OP_BOR as 13
+const OP_BXOR: 14 = ir.OP_BXOR as 14
+const OP_UDIV: 6 = ir.OP_UDIV as 6
+const OP_SDIV: 7 = ir.OP_SDIV as 7
+const OP_UREM: 8 = ir.OP_UREM as 8
+const OP_SREM: 9 = ir.OP_SREM as 9
+const OP_UMULHI: 10 = ir.OP_UMULHI as 10
+const OP_SMULHI: 11 = ir.OP_SMULHI as 11
+const OP_BNOT: 15 = ir.OP_BNOT as 15
+const OP_ISHL: 16 = ir.OP_ISHL as 16
+const OP_USHR: 17 = ir.OP_USHR as 17
+const OP_SSHR: 18 = ir.OP_SSHR as 18
+const OP_ICMP: 20 = ir.OP_ICMP as 20
+const OP_FCMP: 21 = ir.OP_FCMP as 21
+const OP_SELECT: 22 = ir.OP_SELECT as 22
+const OP_LOAD: 23 = ir.OP_LOAD as 23
+const OP_SLOAD: 24 = ir.OP_SLOAD as 24
+const OP_STORE: 25 = ir.OP_STORE as 25
+const OP_IREDUCE: 26 = ir.OP_IREDUCE as 26
+const OP_UEXTEND: 27 = ir.OP_UEXTEND as 27
+const OP_SEXTEND: 28 = ir.OP_SEXTEND as 28
+const OP_BITCAST: 29 = ir.OP_BITCAST as 29
+const OP_FADD: 32 = ir.OP_FADD as 32
+const OP_FSUB: 33 = ir.OP_FSUB as 33
+const OP_FMUL: 34 = ir.OP_FMUL as 34
+const OP_FDIV: 35 = ir.OP_FDIV as 35
+const OP_FNEG: 36 = ir.OP_FNEG as 36
+const OP_FABS: 37 = ir.OP_FABS as 37
+const OP_SQRT: 38 = ir.OP_SQRT as 38
+const OP_FPROMOTE: 30 = ir.OP_FPROMOTE as 30
+const OP_FDEMOTE: 31 = ir.OP_FDEMOTE as 31
+const OP_TRAP: 54 = ir.OP_TRAP as 54
+const OP_JUMP: 51 = ir.OP_JUMP as 51
+const OP_BRIF: 52 = ir.OP_BRIF as 52
+const OP_CALL: 47 = ir.OP_CALL as 47
+const OP_CALL_INDIRECT: 48 = ir.OP_CALL_INDIRECT as 48
+const OP_RETURN_CALL: 49 = ir.OP_RETURN_CALL as 49
+const OP_RETURN_CALL_INDIRECT: 50 = ir.OP_RETURN_CALL_INDIRECT as 50
+const OP_RETURN: 53 = ir.OP_RETURN as 53
+
+local bin: {
+    [integer]: string
+} = {
+    [ir.OP_IADD] = "\x03",
+    [ir.OP_ISUB] = "\x2b",
+    [ir.OP_IMUL] = "\x0f\xaf",
+    [ir.OP_BAND] = "\x23",
+    [ir.OP_BOR] = "\x0b",
+    [ir.OP_BXOR] = "\x33"
+}
+local shifts: {[integer]: integer} = {[ir.OP_ISHL] = 4, [ir.OP_USHR] = 5, [ir.OP_SSHR] = 7}
+local floatBin: {
+    [integer]: string
+} = {[ir.OP_FADD] = "\x58", [ir.OP_FSUB] = "\x5c", [ir.OP_FMUL] = "\x59", [ir.OP_FDIV] = "\x5e"}
+local integerCondition = {4, 5, 12, 14, 15, 13, 2, 6, 7, 3}
+-- UCOMIS sets ZF, CF and PF together for unordered operands.
+local floatCondition: {
+    [integer]: {integer}
+} = {
+    [ir.condition("eq")] = {4, 11, 0x22},
+    [ir.condition("ne")] = {5, 10, 0x0a},
+    [ir.condition("ord")] = {11},
+    [ir.condition("uno")] = {10},
+    [ir.condition("lt")] = {2, 11, 0x22},
+    [ir.condition("le")] = {6, 11, 0x22},
+    [ir.condition("gt")] = {7},
+    [ir.condition("ge")] = {3},
+    [ir.condition("ueq")] = {4},
+    [ir.condition("one")] = {5},
+    [ir.condition("un")] = {10},
+    [ir.condition("ltgt")] = {5}
+}
+
+export type Result = {
+    bytes: string,
+    calls: {code.Relocation},
+    frameBytes: integer
+}
+
+local function align(bytes: integer, boundary: integer): integer
+    return (bytes + boundary - 1) & -boundary
+end
+
+local function resultRegister(kind: integer, index: integer): integer
+    return ir.isFloat(kind) and 65 or (index == 1 and RAX + 1 or RDX + 1)
+end
+
+export function run(f: ir.Function, systemV: boolean): Result
+    assert(f.signature.convention == ir.INTERNAL and f.signature.fixed == nil, "x64: expected internal entry")
+    local registers = target.allocator(systemV)
+    local a = allocate.run(f, registers)
+    local b = code.new()
+    local incoming = abi.arguments(f.signature.params, true)
+    local spill = FIRST_ARGUMENT + incoming.stackBytes
+    local cursor = spill + a.spillSlots * WORD
+    local slots: {integer} = {}
+    for slot, bytes in ipairs(f.stackBytes) do
+        assert(f.stackAlign[slot] <= 16, "x64: unsupported arena alignment")
+        cursor = align(cursor, f.stackAlign[slot])
+        slots[slot], cursor = cursor, cursor + bytes
+    end
+    local saved: {integer} = {}
+    if f.chained ~= true then
+        for _, location in ipairs(a.location) do
+            if registers.preservedInternal[location] == true then
+                saved[location] = 0
+            end
+        end
+        for _, location in ipairs(target.integerPreserved) do
+            if saved[location] ~= nil then
+                saved[location], cursor = cursor, cursor + WORD
+                scalar.store(b, target.register(location), ARENA, saved[location], ir.I64, 0)
+            end
+        end
+    end
+    local tailStage = cursor
+    for at, op in ipairs(f.op) do
+        if op == OP_RETURN_CALL or op == OP_RETURN_CALL_INDIRECT then
+            local index = op == OP_RETURN_CALL and f.importSignatures[f.aux[at]] or f.aux[at]
+            local signature = f.signatures[index]
+            if signature.convention == ir.INTERNAL then
+                local outgoing = abi.arguments(signature.params, true)
+                cursor = math.max(cursor, tailStage + outgoing.stackBytes)
+            end
+        end
+    end
+    local frame = align(cursor, 16)
+    assert(frame < 1 << 31, "x64: arena frame outside displacement range")
+    local nextLabel = #f.blockStart
+    local moveWorkspace = allocate.workspace()
+
+    local function label(): integer
+        nextLabel = nextLabel + 1
+        return nextLabel
+    end
+
+    local function emit(bytes: string): nil
+        code.write(b, bytes)
+    end
+
+    local function read(value: integer, integerTemp: integer, floatTemp: integer): integer
+        local kind = f.valueKinds[value]
+        return scalar.read(b, a.location[value], kind, ir.isFloat(kind) and floatTemp or integerTemp, spill)
+    end
+
+    local function write(value: integer, src: integer): nil
+        scalar.write(b, src, a.location[value], f.valueKinds[value], spill)
+    end
+
+    local function copy(src: integer, dst: integer, kind: integer): nil
+        if src ~= dst then
+            scalar.copy(b, src, dst, kind, spill)
+        end
+    end
+
+    local function move(sources: {integer}, destinations: {integer}, kinds: {integer}): nil
+        local first = #a.moveSource + 1
+        allocate.parallel(sources, destinations, kinds, registers, a, moveWorkspace)
+        for i = first, #a.moveSource do
+            copy(a.moveSource[i], a.moveTarget[i], a.moveKind[i])
+        end
+        for i = #a.moveSource, first, -1 do
+            a.moveSource[i], a.moveTarget[i], a.moveKind[i], a.moveLiteral[i] = nil, nil, nil, nil
+        end
+    end
+
+    local function restore(): nil
+        for _, location in ipairs(target.integerPreserved) do
+            local offset = saved[location]
+            if offset ~= nil then
+                scalar.load(b, target.register(location), ARENA, offset, ir.I64, 0, false)
+            end
+        end
+    end
+
+    local function resume(): nil
+        restore()
+        emit(encoding.memory(32, "\xff", 4, ARENA, RETURN_ADDRESS))
+    end
+
+    local function call(at: integer, op: integer): nil
+        local tail = op == OP_RETURN_CALL or op == OP_RETURN_CALL_INDIRECT
+        local indirect = op == OP_CALL_INDIRECT or op == OP_RETURN_CALL_INDIRECT
+        local id = f.aux[at]
+        local signature = f.signatures[indirect and id or f.importSignatures[id]]
+        local internal = signature.convention == ir.INTERNAL
+        local first = f.firstArg[at]
+        local start = first + (indirect and 1 or 0)
+        local layout = abi.arguments(signature.params, internal or systemV)
+        local home = internal and 0 or abi.homeBytes(systemV)
+        local stack = internal and 0 or align(home + layout.stackBytes, 16)
+        if indirect then
+            scalar.moveInteger(b, RAX, read(f.args[first], TMP, FPTMP), 64)
+        end
+        if stack > 0 then
+            emit(encoding.memory(64, "\x8d", RSP, RSP, -stack))
+        end
+        local base = internal and ARENA or RSP
+        local baseOffset: integer = internal and (tail and tailStage or frame + FIRST_ARGUMENT) or home
+        local src: {integer}, dst: {integer}, kinds: {integer} = {}, {}, {}
+        for index, kind in ipairs(signature.params) do
+            local value = f.args[start + index - 1]
+            local reg = layout.registers[index]
+            if reg ~= nil then
+                src[#src + 1], dst[#dst + 1], kinds[#kinds + 1] = a.location[value], reg, kind
+            else
+                scalar.store(b, read(value, TMP, FPTMP), base, baseOffset + (assert(layout.offsets[index])), kind, 0)
+            end
+        end
+        move(src, dst, kinds)
+        if indirect then
+            scalar.moveInteger(b, TMP2, RAX, 64)
+        end
+
+        local after: integer? = nil
+        if internal then
+            if tail then
+                for i, kind in ipairs(signature.params) do
+                    local offset = layout.offsets[i]
+                    if offset ~= nil then
+                        local temp = ir.isFloat(kind) and FPTMP or TMP
+                        scalar.load(b, temp, ARENA, tailStage + offset, kind, 0, false)
+                        scalar.store(b, temp, ARENA, FIRST_ARGUMENT + offset, kind, 0)
+                    end
+                end
+                restore()
+            else
+                after = label()
+                code.branch(b, "\x48\x8d\x05", after) -- LEA RAX, [RIP+after]
+                scalar.store(b, RAX, ARENA, frame + RETURN_ADDRESS, ir.I64, 0)
+                emit(encoding.memory(64, "\x8d", ARENA, ARENA, frame))
+            end
+        elseif signature.fixed ~= nil then
+            if systemV then
+                emit("\xb0" .. string.char(layout.floatRegisters))
+            else
+                for index = 1, math.min(4, #signature.params) do
+                    local kind = signature.params[index]
+                    if ir.isFloat(kind) then
+                        local reg = target.register(abi.win64IntegerArgument(index))
+                        scalar.toBits(b, reg, index - 1, scalar.width(kind))
+                    end
+                end
+            end
+        end
+        if indirect then
+            emit(encoding.registers(32, "\xff", internal and 4 or 2, TMP2))
+        else
+            code.link(b, internal and JUMP or "\xe8", f.importNames[id])
+        end
+        if after ~= nil then
+            code.label(b, after)
+            emit(encoding.memory(64, "\x8d", ARENA, ARENA, -frame))
+        end
+        if stack > 0 then
+            emit(encoding.memory(64, "\x8d", RSP, RSP, stack))
+        end
+        if tail then
+            if not internal then
+                resume()
+            end
+            return
+        end
+
+        local results, locations = signature.results, {f.result[at], f.result2[at]}
+        assert(
+            #results < 2 or not ir.isFloat(results[1]) and not ir.isFloat(results[2]),
+            "x64: paired results require integers"
+        )
+        local from: {integer}, to: {integer}, used: {integer} = {}, {}, {}
+        for i, kind in ipairs(results) do
+            local value = locations[i]
+            if value ~= 0 then
+                local physical = resultRegister(kind, i)
+                if not internal and not ir.isFloat(kind) then
+                    scalar.narrow(b, target.register(physical), scalar.width(kind))
+                end
+                from[#from + 1], to[#to + 1], used[#used + 1] = physical, a.location[value], kind
+            end
+        end
+        move(from, to, used)
+    end
+
+    local function edge(e: integer, fallthrough: integer): nil
+        local first = a.firstMove[e]
+        for i = first, first + a.nmoves[e] - 1 do
+            copy(a.moveSource[i], a.moveTarget[i], a.moveKind[i])
+        end
+        if f.edgeTarget[e] ~= fallthrough then
+            code.branch(b, JUMP, f.edgeTarget[e])
+        end
+    end
+
+    local function set(condition: integer, result: integer): nil
+        emit(encoding.registers(8, string.char(0x0f, 0x90 + condition), 0, result))
+    end
+
+    local function testRegister(reg: integer): nil
+        emit(encoding.registers(64, "\x85", reg, reg))
+    end
+
+    local function division(op: integer, bits: integer, x: integer, y: integer): nil
+        local signed = op == ir.OP_SDIV or op == ir.OP_SREM
+        local remainder = op == ir.OP_SREM or op == ir.OP_UREM
+        local dst = y
+        local done: integer = 0
+        if signed then
+            dst = TMP2
+            scalar.extendSigned(b, dst, y, bits)
+            scalar.extendSigned(b, RAX, x, bits)
+            if remainder or bits < 64 then
+                local divide = label()
+                emit(encoding.registers(64, "\x83", 7, dst) .. "\xff")
+                code.branch(b, JNE, divide)
+                if remainder then
+                    done = label()
+                    emit("\x31\xc0")
+                    code.branch(b, JUMP, done)
+                else
+                    emit(encoding.moveImmediate(RDX, -(1 << (bits - 1))))
+                    emit(encoding.registers(64, "\x3b", RAX, RDX))
+                    code.branch(b, JNE, divide)
+                    emit("\x0f\x0b")
+                end
+                code.label(b, divide)
+            end
+            emit("\x48\x99") -- CQO
+        else
+            scalar.moveInteger(b, RAX, x, 64)
+            emit("\x31\xd2")
+        end
+        emit(encoding.registers(64, "\xf7", signed and 7 or 6, dst))
+        if remainder then
+            scalar.moveInteger(b, RAX, RDX, 64)
+        end
+        if done ~= 0 then
+            code.label(b, done)
+        end
+        scalar.narrow(b, RAX, bits)
+    end
+
+    local function operation(at: integer): nil
+        local op, aux, kind = f.op[at], f.aux[at], f.kind[at]
+        local first, n = f.firstArg[at], f.nargs[at]
+        local result, imm = f.result[at], f.imm[at]
+        local bits = kind == 0 and 64 or scalar.width(kind)
+        local srcKind = n >= 1 and f.valueKinds[f.args[first]] or kind
+        local srcBits = srcKind == 0 and 64 or scalar.width(srcKind)
+        local x = n >= 1 and read(f.args[first], TMP, FPTMP) or 0
+        local y = n >= 2 and read(f.args[first + 1], TMP2, FPTMP2) or 0
+        local dst = ir.isFloat(kind) and FPTMP or RAX
+        local mathWidth = bits < 32 and 32 or bits
+        local _ = switch op do
+            case OP_ICONST, OP_FCONST -> do
+                scalar.constant(b, dst, kind, imm)
+                yield true
+            end
+            case OP_STACK_ADDR -> do
+                assert(imm >= 0 and imm < f.stackBytes[aux], "x64: explicit slot address outside frame")
+                emit(encoding.memory(64, "\x8d", dst, ARENA, slots[aux] + imm))
+                yield true
+            end
+            case OP_IADD, OP_ISUB, OP_IMUL, OP_BAND, OP_BOR, OP_BXOR -> do
+                scalar.moveInteger(b, dst, x, mathWidth)
+                emit(encoding.registers(mathWidth, (assert(bin[op])), dst, y))
+                if bits < 32 then
+                    scalar.narrow(b, dst, bits)
+                end
+                yield true
+            end
+            case OP_UDIV, OP_SDIV, OP_UREM, OP_SREM -> do
+                division(op, bits, x, y)
+                yield true
+            end
+            case OP_UMULHI, OP_SMULHI -> do
+                local signed = op == ir.OP_SMULHI
+                if bits < 64 then
+                    if signed then
+                        scalar.extendSigned(b, dst, x, bits)
+                        scalar.extendSigned(b, TMP2, y, bits)
+                    else
+                        scalar.moveInteger(b, dst, x, 64)
+                        scalar.moveInteger(b, TMP2, y, 64)
+                    end
+                    emit(encoding.registers(64, "\x0f\xaf", dst, TMP2))
+                    emit(encoding.registers(64, "\xc1", 5, dst) .. string.char(bits))
+                    scalar.narrow(b, dst, bits)
+                else
+                    scalar.moveInteger(b, dst, x, 64)
+                    emit(encoding.registers(64, "\xf7", signed and 5 or 4, y))
+                    scalar.moveInteger(b, dst, RDX, 64)
+                end
+                yield true
+            end
+            case OP_BNOT -> do
+                scalar.moveInteger(b, dst, x, mathWidth)
+                emit(encoding.registers(mathWidth, "\xf7", 2, dst))
+                if bits < 32 then
+                    scalar.narrow(b, dst, bits)
+                end
+                yield true
+            end
+            case OP_ISHL, OP_USHR, OP_SSHR -> do
+                scalar.moveInteger(b, RCX, y, 32)
+                if bits < 32 then
+                    emit("\x83\xe1" .. string.char(bits - 1))
+                end
+                if op == ir.OP_SSHR then
+                    scalar.extendSigned(b, dst, x, bits)
+                else
+                    scalar.moveInteger(b, dst, x, mathWidth)
+                end
+                emit(encoding.registers(mathWidth, "\xd3", (assert(shifts[op])), dst))
+                if bits < 32 then
+                    scalar.narrow(b, dst, bits)
+                end
+                yield true
+            end
+            case OP_ICMP -> do
+                emit(encoding.registers(srcBits, srcBits == 8 and "\x3a" or "\x3b", x, y))
+                set(assert(integerCondition[aux], "x64: invalid integer condition"), dst)
+                scalar.narrow(b, dst, 8)
+                yield true
+            end
+            case OP_FCMP -> do
+                emit(encoding.registers(32, "\x0f\x2e", x, y, srcBits == 64 and "\x66" or nil))
+                local flags = assert(floatCondition[aux], "x64: invalid floating condition")
+                set(flags[1], dst)
+                if flags[2] ~= nil then
+                    set(flags[2], RDX)
+                    emit(encoding.registers(8, string.char(flags[3]), dst, RDX))
+                end
+                scalar.narrow(b, dst, 8)
+                yield true
+            end
+            case OP_SELECT -> do
+                local z = read(f.args[first + 2], RCX, FPTMP)
+                if ir.isFloat(kind) then
+                    -- Both alternatives travel as bits so NaNs and -0 survive.
+                    scalar.toBits(b, RAX, y, bits)
+                    scalar.toBits(b, RDX, z, bits)
+                    testRegister(x)
+                    emit(encoding.registers(mathWidth, "\x0f\x44", RAX, RDX))
+                    scalar.fromBits(b, dst, RAX, bits)
+                else
+                    scalar.moveInteger(b, dst, y, 64)
+                    testRegister(x)
+                    emit(encoding.registers(64, "\x0f\x44", dst, z))
+                end
+                yield true
+            end
+            case OP_LOAD, OP_SLOAD -> do
+                scalar.load(b, dst, x, imm, kind, aux, op == ir.OP_SLOAD)
+                yield true
+            end
+            case OP_STORE -> do
+                scalar.store(b, x, y, imm, srcKind, aux)
+                yield true
+            end
+            case OP_IREDUCE, OP_UEXTEND, OP_SEXTEND -> do
+                if op == ir.OP_SEXTEND then
+                    scalar.extendSigned(b, dst, x, srcBits)
+                else
+                    scalar.moveInteger(b, dst, x, 64)
+                end
+                scalar.narrow(b, dst, bits)
+                yield true
+            end
+            case OP_BITCAST -> do
+                assert(srcBits == bits, "x64: mismatched bitcast widths")
+                if ir.isFloat(kind) then
+                    scalar.fromBits(b, dst, x, bits)
+                else
+                    scalar.toBits(b, dst, x, bits)
+                end
+                yield true
+            end
+            case OP_FADD, OP_FSUB, OP_FMUL, OP_FDIV -> do
+                if x ~= dst then
+                    emit(encoding.registers(32, "\x0f\x28", dst, x))
+                end
+                emit(encoding.registers(32, "\x0f" .. assert(floatBin[op]), dst, y, scalar.prefix(bits)))
+                yield true
+            end
+            case OP_FNEG, OP_FABS -> do
+                scalar.toBits(b, RAX, x, bits)
+                emit(encoding.registers(bits, "\x0f\xba", op == ir.OP_FNEG and 7 or 6, RAX) .. string.char(bits - 1))
+                scalar.fromBits(b, dst, RAX, bits)
+                yield true
+            end
+            case OP_SQRT -> do
+                emit(encoding.registers(32, "\x0f\x51", dst, x, scalar.prefix(bits)))
+                yield true
+            end
+            case OP_FPROMOTE, OP_FDEMOTE -> do
+                emit(encoding.registers(32, "\x0f\x5a", dst, x, scalar.prefix(srcBits)))
+                yield true
+            end
+            case OP_TRAP -> do
+                emit("\x0f\x0b")
+                yield true
+            end
+            else -> do
+                error("x64: unsupported operation " .. ir.opNames[op], 0)
+                yield true
+            end
+        end
+        if result ~= 0 then
+            write(result, dst)
+        end
+    end
+
+    local function entry(): nil
+        local src: {integer}, dst: {integer}, kinds: {integer} = {}, {}, {}
+        for i, kind in ipairs(f.signature.params) do
+            local value = f.params[f.firstParam[1] + i - 1]
+            local from = incoming.registers[i]
+            if from ~= nil then
+                src[#src + 1], dst[#dst + 1], kinds[#kinds + 1] = from, a.location[value], kind
+            end
+        end
+        move(src, dst, kinds)
+        for i, kind in ipairs(f.signature.params) do
+            local offset = incoming.offsets[i]
+            if offset ~= nil then
+                local dest = ir.isFloat(kind) and FPTMP or TMP
+                scalar.load(b, dest, ARENA, FIRST_ARGUMENT + offset, kind, 0, false)
+                write(f.params[f.firstParam[1] + i - 1], dest)
+            end
+        end
+    end
+
+    entry()
+    for order, block in ipairs(a.blockOrder) do
+        code.label(b, block)
+        local nextBlock = a.blockOrder[order + 1] or 0
+        for at = f.blockStart[block], f.blockEnd[block] do
+            local op, first = f.op[at], f.firstArg[at]
+            local _ = switch op do
+                case OP_JUMP -> do
+                    edge(f.firstEdge[at], nextBlock)
+                    yield true
+                end
+                case OP_BRIF -> do
+                    local yes = f.firstEdge[at]
+                    local no = yes + 1
+                    testRegister(read(f.args[first], TMP, FPTMP))
+                    if a.nmoves[yes] == 0 then
+                        code.branch(b, JNE, f.edgeTarget[yes])
+                        edge(no, nextBlock)
+                    elseif a.nmoves[no] == 0 then
+                        code.branch(b, JE, f.edgeTarget[no])
+                        edge(yes, nextBlock)
+                    else
+                        local falseMoves = label()
+                        code.branch(b, JE, falseMoves)
+                        edge(yes, 0)
+                        code.label(b, falseMoves)
+                        edge(no, nextBlock)
+                    end
+                    yield true
+                end
+                case OP_RETURN -> do
+                    local kinds = f.signature.results
+                    local src: {integer}, dst: {integer} = {}, {}
+                    assert(
+                        #kinds < 2 or not ir.isFloat(kinds[1]) and not ir.isFloat(kinds[2]),
+                        "x64: paired results require integers"
+                    )
+                    for i, kind in ipairs(kinds) do
+                        src[i], dst[i] = a.location[f.args[first + i - 1]], resultRegister(kind, i)
+                    end
+                    move(src, dst, kinds)
+                    resume()
+                    yield true
+                end
+                case OP_CALL, OP_CALL_INDIRECT, OP_RETURN_CALL, OP_RETURN_CALL_INDIRECT -> call(at, op)
+                else -> do
+                    operation(at)
+                    yield true
+                end
+            end
+        end
+    end
+    local finished = code.finish(b)
+
+    return {bytes = finished.bytes, calls = finished.calls, frameBytes = frame}
+end

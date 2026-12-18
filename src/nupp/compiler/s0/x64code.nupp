@@ -1,0 +1,100 @@
+-- Byte offsets and relocations for the x86-64 selector.
+module nupp.compiler.s0.x64code
+
+local x64 = require("nupp.compiler.s0.x64")
+
+const FAR_JUMP_REGISTER = 11
+const RELATIVE_LIMIT = 1 << 31
+const RELATIVE_BYTES = 4
+export const VENEER_BYTES = 13
+
+export type Relocation = {
+    offset: integer,
+    name: string
+}
+
+export type Code = {
+    bytes: string,
+    calls: {Relocation}
+}
+
+export type Buffer = {
+    parts: {string},
+    size: integer,
+    labels: {integer},
+    localBranches: {integer},
+    branchTargets: {integer},
+    branchEnds: {integer},
+    calls: {Relocation}
+}
+
+export function new(): Buffer
+    return {parts = {}, size = 0, labels = {}, localBranches = {}, branchTargets = {}, branchEnds = {}, calls = {}}
+end
+
+export function write(b: Buffer, instruction: string): nil
+    b.parts[#b.parts + 1] = instruction
+    b.size = b.size + #instruction
+end
+
+export function label(b: Buffer, label: integer): nil
+    assert(b.labels[label] == nil, "x64: label defined twice")
+    b.labels[label] = b.size
+end
+
+export function branch(b: Buffer, opcode: string, target: integer): nil
+    write(b, x64.relative32(opcode, 0))
+    local at = #b.localBranches + 1
+    b.localBranches[at], b.branchTargets[at], b.branchEnds[at] = #b.parts, target, b.size
+end
+
+export function link(b: Buffer, opcode: string, name: string): nil
+    write(b, x64.relative32(opcode, 0))
+    b.calls[#b.calls + 1] = {offset = b.size - RELATIVE_BYTES, name = name}
+end
+
+export function finish(b: Buffer): Code
+    for i, piece in ipairs(b.localBranches) do
+        local target = assert(b.labels[b.branchTargets[i]], "x64: undefined branch label")
+        b.parts[piece] = x64.relative32(b.parts[piece]:sub(1, -RELATIVE_BYTES - 1), target - b.branchEnds[i])
+    end
+
+    return {bytes = table.concat(b.parts), calls = b.calls}
+end
+
+-- Reserve enough for a far veneer per relocation. `place` shares veneers
+-- when several branches reach the same address.
+export function extent(code: Code): integer
+    return #code.bytes + VENEER_BYTES * #code.calls
+end
+
+export function place(code: Code, address: integer, symbols: {[string]: integer}): string
+    local parts: {string} = {}
+    local veneers: {string} = {}
+    local veneerAt: {[integer]: integer} = {}
+    local cursor = 0
+    for _, relocation in ipairs(code.calls) do
+        local offset, name = relocation.offset, relocation.name
+        assert(offset >= cursor and offset + RELATIVE_BYTES <= #code.bytes, "x64: invalid relocation offset")
+        local target = assert(symbols[name], "x64: unbound callee " .. name)
+        local nextInstruction = address + offset + RELATIVE_BYTES
+        local delta = target - nextInstruction
+        if delta < -RELATIVE_LIMIT or delta >= RELATIVE_LIMIT then
+            local localAddress = veneerAt[target]
+            if localAddress == nil then
+                localAddress = address + #code.bytes + #veneers * VENEER_BYTES
+                veneerAt[target] = localAddress
+                veneers[
+                    #veneers + 1
+                ] = x64.moveImmediate(FAR_JUMP_REGISTER, target) .. x64.registers(32, "\xff", 4, FAR_JUMP_REGISTER)
+            end
+            delta = localAddress - nextInstruction
+        end
+        parts[#parts + 1] = code.bytes:sub(cursor + 1, offset)
+        parts[#parts + 1] = x64.relative32("", delta)
+        cursor = offset + RELATIVE_BYTES
+    end
+    parts[#parts + 1] = code.bytes:sub(cursor + 1)
+
+    return table.concat(parts) .. table.concat(veneers)
+end

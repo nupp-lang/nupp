@@ -1,0 +1,88 @@
+-- Scalar register and stack locations shared by the x64 emitters.
+module nupp.compiler.s0.x64abi
+
+local ir = require("nupp.compiler.s0.ir")
+
+const WORD_BYTES = 8
+const FLOAT_FIRST = 65
+const FLOAT_COUNT = 16
+const SYSTEMV_FLOAT_ARGUMENTS = 8
+const WIN64_HOME_BYTES = 32
+
+local integerNames = {
+    "rax",
+    "rcx",
+    "rdx",
+    "rbx",
+    "rsp",
+    "rbp",
+    "rsi",
+    "rdi",
+    "r8",
+    "r9",
+    "r10",
+    "r11",
+    "r12",
+    "r13",
+    "r14",
+    "r15"
+}
+local win64Integers = {2, 3, 9, 10}
+local systemVIntegers = {8, 7, 3, 2, 9, 10}
+
+export type Arguments = {
+    registers: {[integer]: integer},
+    offsets: {[integer]: integer},
+    stackBytes: integer,
+    floatRegisters: integer
+}
+
+export function name(physical: integer): string
+    if physical >= FLOAT_FIRST and physical < FLOAT_FIRST + FLOAT_COUNT then
+        return "xmm" .. tostring(physical - FLOAT_FIRST)
+    end
+
+    return (assert(integerNames[physical], "x64: invalid physical register ID"))
+end
+
+export function homeBytes(systemV: boolean?): integer
+    return systemV and 0 or WIN64_HOME_BYTES
+end
+
+export function win64IntegerArgument(index: integer): integer
+    return (assert(win64Integers[index], "Win64: invalid register argument position"))
+end
+
+-- Offsets of stack arguments are measured from the end of caller home space.
+-- SysV assigns integer and vector argument banks independently. Win64 both
+-- assigns banks and mirrors variadic floats by the argument's ordinal.
+export function arguments(kinds: {integer}, systemV: boolean?): Arguments
+    local places: Arguments = {registers = {}, offsets = {}, stackBytes = 0, floatRegisters = 0}
+    local integerIndex: integer, floatIndex: integer = 0, 0
+    for index, kind in ipairs(kinds) do
+        local register: integer? = nil
+        local floating = kind == ir.F32 or kind == ir.F64
+        if systemV then
+            if floating then
+                floatIndex = floatIndex + 1
+                if floatIndex <= SYSTEMV_FLOAT_ARGUMENTS then
+                    register = FLOAT_FIRST + floatIndex - 1
+                    places.floatRegisters = floatIndex
+                end
+            else
+                integerIndex = integerIndex + 1
+                register = systemVIntegers[integerIndex]
+            end
+        elseif index <= #win64Integers then
+            register = floating and FLOAT_FIRST + index - 1 or win64Integers[index]
+        end
+        if register then
+            places.registers[index] = register
+        else
+            places.offsets[index] = places.stackBytes
+            places.stackBytes = places.stackBytes + WORD_BYTES
+        end
+    end
+
+    return places
+end
