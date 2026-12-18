@@ -79,7 +79,7 @@ graph TD
     - A test compiles hot functions off the running task, publishes them while the program runs, and the program's results match the no-JIT run.
     - `bench/jit/results.md` records scheduling cost and generated code size as separate tables.
     - A tier-up compile runs through `nupp.compiler.pe.backgroundservice`, and the task whose loop asked is held for under 0.1 ms per request.
-- [ ] `graph-retire-stitching` Tier up through the graph stage and delete copy-and-patch (**PHASE**)
+- [x] `graph-retire-stitching` Tier up through the graph stage and delete copy-and-patch (**PHASE**)
   - Door: one-way: the tier-up kit that `NUPP_TIERUP_KIT` names has a data shape a program reads at run time, which kits built elsewhere will rely on.
   - Door: one-way: `CODE_MAP` answers 0 when its page list cannot grow, and callers will rely on that answer.
   - A hot loop tiers up into graph-stage code behind `NUPP_CORE_JIT=1`, agrees with the interpreter, and nothing compiles without the variable.
