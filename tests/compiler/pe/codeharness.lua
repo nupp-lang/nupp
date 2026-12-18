@@ -29,6 +29,13 @@ local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
 local graphc = dofile(paths.tests .. "/compiler/pe/graphc.lua")
 local SHIPPED = dofile(paths.tests .. "/compiler/pe/shippedhandlers.lua")
 local SOURCE = paths.root .. "/src/"
+local LINUX_X64, WINDOWS_X64 = "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"
+
+local function x64Host()
+    local host = targetlayout.hostKey()
+    return (host == LINUX_X64 or host == WINDOWS_X64) and host or nil
+end
+
 local env = environment.new(paths.root, {cache = false, config = {include = {"src"}}})
 local CELL = 0xfffc000000004000
 local CELL_BODY = 0x1234
@@ -118,6 +125,7 @@ local function built(handler)
     local context = constants["nupp.runtime.core.context"]
     state = {
         handler = handler,
+        x64 = x64Host(),
         build = build,
         step = m,
         constants = constants,
@@ -302,7 +310,12 @@ end
 
 -- What `graphstage.emit` is asked for here.
 local function target(s, name)
-    return {machine = graphstage.MACHINE, dispatch = s.dispatch, name = name}
+    return {
+        machine = s.x64 and graphstage.X86_64 or graphstage.MACHINE,
+        windows = s.x64 == WINDOWS_X64,
+        dispatch = s.dispatch,
+        name = name
+    }
 end
 
 -- The interpreter of a bundle: the code of each handler graph of `s`, by
@@ -644,10 +657,59 @@ local function image(s, entered, code, enter, stopOpcode)
     return table.concat(bytes) .. code .. table.concat(entries)
 end
 
+local x64Image
+
+local function imageX64(s, entered, instructions, stopOpcode)
+    x64Image = x64Image or dofile(paths.tests .. "/compiler/pe/x64codeharness.lua")
+    local ops, codes = interpreter(s)
+    local layout = {
+        ctx = CTX,
+        dispatch = TABLE,
+        scope = SCOPE,
+        frame = FRAME,
+        header = HEADER,
+        body = BODY,
+        spill = SPILL,
+        returned = VARS + 72,
+        exit = EXIT,
+        charges = CHARGES,
+        fails = FAILS,
+        quantum = QUANTUM,
+        cellValue = CELLVALUE,
+        cell = CELL,
+        cellBody = CELL_BODY,
+        tagObject = TAG_OBJ,
+        data = DATA,
+        dataWord = DATA_WORD,
+        dataWords = DATA_WORDS,
+        dataPointer = DATA_POINTER,
+        quantumStatus = QUANTUM_STATUS,
+        cancelledStatus = CANCELLED_STATUS,
+        extraCallees = EXTRA.callees
+    }
+
+    return x64Image(
+        s,
+        layout,
+        ops,
+        codes,
+        instructions,
+        entered and entered.code,
+        entered and entered.entry,
+        stopOpcode,
+        s.x64 == LINUX_X64
+    )
+end
+
 -- That code as a bundle the bridge's loader runs.
 local function bundle(s, entered, code, enter, stopOpcode)
     local outputs = #FIELDS + (enter and 3 or 2)
+    if s.x64 then
+        assert(enter == nil, "x64 graph harness entry uses its own convention")
+        return transport.encode(s.x64, 0, imageX64(s, entered, code, stopOpcode), string.rep("\0", 8), SCRATCH, outputs)
+    end
     local made = image(s, entered, code, enter, stopOpcode)
+
     return transport.encode("aarch64", 0, made, string.rep("\0", 8), SCRATCH, outputs)
 end
 
@@ -1119,6 +1181,10 @@ H.renderGraph = graphc.emit
 H.DERIVED, H.CALLEES, H.FIELDS, H.HALT, H.QUANTUM_STATUS = DERIVED, CALLEES, FIELDS, HALT, QUANTUM_STATUS
 H.built, H.opcode, H.encode, H.generate, H.quote = built, opcode, encode, generate, quote
 H.runCompiled, H.runInterpreted, H.arm64 = runCompiled, runInterpreted, arm64
+function H.supported()
+    return x64Host() ~= nil or arm64()
+end
+
 H.compiled, H.target = compiled, target
 H.image, H.bundle, H.inputOf, H.words, H.unwords, H.bridge = image, bundle, inputOf, words, unwords, bridge
 H.shellRun, H.write, H.source, H.SCRATCH = shellRun, write, source, SCRATCH

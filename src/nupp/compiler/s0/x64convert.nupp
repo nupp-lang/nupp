@@ -1,0 +1,173 @@
+-- Scalar expansions that run with the baseline x86-64 instruction set.
+module nupp.compiler.s0.x64convert
+
+local code = require("nupp.compiler.s0.x64code")
+local x64 = require("nupp.compiler.s0.x64")
+local scalar = require("nupp.compiler.s0.x64scalar")
+local target = require("nupp.compiler.s0.x64target")
+
+const RAX = target.RAX
+const RDX = target.RDX
+const TMP = target.COPY
+const TMP2 = target.SCRATCH
+const FP = target.FLOAT_COPY
+const FP2 = target.FLOAT_SCRATCH
+const JUMP = "\xe9"
+const JAE = "\x0f\x83"
+const JNE = "\x0f\x85"
+const JBE = "\x0f\x86"
+const JB = "\x0f\x82"
+const JNS = "\x0f\x89"
+const JP = "\x0f\x8a"
+
+local function bin(b: code.Buffer, opcode: string, left: integer, right: integer): nil
+    code.write(b, x64.registers(64, opcode, left, right))
+end
+
+local function sse(b: code.Buffer, opcode: string, left: integer, right: integer, bits: integer, wide: boolean?): nil
+    code.write(b, x64.registers(wide and 64 or 32, "\x0f" .. opcode, left, right, scalar.prefix(bits)))
+end
+
+local function compare(b: code.Buffer, left: integer, right: integer, bits: integer): nil
+    code.write(b, x64.registers(32, "\x0f\x2e", left, right, bits == 64 and "\x66" or nil))
+end
+
+export function fromInteger(
+    b: code.Buffer,
+    src: integer,
+    srcBits: integer,
+    bits: integer,
+    signed: boolean,
+    low: integer,
+    done: integer
+): nil
+    if signed then
+        scalar.extendSigned(b, RAX, src, srcBits)
+        sse(b, "\x2a", FP, RAX, bits, true)
+    elseif srcBits < 64 then
+        sse(b, "\x2a", FP, src, bits, true)
+    else
+        bin(b, "\x85", src, src)
+        code.branch(b, JNS, low)
+        -- Rounding (x >> 1) | (x & 1) as a signed word and doubling it
+        -- rounds the original unsigned word once at the requested width.
+        scalar.moveInteger(b, RAX, src, 64)
+        scalar.moveInteger(b, RDX, src, 32)
+        code.write(b, "\x83\xe2\x01\x48\xd1\xe8")
+        bin(b, "\x0b", RAX, RDX)
+        sse(b, "\x2a", FP, RAX, bits, true)
+        sse(b, "\x58", FP, FP, bits)
+        code.branch(b, JUMP, done)
+        code.label(b, low)
+        sse(b, "\x2a", FP, src, bits, true)
+        code.label(b, done)
+    end
+end
+
+export function toInteger(
+    b: code.Buffer,
+    src: integer,
+    srcBits: integer,
+    bits: integer,
+    unsigned: boolean,
+    low: integer,
+    high: integer,
+    convert: integer,
+    done: integer
+): nil
+    local fraction = srcBits == 32 and 23 or 52
+    local bias = srcBits == 32 and 127 or 1023
+    local minimumBits = unsigned and 0 or (bias + bits - 1) << fraction | (1 << (srcBits - 1))
+    local maximumBits = (bias + bits - (unsigned and 0 or 1)) << fraction
+    code.write(b, "\x31\xc0")
+    compare(b, src, src, srcBits)
+    code.branch(b, JP, done)
+    code.write(b, x64.moveImmediate(RAX, minimumBits))
+    scalar.fromBits(b, FP2, RAX, srcBits)
+    compare(b, src, FP2, srcBits)
+    code.branch(b, JBE, low)
+    code.write(b, x64.moveImmediate(RAX, maximumBits))
+    scalar.fromBits(b, FP2, RAX, srcBits)
+    compare(b, src, FP2, srcBits)
+    code.branch(b, JAE, high)
+    if unsigned and bits == 64 then
+        code.write(b, x64.moveImmediate(RAX, maximumBits - (1 << fraction)))
+        scalar.fromBits(b, FP2, RAX, srcBits)
+        compare(b, src, FP2, srcBits)
+        code.branch(b, JB, convert)
+        code.write(b, x64.registers(32, "\x0f\x28", FP, src))
+        sse(b, "\x5c", FP, FP2, srcBits)
+        sse(b, "\x2c", RAX, FP, srcBits, true)
+        code.write(b, "\x48\x0f\xba\xe8\x3f") -- BTS RAX, 63
+        code.branch(b, JUMP, done)
+        code.label(b, convert)
+    end
+    sse(b, "\x2c", RAX, src, srcBits, true)
+    code.branch(b, JUMP, done)
+    code.label(b, low)
+    code.write(b, x64.moveImmediate(RAX, unsigned and 0 or (-1 << (bits - 1))))
+    code.branch(b, JUMP, done)
+    code.label(b, high)
+    code.write(b, x64.moveImmediate(RAX, unsigned and -1 or ((1 << (bits - 1)) - 1)))
+    code.label(b, done)
+    scalar.narrow(b, RAX, bits)
+end
+
+export function integral(
+    b: code.Buffer,
+    src: integer,
+    bits: integer,
+    floor: boolean,
+    nonzero: integer,
+    done: integer
+): nil
+    -- Floats at and above this magnitude have no fractional bits. This
+    -- branch also preserves the sign of infinities and all NaN payloads.
+    local integral = bits == 32 and 0x4b000000 or 0x4330000000000000
+    scalar.toBits(b, TMP2, src, bits)
+    scalar.moveInteger(b, RAX, TMP2, 64)
+    code.write(b, x64.registers(bits, "\x0f\xba", 6, RAX) .. string.char(bits - 1))
+    code.write(b, x64.moveImmediate(TMP, integral))
+    bin(b, "\x3b", RAX, TMP)
+    scalar.moveInteger(b, RAX, TMP2, 64)
+    code.branch(b, JAE, done)
+    sse(b, "\x2c", RAX, src, bits, true)
+    sse(b, "\x2a", FP2, RAX, bits, true)
+    code.write(b, x64.registers(32, "\x33", TMP, TMP))
+    compare(b, src, FP2, bits)
+    code.write(b, x64.registers(8, floor and "\x0f\x92" or "\x0f\x97", 0, TMP))
+    bin(b, floor and "\x2b" or "\x03", RAX, TMP)
+    code.branch(b, JNE, nonzero)
+    code.write(b, x64.moveImmediate(RAX, 1 << (bits - 1)))
+    bin(b, "\x23", RAX, TMP2)
+    code.branch(b, JUMP, done)
+    code.label(b, nonzero)
+    sse(b, "\x2a", FP, RAX, bits, true)
+    scalar.toBits(b, RAX, FP, bits)
+    code.label(b, done)
+    scalar.fromBits(b, FP, RAX, bits)
+end
+
+-- Sum adjacent bit counts, then sum the bytes by multiplication.
+export function population(b: code.Buffer, src: integer): nil
+    scalar.moveInteger(b, RAX, src, 64)
+    scalar.moveInteger(b, RDX, RAX, 64)
+    code.write(b, "\x48\xd1\xea")
+    code.write(b, x64.moveImmediate(TMP, 0x5555555555555555))
+    bin(b, "\x23", RDX, TMP)
+    bin(b, "\x2b", RAX, RDX)
+    scalar.moveInteger(b, RDX, RAX, 64)
+    code.write(b, "\x48\xc1\xea\x02")
+    code.write(b, x64.moveImmediate(TMP, 0x3333333333333333))
+    bin(b, "\x23", RAX, TMP)
+    bin(b, "\x23", RDX, TMP)
+    bin(b, "\x03", RAX, RDX)
+    scalar.moveInteger(b, RDX, RAX, 64)
+    code.write(b, "\x48\xc1\xea\x04")
+    bin(b, "\x03", RAX, RDX)
+    code.write(b, x64.moveImmediate(TMP, 0x0f0f0f0f0f0f0f0f))
+    bin(b, "\x23", RAX, TMP)
+    code.write(b, x64.moveImmediate(TMP, 0x0101010101010101))
+    bin(b, "\x0f\xaf", RAX, TMP)
+    code.write(b, "\x48\xc1\xe8\x38")
+end

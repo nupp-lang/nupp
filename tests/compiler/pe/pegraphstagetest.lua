@@ -244,7 +244,7 @@ end
 -- out change how good the code is, never what it does; and a function is
 -- entered at more than its first instruction.
 function M.test_generated_programs_agree_with_the_interpreter()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local s = harness.built()
@@ -270,7 +270,7 @@ end
 -- owned backend lowered it, dispatched through the table. Compiled code
 -- leaves to these handlers, so they are checked by themselves too.
 function M.test_the_emitted_interpreter_agrees_with_the_shipped_handlers()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local s = harness.built()
@@ -374,7 +374,7 @@ local function program(w)
 end
 
 function M.aFunctionCanExitAtEveryInstructionBoundary()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local instructions = {
@@ -717,7 +717,7 @@ end
 
 -- base-passes: Checks the existing charge and resumption ABI across slices.
 function M.graphResumesAcrossBudgetCharges()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local s = extended()
@@ -760,7 +760,7 @@ end
 
 -- base-passes: Exercises scalar branches through the existing graph emitter.
 function M.scalarBranchesResumeAtEveryInstructionBoundary()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local chunk = require("nupp.compiler.vm.corechunk")

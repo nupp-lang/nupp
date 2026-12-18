@@ -70,7 +70,7 @@ local function access(
     legacy: string?
 ): nil
     if offset < -DISPLACEMENT_LIMIT or offset >= DISPLACEMENT_LIMIT then
-        assert(reg ~= RDX and base ~= RDX, "x64: large address uses its displacement register")
+        assert((legacy ~= nil or reg ~= RDX) and base ~= RDX, "x64: large address uses its displacement register")
         code.write(b, x64.moveImmediate(RDX, offset))
         code.write(b, x64.indexed(bits, opcode, reg, base, RDX, 0, 0, legacy))
     else
