@@ -227,12 +227,17 @@ local function driven(task: any, request: string?, continuation: string?, keys: 
     local replies, answers = channels.create(link, 1, LINK_BYTES)
     task.link = {scope = link, commands = commands, answers = answers}
 
+    -- A nested request carries its recipe. A saved continuation needs
+    -- the driver's recipe to restore the admitted code it refers to.
+
     return lanes.request(
         "nupp.runtime.provider.coreworkerdriver",
         "drive",
         support.pack(control, replies, request, continuation, keys),
         nil,
-        channels.REQUEST
+        channels.REQUEST,
+        nil,
+        request == nil
     )
 end
 

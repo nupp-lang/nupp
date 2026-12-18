@@ -89,4 +89,62 @@ function M.delistingHeadMiddleTailAndSingletonIsIdempotent()
     check.eq(scope._last, nil)
 end
 
+function M.dedicatedWorkerCopiesItsAdmittedCodeOnce()
+    local recipe = require("nupp.runtime.coderecipe")
+    local service = require("nupp.compiler.pe.backgroundservice")
+    require("helpers.paths")
+    assert(next(recipe.sources) ~= nil, "the caller has admitted source code")
+
+    local originalCapture = recipe.capture
+    local captures = 0
+    recipe.capture = function()
+        captures = captures + 1
+        return originalCapture()
+    end
+    local ok, answers = pcall(service.session, {})
+    recipe.capture = originalCapture
+
+    assert(ok, answers)
+    check.eq(#answers, 0)
+    check.eq(captures, 1)
+end
+
+-- base-passes: Restoring a checkpoint must keep replaying its admitted code.
+function M.restoredWorkerIncludesItsAdmittedCode()
+    local recipe = require("nupp.runtime.coderecipe")
+    local lanes = require("nupp.runtime.workerlanes")
+    local workers = require("nupp.runtime.provider.coreworkers")
+
+    local pending = {}
+    local continuation = "saved worker continuation"
+    local task = workers.restoreTask({state = "running", continuation = continuation}, pending)
+    local owner = {raw = {}, tasks = {task}}
+    local originalCapture, originalRequest = recipe.capture, lanes.request
+    local captures, stopped = 0, {}
+    local moduleName = "workersupporttest.restore-probe"
+    local previous = recipe.sources[moduleName]
+    recipe.sources[moduleName] = {path = "restore-probe.lua", entry = 1, module = true}
+
+    recipe.capture = function()
+        captures = captures + 1
+        return {chunks = {}, sources = recipe.sources}
+    end
+    lanes.request = function(moduleName, member, arguments, _, _, _, includeAdmittedCode)
+        check.eq(arguments.values[3], nil)
+        check.eq(arguments.values[4], continuation)
+        -- Inspect serialization without moving the channel endpoints or starting a
+        -- worker.
+        originalRequest(moduleName, member, support.pack(), nil, nil, nil, includeAdmittedCode)
+        error(stopped, 0)
+    end
+    local ok, problem = pcall(workers.adoptTasks, {owner}, pending, {})
+    recipe.capture, lanes.request = originalCapture, originalRequest
+    recipe.sources[moduleName] = previous
+    workers.discardTasks(pending)
+
+    check.eq(ok, false)
+    check.eq(problem, stopped)
+    check.eq(captures, 1)
+end
+
 return M

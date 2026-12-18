@@ -94,6 +94,7 @@ end
 --- The request that calls member `member` of module `moduleName` with
 --- `arguments`, after the `captures` a closure was bound to, carrying the
 --- `attachments` a host adds to the wire form, which writing it moves.
+--- A bundled driver can omit admitted code already held by its arguments.
 --- @raises string where an argument cannot be copied
 export function request(
     moduleName: string,
@@ -101,7 +102,8 @@ export function request(
     arguments: valuecodec.Packed,
     captures: valuecodec.Packed?,
     attachments: valuecodec.Attachments?,
-    sourceOutline: any?
+    sourceOutline: any?,
+    includeAdmittedCode: boolean?
 ): string
     local captured: valuecodec.Packed = captures or {values = {}, count = 0}
     valuecodec.validate(captured, arguments, attachments)
@@ -117,7 +119,9 @@ export function request(
     if sourceOutline ~= nil and admittedCode.sources[moduleName] == nil then
         copied = snapshotProvider().copyWorkerOutline(sourceOutline)
     end
-    local recipe = (copied ~= nil or next(admittedCode.sources) ~= nil) and admittedCode.capture() or nil
+    local recipe = (copied ~= nil or includeAdmittedCode ~= false and next(admittedCode.sources) ~= nil)
+        and admittedCode.capture()
+        or nil
     local encoded = valuecodec.encode(
         {values = values, count = REQUEST_HEAD + captured.count + arguments.count},
         attachments
