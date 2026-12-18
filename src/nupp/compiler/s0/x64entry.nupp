@@ -1,0 +1,83 @@
+-- Adapts a bridge packet entry to the x86-64 Nupp convention.
+module nupp.compiler.s0.x64entry
+
+local ir = require("nupp.compiler.s0.ir")
+local x64 = require("nupp.compiler.s0.x64")
+local code = require("nupp.compiler.s0.x64code")
+local scalar = require("nupp.compiler.s0.x64scalar")
+local target = require("nupp.compiler.s0.x64target")
+
+const PACKET_SCRATCH = 40
+const STACK_ALIGN = 16
+const XMM_BYTES = 16
+const ENTRY = 1
+const RESUME = 2
+const RDI = 7
+const RSI = 6
+
+-- The ABI passes a packet pointer and output pointer. The body has the same
+-- logical arguments, installed in Nupp registers, and its continuation in
+-- the first arena word. The bridge's scratch mapping owns the arena.
+export function packet(systemV: boolean, arenaOffset: integer): string
+    assert(arenaOffset >= 0 and arenaOffset % STACK_ALIGN == 0, "x64: misaligned arena")
+    local b = code.new()
+    local gp: {integer} = {}
+    local vectorBytes = systemV and 0 or #target.win64PreservedFloats * XMM_BYTES
+    for _, physical in ipairs(target.integerPreserved) do
+        gp[#gp + 1] = target.register(physical)
+    end
+    if not systemV then
+        for _, physical in ipairs(target.win64PreservedIntegers) do
+            gp[#gp + 1] = target.register(physical)
+        end
+    end
+    for _, hardware in ipairs({target.CONTEXT, target.FRAME, target.DISPATCH, target.ARENA}) do
+        gp[#gp + 1] = hardware
+    end
+    -- RSP is offset by the return address at the platform entry. After the
+    -- pushes the fixed adjustment gives every C call a 16-byte-aligned stack.
+    local stack = vectorBytes + ((#gp * 8 + 8) % STACK_ALIGN)
+    for _, register in ipairs(gp) do
+        code.write(b, (register >= 8 and "\x41" or "") .. string.char(0x50 | (register & 7)))
+    end
+    if stack ~= 0 then
+        code.write(b, x64.memory(64, "\x8d", target.RSP, target.RSP, -stack))
+    end
+    if not systemV then
+        for i, physical in ipairs(target.win64PreservedFloats) do
+            code.write(
+                b,
+                x64.memory(32, "\x0f\x7f", target.register(physical), target.RSP, (i - 1) * XMM_BYTES, "\xf3")
+            )
+        end
+        scalar.moveInteger(b, RDI, target.RCX, 64)
+        scalar.moveInteger(b, RSI, target.RDX, 64)
+    end
+    scalar.load(b, target.ARENA, RDI, PACKET_SCRATCH, ir.I64, 0, false)
+    if arenaOffset ~= 0 then
+        code.write(b, x64.memory(64, "\x8d", target.ARENA, target.ARENA, arenaOffset))
+    end
+    code.branch(b, "\x48\x8d\x05", RESUME)
+    scalar.store(b, target.RAX, target.ARENA, 0, ir.I64, 0)
+    code.branch(b, "\xe9", ENTRY)
+    code.label(b, RESUME)
+    if not systemV then
+        for i, physical in ipairs(target.win64PreservedFloats) do
+            code.write(
+                b,
+                x64.memory(32, "\x0f\x6f", target.register(physical), target.RSP, (i - 1) * XMM_BYTES, "\xf3")
+            )
+        end
+    end
+    if stack ~= 0 then
+        code.write(b, x64.memory(64, "\x8d", target.RSP, target.RSP, stack))
+    end
+    for i = #gp, 1, -1 do
+        local register = gp[i]
+        code.write(b, (register >= 8 and "\x41" or "") .. string.char(0x58 | (register & 7)))
+    end
+    code.write(b, "\xc3")
+    code.label(b, ENTRY)
+
+    return code.finish(b).bytes
+end

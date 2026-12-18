@@ -119,10 +119,14 @@ local function resultRegister(kind: integer, index: integer): integer
     return ir.isFloat(kind) and 65 or (index == 1 and RAX + 1 or RDX + 1)
 end
 
-export function run(f: ir.Function, systemV: boolean): Result
+export function allocateRegisters(f: ir.Function, systemV: boolean): allocate.Allocation
+    return allocate.run(f, target.allocator(systemV))
+end
+
+export function run(f: ir.Function, systemV: boolean, allocation: allocate.Allocation?): Result
     assert(f.signature.convention == ir.INTERNAL and f.signature.fixed == nil, "x64: expected internal entry")
     local registers = target.allocator(systemV)
-    local a = allocate.run(f, registers)
+    local a = allocation or allocate.run(f, registers)
     local b = code.new()
     local incoming = abi.arguments(f.signature.params, true)
     local spill = FIRST_ARGUMENT + incoming.stackBytes

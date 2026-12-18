@@ -88,6 +88,31 @@ function M.aHandlerGraphIsEmittedAsCodeWithItsCallsByName()
     graph.verify(g)
 end
 
+function M.anX64HandlerBindsTheSameRuntimeCalls()
+    local x64 = require("nupp.compiler.s0.x64code")
+    local encoding = require("nupp.compiler.s0.x64")
+    local g = handler()
+    local sys = graphstage.emit(g, {machine = graphstage.X86_64, dispatch = DISPATCH})
+    local win = graphstage.emit(g, {machine = graphstage.X86_64, dispatch = DISPATCH, windows = true})
+    test.eq(sys.bytes, win.bytes, "an internal handler has the same entry and calls on both targets")
+    test.eq(sys.frameBytes % 16, 0)
+    test.eq(#sys.calls, 2)
+    for _, call in ipairs(sys.calls) do
+        test.eq(call.name, CHARGE)
+        test.eq(sys.bytes:sub(call.offset + 1, call.offset + 4), "\0\0\0\0")
+    end
+    local address, callee = 0x1000, 0x1100
+    local bound = graphstage.placeX64(sys, address, {[CHARGE] = callee})
+    local limit = graphstage.extent(sys, 1)
+    test.eq(#bound % 4, 0)
+    test(#bound <= limit)
+    test.eq(bound:sub(1, #sys.bytes), x64.place(sys, address, {[CHARGE] = callee}))
+    for _, call in ipairs(sys.calls) do
+        local expected = encoding.relative32("", callee - address - call.offset - 4)
+        test.eq(bound:sub(call.offset + 1, call.offset + 4), expected)
+    end
+end
+
 function M.theSameGraphAndTargetEmitTheSameCode()
     local g = handler()
     local first, second = graphstage.emit(g, TARGET), graphstage.emit(g, TARGET)
@@ -112,8 +137,8 @@ function M.emitTimesItsPassesAndRefusesAnotherMachine()
     for _, pass in ipairs({"lower", "allocate", "select"}) do
         test(type(phases[pass]) == "number" and phases[pass] >= 0, pass .. " is timed")
     end
-    local ok, err = pcall(graphstage.emit, g, {machine = "x86_64", dispatch = DISPATCH})
-    test(not ok and tostring(err):find("no code for machine x86_64", 1, true), tostring(err))
+    local ok, err = pcall(graphstage.emit, g, {machine = "riscv64", dispatch = DISPATCH})
+    test(not ok and tostring(err):find("no code for machine riscv64", 1, true), tostring(err))
 end
 
 function M.placedCodeCallsItsCalleesWhereTheyAre()

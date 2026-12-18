@@ -1291,12 +1291,12 @@ end
 --- call is an import by the callee's qualified name, which whoever places
 --- the code binds to an address. `g` is a graph the graph stage derived,
 --- which no catalog issued, so nothing here authenticates it or its callees.
-function sink.derivedHandler(g: any, name: string, dispatchOffset: integer): sink.Result
+function sink.derivedHandler(g: any, name: string, dispatchOffset: integer, physicalTarget: string?): sink.Result
     assert(dispatchOffset >= 0 and dispatchOffset % 8 == 0, "S0 graph: context dispatch bounds")
     local bound = {graph = g, body = g, pc = 0, count = 1}
     derivedRequests[bound] = {dispatchOffset = dispatchOffset}
 
-    return lower(bound, name, true, nil, nil, nil)
+    return lower(bound, name, true, nil, nil, physicalTarget)
 end
 
 -- Build-time checked compiler graphs only.
