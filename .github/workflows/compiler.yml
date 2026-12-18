@@ -1095,7 +1095,8 @@ jobs:
             --case=pegraphstagetest/test_x64_arena_return \
             --case=pegraphstagetest/test_the_emitted_interpreter_agrees_with_the_shipped_handlers \
             --case=pegraphstagetest/aFunctionCanExitAtEveryInstructionBoundary \
-            --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice
+            --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice \
+            --case=pepublishtest/anX64TierUpRequestPublishesItsCode
 
   # The differential with no skip list (pecappeddifferentialtest): each
   # chunk and module instance against its recorded answer, and each

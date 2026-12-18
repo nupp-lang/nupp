@@ -1,0 +1,12 @@
+module nupp.core.x64publicationloop
+
+local function checkedLoop(active: boolean, value: boolean): boolean
+    while active do
+        value = not value
+        active = value
+    end
+
+    return value
+end
+
+export = checkedLoop(os.getenv("NUPP_X64_LOOP") == "1", false)

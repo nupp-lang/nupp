@@ -202,7 +202,10 @@
         {
           "name": "Run the x86-64 encoder and graph differentials",
           "suites": ["pegraphemittest"],
-          "guarantees": ["the x86-64 encoder matches its golden bytes and native graph execution, exits and safepoints match the shipped interpreter on Linux x64"]
+          "guarantees": [
+            "the x86-64 encoder matches its golden bytes and native graph execution, exits and safepoints match the shipped interpreter on Linux x64",
+            "the tier-up compiler relocates x86-64 code in pages allocated by the bridge and the bridge seals those pages"
+          ]
         }
       ]
     },

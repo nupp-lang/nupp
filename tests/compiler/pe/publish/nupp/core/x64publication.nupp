@@ -1,0 +1,150 @@
+module nupp.core.x64publication
+
+-- Queue a checked guest's back edge through the bridge. Check the relocated
+-- bytes and page protection before releasing the fixture's mappings.
+local guestbuild = require("nupp.core.guestbuild")
+
+local graphstage = require("nupp.compiler.pe.graphstage")
+local handlers = require("nupp.compiler.pe.handlers")
+local tierup = require("nupp.compiler.pe.tierup")
+local layout = require("nupp.compiler.targetlayout")
+
+cdef function nupp_core_code(operation: uint64, code: uint64, bytes: uint64): uint64
+
+const MAP: uint64 = 0ULL
+const PROTECT: uint64 = 1ULL
+const FLUSH: uint64 = 2ULL
+const FREE: uint64 = 3ULL
+const REQUEST: uint64 = 4ULL
+const FORGET: uint64 = 6ULL
+const LOAD: uint64 = 7ULL
+const STORE32: uint64 = 8ULL
+const STORE64: uint64 = 9ULL
+
+const WORKSPACE_BYTES: uint64 = 4096ULL
+const RECORD_BYTES: uint64 = 64ULL
+const BYTECODE_AT: uint64 = 128ULL
+const CONTEXT_AT: uint64 = 256ULL
+const DISPATCH_AT: uint64 = 512ULL
+const RUNTIME_AT: uint64 = 1024ULL
+
+local function store(address: uint64, value: uint64): nil
+    assert(nupp_core_code(STORE64, address, value) == 1ULL, "could not write the probe")
+end
+
+local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
+package.path = root .. "/tests/?.lua;" .. package.path
+local harness = dofile(root .. "/tests/compiler/pe/codeharness.lua")
+local state = harness.built()
+local jump: integer = harness.opcode("Jmp")
+state.graphs[jump] = handlers.derive(state.step, jump, state.build).graph
+local fixture = guestbuild.declareProgram("tests/compiler/pe/publish/nupp/core/x64publicationloop")
+local functions = guestbuild.program(fixture).functions
+assert(#functions == 2, "the fixture must have exactly one loop body")
+local input: string = functions[2].code
+local instructions = #input // graphstage.INSTRUCTION_BYTES
+local branches: {[integer]: boolean} = {}
+for _, branch in ipairs({"Jmp", "JmpIf", "JmpIfNot"}) do
+    branches[harness.opcode(branch)] = true
+end
+local header: integer? = nil
+for i = 0, instructions - 1 do
+    local at = i * graphstage.INSTRUCTION_BYTES + 1
+    if branches[input:byte(at) as integer] then
+        local a, b, c, d = input:byte(at + 4, at + 7)
+        local delta = (a as integer) | ((b as integer) << 8) | ((c as integer) << 16) | ((d as integer) << 24)
+        if delta >= 0x80000000 then
+            header = i + 1 + delta - 0x100000000
+            break
+        end
+    end
+end
+local start = assert(header, "the checked guest must have a back edge")
+local symbols: {[string]: integer} = {}
+local heights: {[string]: integer} = {}
+local nextSymbol: integer = 0
+-- The probe compares relocated bytes. Its runtime symbols name distinct
+-- addresses in the workspace so every retained call can be bound.
+for _, graph in pairs(state.graphs) do
+    for _, block in ipairs(graph.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "NativeLeafCall" or op == "NativeHelperCall" then
+                local callee = block.args[at][1]
+                local name = callee.moduleName .. "." .. callee.name
+                if symbols[name] == nil then
+                    symbols[name], heights[name] = nextSymbol, 0
+                    nextSymbol = nextSymbol + 16
+                end
+            end
+        end
+    end
+end
+local fields = state.constants["nupp.runtime.core.tiering"]
+local record = {
+    pc = fields.RECORD_PC.value,
+    code = fields.RECORD_CODE.value,
+    count = fields.RECORD_COUNT.value,
+    context = fields.RECORD_CONTEXT.value,
+    answer = fields.RECORD_ANSWER.value,
+    answerBytes = fields.RECORD_ANSWER_BYTES.value
+}
+local kit: any = {
+    graphs = state.graphs,
+    options = {},
+    branches = branches,
+    dispatch = state.dispatch,
+    templates = state.templates,
+    record = record,
+    anchor = {opcode = 0, offset = 0},
+    symbols = symbols,
+    heights = heights,
+    extent = 4096,
+    refused = 1,
+    machine = graphstage.X86_64,
+    windows = layout.hostKey() == "x86_64-pc-windows-msvc"
+}
+local made, reason = tierup.compile(kit, input, instructions, start)
+assert(made ~= nil, reason)
+assert(#made.code.calls > 0, "the checked loop must retain a runtime call")
+local arena = nupp_core_code(MAP, 0ULL, WORKSPACE_BYTES)
+assert(arena ~= 0ULL, "probe mapping refused")
+local codeAt = arena + BYTECODE_AT
+local context = arena + CONTEXT_AT
+local dispatch = arena + DISPATCH_AT
+local anchor = arena + RUNTIME_AT
+store(arena + (record.pc as uint64), codeAt + ((start * graphstage.INSTRUCTION_BYTES) as uint64))
+store(arena + (record.code as uint64), codeAt)
+store(arena + (record.count as uint64), instructions as uint64)
+store(arena + (record.context as uint64), context)
+store(context + (state.dispatch as uint64), dispatch)
+store(dispatch, anchor)
+for index, word in ipairs(harness.unwords(input)) do
+    store(codeAt + (((index - 1) * 8) as uint64), word as uint64)
+end
+assert(nupp_core_code(REQUEST, arena, RECORD_BYTES) == 1ULL)
+local compiler = tierup.open(kit)
+assert(tierup.poll(compiler) == 1)
+assert(compiler.compiled == 1, compiler.refusals[1])
+local address = nupp_core_code(LOAD, arena + (record.answer as uint64), 0ULL)
+local capacity = nupp_core_code(LOAD, arena + (record.answerBytes as uint64), 0ULL)
+assert(address > 1ULL and capacity >= #made.code.bytes as uint64)
+local bound: {[string]: integer} = {}
+for name, offset in pairs(symbols) do
+    bound[name] = (anchor as integer) + offset
+end
+local expected = graphstage.placeX64(made.code, address as integer, bound)
+for at = 1, #expected, 4 do
+    local word = nupp_core_code(LOAD, address + ((at - 1) as uint64), 0ULL) & 0xffffffffULL
+    local wanted: integer = 0
+    for byte = 0, 3 do
+        wanted = wanted | ((expected:byte(at + byte) as integer) << (8 * byte))
+    end
+    assert(word == wanted as uint64, "published bytes differ")
+end
+assert(nupp_core_code(PROTECT, address, capacity) == 1ULL)
+assert(nupp_core_code(FLUSH, address, capacity) == 1ULL)
+assert(nupp_core_code(STORE32, address, 0ULL) == 0ULL, "code remained writable")
+assert(nupp_core_code(FREE, address, capacity) == 1ULL)
+assert(nupp_core_code(FORGET, arena, WORKSPACE_BYTES) == 1ULL)
+assert(nupp_core_code(FREE, arena, WORKSPACE_BYTES) == 1ULL)
+print("published x86-64 graph bytes", #expected)

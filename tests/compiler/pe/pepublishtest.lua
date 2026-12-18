@@ -10,6 +10,8 @@ local test = require("assert")
 local paths = require("helpers.paths")
 local runner = require("nupp.core.unitrunner")
 local sharedcache = require("nupp.core.sharedcache")
+local process = require("nupp.compiler.process")
+local targetlayout = require("nupp.compiler.targetlayout")
 local harness = dofile(paths.tests .. "/compiler/pe/codeharness.lua")
 local M = {}
 
@@ -105,6 +107,22 @@ function M.aRunningProgramInstallsRunsAndFreesCompiledCode()
     end
     test(compiled > #programs // 2, "most programs start in compiled code, not " .. compiled)
     os.execute("rm -rf " .. quote(dir))
+end
+
+-- base-passes: this case runs in the dedicated Linux x64 CI job.
+function M.anX64TierUpRequestPublishesItsCode()
+    local target = targetlayout.hostKey()
+    if target ~= "x86_64-unknown-linux-gnu" and target ~= "x86_64-pc-windows-msvc" then
+        return
+    end
+    local script = paths.tests .. "/compiler/pe/publish/nupp/core/x64publication.nupp"
+    local status, output = process.captureIsolated({paths.root .. "/bin/nupp", "run", script}, {
+        cwd = paths.root,
+        env = {NUPP_CORE_JIT = "1", NUPP_COMPILER_ROOT = paths.root},
+        timeoutMs = 600000
+    })
+    test.eq(status, 0, output)
+    test.contains(output, "published x86-64 graph bytes")
 end
 
 return M
