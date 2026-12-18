@@ -174,6 +174,13 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
     assert(frame < 1 << 31, "x64: arena frame outside displacement range")
     local nextLabel = #f.blockStart
     local moveWorkspace = allocate.workspace()
+    local uses: {[integer]: integer} = {}
+    for _, value in ipairs(f.args) do
+        uses[value] = (uses[value] or 0) + 1
+    end
+    for _, value in ipairs(f.edgeArgs) do
+        uses[value] = (uses[value] or 0) + 1
+    end
 
     local function label(): integer
         nextLabel = nextLabel + 1
@@ -345,6 +352,10 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         emit(encoding.registers(64, "\x85", reg, reg))
     end
 
+    local function compareInteger(x: integer, y: integer, bits: integer): nil
+        emit(encoding.registers(bits, bits == 8 and "\x3a" or "\x3b", x, y))
+    end
+
     local function division(op: integer, bits: integer, x: integer, y: integer): nil
         local signed = op == ir.OP_SDIV or op == ir.OP_SREM
         local remainder = op == ir.OP_SREM or op == ir.OP_UREM
@@ -480,7 +491,7 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
                 yield true
             end
             case OP_ICMP -> do
-                emit(encoding.registers(srcBits, srcBits == 8 and "\x3a" or "\x3b", x, y))
+                compareInteger(x, y, srcBits)
                 set(assert(integerCondition[aux], "x64: invalid integer condition"), dst)
                 scalar.narrow(b, dst, 8)
                 yield true
@@ -613,7 +624,15 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
     for order, block in ipairs(a.blockOrder) do
         code.label(b, block)
         local nextBlock = a.blockOrder[order + 1] or 0
-        for at = f.blockStart[block], f.blockEnd[block] do
+        local taken, missed = JNE, JE
+        local branchAt = f.blockEnd[block]
+        local compareAt = branchAt - 1
+        local fused = compareAt >= f.blockStart[block]
+            and f.op[branchAt] == OP_BRIF
+            and f.op[compareAt] == OP_ICMP
+            and f.result[compareAt] == f.args[f.firstArg[branchAt]]
+            and uses[f.result[compareAt]] == 1
+        for at = f.blockStart[block], branchAt do
             local op, first = f.op[at], f.firstArg[at]
             local _ = switch op do
                 case OP_JUMP -> do
@@ -623,16 +642,18 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
                 case OP_BRIF -> do
                     local yes = f.firstEdge[at]
                     local no = yes + 1
-                    testRegister(read(f.args[first], TMP, FPTMP))
-                    if a.nmoves[yes] == 0 then
-                        code.branch(b, JNE, f.edgeTarget[yes])
-                        edge(no, nextBlock)
-                    elseif a.nmoves[no] == 0 then
-                        code.branch(b, JE, f.edgeTarget[no])
+                    if not fused then
+                        testRegister(read(f.args[first], TMP, FPTMP))
+                    end
+                    if a.nmoves[no] == 0 and (f.edgeTarget[yes] == nextBlock or a.nmoves[yes] ~= 0) then
+                        code.branch(b, missed, f.edgeTarget[no])
                         edge(yes, nextBlock)
+                    elseif a.nmoves[yes] == 0 then
+                        code.branch(b, taken, f.edgeTarget[yes])
+                        edge(no, nextBlock)
                     else
                         local falseMoves = label()
-                        code.branch(b, JE, falseMoves)
+                        code.branch(b, missed, falseMoves)
                         edge(yes, 0)
                         code.label(b, falseMoves)
                         edge(no, nextBlock)
@@ -655,7 +676,19 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
                 end
                 case OP_CALL, OP_CALL_INDIRECT, OP_RETURN_CALL, OP_RETURN_CALL_INDIRECT -> call(at, op)
                 else -> do
-                    operation(at)
+                    if fused and at == compareAt then
+                        local left, right = f.args[first], f.args[first + 1]
+                        compareInteger(
+                            read(left, TMP, FPTMP),
+                            read(right, TMP2, FPTMP2),
+                            scalar.width(f.valueKinds[left])
+                        )
+                        local condition = assert(integerCondition[f.aux[at]], "x64: invalid branch condition")
+                        taken = string.char(0x0f, 0x80 + condition)
+                        missed = string.char(0x0f, 0x80 + (condition ~ 1))
+                    else
+                        operation(at)
+                    end
                     yield true
                 end
             end
