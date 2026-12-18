@@ -3,16 +3,13 @@
 module nupp.core.guestaot
 
 local graphstage = require("nupp.compiler.pe.graphstage")
-local guestlayout = require("nupp.core.guestlayout")
 local hash = require("nupp.compiler.hash")
 local runtimegraphs = require("nupp.compiler.pe.runtimegraphs")
 
 -- The version binds the entry map and its key to this backend's calling
 -- convention. Advance it when the cached native entry contract changes.
-export const VERSION = 1
+export const VERSION = 2
 export const KEY_WORDS = 16
--- The interpreted dispatch table follows the table with native entry thunks.
-export const DISPATCH_BIAS = guestlayout.DISPATCH_BYTES
 
 local OPCODES: {
     string
@@ -50,7 +47,6 @@ export function compile(source: any, requested: {integer}): {any}
     local target = {
         machine = graphstage.MACHINE,
         dispatch = runtime.context.DISPATCH_TABLE.value,
-        dispatchBias = DISPATCH_BIAS,
         eagerCallSaves = true
     }
     local previous = -1
@@ -77,7 +73,7 @@ export function compile(source: any, requested: {integer}): {any}
                 end
             end
             if linked then
-                result[#result + 1] = {owner = owner, opcode = opcode, code = compiled.code, phases = compiled.phases}
+                result[#result + 1] = {owner = owner, code = compiled.code, phases = compiled.phases}
             end
         end
     end

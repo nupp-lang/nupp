@@ -870,12 +870,7 @@ export function emit(g: any, target: any, phases: {[string]: number}?): any
             end
         end
     end
-    local result = sink.derivedHandler(
-        derived,
-        target.name or "compiled",
-        target.dispatch as integer,
-        target.dispatchBias
-    )
+    local result = sink.derivedHandler(derived, target.name or "compiled", target.dispatch as integer)
     lap("lower")
     local instructions = #result.machine.op
     local allocation = allocate.run(result.machine, selector.target())

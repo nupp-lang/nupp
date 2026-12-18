@@ -72,8 +72,10 @@ export function build(
 ): any
     local scratchBytes = capacity or 65536
     local aot = compiledCache ~= nil and #compiledCache > 0
+    local frameDispatch = source.aotUnits ~= nil
     assert(not aot or compiledEntry == nil, "a guest cache and a differential entry cannot share an image")
-    local plan = guestlayout.plan(source, scratchBytes, "aarch64-apple-darwin", aot)
+    assert(not aot or frameDispatch, "cached entries require frame dispatch")
+    local plan = guestlayout.plan(source, scratchBytes, "aarch64-apple-darwin", frameDispatch)
     local executable = source.executable
     local layouts = plan.layouts
     local moduleCount, lazy, slots = plan.moduleCount, plan.lazy, plan.slots
@@ -91,6 +93,7 @@ export function build(
             tostring(selected),
             tostring(source.scopes),
             tostring(source.audited == true),
+            tostring(frameDispatch),
             tostring(scratchBytes),
             table.concat(source.handlers, ","),
             tostring(moduleCount),
@@ -164,23 +167,14 @@ export function build(
         roots[entryRoute.root] = compiledRoot(compiledEntry.code)
     end
     local aotRoots: {[integer]: integer} = {}
-    local aotOpcodes: {integer} = {}
     if aot then
-        local seen: {[integer]: boolean} = {}
         for _, entry in ipairs(compiledCache as {any}) do
             local owner = entry.owner as integer
             local body = assert(executable.functions[owner + 1], "native entry owner is outside the catalog")
             assert(body.owner == owner and aotRoots[owner] == nil, "native entry owner differs from the catalog")
-            local opcode = assert(string.byte(body.code, 1))
-            assert(opcode == entry.opcode, "native entry opcode differs from the catalog")
-            if not seen[opcode] then
-                seen[opcode] = true
-                aotOpcodes[#aotOpcodes + 1] = opcode
-            end
             aotRoots[owner] = #roots + 1
             roots[#roots + 1] = compiledRoot(entry.code)
         end
-        table.sort(aotOpcodes)
     end
     local count = 0
     for name, item in pairs(source.resolved) do
@@ -210,6 +204,17 @@ export function build(
 
     local function emit(word: integer): nil
         words[#words + 1] = word
+    end
+
+    local function callFrame(): nil
+        if frameDispatch then
+            emit(arm.ldr(8, 16, 21, guestlayout.FRAME_DISPATCH_OFFSET))
+        else
+            emit(arm.ldr(1, 16, 0, 0))
+            emit(arm.add_reg(64, 16, 21, 16, 3))
+            emit(arm.ldr(8, 16, 16, 0))
+        end
+        emit(arm.blr(16))
     end
 
     local function immediate(reg: integer, value: integer): nil
@@ -312,11 +317,7 @@ export function build(
     refuse(1)
     local beginCalls: {integer}, completeCalls: {integer}, stoppedBranches: {integer} = {}, {}, {}
     local aotChecks: {integer}, aotKeys: {integer} = {}, {}
-    local aotInstalls: {{integer}} = {}
-    for index, _ in ipairs(aotOpcodes) do
-        aotInstalls[index] = {}
-    end
-    local aotFallbacks: {integer} = {}
+    local aotInstalls: {integer}, frameFallbacks: {integer} = {}, {}
     for moduleIndex = 1, slots do
         local contextOffset = (moduleIndex - 1) * contextBytes
         local moduleBindingOffset = (bindingOffset + (moduleIndex - 1) * layouts.Binding.size) as integer
@@ -427,9 +428,6 @@ export function build(
             emit(arm.ldr(8, 16, 14, index * 8));
             emit(arm.add_reg(64, 16, 15, 16, 0));
             emit(arm.str(8, 16, 21, index * 8))
-            if aot then
-                emit(arm.str(8, 16, 21, guestlayout.DISPATCH_BYTES + index * 8))
-            end
         end
         -- A tracing entry preserves the admitted handlers off the hot
         -- dispatch path and fills that path with the tracing trampoline.
@@ -450,6 +448,11 @@ export function build(
         emit(arm.sub_imm(64, 14, 14, 1, 0))
         emit(arm.cbnz(64, 14, (fillTrace - #words - 1) * 4))
         words[noTrace] = arm.cbz(64, 17, (#words + 1 - noTrace) * 4)
+        if frameDispatch then
+            frameFallbacks[#frameFallbacks + 1] = #words + 1
+            emit(arm.adr(12, 0))
+            emit(arm.str(8, 12, 21, guestlayout.FRAME_DISPATCH_OFFSET))
+        end
         if aot then
             local traced = #words + 1
             emit(arm.cbnz(64, 17, 0))
@@ -460,7 +463,7 @@ export function build(
             local versionDiffers = #words + 1
             emit(arm.b_cond(1, 0))
             emit(arm.add_imm(64, 4, 4, 8, 0))
-            offset(0, 21, 2 * guestlayout.DISPATCH_BYTES)
+            offset(0, 21, guestlayout.AOT_DIGEST_OFFSET)
             immediate(1, guestlayout.AOT_DIGEST_SCRATCH)
             emit(arm.ldr(8, 13, 31, 168))
             emit(arm.ldr(8, 2, 13, 24))
@@ -478,12 +481,9 @@ export function build(
             emit(arm.cmp_imm(64, 0, 1, 0))
             local keyDiffers = #words + 1
             emit(arm.b_cond(1, 0))
-            for index, opcode in ipairs(aotOpcodes) do
-                local installs = aotInstalls[index]
-                installs[#installs + 1] = #words + 1
-                emit(arm.adr(12, 0))
-                emit(arm.str(8, 12, 21, opcode * 8))
-            end
+            aotInstalls[#aotInstalls + 1] = #words + 1
+            emit(arm.adr(12, 0))
+            emit(arm.str(8, 12, 21, guestlayout.FRAME_DISPATCH_OFFSET))
             local skip = #words + 1
             words[traced] = arm.cbnz(64, 17, (skip - traced) * 4)
             words[versionDiffers] = arm.b_cond(1, (skip - versionDiffers) * 4)
@@ -511,10 +511,7 @@ export function build(
         emit(arm.ldr(8, 3, 20, frame.floats))
         emit(arm.mov_reg(64, 4, 19));
         emit(arm.mov_reg(64, 5, 20))
-        emit(arm.ldr(1, 16, 0, 0));
-        emit(arm.add_reg(64, 16, 21, 16, 3));
-        emit(arm.ldr(8, 16, 16, 0));
-        emit(arm.blr(16))
+        callFrame()
         -- A guest error a protected call can take unwinds to it: recoverEntry
         -- answers the pc to resume at in the frame now active, or zero. x20
         -- stays the original root frame, which complete is given.
@@ -542,10 +539,7 @@ export function build(
         emit(arm.ldr(8, 2, 5, frame.integers))
         emit(arm.ldr(8, 3, 5, frame.floats))
         emit(arm.mov_reg(64, 4, 19))
-        emit(arm.ldr(1, 16, 0, 0))
-        emit(arm.add_reg(64, 16, 21, 16, 3))
-        emit(arm.ldr(8, 16, 16, 0))
-        emit(arm.blr(16))
+        callFrame()
         emit(arm.b((recoverLoop - #words - 1) * 4))
         words[noRecovery] = arm.cbz(64, 0, (#words + 1 - noRecovery) * 4)
         -- Every handler transport exit reaches complete, including failed publish
@@ -687,27 +681,24 @@ export function build(
             words[at] = arm.adr(12, (thunk - at) * 4)
         end
     end
+    local interpretFrame: integer = 0
+    if frameDispatch then
+        interpretFrame = #words + 1
+        emit(arm.ldr(8, 16, 4, context.DISPATCH_TABLE))
+        emit(arm.ldr(1, 17, 0, 0))
+        emit(arm.add_reg(64, 16, 16, 17, 3))
+        emit(arm.ldr(8, 16, 16, 0))
+        emit(arm.br(16))
+        for _, at in ipairs(frameFallbacks) do
+            words[at] = arm.adr(12, (interpretFrame - at) * 4)
+        end
+    end
     local aotMap: integer, aotEntryBase: integer, aotKey: integer = 0, 0, 0
     if aot then
         local frame = layouts.Frame.offsets
-        local atEntry: {integer} = {}
-        -- Ordinary instructions branch straight to their own handlers.
-        -- Only a function's first instruction needs the native entry map.
-        for index, _ in ipairs(aotOpcodes) do
-            local thunk = #words + 1
-            for _, at in ipairs(aotInstalls[index]) do
-                words[at] = arm.adr(12, (thunk - at) * 4)
-            end
-            emit(arm.ldr(8, 16, 5, frame.code))
-            emit(arm.cmp_reg(64, 0, 16))
-            atEntry[index] = #words + 1
-            emit(arm.b_cond(0, 0))
-            aotFallbacks[index] = #words + 1
-            emit(arm.b(0))
-        end
-        local thunk = #words + 1
-        for _, at in ipairs(atEntry) do
-            words[at] = arm.b_cond(0, (thunk - at) * 4)
+        local routeFrame = #words + 1
+        for _, at in ipairs(aotInstalls) do
+            words[at] = arm.adr(12, (routeFrame - at) * 4)
         end
         emit(arm.ldr(8, 16, 5, frame.functionId))
         immediate(17, #executable.functions)
@@ -746,15 +737,9 @@ export function build(
         emit(arm.adr(16, 0))
         emit(arm.add_reg(64, 16, 16, 13, 0))
         emit(arm.br(16))
-        local interpret = #words + 1
-        emit(arm.ldr(8, 16, 4, context.DISPATCH_TABLE))
-        emit(arm.ldr(1, 17, 0, 0))
-        emit(arm.add_reg(64, 16, 16, 17, 3))
-        emit(arm.ldr(8, 16, 16, guestlayout.DISPATCH_BYTES))
-        emit(arm.br(16))
-        words[outside] = arm.b_cond(2, (interpret - outside) * 4)
-        words[missing] = arm.cbz(64, 13, (interpret - missing) * 4)
-        words[otherCode] = arm.b_cond(1, (interpret - otherCode) * 4)
+        words[outside] = arm.b_cond(2, (interpretFrame - outside) * 4)
+        words[missing] = arm.cbz(64, 13, (interpretFrame - missing) * 4)
+        words[otherCode] = arm.b_cond(1, (interpretFrame - otherCode) * 4)
         local keyHeader = #words + 1
         emit(guestaot.VERSION)
         emit(0)
@@ -811,10 +796,6 @@ export function build(
         byName[name] = linked.offsets[index]
     end
     local dispatch = guestlayout.dispatch(byName)
-    for index, at in ipairs(aotFallbacks) do
-        local interpreted = dispatch[aotOpcodes[index] + 1] as integer
-        linked.words[at] = arm.b(interpreted - (at - 1) * 4)
-    end
     if entryRoute then
         local interpreted = dispatch[entryRoute.opcode + 1] as integer
         local compiled = linked.offsets[entryRoute.root] as integer

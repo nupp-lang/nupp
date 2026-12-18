@@ -263,7 +263,8 @@ local function lower(
     unbound: boolean,
     resolved: any?,
     context: any?,
-    physicalTarget: string?
+    physicalTarget: string?,
+    frameDispatchOffset: integer?
 ): sink.Result
     local g = bound.graph
     graph.verify(g)
@@ -1111,10 +1112,16 @@ local function lower(
                     local offset = emit("iconst", nil, nil, nil, nil, "i64", 0, tostring(layout.dispatchOffset))
                     local address = emit("iadd", nil, arguments[5], offset, nil, "i64", 0, nil)
                     local dispatch = emit("load", nil, address, nil, nil, "i64", 64, nil)
-                    if derived ~= nil and derived.dispatchBias ~= 0 then
-                        dispatch = offsetAddress(dispatch, derived.dispatchBias)
+                    -- A transfer that replaces the incoming frame can enter
+                    -- cached code. Ordinary instructions retain their frame
+                    -- and dispatch by opcode without consulting the entry map.
+                    local target: integer
+                    if frameDispatchOffset ~= nil and term.args[6] ~= 6 then
+                        local address = offsetAddress(dispatch, frameDispatchOffset)
+                        target = emit("load", nil, address, nil, nil, "i64", 64, nil)
+                    else
+                        target = recipes.dispatchTarget(emit, arguments[1], dispatch)
                     end
-                    local target = recipes.dispatchTarget(emit, arguments[1], dispatch)
                     emit("return_call_indirect", nil, target, nil, arguments, "i64", 0, nil)
                 else
                     recipes.dispatch(emit, arguments, tableValue)
@@ -1247,9 +1254,11 @@ local function compilerGraph(
     resolved: any?,
     context: any?,
     target: string?,
-    specialize: any?
+    specialize: any?,
+    frameDispatchOffset: integer?
 ): sink.Result
     local authenticated = finalframe.requireOriginal(g, owner)
+    assert(frameDispatchOffset == nil or not authenticated and g.native.abi == "handler" and target == nil)
     if authenticated then
         finalframe.requireContext(g, owner, context)
     elseif specialize ~= nil and target == nil and service.isTestGraph(g) then
@@ -1259,7 +1268,15 @@ local function compilerGraph(
             return target.graph
         end)
     end
-    local result = lower({graph = g, body = owner, pc = 0, count = 1}, name, true, resolved, context, target)
+    local result = lower(
+        {graph = g, body = owner, pc = 0, count = 1},
+        name,
+        true,
+        resolved,
+        context,
+        target,
+        frameDispatchOffset
+    )
     if authenticated then
         local callees = {}
         for symbol, item in pairs(result.callees) do
@@ -1290,17 +1307,14 @@ end
 
 --- Handler graph `g` lowered for the graph stage
 --- (nupp.compiler.pe.graphstage.emit): each `dispatch` goes through the
---- dispatch table the context holds at byte `dispatchOffset`, plus the
---- optional `dispatchBias` in bytes. Each leaf
+--- dispatch table the context holds at byte `dispatchOffset`. Each leaf
 --- call is an import by the callee's qualified name, which whoever places
 --- the code binds to an address. `g` is a graph the graph stage derived,
 --- which no catalog issued, so nothing here authenticates it or its callees.
-function sink.derivedHandler(g: any, name: string, dispatchOffset: integer, dispatchBias: integer?): sink.Result
+function sink.derivedHandler(g: any, name: string, dispatchOffset: integer): sink.Result
     assert(dispatchOffset >= 0 and dispatchOffset % 8 == 0, "S0 graph: context dispatch bounds")
-    local bias = dispatchBias or 0
-    assert(bias >= 0 and bias % 8 == 0, "S0 graph: dispatch table alignment")
     local bound = {graph = g, body = g, pc = 0, count = 1}
-    derivedRequests[bound] = {dispatchOffset = dispatchOffset, dispatchBias = bias}
+    derivedRequests[bound] = {dispatchOffset = dispatchOffset}
 
     return lower(bound, name, true, nil, nil, nil)
 end
@@ -1313,9 +1327,10 @@ function sink.compilerGraph(
     resolved: any?,
     context: any?,
     target: string?,
-    specialize: any?
+    specialize: any?,
+    frameDispatchOffset: integer?
 ): sink.Result
-    return compilerGraph(g, name, owner, resolved, context, target, specialize)
+    return compilerGraph(g, name, owner, resolved, context, target, specialize, frameDispatchOffset)
 end
 
 -- This object input keeps native calls and relocations bound

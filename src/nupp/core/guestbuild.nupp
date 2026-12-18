@@ -7,6 +7,7 @@ module nupp.core.guestbuild
 -- proven (runtime plan, "Direction"): nothing here issues final-frame proofs.
 local service = require("nupp.compiler.vm.nativeservice")
 local runner = require("nupp.core.unitrunner")
+local guestlayout = require("nupp.core.guestlayout")
 local parser = require("nupp.compiler.syntax.parser")
 local lexer = require("nupp.compiler.syntax.lexer")
 local checker: any = require("nupp.compiler.check")
@@ -851,7 +852,8 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean, 
             progress(("guest runtime %s %ds\n"):format(name, os.time() - began))
         end,
         units.session.module("nupp.runtime.core.context"),
-        dispatchedHandlers()
+        dispatchedHandlers(),
+        aot and guestlayout.FRAME_DISPATCH_OFFSET or nil
     )
     local names, metrics = {}, {}
     for name in pairs(chosen.codes) do
