@@ -94,7 +94,7 @@ composer.platforms = {
         variable = "SELECTED_LINUX",
         name = "Linux arm64",
         target = "aarch64-unknown-linux-gnu",
-        -- The longest leg deadline, for the legs a suite-only change deals.
+        -- The default deadline for the sliced legs of a suite-only change.
         timeout = 60,
         -- A leg's time is its suites' work over its workers: the runner slices a
         -- heavy suite's cases between them, so no one suite is the floor below
@@ -103,13 +103,30 @@ composer.platforms = {
         -- The native core ran one worker each when it ran only on macOS; two fit
         -- in this runner's memory, as four shared-lane workers do.
         legs = {
-            deadline(60, {kind = "gates", title = "native gates"}),
-            deadline(15, {kind = "native-core", title = "native core", select = "--group=native-runtime", shards = 4, jobs = 2}),
+            -- The queue's measurement suites can spend over 50 minutes after
+            -- native setup and corpus checks have already taken nine minutes.
+            deadline(75, {
+                kind = "gates",
+                title = "native gates"
+            }),
+            deadline(15, {
+                kind = "native-core",
+                title = "native core",
+                select = "--group=native-runtime",
+                shards = 4,
+                jobs = 2
+            }),
             -- No core guest legs yet: on this runner every guest the sanitized
             -- subset ran failed, and the full shards were stopped at forty
             -- minutes by the runner's shutdown signal (19 November). A `core`
             -- leg here, as on macOS below, is all it takes once the core runs.
-            deadline(20, {kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1}),
+            deadline(20, {
+                kind = "lane",
+                title = "worker channels",
+                select = "--group=awaits-core",
+                shards = 2,
+                jobs = 1
+            }),
             deadline(35, lane("shared", GROUPED, 4, 32, 0, false, SHARED_CASES)),
             deadline(25, caseLeg("shared cases", SHARED_CASES, 7)),
             -- The delivery suite builds native bundles inside each worker.
@@ -126,7 +143,13 @@ composer.platforms = {
                 jobs = 2,
                 timeout = 25
             },
-            deadline(25, {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 6, jobs = 2}),
+            deadline(25, {
+                kind = "lane",
+                title = "bundle cases",
+                select = "--case-shards=bundletest",
+                shards = 6,
+                jobs = 2
+            }),
             -- A shell worker grows by about 400 MB a suite. Living through a
             -- whole leg, about seven suites, its four workers held 15.4 of the
             -- runner's 15.9 GB six minutes in (run 48448879459), the point at
@@ -159,8 +182,16 @@ composer.platforms = {
         -- The full macOS lanes run nightly or on request. The merge queue's
         -- smoke test runs on the compiler build runner, outside this matrix.
         legs = {
-            deadline(150, {kind = "gates", title = "native gates"}),
-            deadline(150, {kind = "native-core", title = "native core", select = "--group=native-runtime", jobs = 1}),
+            deadline(150, {
+                kind = "gates",
+                title = "native gates"
+            }),
+            deadline(150, {
+                kind = "native-core",
+                title = "native core",
+                select = "--group=native-runtime",
+                jobs = 1
+            }),
             -- The core's own guests and units on the core, held to their
             -- inventoried baseline (tests/core/guests/acceptance.nupp --ci),
             -- in slices: run only when the selection names the `core` surface
@@ -187,7 +218,13 @@ composer.platforms = {
             },
             -- The worker-channel suites run on the core in a leg of their
             -- own, as on the VM platforms, whenever the lanes run.
-            deadline(150, {kind = "lane", title = "worker channels", select = "--group=awaits-core", jobs = 1, fullOnly = true}),
+            deadline(150, {
+                kind = "lane",
+                title = "worker channels",
+                select = "--group=awaits-core",
+                jobs = 1,
+                fullOnly = true
+            }),
             deadline(150, lane("shared", GROUPED, 1, 15, nil, true)),
             deadline(275, lane("isolated", GROUPED, 1, nil, nil, true)),
             deadline(300, lane("shell", GROUPED, 2, 0, 2, true)),
@@ -217,8 +254,26 @@ composer.platforms = {
                 jobs = 2,
                 timeout = 15
             }),
-            deadline(15, pr({kind = "lane", title = "runner", select = "--case-shards=runnertest", shards = 2, jobs = 2})),
-            deadline(45, pr({kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1})),
+            deadline(
+                15,
+                pr({
+                    kind = "lane",
+                    title = "runner",
+                    select = "--case-shards=runnertest",
+                    shards = 2,
+                    jobs = 2
+                })
+            ),
+            deadline(
+                45,
+                pr({
+                    kind = "lane",
+                    title = "worker channels",
+                    select = "--group=awaits-core",
+                    shards = 2,
+                    jobs = 1
+                })
+            ),
             -- Child processes are what Windows answers differently. The
             -- lanes run these suites too; this leg is only the pull request's
             -- early answer.
@@ -249,7 +304,16 @@ composer.platforms = {
             },
             -- The isolated bundle suite once occupied two workers for over
             -- an hour. Its cases each own their fixtures and can run apart.
-            deadline(60, pr({kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 8, jobs = 2})),
+            deadline(
+                60,
+                pr({
+                    kind = "lane",
+                    title = "bundle cases",
+                    select = "--case-shards=bundletest",
+                    shards = 8,
+                    jobs = 2
+                })
+            ),
         },
     },
 }
@@ -357,7 +421,9 @@ function composer.changedSuites(platform, suites, groups)
     end
     local shards = math.min(#rest, composer.SLICE_LEGS)
     for shard = 1, shards do
-        legs[#legs + 1] = {
+        legs[
+            #legs + 1
+        ] = {
             name = ("%s / changed suites %d/%d"):format(platform.name, shard, shards),
             id = ("%s-changed-suites-%d"):format(platform.key, shard),
             timeout = platform.timeout,
