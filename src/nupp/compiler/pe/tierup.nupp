@@ -69,6 +69,10 @@ const STORE64 = 9
 
 const INSTRUCTION_BYTES = graphstage.INSTRUCTION_BYTES
 
+-- The bridge remembers only the newest records taken by this guest thread.
+-- One batch owns that history until each of its records has an answer.
+local activeBatch: any = nil
+
 -- The words a far call's veneer takes (`graphstage.place`).
 const VENEER_WORDS = 5
 
@@ -339,6 +343,40 @@ local function synchronous(state: any, record: integer): nil
     publish(state, record, made)
 end
 
+local function finishBatch(state: any): nil
+    if activeBatch == state and state.pending == nil and state.next > #state.staged then
+        activeBatch = nil
+    end
+end
+
+-- The request handoff never waits. Let the owning task resume automatic
+-- collection after it has offered the request.
+local function pauseCollection(): boolean
+    if collectgarbage("isrunning") then
+        collectgarbage("stop")
+        return true
+    end
+
+    return false
+end
+
+local function resumeCollection(paused: boolean): nil
+    if paused then
+        collectgarbage("restart")
+    end
+end
+
+local function submit(kit: any, record: integer, borrows output: coroutine.Sender<string>): (boolean, string?)
+    local request, reason = snapshot(kit, record)
+    if request == nil then
+        return false, reason
+    end
+    local status = output:trysend(background.tierRequest(request.header, request.code))
+    local sent = status == "sent"
+
+    return sent, not sent and "the background compiler cannot take the request" or nil
+end
+
 --- Offers one staged request without waiting for compilation or channel space.
 export function schedule(state: any, borrows output: coroutine.Sender<string>): boolean
     local record = state.staged[state.next] as integer?
@@ -346,21 +384,20 @@ export function schedule(state: any, borrows output: coroutine.Sender<string>): 
         return false
     end
     local began = os.monotonic()
-    local ok, request, reason = pcall(snapshot, state.kit, record)
-    if not ok or request == nil then
-        refuseRecord(state, record, tostring(ok and reason or request))
+    local paused = pauseCollection()
+    local ok, sent, reason = pcall(submit, state.kit, record, output)
+    resumeCollection(paused)
+    if ok and sent then
+        state.pending = record
     else
-        local status = output:trysend(background.tierRequest(request.header, request.code))
-        if status == "sent" then
-            state.pending = record
-        else
-            refuseRecord(state, record, "the background compiler cannot take the request")
-        end
+        refuseRecord(state, record, tostring(ok and reason or sent))
     end
     state.next = state.next + 1
     -- Count the queue drain against the first request in the batch.
-    state.held[#state.held + 1] = state.takeTime + os.monotonic() - began
+    local takeTime = state.takeTime as number
     state.takeTime = 0
+    finishBatch(state)
+    state.held[#state.held + 1] = takeTime + os.monotonic() - began
 
     return true
 end
@@ -387,10 +424,11 @@ export function receive(state: any, borrows input: coroutine.Receiver<string>): 
         end
     end
     state.pending = nil
+    finishBatch(state)
 end
 
---- Releases the requesting runtime's hold if the service scope ends before
---- a response is read. The worker has a copy of the code and can finish.
+--- Refuses records this service still owns. The requesting runtime consumes
+--- the refusals on its next back edges. The worker can finish its copy.
 export function abandon(state: any): nil
     local answer = state.kit.record.answer as integer
     local refused = state.kit.refused
@@ -404,11 +442,11 @@ export function abandon(state: any): nil
     end
     state.staged = {}
     state.next, state.takeTime = 1, 0
+    finishBatch(state)
 end
 
--- Every request queued for this program now, oldest first.
-local function queued(): {integer}
-    local records: {integer} = {}
+-- Takes every request queued for this program now, oldest first.
+local function takeRequests(records: {integer}): nil
     while true do
         local record = nupp_core_code(TAKE, 0, 1) as integer
         if record == 0 then
@@ -416,20 +454,42 @@ local function queued(): {integer}
         end
         records[#records + 1] = record
     end
+end
+
+local function queued(): {integer}
+    local records: {integer} = {}
+    if activeBatch == nil then
+        takeRequests(records)
+    end
 
     return records
+end
+
+local function takeBatch(state: any): integer
+    local records: {integer} = {}
+    state.staged, state.next = records, 1
+    activeBatch = state
+    takeRequests(records)
+    finishBatch(state)
+
+    return #records
 end
 
 --- Takes the current records. `schedule` copies each function's bytecode
 --- when the worker is ready for it.
 --- Work that gets hot while scheduling or publishing stays in the next batch.
 export function stage(state: any): integer
-    assert(state.pending == nil and state.next > #state.staged, "tierup: the previous batch is still active")
+    assert(activeBatch == nil, "tierup: the previous batch is still active")
     local began = os.monotonic()
-    local records = queued()
-    state.staged, state.next, state.takeTime = records, 1, os.monotonic() - began
+    local paused = pauseCollection()
+    local ok, count = pcall(takeBatch, state)
+    resumeCollection(paused)
+    if not ok then
+        error(count, 0)
+    end
+    state.takeTime = os.monotonic() - began
 
-    return #records
+    return count as integer
 end
 
 --- Answers every request queued for this program when it is called, with

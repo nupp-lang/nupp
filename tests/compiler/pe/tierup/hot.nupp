@@ -234,6 +234,15 @@ local function programs(
             local asked = tierup.stage(state)
             local expected = run(program[4] as integer)
             while tierup.schedule(state, requests) do
+                if index == 1 and state.pending ~= nil then
+                    local competing = tierup.open(state.kit)
+                    local staged, reason = pcall(tierup.stage, competing)
+                    assert(
+                        not staged and string.find(tostring(reason), "previous batch is still active", 1, true) ~= nil,
+                        "another compiler state took requests during an active batch"
+                    )
+                    assert(tierup.refuse(competing) == 0, "a second compiler state took records to refuse")
+                end
                 while state.pending ~= nil do
                     -- Keep interpreting the workload while its compiler runs.
                     local during = run(program[4] as integer)
