@@ -32,6 +32,12 @@ Values that are not data cross as attachments of the wire form:
 
 An endpoint closes when its wrapper is collected. The endpoints an instance
 still holds close when its worker ends (`closeinstance`).
+
+A checkpoint (`nupp.runtime.provider.coresnapshot`) holds an endpoint as
+what its channel held at the capture: the bounds, which ends were open and
+each queued message with its cost. A restore makes the channel again under
+a new identity and gives the restored scope its anchor, so the copy's
+channel is its own and never the bridge's old one.
 ]]
 module nupp.runtime.provider.corechannels
 
@@ -59,6 +65,14 @@ cdef function nupp_channel_take(endpoint: uint64, borrows buffer: uint8* counted
 cdef function nupp_channel_subscribe(endpoint: uint64): int64
 cdef function nupp_channel_close(endpoint: uint64): int64
 cdef function nupp_channel_release(endpoint: uint64): int64
+cdef function nupp_channel_describe(endpoint: uint64, field: uint64): int64
+cdef function nupp_channel_queued(
+    endpoint: uint64,
+    index: uint64,
+    borrows buffer: uint8* countedBy(room),
+    room: uint64
+): int64
+cdef function nupp_channel_queued_cost(endpoint: uint64, index: uint64): int64
 
 -- What nupp_channel_send answers.
 const SENT = 0
@@ -608,4 +622,204 @@ end
 --- Whether `handle` is an open sender (1), receiver (0), or neither (-1).
 export function direction(handle: integer): integer
     return nupp_channel_direction(handle) as integer
+end
+
+----------------------------------------------------------------------------
+-- Checkpoints
+----------------------------------------------------------------------------
+
+-- The fields nupp_channel_describe reads.
+const MESSAGE_BOUND = 0
+const BYTE_BOUND = 1
+const QUEUED = 2
+const SENDER_OPEN = 3
+const RECEIVER_OPEN = 4
+
+-- The identity a restored endpoint that is closed is given: no channel's.
+const NO_CHANNEL = 0
+
+--- A channel as a checkpoint holds it: its bounds, which ends are open, and
+--- each queued message's bytes and cost, oldest first.
+export type Captured = {
+    messages: integer,
+    bytes: integer,
+    senderOpen: boolean,
+    receiverOpen: boolean,
+    queue: {{
+        bytes: string,
+        cost: integer
+    }}
+}
+
+--- An endpoint as a checkpoint holds it: its channel's key and state at the
+--- capture, its direction, and whether it was closed or moved here.
+export type CapturedEndpoint = {
+    key: integer,
+    direction: string,
+    closed: boolean,
+    channel: Captured?
+}
+
+--- What one restore rebuilt: each captured channel key's new key, and the
+--- endpoints made, with the key each had, for `adoptScopes`.
+export type Rebuilt = {
+    keys: {[integer]: integer},
+    made: {{
+        value: any,
+        key: integer
+    }}
+}
+
+local function queuedMessage(handle: integer, index: integer): {
+    bytes: string,
+    cost: integer
+}
+    local probe = storage.allocateBytes(1)
+    local size: integer = -1
+    do
+        size = nupp_channel_queued(handle, index, span.writecarray(probe, 0)) as integer
+    end
+    local bytes = ""
+    if size > 0 then
+        local buffer = storage.allocateBytes(size)
+        local copied: integer = -1
+        do
+            copied = nupp_channel_queued(handle, index, span.writecarray(buffer, size)) as integer
+        end
+        assert(copied == size, "snapshot: a queued channel message changed while it was read")
+        bytes = storage.string(buffer, size)
+    end
+    assert(size >= 0, "snapshot: a queued channel message could not be read")
+
+    return {bytes = bytes, cost = nupp_channel_queued_cost(handle, index) as integer}
+end
+
+-- The channel `handle` belongs to, as it stands; nil once it is gone.
+local function captureChannel(handle: integer): Captured?
+    local messages = nupp_channel_describe(handle, MESSAGE_BOUND)
+    if messages < 0 then
+        return nil
+    end
+    local queue: {{
+        bytes: string,
+        cost: integer
+    }} = {}
+    for index = 0, (nupp_channel_describe(handle, QUEUED) as integer) - 1 do
+        queue[#queue + 1] = queuedMessage(handle, index)
+    end
+
+    return {
+        messages = messages as integer,
+        bytes = nupp_channel_describe(handle, BYTE_BOUND) as integer,
+        senderOpen = nupp_channel_describe(handle, SENDER_OPEN) == 1,
+        receiverOpen = nupp_channel_describe(handle, RECEIVER_OPEN) == 1,
+        queue = queue
+    }
+end
+
+--- `value` as a checkpoint holds it when it is an endpoint this instance
+--- made; nil for anything else. The channel's state travels with each of
+--- its endpoints, and its identity is rebuilt on restore, never kept.
+export function checkpointEndpoint(value: any): CapturedEndpoint?
+    local found = type(value) == "table" and endpoints[value] or nil
+    if found == nil then
+        return nil
+    end
+    local handle = found.handle as integer
+    local closed = not live(found)
+
+    return {
+        key = handle // ENDPOINTS,
+        direction = found.direction,
+        closed = closed,
+        channel = not closed and captureChannel(handle) or nil
+    }
+end
+
+-- A channel made again from `captured`: its new key.
+local function rebuildChannel(captured: Captured): integer
+    local key = nupp_channel_create(captured.messages, captured.bytes)
+    assert(key > 0, "snapshot: a channel could not be made again: " .. tostring(key))
+    local sender = (key as integer) * ENDPOINTS + 1
+    for _, message in ipairs(captured.queue) do
+        local status = nupp_channel_send(sender, span.fromstring(message.bytes), message.cost)
+        assert(status == SENT, "snapshot: a queued channel message could not be queued again")
+    end
+    if not captured.senderOpen then
+        nupp_channel_close(sender)
+    end
+    if not captured.receiverOpen then
+        nupp_channel_close(sender - 1)
+    end
+
+    return key as integer
+end
+
+--- The endpoint `captured` describes, made again: the first endpoint of a
+--- channel a restore meets makes the channel again with what it queued,
+--- under a new key `rebuilt` remembers for the channel's other endpoint.
+export function restoreEndpoint(captured: CapturedEndpoint, rebuilt: Rebuilt): any
+    local channel = captured.channel
+    local facing = captured.direction
+    assert(facing == "sender" or facing == "receiver", "snapshot: invalid channel endpoint")
+    if captured.closed or channel == nil then
+        local endpoint = wrap(nil, NO_CHANNEL, facing)
+        close(endpoints[endpoint])
+
+        return endpoint
+    end
+    local key = rebuilt.keys[captured.key]
+    if key == nil then
+        key = rebuildChannel(channel)
+        rebuilt.keys[captured.key] = key
+    end
+    local endpoint = wrap(nil, key * ENDPOINTS + (facing == "sender" and 1 or 0), facing)
+    rebuilt.made[#rebuilt.made + 1] = {value = endpoints[endpoint], key = captured.key}
+
+    return endpoint
+end
+
+--- Releases every channel a restore that failed made again.
+export function discardRebuilt(rebuilt: Rebuilt): nil
+    for _, key in pairs(rebuilt.keys) do
+        nupp_channel_release(key * ENDPOINTS)
+    end
+    for _, entry in ipairs(rebuilt.made) do
+        close(entry.value)
+    end
+end
+
+--- Gives back each restored scope among `objects`, the tables a restore
+--- made, its channels: its anchors name the rebuilt channels, and the
+--- endpoints made again belong to it. An anchor whose channel no endpoint
+--- carried is dropped, since nothing can reach that channel.
+export function adoptScopes(objects: {[integer]: any}, rebuilt: Rebuilt): nil
+    if #rebuilt.made == 0 then
+        return
+    end
+    local owners: {[integer]: any} = {}
+    for _, object in pairs(objects) do
+        local anchors = type(object) == "table" and rawget(object, "_channels") or nil
+        if type(anchors) == "table" then
+            local list = anchors as {integer}
+            local kept: {integer} = {}
+            for _, anchor in ipairs(list) do
+                local old = anchor // ENDPOINTS
+                local key = rebuilt.keys[old]
+                if key ~= nil then
+                    kept[#kept + 1] = key * ENDPOINTS
+                    owners[old] = object
+                end
+            end
+            for index = #list, 1, -1 do
+                list[index] = nil
+            end
+            for index, anchor in ipairs(kept) do
+                list[index] = anchor
+            end
+        end
+    end
+    for _, entry in ipairs(rebuilt.made) do
+        entry.value.owner = owners[entry.key]
+    end
 end

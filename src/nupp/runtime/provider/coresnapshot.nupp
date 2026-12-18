@@ -14,6 +14,7 @@ local _constructors = require("nupp.runtime.coroutineconstructors")
 local libraries = require("nupp.runtime.libraryvalues")
 local filetransfers = require("nupp.runtime.filetransfers")
 local streams = require("nupp.runtime.luastreams")
+local channels = require("nupp.runtime.provider.corechannels")
 local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
 
 local function tableMetatable(object: any): any
@@ -49,13 +50,15 @@ local callables: codec.CallableBindings = {
 -- names each bound object, `objects` finds it by name. The state those modules
 -- keep for the game travels in its threads' checkpoints under RUNTIME_STATE:
 -- each coroutine's scopes and handler, and with the `root` the ready queue.
--- `restored` collects the threads a load filled to hand it back.
+-- `restored` collects the threads a load filled to hand it back, and
+-- `channels` the channels it made again.
 local type Checkpointing = {
     root: any,
     bindings: {[any]: string},
     objects: {[string]: any},
     checked: boolean,
-    restored: {{any}}
+    restored: {{any}},
+    channels: channels.Rebuilt
 }
 
 local checkpointing: Checkpointing? = nil
@@ -436,6 +439,7 @@ end
 
 const STREAM_BINDING = "nupp.checkpoint.stream"
 const RUNTIME_BINDING = "nupp.checkpoint.runtime"
+const CHANNEL_BINDING = "nupp.checkpoint.channel"
 
 -- A table of functions, or of such tables: a module's methods, never its data.
 local function functionTable(value: any, depth: integer): boolean
@@ -561,6 +565,10 @@ local function captureCheckpointBinding(value: any): (string?, string?)
     if stream ~= nil then
         return STREAM_BINDING, saveData(stream)
     end
+    local endpoint = channels.checkpointEndpoint(value)
+    if endpoint ~= nil then
+        return CHANNEL_BINDING, saveData(endpoint)
+    end
 
     return nil, nil
 end
@@ -574,6 +582,10 @@ local function bindCheckpointResource(kind: string, descriptor: string): any
         return object
     elseif kind == STREAM_BINDING then
         return streams.restoreStream(loadData(descriptor))
+    elseif kind == CHANNEL_BINDING then
+        local active = assert(checkpointing, "snapshot: only a checkpoint restores a channel endpoint")
+
+        return channels.restoreEndpoint(loadData(descriptor), active.channels)
     end
 
     return nil
@@ -759,7 +771,14 @@ export function saveThread(value: thread): string
     assert(status ~= "normal" and status ~= "running", "snapshot: capture a stopped chain driver")
     local bindings, objects = runtimeBindings()
     local previous = checkpointing
-    checkpointing = {root = value, bindings = bindings, objects = objects, checked = false, restored = {}}
+    checkpointing = {
+        root = value,
+        bindings = bindings,
+        objects = objects,
+        checked = false,
+        restored = {},
+        channels = {keys = {}, made = {}}
+    }
     local saved, bytes = pcall(saveGraph, value, nil, nil, true, nil, nil, true)
     checkpointing = previous
     if not saved then
@@ -780,11 +799,25 @@ export function loadThread(bytes: string): thread
     local provider = require("nupp.suspension.internal.provider")
     local bindings, objects = runtimeBindings()
     local previous = checkpointing
-    local active: Checkpointing = {root = nil, bindings = bindings, objects = objects, checked = false, restored = {}}
+    local active: Checkpointing = {
+        root = nil,
+        bindings = bindings,
+        objects = objects,
+        checked = false,
+        restored = {},
+        channels = {keys = {}, made = {}}
+    }
     checkpointing = active
-    local loaded, restored = pcall(prepareGraph, bytes, nil, nil, nil, nil, true, nil, nil, true)
+
+    -- Restored scopes take back the channels their endpoints made again.
+    local function adopt(_: any, values: {[integer]: any}): nil
+        channels.adoptScopes(values, active.channels)
+    end
+
+    local loaded, restored = pcall(prepareGraph, bytes, nil, nil, nil, nil, true, nil, adopt, true)
     checkpointing = previous
     if not loaded then
+        channels.discardRebuilt(active.channels)
         error(restored, 0)
     end
     -- The scheduler and the provider take back what the game kept in them.

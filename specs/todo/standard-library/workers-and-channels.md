@@ -273,7 +273,7 @@ graph TD
 - [x] `worker-core-channels` Core channels and endpoint ownership (**PHASE**)
   - A stress test runs the worker channel contract suite on the core with a collection at every allocation and randomized scheduling, covering queue bounds, moved identity, roots and endpoint teardown.
   - Tests show cancellation at checkpoints and endpoints dropped outside their scope, with the expected close and refusal behavior.
-- [ ] `worker-core-channel-capture` Channel state in checkpoints (**PHASE**)
+- [x] `worker-core-channel-capture` Channel state in checkpoints (**PHASE**)
   - A checkpoint taken while a channel has queued messages restores with the same observable channel state: the same messages in order, the same message and byte bounds and the same closed ends.
   - A restored endpoint is rebuilt with a new channel identity instead of the old one, and its scope still owns and closes the restored channel.
 - [ ] `worker-core-checkpoints` Worker state in checkpoints (**PHASE**)
