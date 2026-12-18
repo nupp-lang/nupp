@@ -217,7 +217,17 @@ export function open(kit: any): any
         service.unitModule(name as string)
     end
 
-    return {kit = kit, compiled = 0, compiles = {}, refusals = {}, pending = nil, held = {}, staged = {}, next = 1}
+    return {
+        kit = kit,
+        compiled = 0,
+        compiles = {},
+        refusals = {},
+        pending = nil,
+        held = {},
+        staged = {},
+        next = 1,
+        takeTime = 0
+    }
 end
 
 --- Whether the bridge publishes code at all: false under the no-JIT gate.
@@ -241,30 +251,30 @@ local function fill(emitted: any, at: integer, size: number, symbols: {[string]:
     end
 end
 
--- Copies the bytecode while its owner holds the closure. The runtime base
--- remains on this task: the worker receives just the bytecode and indices.
-local function snapshot(kit: any, record: integer): (any, any)
+-- Copies the bytecode while its owner holds the closure. The worker receives
+-- just the bytecode and indices.
+local function snapshot(kit: any, record: integer): (any, string?)
     local fields = kit.record
     local pc = load(record + (fields.pc as integer))
     local code = load(record + (fields.code as integer))
     local count = load(record + (fields.count as integer))
-    local context = load(record + (fields.context as integer))
     if pc < code or (pc - code) % INSTRUCTION_BYTES ~= 0 or count <= 0 then
         return nil, "the request names no instruction"
     end
-    local table = load(context + (kit.dispatch as integer))
-    local base = load(table + (kit.anchor.opcode as integer) * 8) - (kit.anchor.offset as integer)
 
     return {
         code = bytes(code, count * INSTRUCTION_BYTES),
         count = count,
         header = (pc - code) // INSTRUCTION_BYTES
-    }, base
+    }, nil
 end
 
 -- Maps and fills code in the requesting thread at the addresses of that
 -- thread's runtime. A worker's response has no mapped pages or addresses.
-local function place(kit: any, emitted: any, base: integer): (integer?, any)
+local function place(kit: any, emitted: any, record: integer): (integer?, any)
+    local context = load(record + (kit.record.context as integer))
+    local dispatch = load(context + (kit.dispatch as integer))
+    local base = load(dispatch + (kit.anchor.opcode as integer) * 8) - (kit.anchor.offset as integer)
     local symbols: {[string]: integer} = {}
     local callees = 0
     for _, call in ipairs(emitted.calls) do
@@ -294,9 +304,9 @@ local function refuseRecord(state: any, record: integer, reason: string): nil
     nupp_core_code(STORE64, record + (state.kit.record.answer as integer), state.kit.refused)
 end
 
-local function publish(state: any, record: integer, base: integer, made: any): nil
+local function publish(state: any, record: integer, made: any): nil
     local kit = state.kit
-    local ok, at, size = pcall(place, kit, made.code, base)
+    local ok, at, size = pcall(place, kit, made.code, record)
     if not ok or at == nil then
         refuseRecord(state, record, tostring(ok and size or at))
         return
@@ -316,9 +326,9 @@ end
 -- The synchronous reference for the benchmark. Both paths use the same
 -- lowering, placement, and refusal policy.
 local function synchronous(state: any, record: integer): nil
-    local request, base = snapshot(state.kit, record)
+    local request, refused = snapshot(state.kit, record)
     if request == nil then
-        refuseRecord(state, record, base as string)
+        refuseRecord(state, record, refused as string)
         return
     end
     local made, why = compile(state.kit, request.code, request.count, request.header)
@@ -326,24 +336,31 @@ local function synchronous(state: any, record: integer): nil
         refuseRecord(state, record, why as string)
         return
     end
-    publish(state, record, base as integer, made)
+    publish(state, record, made)
 end
 
 --- Offers one staged request without waiting for compilation or channel space.
 export function schedule(state: any, borrows output: coroutine.Sender<string>): boolean
-    local request = state.staged[state.next]
-    if request == nil or state.pending ~= nil then
+    local record = state.staged[state.next] as integer?
+    if record == nil or state.pending ~= nil then
         return false
     end
-    state.next = state.next + 1
     local began = os.monotonic()
-    local status = output:trysend(request.text)
-    if status == "sent" then
-        state.pending = request
+    local ok, request, reason = pcall(snapshot, state.kit, record)
+    if not ok or request == nil then
+        refuseRecord(state, record, tostring(ok and reason or request))
     else
-        refuseRecord(state, request.record, "the background compiler cannot take the request")
+        local status = output:trysend(background.tierRequest(request.header, request.code))
+        if status == "sent" then
+            state.pending = record
+        else
+            refuseRecord(state, record, "the background compiler cannot take the request")
+        end
     end
-    state.held[#state.held + 1] = request.held + os.monotonic() - began
+    state.next = state.next + 1
+    -- Count the queue drain against the first request in the batch.
+    state.held[#state.held + 1] = state.takeTime + os.monotonic() - began
+    state.takeTime = 0
 
     return true
 end
@@ -351,25 +368,25 @@ end
 --- Publishes a response if the worker has one. An empty channel leaves the
 --- request pending and lets the task continue to interpret it.
 export function receive(state: any, borrows input: coroutine.Receiver<string>): nil
-    local pending = state.pending
-    if pending == nil then
+    local record = state.pending as integer?
+    if record == nil then
         return
     end
     local kind, text = input:tryreceive()
     if kind == "empty" then
         return
     end
-    state.pending = nil
     if text == nil then
-        refuseRecord(state, pending.record, "the background compiler stopped")
-        return
+        refuseRecord(state, record, "the background compiler stopped")
+    else
+        local response = background.decode(text)
+        if response.made == nil then
+            refuseRecord(state, record, response.reason)
+        else
+            publish(state, record, response.made)
+        end
     end
-    local response = background.decode(text)
-    if response.made == nil then
-        refuseRecord(state, pending.record, response.reason)
-        return
-    end
-    publish(state, pending.record, pending.base, response.made)
+    state.pending = nil
 end
 
 --- Releases the requesting runtime's hold if the service scope ends before
@@ -377,16 +394,16 @@ end
 export function abandon(state: any): nil
     local answer = state.kit.record.answer as integer
     local refused = state.kit.refused
-    local pending = state.pending
-    if pending ~= nil then
-        nupp_core_code(STORE64, pending.record + answer, refused)
+    local record = state.pending as integer?
+    if record ~= nil then
+        nupp_core_code(STORE64, record + answer, refused)
         state.pending = nil
     end
     for i = state.next, #state.staged do
-        nupp_core_code(STORE64, state.staged[i].record + answer, refused)
+        nupp_core_code(STORE64, state.staged[i] + answer, refused)
     end
     state.staged = {}
-    state.next = 1
+    state.next, state.takeTime = 1, 0
 end
 
 -- Every request queued for this program now, oldest first.
@@ -403,28 +420,14 @@ local function queued(): {integer}
     return records
 end
 
---- Captures the current requests before the task resumes its workload.
+--- Takes the current records. `schedule` copies each function's bytecode
+--- when the worker is ready for it.
 --- Work that gets hot while scheduling or publishing stays in the next batch.
 export function stage(state: any): integer
     assert(state.pending == nil and state.next > #state.staged, "tierup: the previous batch is still active")
     local began = os.monotonic()
     local records = queued()
-    local takeTime = os.monotonic() - began
-    local staged = {}
-    for i, record in ipairs(records) do
-        began = os.monotonic()
-        -- Count the entire queue drain against its first request.
-        local queueMs = i == 1 and takeTime or 0
-        local ok, request, base = pcall(snapshot, state.kit, record)
-        if not ok or request == nil then
-            refuseRecord(state, record, tostring(ok and base or request))
-            state.held[#state.held + 1] = queueMs + os.monotonic() - began
-        else
-            local text = background.tierRequest(request.header, request.code)
-            staged[#staged + 1] = {record = record, base = base, text = text, held = queueMs + os.monotonic() - began}
-        end
-    end
-    state.staged, state.next = staged, 1
+    state.staged, state.next, state.takeTime = records, 1, os.monotonic() - began
 
     return #records
 end
