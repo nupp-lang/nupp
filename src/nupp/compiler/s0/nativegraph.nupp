@@ -263,7 +263,8 @@ local function lower(
     unbound: boolean,
     resolved: any?,
     context: any?,
-    physicalTarget: string?
+    physicalTarget: string?,
+    frameDispatchOffset: integer?
 ): sink.Result
     local g = bound.graph
     graph.verify(g)
@@ -1111,7 +1112,16 @@ local function lower(
                     local offset = emit("iconst", nil, nil, nil, nil, "i64", 0, tostring(layout.dispatchOffset))
                     local address = emit("iadd", nil, arguments[5], offset, nil, "i64", 0, nil)
                     local dispatch = emit("load", nil, address, nil, nil, "i64", 64, nil)
-                    local target = recipes.dispatchTarget(emit, arguments[1], dispatch)
+                    -- A transfer that replaces the incoming frame can enter
+                    -- cached code. Ordinary instructions retain their frame
+                    -- and dispatch by opcode without consulting the entry map.
+                    local target: integer
+                    if frameDispatchOffset ~= nil and term.args[6] ~= 6 then
+                        local address = offsetAddress(dispatch, frameDispatchOffset)
+                        target = emit("load", nil, address, nil, nil, "i64", 64, nil)
+                    else
+                        target = recipes.dispatchTarget(emit, arguments[1], dispatch)
+                    end
                     emit("return_call_indirect", nil, target, nil, arguments, "i64", 0, nil)
                 else
                     recipes.dispatch(emit, arguments, tableValue)
@@ -1244,9 +1254,11 @@ local function compilerGraph(
     resolved: any?,
     context: any?,
     target: string?,
-    specialize: any?
+    specialize: any?,
+    frameDispatchOffset: integer?
 ): sink.Result
     local authenticated = finalframe.requireOriginal(g, owner)
+    assert(frameDispatchOffset == nil or not authenticated and g.native.abi == "handler" and target == nil)
     if authenticated then
         finalframe.requireContext(g, owner, context)
     elseif specialize ~= nil and target == nil and service.isTestGraph(g) then
@@ -1256,7 +1268,15 @@ local function compilerGraph(
             return target.graph
         end)
     end
-    local result = lower({graph = g, body = owner, pc = 0, count = 1}, name, true, resolved, context, target)
+    local result = lower(
+        {graph = g, body = owner, pc = 0, count = 1},
+        name,
+        true,
+        resolved,
+        context,
+        target,
+        frameDispatchOffset
+    )
     if authenticated then
         local callees = {}
         for symbol, item in pairs(result.callees) do
@@ -1287,7 +1307,7 @@ end
 
 --- Handler graph `g` lowered for the graph stage
 --- (nupp.compiler.pe.graphstage.emit): each `dispatch` goes through the
---- dispatch table the context holds at byte `dispatchOffset`, and each leaf
+--- dispatch table the context holds at byte `dispatchOffset`. Each leaf
 --- call is an import by the callee's qualified name, which whoever places
 --- the code binds to an address. `g` is a graph the graph stage derived,
 --- which no catalog issued, so nothing here authenticates it or its callees.
@@ -1307,9 +1327,10 @@ function sink.compilerGraph(
     resolved: any?,
     context: any?,
     target: string?,
-    specialize: any?
+    specialize: any?,
+    frameDispatchOffset: integer?
 ): sink.Result
-    return compilerGraph(g, name, owner, resolved, context, target, specialize)
+    return compilerGraph(g, name, owner, resolved, context, target, specialize, frameDispatchOffset)
 end
 
 -- This object input keeps native calls and relocations bound

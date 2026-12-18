@@ -42,7 +42,12 @@ export type Plan = {
 
 -- The entry's mapped and scratch extents. Every runtime record comes from
 -- the checked scopes of the build target.
-export function plan(source: any, scratchBytes: integer, target: string): Plan
+export const DISPATCH_BYTES = 256 * 8
+export const FRAME_DISPATCH_OFFSET = DISPATCH_BYTES
+export const AOT_DIGEST_OFFSET = FRAME_DISPATCH_OFFSET + 8
+export const AOT_DIGEST_SCRATCH = 64
+
+export function plan(source: any, scratchBytes: integer, target: string, aot: boolean?): Plan
     assert(
         scratchBytes == 65536 or scratchBytes == 131072 or scratchBytes == 1048576,
         "explicit guest scratch capacity"
@@ -135,7 +140,8 @@ export function plan(source: any, scratchBytes: integer, target: string): Plan
     local bindingOffset = align((worldOffset + layouts.World.size) as integer)
     local storageOffset = align((bindingOffset + slots * layouts.Binding.size) as integer)
     local dispatchOffset = align((storageOffset + (mappedStorage and 0 or slots * storageBytes)) as integer)
-    local poolOffset = align(dispatchOffset + 256 * 8)
+    local dispatchBytes = aot and AOT_DIGEST_OFFSET + AOT_DIGEST_SCRATCH or DISPATCH_BYTES
+    local poolOffset = align(dispatchOffset + dispatchBytes)
     -- The entry's services (page ledger, scope, heap handle): see guestscope.
     local servicesOffset = align((poolOffset + (mappedPool and 0 or poolBytes)) as integer)
     local servicesBytes: integer = 12288

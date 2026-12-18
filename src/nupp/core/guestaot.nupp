@@ -1,0 +1,100 @@
+-- Compiles optional native entries for checked guest bodies. Bytecode still
+-- executes every instruction the graph stage leaves to the interpreter.
+module nupp.core.guestaot
+
+local graphstage = require("nupp.compiler.pe.graphstage")
+local hash = require("nupp.compiler.hash")
+local runtimegraphs = require("nupp.compiler.pe.runtimegraphs")
+
+-- The version binds the entry map and its key to this backend's calling
+-- convention. Advance it when the cached native entry contract changes.
+export const VERSION = 3
+export const KEY_WORDS = 8
+
+local OPCODES: {
+    string
+} = {
+    "K",
+    "Move",
+    "Nil",
+    "Not",
+    "Add",
+    "Sub",
+    "Mul",
+    "Mod",
+    "Lt",
+    "Le",
+    "Eq",
+    "Jmp",
+    "JmpIf",
+    "JmpIfNot",
+    "GetCell",
+    "GetUpval",
+    "GetIdx",
+    "SetIdx",
+    "Len"
+}
+
+--- Emits a sorted set of native entries for the requested catalog owners.
+--- Unsupported entries and calls the selected runtime cannot bind are
+--- omitted so the guest runs those bodies from bytecode.
+export function compile(source: any, requested: {integer}): {any}
+    local result: {any} = {}
+    if #requested == 0 then
+        return result
+    end
+    local select = runtimegraphs.open(assert(source.aotUnits))
+    local runtime = select(OPCODES)
+    local options = {effects = runtime.effects, reread = true, context = {[runtime.context.TEMPLATES.value] = 0}}
+    local target = {
+        machine = graphstage.MACHINE,
+        dispatch = runtime.context.DISPATCH_TABLE.value,
+        eagerCallSaves = true
+    }
+    local previous = -1
+    for _, owner in ipairs(requested) do
+        assert(owner > previous, "native entries require ascending, distinct owners")
+        previous = owner
+        local body = assert(source.executable.functions[owner + 1], "native entry is outside the catalog")
+        assert(body.owner == owner, "native entry owner differs from the catalog")
+        local opcode = string.byte(body.code, 1)
+        if opcode ~= nil and runtime.graphs[opcode] ~= nil then
+            local compiled = graphstage.compile(
+                runtime.graphs,
+                body.code,
+                0,
+                (body.instructionCount as integer) - 1,
+                options,
+                target
+            )
+            local linked = true
+            for _, call in ipairs(compiled.code.calls) do
+                if source.selected[call.name] == nil then
+                    linked = false
+                    break
+                end
+            end
+            if linked then
+                result[#result + 1] = {owner = owner, code = compiled.code, phases = compiled.phases}
+            end
+        end
+    end
+
+    return result
+end
+
+--- Binds entries to their bytecode addresses and seals the key over the
+--- admitted catalog after link offsets are known.
+export function seal(output: any, catalog: any): nil
+    for _, entry in ipairs(output.aotBodies) do
+        output.words[entry.word] = assert(catalog.codeOffsets[entry.owner + 1])
+    end
+    local words: {integer} = output.words
+    local first: integer = output.aotKey
+    local digest = hash.digest(catalog.bytes)
+    assert(#digest == KEY_WORDS * 4 and first >= 1 and first + KEY_WORDS - 1 <= #words)
+    for word = 0, KEY_WORDS - 1 do
+        local a, b, c, d = digest:byte(word * 4 + 1, word * 4 + 4)
+        words[first + word] = a | (b << 8) | (c << 16) | (d << 24)
+    end
+end
