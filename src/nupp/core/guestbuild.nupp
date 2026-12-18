@@ -2739,7 +2739,8 @@ local function compileProgram(
     local snapshot = target or coretarget.capture()
     local began = os.clock()
     local compileJobs: number? = nil
-    local nativeBuild = os.getenv("NUPP_CORE_CATALOG") == "1" or os.getenv("NUPP_CORE_GUEST_AOT_OWNERS") ~= nil
+    local catalogMode = os.getenv("NUPP_CORE_CATALOG") or ""
+    local nativeBuild = catalogMode == "1" or catalogMode:match("^bundled:") ~= nil
     if single and nativeBuild then
         local requested = os.getenv("NUPP_CORE_BUILD_JOBS")
         local jobs = tonumber(requested or "") or 1

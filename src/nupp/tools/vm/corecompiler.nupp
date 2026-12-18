@@ -99,11 +99,7 @@ local function fail(message: string, status: integer): integer
     return status
 end
 
---- Runs the command with `argv`, the arguments after its name.
----
---- @return the process exit status
-local function aotOwners(): {integer}?
-    local configured = os.getenv("NUPP_CORE_GUEST_AOT_OWNERS")
+local function aotOwners(configured: string?): {integer}?
     if configured == nil or configured == "" then
         return nil
     end
@@ -120,6 +116,9 @@ local function aotOwners(): {integer}?
     return owners
 end
 
+--- Runs the command with `argv`, the arguments after its name.
+---
+--- @return the process exit status
 export function main(argv: {string}): integer
     local output, entry = argv[1], argv[2]
     if output == nil or output == "" or #argv > 2 then
@@ -154,7 +153,8 @@ export function main(argv: {string}): integer
             local base = fs.basename(fixture)
             caseName, name = guestbuild.declareProgram(fixture), base .. ".bundle"
         end
-        local bytes = producer.bundle(caseName, SCRATCH, aotOwners())
+        local mode = os.getenv("NUPP_CORE_CATALOG") or ""
+        local bytes = producer.bundle(caseName, SCRATCH, aotOwners(mode:match("^bundled:(.*)$")))
         assert(fs.exists(output as string) or fs.mkdir(output as string), "cannot create " .. output)
         local path = fs.join(output, name)
         local written, why = fs.writeFile(path, bytes)

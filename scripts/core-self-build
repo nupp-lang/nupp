@@ -193,7 +193,7 @@ case "${1:-}" in
         export NUPP_COMPILER_ROOT NUPP_CORE_RUNTIME NUPP_CORE_COMPILER
         plan_workers
         if [ "${NUPP_CORE_GUEST_AOT_OWNERS+x}" = x ]; then
-            export NUPP_CORE_CATALOG=0
+            export NUPP_CORE_CATALOG="bundled:$NUPP_CORE_GUEST_AOT_OWNERS"
             export NUPP_CORE_SELF_BUILD_TARGET=1
             build_bundled "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
         elif "$NUPP_CORE_RUNTIME" --catalog-runtime >/dev/null 2>&1; then
