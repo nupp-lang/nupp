@@ -411,27 +411,35 @@ measured wall medians, the savings recover compile CPU time after about
 
 On December 18, 2026, an Apple M5 Pro ran `petieruptest` on macOS and in a
 Linux ARM64 VM. Each platform reused its guest bundle and kit across pairs
-of interpreter and tier-up runs. The macOS bundle and kit digests begin
-`26b80080fd67` and `f3a9898fedf9`. The Linux digests begin `5d7f4683ea14`
-and `01ce5a57ec4e`. The pairs alternated run order. Only tiered runs set
-`NUPP_CORE_JIT=1`. Every run returned checksum `9223090583261377789`. Each
-tiered run published eight loops, entered them over 2.1 million times,
-and checked over one million workload results while replies were pending.
+of interpreter and tier-up runs. The pairs alternated run order. Only tiered
+runs set `NUPP_CORE_JIT=1`. Every run returned checksum
+`9223090583261377789`. Each tiered run published eight loops, entered them
+over 2.1 million times, and checked over one million workload results while
+replies were pending.
 
 The running task timed the queue drain, bytecode snapshot, request encoding,
 and nonblocking send on its monotonic clock. The queue drain was charged to
 the batch's first request. Each request copies its bytecode when the worker
-can take it. Worker startup, compilation, and publication were outside the
-scheduling timer. One sample in the first macOS series exceeded 100 µs.
-Every sample in the subsequent macOS series and the Linux series met the
-100 µs target. A macOS correctness run concurrent with the regression suite
-also recorded two samples over the target, with a maximum of 205.750 µs.
+can take it. The task defers automatic collection during the drain and the
+handoff and restores its previous collection mode before returning to the
+workload. The scheduling timer includes that work. Worker startup,
+compilation, and publication were outside the timer.
 
-| Series | Pairs | Requests | Median scheduling (µs) | Max scheduling (µs) |
+| Platform | Pairs | Requests | Median scheduling (µs) | Max scheduling (µs) |
 | --- | ---: | ---: | ---: | ---: |
-| macOS first | 4 | 60 | 33.500 | 261.126 |
-| macOS repeat | 8 | 120 | 34.354 | 68.209 |
-| Linux ARM64 VM | 4 | 60 | 40.592 | 80.611 |
+| macOS ARM64 | 12 | 180 | 38.688 | 77.209 |
+| Linux ARM64 VM | 4 | 60 | 44.749 | 71.248 |
+
+The macOS bundle and kit digests begin `58f3eab99303` and `5596dc70463c`.
+The Linux digests begin `0655836a2dbd` and `6d26536f04d3`. Every request in
+both series finished in under 100 µs. The macOS and Linux correctness tests
+recorded maxima of 93.624 and 54.958 µs.
+
+An instrumented macOS run before the fix found a 463.376 µs handoff whose
+thread used about 463 µs of CPU time as the live heap fell by about 1.46 MiB.
+Twelve alternating pairs of the same instrumented bundle compared collection
+policies during the handoff. The largest sample with collection deferred was
+91.792 µs, with every checksum and generated word count matching.
 
 The worker emitted the same ARM64 word counts on all tiered runs. These
 counts describe generated code before executable-page padding.
