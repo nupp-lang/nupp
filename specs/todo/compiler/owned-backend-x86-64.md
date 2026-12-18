@@ -38,7 +38,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `clang-comparison` Keep the `clang -O2` comparison outside generated C (**PHASE**)
+- [x] `clang-comparison` Keep the `clang -O2` comparison outside generated C (**PHASE**)
   - A C rendering of a native graph lives under `tests/` or `bench/` as a tool that only tests and benchmarks load: it requires no module under `compiler/cemit/`, and no module under `src/` requires it.
   - `scripts/toolchain.pins` names the clang version the comparison uses, and the measurement refuses to report a clang number from any other version.
   - `pegraphstagetest` compiles its measured loops (`toggle`, `moves`, `branchy`, `sum`, `sums`, `cells` and `wsum`) with that `clang -O2` from the rendering of the same graph the owned backend compiles, without requiring `nupp.compiler.cemit.handlergraph`, and reports owned backend, clang and their ratio for each loop.

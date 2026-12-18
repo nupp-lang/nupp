@@ -78,10 +78,17 @@ local function composed(s, program, options, timed, entry)
     return g, report
 end
 
--- That graph through the owned backend (`graphstage.emit`): code entered
--- at the program's entry instruction, or nil where that instruction has no
--- handler graph: the interpreter runs the program. `phases` takes the
--- backend's seconds by pass.
+local function emit(s, g, phases)
+    local code = graphstage.emit(g, harness.target(s, "whole"), phases)
+    for _, call in ipairs(code.calls) do
+        test((s.callees or harness.CALLEES)[call.name], "a call of " .. call.name .. ", which nothing binds")
+    end
+
+    return code
+end
+
+-- Code entered at the program's entry instruction. Where the instruction
+-- has no handler graph, the interpreter runs the program.
 local function compiled(s, program, options, phases, entry)
     local started = os.clock()
     local g, report = composed(s, program, options, phases ~= nil, entry)
@@ -91,10 +98,7 @@ local function compiled(s, program, options, phases, entry)
     if phases then
         phases.compose = (phases.compose or 0) + os.clock() - started
     end
-    local code = graphstage.emit(g, harness.target(s, "whole"), phases)
-    for _, call in ipairs(code.calls) do
-        test((s.callees or harness.CALLEES)[call.name], "a call of " .. call.name .. ", which nothing binds")
-    end
+    local code = emit(s, g, phases)
     code.graph, code.report = g, report
 
     return code
@@ -879,7 +883,6 @@ function M.test_disassemble()
     if not os.getenv("NUPP_PE_DISASSEMBLE") then
         return
     end
-    local handlergraph = require("nupp.compiler.cemit.handlergraph")
     local s = extended()
     for _, w in ipairs(workloads()) do
         if w.name == (os.getenv("NUPP_PE_LOOP") or "sum") then
@@ -893,7 +896,7 @@ function M.test_disassemble()
             harness.write(paths.root .. "/build/pe-" .. w.name .. "-owned.s", table.concat(lines, "\n") .. "\n")
             harness.write(
                 paths.root .. "/build/pe-" .. w.name .. ".c",
-                '#include "nuppcore.h"\n' .. handlergraph.emit(g, "whole") .. "\n"
+                '#include "nuppcore.h"\n' .. harness.renderGraph(g, "whole") .. "\n"
             )
             harness.write(paths.root .. "/build/pe-" .. w.name .. "-graph.txt", show(g) .. "\n")
         end
@@ -915,9 +918,37 @@ local function same(a, b, label)
     end
 end
 
+function M.rejectsSuffixedClangVersions()
+    local pin = assert(harness.source(paths.root .. "/scripts/toolchain.pins"):match("BACKEND_CLANG_VERSION=(%S+)"))
+
+    local function check(version)
+        return pcall(harness.comparisonClang, function(command)
+            if command == "command -v clang" then
+                return 0, "/tools/clang\n"
+            end
+            test.eq(command, "'/tools/clang' --version")
+
+            return 0, "clang version " .. version .. "\nTarget: fixture\n"
+        end)
+    end
+
+    local accepted, executable = check(pin)
+    test.eq(accepted, true)
+    test.eq(executable, "/tools/clang")
+    for _, suffix in ipairs({"git", "-rc1", "0"}) do
+        local passed, reason = check(pin .. suffix)
+        test.eq(passed, false, reason)
+        test.contains(tostring(reason), "requires Clang " .. pin)
+    end
+end
+
 function M.test_measure()
     if not harness.arm64() then
         return
+    end
+    local clang, clangVersion
+    if FULL then
+        clang, clangVersion = harness.comparisonClang()
     end
     local s = extended()
     local ws = workloads()
@@ -927,7 +958,7 @@ function M.test_measure()
     end
     local out = {
         "# Graph stage prototype measurements\n",
-        FULL and "" or "A smoke run: too few iterations to mean anything.\n"
+        FULL and "" or "Smoke run. Set `NUPP_PE_MEASURE=1` to report timings.\n"
     }
     -- What the graph stage makes of each loop.
     out[#out + 1] = "## Graphs\n"
@@ -1032,12 +1063,17 @@ function M.test_measure()
         end
         out[#out + 1] = "| " .. table.concat(row, " | ") .. " |"
     end
-    -- Run time, eight ways.
+    -- Each backend renders the very same graph for both compilation modes.
+    local plain, speculative = {}, {}
+    for _, p in ipairs(programs) do
+        plain[p] = assert(composed(s, p))
+        speculative[p] = assert(composed(s, p, {speculate = true}))
+    end
     local kinds = {
         {
             "interpreter",
             function(dir)
-                return harness.runInterpreted(s, programs, dir)
+                return harness.runInterpreted(s, programs, dir, nil, clang)
             end
         },
         {
@@ -1049,14 +1085,14 @@ function M.test_measure()
         {
             "per-instruction C",
             function(dir)
-                return harness.runInterpreted(s, programs, dir, true)
+                return harness.runInterpreted(s, programs, dir, true, clang)
             end
         },
         {
             "graph stage, owned backend",
             function(dir)
                 return harness.runCompiled(s, programs, dir, function(p)
-                    return compiled(s, p)
+                    return emit(s, plain[p])
                 end)
             end
         },
@@ -1071,25 +1107,37 @@ function M.test_measure()
         {
             "graph stage, clang",
             function(dir)
-                return harness.runInterpreted(s, programs, dir, function(p)
-                    return composed(s, p)
-                end)
+                return harness.runInterpreted(
+                    s,
+                    programs,
+                    dir,
+                    function(p)
+                        return plain[p]
+                    end,
+                    clang
+                )
             end
         },
         {
             "graph stage, speculating, owned backend",
             function(dir)
                 return harness.runCompiled(s, programs, dir, function(p)
-                    return compiled(s, p, {speculate = true})
+                    return emit(s, speculative[p])
                 end)
             end
         },
         {
             "graph stage, speculating, clang",
             function(dir)
-                return harness.runInterpreted(s, programs, dir, function(p)
-                    return composed(s, p, {speculate = true})
-                end)
+                return harness.runInterpreted(
+                    s,
+                    programs,
+                    dir,
+                    function(p)
+                        return speculative[p]
+                    end,
+                    clang
+                )
             end
         }
     }
@@ -1111,7 +1159,12 @@ function M.test_measure()
             end
         end
     end
+    if not FULL then
+        harness.write(REPORT, table.concat(out, "\n") .. "\n")
+        return
+    end
     out[#out + 1] = "\n## Run time\n"
+    out[#out + 1] = clangVersion .. " with `-O2`.\n"
     out[
         #out + 1
     ] = "Nanoseconds per iteration, the least of "
@@ -1128,6 +1181,8 @@ function M.test_measure()
     end
     header[#header + 1] = "interpreter / graph stage"
     header[#header + 1] = "interpreter / speculating"
+    header[#header + 1] = "owned / clang"
+    header[#header + 1] = "speculating owned / clang"
     out[#out + 1] = "| " .. table.concat(header, " | ") .. " |"
     out[#out + 1] = "|" .. string.rep(" --- |", #header)
     for i, w in ipairs(ws) do
@@ -1139,6 +1194,8 @@ function M.test_measure()
         end
         row[#row + 1] = ("%.2f"):format(ns[1] / ns[4])
         row[#row + 1] = ("%.2f"):format(ns[1] / ns[7])
+        row[#row + 1] = ("%.2f"):format(ns[4] / ns[6])
+        row[#row + 1] = ("%.2f"):format(ns[7] / ns[8])
         out[#out + 1] = "| " .. table.concat(row, " | ") .. " |"
     end
     local _, machine = harness.shellRun("sysctl -n machdep.cpu.brand_string; uname -sm")
