@@ -483,10 +483,13 @@ do
     local thread = coroutine.create(nestedMain)
     assert(drive(thread, true) == nil)
     local saved, problem = pcall(snapshot.saveThread, thread)
-    -- Where the platform has no wake descriptor, the task's wait polls,
-    -- its slices end and the checkpoint is taken; elsewhere it is refused.
-    -- Either way it answers, and the worker goes on.
-    local answered = saved or tostring(problem):find("waits inside a task of its own", 1, true) ~= nil
+    -- Where there is a wake descriptor (not Windows), the task's wait parks
+    -- inside one slice and the checkpoint is refused for it. On Windows the
+    -- wait polls on a timer, its slices end, and the worker answers: the
+    -- checkpoint is taken or refused for that timer. Either way it returns,
+    -- and the worker goes on.
+    local refused = not saved and tostring(problem):find("waits inside a task of its own", 1, true) ~= nil
+    local answered = refused or package.config:sub(1, 1) == "\\"
     print("nested", answered, drive(thread, false))
 end
 
