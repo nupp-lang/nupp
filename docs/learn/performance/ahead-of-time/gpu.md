@@ -11,7 +11,7 @@ typed kernel specification that dispatches through `io.gpu`.
 ```nupp
 module kernels
 
-local span = require("bytes.span")
+local span = bytes.span
 
 @aot(target = "gpu")
 local function offset(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>, extra: uint32): nil
