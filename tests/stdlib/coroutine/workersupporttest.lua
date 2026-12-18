@@ -109,6 +109,7 @@ function M.dedicatedWorkerCopiesItsAdmittedCodeOnce()
     check.eq(captures, 1)
 end
 
+-- base-passes: Restoring a checkpoint must keep replaying its admitted code.
 function M.restoredWorkerIncludesItsAdmittedCode()
     local recipe = require("nupp.runtime.coderecipe")
     local lanes = require("nupp.runtime.workerlanes")
