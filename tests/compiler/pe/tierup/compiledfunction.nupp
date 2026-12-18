@@ -1,0 +1,7 @@
+module nupp.core.compiledfunction
+
+local function twice(x: integer): integer
+    return x + x
+end
+
+export = twice(13)

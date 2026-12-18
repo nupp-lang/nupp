@@ -244,6 +244,8 @@ local rules = {
     {"^src/nupp/runtime/core/compiledcode%.nupp$", {"measurement"}},
     {"^tests/compiler/pe/petieruptest%.lua$", {"measurement"}},
     {"^tests/compiler/pe/tierup/", {"measurement"}},
+    {"^tests/compiler/pe/corpus/scalar%.nupp$", {"measurement"}},
+    {"^tests/compiler/pe/corpus/scalarsamples%.lua$", {"measurement"}},
     {"^tests/stdlib/serde/json/jsonfuseddifferentialtest%.lua$", {"tests", "aot"}},
     {"^tests/integration/simd/", {"tests", "aot"}},
     {"^tests/integration/acceptance/", {"tests"}},

@@ -697,15 +697,16 @@ function M.tieringsStatesAreTheServiceScopes()
     test.eq(constant("nupp.runtime.core.tiering", "OFF"), constant("nupp.runtime.core.guestscope", "JIT_OFF"))
 end
 
--- The step function's lines that guard tier-up's counter: the `if` that
--- counts a back edge only where the context's TEMPLATES is not 0.
+-- The guards immediately around the step function's tier-up calls.
 local function counterLines()
-    local lines, n = {}, 0
+    local lines, n, previous = {}, 0, ""
     for line in (source(modulePath(handlers.STEP_MODULE)) .. "\n"):gmatch("([^\n]*)\n") do
         n = n + 1
-        if line:match("^%s*if .*context%.TEMPLATES") then
-            lines[n] = true
+        if line:match("^%s*local code = tiering%.backEdge%(") then
+            assert(previous:match("^%s*if .- then$"), "tier-up call lacks a guard")
+            lines[n - 1] = true
         end
+        previous = line
     end
 
     return lines

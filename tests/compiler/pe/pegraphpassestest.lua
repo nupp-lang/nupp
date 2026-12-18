@@ -19,6 +19,117 @@ local INPUT, BOUND, WORD = 0, 8, 16
 local LOAD = {kind = "int64", signed = true, source = "borrowed", width = 8, write = false}
 local STORE = {kind = "int64", signed = true, source = "borrowed", width = 8, write = true}
 
+function M.inlinedInstructionsKeepTheCallSitesSourcePosition()
+    local callee = graph.newNative({"int64"}, "int64", "leaf")
+    local body = graph.block(callee)
+    local ownPosition = graph.position(callee, 70, 1)
+    local value = graph.emitNative(callee, body, "NativeConstant", {"5"}, "int64", ownPosition)
+    body.term = {kind = "return", value = value, edges = {}, pos = ownPosition}
+
+    local caller = graph.newNative({"int64"}, "int64", "leaf")
+    local entry = graph.block(caller)
+    local before, site, after = graph.position(
+        caller,
+        10,
+        1
+    ), graph.position(caller, 11, 1), graph.position(caller, 12, 1)
+    local declaration = {abi = "leaf", moduleName = "m", name = "f", params = {"int64"}, result = "int64"}
+    local argument = graph.emitNative(caller, entry, "NativeConstant", {"2"}, "int64", before)
+    local called = graph.emitNative(caller, entry, "NativeLeafCall", {declaration, argument}, "int64", site)
+    local answer = graph.emitNative(caller, entry, "IAdd", {called, argument}, "int64", after)
+    entry.term = {kind = "return", value = answer, edges = {}, pos = after}
+
+    local inlined = graphstage.inline(caller, function(target)
+        test.eq(target, declaration)
+        return callee
+    end)
+    graph.verify(inlined)
+    test.eq(inlined.positions[site].line, 11)
+    test.eq(inlined.blocks[1].pos[1], before)
+    test.eq(inlined.blocks[1].term.pos, site)
+    test.eq(inlined.blocks[2].pos[1], after)
+    test.eq(inlined.blocks[2].term.pos, after)
+    test.eq(inlined.blocks[3].pos[1], site)
+    test.eq(inlined.blocks[3].term.pos, site)
+end
+
+function M.handlerKeepsCallsToLeavesWithLocalStorage()
+    local callee = graph.newNative({"uint64"}, "uint64", "leaf")
+    callee.source = {path = "m.nupp", module = "m", name = "f"}
+    local body = graph.block(callee)
+    graph.emitNative(callee, body, "NativeStackBytes", {32}, "voidptr")
+    body.term = {kind = "return", value = 1, edges = {}, pos = 0}
+    graph.verify(callee)
+
+    local caller = graph.newNative(
+        {"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"},
+        "uint64",
+        "handler"
+    )
+    local entry = graph.block(caller)
+    local declaration = {
+        abi = "leaf",
+        moduleName = "m",
+        name = "f",
+        params = {"uint64"},
+        result = "uint64",
+        source = callee.source,
+    }
+    local argument = graph.emitNative(caller, entry, "NativeConstant", {"1"}, "uint64")
+    graph.emitNative(caller, entry, "NativeLeafCall", {declaration, argument}, "uint64")
+    entry.term = {kind = "dispatch", args = {1, 2, 3, 4, 5, 6}, edges = {}, pos = 0}
+    graph.verify(caller)
+
+    local count = graphstage.inlineUnit(
+        caller,
+        function(target)
+            test.eq(target, declaration)
+            return callee
+        end,
+        graphstage.unitCache()
+    )
+    test.eq(count, 0)
+    test.eq(entry.op[2], "NativeLeafCall")
+    graph.verify(caller)
+end
+
+function M.scalarRuntimeCallsReuseTheSpecializedLeaf()
+    local cache = require("nupp.compiler.pe.cache")
+    local service = require("nupp.compiler.vm.nativeservice")
+    local units = require("nupp.compiler.pe.units")
+    local native = require("nupp.compiler.vm.nativegraph")
+    local sink = require("nupp.compiler.s0.nativegraph")
+    local module = "nupp.runtime.core.coreintegers"
+    local build = service.buildUnits(
+        {{moduleName = module, path = paths.root .. "/src/nupp/runtime/core/coreintegers.nupp"}},
+        {{module, "arithmetic"}}
+    )
+
+    local function lowered(name)
+        local owner = assert(build.session.module(module).functions[name])
+        owner.nativeABI = "leaf"
+        return {owner = owner, graph = units.graph(owner, service.options(build.catalog, owner), native)}
+    end
+
+    local callee = module .. ".modulo"
+    local resolved = {[callee] = lowered("modulo")}
+    local decisions = graphstage.unitCache()
+    for _ = 1, 2 do
+        local caller = lowered("arithmetic")
+        local compiled = sink.compilerGraph(caller.graph, "arithmetic", caller.owner, resolved, nil, nil, function(
+            g,
+            resolve
+        )
+            test.eq(graphstage.inlineUnit(g, resolve, decisions), 1)
+            graphstage.foldUnit(g)
+        end)
+        test.eq(compiled.callees[callee], nil)
+    end
+    local counts = cache.stats(decisions)
+    test.eq(counts.misses, 1)
+    test.eq(counts.hits, 1)
+end
+
 -- A leaf graph of the handler's six parameters, the fifth the context,
 -- and what builds it: `emit`, `literal`, `load` and `store` of a context
 -- word, `block` of as many parameters (of `kind`, an integer otherwise),
@@ -77,6 +188,20 @@ end
 local function ran(g, name)
     local report = graphstage.optimize(g, {pipeline = {{name = name, passes = {name}}}, check = true})
     return report.passes[name].changes
+end
+
+function M.leafPassKeepsAnArgumentForABlockLocalValue()
+    local g = graph.newNative({"int64"}, "int64", "leaf")
+    local entry, exit = graph.block(g), graph.block(g)
+    local result = graph.emitNative(g, entry, "IAdd", {1, 1}, "int64")
+    local received = graph.nativeValue(g, "int64")
+    entry.term = {kind = "jump", edges = {{target = exit.id, args = {result}}}, pos = 0}
+    exit.params[1] = received
+    exit.term = {kind = "return", value = received, edges = {}, pos = 0}
+
+    test.eq(ran(g, "parameters"), 0)
+    graph.verify(g)
+    test.eq(graphrun.run(g, {21}), 42)
 end
 
 -- What `g` answers over a context of `words`, and the context it leaves.
@@ -384,13 +509,13 @@ local function calling(effects, reread)
     local callee = {abi = "leaf", moduleName = "m", name = "f", params = {"voidptr"}, result = "uint64"}
     local entry = make.block(0)
     local slot = make.literal(entry, 1)
-    local written = make.literal(entry, 7)
+    local written = make.emit(entry, "NativeConstant", {"7"}, "uint64")
     make.emit(entry, "FrameSlotWrite", {6, 2, slot, written, write})
     make.emit(entry, "NativeLeafCall", {callee, 5}, "uint64")
     make.answer(entry, make.emit(entry, "FrameSlotRead", {6, 2, slot, read}, "uint64"))
     make.g.effects, make.g.reread = effects, reread
 
-    return make.g, entry, written
+    return make.g, entry
 end
 
 -- Where `op` is first in `b`, or nil.
@@ -423,14 +548,16 @@ function M.test_promote_reads_a_slot_again_after_a_call_that_may_write_it()
 
     -- A call that only reads, and is not handed the frame, leaves the
     -- window as it was: the value written is the slot's.
-    local kept, keptEntry, keptWritten = calling({["m.f"] = "reads"}, true)
+    local kept, keptEntry = calling({["m.f"] = "reads"}, true)
     graphstage.promote(kept)
-    test.eq(keptEntry.term.value, keptWritten, "a reading call carries the value past")
+    local keptWrite = assert(first(keptEntry, "FrameSlotWrite"))
+    test.eq(keptEntry.term.value, keptEntry.args[keptWrite][4], "a reading call carries the value past")
 
     -- A graph that does not ask takes the call to leave the window alone.
-    local trusted, trustedEntry, trustedWritten = calling(nil, false)
+    local trusted, trustedEntry = calling(nil, false)
     graphstage.promote(trusted)
-    test.eq(trustedEntry.term.value, trustedWritten, "a trusted call carries the value past")
+    local trustedWrite = assert(first(trustedEntry, "FrameSlotWrite"))
+    test.eq(trustedEntry.term.value, trustedEntry.args[trustedWrite][4], "a trusted call carries the value past")
 end
 
 return M

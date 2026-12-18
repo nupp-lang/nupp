@@ -382,6 +382,7 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         slots.writeValue(frame, regs, dst, native.chooseWord(result == 1ULL, values.TRUE, values.FALSE))
     elseif opcode == JMP then
         local displacement = program.readSigned32(pc, 4)
+        local header = target(pc, displacement)
         if displacement < 0 then
             if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
                 return native.fail()
@@ -403,11 +404,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                     return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
                 end
             end
-            -- The back edge counts toward compiling its loop, and enters the
-            -- code compiled at its header (tiering): only where the context
-            -- has TEMPLATES set.
-            if native.load64(ctx, context.TEMPLATES) ~= 0ULL then
-                local header = target(pc, displacement)
+            -- Count this loop and enter published code if it has any.
+            local templates = native.load64(ctx, context.TEMPLATES)
+            if templates ~= 0ULL and templates ~= native.address(header) then
                 local code = tiering.backEdge(ctx, frame, header)
                 if code ~= 0ULL then
                     return native.enter(native.pointer(code), header, regs, ints, floats, ctx, frame)
@@ -415,7 +414,7 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             end
         end
 
-        return native.dispatch(target(pc, displacement), regs, ints, floats, ctx, frame)
+        return native.dispatch(header, regs, ints, floats, ctx, frame)
     elseif opcode == RET then
         -- The frame's one result goes where its caller asked for it, and the
         -- caller resumes, or the entry ends at the root.
@@ -571,15 +570,18 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         if displacement < 0 and pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
             return native.fail()
         end
-        if displacement < 0 and native.load64(ctx, context.TEMPLATES) ~= 0ULL then
-            local header = target(pc, displacement)
-            local code = tiering.backEdge(ctx, frame, header)
-            if code ~= 0ULL then
-                return native.enter(native.pointer(code), header, regs, ints, floats, ctx, frame)
+        local header = target(pc, displacement)
+        if displacement < 0 then
+            local templates = native.load64(ctx, context.TEMPLATES)
+            if templates ~= 0ULL and templates ~= native.address(header) then
+                local code = tiering.backEdge(ctx, frame, header)
+                if code ~= 0ULL then
+                    return native.enter(native.pointer(code), header, regs, ints, floats, ctx, frame)
+                end
             end
         end
 
-        return native.dispatch(target(pc, displacement), regs, ints, floats, ctx, frame)
+        return native.dispatch(header, regs, ints, floats, ctx, frame)
     elseif opcode == GET_CELL then
         local dst, src = program.readByte(pc, 1), program.readByte(pc, 2)
         local header = ops.cellHeader(slots.readValue(frame, regs, src))

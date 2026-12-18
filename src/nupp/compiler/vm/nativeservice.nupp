@@ -1644,6 +1644,11 @@ export function recordsOperations(g: any): boolean
     return item ~= nil and (item.managedResult ~= nil or arenaHome(item) ~= nil)
 end
 
+--- Whether service verification retains exact blocks and instruction sites.
+export function recordsLayout(g: any): boolean
+    return unmanaged[g] ~= nil or recordsOperations(g)
+end
+
 -- Called only by the existing common profile's emission callback. Retain
 -- source/row identity for the mapping and pointer chain, plus checked stores.
 export function recordArena(ctx: any, node: any, op: string, args: any): nil

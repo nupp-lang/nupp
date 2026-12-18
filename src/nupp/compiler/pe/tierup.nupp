@@ -49,6 +49,7 @@ handed no kit does not tier up. It holds:
 module nupp.compiler.pe.tierup
 
 local graphstage = require("nupp.compiler.pe.graphstage")
+local graphloops = require("nupp.compiler.pe.graphloops")
 local service = require("nupp.compiler.vm.nativeservice")
 
 -- The bridge's code-publication export (native/corebridge/main.c), its
@@ -121,67 +122,35 @@ export function lastBackEdge(code: string, count: integer, header: integer, bran
     return last
 end
 
---- Whether native graph `g` holds a loop: a block that reaches itself.
-export function loops(g: any): boolean
-    -- 1 while a block is on the path being walked, 2 once it is left.
-    local mark: {[integer]: integer} = {}
-    local path: {integer} = {1}
-    local edge: {integer} = {0}
-    mark[1] = 1
-    while #path > 0 do
-        local bi = path[#path]
-        local edges = g.blocks[bi].term.edges or {}
-        local at = edge[#path] + 1
-        edge[#path] = at
-        if at > #edges then
-            mark[bi] = 2
-            path[#path] = nil
-            edge[#edge] = nil
-        else
-            local target = edges[at].target as integer
-            if mark[target] == 1 then
-                return true
-            elseif mark[target] == nil then
-                mark[target] = 1
-                path[#path + 1] = target
-                edge[#edge + 1] = 0
-            end
-        end
-    end
+--- Whether a reachable block in the native graph can reach itself.
+export const loops = graphloops.hasCycle
 
-    return false
-end
-
---- What `kit` makes of the loop at instruction `header` of `code`, which
---- has `count` instructions: `{code, last, phases}`, what
---- `graphstage.emit` answered for the loop, its last instruction and the
---- processor seconds each pass of the compile took by name, or nil and why
---- the loop is refused. Nothing here reads memory or maps any: `poll` places the
---- code.
-export function compile(kit: any, code: string, count: integer, header: integer): (any, string?)
-    if header < 0 or header >= count or #code ~= count * INSTRUCTION_BYTES then
-        return nil, "the header is outside the function"
-    end
-    if kit.graphs[string.byte(code, header * INSTRUCTION_BYTES + 1)] == nil then
-        return nil, "the header's opcode has no handler graph"
-    end
-    local last = lastBackEdge(code, count, header, kit.branches)
-    if last == nil then
-        return nil, "no back edge to the header"
-    end
+local function compileSpan(
+    kit: any,
+    code: string,
+    first: integer,
+    last: integer,
+    requireLoop: boolean,
+    exitAt: integer?
+): (any, string?)
     local options: any = {}
     for k, v in pairs(kit.options or {}) do
         options[k] = v
     end
-    options.entry = header
-    -- The loop holds whatever calls its opcodes' handlers make: no value
+    options.entry = first
+    options.exitAt = exitAt
+    options.requireLoop = requireLoop
+    -- The span holds whatever calls its opcodes' handlers make: no value
     -- is carried past one that could write its slot.
     options.reread = true
     options.effects = kit.effects
     -- Compiled code counts no back edges: its loop is compiled already.
     options.context = {[kit.templates as integer] = 0}
     local began = os.clock()
-    local g, report = graphstage.compose(kit.graphs, code, header, last as integer, options)
+    local g, report = graphstage.compose(kit.graphs, code, first, last, options)
+    if g == nil or requireLoop and not loops(g) then
+        return nil, "no loop is left in the code"
+    end
     -- The processor seconds of each pass: `build`, the graph made from the
     -- handlers', each optimizing pass by name, then the backend's.
     local phases: {[string]: number} = {}
@@ -191,10 +160,13 @@ export function compile(kit: any, code: string, count: integer, header: integer)
         optimizing = optimizing + (pass.seconds as number)
     end
     phases.build = os.clock() - began - optimizing
-    if not loops(g) then
-        return nil, "no loop is left in the code"
-    end
-    local emitted = graphstage.emit(g, {machine = graphstage.MACHINE, dispatch = kit.dispatch}, phases)
+    -- Different paths can reach a call with different registers still live.
+    -- Save at the definition so the slot is current on every path to the call.
+    local emitted = graphstage.emit(
+        g,
+        {machine = graphstage.MACHINE, dispatch = kit.dispatch, eagerCallSaves = true},
+        phases
+    )
     local deepest = 0
     for _, call in ipairs(emitted.calls) do
         local name = call.name as string
@@ -209,6 +181,41 @@ export function compile(kit: any, code: string, count: integer, header: integer)
     end
 
     return {code = emitted, last = last, phases = phases}, nil
+end
+
+--- Compiles a function from its entry instruction. Returns its native code,
+--- last instruction and pass times, or nil and the reason it was refused.
+--- `exitAt` optionally leaves to the interpreter at that instruction.
+export function compileFunction(kit: any, code: string, count: integer, exitAt: integer?): (any, string?)
+    if count <= 0 or #code % INSTRUCTION_BYTES ~= 0 or #code // INSTRUCTION_BYTES ~= count then
+        return nil, "the bytecode does not hold the function's instructions"
+    end
+    if exitAt ~= nil and (exitAt < 0 or exitAt >= count) then
+        return nil, "the exit is outside the function"
+    end
+    if kit.graphs[string.byte(code, 1)] == nil then
+        return nil, "the entry's opcode has no handler graph"
+    end
+
+    return compileSpan(kit, code, 0, count - 1, false, exitAt)
+end
+
+--- Compiles the loop starting at `header`, returning its native code,
+--- last instruction and pass times, or nil and the reason it was refused.
+--- `poll` places the code in memory.
+export function compile(kit: any, code: string, count: integer, header: integer): (any, string?)
+    if header < 0 or header >= count or #code ~= count * INSTRUCTION_BYTES then
+        return nil, "the header is outside the function"
+    end
+    if kit.graphs[string.byte(code, header * INSTRUCTION_BYTES + 1)] == nil then
+        return nil, "the header's opcode has no handler graph"
+    end
+    local last = lastBackEdge(code, count, header, kit.branches)
+    if last == nil then
+        return nil, "no back edge to the header"
+    end
+
+    return compileSpan(kit, code, header, last as integer, true)
 end
 
 --- A compiler for the requests of the program it is in, with `kit`.

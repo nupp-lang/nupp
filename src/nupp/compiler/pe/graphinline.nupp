@@ -24,6 +24,9 @@ local parsed = graphsignatures.parsed
 export function compact(g: any): any
     local out = graph.newNative(g.native.params, g.native.result, g.native.abi)
     out.source = g.source
+    for _, pos in ipairs(g.positions) do
+        graph.position(out, pos.line, pos.column)
+    end
     local ids: any = {}
     for v = 1, #g.native.params do
         ids[v] = v
@@ -57,8 +60,8 @@ export function compact(g: any): any
 end
 
 -- Whether leaf graph `c` can stand in place of a call of it: every way out
--- of it is a return.
-local function inlinable(c: any): boolean
+-- of it is a return, and its storage can move with its instructions.
+export function inlinable(c: any): boolean
     if c.native == nil or c.native.abi ~= "leaf" or #c.blocks[1].params > 0 then
         return false
     end
@@ -67,17 +70,117 @@ local function inlinable(c: any): boolean
         if kind ~= "return" and kind ~= "jump" and kind ~= "branch" then
             return false
         end
+        for _, op in ipairs(b.op) do
+            if op == "NativeLocal" or op == "NativeStackBytes" then
+                return false
+            end
+        end
     end
 
     return true
+end
+
+--- Whether the graph uses only scalar values and has no physical descriptors.
+export function scalar(g: any): boolean
+    if g.nativePhysical ~= nil and next(g.nativePhysical.values) ~= nil then
+        return false
+    end
+    for _, kind in ipairs(g.exactTypes) do
+        if kind ~= "int64" and kind ~= "uint64" and kind ~= "float64" and kind ~= "boolean" then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- An unsigned field can load straight into a word when all of its uses
+-- already widen it. Other narrow values still need the physical graph.
+local function scalarFields(c: any): boolean
+    local function narrow(value: integer): boolean
+        local kind = c.exactTypes[value]
+
+        return kind == "int32" or kind == "uint32"
+    end
+
+    for _, block in ipairs(c.blocks) do
+        for _, value in ipairs(block.params) do
+            if narrow(value) then
+                return false
+            end
+        end
+        for index, op in ipairs(block.op) do
+            local dest, args = block.dst[index], block.args[index]
+            if narrow(dest) and (op ~= "NativeFieldLoad" or c.exactTypes[dest] ~= "uint32" or args[2].signed) then
+                return false
+            end
+            for at, operand in ipairs(args) do
+                if type(operand) == "number"
+                    and valueOperand(parsed[op], at)
+                    and narrow(operand)
+                    and op ~= "NativeWordCast"
+                then
+                    return false
+                end
+            end
+        end
+        for _, value in ipairs(termValues(block.term)) do
+            if narrow(value) then
+                return false
+            end
+        end
+        for _, edge in ipairs(block.term.edges or {}) do
+            for _, value in ipairs(edge.args) do
+                if narrow(value) then
+                    return false
+                end
+            end
+        end
+    end
+
+    return true
+end
+
+local function fieldLoad(g: any, b: any, dst: integer, object: integer, field: any, pos: integer): nil
+    local at = graph.nativeValue(g, "int64")
+    append(b, "NativeConstant", at, {tostring(field.offset)}, pos)
+    local boolean = g.exactTypes[dst] == "boolean"
+    local unsignedWord = field.width == 4 and not field.signed
+    local destination = g.exactTypes[dst]
+    local kind = (boolean or field.width < 8) and "int64" or destination
+    local value = (boolean or kind ~= destination or unsignedWord) and graph.nativeValue(g, kind) or dst
+    local access = {
+        kind = kind,
+        width = field.width,
+        signed = field.width == 4 or field.signed,
+        source = g.native.abi == "leaf" and "borrowed" or "live",
+        write = false
+    }
+    append(b, "NativeLoad", value, {object, at, access}, pos)
+    if boolean then
+        local zero = graph.nativeValue(g, kind)
+        append(b, "NativeConstant", zero, {"0"}, pos)
+        append(b, "NativeICmp", dst, {value, zero, "~="}, pos)
+    elseif unsignedWord then
+        local mask = graph.nativeValue(g, kind)
+        local word = kind == destination and dst or graph.nativeValue(g, kind)
+        append(b, "NativeConstant", mask, {"0xffffffff"}, pos)
+        append(b, "IAnd", word, {value, mask}, pos)
+        if word ~= dst then
+            append(b, "NativeWordCast", dst, {word}, pos)
+        end
+    elseif value ~= dst then
+        append(b, "NativeWordCast", dst, {value}, pos)
+    end
 end
 
 -- Replaces the call at instruction `at` of block `b` of `g` by leaf graph
 -- `c`'s blocks. The rest of `b` becomes a block of its own, which takes the
 -- result and what it reads of `b` as parameters; a block reads another's
 -- values only so, so each copied block carries those and the arguments.
-local function splice(g: any, b: any, at: integer, c: any): nil
+local function splice(g: any, b: any, at: integer, c: any, scalarViews: boolean?): nil
     local ops, dsts, argss, term = b.op, b.dst, b.args, b.term
+    local positions, site = b.pos, b.pos[at]
     local count = #c.native.params
     local before: {[integer]: boolean} = {}
     for _, p in ipairs(b.params) do
@@ -130,11 +233,10 @@ local function splice(g: any, b: any, at: integer, c: any): nil
     end
 
     for i = at + 1, #ops do
-        append(rest, ops[i], dsts[i], mapped(ops[i], argss[i], after))
+        append(rest, ops[i], dsts[i], mapped(ops[i], argss[i], after), positions[i])
     end
-    local moved = copiedTerm(term, after)
-    moved.pos = 0
-    rest.term = moved
+    -- A service failure is registered on its original graph and terminator.
+    rest.term = term.kind == "nativeFail" and term or copiedTerm(term, after)
     -- The callee's blocks.
     local blocks: {any} = {}
     local ids: any = {}
@@ -145,9 +247,11 @@ local function splice(g: any, b: any, at: integer, c: any): nil
             ids[p] = graph.nativeValue(g, c.exactTypes[p])
             nb.params[#nb.params + 1] = ids[p]
         end
-        for _, d in ipairs(cb.dst) do
-            if d ~= 0 then
-                ids[d] = graph.nativeValue(g, c.exactTypes[d])
+        for i, d in ipairs(cb.dst) do
+            local op = cb.op[i]
+            if d ~= 0 and not (scalarViews and (op == "NativePointerView" or op == "NativeBorrowPointer")) then
+                local kind = c.exactTypes[d]
+                ids[d] = graph.nativeValue(g, scalarViews and kind == "uint32" and "uint64" or kind)
             end
         end
     end
@@ -173,14 +277,28 @@ local function splice(g: any, b: any, at: integer, c: any): nil
 
         for i, op in ipairs(cb.op) do
             local args = mapped(op, cb.args[i], map)
-            if op == "NativeLoad" or op == "NativeStore" then
+            local dst = cb.dst[i] ~= 0 and ids[cb.dst[i]] or 0
+            -- The callee's checked view keeps the same pointer bits. This
+            -- destination graph represents those bits without a view sidecar.
+            if scalarViews and (op == "NativePointerView" or op == "NativeBorrowPointer") then
+                ids[cb.dst[i]] = args[1]
+                continue
+            end
+            if scalarViews and op == "NativeFieldLoad" then
+                fieldLoad(g, nb, dst, args[1], args[2], site)
+                continue
+            end
+            local emitted = op
+            if scalarViews and op == "NativeBorrowAddress" then
+                emitted, args = "NativeAddress", {args[1]}
+            elseif op == "NativeLoad" or op == "NativeStore" then
                 -- Memory is read as the caller's ABI reads it.
                 local at = op == "NativeStore" and 4 or 3
                 local contract: any = shallow(args[at])
                 contract.source = g.native.abi == "leaf" and "borrowed" or "live"
                 args[at] = contract
             end
-            append(nb, op, cb.dst[i] ~= 0 and ids[cb.dst[i]] or 0, args)
+            append(nb, emitted, dst, args, site)
         end
         local ct = cb.term
         if ct.kind == "return" then
@@ -191,7 +309,7 @@ local function splice(g: any, b: any, at: integer, c: any): nil
             for i = 1, #live do
                 args[#args + 1] = carried[count + i]
             end
-            nb.term = {kind = "jump", edges = {{target = rest.id, args = args}}, pos = 0}
+            nb.term = {kind = "jump", edges = {{target = rest.id, args = args}}, pos = site}
         else
             local edges: {any} = {}
             for i, e in ipairs(ct.edges) do
@@ -201,7 +319,7 @@ local function splice(g: any, b: any, at: integer, c: any): nil
                 end
                 edges[i] = {target = blocks[e.target].id, args = args}
             end
-            nb.term = {kind = ct.kind, value = ct.value and map(ct.value) or nil, edges = edges, pos = 0}
+            nb.term = {kind = ct.kind, value = ct.value and map(ct.value) or nil, edges = edges, pos = site}
         end
     end
     -- The block up to the call, which enters the callee.
@@ -214,26 +332,36 @@ local function splice(g: any, b: any, at: integer, c: any): nil
     end
     b.op, b.dst, b.args, b.pos, b.cert = {}, {}, {}, {}, {}
     for i = 1, at - 1 do
-        append(b, ops[i], dsts[i], argss[i])
+        append(b, ops[i], dsts[i], argss[i], positions[i])
     end
-    b.term = {kind = "jump", edges = {{target = blocks[1].id, args = enter}}, pos = 0}
+    b.term = {kind = "jump", edges = {{target = blocks[1].id, args = enter}}, pos = site}
 end
 
---- A copy of native graph `h` in which each call `resolve` answers a leaf
---- graph for, given the call's declaration, is that graph's blocks, the
---- calls they make included, up to `limit` calls.
-export function inline(h: any, resolve: any, limit: integer?): any
-    local g = compact(h)
+--- Replaces native leaf calls in `g` up to `limit`, retaining the outer
+--- graph's identity. Callers must supply a graph that can be changed.
+export function inlineInPlace(g: any, resolve: any, limit: integer?, scalarViews: boolean?): integer
+    local checked = scalarViews and g.nativePhysical ~= nil
+    assert(not checked or scalar(g), "graph inline: destination has checked physical views")
     local budget: integer = limit or 64
+    local inlined: integer = 0
+    local verified: any = scalarViews and {} or nil
     local bi = 1
     while bi <= #g.blocks do
         local b = g.blocks[bi]
         for at, op in ipairs(b.op) do
             if op == "NativeLeafCall" and budget > 0 then
                 local callee = resolve(b.args[at][1])
-                if callee ~= nil and inlinable(callee) then
+                if callee ~= nil and inlinable(callee) and (not checked or scalar(callee)) then
+                    if verified and not verified[callee] then
+                        graph.verify(callee)
+                        verified[callee] = scalarFields(callee) and "inline" or "keep"
+                    end
+                    if verified and verified[callee] == "keep" then
+                        continue
+                    end
                     budget = budget - 1
-                    splice(g, b, at, callee)
+                    inlined = inlined + 1
+                    splice(g, b, at, callee, scalarViews)
                     break
                 end
             end
@@ -241,5 +369,14 @@ export function inline(h: any, resolve: any, limit: integer?): any
         bi = bi + 1
     end
 
-    return g
+    return inlined
+end
+
+--- A copy of `g` in which each call `resolve` supplies a leaf graph for is
+--- that graph's blocks, up to `limit` calls.
+export function inline(g: any, resolve: any, limit: integer?): any
+    local out = compact(g)
+    inlineInPlace(out, resolve, limit)
+
+    return out
 end

@@ -12,7 +12,7 @@ It is E6 of the
 [owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#e6-simd).
 
 `graph-vectorize` vectorizes one loop shape on ARM64, after the
-[graph stage](graph-stage.md#design). `vector-x86-64` selects the vector
+[graph stage](../../done/compiler/graph-stage.md#design). `vector-x86-64` selects the vector
 operations on x86-64, after the
 [x86-64 backend](owned-backend-x86-64.md#design). `vector-loop-shapes` adds
 float reductions, map loops and the other integer reductions, and
