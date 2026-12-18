@@ -1100,16 +1100,18 @@ local function arm64()
     return machine:match("arm64") or machine:match("aarch64")
 end
 
-function H.comparisonClang()
+function H.comparisonClang(run)
+    run = run or shellRun
     local pin = assert(source(paths.root .. "/scripts/toolchain.pins"):match("\nBACKEND_CLANG_VERSION=([%d.]+)\n"))
-    local found, path = shellRun("command -v clang")
+    local found, path = run("command -v clang")
     test(found == 0, "the backend comparison requires Clang " .. pin .. " on PATH")
     path = path:match("^%s*(.-)%s*$")
-    local status, output = shellRun(quote(path) .. " --version")
-    local version = output:match("clang version ([%d.]+)")
-    test(status == 0 and version == pin, "the backend comparison requires Clang " .. pin .. ", found " .. output)
+    local status, output = run(quote(path) .. " --version")
+    local banner = output:match("[^\r\n]+") or ""
+    local version = banner:match("%f[%a]clang version (%S+)")
+    test(status == 0 and version == pin, "the backend comparison requires Clang " .. pin .. ", found " .. banner)
 
-    return path, output:match("[^\r\n]+")
+    return path, banner
 end
 
 H.EXTRA = EXTRA

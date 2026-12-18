@@ -918,6 +918,30 @@ local function same(a, b, label)
     end
 end
 
+function M.rejectsSuffixedClangVersions()
+    local pin = assert(harness.source(paths.root .. "/scripts/toolchain.pins"):match("BACKEND_CLANG_VERSION=(%S+)"))
+
+    local function check(version)
+        return pcall(harness.comparisonClang, function(command)
+            if command == "command -v clang" then
+                return 0, "/tools/clang\n"
+            end
+            test.eq(command, "'/tools/clang' --version")
+
+            return 0, "clang version " .. version .. "\nTarget: fixture\n"
+        end)
+    end
+
+    local accepted, executable = check(pin)
+    test.eq(accepted, true)
+    test.eq(executable, "/tools/clang")
+    for _, suffix in ipairs({"git", "-rc1", "0"}) do
+        local passed, reason = check(pin .. suffix)
+        test.eq(passed, false, reason)
+        test.contains(tostring(reason), "requires Clang " .. pin)
+    end
+end
+
 function M.test_measure()
     if not harness.arm64() then
         return
