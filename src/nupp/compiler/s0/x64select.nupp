@@ -407,8 +407,25 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
                 yield true
             end
             case OP_IADD, OP_ISUB, OP_IMUL, OP_BAND, OP_BOR, OP_BXOR -> do
-                scalar.moveInteger(b, dst, x, mathWidth)
-                emit(encoding.registers(mathWidth, (assert(bin[op])), dst, y))
+                local selected = a.location[result]
+                if selected > 0 then
+                    dst = target.register(selected)
+                end
+                if dst == y and dst ~= x then
+                    if op == OP_ISUB then
+                        dst = RAX
+                    else
+                        x, y = y, x
+                    end
+                end
+                if op == OP_IADD and dst ~= x then
+                    emit(encoding.indexed(mathWidth, "\x8d", dst, x, y, 0, 0))
+                else
+                    if dst ~= x then
+                        scalar.moveInteger(b, dst, x, mathWidth)
+                    end
+                    emit(encoding.registers(mathWidth, (assert(bin[op])), dst, y))
+                end
                 if bits < 32 then
                     scalar.narrow(b, dst, bits)
                 end
