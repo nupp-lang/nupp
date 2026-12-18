@@ -90,6 +90,10 @@ type. Host transfers and map bindings require dense layouts. One allocation
 cannot be bound for both reading and writing in a dispatch, even through
 disjoint views.
 
+A dense Boolean view can bind at any byte offset. For a direct host copy,
+the start must be four-byte aligned, and the length must be a multiple of
+four unless the view reaches the end of its allocation.
+
 ## Inspection and limits
 
 WGPU validates the emitted WGSL and translates it for the selected adapter.
