@@ -448,6 +448,15 @@ export function addChunkDigest(scratch: voidptr, source: voidptr, count: uint64,
     sha256Raw(scratch, pair, DIGEST_PAIR, previous)
 end
 
+local function shaHex(scratch: voidptr, out: voidptr): nil
+    local word: uint64 = 0ULL
+    while word < STATE_WORDS do
+        local value = native.load64(scratch, native.index(STATE_AT + word * SLOT))
+        hex(native.offset(out, native.index(word * WORD_DIGITS)), value, WORD_DIGITS)
+        word = word + 1ULL
+    end
+end
+
 local function sha256Text(
     ctx: voidptr,
     source: voidptr,
@@ -475,12 +484,7 @@ local function sha256Text(
             -- The raw digest pair and hex output use the same bytes, after this read.
             shaState(scratch, out, DIGEST_PAIR)
         end
-        local word: uint64 = 0ULL
-        while word < STATE_WORDS do
-            local value = native.load64(scratch, native.index(STATE_AT + word * SLOT))
-            hex(native.offset(out, native.index(word * WORD_DIGITS)), value, WORD_DIGITS)
-            word = word + 1ULL
-        end
+        shaHex(scratch, out)
 
         return values.TAG_OBJ | strings.make(h, native.address(out), SHA_HEX)
     end
@@ -489,6 +493,33 @@ end
 -- SHA-256 of a byte range that stays live during the call, as 64 hex digits.
 export function sha256Bytes(ctx: voidptr, source: voidptr, count: uint64): uint64
     return sha256Text(ctx, source, count, 0ULL, 0ULL, 0ULL)
+end
+
+-- The caller owns the scratch and admits the source and expected ranges.
+-- This check runs without allocating on the guest heap.
+export function matchesSha256(
+    scratch: voidptr,
+    scratchBytes: uint64,
+    source: voidptr,
+    count: uint64,
+    expected: voidptr
+): uint64
+    if scratchBytes < SHA_SCRATCH then
+        return 0ULL
+    end
+    shaState(scratch, source, count)
+    local actual = native.offset(scratch, native.index(HEX_AT))
+    shaHex(scratch, actual)
+    local at: uint64 = 0ULL
+    while at < SHA_HEX do
+        local offset = native.index(at)
+        if native.load64(actual, offset) ~= native.load64(expected, offset) then
+            return 0ULL
+        end
+        at = at + SLOT
+    end
+
+    return 1ULL
 end
 
 -- Hashes the original catalog, its admitted chunks and any published routes.

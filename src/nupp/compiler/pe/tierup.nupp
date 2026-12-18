@@ -145,27 +145,17 @@ local function compileSpan(
     options.effects = kit.effects
     -- Compiled code counts no back edges: its loop is compiled already.
     options.context = {[kit.templates as integer] = 0}
-    local began = os.clock()
-    local g, report = graphstage.compose(kit.graphs, code, first, last, options)
-    if g == nil or requireLoop and not loops(g) then
-        return nil, "no loop is left in the code"
-    end
-    -- The processor seconds of each pass: `build`, the graph made from the
-    -- handlers', each optimizing pass by name, then the backend's.
-    local phases: {[string]: number} = {}
-    local optimizing: number = 0
-    for name, pass in pairs(report.passes) do
-        phases[name as string] = pass.seconds as number
-        optimizing = optimizing + (pass.seconds as number)
-    end
-    phases.build = os.clock() - began - optimizing
     -- Different paths can reach a call with different registers still live.
     -- Save at the definition so the slot is current on every path to the call.
-    local emitted = graphstage.emit(
-        g,
-        {machine = graphstage.MACHINE, dispatch = kit.dispatch, eagerCallSaves = true},
-        phases
-    )
+    local compiled = graphstage.compile(kit.graphs, code, first, last, options, {
+        machine = graphstage.MACHINE,
+        dispatch = kit.dispatch,
+        eagerCallSaves = true
+    })
+    if compiled == nil then
+        return nil, "no loop is left in the code"
+    end
+    local emitted = compiled.code
     local deepest = 0
     for _, call in ipairs(emitted.calls) do
         local name = call.name as string
@@ -179,7 +169,7 @@ local function compileSpan(
         return nil, ("a frame of %d bytes, past the handlers' %d"):format(need, kit.extent as integer)
     end
 
-    return {code = emitted, last = last, phases = phases}, nil
+    return compiled, nil
 end
 
 --- Compiles a function from its entry instruction. Returns its native code,

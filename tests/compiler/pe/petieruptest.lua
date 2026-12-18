@@ -23,18 +23,16 @@ local test = require("assert")
 local paths = require("helpers.paths")
 local fs = require("nupp.compiler.fs")
 local sharedcache = require("nupp.core.sharedcache")
+local guestaot = require("nupp.core.guestaot")
 local guestbuild = require("nupp.core.guestbuild")
 local shim = require("nupp.core.guestshim")
 local writer = require("nupp.core.guestartifact")
 local transport = require("nupp.core.transportbundle")
 local service = require("nupp.compiler.vm.nativeservice")
-local units = require("nupp.compiler.pe.units")
-local nativegraph = require("nupp.compiler.vm.nativegraph")
 local corebytecode = require("nupp.compiler.vm.corebytecode")
 local selector = require("nupp.compiler.s0.select")
-local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
-local graphstage = require("nupp.compiler.pe.graphstage")
+local runtimegraphs = require("nupp.compiler.pe.runtimegraphs")
 local background = require("nupp.compiler.pe.background")
 local tierup = require("nupp.compiler.pe.tierup")
 local M = {}
@@ -110,32 +108,9 @@ local COMPILED = {
     "GetCell"
 }
 local BRANCHES = {"Jmp", "JmpIf", "JmpIfNot"}
--- The runtime modules, and the one function, whose leaf graphs are inlined
--- into the handlers that call them.
-local INLINED = {
-    ["nupp.runtime.core.guestarith"] = true,
-    ["nupp.runtime.core.coreintegers"] = true,
-    ["nupp.runtime.core.guestops.cellHeader"] = true
-}
 
 local function opcode(name)
     return corebytecode.describe(name).id
-end
-
-local function calleeOf(declaration)
-    return tostring(declaration.moduleName) .. "." .. tostring(declaration.name)
-end
-
--- Each call `visit` is given of the calls native graph `g` makes: the
--- callee's declaration.
-local function eachCall(g, visit)
-    for _, b in ipairs(g.blocks) do
-        for at, op in ipairs(b.op) do
-            if op == "NativeLeafCall" or op == "NativeHelperCall" then
-                visit(b.args[at][1])
-            end
-        end
-    end
 end
 
 local runtime
@@ -144,67 +119,9 @@ local runtime
 -- with its helpers inlined, and what each function those graphs call can do
 -- to memory: one build's work, shared by the tests here.
 local function derived(names)
-    if runtime then
-        return runtime(names or COMPILED)
-    end
-    local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
-    local build = service.buildUnits(fixtures, roots, handlerRoots)
-    local path = paths.root .. "/src/" .. handlers.STEP_MODULE:gsub("%.", "/") .. ".nupp"
-    local step = coreform.desugar(build.session.tree(handlers.STEP_MODULE).root, path)
-    local made = {}
-
-    -- The graph of `declaration`'s unit, or nil where the evaluator refuses the
-    -- unit, whose calls are left calls. Any other error is raised.
-    local function leaf(declaration)
-        local key = calleeOf(declaration)
-        if made[key] == nil then
-            local module = build.session.module(declaration.moduleName)
-            local owner = module.exports[declaration.name] or module.functions[declaration.name]
-            local ok, g = pcall(units.graph, owner, service.options(build.catalog, owner), nativegraph)
-            if not ok and not tostring(g):find("^unit " .. key:gsub("%p", "%%%0") .. " is not built: ") then
-                error(g, 0)
-            end
-            made[key] = ok and g or false
-        end
-
-        return made[key] or nil
-    end
-
-    local function resolve(declaration)
-        if INLINED[declaration.moduleName] or INLINED[calleeOf(declaration)] then
-            return leaf(declaration)
-        end
-
-        return nil
-    end
-
-    local function constants(module)
-        return coreform.exportedConstants(build.session.tree(module).root)
-    end
-
-    local context, tiering = constants("nupp.runtime.core.context"), constants("nupp.runtime.core.tiering")
-    local graphs, effects = {}, {}
-    runtime = function(requested)
-        local selected, selectedEffects = {}, {}
-        for _, name in ipairs(requested) do
-            local code = opcode(name)
-            local g = graphs[code]
-            if not g then
-                g = graphstage.inline(handlers.derive(step, code, build).graph, resolve)
-                graphs[code] = g
-            end
-            selected[code] = g
-            eachCall(g, function(declaration)
-                local key = calleeOf(declaration)
-                if effects[key] == nil then
-                    local callee = leaf(declaration)
-                    effects[key] = callee and graphstage.summarize(callee) or false
-                end
-                selectedEffects[key] = effects[key]
-            end)
-        end
-
-        return {graphs = selected, effects = selectedEffects, context = context, tiering = tiering}
+    if runtime == nil then
+        local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
+        runtime = runtimegraphs.open(service.buildUnits(fixtures, roots, handlerRoots))
     end
 
     return runtime(names or COMPILED)
@@ -245,8 +162,14 @@ local function wordBytes(words)
     return table.concat(parts)
 end
 
-local function guestBundle(source, output, outputs)
+local function guestBundle(source, output, outputs, stale)
     local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
+    if output.aotKey then
+        guestaot.seal(output, packed)
+        if stale then
+            output.words[output.aotKey] = output.words[output.aotKey] ~ 1
+        end
+    end
 
     return transport.encode("aarch64", output.entry, wordBytes(output.words), packed.bytes, SCRATCH, outputs)
 end
@@ -270,8 +193,8 @@ local function program(fixture, chunk, opcodes)
     local r = derived(opcodes)
     local symbols, heights, seen = {}, {}, {}
     for _, g in pairs(r.graphs) do
-        eachCall(g, function(declaration)
-            local name = calleeOf(declaration)
+        runtimegraphs.eachCall(g, function(declaration)
+            local name = runtimegraphs.calleeName(declaration)
             local code = source.selected[name]
             local at = output.named[name]
             local spills = code and height(code, source.selected, seen)
@@ -570,6 +493,32 @@ function M.aCheckedFunctionCanResumeInTheInterpreter()
     discard(dir, {"program.bundle", "in.bin", "out.bin"})
 end
 
+function M.aColdBundleChecksItsAheadOfTimeEntries()
+    if not supported() then
+        return
+    end
+    local fixture = "tests/compiler/pe/tierup/compiledfunction"
+    local case = guestbuild.declareProgram(fixture)
+    local source = guestbuild.guest(case, "normal", sharedcache.directory("kernels"), false, false, nil, true)
+    local body = assert(bodiesFor(source, fixture, {twice = true}).twice)
+    local entries = guestaot.compile(source, {body.owner})
+    test.eq(#entries, 1, "the checked body produces a native entry")
+    local dir, tool = directory(), bridge()
+    write(dir .. "/program.bundle", guestBundle(source, shim.build(source, source.selected, SCRATCH), 1))
+    local expected = interpretFunction(tool, dir, {{}})[1]
+    local cached = shim.build(source, source.selected, SCRATCH, nil, entries, true)
+    for _, stale in ipairs({false, true}) do
+        local label = stale and "stale key" or "matching key"
+        write(dir .. "/program.bundle", guestBundle(source, cached, 2, stale))
+        local result = run(tool, dir, false, {})
+        test.eq(result.status, 0, label .. ": " .. result.text)
+        local output = assert(read(dir .. "/out.bin"))
+        test.eq(output:sub(1, 8), expected, label .. " agrees with the interpreter")
+        test.eq(output:sub(9), string.char(stale and 0 or 1) .. string.rep("\0", 7), label)
+    end
+    discard(dir, {"program.bundle", "in.bin", "out.bin"})
+end
+
 local SCALAR_CORPUS = paths.tests .. "/compiler/pe/corpus/"
 
 -- Use the scalar evaluator's definitions and inputs. An environment choice
@@ -661,8 +610,9 @@ function M.theCompilerRefusesWhatItDoesNotHold()
         extent = 1 << 20,
         options = {speculate = true}
     }
-    eachCall(r.graphs[jmp], function(declaration)
-        kit.symbols[calleeOf(declaration)], kit.heights[calleeOf(declaration)] = 0, 64
+    runtimegraphs.eachCall(r.graphs[jmp], function(declaration)
+        local name = runtimegraphs.calleeName(declaration)
+        kit.symbols[name], kit.heights[name] = 0, 64
     end)
     local loop = instructions({{move}, {jmp, -2}})
     local made, why = tierup.compile(kit, loop, 2, 0)

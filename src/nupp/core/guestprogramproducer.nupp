@@ -7,6 +7,7 @@ require("nupp.compiler.project.env")
 require("nupp.compiler.vm.programgraph")
 require("nupp.compiler.vm.taggedprofile")
 local shim = require("nupp.core.guestshim")
+local guestaot = require("nupp.core.guestaot")
 local guestbuild = require("nupp.core.guestbuild")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local auditshim = require("nupp.core.guestauditshim")
@@ -177,10 +178,14 @@ local function wordBytes(words: {integer}): string
     return table.concat(parts)
 end
 
-local function bundleBytes(source: any, capacity: integer): string
+local function bundleBytes(source: any, capacity: integer, owners: {integer}?): string
     assert(capacity == 65536 or capacity == 131072 or capacity == 1048576, "explicit guest scratch capacity")
-    local output = shim.build(source, source.selected, capacity)
+    local entries = owners and guestaot.compile(source, owners) or nil
+    local output = shim.build(source, source.selected, capacity, nil, entries)
     local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
+    if output.aotKey then
+        guestaot.seal(output, packed)
+    end
     local code = wordBytes(output.words)
     guestbuild.memory("bundle")
 
@@ -192,15 +197,17 @@ end
 --- linked and encoded as `selectUnits` does, written without its published
 --- hex. A case that loads binary chunks has none to load beside a bundle, and
 --- is refused.
-export function bundle(caseName: string, capacity: integer): string
+export function bundle(caseName: string, capacity: integer, aotOwners: {integer}?): string
+    local aot = aotOwners ~= nil and #aotOwners > 0
     if os.getenv("NUPP_CORE_CATALOG") == "1" then
+        assert(not aot, "ahead-of-time entries require the bundled runtime")
         return catalogBytes(guestbuild.guest(caseName, "normal", nil, false, true), capacity)
     end
     local kernels = sharedcache.directory("kernels")
-    local source = guestbuild.guest(caseName, "normal", kernels, false)
+    local source = guestbuild.guest(caseName, "normal", kernels, false, false, nil, aot)
     assert(#source.chunks == 0, "a bundle carries no binary chunks: " .. caseName)
 
-    return bundleBytes(source, capacity)
+    return bundleBytes(source, capacity, aotOwners)
 end
 
 export function projectBundle(

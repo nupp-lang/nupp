@@ -826,7 +826,8 @@ end
 --- own, as machine code through the owned backend, with no step between
 --- the graph and the backend. `target` is `{machine, dispatch, name}`:
 --- the machine, which is `MACHINE`, the byte of the context that holds the
---- dispatch table, and optionally the name the lowering goes by.
+--- dispatch table, and optionally the displacement between that table and
+--- the interpreter's table and the name the lowering goes by.
 --- `target.eagerCallSaves` keeps call saves at their definitions. Returns
 --- `{words, calls, frameBytes, instructions}`:
 ---
@@ -869,7 +870,12 @@ export function emit(g: any, target: any, phases: {[string]: number}?): any
             end
         end
     end
-    local result = sink.derivedHandler(derived, target.name or "compiled", target.dispatch as integer)
+    local result = sink.derivedHandler(
+        derived,
+        target.name or "compiled",
+        target.dispatch as integer,
+        target.dispatchBias
+    )
     lap("lower")
     local instructions = #result.machine.op
     local allocation = allocate.run(result.machine, selector.target())
@@ -887,6 +893,33 @@ export function emit(g: any, target: any, phases: {[string]: number}?): any
     end
 
     return {words = words, calls = calls, frameBytes = code.frameBytes, instructions = instructions}
+end
+
+--- Composes and lowers an instruction span, recording the processor time
+--- for graph construction, each optimization pass and the backend. Returns
+--- nil when a required loop has no compiled cycle.
+export function compile(
+    graphs: {[integer]: any},
+    code: string,
+    first: integer,
+    last: integer,
+    options: any,
+    target: any
+): any
+    local began = os.clock()
+    local graph, report = compose(graphs, code, first, last, options)
+    if graph == nil or options.requireLoop and not graphloops.hasCycle(graph) then
+        return nil
+    end
+    local phases: {[string]: number} = {}
+    local optimizing: number = 0
+    for name, pass in pairs(report.passes) do
+        phases[name as string] = pass.seconds as number
+        optimizing = optimizing + (pass.seconds as number)
+    end
+    phases.build = os.clock() - began - optimizing
+
+    return {code = emit(graph, target, phases), last = last, phases = phases}
 end
 
 --- The words of `code`, which `emit` answered, placed at byte `codeAt`, its

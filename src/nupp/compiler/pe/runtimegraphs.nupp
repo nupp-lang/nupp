@@ -1,0 +1,98 @@
+-- Handler graphs and the effects of their runtime calls, derived from the
+-- same checked native service used to build the interpreter.
+module nupp.compiler.pe.runtimegraphs
+
+local bytecode = require("nupp.compiler.vm.corebytecode")
+local coreform = require("nupp.compiler.pe.coreform")
+local graphstage = require("nupp.compiler.pe.graphstage")
+local handlers = require("nupp.compiler.pe.handlers")
+local nativegraph = require("nupp.compiler.vm.nativegraph")
+local service = require("nupp.compiler.vm.nativeservice")
+local units = require("nupp.compiler.pe.units")
+
+local DEFAULT_INLINING: {
+    [string]: boolean
+} = {
+    ["nupp.runtime.core.guestarith"] = true,
+    ["nupp.runtime.core.coreintegers"] = true,
+    ["nupp.runtime.core.guestops.cellHeader"] = true
+}
+
+export function calleeName(declaration: any): string
+    return tostring(declaration.moduleName) .. "." .. tostring(declaration.name)
+end
+
+--- Visits the checked declaration of each runtime call in a native graph.
+export function eachCall(graph: any, visit: function(any): nil): nil
+    for _, block in ipairs(graph.blocks) do
+        for at, opcode in ipairs(block.op) do
+            if opcode == "NativeLeafCall" or opcode == "NativeHelperCall" then
+                visit(block.args[at][1])
+            end
+        end
+    end
+end
+
+--- Selects handler graphs by opcode name, deriving each at most once for
+--- this runtime. Leaves named in `inlined` by module or qualified name are
+--- inlined when their checked graphs are available.
+export function open(build: any, inlined: {[string]: boolean}?): function({string}): any
+    local leaves: {[string]: any} = {}
+    local inline = inlined or DEFAULT_INLINING
+
+    local function leaf(declaration: any): any
+        local key = calleeName(declaration)
+        if leaves[key] == nil then
+            local module = build.session.module(declaration.moduleName)
+            local owner = module.exports[declaration.name] or module.functions[declaration.name]
+            local ok, graph = pcall(units.graph, owner, service.options(build.catalog, owner), nativegraph)
+            if not ok and not tostring(graph):find("^unit " .. key:gsub("%p", "%%%0") .. " is not built: ") then
+                error(graph, 0)
+            end
+            leaves[key] = ok and graph or false
+        end
+
+        return leaves[key] or nil
+    end
+
+    local function resolve(declaration: any): any
+        if inline[declaration.moduleName] or inline[calleeName(declaration)] then
+            return leaf(declaration)
+        end
+
+        return nil
+    end
+
+    local function constants(name: string): any
+        return coreform.exportedConstants(build.session.tree(name).root)
+    end
+
+    local context = constants("nupp.runtime.core.context")
+    local tiering = constants("nupp.runtime.core.tiering")
+    local graphs: {[integer]: any} = {}
+    local effects: {[string]: any} = {}
+
+    return function(requested: {string}): any
+        local selected: {[integer]: any} = {}
+        local selectedEffects: {[string]: any} = {}
+        for _, name in ipairs(requested) do
+            local opcode = bytecode.describe(name).id as integer
+            local graph = graphs[opcode]
+            if graph == nil then
+                graph = graphstage.inline(handlers.dispatched(build, name), resolve)
+                graphs[opcode] = graph
+            end
+            selected[opcode] = graph
+            eachCall(graph, function(declaration: any): nil
+                local key = calleeName(declaration)
+                if effects[key] == nil then
+                    local callee = leaf(declaration)
+                    effects[key] = callee and graphstage.summarize(callee) or false
+                end
+                selectedEffects[key] = effects[key]
+            end)
+        end
+
+        return {graphs = selected, effects = selectedEffects, context = context, tiering = tiering}
+    end
+end

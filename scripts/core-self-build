@@ -64,16 +64,8 @@ plan_workers() {
     fi
 }
 
-# A stage ships the generated C executor beside its catalog and libraries.
-build_runtime() {
-    c_source="$output/.runtime-source"
-    mkdir "$c_source"
-    if [ -n "${bootstrap_bundle:-}" ]; then
-        "$@" __core-c "$c_source" "$bootstrap_bundle"
-    else
-        "$@" __core-c "$c_source"
-    fi
-    bridge=$(NUPP_CORE_BRIDGE_DIR="$output/.bridge" sh "$ROOT/scripts/core-bridge" --c-runtime="$c_source")
+publish_runtime() {
+    bridge=$1
     suffix=
     [ ! -f "$bridge/nupp-core.exe" ] || suffix=.exe
     cp "$bridge/nupp-core$suffix" "$output/runtime$suffix"
@@ -86,12 +78,33 @@ build_runtime() {
     for dll in "$bridge"/*.dll; do
         [ ! -f "$dll" ] || cp "$dll" "$output/"
     done
+}
+
+# A stage ships the generated C executor beside its catalog and libraries.
+build_runtime() {
+    c_source="$output/.runtime-source"
+    mkdir "$c_source"
+    if [ -n "${bootstrap_bundle:-}" ]; then
+        "$@" __core-c "$c_source" "$bootstrap_bundle"
+    else
+        "$@" __core-c "$c_source"
+    fi
+    bridge=$(NUPP_CORE_BRIDGE_DIR="$output/.bridge" sh "$ROOT/scripts/core-bridge" --c-runtime="$c_source")
+    publish_runtime "$bridge"
     if [ -n "${bootstrap_bundle:-}" ]; then
         mv -f "$c_source/compiler.catalog.bundle" "$bootstrap_bundle"
     fi
     rm -rf "$c_source" "$output/.bridge"
 }
 
+# Ahead-of-time entries use the bundled native handler ABI. An empty list
+# builds the same runtime with only its ordinary interpreter.
+build_bundled() {
+    "$@" __core-compiler "$output"
+    bridge=$(NUPP_CORE_BRIDGE_DIR="$output/.bridge" sh "$ROOT/scripts/core-bridge")
+    publish_runtime "$bridge"
+    rm -rf "$output/.bridge"
+}
 
 # A catalog compiler can emit its bundle and the runtime C independently.
 # Gather in separate directories and publish the runtime's sidecars after
@@ -177,7 +190,11 @@ case "${1:-}" in
         NUPP_COMPILER_ROOT="$ROOT"
         export NUPP_COMPILER_ROOT NUPP_CORE_RUNTIME NUPP_CORE_COMPILER
         plan_workers
-        if "$NUPP_CORE_RUNTIME" --catalog-runtime >/dev/null 2>&1; then
+        if [ "${NUPP_CORE_GUEST_AOT_OWNERS+x}" = x ]; then
+            export NUPP_CORE_CATALOG=0
+            export NUPP_CORE_SELF_BUILD_TARGET=1
+            build_bundled "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
+        elif "$NUPP_CORE_RUNTIME" --catalog-runtime >/dev/null 2>&1; then
             export NUPP_CORE_CATALOG=1
             build_catalog "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
         else

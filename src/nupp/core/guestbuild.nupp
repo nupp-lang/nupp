@@ -740,7 +740,7 @@ end
 -- those take the handler ABI. The bundle's runtime and the C runtime
 -- (nupp.compiler.cemit) are both built from these, with the dispatched
 -- handlers derived from the step function.
-export function runtimeUnits(root: string, audited: boolean): (any, any, any)
+export function runtimeUnits(root: string, audited: boolean, aot: boolean?): (any, any, any)
     local fixtures = {}
     for _, name in ipairs(RUNTIME) do
         fixtures[
@@ -759,6 +759,9 @@ export function runtimeUnits(root: string, audited: boolean): (any, any, any)
     end
     roots[#roots + 1] = {"nupp.runtime.core.guestuncaught", "recover"}
     roots[#roots + 1] = {"nupp.runtime.core.guestops", "allocationSite"}
+    if aot then
+        roots[#roots + 1] = {"nupp.runtime.core.guesthash", "matchesSha256"}
+    end
     if audited then
         fixtures[
             #fixtures + 1
@@ -798,10 +801,10 @@ local function runtimeScopes(units: any, audited: boolean): any
     return scopes
 end
 
-local function checkedRuntime(audited: boolean): (any, any)
+local function checkedRuntime(audited: boolean, aot: boolean?): (any, any)
     local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
-    local fixtures, roots, handlers = runtimeUnits(root, audited)
-    local kind = audited and "audited" or "primary"
+    local fixtures, roots, handlers = runtimeUnits(root, audited, aot)
+    local kind = audited and "audited" or aot and "aot" or "primary"
     sessions[kind] = sessions[kind] or service.buildUnits(fixtures, roots, handlers)
 
     return sessions[kind], handlers
@@ -826,14 +829,14 @@ export function catalogRuntimeFacts(units: any): any
     return {facts = writer.catalogFacts(input.scopes), raises = input.raises}
 end
 
-local function runtime(mode: string, cacheDirectory: string?, audited: boolean): any
-    local kind = audited and "audited" or "primary"
+local function runtime(mode: string, cacheDirectory: string?, audited: boolean, aot: boolean?): any
+    local kind = audited and "audited" or aot and "aot" or "primary"
     local held = runtimes[kind .. ":" .. mode]
     if held then
         return held
     end
     local began = os.time()
-    local units, handlers = checkedRuntime(audited)
+    local units, handlers = checkedRuntime(audited, aot)
     progress(("guest runtime session %ds\n"):format(os.time() - began))
     memory("runtime session")
     local phases = {}
@@ -874,7 +877,8 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean):
         scopes = runtimeScopes(units, audited),
         timings = phases,
         metrics = metrics,
-        raises = chosen.raises
+        raises = chosen.raises,
+        aotUnits = aot and units or nil
     }
     runtimes[kind .. ":" .. mode] = held
     memory("runtime selection")
@@ -2733,7 +2737,8 @@ local function compileProgram(
     local snapshot = target or coretarget.capture()
     local began = os.clock()
     local compileJobs: number? = nil
-    if single and os.getenv("NUPP_CORE_CATALOG") == "1" then
+    local nativeBuild = os.getenv("NUPP_CORE_CATALOG") == "1" or os.getenv("NUPP_CORE_GUEST_AOT_OWNERS") ~= nil
+    if single and nativeBuild then
         local requested = os.getenv("NUPP_CORE_BUILD_JOBS")
         local jobs = tonumber(requested or "") or 1
         if requested == nil and caseName == "corecompiler" and projectEntry == nil then
@@ -2824,9 +2829,7 @@ local function compileProgram(
     -- Native catalog bundles only read the encoded code and line tables.
     -- Whole-program comparisons still inspect decoded instruction details.
     local compare = os.getenv("NUPP_GUEST_PIECES") == "compare"
-    local retainInstructionDetails = not (
-        single and caseName == "corecompiler" and os.getenv("NUPP_CORE_CATALOG") == "1" and not compare
-    )
+    local retainInstructionDetails = not (single and caseName == "corecompiler" and nativeBuild and not compare)
     local pieces: {any}?, reused = nil, 0
     if not catalog.kept or keptcatalog.unchanged(catalog, store) then
         pieces, reused = piecesOf(catalog, store, keys, false, retainInstructionDetails)
@@ -3089,9 +3092,11 @@ export function guest(
     cacheDirectory: string?,
     audited: boolean?,
     catalog: boolean?,
-    runtimeTarget: coretarget.Snapshot?
+    runtimeTarget: coretarget.Snapshot?,
+    aot: boolean?
 ): any
     local target = runtimeTarget or coretarget.capture()
+    assert(not aot or not (catalog or audited), "ahead-of-time code requires the bundled runtime")
     -- Generated oracle programs (tests/core/guests/oracle.lua) live under build.
     local case = CASES[caseName]
     if case == nil and caseName:match("^generated%d+$") then
@@ -3166,7 +3171,7 @@ export function guest(
         chunks[#chunks + 1] = {name = name, bytes = assert(bytes, problem)}
     end
     local compiled = os.clock()
-    local held = runtime(mode, cacheDirectory, audited == true)
+    local held = runtime(mode, cacheDirectory, audited == true, aot)
     timings.compile = (timings.compile or 0) + compiled - began
     timings.runtime = (timings.runtime or 0) + os.clock() - compiled
     local resolved = {}
@@ -3191,6 +3196,7 @@ export function guest(
         metrics = held.metrics,
         -- The runtime's literal raises, whose texts the guest's errors carry.
         raises = held.raises,
+        aotUnits = held.aotUnits,
         chunks = chunks
     }
 end
