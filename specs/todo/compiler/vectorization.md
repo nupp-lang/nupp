@@ -14,7 +14,7 @@ It is E6 of the
 `graph-vectorize` vectorizes one loop shape on ARM64, after the
 [graph stage](../../done/compiler/graph-stage.md#design). `vector-x86-64` selects the vector
 operations on x86-64, after the
-[x86-64 backend](../../done/compiler/owned-backend-x86-64.md#design). `vector-loop-shapes` adds
+[x86-64 backend](owned-backend-x86-64.md#design). `vector-loop-shapes` adds
 float reductions, map loops and the other integer reductions, and
 `simd-native-route` compiles explicit `nupp.simd` values to the same
 operations.

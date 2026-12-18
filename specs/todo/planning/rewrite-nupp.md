@@ -51,7 +51,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [partial-evaluation-compiler](../../done/compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers, with one route to machine code through the graph stage and the owned backend, and the removal of the opcodes only the legacy emitter used. It holds the design the next six specs share. |
 | [graph-stage](../../done/compiler/graph-stage.md#design) | 1 | Guest functions compiled from their bytecode through the graph stage. |
 | [compiled-tiers](../compiler/compiled-tiers.md#design) | 1 | The background JIT, ahead-of-time guest code, speculation and the JIT goals. |
-| [owned-backend-x86-64](../../done/compiler/owned-backend-x86-64.md#design) | 1 | The owned backend on x86-64, and the comparison with clang. |
+| [owned-backend-x86-64](../compiler/owned-backend-x86-64.md#design) | 1 | The owned backend on x86-64, and the comparison with clang. |
 | [owned-runtime](../compiler/owned-runtime.md#design) | 1 | The runtime built by the owned backend, its seed, and the end of generated C. |
 | [vectorization](../compiler/vectorization.md#design) | 1 | Vector operations on both targets, and explicit SIMD. |
 | [gpu-kernels](../../done/compiler/gpu-kernels.md#design) | done | GPU map kernels from the evaluator's graph. |
