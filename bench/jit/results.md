@@ -227,7 +227,7 @@ published loops for each case.
 `records` and `closures` missed the noninferiority check. The runtime
 recorded 163,230,453 compiled entries for `loops` and 35,999,982 for `tables`.
 
-## Whole-function Graph Stage benchmark
+## Warm Graph Stage loop tier-up
 
 On December 17, 2026, the Apple M5 Pro ran the same six workloads at scale
 1 with compiler bundle `b3315ed915a3`, reproduced by the pinned self-build.
@@ -338,3 +338,71 @@ across the compiled forks.
 | lower | 12.97 | 11.52 | 11.76 |
 | allocate | 69.38 | 51.40 | 53.79 |
 | select | 6.51 | 6.31 | 7.29 |
+
+## Whole-function entry on the VM workloads
+
+The Apple M5 Pro ran the same six workload bodies at scale 1. The pinned
+compiler bundle `8c02de1f0948` built the interpreted program and compiled
+each checked workload body from its first instruction with
+`tierup.compileFunction`. The candidate bundles used the one-shot checked
+guest entry to enter that code at the start of the timed call. Both modes
+left runtime tier-up disabled. Each process measured one call on the
+monotonic clock after setup, with compilation and process startup outside
+the timer. The benchmark runner interleaved 12 pairs at seed 2334 under
+`--against` and used the 2% practical margin. Every compiled fork reported
+the native-entry marker and every fork matched its published checksum.
+
+| Workload | Checksum | Interpreter (ms) | Candidate (ms) | Time ratio | Interval | Verdict |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| fib | 832040 | 138.17 | 137.07 | 0.9960 | 0.9826–1.0082 | unchanged |
+| loops | 761038 | 9802.59 | 9604.18 | 0.9782 | 0.9702–0.9851 | inconclusive |
+| tables | 487886131 | 206.60 | 136.85 | 0.6661 | 0.6576–0.6767 | improved |
+| strings | 5281858 | 429.99 | 430.24 | 1.0026 | 0.9977–1.0080 | unchanged |
+| records | 800000 | 205.62 | 209.73 | 1.0112 | 0.9896–1.0349 | inconclusive |
+| closures | 499892 | 236.64 | 237.61 | 0.9976 | 0.9937–1.0018 | unchanged |
+
+`tables` took 33.4% less time. The paired estimate for `loops` was a 2.2%
+reduction, with the interval crossing the 2% practical threshold. `fib`,
+`strings`, and `closures` stayed within the margin. `records` required a
+112,976-byte frame and the compiler declined it because the handler arena
+held 50,208 bytes. Both modes ran the same interpreted bundle for that
+case. A separate 64-pair rerun resolved the inconclusive 12-pair result.
+The time ratio was 0.9996 (interval 0.9952–1.0050), within the 2% margin,
+and every checksum matched.
+
+The compiler recorded processor microseconds per machine IR instruction
+for each pass below. The separate compile CPU row is processor milliseconds
+for the whole function before linking. The broad regression run was active
+during compilation and finished before the timed forks started. At the
+measured wall medians, the savings recover compile CPU time after about
+24 `loops` repetitions and 158 `tables` repetitions.
+
+| Whole-function stage | fib | loops | tables | strings | closures |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| IR instructions | 1808 | 4286 | 14287 | 6323 | 5507 |
+| Compile CPU (ms) | 682.36 | 4599.16 | 10975.99 | 3976.33 | 3044.30 |
+| promote | 111.87 | 99.05 | 101.08 | 60.51 | 70.36 |
+| merge | 4.59 | 5.49 | 4.81 | 7.06 | 4.09 |
+| literals | 11.05 | 14.31 | 28.10 | 23.13 | 16.89 |
+| number | 29.81 | 21.95 | 39.44 | 20.92 | 39.09 |
+| unnegate | 1.08 | 1.00 | 1.55 | 1.00 | 1.19 |
+| prune | 35.88 | 45.12 | 198.15 | 304.25 | 64.00 |
+| split | 3.60 | 4.70 | 7.32 | 4.33 | 6.83 |
+| thread | 11.01 | 14.86 | 19.79 | 12.99 | 26.16 |
+| decide | 24.03 | 27.50 | 64.55 | 18.24 | 50.40 |
+| bits | 58.29 | 178.88 | 158.06 | 57.95 | 92.97 |
+| forward | 0.72 | 0.84 | 1.36 | 0.48 | 0.93 |
+| choose | 1.26 | 1.39 | 2.11 | 1.04 | 1.52 |
+| peel | 0.55 | 0.33 | 0.32 | 0.34 | 0.78 |
+| hoist | 0.17 | 11.19 | 0.05 | 0.16 | 3.20 |
+| rotate | 0.57 | 0.54 | 0.82 | 0.48 | 0.84 |
+| carry | 0.17 | 0.05 | 0.57 | 0.13 | 0.06 |
+| disjoin | 3.34 | 7.01 | 18.31 | 12.45 | 14.21 |
+| sink | 2.39 | 6.79 | 17.21 | 10.13 | 8.94 |
+| vectorize | 0.48 | 0.51 | 0.56 | 0.34 | 1.27 |
+| orient | 0.08 | 0.08 | 0.11 | 0.08 | 0.11 |
+| parameters | 6.66 | 14.73 | 27.76 | 16.45 | 44.61 |
+| build | 12.84 | 18.09 | 16.87 | 15.76 | 29.28 |
+| lower | 12.79 | 547.04 | 11.82 | 16.44 | 27.77 |
+| allocate | 37.13 | 46.39 | 41.86 | 38.31 | 41.51 |
+| select | 6.96 | 5.10 | 5.60 | 5.81 | 5.68 |
