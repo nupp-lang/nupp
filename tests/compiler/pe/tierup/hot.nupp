@@ -212,6 +212,27 @@ local function fold(sum: integer, value: number): integer
     return (sum * 31 + whole) % 2147483647
 end
 
+local function checkStagingCallback(state: any): nil
+    local competing = tierup.open(state.kit)
+    local entered = false
+    rawset(state, "takeTime", nil)
+    setmetatable(state, {
+        __newindex = function(target: any, key: string, value: any): nil
+            rawset(target, key, value)
+            if key == "takeTime" then
+                entered = true
+                tierup.abandon(target)
+                assert(not pcall(tierup.stage, target), "a callback reentered its own staging operation")
+                assert(not pcall(tierup.stage, competing), "a callback replaced the compiler state")
+            end
+        end
+    })
+    assert(tierup.stage(state) == 0 and entered, "staging did not finish the callback's abandonment")
+    setmetatable(state, nil)
+    tierup.stage(competing)
+    tierup.abandon(competing)
+end
+
 local function programs(
     state: any,
     borrows requests: coroutine.Sender<string>?,
@@ -298,6 +319,7 @@ if state ~= nil then
         borrows requests: coroutine.Sender<string>,
         borrows responses: coroutine.Receiver<string>
     ): nil
+        checkStagingCallback(state)
         result = programs(state, requests, responses)
     end)
 else
