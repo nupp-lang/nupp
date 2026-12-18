@@ -1720,6 +1720,13 @@ export function waitfor(arm: function(any): nil, shielded: boolean, operation: s
     park(arm, shielded, operation)
 end
 
+--- Whether a wait here may hand its park to the driver stepping this
+--- chain: outside any task and any scope body, where nothing else here
+--- runs while it waits.
+export function handsOffWaits(): boolean
+    return current() == nil and bodyScope(nil) == nil
+end
+
 --- Wakes a waiter `waitfor` armed.
 export function wakewaiter(waiter: any): nil
     wake(waiter, true)

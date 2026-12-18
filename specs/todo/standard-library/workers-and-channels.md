@@ -276,7 +276,7 @@ graph TD
 - [x] `worker-core-channel-capture` Channel state in checkpoints (**PHASE**)
   - A checkpoint taken while a channel has queued messages restores with the same observable channel state: the same messages in order, the same message and byte bounds and the same closed ends.
   - A restored endpoint is rebuilt with a new channel identity instead of the old one, and its scope still owns and closes the restored channel.
-- [ ] `worker-core-checkpoints` Worker state in checkpoints (**PHASE**)
+- [x] `worker-core-checkpoints` Worker state in checkpoints (**PHASE**)
   - A coordinated snapshot taken while a dedicated worker has queued messages, a pending wait and a cancellation request restores with the same observable channel and task state.
   - The restore rebuilds the worker's identity and the routes to it instead of its OS handles.
 - [ ] `worker-core-reload-devices` Device streams and reload in worker checkpoints (**PHASE**)

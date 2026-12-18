@@ -286,4 +286,144 @@ print("services-ok")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+-- A coordinated checkpoint of a coroutine whose scope runs two dedicated
+-- workers: one waiting on its inbound channel with two messages it sent
+-- still queued, one asked to stop while it spins with no checkpoint. The
+-- original and the restored copy each go on and see the same: the queued
+-- messages, the waiter's answer, and the spinner settling as cancelled at
+-- its next checkpoint. The copy's workers and channels are new ones.
+function M.aCoordinatedCheckpointRestoresDedicatedWorkers()
+    local dir = tempProject({
+        [
+            "nupp.lua"
+        ] = [[
+return {include = {"src"}, build = {default = "app", targets = {app = {
+    kind = "binary", stub = "nupp", entries = {"nupp.internal.checkpointapp"}, outDir = "build",
+}}}}
+]],
+        [
+            "src/nupp/internal/checkpointjobs.nupp"
+        ] = [[
+module nupp.internal.checkpointjobs
+local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
+local taskcalls = require("nupp.runtime.taskcalls") as any
+
+export function waiter(
+    takes inbound: Receiver<integer>,
+    takes outbound: Sender<integer>,
+    takes ready: Sender<integer>
+): integer
+    local input = inbound
+    local output = outbound
+    local signal = ready
+    output:send(10)
+    output:send(20)
+    signal:send(1)
+    local kind, value = input:receive()
+    if kind == "closed" then
+        return -1
+    end
+    output:send((value as integer) * 3)
+
+    return value as integer
+end
+
+export function spinner(takes inbound: Receiver<integer>, takes ready: Sender<integer>): integer
+    local input = inbound
+    local signal = ready
+    signal:send(2)
+    -- Held in one slice, deaf to wakes, while its parent asks it to stop
+    -- and checkpoints.
+    taskcalls.sleep(300)
+    local kind, value = input:tryreceive()
+    while kind == "empty" do
+        kind, value = input:tryreceive()
+    end
+
+    return value as integer
+end
+]],
+        [
+            "src/nupp/internal/checkpointapp.nupp"
+        ] = [[
+module nupp.internal.checkpointapp
+local jobs = require("nupp.internal.checkpointjobs")
+local snapshot = require("nupp.vm.snapshot")
+local lanes = require("nupp.runtime.workerlanes")
+
+local progress = {ready = false}
+
+local function main(): string
+    local answer: string = ""
+    do
+        local scope = coroutine.scope()
+        local toWaiter, waiterIn = scope:channel<integer>(2, 1024)
+        local waiterOut, fromWaiter = scope:channel<integer>(4, 1024)
+        local waiterReady, waiterReadyIn = scope:channel<integer>(1, 1024)
+        local toSpinner, spinnerIn = scope:channel<integer>(1, 1024)
+        local spinnerReady, spinnerReadyIn = scope:channel<integer>(1, 1024)
+        local waiting = scope:worker(waiterIn, waiterOut, waiterReady, jobs.waiter)
+        local spinning = scope:worker(spinnerIn, spinnerReady, jobs.spinner)
+        local before = (waiting as any).task.id as integer
+        assert(waiterReadyIn:receive() == "value" and spinnerReadyIn:receive() == "value")
+        assert(spinning:cancel("checkpoint test"))
+        progress.ready = true
+        local spin: integer = 0
+        for index = 1, 20000 do
+            spin += index % 7
+        end
+        local k1, v1 = fromWaiter:tryreceive()
+        local k2, v2 = fromWaiter:tryreceive()
+        local k3, _ = fromWaiter:tryreceive()
+        toWaiter:send(7)
+        local k4, v4 = fromWaiter:receive()
+        local _ = toSpinner:trysend(1)
+        local settled, problem = pcall(function(): integer
+            return spinning:await()
+        end)
+        local moved = (waiting as any).task.id ~= before
+        answer = table.concat({
+            tostring(k1), tostring(v1), tostring(k2), tostring(v2), tostring(k3),
+            tostring(k4), tostring(v4), tostring(waiting:await()), spinning:status(),
+            tostring(settled), tostring(problem), tostring(spin), tostring(moved)
+        }, " ")
+    end
+
+    return answer
+end
+
+local function drive(thread: thread, stopAtReady: boolean): any
+    for _ = 1, 1000000 do
+        local status = snapshot.stepThread(thread, 500)
+        if status[1] == 1 then
+            return status[2]
+        end
+        assert(status[1] == 5, tostring(status[2]))
+        if stopAtReady and progress.ready then
+            return nil
+        end
+    end
+    error("the checkpoint program did not finish")
+end
+
+local original = coroutine.create(main)
+assert(drive(original, true) == nil)
+local copy = snapshot.loadThread(snapshot.saveThread(original))
+print(drive(original, false))
+print(drive(copy, false))
+assert(not lanes.inworker())
+]],
+    })
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the checkpoint binary builds: " .. built)
+    local output, ranOk = run(dir, EXECUTABLE)
+    local cancelled = "nupp: worker task was cancelled: checkpoint test"
+    local same = "value 10 value 20 empty value 21 7 cancelled false " .. cancelled .. " 59998 "
+    assert(
+        ranOk and output == same .. "false\n" .. same .. "true\n",
+        "a restored copy's dedicated workers go on as the original's do: " .. output
+    )
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 return M
