@@ -347,14 +347,14 @@ export function called(bytes: string, incoming: valuecodec.Attachments?): (any, 
     return copied ?? resolved(moduleName, member), arguments
 end
 
---- The reply for a call that failed with `problem`, as `serve` renders it.
-export function failedReply(problem: any): string
+-- The reply for a call that failed with `problem`.
+local function failedReply(problem: any): string
     return encodeOutcome(false, {values = {problem}, count = 1})
 end
 
---- The reply carrying the results a call returned, whose attachments are
---- `outgoing`'s, or the failure copying them raised.
-export function resultsReply(results: valuecodec.Packed, outgoing: valuecodec.Attachments?): string
+-- The reply carrying the results a call returned, whose attachments are
+-- `outgoing`'s, or the failure copying them raised.
+local function resultsReply(results: valuecodec.Packed, outgoing: valuecodec.Attachments?): string
     local transfer: valuecodec.TransferState = {seen = {}, records = nil, addresses = nil, attachments = outgoing}
     local refused = valuecodec.unsendable(results.values, "results", 0, transfer)
     if refused ~= nil then
@@ -366,12 +366,6 @@ export function resultsReply(results: valuecodec.Packed, outgoing: valuecodec.At
     end
 
     return reply as string
-end
-
---- A failure as a reply renders it, with the traceback where it was raised:
---- the handler a protected call into a worker's function takes.
-export function render(problem: any): string
-    return rendered(problem)
 end
 
 --- Runs the call `bytes` requests, in this instance, and answers the reply

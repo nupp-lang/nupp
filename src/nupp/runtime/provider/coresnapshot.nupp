@@ -61,7 +61,8 @@ local type Checkpointing = {
     checked: boolean,
     restored: {{any}},
     channels: channels.Rebuilt,
-    tasks: {any}
+    tasks: {any},
+    reached: {any}?
 }
 
 local checkpointing: Checkpointing? = nil
@@ -573,6 +574,11 @@ local function captureCheckpointBinding(value: any): (string?, string?)
     if endpoint ~= nil then
         return CHANNEL_BINDING, saveData(endpoint)
     end
+    if active ~= nil and active.reached ~= nil and workers.isTask(value) then
+        -- The first pass only finds the tasks the checkpoint reaches.
+        active.reached[#active.reached + 1] = value
+        return TASK_BINDING, ""
+    end
     local task = workers.checkpointTask(value)
     if task ~= nil then
         return TASK_BINDING, saveData(task)
@@ -792,10 +798,20 @@ export function saveThread(value: thread): string
         channels = {keys = {}, made = {}, given = {}},
         tasks = {}
     }
-    -- The dedicated workers stop for the capture, so their continuations and
-    -- the channels between them describe one moment.
+    -- The dedicated workers the checkpoint reaches stop for the capture, so
+    -- their continuations and the channels between them describe one moment.
+    -- A first pass, which checks nothing it captures, finds them.
+    -- shortcut: walks the graph twice; one walk would need the workers
+    -- stopped as the walk first meets each.
+    local active = checkpointing as Checkpointing
+    local reached: {any} = {}
+    active.reached = reached
+    active.checked = true
+    pcall(saveGraph, value, nil, nil, true, nil, nil, true)
+    active.reached = nil
+    active.checked = false
     local saved, bytes = pcall(function(): string
-        workers.pauseAll()
+        workers.pauseAll(reached)
 
         return saveGraph(value, nil, nil, true, nil, nil, true)
     end)

@@ -36,6 +36,7 @@ local channels = require("nupp.runtime.provider.corechannels")
 local scheduler = require("nupp.runtime.scheduler")
 local cancellation = require("nupp.suspension.cancellation")
 local support = require("nupp.workers.internal.support")
+local taskcalls = require("nupp.runtime.taskcalls")
 
 -- A dedicated worker runs its entry under this driver.
 @allow("unused-binding")
@@ -218,7 +219,8 @@ const LINK_BYTES = 256 * 1024 * 1024
 -- driver answers its commands on.
 local function driven(task: any, request: string?, continuation: string?, keys: any): string
     local link: any = {}
-    local commands, control = channels.create(link, 1, LINK_BYTES)
+    -- Two commands: a pause a checkpoint gave up on, and the resume after it.
+    local commands, control = channels.create(link, 2, LINK_BYTES)
     local replies, answers = channels.create(link, 1, LINK_BYTES)
     task.link = {scope = link, commands = commands, answers = answers}
 
@@ -462,16 +464,48 @@ end
 -- The dedicated workers a coordinated checkpoint in progress stopped.
 local stopped: {any}? = nil
 
--- Sends `command` to `task`'s driver and answers its reply, or nil once the
--- worker has ended.
-local function ask(task: any, command: any): any
-    local link = task.link
-    if link == nil or link.commands:trysend(command) ~= "sent" then
-        return nil
-    end
-    local status, answer = link.answers:receive()
+-- How long a checkpoint waits for a worker to answer, in milliseconds. A
+-- worker answers between two slices; one parked inside a slice, in a task
+-- or scope body of its own, does not answer.
+const ANSWER_MS = 10000
 
-    return status == "value" and answer or nil
+-- How long the parent sleeps between two looks for an answer.
+-- shortcut: polls for the answer each millisecond; a park on the wake
+-- descriptor with a deadline would answer at once.
+const ANSWER_POLL_MS = 1
+
+-- The number the next command to a driver carries, which its answer echoes.
+local commandNumber: integer = 0
+
+-- Sends `command` to `task`'s driver and answers its reply: nil and "ended"
+-- once the worker has ended, nil and "late" when it did not answer in time.
+-- An answer to a command given up on earlier is dropped.
+local function ask(task: any, command: any): (any, string?)
+    local link = task.link
+    commandNumber += 1
+    command.number = commandNumber
+    if link == nil or link.commands:trysend(command) ~= "sent" then
+        return nil, "ended"
+    end
+    local deadline = (taskcalls.now() as number) + ANSWER_MS
+    while true do
+        local status, answer = link.answers:tryreceive()
+        if status == "closed" then
+            return nil, "ended"
+        elseif status == "value" and (answer as any).number == commandNumber then
+            return answer, nil
+        elseif status ~= "value" then
+            if (taskcalls.now() as number) > deadline then
+                return nil, "late"
+            end
+            taskcalls.sleep(ANSWER_POLL_MS)
+        end
+    end
+end
+
+--- Whether `value` is a worker task this instance started.
+export function isTask(value: any): boolean
+    return type(value) == "table" and getmetatable(value) == Task
 end
 
 --- Starts again every dedicated worker `pauseAll` stopped.
@@ -488,14 +522,25 @@ export function resumeAll(): nil
     wakes.rearm()
 end
 
---- For a coordinated checkpoint: stops every live dedicated worker between
---- two slices, then, once all have stopped, takes each one's continuation,
---- so what the checkpoint finds queued on their channels is what they left.
---- The parent's own wait for its workers is dropped until `resumeAll`.
---- @raises string where a live task is pooled or still queued
-export function pauseAll(): nil
+--- For a coordinated checkpoint: stops every live dedicated worker among
+--- `tasks`, the ones the checkpoint reaches, between two slices, then, once
+--- all have stopped, takes each one's continuation, so what the checkpoint
+--- finds queued on their channels is what they left. The parent's own wait
+--- for its workers is dropped until `resumeAll`. Tasks the checkpoint does
+--- not reach go on.
+--- @raises string where a task is pooled, still queued, or does not answer
+export function pauseAll(tasks: {any}): nil
     refresh()
-    for _, task in ipairs(live) do
+    local reached: {any} = {}
+    for _, task in ipairs(tasks) do
+        if not final(task.state) then
+            reached[#reached + 1] = task
+        end
+    end
+    if #reached == 0 then
+        return
+    end
+    for _, task in ipairs(reached) do
         if not task.dedicated then
             error("snapshot: a pooled worker task cannot be captured; only a dedicated worker can", 0)
         elseif task.state == "queued" then
@@ -504,18 +549,31 @@ export function pauseAll(): nil
     end
     -- shortcut: a worker answers between two slices, and a wait inside one
     -- of its own tasks or scope bodies parks within a slice, so a capture
-    -- waits for that wait to end; hand those waits to the driver as well
-    -- once a worker's local tasks must be captured while they wait.
+    -- of such a worker is refused once it has not answered in ANSWER_MS;
+    -- hand those waits to the driver as well once a worker's local tasks
+    -- must be captured while they wait.
     local paused: {any} = {}
+    stopped = paused
     local ended: {any} = {}
-    for _, task in ipairs(live) do
-        if ask(task, {kind = "pause"}) ~= nil then
+    for _, task in ipairs(reached) do
+        local answer, why = ask(task, {kind = "pause"})
+        if answer ~= nil then
             paused[#paused + 1] = task
+        elseif why == "late" then
+            -- The resume waits behind the pause, which the worker takes
+            -- once it reaches the end of its slice.
+            task.link.commands:trysend({kind = "resume"})
+            resumeAll()
+            error(
+                (
+                    "snapshot: dedicated worker %d did not stop for the checkpoint: it waits inside a task of its own"
+                ):format(task.id),
+                0
+            )
         else
             ended[#ended + 1] = task
         end
     end
-    stopped = paused
     -- A worker that ended before it stopped settles now.
     for _, task in ipairs(ended) do
         waitfor(task, true)

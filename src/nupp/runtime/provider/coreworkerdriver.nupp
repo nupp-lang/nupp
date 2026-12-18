@@ -82,14 +82,14 @@ local function serveCommands(control: any, replies: any, entry: thread): any
     end
     assert((command as any).kind == "pause", "nupp: invalid dedicated worker command")
     local held, problem, ended = settled(entry)
-    replies:send({kind = "paused"})
+    replies:send({kind = "paused", number = (command as any).number})
     while true do
         local received, next = control:receive()
         if received ~= "value" or (next as any).kind == "resume" then
             return ended
         end
         assert((next as any).kind == "capture", "nupp: invalid dedicated worker command")
-        replies:send({kind = "captured", ok = held ~= nil, value = held or problem})
+        replies:send({kind = "captured", number = (next as any).number, ok = held ~= nil, value = held or problem})
     end
 end
 

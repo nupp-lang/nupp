@@ -286,12 +286,17 @@ print("services-ok")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
--- A coordinated checkpoint of a coroutine whose scope runs two dedicated
+-- A coordinated checkpoint of a coroutine whose scope runs four dedicated
 -- workers: one waiting on its inbound channel with two messages it sent
--- still queued, one asked to stop while it spins with no checkpoint. The
--- original and the restored copy each go on and see the same: the queued
--- messages, the waiter's answer, and the spinner settling as cancelled at
--- its next checkpoint. The copy's workers and channels are new ones.
+-- still queued; one asked to stop while it runs, which goes on until it is
+-- stopped; and two joined by a channel the parent holds no end of, with a
+-- message on it. The original and the restored copy each go on and see the
+-- same: the queued messages, the waiter's answer, the spinner stopping, as
+-- each copy's own worker is told to, and
+-- settling as cancelled, and both messages between the pair. The copy's
+-- workers and channels are new ones. Before it, a checkpoint of a coroutine
+-- that reaches no worker leaves an unrelated pooled task alone, and one of a
+-- worker parked inside a task of its own is refused in time.
 function M.aCoordinatedCheckpointRestoresDedicatedWorkers()
     local dir = tempProject({
         [
@@ -306,7 +311,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         ] = [[
 module nupp.internal.checkpointjobs
 local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
-local taskcalls = require("nupp.runtime.taskcalls") as any
+local clock = require("nupp.vm.clock")
 
 export function waiter(
     takes inbound: Receiver<integer>,
@@ -328,19 +333,81 @@ export function waiter(
     return value as integer
 end
 
+-- Runs until it is stopped, or until a message comes.
 export function spinner(takes inbound: Receiver<integer>, takes ready: Sender<integer>): integer
     local input = inbound
     local signal = ready
     signal:send(2)
-    -- Held in one slice, deaf to wakes, while its parent asks it to stop
-    -- and checkpoints.
-    taskcalls.sleep(300)
     local kind, value = input:tryreceive()
     while kind == "empty" do
         kind, value = input:tryreceive()
     end
 
     return value as integer
+end
+
+export function sendPair(takes toB: Sender<integer>, takes go: Receiver<integer>, takes ready: Sender<integer>): integer
+    local output = toB
+    local start = go
+    local signal = ready
+    output:send(10)
+    signal:send(3)
+    local kind, _ = start:receive()
+    output:send(25)
+
+    return kind == "value" and 1 or 0
+end
+
+-- The messages from its pair it saw in about five seconds, as count * 100
+-- plus their sum.
+export function takePair(takes fromA: Receiver<integer>, takes go: Receiver<integer>, takes ready: Sender<integer>): integer
+    local input = fromA
+    local start = go
+    local signal = ready
+    signal:send(4)
+    local _ = start:receive()
+    local sum: integer = 0
+    local count: integer = 0
+    for _ = 1, 5000 do
+        local kind, value = input:tryreceive()
+        if kind == "value" then
+            sum += value as integer
+            count += 1
+            if count == 2 then
+                break
+            end
+        else
+            clock.sleep(1)
+        end
+    end
+
+    return count * 100 + sum
+end
+
+export function echoOne(takes inbound: Receiver<integer>): integer
+    local input = inbound
+    local kind, value = input:receive()
+
+    return kind == "value" and value as integer or -1
+end
+
+-- Parks inside a task of its own until a message comes.
+export function nested(takes inbound: Receiver<integer>, takes ready: Sender<integer>): integer
+    local input = inbound
+    local signal = ready
+    local answer: integer = 0
+    signal:send(5)
+    do
+        local scope = coroutine.scope()
+        local task = scope:spawn(function(): integer takes(input)
+            local held = input
+            local kind, value = held:receive()
+            return kind == "value" and value as integer or -1
+        end)
+        answer = task:await()
+    end
+
+    return answer
 end
 ]],
         [
@@ -350,47 +417,10 @@ module nupp.internal.checkpointapp
 local jobs = require("nupp.internal.checkpointjobs")
 local snapshot = require("nupp.vm.snapshot")
 local lanes = require("nupp.runtime.workerlanes")
+local clock = require("nupp.vm.clock")
+local cancellation = require("nupp.suspension.cancellation") as any
 
-local progress = {ready = false}
-
-local function main(): string
-    local answer: string = ""
-    do
-        local scope = coroutine.scope()
-        local toWaiter, waiterIn = scope:channel<integer>(2, 1024)
-        local waiterOut, fromWaiter = scope:channel<integer>(4, 1024)
-        local waiterReady, waiterReadyIn = scope:channel<integer>(1, 1024)
-        local toSpinner, spinnerIn = scope:channel<integer>(1, 1024)
-        local spinnerReady, spinnerReadyIn = scope:channel<integer>(1, 1024)
-        local waiting = scope:worker(waiterIn, waiterOut, waiterReady, jobs.waiter)
-        local spinning = scope:worker(spinnerIn, spinnerReady, jobs.spinner)
-        local before = (waiting as any).task.id as integer
-        assert(waiterReadyIn:receive() == "value" and spinnerReadyIn:receive() == "value")
-        assert(spinning:cancel("checkpoint test"))
-        progress.ready = true
-        local spin: integer = 0
-        for index = 1, 20000 do
-            spin += index % 7
-        end
-        local k1, v1 = fromWaiter:tryreceive()
-        local k2, v2 = fromWaiter:tryreceive()
-        local k3, _ = fromWaiter:tryreceive()
-        toWaiter:send(7)
-        local k4, v4 = fromWaiter:receive()
-        local _ = toSpinner:trysend(1)
-        local settled, problem = pcall(function(): integer
-            return spinning:await()
-        end)
-        local moved = (waiting as any).task.id ~= before
-        answer = table.concat({
-            tostring(k1), tostring(v1), tostring(k2), tostring(v2), tostring(k3),
-            tostring(k4), tostring(v4), tostring(waiting:await()), spinning:status(),
-            tostring(settled), tostring(problem), tostring(spin), tostring(moved)
-        }, " ")
-    end
-
-    return answer
-end
+local progress: any = {ready = false}
 
 local function drive(thread: thread, stopAtReady: boolean): any
     for _ = 1, 1000000 do
@@ -406,9 +436,125 @@ local function drive(thread: thread, stopAtReady: boolean): any
     error("the checkpoint program did not finish")
 end
 
+local function settle(): integer
+    local spin: integer = 0
+    for index = 1, 20000 do
+        spin += index % 7
+    end
+
+    return spin
+end
+
+-- A checkpoint that reaches no worker leaves a pooled task alone.
+do
+    local scope = coroutine.scope()
+    local toPooled, pooledIn = scope:channel<integer>(1, 64)
+    local pooled = scope:work(pooledIn, jobs.echoOne)
+    local saved, problem = pcall(snapshot.saveThread, coroutine.create(function(): integer
+        return 1
+    end))
+    toPooled:send(4)
+    print("unrelated", saved, saved or problem, pooled:await())
+end
+
+-- A worker parked inside a task of its own is refused, and goes on.
+local function nestedMain(): string
+    local answer: string = ""
+    do
+        local scope = coroutine.scope()
+        local toNested, nestedIn = scope:channel<integer>(1, 64)
+        local nestedReady, nestedReadyIn = scope:channel<integer>(1, 64)
+        local worker = scope:worker(nestedIn, nestedReady, jobs.nested)
+        assert(nestedReadyIn:receive() == "value")
+        -- The worker's task is parked by now.
+        clock.sleep(200)
+        progress.ready = true
+        local _ = settle()
+        toNested:send(5)
+        answer = tostring(worker:await())
+    end
+
+    return answer
+end
+
+do
+    progress.ready = false
+    local thread = coroutine.create(nestedMain)
+    assert(drive(thread, true) == nil)
+    local saved, problem = pcall(snapshot.saveThread, thread)
+    local refused = not saved and tostring(problem):find("waits inside a task of its own", 1, true) ~= nil
+    print("nested", refused, drive(thread, false))
+end
+
+local function main(): string
+    local answer: string = ""
+    do
+        local scope = coroutine.scope()
+        local toWaiter, waiterIn = scope:channel<integer>(2, 1024)
+        local waiterOut, fromWaiter = scope:channel<integer>(4, 1024)
+        local waiterReady, waiterReadyIn = scope:channel<integer>(1, 1024)
+        local toSpinner, spinnerIn = scope:channel<integer>(1, 1024)
+        local spinnerReady, spinnerReadyIn = scope:channel<integer>(1, 1024)
+        local toB, fromA = scope:channel<integer>(4, 1024)
+        local goA, startA = scope:channel<integer>(1, 64)
+        local goB, startB = scope:channel<integer>(1, 64)
+        local readyA, readyAIn = scope:channel<integer>(1, 64)
+        local readyB, readyBIn = scope:channel<integer>(1, 64)
+        local waiting = scope:worker(waiterIn, waiterOut, waiterReady, jobs.waiter)
+        local spinning = scope:worker(spinnerIn, spinnerReady, jobs.spinner)
+        local sending = scope:worker(toB, startA, readyA, jobs.sendPair)
+        local taking = scope:worker(fromA, startB, readyB, jobs.takePair)
+        local before = (waiting as any).task.id as integer
+        assert(waiterReadyIn:receive() == "value" and spinnerReadyIn:receive() == "value")
+        assert(readyAIn:receive() == "value" and readyBIn:receive() == "value")
+        -- The request to stop is made, and the worker not yet told: the
+        -- checkpoint holds the request, and only the original's worker is
+        -- told once it is taken. A restore must ask its own worker.
+        local held = (spinning as any).task
+        held.requested = true
+        held.cancelled = cancellation.create("worker task", "checkpoint test")
+        progress.spinning = held
+        progress.ready = true
+        local spin = settle()
+        local k1, v1 = fromWaiter:tryreceive()
+        local k2, v2 = fromWaiter:tryreceive()
+        local k3, _ = fromWaiter:tryreceive()
+        toWaiter:send(7)
+        local k4, v4 = fromWaiter:receive()
+        -- A spinner not asked to stop runs until a message comes.
+        local stopped = false
+        for _ = 1, 500 do
+            if spinning:isdone() then
+                stopped = true
+                break
+            end
+            clock.sleep(10)
+        end
+        if not stopped then
+            local _ = toSpinner:trysend(1)
+        end
+        local settled, problem = pcall(function(): integer
+            return spinning:await()
+        end)
+        goA:send(1)
+        goB:send(1)
+        local moved = (waiting as any).task.id ~= before
+        answer = table.concat({
+            tostring(k1), tostring(v1), tostring(k2), tostring(v2), tostring(k3),
+            tostring(k4), tostring(v4), tostring(waiting:await()), spinning:status(),
+            tostring(stopped), tostring(settled), tostring(problem), tostring(spin),
+            tostring(sending:await()), tostring(taking:await()), tostring(moved)
+        }, " ")
+    end
+
+    return answer
+end
+
+progress.ready = false
 local original = coroutine.create(main)
 assert(drive(original, true) == nil)
 local copy = snapshot.loadThread(snapshot.saveThread(original))
+lanes.cancel(progress.spinning.id)
 print(drive(original, false))
 print(drive(copy, false))
 assert(not lanes.inworker())
@@ -416,13 +562,13 @@ assert(not lanes.inworker())
     })
     local built, builtOk = run(dir, "'" .. NUPP .. "' build")
     assert(builtOk, "the checkpoint binary builds: " .. built)
-    local output, ranOk = run(dir, EXECUTABLE)
+    -- Without its fixes the program hangs: a bound turns that into a failure.
+    local bounded = package.config:sub(1, 1) == "/" and "perl -e 'alarm 120; exec @ARGV' " .. EXECUTABLE or EXECUTABLE
+    local output, ranOk = run(dir, bounded)
     local cancelled = "nupp: worker task was cancelled: checkpoint test"
-    local same = "value 10 value 20 empty value 21 7 cancelled false " .. cancelled .. " 59998 "
-    assert(
-        ranOk and output == same .. "false\n" .. same .. "true\n",
-        "a restored copy's dedicated workers go on as the original's do: " .. output
-    )
+    local same = "value 10 value 20 empty value 21 7 cancelled true false " .. cancelled .. " 59998 1 235 "
+    local expected = "unrelated\ttrue\ttrue\t4\nnested\ttrue\t5\n" .. same .. "false\n" .. same .. "true\n"
+    assert(ranOk and output == expected, "a restored copy's dedicated workers go on as the original's do: " .. output)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
