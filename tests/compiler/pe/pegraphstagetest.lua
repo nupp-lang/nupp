@@ -78,10 +78,6 @@ local function composed(s, program, options, timed, entry)
     return g, report
 end
 
--- That graph through the owned backend (`graphstage.emit`): code entered
--- at the program's entry instruction, or nil where that instruction has no
--- handler graph: the interpreter runs the program. `phases` takes the
--- backend's seconds by pass.
 local function emit(s, g, phases)
     local code = graphstage.emit(g, harness.target(s, "whole"), phases)
     for _, call in ipairs(code.calls) do
@@ -91,6 +87,8 @@ local function emit(s, g, phases)
     return code
 end
 
+-- Code entered at the program's entry instruction. Where the instruction
+-- has no handler graph, the interpreter runs the program.
 local function compiled(s, program, options, phases, entry)
     local started = os.clock()
     local g, report = composed(s, program, options, phases ~= nil, entry)
