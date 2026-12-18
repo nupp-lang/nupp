@@ -19,6 +19,14 @@ it queues, so a dedicated worker is admitted as a pooled one is. A worker
 cannot open a worker scope of its own. Channels are the channel provider's
 (`nupp.runtime.provider.corechannels`): a task's arguments move the
 endpoints they hold to its worker, and its arrays as copies.
+
+A dedicated worker runs its entry under the driver
+(`nupp.runtime.provider.coreworkerdriver`), over two private channels, so
+a coordinated checkpoint (`coresnapshot.saveThread`) can stop every live
+dedicated worker, take each one's continuation and the channels of its
+scope, and start them again. The checkpoint holds a live task as its
+continuation and the cancellation it was asked for, never its worker's
+identity: a restore starts a new worker for it and asks again.
 ]]
 module nupp.runtime.provider.coreworkers
 
@@ -28,6 +36,11 @@ local channels = require("nupp.runtime.provider.corechannels")
 local scheduler = require("nupp.runtime.scheduler")
 local cancellation = require("nupp.suspension.cancellation")
 local support = require("nupp.workers.internal.support")
+local taskcalls = require("nupp.runtime.taskcalls")
+
+-- A dedicated worker runs its entry under this driver.
+@allow("unused-binding")
+const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.provider.coreworkerdriver"
 
 -- The tasks started here and not yet settled, of every scope.
 local live: {any} = {}
@@ -46,12 +59,19 @@ end
 -- or, asked to stop, the cancellation it was asked with.
 local function finish(task: any): nil
     local outcome = lanes.finish(task.id, channels.MESSAGE)
+    if task.link ~= nil then
+        channels.closeScope(task.link.scope)
+        task.link = nil
+    end
     for index = #live, 1, -1 do
         if live[index] == task then
             table.remove(live, index)
             break
         end
     end
+    -- What the worker itself ended with, which a task asked to stop does
+    -- not report: its failure, or nil.
+    task.ending = outcome.failure
     if task.requested then
         task.state = "cancelled"
         task.problem = task.cancelled
@@ -191,9 +211,42 @@ local function address(fn: any): (string?, string?, support.Packed, any)
     return moduleName, member, support.pack(), nil
 end
 
+-- What a dedicated worker's driver and its parent say to each other at
+-- most: a continuation, which may be large.
+const LINK_BYTES = 256 * 1024 * 1024
+
+-- The request that runs `task` dedicated, under the driver
+-- (`nupp.runtime.provider.coreworkerdriver`): the call `request` names, or
+-- with `continuation` the one a checkpoint took, whose channels have the
+-- identities `keys` gives. The task keeps the two private channels the
+-- driver answers its commands on.
+local function driven(task: any, request: string?, continuation: string?, keys: any): string
+    local link: any = {}
+    -- Two commands: a pause a checkpoint gave up on, and the resume after it.
+    local commands, control = channels.create(link, 2, LINK_BYTES)
+    local replies, answers = channels.create(link, 1, LINK_BYTES)
+    task.link = {scope = link, commands = commands, answers = answers}
+
+    return lanes.request(
+        "nupp.runtime.provider.coreworkerdriver",
+        "drive",
+        support.pack(control, replies, request, continuation, keys),
+        nil,
+        channels.REQUEST
+    )
+end
+
+-- Has `task` run on worker `id`, which is live from here.
+local function begin(task: any, id: integer): nil
+    task.id = id
+    task.state = lanes.status(id) == lanes.RUNNING and "running" or "queued"
+    live[#live + 1] = task
+    wakes.rearm()
+end
+
 -- A task's endpoints must be open and this scope's, or the task scope's
 -- that opened it; the request moves them, and its arrays, to the worker.
-local function submit(self: any, _: boolean, fn: any, ...: any): any
+local function submit(self: any, dedicated: boolean, fn: any, ...: any): any
     if self.closed then
         error("nupp: the worker scope is closed", 2)
     end
@@ -220,10 +273,9 @@ local function submit(self: any, _: boolean, fn: any, ...: any): any
         channels.REQUEST,
         sourceOutline
     )
-    local id = lanes.start(request)
-    local task = setmetatable(
+    local task: any = setmetatable(
         {
-            id = id,
+            id = 0,
             owner = self,
             state = "queued" as string,
             values = nil,
@@ -232,18 +284,26 @@ local function submit(self: any, _: boolean, fn: any, ...: any): any
             requested = false,
             cancelled = nil,
             observed = false,
-            waiters = {}
+            waiters = {},
+            dedicated = dedicated,
+            link = nil
         },
         Task
     )
-    if lanes.status(id) == lanes.RUNNING then
-        task.state = "running"
+    if dedicated then
+        request = driven(task, request, nil, nil)
     end
+    local started, id = pcall(lanes.start, request)
+    if not started then
+        if task.link ~= nil then
+            channels.closeScope(task.link.scope)
+        end
+        error(id, 0)
+    end
+    begin(task, id as integer)
     self.tasks[#self.tasks + 1] = task
     self.registered = self.registered + 1
-    live[#live + 1] = task
     self.observer.created(self, task)
-    wakes.rearm()
 
     return task
 end
@@ -398,6 +458,291 @@ export function openscope(deadline: number?, observer: any): any
     end
 
     return scope
+end
+
+----------------------------------------------------------------------------
+-- Checkpoints
+----------------------------------------------------------------------------
+
+-- The dedicated workers a coordinated checkpoint in progress stopped.
+local stopped: {any}? = nil
+
+-- How long a checkpoint waits for a worker to answer, in milliseconds. A
+-- worker answers between two slices; one parked inside a slice, in a task
+-- or scope body of its own, does not answer.
+const ANSWER_MS = 10000
+
+-- How long the parent sleeps between two looks for an answer.
+-- shortcut: polls for the answer each millisecond; a park on the wake
+-- descriptor with a deadline would answer at once.
+const ANSWER_POLL_MS = 1
+
+-- The number the next command to a driver carries, which its answer echoes.
+local commandNumber: integer = 0
+
+-- Sends `command` to `task`'s driver and answers its reply: nil and "ended"
+-- once the worker has ended, nil and "late" when it did not answer in time.
+-- An answer to a command given up on earlier is dropped.
+local function ask(task: any, command: any): (any, string?)
+    local link = task.link
+    commandNumber += 1
+    command.number = commandNumber
+    if link == nil then
+        return nil, "ended"
+    end
+    local sent = link.commands:trysend(command)
+    if sent == "full" then
+        -- A pause given up on, and the resume after it, wait for the end
+        -- of the worker's slice.
+        return nil, "busy"
+    elseif sent ~= "sent" then
+        return nil, "ended"
+    end
+    local deadline = (taskcalls.now() as number) + ANSWER_MS
+    while true do
+        local status, answer = link.answers:tryreceive()
+        if status == "closed" then
+            return nil, "ended"
+        elseif status == "value" and (answer as any).number == commandNumber then
+            return answer, nil
+        elseif status ~= "value" then
+            if (taskcalls.now() as number) > deadline then
+                return nil, "late"
+            end
+            taskcalls.sleep(ANSWER_POLL_MS)
+        end
+    end
+end
+
+--- Whether `value` is a worker task this instance started.
+export function isTask(value: any): boolean
+    return type(value) == "table" and getmetatable(value) == Task
+end
+
+--- Starts again every dedicated worker `pauseAll` stopped.
+export function resumeAll(): nil
+    local tasks = stopped
+    if tasks == nil then
+        return
+    end
+    stopped = nil
+    for _, task in ipairs(tasks) do
+        task.captured = nil
+        task.channels = nil
+        if task.link ~= nil then
+            task.link.commands:trysend({kind = "resume"})
+        end
+    end
+    wakes.rearm()
+end
+
+--- For a coordinated checkpoint: stops every live dedicated worker among
+--- `tasks`, the ones the checkpoint reaches, between two slices, then, once
+--- all have stopped, takes each one's continuation, so what the checkpoint
+--- finds queued on their channels is what they left. The parent's own wait
+--- for its workers is dropped until `resumeAll`. Tasks the checkpoint does
+--- not reach go on.
+--- @raises string where a task is pooled, still queued, or does not answer
+export function pauseAll(tasks: {any}): nil
+    refresh()
+    local reached: {any} = {}
+    for _, task in ipairs(tasks) do
+        if not final(task.state) then
+            reached[#reached + 1] = task
+        end
+    end
+    if #reached == 0 then
+        return
+    end
+    for _, task in ipairs(reached) do
+        if not task.dedicated then
+            error("snapshot: a pooled worker task cannot be captured; only a dedicated worker can", 0)
+        elseif task.state == "queued" then
+            error("snapshot: a dedicated worker still queued for a thread cannot be captured", 0)
+        end
+    end
+    -- shortcut: a worker answers between two slices, and a wait inside one
+    -- of its own tasks or scope bodies parks within a slice, so a capture
+    -- of such a worker is refused once it has not answered in ANSWER_MS;
+    -- hand those waits to the driver as well once a worker's local tasks
+    -- must be captured while they wait.
+    local paused: {any} = {}
+    stopped = paused
+    local ended: {any} = {}
+    for _, task in ipairs(reached) do
+        local answer, why = ask(task, {kind = "pause"})
+        if answer ~= nil then
+            paused[#paused + 1] = task
+        elseif why == "late" or why == "busy" then
+            -- The resume waits behind the pause, which the worker takes
+            -- once it reaches the end of its slice. A busy worker still
+            -- holds the pair an earlier checkpoint left.
+            if why == "late" then
+                task.link.commands:trysend({kind = "resume"})
+            end
+            resumeAll()
+            error(
+                (
+                    "snapshot: dedicated worker %d did not stop for the checkpoint: it waits inside a task of its own"
+                ):format(task.id),
+                0
+            )
+        else
+            ended[#ended + 1] = task
+        end
+    end
+    -- A worker that ended before it stopped settles now.
+    for _, task in ipairs(ended) do
+        waitfor(task, true)
+    end
+    for _, task in ipairs(paused) do
+        local answer = ask(task, {kind = "capture"})
+        if answer == nil or not answer.ok then
+            resumeAll()
+            error(
+                (
+                    "snapshot: dedicated worker %d could not be captured: %s"
+                ):format(task.id, tostring(answer and answer.value)),
+                0
+            )
+        end
+        task.captured = answer.value
+        -- The channels between its workers, which may hold none of the
+        -- parent's endpoints, as they stand with every worker stopped.
+        local owner = task.owner
+        task.channels = channels.captureScope(owner._channelOwner or owner)
+    end
+    wakes.release()
+end
+
+--- `value` as a checkpoint holds it when it is a worker task this instance
+--- started: a settled one's outcome, or a live one's continuation, which
+--- `pauseAll` took, and the cancellation it was asked for. Nil for anything
+--- else.
+--- @raises string for a live task outside a coordinated checkpoint
+export function checkpointTask(value: any): any
+    if type(value) ~= "table" or getmetatable(value) ~= Task then
+        return nil
+    end
+    local cancelled = value.cancelled
+    local reason = cancelled ~= nil and cancelled.reason or nil
+    if final(value.state) then
+        local problem = value.problem
+        return {
+            state = value.state,
+            values = value.values,
+            count = value.count,
+            problem = value.state == "failed" and tostring(problem) or nil,
+            requested = value.requested,
+            reason = reason,
+            observed = value.observed
+        }
+    end
+    local captured = value.captured
+    if captured == nil then
+        error("snapshot: a live worker task is captured only by a coordinated checkpoint", 0)
+    end
+
+    return {
+        state = "running",
+        continuation = captured,
+        channels = value.channels,
+        requested = value.requested,
+        reason = reason,
+        observed = value.observed
+    }
+end
+
+--- The task `saved` describes, made again. A live one is started by
+--- `adoptTasks` once the load has made its channels again, so it is noted
+--- in `pending`.
+export function restoreTask(saved: any, pending: {any}): any
+    local task: any = setmetatable(
+        {
+            id = 0,
+            owner = nil,
+            state = saved.state as string,
+            values = saved.values,
+            count = saved.count or 0,
+            problem = saved.problem,
+            requested = saved.requested == true,
+            cancelled = nil,
+            observed = saved.observed == true,
+            waiters = {},
+            dedicated = true,
+            link = nil
+        },
+        Task
+    )
+    if task.requested then
+        task.cancelled = cancellation.create("worker task", saved.reason)
+    end
+    if task.state == "cancelled" then
+        task.problem = task.cancelled
+    elseif not final(task.state) then
+        pending[#pending + 1] = {task = task, saved = saved}
+    end
+
+    return task
+end
+
+--- Makes again the channels the scopes of the tasks `pending` holds
+--- anchored, before a restore makes anything else: a channel between two
+--- workers has no endpoint in the parent's graph.
+export function rebuildChannels(pending: {any}, rebuilt: channels.Rebuilt): nil
+    for _, entry in ipairs(pending) do
+        for key, captured in pairs(entry.saved.channels or {}) do
+            channels.rebuildKey(rebuilt, key as integer, captured)
+        end
+    end
+end
+
+--- Starts each task `pending` holds on a worker of its own from its
+--- continuation, its channels having the identities `keys` gives, and gives
+--- it back to its restored scope among `objects`. A task asked to stop is
+--- asked again.
+export function adoptTasks(objects: {[integer]: any}, pending: {any}, keys: {[integer]: integer}): nil
+    if #pending == 0 then
+        return
+    end
+    local owners: {[any]: any} = {}
+    for _, object in pairs(objects) do
+        if type(object) == "table" and rawget(object, "raw") ~= nil and type(rawget(object, "tasks")) == "table" then
+            for _, task in ipairs(rawget(object, "tasks") as {any}) do
+                owners[task] = object
+            end
+        end
+    end
+    for _, entry in ipairs(pending) do
+        local task = entry.task
+        task.owner = assert(owners[task], "snapshot: a restored worker task has no scope")
+        local request = driven(task, nil, entry.saved.continuation, keys)
+        begin(task, lanes.start(request))
+        if task.requested then
+            lanes.cancel(task.id)
+        end
+    end
+end
+
+--- Stops the workers a restore that failed started.
+-- shortcut: cancels them and forgets them, so each ends at its next
+-- checkpoint unjoined; join them once a restore can fail after starting
+-- many.
+export function discardTasks(pending: {any}): nil
+    for _, entry in ipairs(pending) do
+        local task = entry.task
+        if task.id ~= 0 then
+            lanes.cancel(task.id)
+            for index = #live, 1, -1 do
+                if live[index] == task then
+                    table.remove(live, index)
+                end
+            end
+        end
+        if task.link ~= nil then
+            channels.closeScope(task.link.scope)
+        end
+    end
 end
 
 export function __registered(scope: any): integer

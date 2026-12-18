@@ -1720,6 +1720,13 @@ export function waitfor(arm: function(any): nil, shielded: boolean, operation: s
     park(arm, shielded, operation)
 end
 
+--- Whether a wait here may hand its park to the driver stepping this
+--- chain: outside any task and any scope body, where nothing else here
+--- runs while it waits.
+export function handsOffWaits(): boolean
+    return current() == nil and bodyScope(nil) == nil
+end
+
 --- Wakes a waiter `waitfor` armed.
 export function wakewaiter(waiter: any): nil
     wake(waiter, true)
@@ -1756,8 +1763,16 @@ end
 --- Why the scheduler's tasks cannot be captured now, or nil: a timer, a
 --- suspension source or I/O would wake one, and the capture cannot carry it.
 export function captureProblem(): string?
-    discardStaleTimers()
-    if #timers > 0 then
+    -- Reads the timers and changes nothing: a dedicated worker's driver asks
+    -- this while its entry may be stopped inside a change to them.
+    local waiting = false
+    for _, entry in ipairs(timers) do
+        if not stale(entry) then
+            waiting = true
+            break
+        end
+    end
+    if waiting then
         return "a task or scope waits on a timer"
     elseif #suspended > 0 then
         return "a task waits on a suspension source"
