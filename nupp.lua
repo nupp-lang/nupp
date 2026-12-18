@@ -506,6 +506,10 @@ for _, resource in ipairs({
 
     "src/nupp/gpu/internal.nupp",
     "src/nupp/gpu/layoutfacts.nupp",
+    "src/nupp/runtime/provider/gpucosts.nupp",
+    "src/nupp/runtime/provider/gpudevice.nupp",
+    "src/nupp/runtime/provider/wgpu.nupp",
+    "src/nupp/runtime/provider/wgpumemory.nupp",
     "src/nupp/runtime/browser/webgpu/internal.nupp",
     "src/nupp/runtime/browser/uri.nupp",
     "src/nupp/io/uri/whatwg.nupp",
@@ -590,9 +594,7 @@ for _, relative in ipairs({
     "nupp/vm/tasks.d.nupp",
     "nupp/vm/uri.d.nupp",
 }) do
-    RESOURCES[
-        #RESOURCES + 1
-    ] = {source = "vm/decls/" .. relative, output = "nupp/compiler/vmdecls/" .. relative,}
+    RESOURCES[#RESOURCES + 1] = {source = "vm/decls/" .. relative, output = "nupp/compiler/vmdecls/" .. relative,}
 end
 
 -- The test runner's source set: all of src but the native core. The core's

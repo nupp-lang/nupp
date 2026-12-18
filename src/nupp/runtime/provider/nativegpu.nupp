@@ -1,34 +1,393 @@
 @!internal
---[[
-The VM's [](nupp.gpu) provider: no device yet.
-
-LuaJIT's provider drives the `nuppNativeGpu*` C entry points the LuaJIT host
-library links, through `ffi` out-parameters and casts over `gpu.Buffer` values.
-The VM links no GPU facility, and the runtime plan's "GPU compute on the VM"
-replaces that buffer API with storage residency and dispatch as a host
-request rather than porting it, so this provider reports no device: `available`
-is false and `open` refuses by name. A CPU-only program records no GPU costs.
-]]
 module nupp.runtime.provider.nativegpu
 
 local api = require("nupp.gpu.api")
-
+local types = require("nupp.gpu.types")
+local operations = require("nupp.gpu.operations")
+local limits = require("nupp.gpu.limits")
+local device = require("nupp.runtime.provider.gpudevice")
+local storage = require("nupp.runtime.storage")
+local array = require("nupp.array")
+local {type Span, type WriteSpan} = require("bytes.span")
+local {type Scalar} = require("nupp.array")
 local provider = {}
 
+local function check(value: any, problem: string?): any
+    if problem ~= nil then
+        error(problem, 3)
+    end
+    return value
+end
+
+local releaseBuffer = device.releasebuffer as @nosuspend function(any, any): (any, string?)
+local releaseKernel = device.releasekernel as @nosuspend function(any, any): (any, string?)
+local releaseBindings = device.releasebindings as @nosuspend function(any, any): (any, string?)
+local releaseContext = device.close as @nosuspend function(any): (any, string?)
+
+local type ContextState = {@readonly _handle: any}
+
+local function freeBuffer(context: any, buffer: any): nil
+    if context._handle ~= nil then
+        releaseBuffer(context._handle, buffer._handle)
+    end
+end
+
+local function freeKernel(context: any, handle: any): nil
+    if context._handle ~= nil then
+        releaseKernel(context._handle, handle)
+    end
+end
+
+record provider.Context is api.KernelContext
+    _handle: any
+    _releaseBuffer: @nosuspend function(any, any): nil
+    _releaseKernel: @nosuspend function(any, any): nil
+
+    function close(takes self): nil
+        local context = @unsafe own.release(self)
+        local handle = context._handle
+        context._handle = nil
+        if handle ~= nil then
+            releaseContext(handle)
+        end
+    end
+end
+
+record provider.Binding is api.Binding
+    @readonly _context: ContextState
+    @readonly _kernel: types.KernelView
+    _handle: any
+    _slots: {any}
+    @readonly count: integer
+
+    function close(borrows self): nil
+        local handle = self._handle
+        self._handle = nil
+        if handle ~= nil and self._context._handle ~= nil then
+            releaseBindings(self._context._handle, handle)
+        end
+    end
+end
+
+local function live(borrows context: ContextState): any
+    local handle = context._handle
+    if handle == nil then
+        error("nupp: GPU context is closed", 3)
+    end
+
+    return handle
+end
+
+local function allocate<T>(
+    borrows context: provider.Context,
+    element: Scalar<T> | Type<T>,
+    count: integer,
+    shape: {integer},
+    strides: {integer}
+): affine(api.Buffer<T>) borrows (context)
+    local width = storage.sizeOf(operations.elementType(element))
+    if count < 1 or count > 268435456 // width or count % 1 ~= 0 then
+        error("nupp: GPU buffer count is outside the portable limit", 3)
+    end
+
+    return types.Buffer<T>(
+        _elementType = nil,
+        _anchor = context,
+        _context = context,
+        _handle = check(device.createbuffer(live(context), count * width)),
+        _width = width,
+        _offset = 0,
+        _capacity = count,
+        _state = {released = false},
+        _root = true,
+        _shape = shape,
+        _strides = strides,
+        count = count
+    )
+end
+
+function provider.Context.driver(borrows self: provider.Context): string
+    return device.description(live(self))
+end
+
+function provider.Context.buffer<T>(
+    borrows self: provider.Context,
+    element: Scalar<T> | Type<T>,
+    count: integer
+): affine(api.Buffer<T>) borrows (self)
+    return allocate<T>(self, element, count, {count}, {1})
+end
+
+function provider.Context.tensor<T>(
+    borrows self: provider.Context,
+    element: Scalar<T> | Type<T>,
+    shape: {integer}
+): affine(api.Buffer<T>) borrows (self)
+    local count, strides, dimensions = operations.denseShape(shape)
+    return allocate<T>(self, element, count, dimensions, strides)
+end
+
+local function denseRange<T>(borrows context: ContextState, borrows buffer: types.Buffer<T>): (integer, integer)
+    if buffer._context ~= context or buffer._state.released or not buffer:isdense() then
+        error("nupp: GPU buffer is unavailable or not dense in this context", 3)
+    end
+    return buffer._offset * buffer._width, buffer.count * buffer._width
+end
+
+function provider.Context.upload<T>(
+    borrows self: provider.Context,
+    borrows bufferValue: api.Buffer<T>,
+    borrows source: Span<T>
+): nil
+    local buffer = own.borrow(bufferValue as types.Buffer<T>)
+    local offset, bytes = denseRange(self, buffer)
+    local data, count = source:ref()
+    if count ~= buffer.count then
+        error("nupp: GPU upload span length does not match its buffer", 2)
+    end
+    check(device.upload(live(self), buffer._handle, offset, data, bytes))
+end
+
+function provider.Context.enqueuedownload<T>(borrows self: provider.Context, borrows value: api.Buffer<T>): nil
+    local buffer = own.borrow(value as types.Buffer<T>)
+    local offset, bytes = denseRange(self, buffer)
+    check(device.queuedownload(live(self), buffer._handle, offset, bytes))
+end
+
+function provider.Context.synchronize(borrows self: provider.Context): nil
+    check(device.synchronize(live(self)))
+end
+
+function provider.Context.readdownloaded<T>(
+    borrows self: provider.Context,
+    borrows bufferValue: api.Buffer<T>,
+    exclusive destination: WriteSpan<T>
+): nil
+    local buffer = own.borrow(bufferValue as types.Buffer<T>)
+    local offset, bytes = denseRange(self, buffer)
+    local data, count = destination:ref()
+    if count ~= buffer.count then
+        error("nupp: GPU download span length does not match its buffer", 2)
+    end
+    check(device.readdownload(live(self), buffer._handle, offset, bytes, data))
+end
+
+function provider.Context.download<T>(
+    borrows self: provider.Context,
+    borrows buffer: api.Buffer<T>,
+    exclusive destination: WriteSpan<T>
+): nil
+    self:enqueuedownload(buffer)
+    self:synchronize()
+    self:readdownloaded(buffer, destination)
+end
+
+function provider.Context.compilegenerated(
+    borrows self: provider.Context,
+    artifacts: api.ArtifactSet,
+    readonly: integer,
+    writable: integer,
+    uniformBytes: integer,
+    threads: integer?
+): api.Kernel borrows (self)
+    local handle, group = live(self), threads or limits.PORTABLE_WORKGROUP_THREADS
+    local layout = {group, 1, 1}
+    local kernel: any
+    if artifacts.wgsl ~= nil then
+        kernel = check(
+            device.creategenerated(
+                handle,
+                artifacts.wgsl as string,
+                artifacts.entrypoint,
+                readonly,
+                writable,
+                uniformBytes,
+                layout
+            )
+        )
+    else
+        kernel = check(
+            device.createkernel(
+                handle,
+                assert(artifacts.spirv),
+                artifacts.entrypoint,
+                readonly,
+                writable,
+                uniformBytes,
+                layout
+            )
+        )
+    end
+
+    return types.Kernel(
+        _anchor = self,
+        _handle = kernel,
+        _readonlyBuffers = readonly,
+        _writableBuffers = writable,
+        _uniformBytes = uniformBytes,
+        _threads = group,
+        _released = false
+    )
+end
+
+function provider.Context.bindkernel(
+    borrows self: provider.Context,
+    borrows value: api.Kernel,
+    count: integer
+): api.Binding borrows (self)
+    local kernel = value as types.Kernel
+    if kernel._anchor ~= self or kernel._released or count < 1 or count > 4294967295 then
+        error("nupp: invalid GPU kernel or dispatch count", 2)
+    end
+
+    return provider.Binding(
+        count = count,
+        _context = self,
+        _handle = check(device.createbindings(live(self), kernel._handle)),
+        _kernel = kernel as any as types.KernelView,
+        _slots = {}
+    )
+end
+
+local function attach<T>(
+    borrows binding: provider.Binding,
+    slot: integer,
+    borrows buffer: types.Buffer<T>,
+    writable: boolean,
+    matchcount: boolean
+): nil
+    local context = binding._context
+    local offset, size = denseRange(context, buffer)
+    local kernel = binding._kernel
+    local count = writable and kernel._writableBuffers or kernel._readonlyBuffers
+    if binding._handle == nil or kernel._released or slot < 0 or slot >= count then
+        error("nupp: invalid GPU binding slot", 3)
+    end
+    if matchcount and buffer.count ~= binding.count then
+        error("nupp: GPU dispatch-indexed buffer has the wrong count", 3)
+    end
+    local position = slot + (writable and kernel._readonlyBuffers or 0) + 1
+    for index, other in pairs(binding._slots) do
+        if index ~= position and other.state == buffer._state then
+            if writable ~= other.writable
+                or writable and offset < other.offset + other.size and other.offset < offset + size
+            then
+                error("nupp: GPU bindings overlap writable storage", 3)
+            end
+        end
+    end
+    -- Bind the allocation and give the shader the view's element offset.
+    -- Storage-binding offsets themselves have stricter alignment rules.
+    check(
+        device.setbuffer(
+            live(context),
+            binding._handle,
+            writable,
+            slot,
+            buffer._handle,
+            0,
+            buffer._capacity * buffer._width
+        )
+    )
+    binding._slots[
+        position
+    ] = {
+        count = buffer.count,
+        elements = buffer._offset,
+        offset = offset,
+        size = size,
+        writable = writable,
+        state = buffer._state
+    }
+end
+
+function provider.Binding.setread<T>(
+    borrows self: provider.Binding,
+    slot: integer,
+    borrows value: api.Buffer<T>,
+    matchcount: boolean
+): nil
+    attach(self, slot, own.borrow(value as types.Buffer<T>), false, matchcount)
+end
+
+function provider.Binding.setwrite<T>(
+    borrows self: provider.Binding,
+    slot: integer,
+    borrows value: api.Buffer<T>,
+    matchcount: boolean
+): nil
+    attach(self, slot, own.borrow(value as types.Buffer<T>), true, matchcount)
+end
+
+local function workItems(borrows self: provider.Binding): (any, {integer})
+    local context = live(self._context)
+    local kernel = self._kernel
+    if self._handle == nil or kernel._released then
+        error("nupp: GPU binding or kernel was released", 2)
+    end
+    for position = 1, kernel._readonlyBuffers + kernel._writableBuffers do
+        local slot = self._slots[position]
+        if slot == nil or slot.state.released then
+            error("nupp: GPU binding needs a live buffer in every slot", 2)
+        end
+    end
+    local row = math.min(self.count, context.limits.maxComputeWorkgroupsPerDimension * kernel._threads) as integer
+
+    return context, {row, (self.count + row - 1) // row, 1}
+end
+
+function provider.Binding.dispatchpacked(borrows self: provider.Binding, uniforms: any, uniformBytes: integer): nil
+    local context, work = workItems(self)
+    check(device.dispatch(context, self._handle, work, uniforms, uniformBytes))
+end
+
+local dispatchWords = device.dispatch as function(
+    context: any,
+    bindings: any,
+    work: {integer},
+    borrows data: const uint32[?],
+    bytes: integer
+): (any, string?)
+
+function provider.Binding.dispatchwords(borrows self: provider.Binding, scalars: {uint32}): nil
+    local slots = self._kernel._readonlyBuffers + self._kernel._writableBuffers
+    local count = 1 + 2 * slots + #scalars
+    local uniforms = array.scalar(array.uint32, count)
+    local dest = uniforms:write()
+    dest[1] = math.u32.wrap(self.count)
+    for position = 1, slots do
+        local slot = self._slots[position]
+        if slot == nil then
+            error("nupp: GPU binding is incomplete", 2)
+        end
+        dest[1 + position] = math.u32.wrap(slot.count)
+        dest[1 + slots + position] = math.u32.wrap(slot.elements)
+    end
+    for i, value in ipairs(scalars) do
+        dest[1 + 2 * slots + i] = value
+    end
+    own.drop(dest)
+    local bytes = uniforms:read():ref()
+    local context, work = workItems(self)
+    check(dispatchWords(context, self._handle, work, bytes, count * 4))
+end
+
 function provider.available(): boolean
-    return false
+    local handle = device.open()
+    if handle == nil then
+        return false
+    end
+    device.close(handle)
+
+    return true
 end
 
 function provider.open(): api.KernelContext
-    error("nupp: GPU compute is not available on the VM runtime yet", 2)
-end
-
---- Writes the empty cost record a program that ran no GPU operation leaves.
-function provider.costsOutput(path: string?): nil
-    if path ~= nil then
-        local file = assert(io.open(path, "wb"))
-        file:close()
-    end
+    return provider.Context(
+        _handle = check(device.open()),
+        _releaseBuffer = freeBuffer as @nosuspend function(any, any): nil,
+        _releaseKernel = freeKernel as @nosuspend function(any, any): nil
+    )
 end
 
 export = provider

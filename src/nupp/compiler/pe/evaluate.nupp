@@ -532,6 +532,8 @@ local function materialize(ev: any, x: any): integer
     elseif kind == "int32" or kind == "uint32" then
         -- A literal a unit compares a 32-bit field with, as the field's kind.
         id = builder.emit(b, "NativeConstant", {tostring(v)}, kind)
+    elseif kind == "float32" and ev.g.native.abi == "gpu" then
+        id = builder.emit(b, "GpuFloat", {v}, kind)
     elseif kind == "float64" then
         local word = builder.emit(b, "NativeConstant", {string.format("0x%016x", numeric.bits(v))}, "uint64")
         id = builder.emit(b, "NativeFloatFromBits", {word}, "float64")
@@ -1481,6 +1483,11 @@ local function call(ev: any, e: any, decision: any?): any
     if ev.tagged then
         return ev.guestCall(ev, e, false)
     end
+    if ev.g.native.abi == "gpu" and e.callee.kind == "global" then
+        if e.callee.name == "error" or e.callee.name == "assert" then
+            return refuse(ev, e, "raise in a GPU lane")
+        end
+    end
     -- What the callee names is asked for as a callee, which is all a
     -- binding with no value of its own (a foreign function) can be.
     ev.calleeSite = e.callee
@@ -1550,6 +1557,9 @@ local function call(ev: any, e: any, decision: any?): any
         -- A handler is one function, and nothing compiles the step
         -- function's helpers for it to call.
         refuse(ev, e, "call the handler profile does not inline")
+    end
+    if how == "call" and ev.g.native.abi == "gpu" then
+        return refuse(ev, e, "call the GPU profile does not inline")
     end
     if how == "call" then
         return residual(ev, e, fn, args)
@@ -1636,6 +1646,9 @@ end
 
 local function prim(ev: any, e: any): any
     local args = evalList(ev, e.args)
+    if ev.unit ~= nil and ev.unit.numericLoop ~= nil then
+        return ev.unit.numericLoop(primitiveRules(ev, e), e, args)
+    end
     if ev.tagged and not allKnown(args) then
         return rollBack(ev, ev.running)
     end
@@ -2658,6 +2671,14 @@ end
 
 local function evalExpression(ev: any, e: any): any
     local kind = e.kind
+    if ev.unit ~= nil and ev.unit.expression ~= nil then
+        local bound = ev.unit.expression(primitiveRules(ev, e), e, function(operand: any): any
+            return eval(ev, operand)
+        end)
+        if bound ~= nil then
+            return bound
+        end
+    end
     if ev.tagged and kind == "global" and not LIBRARIES[e.name] then
         -- A global or builtin, read as the tagged profile reads one.
         return guestTyped(ev, guest.lower(ev, "constant", e.node, nil, nil), e.type)
@@ -2748,13 +2769,25 @@ local function evalExpression(ev: any, e: any): any
     elseif kind == "let" then
         write(ev, e, varSlot(ev, e.var), eval(ev, e.value))
         return eval(ev, e.body)
+    elseif kind == "seq" and ev.g.native.abi == "gpu" then
+        -- The yield writes this temporary before the program can read it.
+        exec(ev, e.stats, e.stats[1].uninitialized and 2 or 1)
+        if ev.signal ~= nil or not builder.reachable(ev.b) then
+            return refuse(ev, e, "GPU expression that transfers control")
+        end
+        return eval(ev, e.value)
     elseif kind == "call" then
         local results = call(ev, e)
         return results.n > 0 and results[1] or K(nil)
     elseif kind == "prim" then
         return prim(ev, e)[1]
     elseif kind == "index" then
-        if ev.unit ~= nil and e.node ~= nil and e.node.kind == "dotIndex" and ev.unit.fielded(e.node) then
+        if ev.unit ~= nil
+            and ev.unit.fielded ~= nil
+            and e.node ~= nil
+            and e.node.kind == "dotIndex"
+            and ev.unit.fielded(e.node)
+        then
             -- A field of what a pointer names, read as the native profile
             -- reads it.
             return ev.unit.field(primitiveRules(ev, e), e.node, function(kind: string?): integer
@@ -3748,7 +3781,9 @@ end
 
 local function conditional(ev: any, s: any): nil
     local b = ev.b
-    if flowTest(s.test) then
+    -- WGSL consumes nested regions. Join a short-circuit value before the
+    -- surrounding branch so its two arms remain inside their own region.
+    if (ev.g.native == nil or ev.g.native.abi ~= "gpu") and flowTest(s.test) then
         local yes, no, after = builder.label(b), builder.label(b), builder.label(b)
         decide(ev, s.test, yes, no)
         for which = 1, 2 do
@@ -4148,6 +4183,10 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
             guest.lower(ev, "checkedPragma", s.node)
         elseif kind == "pragma" then
             -- The statement the pragma scopes follows it.
+        elseif kind == "store" and ev.unit ~= nil and ev.unit.storeIndex ~= nil then
+            ev.unit.storeIndex(primitiveRules(ev, s), s, function(operand: any): any
+                return eval(ev, operand)
+            end)
         elseif kind == "store"
             and ev.unit ~= nil
             and not s.global
@@ -4283,7 +4322,11 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
     end
     for index, mode in pairs(fn.modes or {}) do
         -- A unit's hooks say which formal it may take (`options.unit`).
-        if mode ~= "borrows" and not (mode == "takes" and options.unit ~= nil and options.unit.takes(index)) then
+        local unit = options.unit
+        if mode ~= "borrows"
+            and not (mode == "takes" and unit ~= nil and unit.takes(index))
+            and not (unit ~= nil and unit.parameterMode ~= nil and unit.parameterMode(index, mode))
+        then
             refuse(ev, fn, "parameter mode " .. mode .. " in a native graph")
         end
     end

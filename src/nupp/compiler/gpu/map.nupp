@@ -1,0 +1,155 @@
+-- A compute invocation executes the element body of a checked map loop.
+module nupp.compiler.gpu.map
+
+local cst = require("nupp.compiler.syntax.cst")
+local profile = require("nupp.compiler.gpu.profile")
+
+--- The maximum nesting of loops within one compute invocation.
+export const MAX_LOOP_DEPTH = 4
+
+local function refuse(node: any, message: string): never
+    local token = node and (cst.isToken(node) and node or cst.firstToken(node.node or node))
+    error(
+        {
+            line = token and token.line or node and node.line or 1,
+            column = token and token.col or node and node.col or 1,
+            message = message
+        },
+        0
+    )
+end
+
+local function spanLength(expression: any): integer?
+    if expression.kind == "unop" and expression.op == "#" and expression.operand.kind == "var" then
+        return expression.operand.var
+    end
+    return nil
+end
+
+local function equalLengths(stat: any): (integer?, integer?)
+    local call = stat.kind == "eval" and stat.value or nil
+    if call == nil
+        or call.kind ~= "call"
+        or call.callee.kind ~= "global"
+        or call.callee.name ~= "assert"
+        or #call.args ~= 1
+    then
+        return nil, nil
+    end
+    local test = call.args[1]
+    if test.kind ~= "binop" or test.op ~= "==" then
+        return nil, nil
+    end
+
+    return spanLength(test.lhs), spanLength(test.rhs)
+end
+
+local function control(statements: {any}, depth: integer, cursor: integer, buffers: {[integer]: profile.Parameter}): nil
+    for _, stat in ipairs(statements) do
+        local kind = stat.kind
+        if kind == "return" then
+            refuse(stat, "a GPU map lane cannot return from the whole kernel")
+        elseif kind == "break" or kind == "continue" then
+            if depth == 0 then
+                refuse(stat, "a GPU map lane cannot change the outer loop control")
+            end
+        elseif kind == "fornum" or kind == "loop" then
+            if depth == MAX_LOOP_DEPTH then
+                refuse(stat, "GPU loops may nest at most " .. MAX_LOOP_DEPTH .. " levels within a lane")
+            end
+            if kind == "fornum" and stat.node.step ~= nil then
+                refuse(stat, "GPU counted loops require an implicit step of one")
+            end
+            local body = kind == "fornum" and stat.desugared[2].body or stat.body
+            control(body, depth + 1, cursor, buffers)
+        elseif kind == "forin" then
+            refuse(stat, "a GPU map cannot call an iterator")
+        elseif kind == "if" then
+            control(stat.yes or {}, depth, cursor, buffers)
+            control(stat.no or {}, depth, cursor, buffers)
+        elseif kind == "set" and (stat.var == cursor or buffers[stat.var] ~= nil) then
+            refuse(stat.value or stat, "the GPU map cursor and storage bindings are immutable")
+        elseif kind == "store" then
+            local buffer = stat.object and stat.object.kind == "var" and buffers[stat.object.var] or nil
+            if buffer == nil or not buffer.writable or stat.key.kind ~= "var" or stat.key.var ~= cursor then
+                refuse(stat, "a GPU map can only write its own element of a writable span")
+            end
+        end
+    end
+end
+
+--- The scalar core body and checked bindings a compute invocation receives.
+--- Drops the outer count loop and its checked equal-length preconditions.
+export function analyze(module: any, name: string): any
+    local fn: any = nil
+    for _, candidate in ipairs(module.functions) do
+        if candidate.name == name and not candidate.nested and candidate.node.aotTarget == "gpu" then
+            if fn ~= nil then
+                refuse(candidate.node, "more than one checked GPU kernel is named " .. name)
+            end
+            fn = candidate
+        end
+    end
+    assert(fn, "missing checked GPU kernel " .. name)
+    local bindings: {profile.Parameter} = {}
+    local buffers: {[integer]: profile.Parameter} = {}
+    for index, id in ipairs(fn.params) do
+        local written = module.vars[id].type
+        local binding = profile.parameter(index, written)
+        if binding == nil then
+            local raw = profile.parameterType(written)
+            refuse(fn.node.params[index], "unsupported GPU parameter type " .. raw.tag)
+        end
+        bindings[index] = binding
+        if binding.buffer then
+            buffers[id] = binding
+        end
+    end
+
+    local statements = fn.body
+    local loop = statements[#statements]
+    if loop == nil or loop.kind ~= "fornum" or loop.node.step ~= nil then
+        refuse(loop or fn.node, "a GPU map must end in a counted loop with an implicit step of one")
+    end
+    local controls = statements[#statements - 1]
+    local start, stop = controls.values[1], controls.values[2]
+    local length = spanLength(stop)
+    local primary = length and buffers[length] or nil
+    if start.kind ~= "const" or start.value ~= 1 or primary == nil or not primary.writable then
+        refuse(loop, "a GPU map must run from one to the length of a writable span")
+    end
+    local equal: {[integer]: boolean} = {[length as integer] = true}
+    for i = 1, #statements - 2 do
+        local lhs, rhs = equalLengths(statements[i])
+        if lhs == nil or rhs == nil or buffers[lhs] == nil or buffers[rhs] == nil then
+            refuse(statements[i].value or statements[i], "only span-length preconditions may precede a GPU map")
+        end
+        if lhs == length then
+            equal[rhs] = true
+        elseif rhs == length then
+            equal[lhs] = true
+        end
+    end
+    for id, _ in pairs(buffers) do
+        if not equal[id] then
+            refuse(loop, "all GPU map span lengths must be compared with the output length")
+        end
+    end
+
+    local cursor = loop.names[1]
+    local body = {}
+    local loopBody = loop.desugared[2].body
+    for i = loop.from, #loopBody do
+        body[#body + 1] = loopBody[i]
+    end
+    control(body, 0, cursor, buffers)
+
+    return {
+        functionBody = fn,
+        body = body,
+        cursor = cursor,
+        length = primary.index,
+        bindings = bindings,
+        buffers = buffers
+    }
+end

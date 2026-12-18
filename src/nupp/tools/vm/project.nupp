@@ -21,7 +21,7 @@ project.ROOT_EXTRAS = "nupp.compiler.hostservices,nupp.compiler.fs,nupp.compiler
     .. "nupp.runtime.standardos,nupp.vm.snapshot,"
     .. "nupp.compiler.project.store,nupp.compiler.project.fingerprint,nupp.compiler.hash,"
     .. "nupp.compiler.project.preludecache,nupp.runtime.provider.nativeprocess,"
-    .. "nupp.runtime.provider.nativefiles,nupp.runtime.provider.nativegpu,nupp.runtime.provider.nativehost,"
+    .. "nupp.runtime.provider.nativefiles,nupp.runtime.provider.gpucosts,nupp.runtime.provider.nativehost,"
     .. "nupp.runtime.provider.nativenet,nupp.runtime.provider.nativepath,"
     .. "nupp.runtime.provider.nativetime,nupp.runtime.provider.nativetls,"
     .. "nupp.runtime.provider.nativeuri,nupp.runtime.provider.suspension,"

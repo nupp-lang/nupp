@@ -1,0 +1,211 @@
+-- Evaluates one checked map lane with WGSL's types and storage operations.
+module nupp.compiler.gpu.lower
+
+local T = require("nupp.compiler.types")
+local evaluate = require("nupp.compiler.pe.evaluate")
+local graph = require("nupp.compiler.vm.graph")
+local maps = require("nupp.compiler.gpu.map")
+local profile = require("nupp.compiler.gpu.profile")
+
+local RELATIONS: {
+    [string]: boolean
+} = {["=="] = true, ["~="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
+
+local function copy(value: any): any
+    local result = {}
+    for key, item in pairs(value) do
+        result[key] = item
+    end
+
+    return result
+end
+
+local function kindOf(t: any): string?
+    if t == nil then
+        return nil
+    end
+    local item = profile.parameter(0, t)
+    if item ~= nil then
+        return item.buffer and "gpuSpan" or item.element.kind
+    end
+    if T.unwrapOwnership(t).tag == "integer" then
+        return "int32"
+    end
+
+    return nil
+end
+
+local function operand(rules: any, x: any, kind: string): integer
+    if rules.isKnown(x) and type(x.value) == "number" then
+        local value = x.value
+        local integer = math.tointeger(value)
+        local source = rules.kindOf(x)
+        if (source == "int32" or source == "uint32")
+            and integer ~= nil
+            and (
+                kind == "int32" and integer >= -2147483648 and integer <= 2147483647
+                or kind == "uint32" and integer >= 0 and integer <= 4294967295
+            )
+        then
+            x = rules.typed(integer, kind)
+        elseif kind == "float32" then
+            x = rules.typed(value, kind)
+        end
+    end
+
+    return rules.lift(x, kind)
+end
+
+local function binaryKind(rules: any, left: any, right: any, written: any): string
+    return kindOf(written) or rules.kindOf(rules.isKnown(left) and right or left)
+end
+
+local function expression(rules: any, e: any, read: any): any
+    if e.kind == "index" then
+        local binding = e.object.type and profile.parameter(0, e.object.type) or nil
+        if binding == nil or not binding.buffer then
+            return nil
+        end
+        return rules.emit(
+            "GpuRead",
+            {operand(rules, read(e.object), "gpuSpan"), operand(rules, read(e.key), "uint32")},
+            binding.element.kind
+        )
+    elseif e.kind == "unop" and e.op == "#" then
+        return rules.emit("GpuLength", {operand(rules, read(e.operand), "gpuSpan")}, "uint32")
+    elseif e.kind == "binop" then
+        -- Leave the synthetic test of the optional loop control to the evaluator.
+        if e.lhs.kind == "const" and e.lhs.value == nil or e.rhs.kind == "const" and e.rhs.value == nil then
+            return nil
+        end
+        local left, right = read(e.lhs), read(e.rhs)
+        local compare = RELATIONS[e.op]
+        local kind = binaryKind(rules, left, right, not compare and e.type or nil)
+        return rules.emit(
+            compare and "GpuCompare" or "GpuBinary",
+            {operand(rules, left, kind), operand(rules, right, kind), e.op},
+            compare and "boolean" or kind
+        )
+    elseif e.kind == "unop" and (e.op == "-" or e.op == "~") then
+        local x = read(e.operand)
+        local kind = kindOf(e.type) or rules.kindOf(x)
+        if e.op == "-" and rules.isKnown(x) and type(x.value) == "number" then
+            return rules.typed(-x.value, kind)
+        end
+        return rules.emit("GpuUnary", {operand(rules, x, kind), e.op}, kind)
+    elseif e.kind == "const" and type(e.value) == "number" then
+        local raw = e.type and T.unwrapOwnership(e.type) or nil
+        if raw ~= nil and (raw.tag == "int64" or raw.tag == "uint64" or raw.tag == "float64") then
+            return rules.refuse("GPU literal of type " .. raw.tag)
+        end
+        local kind = kindOf(e.type) or (math.type(e.value) == "integer" and "int32" or "float32")
+        return rules.typed(e.value, kind)
+    elseif e.kind == "cast" then
+        local x = read(e.operand)
+        local from, to = rules.kindOf(x), kindOf(e.type)
+        if from == to then
+            return x
+        end
+        if to == nil or to == "gpuSpan" then
+            return rules.refuse("cast outside GPU value types")
+        end
+        return rules.emit("GpuCast", {rules.lift(x)}, to)
+    elseif e.kind == "table" or e.kind == "new" or e.kind == "closure" then
+        return rules.refuse("allocation in a GPU lane")
+    end
+
+    return nil
+end
+
+local function store(rules: any, s: any, read: any): nil
+    local item = profile.parameter(0, s.object.type)
+    if item == nil or not item.writable then
+        return rules.refuse("store outside a writable GPU span")
+    end
+    rules.emit("GpuWrite", {
+        operand(rules, read(s.object), "gpuSpan"),
+        operand(rules, read(s.key), "uint32"),
+        operand(rules, read(s.value), item.element.kind)
+    })
+end
+
+local function loopBound(rules: any, bound: any): integer
+    if rules.kindOf(bound) ~= "int32"
+        or rules.isKnown(bound)
+        and (math.type(bound.value) ~= "integer" or bound.value < -2147483648 or bound.value > 2147483647)
+    then
+        return rules.refuse("GPU counted loop needs signed int32 bounds")
+    end
+
+    return rules.lift(bound, "int32")
+end
+
+local function numericLoop(rules: any, e: any, args: any): any
+    if not rules.isKnown(args[3]) or args[3].value ~= 1 then
+        return rules.refuse("GPU counted loop needs an implicit step of one")
+    end
+    local current, limit = loopBound(rules, args[1]), loopBound(rules, args[2])
+    if e.op == "fornumprep" then
+        local enters = rules.emit("GpuCompare", {current, limit, "<="}, "boolean")
+        return table.pack({optional = true, present = enters, some = current}, limit)
+    end
+    local more = rules.emit("GpuCompare", {current, limit, "<"}, "boolean")
+    local one = operand(rules, args[3], "int32")
+    local zero = rules.lift(rules.typed(0, "int32"), "int32")
+    local step = rules.emit("NativeSelect", {more, one, zero}, "int32")
+    local after = rules.emit("GpuBinary", {current, step, "+"}, "int32")
+
+    return table.pack({optional = true, present = more, some = after})
+end
+
+--- Lowers the checked map's per-invocation body through the partial evaluator.
+export function compile(module: any, name: string): any
+    local map = maps.analyze(module, name)
+    local fn = copy(map.functionBody)
+    local core = copy(module)
+    core.vars, core.functions, core.byName = copy(module.vars), copy(module.functions), copy(module.byName)
+    core.vars[map.cursor] = copy(core.vars[map.cursor])
+    core.vars[map.cursor].type = T.uint32
+    fn.body, fn.params = map.body, copy(fn.params)
+    fn.params[#fn.params + 1] = map.cursor
+    core.functions[fn.index], core.byName[name] = fn, fn
+
+    local kinds = {}
+    for i, item in ipairs(map.bindings) do
+        kinds[i] = item.buffer and "gpuSpan" or item.element.kind
+    end
+    kinds[#kinds + 1] = "uint32"
+    local g = graph.newGpu(kinds, map.bindings, #kinds, map.length)
+    local out = evaluate.specialize(core, name, {}, {
+        profile = "build",
+        graph = g,
+        residual = true,
+        unit = {
+            kind = kindOf,
+            expression = expression,
+            storeIndex = store,
+            numericLoop = numericLoop,
+            takes = function(): boolean
+                return false
+            end,
+            parameterMode = function(i: integer, mode: string): boolean
+                return mode == "exclusive" and map.bindings[i].writable
+            end,
+            parameter = function(_: any, _: integer, id: integer): integer
+                return id
+            end,
+            read = function(_: any, _: any, _: any, id: integer): integer
+                return id
+            end,
+            bind = function(_: any, _: any, _: any, id: integer): integer
+                return id
+            end,
+            compared = function(): boolean
+                return true
+            end,
+        }
+    })
+    graph.verify(out.graph)
+
+    return out.graph
+end

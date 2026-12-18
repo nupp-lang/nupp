@@ -10,6 +10,7 @@ local graphnative = require("nupp.compiler.vm.graphnative")
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 local service = require("nupp.compiler.vm.nativeservice")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
+local gpuVerify = require("nupp.compiler.gpu.verify")
 local classes = graphsignatures.classes
 local dense = graphsignatures.dense
 local checkcontract = graphcalls.checkcontract
@@ -36,6 +37,8 @@ local function verifyGraph(g: any, invokeArity: any): nil
         error("assertion failed", 0)
     end
     local native = g.native ~= nil
+    local gpu = native and g.native.abi == "gpu"
+    local exactClasses = gpu and graphsignatures.gpuClasses or nativeClasses
     local physicalOwner = physical.graphOwner(g)
     if g.nativePhysical then
         assert(native and type(g.nativePhysical.values) == "table", "native physical sidecars require native graph")
@@ -116,42 +119,46 @@ local function verifyGraph(g: any, invokeArity: any): nil
     end
     if native then
         local signature = g.native
-        assert(
-            type(signature) == "table"
-            and (
-                signature.result == "uint64"
-                or signature.abi == "leaf"
-                and (
-                    signature.result == "int64"
-                    or signature.result == "boolean"
-                    or signature.result == "nil"
-                    or signature.result == "voidptr"
-                )
-            ),
-            "invalid native result signature"
-        )
-        if signature.abi == "handler" then
-            assert(#signature.params == 6 and nparams == 6, "invalid native handler signature")
-            for i = 1, 6 do
-                assert(signature.params[i] == "voidptr", "native handler parameter kind")
-            end
+        if gpu then
+            gpuVerify.entry(g)
         else
             assert(
-                signature.abi == "leaf" and (nparams >= 1 or g.nativeService ~= nil) and nparams <= 8,
-                "invalid native leaf signature"
+                type(signature) == "table"
+                and (
+                    signature.result == "uint64"
+                    or signature.abi == "leaf"
+                    and (
+                        signature.result == "int64"
+                        or signature.result == "boolean"
+                        or signature.result == "nil"
+                        or signature.result == "voidptr"
+                    )
+                ),
+                "invalid native result signature"
             )
-            assert(#signature.params == nparams, "native leaf parameter count")
-            for _, kind in ipairs(signature.params) do
+            if signature.abi == "handler" then
+                assert(#signature.params == 6 and nparams == 6, "invalid native handler signature")
+                for i = 1, 6 do
+                    assert(signature.params[i] == "voidptr", "native handler parameter kind")
+                end
+            else
                 assert(
-                    kind == "voidptr" or kind == "int64" or kind == "uint64" or kind == "boolean",
-                    "native leaf parameter kind"
+                    signature.abi == "leaf" and (nparams >= 1 or g.nativeService ~= nil) and nparams <= 8,
+                    "invalid native leaf signature"
                 )
+                assert(#signature.params == nparams, "native leaf parameter count")
+                for _, kind in ipairs(signature.params) do
+                    assert(
+                        kind == "voidptr" or kind == "int64" or kind == "uint64" or kind == "boolean",
+                        "native leaf parameter kind"
+                    )
+                end
             end
         end
         assert(type(g.exactTypes) == "table" and #g.exactTypes == #types, "missing native exact types")
         for i = 1, #types do
-            assert(nativeClasses[g.exactTypes[i]] == types[i], "invalid native exact type")
-            if g.exactTypes[i] == "int32" or g.exactTypes[i] == "uint32" then
+            assert(exactClasses[g.exactTypes[i]] == types[i], "invalid native exact type")
+            if not gpu and (g.exactTypes[i] == "int32" or g.exactTypes[i] == "uint32") then
                 assert(g.nativePhysical, "projected physical integers require checked physical context")
             end
         end
@@ -214,8 +221,14 @@ local function verifyGraph(g: any, invokeArity: any): nil
         defined[v], localValues[v] = true, true
     end
 
+    local parameterSlots: {[string]: integer}? = gpu and {i = 0, f = 0, x = 0} or nil
     for i = 1, nparams do
-        if not (
+        if parameterSlots ~= nil then
+            local class = types[i]
+            local slot = assert(parameterSlots[class], "GPU parameter class")
+            assert(slots[i] == slot, "GPU parameters must use the first slots of their class")
+            parameterSlots[class] = slot + 1
+        elseif not (
             native and types[i] == "i" and slots[i] == i - 1 or not native and types[i] == "v" and slots[i] == i
         ) then
             error("function parameters are the first value ids", 0)
@@ -241,6 +254,7 @@ local function verifyGraph(g: any, invokeArity: any): nil
             if not (params[i] > nparams) then
                 error("function parameters are not block parameters", 0)
             end
+            assert(not gpu or g.exactTypes[params[i]] ~= "gpuSpan", "GPU storage stays in its original binding")
             define(params[i])
         end
         if index == 1 and #params > 0 then
@@ -262,6 +276,7 @@ local function verifyGraph(g: any, invokeArity: any): nil
             if not native then
                 assert(not nativeOnly[ops[i]], "native operation requires a native graph")
             end
+            assert(gpu or not graphsignatures.gpuOnly[ops[i]], "GPU operation requires a compute graph")
             for j = 1, #args do
                 local ty = operandClass(sig, j)
                 if classes[ty] or ty == "a" then
@@ -293,7 +308,7 @@ local function verifyGraph(g: any, invokeArity: any): nil
             end
             if result ~= "-" then
                 if not (
-                    native and types[dsts[i]] == nativeClasses[g.exactTypes[dsts[i]]]
+                    native and types[dsts[i]] == exactClasses[g.exactTypes[dsts[i]]]
                     or not native and types[dsts[i]] == lowered[result]
                 ) then
                     error("assertion failed", 0)
@@ -302,7 +317,16 @@ local function verifyGraph(g: any, invokeArity: any): nil
             elseif not (dsts[i] == 0) then
                 error("assertion failed", 0)
             end
-            if native then
+            if gpu then
+                local pos = g.positions[b.pos[i]]
+                local okay, problem = pcall(gpuVerify.operation, g, ops[i], args, dsts[i])
+                if not okay then
+                    error(
+                        {line = pos and pos.line or 1, column = pos and pos.column or 1, message = tostring(problem)},
+                        0
+                    )
+                end
+            elseif native then
                 assert(
                     b.pos[i] >= 0 and b.pos[i] % 1 == 0 and b.pos[i] <= #g.positions,
                     "native source position outside table"
@@ -332,6 +356,7 @@ local function verifyGraph(g: any, invokeArity: any): nil
         local t = assert(b.term, "unterminated graph block")
         local kind = t.kind
         local edges = t.edges
+        assert(not gpu or kind == "jump" or kind == "branch" or kind == "return", "unsupported GPU exit " .. kind)
         if native then
             local pos = t.pos or 0
             assert(pos >= 0 and pos % 1 == 0 and pos <= #g.positions, "native terminator source position outside table")
@@ -419,7 +444,7 @@ local function verifyGraph(g: any, invokeArity: any): nil
         elseif native and kind == "branch" then
             assert(usable(t.value) and g.exactTypes[t.value] == "boolean", "native branch requires a boolean condition")
         elseif native and kind == "return" then
-            assert(g.native.abi == "leaf", "native handler cannot return a scalar")
+            assert(gpu or g.native.abi == "leaf", "native handler cannot return a scalar")
             local descriptor = t.value and g.nativePhysical and g.nativePhysical.values[t.value]
             assert(
                 not descriptor or not physical.localOrigin(descriptor),
@@ -515,7 +540,12 @@ local function verifyGraph(g: any, invokeArity: any): nil
     end
     local final = finalframe.verify(g)
     -- Test builds are tested, not proven (runtime plan, "Direction").
-    if native and g.native.abi ~= "leaf" and not final and not service.isUnitModule(g.source and g.source.module) then
+    if native
+        and not gpu
+        and g.native.abi ~= "leaf"
+        and not final
+        and not service.isUnitModule(g.source and g.source.module)
+    then
         frameverify.verify(g)
     end
     local certs = g.certificates

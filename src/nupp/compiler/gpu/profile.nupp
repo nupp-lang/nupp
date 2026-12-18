@@ -1,0 +1,74 @@
+-- Checked elements and bindings shared by kernel verification and WGSL emission.
+module nupp.compiler.gpu.profile
+
+local T = require("nupp.compiler.types")
+local indexed = require("nupp.compiler.types.indexedviews")
+local targetLayout = require("nupp.compiler.targetlayout")
+
+export record Element
+    kind: string
+    wgsl: string
+    storage: string
+    alignment: integer
+    size: integer
+end
+
+export record Parameter
+    index: integer
+    element: Element
+    buffer: boolean
+    writable: boolean
+end
+
+local SCALARS: {
+    [string]: Element
+} = {
+    int32 = Element(kind = "int32", wgsl = "i32", storage = "i32", alignment = 4, size = 4),
+    uint32 = Element(kind = "uint32", wgsl = "u32", storage = "u32", alignment = 4, size = 4),
+    float32 = Element(kind = "float32", wgsl = "f32", storage = "f32", alignment = 4, size = 4),
+    boolean = Element(kind = "boolean", wgsl = "bool", storage = "u32", alignment = 4, size = 4)
+}
+
+local VECTORS: {
+    [integer]: Element
+} = {
+    [2] = Element(kind = "float32x2", wgsl = "vec2<f32>", storage = "vec2<f32>", alignment = 8, size = 8),
+    [3] = Element(kind = "float32x3", wgsl = "vec3<f32>", storage = "vec3<f32>", alignment = 16, size = 12),
+    [4] = Element(kind = "float32x4", wgsl = "vec4<f32>", storage = "vec4<f32>", alignment = 16, size = 16)
+}
+
+--- The WGSL value and host-shareable storage for a checked element.
+export function element(t: T.Type): Element?
+    local raw = T.unwrapOwnership(t)
+    local scalar = SCALARS[raw.tag]
+    if scalar ~= nil then
+        return scalar
+    end
+    local lane, width = targetLayout.storageVector(raw)
+    if lane == "float32" and width ~= nil then
+        return VECTORS[width]
+    end
+
+    return nil
+end
+
+--- The element and binding class a checked parameter may have on the GPU.
+--- Only packed spans give the shader an element-stride storage binding.
+export function parameter(index: integer, t: T.Type): Parameter?
+    local span = indexed.describe(t)
+    if span ~= nil and span.adapter ~= "span" then
+        return nil
+    end
+    local item = element(span and span.element or t)
+    if item == nil then
+        return nil
+    end
+
+    return Parameter(index = index, element = item, buffer = span ~= nil, writable = span ~= nil and span.writable)
+end
+
+--- The checked element named by a parameter, for a type refusal.
+export function parameterType(t: T.Type): T.Type
+    local span = indexed.describe(t)
+    return T.unwrapOwnership(span and span.element or t)
+end

@@ -336,6 +336,7 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
     -- build key is calculated. A normal cache entry can never satisfy a coverage run.
     config._coverage = opts.coverage == true
     local coreBinary = target.kind == "binary" and os.getenv("NUPP_CORE_RUNTIME") ~= nil
+    local gpuAot = target.aot == "require" and checkedTargetNeedsGpu(root, config, opts.paths)
     if target.kind == "docs" then
         -- A documentation target declares dependencies like any other. They are
         -- installed before the build rather than discovered missing halfway through
@@ -388,8 +389,8 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
         elseif not coreBinary then
             refusal = "a binary target needs the core runtime to package, and NUPP_CORE_RUNTIME names none; "
                 .. "run the build through the nupp launcher"
-        elseif target.standalone or target.reload or (target.aot ~= nil and target.aot ~= "off") then
-            refusal = "core binary targets require a launcher with sidecars and do not support reload or AOT options"
+        elseif target.standalone or target.reload or (target.aot ~= nil and target.aot ~= "off" and not gpuAot) then
+            refusal = "core binary targets require a launcher with sidecars and support AOT only for GPU kernels"
         end
         if refusal ~= nil then
             say(opts, "NUPP0002", "nupp: " .. refusal .. "\n")
@@ -573,7 +574,7 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
 
     local session = modules.session(root, outDir, config, target, dependencies, report)
 
-    if checkOnly and target.aot == "require" and checkedTargetNeedsGpu(root, config, opts.paths) then
+    if gpuAot then
         session.stageGpuRuntime()
     end
     local result, buildErr = buildModules(

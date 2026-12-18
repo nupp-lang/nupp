@@ -2833,8 +2833,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- `own.recoveralias(v)` calls coremanaged's factory in its place: its
         -- callee is never read, nor called.
         local recovered = managedcalls.recovering(node)
-        -- The layout query reads the checked witness, not a namespace value.
-        if node.kind == "call" and node.layoutOf then
+        -- Layout queries and C arrays use the checked layout witness. Their
+        -- reserved names were resolved without a lexical call or reference.
+        if node.kind == "call" and (node.layoutOf or node.carrayElem) then
             collect(node.args, owner)
             return
         end

@@ -76,6 +76,22 @@ local function check(value, problem)
     return value
 end
 
+function M.generatedCountedMapsAgreeWithCpu()
+    require("stdlib.io.gpu.gpumapcases").counted(open, check, upload, readdownload, dispatch)
+end
+
+function M.generatedMapsRefuseUnsupportedOperationsAtSource()
+    require("stdlib.io.gpu.gpumapcases").refusals()
+end
+
+function M.generatedMapsCarryScalarAndVectorElements()
+    require("stdlib.io.gpu.gpumapcases").elements(open, check, upload, readdownload, dispatch)
+end
+
+function M.generatedSpecsCompileBindAndDispatchThroughPublicContext()
+    require("stdlib.io.gpu.gpumapcases").publicContext(open, check)
+end
+
 function M.invalidTimestampIntervalsDoNotClaimDeviceDuration()
     local first, last = memory.new("uint64_t", 10), memory.new("uint64_t", 1010)
     assert(device.timestampmilliseconds(first, last, 2.0) == 0.002)

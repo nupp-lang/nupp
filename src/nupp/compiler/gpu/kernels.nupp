@@ -1,0 +1,169 @@
+-- Compiles authored GPU declarations as checked WGSL artifacts.
+module nupp.compiler.gpu.kernels
+
+local cst = require("nupp.compiler.syntax.cst")
+local coreform = require("nupp.compiler.pe.coreform")
+local limits = require("nupp.gpu.limits")
+local lower = require("nupp.compiler.gpu.lower")
+local wgsl = require("nupp.compiler.gpu.wgsl")
+local schema = require("nupp.compiler.vm.coregraphschema")
+
+local function declarations(root: any): ({any}, {any})
+    local found = {}
+    local cpu = {}
+    for _, block in ipairs(root.blocks) do
+        for _, stat in ipairs(block.stats) do
+            local item = stat
+            while item ~= nil
+                and (item.kind == "exportStmt" or item.kind == "pragmaStmt" or item.kind == "annotationApply") do
+                item = item.stat
+            end
+            if item ~= nil and item.kind == "localFuncStmt" and item.body.aotRequired then
+                local list = item.body.aotTarget == "gpu" and found or cpu
+                list[#list + 1] = item
+            end
+        end
+    end
+
+    return found, cpu
+end
+
+local function refusal(filename: string, token: any, problem: any): any
+    local line, col, message = token.line, token.col, tostring(problem)
+    if type(problem) == "table" and type(problem.message) == "string" then
+        line, col, message = problem.line, problem.column, problem.message
+    elseif type(problem) == "string"
+        and (problem:find("^evaluate: unsupported ") or problem:find("^core form: unsupported "))
+    then
+        local row, column = problem:match(" at (%d+):(%d+)")
+        line, col = tonumber(row) or line, tonumber(column) or col
+    else
+        error(problem, 0)
+    end
+
+    return {filename = filename, line = line, col = col, severity = "error", code = "NUPP2904", msg = message}
+end
+
+local function compile(core: any, name: string): any
+    local source, layout = wgsl.emit(lower.compile(core, name), "main")
+    return {
+        name = name,
+        wgsl = source,
+        entrypoint = "main",
+        layout = layout,
+        threads = limits.PORTABLE_WORKGROUP_THREADS
+    }
+end
+
+--- Lowers each annotated declaration from its checked module, before graph passes.
+export function checked(root: any, filename: string): ({any}, {any})
+    local written, cpu = declarations(root)
+    local diagnostics: {any} = {}
+    for _, item in ipairs(cpu) do
+        local token = item.name
+        diagnostics[#diagnostics + 1] = refusal(filename, token, {
+            line = token.line,
+            column = token.col,
+            message = "CPU AOT is unavailable for this target"
+        })
+    end
+    if #written == 0 then
+        return {}, diagnostics
+    end
+    local artifacts: {any} = {}
+    local refusals: {[any]: {string}} = {}
+    local core = coreform.desugar(root, filename, refusals)
+    for _, item in ipairs(written) do
+        local reasons = refusals[item.body]
+        if reasons ~= nil then
+            for _, reason in ipairs(reasons) do
+                diagnostics[#diagnostics + 1] = refusal(filename, item.name, reason)
+            end
+        else
+            local ok, result = pcall(compile, core, item.name.text)
+            if ok then
+                local tail = assert(cst.lastToken(item), "GPU declaration end")
+                result.after = tail.offset + #tail.text
+                artifacts[#artifacts + 1] = result
+            else
+                diagnostics[#diagnostics + 1] = refusal(filename, item.name, result)
+            end
+        end
+    end
+
+    return artifacts, diagnostics
+end
+
+local function quote(value: string): string
+    return (("%q"):format(value):gsub("\\\n", "\\n"))
+end
+
+local function shaderLiteral(wgslText: string): string
+    local limit = schema.STRING_CONSTANT_BYTES
+    if #wgslText <= limit then
+        return quote(wgslText)
+    end
+    local parts: {string} = {}
+    for start = 1, #wgslText, limit do
+        parts[#parts + 1] = quote(wgslText:sub(start, start + limit - 1))
+    end
+
+    return "table.concat({" .. table.concat(parts, ",") .. "})"
+end
+
+local function bindingExpression(kernel: any): string
+    local layout = kernel.layout
+    local order: {integer} = {}
+    for _, group in ipairs({layout.readonly, layout.writable}) do
+        for _, item in ipairs(group) do
+            order[#order + 1] = item.index
+        end
+    end
+    table.sort(order)
+    local positions: {[integer]: integer} = {}
+    for offset, index in ipairs(order) do
+        positions[index] = offset
+    end
+
+    local function slots(group: {any}): string
+        local out: {string} = {}
+        for _, item in ipairs(group) do
+            out[#out + 1] = tostring(positions[item.index])
+        end
+
+        return "{" .. table.concat(out, ",") .. "}"
+    end
+
+    local uniforms: {string} = {}
+    local prefix = 1 + 2 * #order
+    for _, item in ipairs(layout.uniforms) do
+        uniforms[#uniforms + 1] = ("{kind=%q,word=%d}"):format(item.kind, item.word - prefix)
+    end
+
+    return (
+        'require("nupp.gpu.internal").generated(%s,%q,%s,%s,%d,%d,%d,{%s})'
+    ):format(
+        shaderLiteral(kernel.wgsl),
+        kernel.entrypoint,
+        slots(layout.readonly),
+        slots(layout.writable),
+        assert(positions[layout.countBinding], "GPU dispatch count slot"),
+        layout.uniformBytes,
+        kernel.threads,
+        table.concat(uniforms, ",")
+    )
+end
+
+--- Installs generated specs after their authored declarations at bundle lowering.
+--- A check still sees the authored contracts, including each spec's borrowing types.
+export function overlay(source: string, shaders: {any}): string
+    for i = #shaders, 1, -1 do
+        local shader = shaders[i]
+        source = source:sub(
+            1,
+            shader.after - 1
+        ) .. " ; " .. shader.name .. " = " .. bindingExpression(shader) .. " ; " .. source:sub(shader.after)
+    end
+
+    return source
+end

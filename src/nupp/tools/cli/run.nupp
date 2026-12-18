@@ -13,7 +13,7 @@ local report = require("nupp.tools.cli.report")
 local cliModule = require("io.cli")
 
 local function configureGpuCosts(path: string?): (boolean, string?)
-    local loaded, provider = pcall(require, "nupp.runtime.provider.nativegpu")
+    local loaded, provider = pcall(require, "nupp.runtime.provider.gpucosts")
     if not loaded then
         -- A host with no GPU provider runs no GPU operation, so the record of
         -- them is the empty one a CPU-only program writes anywhere else.
@@ -23,9 +23,9 @@ local function configureGpuCosts(path: string?): (boolean, string?)
         local written, writeErr = require("nupp.compiler.fs").writeFile(path, "")
         return written ~= nil, written == nil and tostring(writeErr) or nil
     end
-    local ok, problem = pcall((provider as any).costsOutput, path)
+    local ok, problem = pcall((provider as any).configure, path)
 
-    return ok, not ok and tostring(problem) or nil
+    return ok and problem == nil, problem ~= nil and tostring(problem) or nil
 end
 
 -- The module a program that declares none runs as on the core.
@@ -172,10 +172,12 @@ local function run(options: any): integer
             io.stderr:write(errors.message(makeErr) .. "\n")
             return 1
         end
-        local configured, configureErr = configureGpuCosts(values.gpuCosts)
-        if not configured then
-            io.stderr:write(errors.message(configureErr) .. "\n")
-            return 1
+        if values.gpuCosts ~= nil then
+            local configured, configureErr = configureGpuCosts(values.gpuCosts)
+            if not configured then
+                io.stderr:write(errors.message(configureErr) .. "\n")
+                return 1
+            end
         end
     end
     -- The core's own `require` compiles a module the program carries no chunk

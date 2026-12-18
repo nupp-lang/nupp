@@ -74,13 +74,33 @@ export function newNative(parameterKinds: {string}, resultKind: string, abi: str
     return g
 end
 
+--- A compute graph takes checked storage bindings and scalar or vector values.
+export function newGpu(parameterKinds: {string}, bindings: {any}, cursor: integer, countBinding: integer): any
+    local g = new(#parameterKinds)
+    local params = {}
+    g.exactTypes = {}
+    for i, kind in ipairs(parameterKinds) do
+        local class = assert(graphsignatures.gpuClasses[kind], "GPU parameter requires an exact kind")
+        params[i] = kind
+        g.types[i], g.slots[i], g.exactTypes[i] = class, g.counts[class], kind
+        g.counts[class] = g.counts[class] + 1
+    end
+    g.native = {params = params, result = "nil", abi = "gpu"}
+    g.gpu = {bindings = bindings, cursor = cursor, countBinding = countBinding}
+
+    return g
+end
+
 --- Allocates an exact native value in the graph's existing storage classes.
 export function nativeValue(g: any, kind: string, slot: integer?): integer
+    local gpu = g.native ~= nil and g.native.abi == "gpu"
+    local kinds = gpu and graphsignatures.gpuClasses or nativeClasses
+    local class = kinds[kind]
     assert(
-        g.native ~= nil and nativeClasses[kind] and (kind ~= "int32" and kind ~= "uint32" or g.nativePhysical ~= nil),
+        g.native ~= nil and class and (gpu or kind ~= "int32" and kind ~= "uint32" or g.nativePhysical ~= nil),
         "invalid native graph value kind"
     )
-    local id = value(g, nativeClasses[kind], slot)
+    local id = value(g, class, slot)
     g.exactTypes[id] = kind
 
     return id
@@ -131,7 +151,11 @@ end
 
 --- Appends a native operation without erasing its exact kind or contracts.
 export function emitNative(g: any, b: any, op: string, args: any, kind: string?, pos: integer?): integer?
-    assert(g.native ~= nil and (nativeOnly[op] or nativeArithmetic[op]), "unsupported native graph operation")
+    assert(
+        g.native ~= nil
+        and (nativeOnly[op] or nativeArithmetic[op] or g.native.abi == "gpu" and graphsignatures.gpuOnly[op]),
+        "unsupported native graph operation: " .. op
+    )
     local sig = assert(parsed[op], "unknown native graph operation")
     assert(operationArity(sig, args) and not sig.terminator, "invalid native operation arity")
     if sig.variadic then
@@ -140,7 +164,7 @@ export function emitNative(g: any, b: any, op: string, args: any, kind: string?,
     local hasResult = sig.result ~= "-" and not (sig.variadic and args[1].result == "nil")
     local result: integer? = nil
     if hasResult then
-        assert(kind ~= nil and nativeClasses[kind], "native result requires an exact kind")
+        assert(kind ~= nil, "native result requires an exact kind")
         result = nativeValue(g, kind as string)
     else
         assert(kind == nil, "native effect has no result kind")

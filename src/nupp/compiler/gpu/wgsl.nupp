@@ -1,0 +1,245 @@
+-- Emits the evaluator's checked compute graph using the shared region walk.
+module nupp.compiler.gpu.wgsl
+
+local graph = require("nupp.compiler.vm.graph")
+local regions = require("nupp.compiler.vm.regions")
+local limits = require("nupp.gpu.limits")
+local profile = require("nupp.compiler.gpu.profile")
+local storage = require("nupp.runtime.storage")
+
+local TYPES: {
+    [string]: string
+} = {
+    int32 = "i32",
+    uint32 = "u32",
+    boolean = "bool",
+    float32 = "f32",
+    float32x2 = "vec2<f32>",
+    float32x3 = "vec3<f32>",
+    float32x4 = "vec4<f32>"
+}
+
+local OPERATORS: {[string]: string} = {["~"] = "^", ["~="] = "!="}
+
+local function value(id: integer): string
+    return "v" .. id
+end
+
+local function name(prefix: string, index: integer): string
+    return prefix .. "_" .. index
+end
+
+local function fromStorage(expression: string, kind: string): string
+    if kind == "boolean" then
+        return "(" .. expression .. " != 0u)"
+    end
+    return expression
+end
+
+--- WGSL and the positional view over its explicit bind group.
+export function emit(g: any, entrypoint: string): (string, any)
+    assert(g.native and g.native.abi == "gpu", "WGSL emission requires a compute graph")
+    assert(entrypoint:match("^[A-Za-z_][A-Za-z0-9_]*$"), "invalid WGSL entry point")
+    graph.verify(g)
+
+    local source: {string} = {}
+    local depth: integer = 0
+
+    local function line(text: string): nil
+        source[#source + 1] = string.rep("    ", depth) .. text .. "\n"
+    end
+
+    local inputs: {profile.Parameter} = {}
+    local outputs: {profile.Parameter} = {}
+    local scalars: {profile.Parameter} = {}
+    for _, item in ipairs(g.gpu.bindings) do
+        local list = item.buffer and (item.writable and outputs or inputs) or scalars
+        list[#list + 1] = item
+    end
+    local buffers: {profile.Parameter} = {}
+    for _, list in ipairs({inputs, outputs}) do
+        for _, item in ipairs(list) do
+            buffers[#buffers + 1] = item
+            local access = item.writable and "read_write" or "read"
+            line(
+                (
+                    "@group(0) @binding(%d) var<storage, %s> %s: array<%s>;"
+                ):format(#buffers - 1, access, name("storage", item.index), item.element.storage)
+            )
+        end
+    end
+    line("struct Uniforms {")
+    depth += 1
+    line("count: u32,")
+    for _, field in ipairs({"count", "offset"}) do
+        for _, item in ipairs(buffers) do
+            line(name(field, item.index) .. ": u32,")
+        end
+    end
+    local uniformBytes = 4 * (1 + 2 * #buffers)
+    local uniformAlignment = 4
+    local uniforms: {any} = {}
+    for _, item in ipairs(scalars) do
+        local element = item.element
+        uniformAlignment = math.max(uniformAlignment, element.alignment) as integer
+        uniformBytes = ((uniformBytes + element.alignment - 1) // element.alignment) * element.alignment
+        uniforms[#uniforms + 1] = {index = item.index, kind = element.kind, word = uniformBytes // 4 + 1}
+        line(name("param", item.index) .. ": " .. element.storage .. ",")
+        uniformBytes += element.size
+    end
+    uniformBytes = ((uniformBytes + uniformAlignment - 1) // uniformAlignment) * uniformAlignment
+    depth -= 1
+    line("}")
+    line(("@group(0) @binding(%d) var<uniform> uniforms: Uniforms;"):format(#buffers))
+    line(("@compute @workgroup_size(%d)"):format(limits.PORTABLE_WORKGROUP_THREADS))
+    line(
+        (
+            "fn %s(@builtin(global_invocation_id) global_id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {"
+        ):format(entrypoint)
+    )
+    depth += 1
+    line(("let row_width = groups.x * %du;"):format(limits.PORTABLE_WORKGROUP_THREADS))
+    line(
+        "if (global_id.y > uniforms.count / row_width || (global_id.y == uniforms.count / row_width && global_id.x >= uniforms.count % row_width)) { return; }"
+    )
+    for _, item in ipairs(buffers) do
+        line("if (uniforms." .. name("count", item.index) .. " != uniforms.count) { return; }")
+    end
+    line("let " .. value(g.gpu.cursor) .. " = global_id.y * row_width + global_id.x + 1u;")
+    for _, item in ipairs(scalars) do
+        line(
+            "let " .. value(
+                item.index
+            ) .. " = " .. fromStorage("uniforms." .. name("param", item.index), item.element.kind) .. ";"
+        )
+    end
+    for _, block in ipairs(g.blocks) do
+        for _, id in ipairs(block.params) do
+            line("var " .. value(id) .. ": " .. assert(TYPES[g.exactTypes[id]]) .. ";")
+        end
+    end
+
+    local function address(buffer: integer, cursor: integer): string
+        return name("storage", buffer) .. "[uniforms." .. name("offset", buffer) .. " + (" .. value(cursor) .. " - 1u)]"
+    end
+
+    local function operations(block: any): nil
+        for i, op in ipairs(block.op) do
+            local a, id = block.args[i], block.dst[i]
+            local kind = g.exactTypes[id]
+            local expression: string? = nil
+            if op == "NativeConstant" then
+                local number = tonumber(a[1])
+                expression = kind == "int32" and number == -2147483648 and "bitcast<i32>(0x80000000u)"
+                    or tostring(number) .. (kind == "int32" and "i" or "u")
+            elseif op == "NativeBoolean" then
+                expression = tostring(a[1])
+            elseif op == "GpuFloat" then
+                expression = ("bitcast<f32>(0x%08xu)"):format(storage.decodeUint32(storage.encodeFloat32(a[1])))
+            elseif op == "GpuLength" then
+                expression = "uniforms." .. name("count", a[1])
+            elseif op == "GpuRead" then
+                expression = fromStorage(address(a[1], a[2]), kind)
+            elseif op == "GpuWrite" then
+                local stored = value(a[3])
+                if g.exactTypes[a[3]] == "boolean" then
+                    stored = "select(0u, 1u, " .. stored .. ")"
+                end
+                line(address(a[1], a[2]) .. " = " .. stored .. ";")
+            elseif op == "GpuBinary" or op == "GpuCompare" or op == "NativeICmp" or op == "NativeFCmp" then
+                expression = value(a[1]) .. " " .. (OPERATORS[a[3]] or a[3]) .. " " .. value(a[2])
+            elseif op == "GpuUnary" then
+                expression = (a[2] == "not" and "!" or tostring(a[2])) .. value(a[1])
+            elseif op == "GpuCast" then
+                expression = assert(TYPES[kind]) .. "(" .. value(a[1]) .. ")"
+            elseif op == "NativeSelect" then
+                expression = ("select(%s, %s, %s)"):format(value(a[3]), value(a[2]), value(a[1]))
+            end
+            if expression ~= nil then
+                line("let " .. value(id) .. ": " .. assert(TYPES[kind]) .. " = " .. expression .. ";")
+            end
+        end
+    end
+
+    local edgeNumber: integer = 0
+
+    local function edgeCopies(edge: any): nil
+        edgeNumber += 1
+        for i, id in ipairs(edge.args) do
+            line(("let edge_%d_%d = %s;"):format(edgeNumber, i, value(id)))
+        end
+        for i, id in ipairs(g.blocks[edge.target].params) do
+            line(("%s = edge_%d_%d;"):format(value(id), edgeNumber, i))
+        end
+    end
+
+    local continuing: {integer} = {}
+    regions.walk(g, function(event: string, block: any, edge: any): nil
+        local _ = switch event do
+            case "loop" -> do
+                line("loop {")
+                depth += 1
+                continuing[#continuing + 1] = block.region.continuing
+                yield nil
+            end
+            case "block" -> do
+                if block.id == continuing[#continuing] then
+                    line("continuing {")
+                    depth += 1
+                end
+                operations(block)
+                yield nil
+            end
+            case "edge" -> edgeCopies(edge)
+            case "exit" -> do
+                line("if (!" .. value(block.term.value) .. ") {")
+                depth += 1
+                edgeCopies(edge)
+                line("break;")
+                depth -= 1
+                line("}")
+                yield nil
+            end
+            case "endloop" -> do
+                continuing[#continuing] = nil
+                depth -= 1
+                line("}")
+                depth -= 1
+                line("}")
+                yield nil
+            end
+            case "if" -> do
+                line("if (" .. value(block.term.value) .. ") {")
+                depth += 1
+                yield nil
+            end
+            case "else" -> do
+                depth -= 1
+                line("} else {")
+                depth += 1
+                yield nil
+            end
+            case "endif" -> do
+                depth -= 1
+                line("}")
+                yield nil
+            end
+            case "return" -> line("return;")
+            case "break" -> line("break;")
+            case "continue" -> line("continue;")
+            else -> error("unexpected GPU region event " .. event, 0)
+        end
+    end)
+    depth -= 1
+    line("}")
+
+    return table.concat(
+        source
+    ), {
+        readonly = inputs,
+        writable = outputs,
+        uniforms = uniforms,
+        uniformBytes = uniformBytes,
+        countBinding = g.gpu.countBinding,
+    }
+end

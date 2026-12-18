@@ -25,7 +25,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `gpu-map-kernels` Emit GPU map kernels from the core lowering (**PHASE**)
+- [x] `gpu-map-kernels` Emit GPU map kernels from the core lowering (**PHASE**)
   - The kernel emitter deleted with the legacy lowerer (`compiler/gpu/`, `vm/kernels.nupp`) is rebuilt as a WGSL emitter over the evaluator's graph of a map kernel, and no path builds a kernel from `functiongraph`.
   - The emitter emits WGSL only. SPIR-V stays an intake format for modules a user supplies, and nothing emits it.
   - The emitter reads the evaluator's graph before the graph stage and before `vectorize`, so no pass of either has rewritten it.
