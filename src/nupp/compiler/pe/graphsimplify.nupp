@@ -10,7 +10,6 @@ local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 local graphcommon = require("nupp.compiler.pe.graphcommon")
 local graphrules = require("nupp.compiler.pe.graphrules")
 
-local PARAMS: integer = graphcommon.PARAMS
 local PURE: {[string]: boolean} = graphcommon.PURE
 local READS: {[string]: boolean} = graphcommon.READS
 local LITERAL_KINDS: {[string]: boolean} = graphcommon.LITERAL_KINDS
@@ -64,9 +63,9 @@ export function merge(g: any): integer
             end
 
             for at, op in ipairs(b.op) do
-                append(a, op, b.dst[at], mapped(op, b.args[at], map))
+                append(a, op, b.dst[at], mapped(op, b.args[at], map), b.pos[at])
             end
-            a.term = copiedTerm(b.term, map)
+            a.term = b.term.kind == "nativeFail" and b.term or copiedTerm(b.term, map)
             gone[e.target] = true
         end
     end
@@ -228,9 +227,9 @@ export function thread(g: any, analyses: any): integer
                 local wanted: {any} = {}
                 local can = true
                 for i, v in ipairs(to.args) do
-                    if passed[v] ~= nil or v <= PARAMS then
+                    if passed[v] ~= nil or v <= g.nparams then
                         wanted[i] = {value = passed[v] or v}
-                    elseif known(lat[v]) ~= nil then
+                    elseif known(lat[v]) ~= nil and LITERAL_KINDS[g.exactTypes[v]] then
                         wanted[i] = {k = known(lat[v]), kind = g.exactTypes[v]}
                     else
                         can = false
@@ -240,7 +239,7 @@ export function thread(g: any, analyses: any): integer
                     -- The edge needs what the target computes: it gets a
                     -- copy of the target that goes the one way, and holds
                     -- as literals the parameters the edge decides.
-                    if copies < THREAD_COPIES and #target.op <= THREAD_SIZE then
+                    if g.nativePhysical == nil and copies < THREAD_COPIES and #target.op <= THREAD_SIZE then
                         local nb = graph.block(g)
                         local ids: any = {}
 
@@ -349,13 +348,13 @@ export function parameters(g: any): integer
                 end
                 local key = table.concat(parts, ",")
                 local twin: integer? = incoming[bi] ~= nil and twins[key] or nil
-                if twin ~= nil and not (trivial and only ~= nil and (only as integer) <= PARAMS) then
+                if twin ~= nil and not (trivial and only ~= nil and (only as integer) <= g.nparams) then
                     trivial, only = true, twin
                 end
                 -- A block reads another's value only as a parameter, so only
                 -- a parameter of the function, or of the block, stands in
                 -- for one.
-                if trivial and only ~= nil and ((only as integer) <= PARAMS or only == twin) then
+                if trivial and only ~= nil and ((only as integer) <= g.nparams or only == twin) then
                     alias[param] = only
                     table.remove(b.params, p)
                     for _, e in ipairs(incoming[bi]) do
@@ -438,7 +437,7 @@ export function literals(g: any): integer
                     end
                 end
             end
-            if same and source ~= nil and g.exactTypes[param] ~= nil then
+            if same and source ~= nil and LITERAL_KINDS[g.exactTypes[param]] then
                 table.remove(b.params, p)
                 for _, from in ipairs(incoming[bi]) do
                     table.remove(from.edge.args, p)
@@ -538,7 +537,7 @@ export function prune(g: any, analyses: any): integer
         for at, op in ipairs(b.op) do
             if not PURE[op] or live[b.dst[at]] then
                 local n = #ops + 1
-                ops[n], dsts[n], argss[n], poss[n], certs[n] = op, b.dst[at], b.args[at], 0, 0
+                ops[n], dsts[n], argss[n], poss[n], certs[n] = op, b.dst[at], b.args[at], b.pos[at], b.cert[at]
             end
         end
         changes = changes + #b.op - #ops
@@ -572,7 +571,7 @@ local function origins(g: any, cfg: any): any
                         local v: integer = from.edge.args[p]
                         local d = defs[v]
                         local o: integer? = v
-                        if v > PARAMS and d ~= nil and d.param ~= nil then
+                        if v > g.nparams and d ~= nil and d.param ~= nil then
                             o = origin[v]
                         end
                         if o ~= nil and o ~= param then
@@ -608,7 +607,7 @@ local function numbering(g: any, cfg: any): any
             if o == nil or o == param then
                 vn[param] = param
             else
-                vn[param] = (o as integer) <= PARAMS and o or vn[o] or param
+                vn[param] = (o as integer) <= g.nparams and o or vn[o] or param
             end
         end
         for at, op in ipairs(b.op) do
@@ -622,7 +621,7 @@ local function numbering(g: any, cfg: any): any
                     for i, a in ipairs(b.args[at]) do
                         plain = plain and type(a) ~= "table"
                         if type(a) == "number" and valueOperand(sig, i) then
-                            parts[#parts + 1] = "v" .. tostring(a <= PARAMS and a or vn[a] or a)
+                            parts[#parts + 1] = "v" .. tostring(a <= g.nparams and a or vn[a] or a)
                         else
                             parts[#parts + 1] = tostring(a)
                         end

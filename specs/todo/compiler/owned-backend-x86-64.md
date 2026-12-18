@@ -17,7 +17,7 @@ of a graph that clang compiles is `cemit.handlergraph` until
 phase needs no other spec, and every later measurement against clang uses
 its tool.
 
-`owned-x86-64` waits on the [graph stage](graph-stage.md#design): E4 ends
+`owned-x86-64` waits on the [graph stage](../../done/compiler/graph-stage.md#design): E4 ends
 when the compiled tier's tests pass on x86-64, and the backend's
 [risks](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#risks) put the proof that compiled code pays before it.
 

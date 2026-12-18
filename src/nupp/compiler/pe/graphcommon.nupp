@@ -85,9 +85,9 @@ end
 --- The kinds a literal is written in.
 export const LITERAL_KINDS: {[string]: boolean} = {uint64 = true, int64 = true, boolean = true}
 
-export function append(b: any, op: string, dst: integer, args: any): nil
+export function append(b: any, op: string, dst: integer, args: any, pos: integer?): nil
     local at = #b.op + 1
-    b.op[at], b.dst[at], b.args[at], b.pos[at], b.cert[at] = op, dst, args, 0, 0
+    b.op[at], b.dst[at], b.args[at], b.pos[at], b.cert[at] = op, dst, args, pos or 0, 0
 end
 
 export function constantText(value: integer, kind: string): string
@@ -208,11 +208,9 @@ end
 --- (`copiedTerm`).
 export function copyInto(b: any, nb: any, map: any, to: any?): nil
     for at, op in ipairs(b.op) do
-        append(nb, op, b.dst[at] ~= 0 and map(b.dst[at]) or 0, mapped(op, b.args[at], map))
+        append(nb, op, b.dst[at] ~= 0 and map(b.dst[at]) or 0, mapped(op, b.args[at], map), b.pos[at])
     end
-    local term = copiedTerm(b.term, map, to)
-    term.pos = 0
-    nb.term = term
+    nb.term = copiedTerm(b.term, map, to)
 end
 
 --- Takes out of block `b` each instruction `gone` holds.

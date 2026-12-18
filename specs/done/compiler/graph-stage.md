@@ -47,14 +47,14 @@ graph TD
 
 ## Tasks
 
-- [ ] `graph-stage` Compile a guest function through the graph stage and the owned backend (**PHASE**)
+- [x] `graph-stage` Compile a guest function through the graph stage and the owned backend (**PHASE**)
   - [x] `pe-tier-experiments-start` Confirm the tier experiments may start (**MANUAL**)
     - A person ticks this task on the phase PR once the owner lets the tier experiments start.
-  - [ ] `graph-specializer` Specialize native graphs
+  - [x] `graph-specializer` Specialize native graphs
     - Folding, branch pruning, inlining of known callees and promotion of frame window slots run over native graphs through the builder, the policy and the specialization cache, and every output passes `graph.verify`.
     - Derived handlers and runtime functions lowered through the owned backend on ARM64 go through it first, agree with the generated-C runtime on the full suite, and no handler compiles to more instructions than before.
     - `s0/inline.nupp` is deleted.
-  - [ ] `graph-function-compile` Compile a guest function from its bytecode
+  - [x] `graph-function-compile` Compile a guest function from its bytecode
     - A function's handler graphs are specialized on its instructions and composed into one native graph with a safepoint wherever the interpreter charges and the frame window written back at each exit.
     - The scalar corpus and generated programs agree with the interpreter, with an exit forced at every instruction boundary in turn.
     - On `bench/vm/workloads.bench.nupp` the compiled code is faster than the interpreter, by the paired `--against` protocol, and `bench/jit/results.md` records compile time per instruction by pass.

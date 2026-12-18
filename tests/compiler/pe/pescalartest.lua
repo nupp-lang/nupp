@@ -18,6 +18,7 @@ local M = {}
 
 local CORPUS = paths.tests .. "/compiler/pe/corpus/"
 local baseline = dofile(CORPUS .. "spikebaseline.lua")
+local samples = dofile(CORPUS .. "scalarsamples.lua")
 local env = environment.new(paths.root)
 local MAX, MIN = math.maxinteger, math.mininteger
 local TWO53 = 9007199254740992
@@ -29,24 +30,17 @@ local function source(path)
     return text
 end
 
--- A corpus file checked and desugared, and every top-level local function
--- with its checked parameter kinds.
+-- A corpus file checked and desugared, with its functions in source order.
 local function load(file, name)
     local parsed = parser.parse(source(CORPUS .. file), name .. ".nupp")
     test.eq(#parsed.errors, 0, file .. " syntax")
     for _, diagnostic in ipairs(checker.check(parsed, name .. ".nupp", env)) do
         test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
     end
-    local scope = {functions = {}}
     local order = {}
     for _, block in ipairs(parsed.root.blocks) do
         for _, stat in ipairs(block.stats) do
             if stat.kind == "localFuncStmt" then
-                local body, kinds = stat.body, {}
-                for i, param in ipairs(body.params) do
-                    kinds[i] = param.type.resolvedType.tag
-                end
-                scope.functions[stat.name.text] = {paramKinds = kinds}
                 order[#order + 1] = stat.name.text
             end
         end
@@ -55,7 +49,6 @@ local function load(file, name)
     return {
         parsed = parsed,
         core = coreform.desugar(parsed.root, name .. ".nupp"),
-        scope = scope,
         order = order,
         options = {module = name, path = name .. ".nupp"}
     }
@@ -109,56 +102,6 @@ end
 local evaluator, evaluatorRefused = evaluated(scalar)
 
 -- The spike's samples and its adjustments that keep loops finite.
-local SPIKE_SAMPLES = {{6, 7, 1, 2}, {0, 3, 3, 5}, {-4, 2, 9, 1}, {12, 18, 2, 7}, {100, 4, 1, 3}, {21, 14, 3, 0}}
-
-local function spikeInputs(corpus, name, sample)
-    local fn = corpus.scope.functions[name]
-    local args = {}
-    for i, kind in ipairs(fn.paramKinds) do
-        args[i] = sample[i]
-        if kind == "boolean" then
-            args[i] = sample[i] % 2 == 0
-        end
-    end
-    if name == "gcd" then
-        args[1], args[2] = math.abs(args[1]) + 1, math.abs(args[2]) + 1
-    elseif name == "mul" or name == "sumTo" then
-        args[#args] = math.abs(args[#args]) % 20
-    elseif name == "countIn" or name == "fib" then
-        args[1] = math.abs(args[1]) % 16
-    end
-
-    return args
-end
-
--- Inputs for the corpus functions the spike did not have.
-local SAMPLES = {
-    countdown = {{10, 1}, {10, 3}, {0, 1}, {7, 7}},
-    pairsBelow = {{0}, {10}, {30}},
-    nearTop = {{0}, {3}},
-    nearBottom = {{0, 1}, {10, 3}, {10, 4}, {5, 6}},
-    quarters = {{0}, {1}, {4}},
-    collatz = {{1}, {6}, {27}},
-    fibPair = {{0}, {1}, {20}, {93}},
-    upTo = {{3, 1}, {3, 3}},
-    iterate = {{0}, {1}, {12}},
-    listed = {{2, 3}, {-1, 5}, {0, 0}},
-    tally = {{0, 1}, {5, 2}, {9, -3}},
-    textual = {{0}, {2}, {5}}
-}
-
-local function samplesFor(corpus, name)
-    if baseline.functions[name] then
-        local out = {}
-        for i, sample in ipairs(SPIKE_SAMPLES) do
-            out[i] = spikeInputs(corpus, name, sample)
-        end
-        return out
-    end
-
-    return assert(corpus.samples and corpus.samples[name] or SAMPLES[name], "no samples for " .. name)
-end
-
 -- Runs `g` on every input beside interpretation; answers the instructions run.
 local function agrees(label, corpus, g, name, inputs, known, graphs)
     local ran = 0
@@ -219,7 +162,7 @@ function M.everyScalarFunctionAgreesWithInterpretation()
             test(evaluatorRefused[name]:find(want, 1, true), name .. ": " .. tostring(evaluatorRefused[name]))
         else
             test(evaluatorRefused[name] == nil, name .. ": " .. tostring(evaluatorRefused[name]))
-            local inputs = samplesFor(scalar, name)
+            local inputs = assert(samples[name], "no samples for " .. name)
             local ran = agrees("evaluator", scalar, evaluator[name], name, inputs, nil, evaluator)
             local ops, blocks = size(evaluator[name])
             measured[name] = {ops = ops, blocks = blocks, ran = ran}
@@ -324,7 +267,7 @@ function M.spikeSpecializationsAgreeWithInterpretation()
             rows[#rows + 1] = string.format("%-20s interpreted -> %s", label, tostring(result.values[1]))
         else
             graph.verify(result.graph)
-            local ran = agrees("specialized", scalar, result.graph, name, samplesFor(scalar, name), known, evaluator)
+            local ran = agrees("specialized", scalar, result.graph, name, assert(samples[name]), known, evaluator)
             local ops, blocks = size(result.graph)
             rows[
                 #rows + 1

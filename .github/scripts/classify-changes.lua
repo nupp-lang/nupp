@@ -241,6 +241,8 @@ local rules = {
     {"^src/nupp/runtime/core/compiledcode%.nupp$", {"measurement"}},
     {"^tests/compiler/pe/petieruptest%.lua$", {"measurement"}},
     {"^tests/compiler/pe/tierup/", {"measurement"}},
+    {"^tests/compiler/pe/corpus/scalar%.nupp$", {"measurement"}},
+    {"^tests/compiler/pe/corpus/scalarsamples%.lua$", {"measurement"}},
     {"^tests/stdlib/serde/json/jsonfuseddifferentialtest%.lua$", {"tests", "aot"}},
     {"^tests/integration/simd/", {"tests", "aot"}},
     {"^tests/integration/acceptance/", {"tests"}},
@@ -586,6 +588,7 @@ classifier.buildsFor = {
 --- trunk. `selection.builds` names the platforms whose compiler build saves
 --- the trunk's compiler, its pieces and the legs' caches.
 classifier.queueCoveredJobs = {["fast-checks"] = true, fixpoint = true}
+
 function classifier.forQueueCovered(selection)
     selection.builds = {}
     for _, platform in ipairs({"linux", "windows"}) do
