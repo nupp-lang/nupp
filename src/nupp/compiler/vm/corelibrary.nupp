@@ -1111,7 +1111,7 @@ local elementrows: {Element} = {
     {name = "INT64", module = "corestorage", element = "int64", kind = 8},
     {name = "FLOAT32", module = "corestorage", element = "float32", kind = 9},
     {name = "FLOAT64", module = "corestorage", element = "float64", kind = 10},
-    -- Booleans pack in a table's array part only.
+    -- Packed table booleans use bits. Scalar storage uses one byte per value.
     {name = "PACKED_BOOLEAN", module = "coretables", element = "boolean", kind = 11}
 }
 

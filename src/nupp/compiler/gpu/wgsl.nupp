@@ -61,10 +61,11 @@ export function emit(g: any, entrypoint: string): (string, any)
         for _, item in ipairs(list) do
             buffers[#buffers + 1] = item
             local access = item.writable and "read_write" or "read"
+            local stored = item.element.kind == "boolean" and item.writable and "atomic<u32>" or item.element.storage
             line(
                 (
                     "@group(0) @binding(%d) var<storage, %s> %s: array<%s>;"
-                ):format(#buffers - 1, access, name("storage", item.index), item.element.storage)
+                ):format(#buffers - 1, access, name("storage", item.index), stored)
             )
         end
     end
@@ -119,8 +120,14 @@ export function emit(g: any, entrypoint: string): (string, any)
         end
     end
 
-    local function address(buffer: integer, cursor: integer): string
-        return name("storage", buffer) .. "[uniforms." .. name("offset", buffer) .. " + (" .. value(cursor) .. " - 1u)]"
+    local function address(buffer: integer, cursor: integer): (string, string?)
+        local index = "uniforms." .. name("offset", buffer) .. " + (" .. value(cursor) .. " - 1u)"
+        local storageName = name("storage", buffer)
+        if g.gpu.bindings[buffer].element.kind == "boolean" then
+            return storageName .. "[(" .. index .. ") / 4u]", "((" .. index .. ") % 4u) * 8u"
+        end
+
+        return storageName .. "[" .. index .. "]", nil
     end
 
     local function operations(block: any): nil
@@ -139,13 +146,24 @@ export function emit(g: any, entrypoint: string): (string, any)
             elseif op == "GpuLength" then
                 expression = "uniforms." .. name("count", a[1])
             elseif op == "GpuRead" then
-                expression = fromStorage(address(a[1], a[2]), kind)
-            elseif op == "GpuWrite" then
-                local stored = value(a[3])
-                if g.exactTypes[a[3]] == "boolean" then
-                    stored = "select(0u, 1u, " .. stored .. ")"
+                local cell, shift = address(a[1], a[2])
+                if shift ~= nil then
+                    local word = g.gpu.bindings[a[1]].writable and "atomicLoad(&" .. cell .. ")" or cell
+                    expression = "((" .. word .. " >> (" .. shift .. ")) & 0xffu) != 0u"
+                else
+                    expression = cell
                 end
-                line(address(a[1], a[2]) .. " = " .. stored .. ";")
+            elseif op == "GpuWrite" then
+                local cell, shift = address(a[1], a[2])
+                local stored = value(a[3])
+                if shift ~= nil then
+                    -- Each invocation owns one byte. Atomic masks preserve the
+                    -- other invocations' bytes in the same storage word.
+                    line("atomicAnd(&" .. cell .. ", ~(0xffu << (" .. shift .. ")));")
+                    line("atomicOr(&" .. cell .. ", select(0u, 1u, " .. stored .. ") << (" .. shift .. "));")
+                else
+                    line(cell .. " = " .. stored .. ";")
+                end
             elseif op == "GpuBinary" or op == "GpuCompare" or op == "NativeICmp" or op == "NativeFCmp" then
                 expression = value(a[1]) .. " " .. (OPERATORS[a[3]] or a[3]) .. " " .. value(a[2])
             elseif op == "GpuUnary" then

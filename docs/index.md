@@ -119,8 +119,8 @@ and the [standard library](learn/runtime/data/standard-library.md).
 
 `@aot` holds a function to a checked subset with stable numeric meaning, and
 `nupp.simd` writes a loop in CPU vector lanes with its species, masks, and tail
-stated. `target = "gpu"` checks a function as a typed resident-buffer kernel;
-the VM has no GPU provider yet, so no device runs one.
+stated. `target = "gpu"` compiles a checked resident-buffer map to WGSL
+for the native WebGPU provider.
 
 ```nupp
 local span = bytes.span

@@ -90,6 +90,8 @@ export const run = run
         {", wide: int64", "", 4, "int64"},
         {", wide: float64", "", 4, "float64"},
         {", tagged: int32 | string", "", 4, "union"},
+        {", value: float32", "if value + 1 > value then output[index] = 7 end", 6, "arithmetic requires binary64"},
+        {", value: float32", "if value == 16777217 then output[index] = 7 end", 6, "requires a binary64 literal"},
         {", value: int32", "local _ = math.abs(value)", 6, "call"},
         {", value: int32", 'if value == 0 then error("authored raise") end', 6, "raise"},
         {"", "local _ = {1, 2, 3}", 6, "allocation"},
@@ -212,9 +214,11 @@ export const run = run
         local shader, layout = wgsl.emit(lower.compile(core, "run"), "main")
         assert(layout.uniformBytes == 20)
         local words = size * stride
-        local bytes = words * 4
-        local inputs = memory.new("uint32_t[?]", words)
-        local output = memory.new("uint32_t[?]", words)
+        local packed = name == "boolean"
+        local bytes = words * (packed and 1 or 4)
+        local storageType = packed and "uint8_t[?]" or "uint32_t[?]"
+        local inputs = memory.new(storageType, words)
+        local output = memory.new(storageType, words)
         for position = 0, words - 1 do
             inputs[position] = initial and initial[position + 1]
                 or storage.decodeUint32(storage.encodeFloat32(position * 0.25 - 0.5))
@@ -244,24 +248,24 @@ export const run = run
     check(device.close(context))
 end
 
-function M.publicContext(open, check)
-    local gpu = require("io.gpu")
+local function publicSpec(element, extra, value, uniforms)
     local internal = require("nupp.gpu.internal")
-    local source = [[module gputestspec
+    local template = [[module gputestspec
 local span = require("bytes.span")
 @aot(target = "gpu")
-local function run(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>, delta: uint32): nil
+local function run(exclusive output: span.WriteSpan<%s>, borrows input: span.Span<%s>%s): nil
     assert(#output == #input)
     for index = 1, #output do
-        output[index] = input[index] + delta
+        output[index] = %s
     end
 end
 export const run = run
 ]]
     local path = "gputestspec.nupp"
-    local core = checked(source, path, "gputestspec")
+    local core = checked(template:format(element, element, extra, value), path, "gputestspec")
     local shader, layout = wgsl.emit(lower.compile(core, "run"), "main")
-    local spec = internal.generated(
+
+    return internal.generated(
         shader,
         "main",
         {2},
@@ -269,8 +273,58 @@ export const run = run
         1,
         layout.uniformBytes,
         limits.PORTABLE_WORKGROUP_THREADS,
-        {{kind = "uint32", word = 1}}
+        uniforms
     )
+end
+
+local function packedBooleans(context, count)
+    local storage = require("nupp.runtime.storage")
+    local witness = cpuModule(
+        [[module gpubooleanwitness
+export const element = ffi.typeof<boolean>()
+]],
+        "gpubooleanwitness.nupp",
+        "gpubooleanwitness"
+    ).element
+    assert(storage.sizeOf(witness) == 1)
+    local size = count + 2
+    local input = context:buffer(witness, size)
+    local output = context:buffer(witness, size)
+    local from = input:subview({1}, {count})
+    local to = output:subview({1}, {count})
+    local data = storage.allocateArray(witness, size)
+    local result = storage.allocateArray(witness, size)
+    for i = 0, size - 1 do
+        data[i] = i % 2 == 0
+        result[i] = true
+    end
+    assert(data[0] == true and data[1] == false, "boolean storage must return booleans")
+    local inBounds, problem = pcall(function()
+        return data[size]
+    end)
+    assert(not inBounds and tostring(problem):find("index out of range", 1, true), tostring(problem))
+    context:upload(input, span.fromcarray(data, size))
+    context:upload(output, span.fromcarray(result, size))
+    local spec = publicSpec("boolean", "", "not input[index]", {})
+    local kernel = spec:compile(context)
+    local binding = kernel:bind(to, from)
+    binding:dispatch()
+    context:download(output, span.writecarray(result, size))
+    assert(result[0] == true and result[size - 1] == true, "packed writes touched a neighboring byte")
+    for i = 1, count do
+        assert(result[i] == not data[i], "packed boolean kernel lane " .. i)
+    end
+    binding:close()
+    kernel:close()
+    to:close()
+    from:close()
+    output:close()
+    input:close()
+end
+
+function M.publicContext(open, check)
+    local gpu = require("io.gpu")
+    local spec = publicSpec("uint32", ", delta: uint32", "input[index] + delta", {{kind = "uint32", word = 1}})
     -- Reuse the suite's adapter-availability policy before opening the public context.
     check(device.close(open()))
     local context = gpu.open()
@@ -295,6 +349,7 @@ export const run = run
     kernel:close()
     output:close()
     input:close()
+    packedBooleans(context, count)
     context:close()
 end
 

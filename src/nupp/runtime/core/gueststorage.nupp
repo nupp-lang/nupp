@@ -43,13 +43,13 @@ local function storageindex(ctx: voidptr, object: uint64, key: uint64): uint64
     return index
 end
 
--- storage[key] for GetIdx: the element, or values.TRUE once an error is
+-- storage[key] for GetIdx: the element, or READ_ERROR once an error is
 -- raised.
 export function storageget(ctx: voidptr, subject: uint64, key: uint64): uint64
     local object = subject & values.PAYLOAD
     local index = storageindex(ctx, object, key)
     if index == NOINDEX then
-        return values.TRUE
+        return corestorage.READ_ERROR
     end
     local kind = corestorage.elementkind(object)
     if corestorage.isblock(kind) then
@@ -118,6 +118,16 @@ local function numberbits(kind: uint64, value: uint64): uint64
     return value
 end
 
+local function booleanbits(ctx: voidptr, value: uint64, argument: uint64): uint64
+    if value == values.TRUE then
+        return 1ULL
+    elseif value ~= values.FALSE then
+        texts.argumentError(ctx, argument, librarytexts.TEXT_BOOLEAN, 0ULL, value)
+    end
+
+    return 0ULL
+end
+
 -- A block (a struct) stored as element `index`: the bytes of `value`, a
 -- block at least as wide, copied over the element's.
 local function storeblock(ctx: voidptr, object: uint64, kind: uint64, index: uint64, value: uint64): uint64
@@ -148,6 +158,8 @@ export function storageset(ctx: voidptr, subject: uint64, key: uint64, value: ui
     local kind = corestorage.elementkind(object)
     if kind == corestorage.POINTER then
         return corestorage.writeelement(object, index, pointerbits(ctx, value))
+    elseif kind == corestorage.BOOLEAN then
+        return corestorage.writeelement(object, index, booleanbits(ctx, value, 3ULL))
     elseif corestorage.isblock(kind) then
         return storeblock(ctx, object, kind, index, value)
     end
@@ -312,6 +324,9 @@ export function storeat(ctx: voidptr, subject: uint64, kind: uint64, offset: uin
     local code = ints.bitsOf(kind)
     if code == corestorage.POINTER then
         corestorage.storeelement(corestorage.UINT64, base, 0ULL, pointerbits(ctx, value))
+        return values.NIL
+    elseif code == corestorage.BOOLEAN then
+        corestorage.storeelement(code, base, 0ULL, booleanbits(ctx, value, 4ULL))
         return values.NIL
     end
     if not isnumber(value) then

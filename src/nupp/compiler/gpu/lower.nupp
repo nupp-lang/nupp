@@ -49,6 +49,9 @@ local function operand(rules: any, x: any, kind: string): integer
         then
             x = rules.typed(integer, kind)
         elseif kind == "float32" then
+            if math.f32.narrow(value) ~= value then
+                return rules.refuse("GPU comparison requires a binary64 literal")
+            end
             x = rules.typed(value, kind)
         end
     end
@@ -81,6 +84,9 @@ local function expression(rules: any, e: any, read: any): any
         local left, right = read(e.lhs), read(e.rhs)
         local compare = RELATIONS[e.op]
         local kind = binaryKind(rules, left, right, not compare and e.type or nil)
+        if not compare and (kind == "float32" or kind == "float64") then
+            return rules.refuse("ordinary floating-point arithmetic requires binary64")
+        end
         return rules.emit(
             compare and "GpuCompare" or "GpuBinary",
             {operand(rules, left, kind), operand(rules, right, kind), e.op},

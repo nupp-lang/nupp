@@ -171,66 +171,18 @@ Code that runs in vector lanes uses `simd`. See
 [simd-programming.md](docs/learn/performance/ahead-of-time/simd-programming.md) for the
 vector loop and scalar continuation patterns.
 
-`target = "gpu"` records a GPU execution family in the verified IR and maps one
-whole-span loop iteration to one GPU invocation. With the native `aot =
-"require"` policy, the compiler emits canonical SPIR-V for the Rust WGPU
-provider and replaces the declaration with a typed kernel specification. Its
-`compile(context)` method owns the shader and entrypoint, `bind(...)` accepts
-resident `io.gpu.Buffer<T>` values in the span parameters' order and types, and
-`dispatch(...)` accepts the scalar parameters and packs their uniform block. The
-kernel returned by `compile` borrows its context, and the binding returned by
-`bind` borrows its kernel; both are closeable.
+`target = "gpu"` marks a complete-span map. A native binary target with
+`aot = "require"` emits WGSL and replaces the export with a typed kernel
+specification. Compile it against an `io.gpu` context, bind its span
+parameters to resident buffers, and pass the scalar uniforms to
+`dispatch`. A target with `aot = "off"` keeps the ordinary CPU function
+value.
 
-`aot = "off"` retains the ordinary function value. WGPU performs platform
-shader translation internally. The VM has no GPU provider yet, so a program
-running on it finds no device.
-
-The GPU subset has two entry shapes. A complete-span map assigns one invocation
-to every element. A structured workgroup entry ends in
-`io.gpu.workgroups(groups, size, controller)`: `controller` allocates statically
-sized scratch with `phases:scratch` and divides execution into immediate
-`phases:run` callbacks. On CPU each callback runs for local indices zero through
-`size - 1` before the next callback begins; on GPU the boundary is a workgroup
-execution-and-memory barrier.
-
-Generated workgroups admit at most 256 lanes and 16 KiB of fixed-width scratch.
-Every scratch write is exactly `shared[localIndex]`, so writes are structurally
-disjoint. A later phase may read an index whose full uint32 range is statically
-proved inside the allocation; a phase may only read the scratch it also writes
-at its own local index. `phases:reducesum(shared)` is the compiler-owned
-exception: it expands into a fixed, left-before-right power-of-two tree whose
-stage order is identical on CPU and GPU. There is no unordered or atomic
-reduction.
-`phases:inclusivescan(values, temporary)` similarly expands into a
-deterministic power-of-two inclusive prefix tree. Both arrays contain one
-`uint32` per lane; the second is compiler-checked ping-pong scratch and the
-result is left in `values`. Stable block compaction can use the resulting
-prefix as each selected lane's destination without atomics.
-
-Both shapes accept any number of proved read and write spans and up to 128 bytes
-of fixed-width scalar uniforms in a local function declaration. Uploads and
-downloads remain explicit, so several generated bindings can share resident
-buffers without an intermediate CPU copy.
-
-`Context:tensor(element, shape)` allocates dense row-major storage.
-`buffer:layout()` returns an element-independent layout.
-`layout:subview`, `layout:transpose`, `layout:broadcast`, and
-`layout:asstrided` construct layouts over existing GPU storage.
-`buffer:view(layout)` applies it while preserving the buffer's element type.
-Each view retains logical dimensions separately from its bounded physical
-extent. Host transfers and dispatch-indexed span accesses require dense layout;
-cursor-indexed kernels may consume other inputs by passing `dimensions()` and
-`strides()` as scalar uniforms. Writable views additionally need disjoint
-coordinates and one complete span extent, so broadcast and overlapping writes
-are refused.
-
-Binary16 and bfloat16 storage conversions are explicit through
-`math.f32.fromF16Bits`, `toF16Bits`, `fromBF16Bits`, and `toBF16Bits`.
-The narrow integer names remain physical span and buffer element types, so a
-kernel can define its own dequantization while accumulation uses explicit
-binary32. These portable paths require no optional device feature. Native half
-arithmetic and cooperative matrix instructions are separate capability-selected
-optimizations rather than silent changes to these operations.
+A map runs from one through the length of a writable span. Compare all
+other span lengths with that length before the loop. An invocation may
+access its own element, and its nested counted loops use signed-int32
+bounds with an implicit step of one. See [GPU compute](docs/learn/performance/ahead-of-time/gpu.md)
+for the supported element types and the native target fields.
 
 ]====],
     [

@@ -15,7 +15,9 @@ return {
                     "counted",
                 },
                 outDir = "build/typed",
-                aot = "require",
+                -- The original spike uses workgroup, reducer, and layout features
+                -- beyond the current WGSL map emitter. Keep its CPU references.
+                aot = "off",
             }
         }
     },

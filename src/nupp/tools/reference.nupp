@@ -2324,39 +2324,24 @@ kernel and writes the species loop, masks, and tail explicitly; a loop without
 those operations is scalar. Its vector and mask values cannot escape the kernel
 and have no boxed Lua representation.
 
-`@aot(target = "gpu")` records a GPU execution family in the verified IR and
-maps one whole-span loop iteration to one GPU invocation. With the native `aot = "require"` policy, the compiler emits
-canonical SPIR-V for the Rust WGPU provider and replaces the declaration with
-a typed kernel specification. Its
-`compile(context)` method owns the shader and entrypoint, `bind(...)` accepts
-resident `io.gpu.Buffer<T>` values in the span parameters' order and types, and
-`dispatch(...)` accepts the scalar parameters and packs their uniform block.
-The kernel returned by `compile` borrows its context, and the binding returned
-by `bind` borrows its kernel; both are closeable. `aot = "off"` retains the
-ordinary function value. WGPU performs platform shader translation. The VM has
-no GPU provider yet, so a program running on it finds no device.
+`@aot(target = "gpu")` marks a complete-span map. A native binary target with
+`aot = "require"` emits WGSL and exports a typed kernel specification.
+`compile(context)` creates a kernel, `bind(...)` takes the resident buffers in
+span-parameter order, and `dispatch(...)` takes the scalar parameters. A
+kernel borrows its context and a binding borrows its kernel. A target with
+`aot = "off"` keeps the ordinary CPU function value.
 
-The current GPU subset is one complete-span map with fixed-width elements, any
-number of proved read and write spans, and up to 128 bytes of fixed-width scalar
-uniforms, written as a local function declaration. Uploads and downloads remain
-explicit, so several generated bindings can share resident buffers without an
-intermediate CPU copy. `Context:tensor(element, shape)` attaches a validated
-one- through four-dimensional dense row-major shape to an allocation.
-`buffer:layout()` returns an element-independent layout.
-`io.gpu.Layout` provides `:subview`, `:transpose`, `:broadcast`, and
-`:asstrided` methods, which check shapes, strides,
-physical extent, density, and write injectivity. `buffer:view(layout)` applies
-it without allocating. Generated bindings add the view offset to proved shader
-indices and use its physical extent for cursor bounds. Host transfers and
-dispatch-indexed spans remain dense; broadcast views are read-only because
-their zero strides alias.
+A map uses one writable span's length as its iteration count. Every other
+span must have its length checked against that span before the loop. Each
+invocation can access only its own element. The GPU accepts `int32`,
+`uint32`, `float32`, `boolean`, and vectors of two, three or four
+`float32` lanes. Within the map, counted loops have signed-int32 bounds
+and an implicit step of one. Scalar arithmetic that requires binary64
+receives a source diagnostic.
 
-A structured kernel calls `io.gpu.workgroups(groups, size, controller)` with
-`groups` written as `u32.div(u32.wrap(#span), size)` and a literal `size` from
-1 through 256. It runs exactly that many groups, floor(`#span` / `size`), on
-the CPU and on the device alike: when the span is not a whole number of groups,
-the elements past the last whole group are not visited, so pad the span to a
-multiple of `size` to cover them.
+Upload and download remain explicit. Bind dense buffers or dense subviews
+to the kernel. See [GPU compute](docs/learn/performance/ahead-of-time/gpu.md)
+for the native target fields and device cost records.
 ]=],
         example = [=[
 local m = {}

@@ -48,8 +48,10 @@ local {
 local limits = require("nupp.gpu.limits")
 local {type Provider} = require("nupp.gpu.contracts")
 local tensorlayout = require("nupp.gpu.layout")
-local operations = require("nupp.gpu.operations")
-local provider: Provider = require("nupp.runtime.bindings.gpu")
+
+local function provider(): Provider
+    return require("nupp.runtime.bindings.gpu")
+end
 
 export type Layout = tensorlayout.Layout
 export const Layout = tensorlayout.Layout
@@ -67,6 +69,7 @@ export function workgroups(groups: uint32, size: uint32, scoped controller: func
     if groupSize < 1 or groupSize > portableworkgroupthreads then
         error("nupp: GPU workgroup size exceeds the portable limit", 2)
     end
+    local operations = require("nupp.gpu.operations")
     local phases = operations.phases(groupSize)
     for groupIndex = 0, (groups as integer) - 1 do
         controller(math.u32.wrap(groupIndex), phases)
@@ -78,10 +81,10 @@ end
 --- `open` raises when none can, so ask this first where a program has another
 --- way to run. Checking availability opens and closes a device.
 export function available(): boolean
-    return provider.available()
+    return provider().available()
 end
 
 --- Opens a compute device through the selected provider.
 export function open(): ApiContext
-    return provider.open()
+    return provider().open()
 end
