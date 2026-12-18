@@ -43,6 +43,6 @@ graph TD
   - `scripts/toolchain.pins` names the clang version the comparison uses, and the measurement refuses to report a clang number from any other version.
   - `pegraphstagetest` compiles its measured loops (`toggle`, `moves`, `branchy`, `sum`, `sums`, `cells` and `wsum`) with that `clang -O2` from the rendering of the same graph the owned backend compiles, without requiring `nupp.compiler.cemit.handlergraph`, and reports owned backend, clang and their ratio for each loop.
   - `docs/evidence/backend-quality/` records each loop through `cemit.handlergraph` and through the rendering in one paired run, and the two clang numbers agree within the run's margin.
-- [ ] `owned-x86-64` Build the x86-64 backend (**PHASE**)
+- [x] `owned-x86-64` Build the x86-64 backend (**PHASE**)
   - Depends on spec: `graph-stage`
   - The owned backend's stage E4 passes on Linux x64 and Windows x64.
