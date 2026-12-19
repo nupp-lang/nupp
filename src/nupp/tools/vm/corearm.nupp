@@ -1,0 +1,54 @@
+module nupp.tools.vm.corearm
+
+local fs = require("nupp.compiler.fs")
+local armruntime = require("nupp.core.armruntime")
+local codec = require("nupp.compiler.project.nativeplaincodec")
+local transport = require("nupp.core.transportbundle")
+
+local function publishFacts(path: string, facts: any): nil
+    local pending = path .. ".tmp"
+    assert(fs.writeFile(pending, codec.encode(facts, true)))
+    assert(os.rename(pending, path))
+end
+
+-- The old seed builds the current compiler first when it lacks this command.
+export function main(argv: {string}): integer
+    if #argv == 1 and argv[1] == "--ready" then
+        return 0
+    end
+    local root = os.getenv("NUPP_COMPILER_ROOT")
+    local target, output, bootstrap = argv[1], argv[2], argv[3]
+    if root == nil or root == "" or not target or not output or #argv > 3 then
+        io.stderr:write("nupp: usage: __core-arm TARGET OUTPUT [BOOTSTRAP_BUNDLE]\n")
+
+        return 2
+    end
+    local ok, problem = pcall(function(): nil
+        local assembly = assert(io.open(fs.join(output, "runtime.s"), "wb"))
+        local factsPath = os.getenv("NUPP_CORE_RUNTIME_FACTS")
+        local count, header = armruntime.emit(
+            root,
+            target,
+            function(text: string): nil
+                assert(assembly:write(text))
+            end,
+            factsPath and function(facts: any): nil
+                publishFacts(factsPath, facts)
+            end or nil
+        )
+        assert(assembly:close())
+        assert(fs.writeFile(fs.join(output, "runtime-layout.h"), header))
+        if bootstrap then
+            local legacy = assert(fs.readFile(bootstrap))
+            assert(fs.writeFile(fs.join(output, "compiler.catalog.bundle"), transport.promoteBootstrap(legacy)))
+        end
+        io.stderr:write(("nupp: selected %d ARM64 runtime functions\n"):format(count))
+    end)
+    if not ok then
+        io.stderr:write("nupp: ", tostring(problem), "\n")
+
+        return 1
+    end
+
+    return 0
+end
