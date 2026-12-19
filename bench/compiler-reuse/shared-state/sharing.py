@@ -488,6 +488,9 @@ class Server:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            # Keep Python's ignored SIGPIPE so a closed socket fails the write
+            # without terminating the server process.
+            restore_signals=False,
         )
         line = self.process.stdout.readline()
         assert line.strip() == "ready", line + self.process.stderr.read()
@@ -498,7 +501,16 @@ class Server:
     def connect(self, framing, identity):
         client = socket_connection(self.socket, framing)
         start = time.monotonic()
-        result = client.request("initialize", {"initializationOptions": {"nuppCompiler": identity}})
+        try:
+            result = client.request("initialize", {"initializationOptions": {"nuppCompiler": identity}})
+        except (OSError, AssertionError) as error:
+            client.sock.close()
+            try:
+                code = self.process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                raise error from None
+            detail = self.process.stderr.read().strip()
+            raise RuntimeError(f"Sharing server exited with status {code}: {detail}") from error
         assert result, "the server refused the client"
         client.connectMs = (time.monotonic() - start) * 1000
         return client
@@ -984,7 +996,8 @@ def summarize_single(rows, work, scenario):
         # retention keeps growing.
         entry["footprintKiB"] = [[r["revision"], r["footprintKiB"]] for r in footprints]
         return entry
-    cycles = [r for r in mine if r.get("kind") == "cycle" and not r["warmup"]]
+    attempts = [r for r in mine if r.get("kind") == "cycle"]
+    cycles = [r for r in attempts if not r["warmup"]]
     server = [r for r in mine if r.get("kind") == "server" and r.get("item") == "request"]
     if not cycles:
         return entry
@@ -994,17 +1007,20 @@ def summarize_single(rows, work, scenario):
             values = [r[role][step] for r in cycles if role in r]
             steps[step] = {"median": statistics.median(values), "p95": p95(values)}
         entry[role] = steps
-    # The agent's connection is the server's second; its requests in order are
-    # the diagnostic, references and artifact of each cycle, warmup included.
-    agent = [r for r in server if r.get("conn") == 2]
-    by_method = {}
-    for record in agent:
-        by_method.setdefault(record["method"], []).append(record["totalMs"])
-    entry["agentServerMs"] = {m: statistics.median(v) for m, v in by_method.items()}
+    # When the server coalesces callers, it logs the dispatch under the
+    # first connection. A shorter series cannot be aligned to agent cycles.
     names = {"textDocument/diagnostic": "diagnosticMs", "textDocument/references": "referencesMs", "nupp/artifact": "artifactMs"}
-    entry["agentTransportMs"] = {
-        names[m]: entry["agent"][names[m]]["median"] - v for m, v in entry["agentServerMs"].items() if m in names
-    }
+    entry["agentServerMs"] = {}
+    entry["agentTransportMs"] = {}
+    entry["agentRequestsWithoutTimings"] = {}
+    for method, step in names.items():
+        server_times = [r["totalMs"] for r in server if r.get("conn") == 2 and r["method"] == method]
+        if len(server_times) != len(attempts):
+            entry["agentRequestsWithoutTimings"][method] = len(attempts) - len(server_times)
+            continue
+        measured = [(r["agent"][step], ms) for r, ms in zip(attempts, server_times) if not r["warmup"]]
+        entry["agentServerMs"][method] = statistics.median(ms for _, ms in measured)
+        entry["agentTransportMs"][step] = statistics.median(elapsed - ms for elapsed, ms in measured)
     return entry
 
 

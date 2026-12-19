@@ -6,7 +6,7 @@ on:
       pairs:
         description: Paired session numbers to run
         type: choice
-        options: [first-pair, remaining-pairs]
+        options: [first-pair, remaining-pairs, stress]
         default: first-pair
       compiler-run:
         description: Earlier run with the compiler package for the same sources
@@ -37,8 +37,9 @@ jobs:
             {include: [
               .workloads[] as $work
               | $work.scenarios[] as $scenario
+              | select($pairs != "stress" or $scenario == "stress")
               | (if $scenario == "stress" or $scenario == "transport" then
-                  select($pairs == "first-pair") | 0
+                  select($pairs != "remaining-pairs") | 0
                 elif $pairs == "first-pair" then 0
                 else range(1; 10)
                 end) as $pair
