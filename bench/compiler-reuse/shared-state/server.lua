@@ -9,6 +9,7 @@ local json = require("serde.json")
 
 local log = assert(io.open(assert(os.getenv("SCS_LOG")), "ab"))
 local stop = assert(os.getenv("SCS_STOP"))
+local eviction = os.getenv("SCS_EVICT") or ""
 local server = shared.new({
     root = assert(os.getenv("SCS_ROOT")),
     listen = {path = assert(os.getenv("SCS_SOCKET"))},
@@ -38,6 +39,13 @@ while true do
             log:flush()
         end
         if idle % 4 == 0 then
+            local request = eviction ~= "" and io.open(eviction, "rb")
+            if request then
+                request:close()
+                server.evict()
+                collectgarbage("collect")
+                assert(os.remove(eviction))
+            end
             local file = io.open(stop, "rb")
             if file then
                 file:close()

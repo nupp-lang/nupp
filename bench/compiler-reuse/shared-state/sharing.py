@@ -38,11 +38,9 @@ between pairs; `--only WORKLOAD:SCENARIO:PAIR` runs one of them.
 
 import hashlib
 import json
-import math
 import os
 import random
 import socket
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -462,12 +460,13 @@ class Sampler(threading.Thread):
 class Server:
     """The pilot's server as a process of its own."""
 
-    def __init__(self, work, out, identity, label):
+    def __init__(self, work, out, identity, label, *, measure_eviction=False):
         # A socket path is limited to about a hundred bytes, so the socket
         # lives in a short directory of its own, readable by this user only.
         self.dir = Path(tempfile.mkdtemp(prefix="scs-"))
         self.socket = str(self.dir / "server.sock")
         self.stop = self.dir / "stop"
+        self.eviction = self.dir / "evict" if measure_eviction else None
         self.log = out / "server-logs" / (label + ".jsonl")
         self.log.parent.mkdir(exist_ok=True)
         for path in (Path(self.socket), self.stop, self.log):
@@ -484,6 +483,7 @@ class Server:
                 SCS_SOCKET=self.socket,
                 SCS_LOG=str(self.log),
                 SCS_STOP=str(self.stop),
+                SCS_EVICT=str(self.eviction) if self.eviction else "",
             ),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -526,6 +526,16 @@ class Server:
         window = [s for s in status if s["at"] >= status[-1]["at"] - seconds * 1000]
         first, last = window[0], window[-1]
         return (last["cpu"] - first["cpu"]) * 1000 / (last["at"] - first["at"]) * 100
+
+    def evict(self):
+        assert self.eviction is not None
+        start = time.monotonic()
+        self.eviction.touch()
+        while self.eviction.exists():
+            assert self.process.poll() is None, "server stopped before eviction"
+            assert time.monotonic() - start < 600, "server did not acknowledge eviction"
+            time.sleep(0.05)
+        return (time.monotonic() - start) * 1000
 
     def close(self):
         self.stop.write_text("")
@@ -828,12 +838,12 @@ def stress_session(samples, work, base, texts, path, identity, out, label, sessi
     absolute = Path(root(work)) / work["file"]
     document = {"uri": uri_of(absolute)}
     position = {"line": work["line"] - 1, "character": work["column"] - 1}
-    server = Server(work, out, identity, label)
+    server = Server(work, out, identity, label, measure_eviction=True)
     client = server.connect("lines", identity)
     for revision in range(1, config["stressRevisions"] + 1):
         start = time.monotonic()
         path.write_text(texts[revision % 2])
-        client.request("textDocument/diagnostic", {"textDocument": document})
+        diagnostics = client.request("textDocument/diagnostic", {"textDocument": document})["items"]
         if revision % 10 == 0:
             client.request("textDocument/references", {"textDocument": document, "position": position})
             client.request("nupp/artifact", {"textDocument": document, "kind": "bytecode"})
@@ -853,6 +863,13 @@ def stress_session(samples, work, base, texts, path, identity, out, label, sessi
     client.sock.close()
     time.sleep(5)
     session["quiescentFootprintKiB"], session["peakFootprintKiB"] = footprint(server.pid)
+    session["evictionMs"] = server.evict()
+    session["postEvictionFootprintKiB"], _ = footprint(server.pid)
+    start = time.monotonic()
+    client = server.connect("lines", identity)
+    assert client.request("textDocument/diagnostic", {"textDocument": document})["items"] == diagnostics
+    session["evictionRecoveryMs"] = (time.monotonic() - start) * 1000
+    client.sock.close()
     usage_ = server.close()
     session.update(serverCpu=usage_["cpu"], serverRss=usage_["rss"])
 
@@ -962,171 +979,6 @@ def run_pair(samples, work, scenario, pair, routes):
     path.write_text(texts[0])
 
 
-# ---------------------------------------------------------------------------
-# Summary
-# ---------------------------------------------------------------------------
-
-
-def bootstrap(per_session, statistic, draws=10000, seed=7):
-    """95% bootstrap interval of `statistic` over sessions resampled whole."""
-    rng = random.Random(seed)
-    values = []
-    for _ in range(draws):
-        values.append(statistic([rng.choice(per_session) for _ in per_session]))
-    values.sort()
-    return {"low": values[int(0.025 * draws)], "high": values[int(0.975 * draws) - 1]}
-
-
-def p95(values):
-    ordered = sorted(values)
-    return ordered[math.ceil(0.95 * len(ordered)) - 1]
-
-
-def summarize_single(rows, work, scenario):
-    mine = [r for r in rows if r.get("workload") == work["name"] and r.get("scenario") == scenario]
-    entry = {"workload": work["name"], "scenario": scenario}
-    if scenario == "stress":
-        stress = [r for r in mine if r.get("kind") == "stress"]
-        if not stress:
-            return entry
-        footprints = [r for r in stress if "footprintKiB" in r]
-        entry["revisions"] = len(stress)
-        entry["revisionMs"] = {"median": statistics.median(r["ms"] for r in stress), "p95": p95([r["ms"] for r in stress])}
-        # Footprint every 50 revisions: the first and last tenth say whether
-        # retention keeps growing.
-        entry["footprintKiB"] = [[r["revision"], r["footprintKiB"]] for r in footprints]
-        return entry
-    attempts = [r for r in mine if r.get("kind") == "cycle"]
-    cycles = [r for r in attempts if not r["warmup"]]
-    server = [r for r in mine if r.get("kind") == "server" and r.get("item") == "request"]
-    if not cycles:
-        return entry
-    for role in ("editor", "agent", "cli"):
-        steps = {}
-        for step in cycles[0].get(role, {}):
-            values = [r[role][step] for r in cycles if role in r]
-            steps[step] = {"median": statistics.median(values), "p95": p95(values)}
-        entry[role] = steps
-    # When the server coalesces callers, it logs the dispatch under the
-    # first connection. A shorter series cannot be aligned to agent cycles.
-    names = {"textDocument/diagnostic": "diagnosticMs", "textDocument/references": "referencesMs", "nupp/artifact": "artifactMs"}
-    entry["agentServerMs"] = {}
-    entry["agentTransportMs"] = {}
-    entry["agentRequestsWithoutTimings"] = {}
-    for method, step in names.items():
-        server_times = [r["totalMs"] for r in server if r.get("conn") == 2 and r["method"] == method]
-        if len(server_times) != len(attempts):
-            entry["agentRequestsWithoutTimings"][method] = len(attempts) - len(server_times)
-            continue
-        measured = [(r["agent"][step], ms) for r, ms in zip(attempts, server_times) if not r["warmup"]]
-        entry["agentServerMs"][method] = statistics.median(ms for _, ms in measured)
-        entry["agentTransportMs"][step] = statistics.median(elapsed - ms for elapsed, ms in measured)
-    return entry
-
-
-def last_attempts(rows):
-    """The rows with only the last attempt of each session's cycles.
-
-    A run stopped inside a session leaves that session's first cycles behind
-    and no session line; the resumed run measures the session again from
-    cycle 1. Only the cycles after a session's last cycle 1 are its own.
-    """
-    starts = {}
-    for index, r in enumerate(rows):
-        if r.get("kind") == "cycle" and r.get("cycle") == 1:
-            starts[(r.get("workload"), r.get("scenario"), r.get("route"), r.get("pair"))] = index
-    kept = []
-    for index, r in enumerate(rows):
-        key = (r.get("workload"), r.get("scenario"), r.get("route"), r.get("pair"))
-        if r.get("kind") == "cycle" and index < starts.get(key, 0):
-            continue
-        kept.append(r)
-    return kept
-
-
-def summarize(rows):
-    rows = last_attempts(rows)
-    finished = {tuple(r["key"]) for r in rows if r.get("kind") == "session"}
-    results = []
-    for work in config["workloads"]:
-        for scenario in work["scenarios"]:
-            if scenario in SINGLE:
-                results.append(summarize_single(rows, work, scenario))
-                continue
-            routes = ROUTES[scenario]
-            entry = {"workload": work["name"], "scenario": scenario, "routes": {}}
-            measured = [
-                r
-                for r in rows
-                if r.get("workload") == work["name"]
-                and r.get("scenario") == scenario
-                and r.get("kind") == "cycle"
-                and not r["warmup"]
-                and (work["name"], scenario, r["route"], r["pair"]) in finished
-            ]
-            pairs = sorted({r["pair"] for r in measured})
-            for route in routes:
-                mine = [r for r in measured if r["route"] == route]
-                if not mine:
-                    continue
-                by_pair = {p: [r["totalMs"] for r in mine if r["pair"] == p] for p in pairs}
-                medians = [statistics.median(v) for v in by_pair.values() if v]
-                entry["routes"][route] = {
-                    "sessions": len(medians),
-                    "samples": len(mine),
-                    "loopMs": statistics.median(medians),
-                    "loopMsInterval": bootstrap(medians, statistics.median),
-                    "p95Ms": p95([r["totalMs"] for r in mine]),
-                    "steps": {
-                        step: statistics.median(r[step] for r in mine)
-                        for step in ("checkMs", "referencesMs", "artifactMs")
-                        if step in mine[0]
-                    },
-                }
-                for field in ("editorDiagnosticsMs", "editorReferencesMs", "cancelMs"):
-                    if field in mine[0]:
-                        entry["routes"][route][field] = {
-                            "median": statistics.median(r[field] for r in mine),
-                            "p95": p95([r[field] for r in mine]),
-                        }
-            baseline = routes[0]
-            for route in routes[1:]:
-                paired = []
-                for p in pairs:
-                    a = [r["totalMs"] for r in measured if r["route"] == baseline and r["pair"] == p]
-                    b = [r["totalMs"] for r in measured if r["route"] == route and r["pair"] == p]
-                    if a and b:
-                        paired.append((statistics.median(a), statistics.median(b)))
-                if not paired:
-                    continue
-                ratio = lambda s: statistics.median(a / b for a, b in s)
-                saving = lambda s: statistics.median(a - b for a, b in s)
-                entry["routes"][route]["speedup"] = dict(median=ratio(paired), **bootstrap(paired, ratio))
-                entry["routes"][route]["savingMs"] = dict(median=saving(paired), **bootstrap(paired, saving))
-            agree = {}
-            for variant in sorted({r["variant"] for r in measured}, key=str):
-                seen = {}
-                for route in routes:
-                    seen[route] = sorted(
-                        {
-                            json.dumps([r.get("diagnostics"), r.get("references"), r.get("artifactDigest")])
-                            for r in measured
-                            if r["route"] == route and r["variant"] == variant
-                        }
-                    )
-                if any(seen.values()):
-                    agree[str(variant)] = seen
-            entry["answers"] = agree
-            results.append(entry)
-    sessions = [r for r in rows if r.get("kind") == "session"]
-    launch = {}
-    for r in rows:
-        if r.get("kind") == "launch":
-            launch.setdefault(r["workload"], []).append(r["ms"])
-    launchMs = {w: {"median": statistics.median(v), "samples": len(v)} for w, v in launch.items()}
-    return {"config": config, "results": results, "launchMs": launchMs, "sessions": sessions}
-
-
 if __name__ == "__main__":
     config = json.loads(Path(sys.argv[1]).read_text())
     out = Path(sys.argv[2]).resolve()
@@ -1134,7 +986,9 @@ if __name__ == "__main__":
     args = sys.argv[3:]
     samples = Samples(out)
     if args == ["--summarize"]:
-        summary = summarize(samples.rows)
+        from sharing_summary import summarize
+
+        summary = summarize(samples.rows, config, ROUTES, SINGLE)
         (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
         print(json.dumps(summary["results"], indent=2))
         sys.exit(0)
