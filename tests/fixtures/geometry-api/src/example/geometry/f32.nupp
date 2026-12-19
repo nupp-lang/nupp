@@ -1,4 +1,4 @@
-module math.geometry.f32
+module example.geometry.f32
 
 -- The f32 family of the proposed `math.geometry` API: the same types as the
 -- f64 family over binary32 fields, with every arithmetic step rounded to
@@ -7,7 +7,7 @@ module math.geometry.f32
 -- follows the f64 family's names, alias rules and conventions; this example
 -- shows the vector row and the conversions between families.
 
-const f64 = require("math.geometry.f64")
+const f64 = require("example.geometry.f64")
 
 export struct Vec2
     x: float32
