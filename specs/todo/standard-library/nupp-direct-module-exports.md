@@ -64,19 +64,19 @@ graph TD
 
 ## Tasks
 
-- [ ] `direct-export-groundwork` Prepare the converter and inventory and convert record containers (**PHASE**)
-  - [ ] `direct-export-preparation` Prepare converter and inventory independently (**PARALLEL**)
-    - [ ] `direct-export-tooling` Improve the converter and preserve binding identity
-      - [ ] `direct-export-converter` Improve the shared direct-export converter
+- [x] `direct-export-groundwork` Prepare the converter and inventory and convert record containers (**PHASE**)
+  - [x] `direct-export-preparation` Prepare converter and inventory independently (**PARALLEL**)
+    - [x] `direct-export-tooling` Improve the converter and preserve binding identity
+      - [x] `direct-export-converter` Improve the shared direct-export converter
         - Use the same transformation in the LSP action and repository tool. Cover cases that actually remain in the current inventory.
-      - [ ] `direct-export-binding-identity` Preserve binding identity across direct export conversion
+      - [x] `direct-export-binding-identity` Preserve binding identity across direct export conversion
         - Check recursive functions, nested and generic scopes, captured values and private collisions. Return a precise refusal when identity cannot be preserved.
-    - [ ] `direct-export-value-inventory` Refresh and classify the export inventory
-      - [ ] `direct-export-ledger` Refresh and reconcile the export ledger
+    - [x] `direct-export-value-inventory` Refresh and classify the export inventory
+      - [x] `direct-export-ledger` Refresh and reconcile the export ledger
         - The [export inventory](../../design/direct-module-export-inventory.md) lists exactly the files under `src/` that still have a line beginning with `export =`, with deleted and already converted files removed.
-      - [ ] `direct-export-classification` Classify remaining exported values and providers
+      - [x] `direct-export-classification` Classify remaining exported values and providers
         - Each entry in the [export inventory](../../design/direct-module-export-inventory.md) is marked either remaining or retained, and each retained entry names its kind (true alias, mutable or callable value, or dynamic registry), its consumers and the test that protects its identity.
-  - [ ] `direct-export-record-containers` Convert record-shaped namespace containers
+  - [x] `direct-export-record-containers` Convert record-shaped namespace containers
     - Separate namespace containers from public instantiated types and constructors. Validate nominal identity and checked callers.
 - [ ] `direct-export-conversion` Convert the module families and guard new exports (**PHASE**)
   - [ ] `direct-module-export-batches` Convert independently validated module families (**PARALLEL**)

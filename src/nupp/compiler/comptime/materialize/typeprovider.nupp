@@ -15,27 +15,15 @@ local stable = require("nupp.compiler.stable")
 -- Handles and failures
 ----------------------------------------------------------------------------
 
-type typeprovider.Failure = {
+export type Failure = {
     @readonly code: string,
     @readonly message: string,
     @readonly help: string?
 }
 
-local record typeprovider
-    SCHEMA: integer
-    MAX_NODES: integer
-    MAX_MEMBERS: integer
-    installEvaluator: function(any, any, any, any)
-    opaqueKind: function(any, any): string?
-    operator: function(any, string, any, any): (any, typeprovider.Failure?)
-    finalize: function(any, any): (any, typeprovider.Failure?)
-    importDescriptor: function(any, any, any?, string?): (any, typeprovider.Failure?)
-    importFunctionConst: function(any, string): any
-end
-
-typeprovider.SCHEMA = 1
-typeprovider.MAX_NODES = 10000
-typeprovider.MAX_MEMBERS = 1000
+export const SCHEMA: integer = 1
+export const MAX_NODES: integer = 10000
+export const MAX_MEMBERS: integer = 1000
 
 local PRIMITIVES: {
     [string]: boolean
@@ -67,7 +55,7 @@ local PRIMITIVES: {
 }
 
 local function failure(code, message, help)
-    return {code = code, message = message, help = help} as typeprovider.Failure
+    return {code = code, message = message, help = help} as Failure
 end
 
 local function entry(state, value, family)
@@ -83,7 +71,7 @@ local function memberArray(state, values, family, label)
     if type(values) ~= "table" then
         return nil, failure("NUPP2415", label .. " needs an array")
     end
-    if #values > typeprovider.MAX_MEMBERS then
+    if #values > MAX_MEMBERS then
         return nil, failure("NUPP2416", label .. " exceeds the 1000-member type limit")
     end
     local out = {}
@@ -148,7 +136,7 @@ end
 -- The evaluator
 ----------------------------------------------------------------------------
 
-function typeprovider.installEvaluator(state, env, opaque, provenance)
+export function installEvaluator(state: any, env: any, opaque: any, provenance: any): nil
     state.typeHandles = {}
     state.typeNominalFamilies = {}
     state.typeOpaque = opaque
@@ -566,7 +554,7 @@ function typeprovider.installEvaluator(state, env, opaque, provenance)
 
     installIntrinsic(state, library, "shape", function(at, args)
         local supplied, indexer = args[1], args[2]
-        if type(supplied) ~= "table" or #supplied > typeprovider.MAX_MEMBERS then
+        if type(supplied) ~= "table" or #supplied > MAX_MEMBERS then
             return nil, failure("NUPP2415", "types.shape needs at most 1000 field descriptors")
         end
         if indexer ~= nil then
@@ -924,7 +912,7 @@ end
 --- Imports one closed const-function identity as a worker-opaque handle. Only the
 --- compiler can mint the handle; provider code can pass it to affine construction but
 --- cannot recover or forge its registry key.
-function typeprovider.importFunctionConst(state: any, key: string): any
+export function importFunctionConst(state: any, key: string): any
     local opaque = state.typeOpaque
     if not opaque or type(key) ~= "string" then
         return nil
@@ -933,12 +921,7 @@ function typeprovider.importFunctionConst(state: any, key: string): any
     return make(state, opaque, "FunctionConst", {key = key}, nil)
 end
 
-function typeprovider.importDescriptor(
-    state: any,
-    descriptor: any,
-    source: any?,
-    referencePrefix: string?
-): any, typeprovider.Failure?
+export function importDescriptor(state: any, descriptor: any, source: any?, referencePrefix: string?): any, Failure?
     if type(descriptor) ~= "table"
         or descriptor.schema ~= reflection.SCHEMA
         or type(descriptor.types) ~= "table"
@@ -946,7 +929,7 @@ function typeprovider.importDescriptor(
         or descriptor.root ~= math.floor(descriptor.root)
         or descriptor.root < 1
         or descriptor.root > #descriptor.types
-        or #descriptor.types > typeprovider.MAX_NODES
+        or #descriptor.types > MAX_NODES
         or not state.typeHandles
     then
         return nil, failure("NUPP2415", "type-function input has a malformed semantic descriptor")
@@ -959,7 +942,7 @@ function typeprovider.importDescriptor(
     local import
 
     local function list(indices, label)
-        if type(indices) ~= "table" or #indices > typeprovider.MAX_MEMBERS then
+        if type(indices) ~= "table" or #indices > MAX_MEMBERS then
             return nil, failure("NUPP2415", label .. " has an invalid member list")
         end
         local values = {}
@@ -1304,7 +1287,7 @@ function typeprovider.importDescriptor(
             end
         elseif kind == "pack" then
             local headIndices, modes, names = {}, {}, {}
-            if type(node.head) ~= "table" or #node.head > typeprovider.MAX_MEMBERS then
+            if type(node.head) ~= "table" or #node.head > MAX_MEMBERS then
                 return nil
             end
             for position, member in ipairs(node.head) do
@@ -1379,7 +1362,7 @@ end
 -- Operators
 ----------------------------------------------------------------------------
 
-function typeprovider.opaqueKind(state, value): string?
+export function opaqueKind(state: any, value: any): string?
     local found = entry(state, value)
     if not found then
         return nil
@@ -1388,7 +1371,7 @@ function typeprovider.opaqueKind(state, value): string?
     return found.family == "Pack" and "typepack" or "type"
 end
 
-function typeprovider.operator(state, op, left, right): any, typeprovider.Failure?
+export function operator(state: any, op: string, left: any, right: any): any, Failure?
     local found = entry(state, left)
     if not found or op ~= "==" and op ~= "~=" then
         return nil, failure("NUPP2411", "this operator is unavailable for type handles")
@@ -1415,7 +1398,7 @@ local function finalizeGraph(state, root)
         if prior then
             return prior
         end
-        if #nodes >= typeprovider.MAX_NODES then
+        if #nodes >= MAX_NODES then
             failed = failure("NUPP2416", "type blueprint exceeds the 10000-node limit")
             return 0
         end
@@ -1515,7 +1498,7 @@ local function finalizeGraph(state, root)
     return {
         kind = "type-blueprint",
         provider = "types",
-        schema = typeprovider.SCHEMA,
+        schema = SCHEMA,
         family = entry(state, root).family,
         payload = payload,
         references = references,
@@ -1525,11 +1508,9 @@ local function finalizeGraph(state, root)
     }, nil
 end
 
-function typeprovider.finalize(state, value): any, typeprovider.Failure?
+export function finalize(state: any, value: any): any, Failure?
     if not entry(state, value) then
         return nil, failure("NUPP2415", "the value is not a type handle")
     end
     return finalizeGraph(state, value)
 end
-
-export = typeprovider
