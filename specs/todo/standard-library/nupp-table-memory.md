@@ -72,13 +72,14 @@ directly for capacity:
   lives in a separate field. [`valuearray.nupp`](../../../src/nupp/runtime/vm/valuearray.nupp)
   can reserve backing for additions to the current length. Public
   `table.reserve` instead accepts a minimum total capacity.
-- `nrec` is three quarters of `ValueTable.capacity`, which counts buckets.
-  [`objecttable.nupp`](../../../src/nupp/runtime/vm/objecttable.nupp) uses
-  power-of-two bucket counts, a minimum of eight buckets, and a 75% load
-  limit. The insertion order and rank arrays occupy the same backing
-  allocation. Capacity describes the load limit, including space for
-  future entries. Deletions can still make the next insertion rehash to
-  compact the order array.
+- `nrec` follows the representation of the hash part in
+  [`objecttable.nupp`](../../../src/nupp/runtime/vm/objecttable.nupp).
+  In listed mode, `ValueTable.capacity` counts entry slots directly.
+  The list rounds to a pool size and holds up to 12 entries. In hashed
+  mode, the same field counts power-of-two buckets, and `nrec` is three
+  quarters of that count. The insertion order and rank arrays occupy
+  the same hash backing allocation. Deletions can still make the next
+  insertion compact the list or rehash to reclaim order entries.
 - An unallocated region reports zero. The reservation validates both
   proposed extents before allocating. When both regions need growth,
   prepare both replacement backings and publish them only after both
