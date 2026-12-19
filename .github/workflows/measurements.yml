@@ -50,6 +50,9 @@ jobs:
         run: |
           set -euo pipefail
           source_sha=a1434b27b4e2e535d020f8d97dfae0c22caa127b
+          if ! git cat-file -e "$source_sha^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$source_sha"
+          fi
           git rev-parse HEAD "$source_sha"
           git diff --exit-code "$source_sha" HEAD -- . ":(exclude).github/workflows/measurements.yml"
           target=$(sh scripts/stage0-runtime --host)
