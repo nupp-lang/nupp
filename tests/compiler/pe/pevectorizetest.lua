@@ -12,7 +12,7 @@ local graphrun = dofile(paths.tests .. "/compiler/pe/graphrun.lua")
 local M = {}
 
 local BASE, CONTEXT = 0x10000, 0x100
-local WORDS = 48
+local WORDS = 104
 -- Each word's halves differ, and their sum outgrows 64 bits.
 local WORD = 0x2000000100000003
 local LOAD = {kind = "int64", signed = true, source = "borrowed", width = 8, write = false}
@@ -129,7 +129,12 @@ end
 -- `g` through the pass alone, every block held to reading only its own
 -- values: how many loops the pass took.
 local function vectorized(g)
-    local report = graphstage.optimize(g, {pipeline = {{name = "vectorize", passes = {"vectorize"}}}, check = true})
+    local report = graphstage.optimize(g, {
+        pipeline = {{name = "vectorize", passes = {"vectorize"}}},
+        check = true,
+        machine = graphstage.MACHINE
+    })
+
     return report.passes.vectorize.changes
 end
 
@@ -163,7 +168,7 @@ function M.test_a_sum_is_entered_through_a_vector_loop()
         local scalar, g = summing(shape), summing(shape)
         test.eq(vectorized(g), 1, label .. ": taken")
         graph.verify(g)
-        test.eq(count(g, "NativeVLoad"), 4, label .. ": vector loads")
+        test.eq(count(g, "NativeVLoad"), 16, label .. ": vector loads")
         test.eq(count(g, "NativeVReduceI"), 1, label .. ": one reduction")
         -- Every count from none to past three rounds, from each start a
         -- round can be left at, and from before the array: an index below
