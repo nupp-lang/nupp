@@ -28,7 +28,7 @@ if (!$sdkBin -or !(Test-Path (Join-Path $sdkBin 'rc.exe')) -or !(Test-Path (Join
 function Find-Win64Clang([string[]]$candidates) {
     foreach ($clang in $candidates) {
         if (!(Test-Path -LiteralPath $clang -PathType Leaf)) { continue }
-        $builtins = & $clang '--target=x86_64-pc-windows-msvc' '-print-libgcc-file-name' 2>$null
+        $builtins = & $clang '--target=x86_64-pc-windows-msvc' '--rtlib=compiler-rt' '-print-libgcc-file-name' 2>$null
         if ($LASTEXITCODE -eq 0 -and $builtins -and (Test-Path -LiteralPath $builtins -PathType Leaf)) {
             return $clang
         }
@@ -42,7 +42,7 @@ function Install-Win64Clang {
     $directory = Join-Path $env:RUNNER_TEMP "nupp-win64-llvm-$version"
     $archive = "$directory.tar.zst"
     Write-Host "Downloading pinned Windows x64 LLVM $version"
-    & curl.exe --fail --location --retry 3 --output $archive $url
+    & curl.exe --fail --silent --show-error --location --retry 3 --output $archive $url
     if ($LASTEXITCODE) { throw 'Windows x64 LLVM download failed' }
     if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $sha256) {
         throw 'The Windows x64 LLVM archive digest does not match its pin'
