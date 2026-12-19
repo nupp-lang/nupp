@@ -8,8 +8,13 @@ on:
         type: choice
         options: [first-pair, remaining-pairs]
         default: first-pair
+      compiler-run:
+        description: Earlier run with the compiler package for the same sources
+        type: string
+        required: false
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -41,6 +46,7 @@ jobs:
           ' bench/compiler-reuse/shared-state/sharing.json >> "$GITHUB_OUTPUT"
 
   compiler:
+    if: inputs.compiler-run == ''
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -73,6 +79,9 @@ jobs:
   measure:
     name: ${{ matrix.name }}
     needs: [plan, compiler]
+    if: >-
+      !cancelled() && needs.plan.result == 'success'
+      && (needs.compiler.result == 'success' || inputs.compiler-run != '')
     runs-on: macos-15
     timeout-minutes: 150
     strategy:
@@ -92,6 +101,8 @@ jobs:
         with:
           name: sharing-pilot-compiler
           path: ${{ runner.temp }}/nupp-sharing-package
+          run-id: ${{ inputs.compiler-run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Install the exact compiler and corpus
         working-directory: worktree
         run: |

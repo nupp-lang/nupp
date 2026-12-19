@@ -88,7 +88,7 @@ def digest(text):
 
 
 def root(work):
-    return str(checkout / work["root"])
+    return str((checkout / work["root"]).resolve())
 
 
 class Samples:
