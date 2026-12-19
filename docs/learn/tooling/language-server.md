@@ -75,7 +75,7 @@ module table and its final `export =` with exported declarations. Preview it
 from the command line:
 
 ```bash
-nupp lsp actions --only refactor.rewrite --json src/example.nupp 1 1
+nupp lsp actions --json src/example.nupp 1 1
 ```
 
 The action preserves comments and public names. It is offered only when removing
