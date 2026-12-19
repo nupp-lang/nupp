@@ -163,16 +163,6 @@
         }
       ]
     },
-    "build-windows": {
-      "platforms": ["windows"],
-      "selectedBy": "windows-integration",
-      "steps": [
-        {
-          "name": "Build the compiler",
-          "guarantees": ["the compiler builds from these sources, once, for every Windows leg"]
-        }
-      ]
-    },
     "build-windows-arm64-seed": {
       "platforms": ["windows"],
       "selectedBy": "windows-integration, gpu-windows",
@@ -339,11 +329,6 @@
     "integration-macos": {
       "platforms": ["macos"],
       "selectedBy": "macos-integration",
-      "sharesStepsOf": "integration-linux"
-    },
-    "integration-windows": {
-      "platforms": ["windows"],
-      "selectedBy": "windows-integration",
       "sharesStepsOf": "integration-linux"
     },
     "integration-windows-arm64": {

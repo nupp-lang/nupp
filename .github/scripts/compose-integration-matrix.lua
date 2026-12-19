@@ -231,10 +231,10 @@ composer.platforms = {
         },
     },
     {
-        key = "windows",
-        variable = "SELECTED_WINDOWS",
-        name = "Windows x64",
-        target = "x86_64-pc-windows-gnu",
+        key = "windows-arm64",
+        variable = "SELECTED_WINDOWS_ARM64",
+        name = "Windows ARM64",
+        target = "aarch64-pc-windows-gnullvm",
         -- The longest leg deadline, for the legs a suite-only change deals.
         timeout = 65,
         legs = {
@@ -313,19 +313,6 @@ composer.platforms = {
             ),
         },
     },
-}
-
--- Both Windows runners use the same suites, case shards and deadlines.
-local windows = composer.platforms[#composer.platforms]
-composer.platforms[
-    #composer.platforms + 1
-] = {
-    key = "windows-arm64",
-    variable = "SELECTED_WINDOWS_ARM64",
-    name = "Windows ARM64",
-    target = "aarch64-pc-windows-gnullvm",
-    timeout = windows.timeout,
-    legs = windows.legs,
 }
 
 --- Every leg of one platform, one entry per job. A leg marked `fullOnly` is
@@ -484,7 +471,6 @@ if invokedDirectly then
     local builds = {
         linux = selected.linux or os.getenv("SELECTED_LINUX_COMPILER") == "true",
         macos = selected.macos or os.getenv("SELECTED_MACOS_SMOKE") == "true",
-        windows = selected.windows or os.getenv("SELECTED_WINDOWS_COMPILER") == "true",
         ["windows-arm64"] = selected["windows-arm64"] or os.getenv("SELECTED_WINDOWS_ARM64_COMPILER") == "true",
     }
 
@@ -499,8 +485,7 @@ if invokedDirectly then
     for _, platform in ipairs(composer.platforms) do
         local legs = {}
         if selected[platform.key] then
-            local subset = (platform.key == "windows" or platform.key == "windows-arm64")
-                and os.getenv("NUPP_CI_WINDOWS_PR") == "true"
+            local subset = platform.key == "windows-arm64" and os.getenv("NUPP_CI_WINDOWS_PR") == "true"
             legs = #suites > 0 and composer.changedSuites(platform, suites, groups)
                 or composer.compose(
                     platform,
