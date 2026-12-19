@@ -166,22 +166,20 @@ end
 
 function M.auditedRecordNamespacePreservesThePublicConstructor()
     local source = [=[module sample
-record api.Point
-    x: integer
-end
 local record api
     answer: integer
     make: function(): api.Point
-    sameType: function(): boolean
+    readPoint: function(api.Point): integer
+end
+record api.Point
+    x: integer
 end
 api.answer = 42
 function api.make(): api.Point
     return api.Point(x = api.answer)
 end
-function api.sameType(): boolean
-    local instance: api.Point = api.make()
-    local metatable = getmetatable(instance)
-    return metatable ~= nil and metatable == getmetatable(api.Point(x = 0))
+function api.readPoint(instance: api.Point): integer
+    return instance.x
 end
 export = api
 ]=]
@@ -196,8 +194,11 @@ export = api
         local diagnostics = check.check(parsed, "sample.nupp")
         test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
         local module = program.run(parsed, "sample", "sample.nupp")
-        test.eq(module.make().x, 42)
-        test.eq(module.sameType(), true)
+        local point = module.make()
+        local direct = module.Point(7)
+        test.eq(module.readPoint(point), 42)
+        test.eq(module.readPoint(direct), 7)
+        assert(getmetatable(point) and getmetatable(point) == getmetatable(direct))
     end
     package.loaded.sample = saved
 end
