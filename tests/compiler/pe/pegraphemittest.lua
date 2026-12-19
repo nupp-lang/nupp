@@ -321,4 +321,30 @@ function M.aCalleeOutOfReachIsCalledThroughOneVeneer()
     test.eq(placed[veneer + 5], BR | 16 << 5, "the veneer branches through x16")
 end
 
+function M.allocationKeepsValuesLiveThroughNestedLoopsWhileSpilling()
+    local paths = require("helpers.paths")
+    local reader = require("nupp.compiler.s0.reader")
+    local allocate = require("nupp.compiler.s0.allocate")
+    local checker = require("nupp.compiler.s0.allocationcheck")
+    local cases = dofile(paths.tests .. "/core/s0/cases.lua")({arm = arm})
+    local source
+    for _, case in ipairs(cases) do
+        if case.name == "ssum" then
+            source = case.text
+            break
+        end
+    end
+    local f = reader.read(assert(source, "missing scalar sum fixture"))[1]
+    local target = {
+        integerRegisters = {8, 7, 9, 10, 4, 6},
+        floatRegisters = {},
+        preservedInternal = {[4] = true, [6] = true},
+        preservedC = {[4] = true, [6] = true},
+        scratchInt = 12,
+        scratchFloat = 80,
+        integerArguments = {8, 7, 3, 2, 9, 10},
+    }
+    test(checker.run(f, target, allocate.run(f, target)))
+end
+
 return M
