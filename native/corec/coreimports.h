@@ -25,10 +25,12 @@ enum {
 void nupp_collector (void *cif, void *ret, void **args, void *userdata);
 
 #ifdef NUPP_CORE_OWNED_RUNTIME
+
 /** Resolves a native runtime import and retains it in the bridge's slot. */
 void *nupp_owned_resolve (const uint64_t *imports, uint32_t slot,
                           const char *library, const char *symbol);
 #else
+
 /** The bridge's OS import table, borrowed for this thread's core entry. */
 extern _Thread_local const uint64_t *nupp_os_imports;
 #endif
