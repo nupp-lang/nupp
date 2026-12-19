@@ -121,4 +121,16 @@ function M.aLoneGreedyByteClassScansTheFirstRunWithinBudget()
     assert(matched == nil and problem == "pattern exceeds its match work limit")
 end
 
+function M.theByteClassScanPollsCancellationWithinItsWorkInterval()
+    local ast = assert(parser.parse("%a+", true, false))
+    local polls = 0
+    local account = work.newAccount(20000, 256, 1, function()
+        polls = polls + 1
+        return true
+    end)
+    local matched, problem = matcher.find(ast, string.rep("a", 4096), 1, account)
+    assert(matched == nil and problem == "pattern matching was cancelled")
+    assert(polls == 1 and account.used == 4096)
+end
+
 return M
