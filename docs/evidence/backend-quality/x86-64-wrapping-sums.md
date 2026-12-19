@@ -19,6 +19,21 @@ agreed. Each execution completed 39,062 iterations.
 | Plain | 1.508 | 1.499–1.517 |
 | Speculative | 1.508 | 1.456–1.511 |
 
-The measured ratios exceed the phase's parity target. The hosted run's Linux
-artifact contains the raw pairs and both platforms publish their correctness
-and compiler digests.
+## Linux comparison after removing unused constants
+
+Source `930e55bbea0f4ef6604cca3243488081aa70933b` avoids loading constants
+whose values are already encoded in vector load displacements. The
+[second hosted run](https://github.com/nupp-lang/nupp/actions/runs/50536494340)
+passed the four correctness checks on each native x86-64 platform and
+repeated the five alternating pairs on Linux with the same compiler flags
+and iteration count. All results agreed.
+
+| Mode | Median owned / Clang ticks | Pair range |
+| --- | ---: | ---: |
+| Plain | 1.043 | 1.033–1.046 |
+| Speculative | 1.037 | 1.015–1.048 |
+
+The median gap fell from about 51% to 4%. The parity gate remains open.
+The hosted artifact includes the ten raw pairs and compiler digests. The
+pinned macOS fixpoint reproduced bundle
+`bc93073a986256336ed6c2698edd50cfc366a6055a4529f64ac0b68c2c530ac3`.
