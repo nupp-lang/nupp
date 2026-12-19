@@ -5,6 +5,7 @@ const vectors = require("math.geometry.internal.vector32")
 const matrices = require("math.geometry.internal.matrix32")
 const quaternions = require("math.geometry.internal.quaternion32")
 const transforms = require("math.geometry.internal.transform32")
+const bounds = require("math.geometry.internal.bounds32")
 
 export type Vec2 = vectors.Vec2
 export const Vec2 = vectors.Vec2
@@ -23,6 +24,12 @@ export const Mat4 = matrices.Mat4
 
 export type Quat = quaternions.Quat
 export const Quat = quaternions.Quat
+
+export type Aabb2 = bounds.Aabb2
+export const Aabb2 = bounds.Aabb2
+
+export type Aabb3 = bounds.Aabb3
+export const Aabb3 = bounds.Aabb3
 
 export type Transform3 = transforms.Transform3
 export const Transform3 = transforms.Transform3

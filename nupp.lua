@@ -211,6 +211,14 @@ local RESOURCES = {
         source = "src/math/geometry/internal/transform64.nupp",
         output = "nupp/compiler/math/geometry/internal/transform64.nupp"
     },
+    {
+        source = "src/math/geometry/internal/bounds32.nupp",
+        output = "nupp/compiler/math/geometry/internal/bounds32.nupp"
+    },
+    {
+        source = "src/math/geometry/internal/bounds64.nupp",
+        output = "nupp/compiler/math/geometry/internal/bounds64.nupp"
+    },
     {source = "src/math/internal/random.nupp", output = "nupp/compiler/math/internal/random.nupp"},
     {source = "src/bytes/init.nupp", output = "nupp/compiler/bytes/init.nupp"},
     {source = "src/bytes/allocator.nupp", output = "nupp/compiler/bytes/allocator.nupp"},

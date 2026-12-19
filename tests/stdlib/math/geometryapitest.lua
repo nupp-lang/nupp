@@ -43,17 +43,17 @@ function M.layoutsAndWorkedExamplesHold()
     project().run("src/main.nupp")
 end
 
-function M.standardVectorsCheckAndRunInBothPrecisions()
-    local vectors = contractproject.open(ROOT .. "/tests/fixtures/geometry-vectors")
+function M.standardOperationsCheckAndRunInBothPrecisions()
+    local vectors = contractproject.open(ROOT .. "/tests/fixtures/geometry-operations")
     local ok, diagnostics = vectors.check({"src/main.nupp"})
     assert(ok and #diagnostics == 0, diagnostics[1] and diagnostics[1].message)
     vectors.run("src/main.nupp")
 end
 
-function M.standardVectorsRejectOverlappingDestinations()
-    local vectors = contractproject.open(ROOT .. "/tests/fixtures/geometry-vectors")
+function M.standardOperationsRejectOverlappingDestinations()
+    local vectors = contractproject.open(ROOT .. "/tests/fixtures/geometry-operations")
     local ok, diagnostics = vectors.check({"refused/overlap.nupp"})
-    assert(not ok and #diagnostics == 2, diagnostics[1] and diagnostics[1].message)
+    assert(not ok and #diagnostics == 6, diagnostics[1] and diagnostics[1].message)
     for _, diagnostic in ipairs(diagnostics) do
         assert(diagnostic.code == "NUPP2607", diagnostic.code .. ": " .. diagnostic.message)
     end
