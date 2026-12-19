@@ -1203,6 +1203,47 @@ end}
     test.eq(decode(output).passed, 2, output)
 end
 
+function M.aNuppSuiteLoadsCarriedAndCheckedProjectModules()
+    local dir = copiedRunner()
+    assert(os.execute("mkdir -p " .. string.format("%q", dir .. "/src")) == 0)
+    write(dir .. "/nupp.lua", 'return {include = {"src"}}\n')
+    write(
+        dir .. "/src/createvalue.lua",
+        [[
+return function()
+    local source = assert(io.open("src/typedvalue.nupp", "wb"))
+    source:write("module typedvalue\nexport const value: integer = missingRuntimeProjectValue\n")
+    source:close()
+end
+]]
+    )
+    write(
+        dir .. "/tests/carriedtest.nupp",
+        [[
+local function loadsEvents(): nil
+    local name = "ev" .. "ents"
+    local loaded = require(name) as any
+    assert(loaded.MessageBus ~= nil)
+end
+local function refusesAnUncheckedProjectModule(): nil
+    local create = require("createvalue") as any
+    create()
+    local name = "typed" .. "value"
+    local ok, problem = pcall(function(): any
+        return require(name)
+    end)
+    assert(not ok, "require accepted an invalid project module")
+    assert(tostring(problem):find("missingRuntimeProjectValue", 1, true), tostring(problem))
+end
+return {loadsEvents = loadsEvents, refusesAnUncheckedProjectModule = refusesAnUncheckedProjectModule}
+]]
+    )
+    local output, invocation = capturedRun(("cd %q && %s test --json 2>/dev/null"):format(dir, NUPP))
+    os.execute("rm -rf " .. string.format("%q", dir))
+    test.eq(invocation.status, 0, evidence(invocation))
+    test.eq(decode(output).passed, 2, output)
+end
+
 function M.nestedRunnerTemporaryNamesStayProcessDistinct()
     local dir = os.tmpname()
     os.remove(dir)
