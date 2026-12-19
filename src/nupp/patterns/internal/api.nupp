@@ -1,0 +1,500 @@
+module nupp.patterns.internal.api
+
+const {type Ast, type Diagnostic} = require("nupp.patterns.internal.syntax")
+const {type Limits, parse, validLimits} = require("nupp.patterns.internal.parser")
+const {type Match, find as search, nextOffset, validateSubject} = require("nupp.patterns.internal.matcher")
+const {type Account, newAccount} = require("nupp.patterns.internal.work")
+const cache = require("nupp.patterns.internal.cache")
+
+export type PatternLimits = {
+    parse: Limits,
+    regularWork: integer,
+    legacyWork: integer,
+    scratchBytes: integer,
+    matcherStates: integer,
+    outputBytes: integer,
+    resultCount: integer
+}
+
+export interface Pattern
+    @readonly source: string
+    @readonly ast: Ast
+    @readonly exec: function(self: Pattern, subject: string, start: number?): PatternMatch?
+end
+
+export interface PatternMatch
+    @readonly first: integer
+    @readonly last: integer
+    @readonly text: string
+    @readonly get: function(self: PatternMatch, capture: integer | string): string | integer | false | nil
+end
+
+local type Settings = {
+    limits: PatternLimits,
+    regularOnly: boolean
+}
+local type Output = {
+    chunks: {string},
+    bytes: integer,
+    maximum: integer
+}
+
+const SUPPORTED_LIMITS: PatternLimits = table.freeze({
+    parse = table.freeze({
+        sourceBytes = 16384,
+        depth = 64,
+        nodes = 4096,
+        captures = 64,
+        alternatives = 1024,
+        count = 8192
+    }),
+    regularWork = 5000000,
+    legacyWork = 1000000,
+    scratchBytes = 8 * 1024 * 1024,
+    matcherStates = 8192,
+    outputBytes = 8 * 1024 * 1024,
+    resultCount = 100000,
+})
+
+const bindings = setmetatable({}, {__mode = "k"}) as {[table]: Settings}
+const active = setmetatable({}, {__mode = "k"}) as {[any]: Account?}
+const mainThread = {}
+local richMatch: function(self: Pattern, subject: string, start: number?): PatternMatch?
+
+local function bounded(value: any, upper: integer): boolean
+    return type(value) == "number" and value >= 0 and value <= upper and value == math.floor(value)
+end
+
+local function policy(limits: PatternLimits?): PatternLimits
+    if limits == nil then
+        return SUPPORTED_LIMITS
+    end
+    if not bounded(limits.regularWork, 100000000)
+        or not bounded(limits.legacyWork, 100000000)
+        or not bounded(limits.scratchBytes, 128 * 1024 * 1024)
+        or not bounded(limits.matcherStates, 65536)
+        or not bounded(limits.outputBytes, 128 * 1024 * 1024)
+        or not bounded(limits.resultCount, 1000000)
+        or type(limits.parse) ~= "table"
+        or not validLimits(limits.parse)
+    then
+        error("invalid PatternLimits", 0)
+    end
+    local parserLimits = limits.parse
+    local copy: PatternLimits = {
+        regularWork = limits.regularWork,
+        legacyWork = limits.legacyWork,
+        scratchBytes = limits.scratchBytes,
+        matcherStates = limits.matcherStates,
+        outputBytes = limits.outputBytes,
+        resultCount = limits.resultCount,
+        parse = table.freeze({
+            sourceBytes = parserLimits.sourceBytes,
+            depth = parserLimits.depth,
+            nodes = parserLimits.nodes,
+            captures = parserLimits.captures,
+            alternatives = parserLimits.alternatives,
+            count = parserLimits.count
+        })
+    }
+
+    return table.freeze(copy)
+end
+
+local function syntaxError(problem: Diagnostic?): never
+    if not problem then
+        error("invalid pattern", 0)
+    end
+    return error(problem.message, 0)
+end
+
+export function pattern(
+    source: string | Pattern,
+    extended: boolean?,
+    unicode: boolean?,
+    regularOnly: boolean?,
+    limits: PatternLimits?
+): Pattern
+    local settings: Settings = {limits = policy(limits), regularOnly = regularOnly == true}
+    local text: string
+    if type(source) == "string" then
+        text = source as string
+    else
+        local existing = source as Pattern
+        local prior = bindings[existing as table]
+        if not prior then
+            error("expected a pattern string or Pattern", 0)
+        end
+        if extended == nil and unicode == nil and regularOnly == nil and limits == nil then
+            return existing
+        end
+        text = existing.source
+        if extended == nil then
+            extended = existing.ast.extended
+        end
+        if unicode == nil then
+            unicode = existing.ast.unicode
+        end
+        if limits == nil then
+            settings.limits = prior.limits
+        end
+        if regularOnly == nil then
+            settings.regularOnly = prior.regularOnly
+        end
+    end
+    local parserLimits = settings.limits.parse
+    if #text > parserLimits.sourceBytes then
+        error("pattern exceeds its source byte limit", 0)
+    end
+    local key: string? = nil
+    if settings.limits == SUPPORTED_LIMITS and not settings.regularOnly then
+        key = (extended == false and "0" or "1") .. (unicode and "1" or "0") .. text
+        local cached = cache.get(key)
+        if cached then
+            return cached as Pattern
+        end
+    end
+    -- Even an empty expression has a sequence. Every additional AST entry
+    -- spends source bytes and carries at most a fixed number of fields.
+    local retained = math.min(parserLimits.nodes, 3 * #text + 1) * 256 + 2 * #text + 512
+    if not cache.permits(retained) then
+        error("pattern exceeds its retention limit", 0)
+    end
+    local ast, problem = parse(text, extended ~= false, unicode == true, parserLimits)
+    if not ast then
+        return syntaxError(problem)
+    end
+    if settings.regularOnly and ast.capability ~= "regular" then
+        error("legacy pattern features are disabled by regularOnly", 0)
+    end
+    local object: Pattern = {source = text, ast = ast, exec = richMatch}
+    bindings[object as table] = settings
+    table.freeze(object)
+    cache.retain(ast as table, retained)
+    if key then
+        cache.put(key, object as table, retained)
+    end
+
+    return object
+end
+
+local function limitsOf(compiled: Pattern): PatternLimits
+    local settings = bindings[compiled as table]
+    assert(settings ~= nil)
+    return settings.limits
+end
+
+local function currentThread(): any
+    return coroutine.running() or mainThread
+end
+
+local function accountFor(ast: Ast, limits: PatternLimits): Account
+    local inherited = active[currentThread()]
+    if inherited then
+        return inherited
+    end
+    local work = ast.capability == "regular" and limits.regularWork or limits.legacyWork
+
+    return newAccount(work, limits.scratchBytes, limits.matcherStates)
+end
+
+local function run(ast: Ast, subject: string, first: integer, account: Account, validated: boolean?): Match?
+    local result, problem = search(ast, subject, first, account, validated)
+    if problem then
+        error(problem, 0)
+    end
+
+    return result
+end
+
+local function validate(ast: Ast, subject: string, account: Account)
+    local problem = validateSubject(ast, subject, account)
+    if problem then
+        error(problem, 0)
+    end
+end
+
+local function offset(subject: string, start: number?): integer
+    local first = math.tointeger(start or 1)
+    if first == nil then
+        return error("pattern start must be an integer", 0)
+    end
+    if first < 0 then
+        first = #subject + first + 1
+    end
+
+    return math.max(1, first)
+end
+
+local function captures(ast: Ast, subject: string, matched: Match, whole: boolean, maxBytes: integer): {any}
+    if #ast.captures == 0 and whole then
+        if matched.following - matched.first > maxBytes then
+            error("pattern exceeds its output byte limit", 0)
+        end
+        return {string.sub(subject, matched.first, matched.following - 1)}
+    end
+    local entries: {any} = {}
+    local copied: integer = 0
+    for index, capture in ipairs(ast.captures) do
+        local span = matched.spans[index]
+        local following = span and span.following
+        if not span or not following then
+            entries[index] = false
+        elseif capture.kind == "position" then
+            entries[index] = span.first
+        else
+            local length = following - span.first
+            if length > maxBytes - copied then
+                error("pattern exceeds its output byte limit", 0)
+            end
+            copied = copied + length
+            entries[index] = string.sub(subject, span.first, following - 1)
+        end
+    end
+
+    return entries
+end
+
+richMatch = function(self: Pattern, subject: string, start: number?): PatternMatch?
+    local ast = self.ast
+    local limits = limitsOf(self)
+    local matched = run(ast, subject, offset(subject, start), accountFor(ast, limits))
+    if not matched then
+        return nil
+    end
+    local length = matched.following - matched.first
+    if length > limits.outputBytes then
+        error("pattern exceeds its output byte limit", 0)
+    end
+    local values = captures(ast, subject, matched, false, limits.outputBytes - length)
+    local names: {[string]: integer} = {}
+    for _, description in ipairs(ast.captures) do
+        if description.name then
+            names[description.name] = description.id
+        end
+    end
+    local result: PatternMatch = {
+        first = matched.first,
+        last = matched.following - 1,
+        text = string.sub(subject, matched.first, matched.following - 1),
+        get = function(self: PatternMatch, capture: integer | string): string | integer | false | nil
+            local id: integer? = nil
+            if type(capture) == "string" then
+                id = names[capture as string]
+            else
+                id = capture as integer
+            end
+            if id == nil then
+                return nil
+            end
+
+            return values[id]
+        end,
+    }
+
+    return table.freeze(result)
+end
+
+local function anchored(ast: Ast): boolean
+    local nodes = ast.expression.children
+    local leading = nodes and nodes[1]
+    return leading ~= nil and leading.kind == "anchor" and leading.edge == "start"
+end
+
+export function find(subject: string, source: string | Pattern, start: number?, plain: boolean?): ...any
+    if plain then
+        if type(source) ~= "string" then
+            error("plain search requires a string", 0)
+        end
+        return string.find(subject, source as string, start, true)
+    end
+    local compiled = pattern(source)
+    local ast = compiled.ast
+    local limits = limitsOf(compiled)
+    local first = offset(subject, start)
+    local matched = run(ast, subject, first, accountFor(ast, limits))
+    if not matched then
+        return nil
+    end
+
+    return matched.first, matched.following - 1, table.unpack(
+        captures(ast, subject, matched, false, limits.outputBytes)
+    )
+end
+
+export function match(subject: string, source: string | Pattern, start: number?): ...any
+    local compiled = pattern(source)
+    local ast = compiled.ast
+    local limits = limitsOf(compiled)
+    local matched = run(ast, subject, offset(subject, start), accountFor(ast, limits))
+    if not matched then
+        return nil
+    end
+
+    return table.unpack(captures(ast, subject, matched, true, limits.outputBytes))
+end
+
+export function gmatch(subject: string, source: string | Pattern): function(): ...any
+    local compiled = pattern(source)
+    local ast = compiled.ast
+    local limits = limitsOf(compiled)
+    if anchored(ast) then
+        local iteratorAst, problem = parse(compiled.source, ast.extended, ast.unicode, limits.parse, true)
+        if not iteratorAst then
+            return syntaxError(problem)
+        end
+        ast = iteratorAst
+    end
+    local first: integer = 1
+    local previousEnd: integer = 0
+    local results: integer = 0
+    local account = accountFor(ast, limits)
+    validate(ast, subject, account)
+
+    return function(): ...any
+        while first <= #subject + 1 do
+            local matched = run(ast, subject, first, account, true)
+            if not matched then
+                first = #subject + 2
+                break
+            end
+            if matched.following ~= previousEnd then
+                if results >= limits.resultCount then
+                    error("pattern exceeds its result count limit", 0)
+                end
+                results = results + 1
+                first, previousEnd = matched.following, matched.following
+                return table.unpack(captures(ast, subject, matched, true, limits.outputBytes))
+            end
+            first = nextOffset(ast, subject, matched.first)
+        end
+
+        return nil
+    end
+end
+
+local function append(output: Output, value: string)
+    if #value > output.maximum - output.bytes then
+        error("pattern exceeds its output byte limit", 0)
+    end
+    if #value > 0 then
+        output.chunks[#output.chunks + 1] = value
+        output.bytes = output.bytes + #value
+    end
+end
+
+local function appendSpan(output: Output, value: string, first: integer, following: integer)
+    if following - first > output.maximum - output.bytes then
+        error("pattern exceeds its output byte limit", 0)
+    end
+    if following > first then
+        append(output, string.sub(value, first, following - 1))
+    end
+end
+
+local function replacementString(output: Output, subject: string, matched: Match, entries: {any}, replacement: string)
+    local at: integer = 1
+    local start = at
+    while at <= #replacement do
+        if string.byte(replacement, at) == 37 then
+            appendSpan(output, replacement, start, at)
+            local nextByte = string.byte(replacement, at + 1) or 0
+            if nextByte == 37 then
+                append(output, "%")
+            elseif nextByte == 48 then
+                appendSpan(output, subject, matched.first, matched.following)
+            elseif nextByte >= 49 and nextByte <= 57 then
+                local value = entries[nextByte - 48]
+                if value == nil then
+                    error("invalid capture index in replacement", 0)
+                elseif value ~= false then
+                    append(output, tostring(value))
+                end
+            else
+                error("invalid use of '%' in replacement", 0)
+            end
+            at = at + 2
+            start = at
+        else
+            at = at + 1
+        end
+    end
+    appendSpan(output, replacement, start, at)
+end
+
+local function lookupReplacement(replacement: any, entries: {any}, account: Account): any
+    local thread = currentThread()
+    local preceding = active[thread]
+    active[thread] = account
+    local ok, value = pcall(function(): any
+        if type(replacement) == "function" then
+            return replacement(table.unpack(entries))
+        end
+        return replacement[entries[1]]
+    end)
+    active[thread] = preceding
+    if not ok then
+        return error(value, 0)
+    end
+
+    return value
+end
+
+local function replace(output: Output, ast: Ast, subject: string, matched: Match, replacement: any, account: Account)
+    local entries = captures(ast, subject, matched, true, account.scratchBytes)
+    local kind = type(replacement)
+    if kind == "string" or kind == "number" then
+        replacementString(output, subject, matched, entries, tostring(replacement))
+    elseif kind == "function" or kind == "table" then
+        local value = lookupReplacement(replacement, entries, account)
+        if value == nil or value == false then
+            appendSpan(output, subject, matched.first, matched.following)
+        elseif type(value) == "string" or type(value) == "number" then
+            append(output, tostring(value))
+        else
+            error("invalid replacement value", 0)
+        end
+    else
+        error("invalid replacement", 0)
+    end
+end
+
+export function gsub(subject: string, source: string | Pattern, replacement: any, limit: number?): (string, integer)
+    local compiled = pattern(source)
+    local ast = compiled.ast
+    local limits = limitsOf(compiled)
+    local maximum = math.tointeger(limit or (#subject + 1))
+    if maximum == nil then
+        error("substitution limit must be an integer", 0)
+    end
+    local account = accountFor(ast, limits)
+    validate(ast, subject, account)
+    local output: Output = {chunks = {}, bytes = 0, maximum = limits.outputBytes}
+    local first: integer = 1
+    local copied: integer = 1
+    local previousEnd: integer = 0
+    local count: integer = 0
+    while count < maximum and first <= #subject + 1 do
+        local matched = run(ast, subject, first, account, true)
+        if not matched then
+            break
+        end
+        if matched.following == previousEnd then
+            first = nextOffset(ast, subject, matched.first)
+        else
+            if count >= limits.resultCount then
+                error("pattern exceeds its result count limit", 0)
+            end
+            appendSpan(output, subject, copied, matched.first)
+            replace(output, ast, subject, matched, replacement, account)
+            count = count + 1
+            first, copied, previousEnd = matched.following, matched.following, matched.following
+        end
+        if anchored(ast) then
+            break
+        end
+    end
+    appendSpan(output, subject, copied, #subject + 1)
+
+    return table.concat(output.chunks), count
+end

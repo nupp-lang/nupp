@@ -1,0 +1,67 @@
+module nupp.patterns.internal.cache
+
+local type Entry = {
+    key: string,
+    value: table,
+    bytes: integer
+}
+
+const MAX_ENTRIES: integer = 64
+const MAX_CACHED_BYTES: integer = 2 * 1024 * 1024
+const MAX_LIVE_BYTES: integer = 32 * 1024 * 1024
+
+const index: {[string]: Entry?} = {}
+const entries: {[integer]: Entry?} = {}
+const live = setmetatable({}, {__mode = "k"}) as {[table]: integer}
+local first: integer = 1
+local count: integer = 0
+local cachedBytes: integer = 0
+
+export function get(key: string): table?
+    local entry = index[key]
+    return entry and entry.value
+end
+
+local function evict()
+    local entry = entries[first]
+    if entry then
+        entries[first] = nil
+        index[entry.key] = nil
+        cachedBytes = cachedBytes - entry.bytes
+        first = first % MAX_ENTRIES + 1
+        count = count - 1
+    end
+end
+
+-- A cached Pattern and an evicted Pattern held by a caller both count while
+-- their source AST is reachable. The caller reserves before parsing.
+export function permits(bytes: integer): boolean
+    local occupied: integer = 0
+    for _, weight in pairs(live) do
+        occupied = occupied + weight
+        if occupied > MAX_LIVE_BYTES - bytes then
+            return false
+        end
+    end
+
+    return bytes <= MAX_LIVE_BYTES
+end
+
+export function retain(ast: table, bytes: integer): nil
+    live[ast] = bytes
+end
+
+export function put(key: string, value: table, bytes: integer): nil
+    if bytes > MAX_CACHED_BYTES then
+        return
+    end
+    while count >= MAX_ENTRIES or cachedBytes > MAX_CACHED_BYTES - bytes do
+        evict()
+    end
+    local entry = {key = key, value = value, bytes = bytes}
+    local nextSlot = (first - 1 + count) % MAX_ENTRIES + 1
+    entries[nextSlot] = entry
+    index[key] = entry
+    count = count + 1
+    cachedBytes = cachedBytes + bytes
+end

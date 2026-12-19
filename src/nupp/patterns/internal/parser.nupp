@@ -9,6 +9,8 @@ const {
     type Kind,
     type Node
 } = require("nupp.patterns.internal.syntax")
+const utf8 = require("utf8")
+const {VERSION as UNICODE_VERSION} = require("nupp.patterns.internal.unicodedata")
 
 export type Limits = {
     sourceBytes: integer,
@@ -52,6 +54,8 @@ local type State = {
     source: string,
     at: integer,
     extended: boolean,
+    unicode: boolean,
+    literalStart: boolean,
     limits: Limits,
     nodes: integer,
     alternatives: integer,
@@ -64,6 +68,16 @@ local type State = {
 
 local function byteAt(state: State, at: integer): integer
     return string.byte(state.source, at) or END
+end
+
+local function scalarAt(state: State, at: integer): (integer, integer)
+    local byte = byteAt(state, at)
+    if not state.unicode or byte < 128 then
+        return byte, at + 1
+    end
+    local scalar, following = utf8.decodeat(state.source, at)
+
+    return scalar or END, following
 end
 
 local function digit(byte: integer): boolean
@@ -112,10 +126,10 @@ local function node(state: State, kind: Kind, startByte: integer): Node?
     return result
 end
 
-local function literal(state: State, startByte: integer, byte: integer): Node?
+local function literal(state: State, startByte: integer, valueByte: integer): Node?
     local result = node(state, "literal", startByte)
     if result then
-        result.bytes = string.char(byte)
+        result.bytes = string.sub(state.source, valueByte, state.at - 1)
     end
 
     return result
@@ -155,23 +169,24 @@ local function readSet(state: State): CharacterClass?
         if not reserveNode(state, at) then
             return nil
         end
-        local byte = byteAt(state, at)
+        local byte, following = scalarAt(state, at)
         local member: ClassMember
-        if byte == 37 and at + 1 < closing then
-            local escaped = byteAt(state, at + 1)
+        if byte == 37 and following < closing then
+            local escaped, afterEscape = scalarAt(state, following)
             local lower = namedClass(escaped)
             if lower then
                 member = {kind = "named", first = lower, inverted = lower ~= escaped}
             else
                 member = {kind = "literal", first = escaped}
             end
-            at = at + 2
-        elseif at + 2 < closing and byteAt(state, at + 1) == 45 then
-            member = {kind = "range", first = byte, last = byteAt(state, at + 2)}
-            at = at + 3
+            at = afterEscape
+        elseif following + 1 < closing and byteAt(state, following) == 45 then
+            local last, afterRange = scalarAt(state, following + 1)
+            member = {kind = "range", first = byte, last = last}
+            at = afterRange
         else
             member = {kind = "literal", first = byte}
-            at = at + 1
+            at = following
         end
         members[#members + 1] = member
     end
@@ -180,22 +195,22 @@ local function readSet(state: State): CharacterClass?
 end
 
 local function readEscape(state: State, startByte: integer): Node?
-    local byte = byteAt(state, startByte + 1)
+    local byte, afterEscape = scalarAt(state, startByte + 1)
     if byte == END then
         state.at = startByte + 1
         refuse(state, "syntax", startByte, "malformed pattern")
         return nil
     end
-    state.at = startByte + 2
+    state.at = afterEscape
     if byte == 98 then
-        local open = byteAt(state, state.at)
-        local close = byteAt(state, state.at + 1)
+        local open, afterOpen = scalarAt(state, state.at)
+        local close, afterClose = scalarAt(state, afterOpen)
         if close == END then
             state.at = #state.source + 1
             refuse(state, "syntax", startByte, "malformed pattern")
             return nil
         end
-        state.at = state.at + 2
+        state.at = afterClose
         local result = node(state, "balanced", startByte)
         if result then
             result.open = open
@@ -239,7 +254,7 @@ local function readEscape(state: State, startByte: integer): Node?
         return result
     end
 
-    return literal(state, startByte, byte)
+    return literal(state, startByte, startByte + 1)
 end
 
 local function startCapture(state: State, startByte: integer, name: string?, kind: "text" | "position"): Capture?
@@ -397,7 +412,7 @@ end
 
 local function readAtom(state: State, depth: integer): Node?
     local startByte = state.at
-    local byte = byteAt(state, startByte)
+    local byte, following = scalarAt(state, startByte)
     if byte == 37 then
         if state.extended and byteAt(state, startByte + 1) == 123 then
             local count = readCount(state)
@@ -426,14 +441,16 @@ local function readAtom(state: State, depth: integer): Node?
         end
         return result
     end
-    state.at = startByte + 1
+    state.at = following
     if byte == 46 then
         local result = node(state, "class", startByte)
         if result then
             result.class = {kind = "any"}
         end
         return result
-    elseif (byte == 94 and startByte == 1) or (byte == 36 and startByte == #state.source) then
+    elseif (byte == 94 and startByte == 1 and not state.literalStart)
+        or (byte == 36 and startByte == #state.source)
+    then
         local result = node(state, "anchor", startByte)
         if result then
             result.edge = byte == 94 and "start" or "end"
@@ -441,7 +458,7 @@ local function readAtom(state: State, depth: integer): Node?
         return result
     end
 
-    return literal(state, startByte, byte)
+    return literal(state, startByte, startByte)
 end
 
 local function repeatAtom(state: State, atom: Node): Node?
@@ -615,15 +632,24 @@ local function limitValid(limit: any, maximum: integer): boolean
     return type(limit) == "number" and limit >= 0 and limit <= maximum and limit == math.floor(limit)
 end
 
-export function parse(source: string, extended: boolean, unicode: boolean, limits: Limits?): (Ast?, Diagnostic?)
+export function validLimits(limits: Limits): boolean
+    return limitValid(limits.sourceBytes, 1048576)
+        and limitValid(limits.depth, 128)
+        and limitValid(limits.nodes, 65536)
+        and limitValid(limits.captures, 4096)
+        and limitValid(limits.alternatives, 65536)
+        and limitValid(limits.count, 1048576)
+end
+
+export function parse(
+    source: string,
+    extended: boolean,
+    unicode: boolean,
+    limits: Limits?,
+    literalStart: boolean?
+): (Ast?, Diagnostic?)
     local policy = limits or DEFAULT
-    if not limitValid(policy.sourceBytes, 1048576)
-        or not limitValid(policy.depth, 128)
-        or not limitValid(policy.nodes, 65536)
-        or not limitValid(policy.captures, 4096)
-        or not limitValid(policy.alternatives, 65536)
-        or not limitValid(policy.count, 1048576)
-    then
+    if not validLimits(policy) then
         return nil, {kind = "limit", message = "invalid pattern parse limits", startByte = 1, endByte = 1}
     end
     if #source > policy.sourceBytes then
@@ -634,10 +660,23 @@ export function parse(source: string, extended: boolean, unicode: boolean, limit
             endByte = #source + 1
         }
     end
+    if unicode then
+        local prefix = utf8.validprefixlen(source, #source)
+        if prefix < #source then
+            return nil, {
+                kind = "syntax",
+                message = "invalid UTF-8 in pattern",
+                startByte = prefix + 1,
+                endByte = prefix + 2
+            }
+        end
+    end
     local state: State = {
         source = source,
         at = 1,
         extended = extended,
+        unicode = unicode,
+        literalStart = literalStart == true,
         limits = policy,
         nodes = 0,
         alternatives = 0,
@@ -657,6 +696,7 @@ export function parse(source: string, extended: boolean, unicode: boolean, limit
         extended = extended,
         unicode = unicode,
         capability = state.legacy and "legacy" or "regular",
+        unicodeVersion = unicode and UNICODE_VERSION or nil,
         mayMatchEmpty = mayMatchEmpty,
         expression = expression,
         captures = state.captures

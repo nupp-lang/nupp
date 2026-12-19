@@ -1,0 +1,49 @@
+module nupp.patterns.internal.unicodeclass
+
+const data = require("nupp.patterns.internal.unicodedata")
+const {type Account, spend} = require("nupp.patterns.internal.work")
+
+const INTERVAL_BYTES: integer = 6
+
+local function endpoint(ranges: string, at: integer): integer
+    local low, middle, high = string.byte(ranges, at, at + 2)
+    return low + middle * 256 + high * 65536
+end
+
+local function contains(ranges: string, scalar: integer, account: Account): boolean
+    local low: integer = 0
+    local high = #ranges // INTERVAL_BYTES - 1
+    while low <= high do
+        if not spend(account, 1) then
+            return false
+        end
+        local middle = (low + high) // 2
+        local at = middle * INTERVAL_BYTES + 1
+        if scalar < endpoint(ranges, at) then
+            high = middle - 1
+        elseif scalar > endpoint(ranges, at + 3) then
+            low = middle + 1
+        else
+            return true
+        end
+    end
+
+    return false
+end
+
+export function named(scalar: integer, name: integer, account: Account): boolean
+    return switch name do
+        case 97 -> contains(data.ALPHABETIC, scalar, account)
+        case 99 -> contains(data.CONTROL, scalar, account)
+        case 100 -> contains(data.DECIMAL_NUMBER, scalar, account)
+        case 103 -> contains(data.GRAPHIC, scalar, account)
+        case 108 -> contains(data.LOWERCASE, scalar, account)
+        case 112 -> contains(data.PUNCTUATION, scalar, account)
+        case 115 -> contains(data.WHITE_SPACE, scalar, account)
+        case 117 -> contains(data.UPPERCASE, scalar, account)
+        case 119 -> contains(data.ALPHABETIC, scalar, account) or contains(data.DECIMAL_NUMBER, scalar, account)
+        case 120 -> contains(data.HEX_DIGIT, scalar, account)
+        case 122 -> scalar == 0
+        else -> false
+    end
+end

@@ -663,6 +663,77 @@ end
 -- string
 ----------------------------------------------------------------------------
 
+interface string.PatternNode
+    @readonly kind: string
+    @readonly startByte: integer
+    @readonly endByte: integer
+    @readonly bytes: string?
+    @readonly class: table?
+    @readonly child: string.PatternNode?
+    @readonly children: {@readonly [integer]: string.PatternNode}?
+    @readonly captureId: integer?
+    @readonly minimum: integer?
+    @readonly maximum: integer?
+    @readonly mode: ("greedy" | "shortest")?
+    @readonly edge: ("start" | "end")?
+    @readonly open: integer?
+    @readonly close: integer?
+end
+
+interface string.PatternCapture
+    @readonly id: integer
+    @readonly kind: "text" | "position"
+    @readonly name: string?
+    @readonly startByte: integer
+    @readonly endByte: integer
+    @readonly optional: boolean
+    @readonly repeated: boolean
+end
+
+interface string.PatternAst
+    @readonly version: integer
+    @readonly extended: boolean
+    @readonly unicode: boolean
+    @readonly unicodeVersion: string?
+    @readonly capability: "regular" | "legacy"
+    @readonly mayMatchEmpty: boolean
+    @readonly expression: string.PatternNode
+    @readonly captures: {@readonly [integer]: string.PatternCapture}
+end
+
+interface string.Pattern
+    @readonly source: string
+    @readonly ast: string.PatternAst
+    @readonly exec: @nosuspend function(self: string.Pattern, subject: string, init: number?): string.PatternMatch?
+end
+
+interface string.PatternMatch
+    @readonly first: integer
+    @readonly last: integer
+    @readonly text: string
+    @readonly get: @nosuspend function(self: string.PatternMatch, capture: integer | string): string
+        | integer
+        | false
+        | nil
+end
+
+interface string.PatternLimits
+    @readonly parse: {
+        @readonly sourceBytes: integer,
+        @readonly depth: integer,
+        @readonly nodes: integer,
+        @readonly alternatives: integer,
+        @readonly captures: integer,
+        @readonly count: integer
+    }
+    @readonly regularWork: integer
+    @readonly legacyWork: integer
+    @readonly scratchBytes: integer
+    @readonly matcherStates: integer
+    @readonly outputBytes: integer
+    @readonly resultCount: integer
+end
+
 --- String manipulation and pattern matching. Every function here is also reachable as a
 --- method on a string value, so `s:upper()` means `string.upper(s)`.
 local string: {
@@ -702,7 +773,7 @@ local string: {
     --- @param plain whether to match `pat` literally, ignoring pattern syntax
     --- @return the index where the match starts, or nil when there is none
     --- @return the index where the match ends
-    find: @nosuspend function<Pattern is string, Plain is boolean?>(
+    find: @nosuspend function<Pattern is string | string.Pattern, Plain is boolean?>(
         s: string,
         pat: Pattern,
         init: number?,
@@ -727,7 +798,7 @@ local string: {
     --- @param pat the pattern to repeat across `s`
     --- @return an iterator yielding one match at a time, and nothing once the matches
     --- run out
-    gmatch: @nosuspend function<Pattern is string>(
+    gmatch: @nosuspend function<Pattern is string | string.Pattern>(
         s: string,
         pat: Pattern
     ): function(): ((unpackof __NuppGmatchResults(Pattern)) | (nil)),
@@ -742,7 +813,7 @@ local string: {
     --- @param n how many matches to replace at most, all of them by default
     --- @return the string with the replacements applied
     --- @return how many matches were replaced
-    gsub: @nosuspend function<Pattern is string>(
+    gsub: @nosuspend function<Pattern is string | string.Pattern>(
         s: string,
         pat: Pattern,
         repl: any,
@@ -768,11 +839,26 @@ local string: {
     --- @param pat the pattern to look for
     --- @param init where to start, 1 by default; negative counts from the end
     --- @return the captures or the whole match, or nil when nothing matches
-    match: @nosuspend function<Pattern is string>(
+    match: @nosuspend function<Pattern is string | string.Pattern>(
         s: string,
         pat: Pattern,
         init: number?
     ): unpackof __NuppMatchResults(Pattern),
+
+    --- Parses a pattern and exposes its immutable source AST.
+    ---
+    --- @param source a pattern string or an existing pattern to reuse
+    --- @param extended whether extension blocks are enabled, true by default
+    --- @param unicode whether matching uses UTF-8 scalars, false by default
+    --- @param regularOnly whether to reject balanced items and backreferences
+    --- @param limits the caller's pattern resource policy
+    pattern: @nosuspend function(
+        source: string | string.Pattern,
+        extended: boolean?,
+        unicode: boolean?,
+        regularOnly: boolean?,
+        limits: string.PatternLimits?
+    ): string.Pattern,
 
     --- Returns `n` copies of `s`, with `sep` between consecutive copies.
     ---

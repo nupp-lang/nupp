@@ -58,6 +58,7 @@ export type Ast = {
     version: integer,
     extended: boolean,
     unicode: boolean,
+    unicodeVersion: string?,
     capability: "regular" | "legacy",
     mayMatchEmpty: boolean,
     expression: Node,

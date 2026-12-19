@@ -941,7 +941,9 @@ local libraryValues: {[string]: boolean} = {
     select = true,
     ["string.char"] = true,
     ["string.find"] = true,
+    ["string.gmatch"] = true,
     ["string.match"] = true,
+    ["string.pattern"] = true,
     ["string.sub"] = true,
     ["string.rep"] = true,
     ["string.format"] = true,
@@ -1212,6 +1214,14 @@ local function tableLiteral(node: any): boolean
     return node.kind == "tableExpr"
 end
 
+const patternFunctions: {[string]: boolean} = {find = true, match = true, gmatch = true, gsub = true, pattern = true}
+
+local function plainStringSearch(call: any): boolean
+    local args = call.args and call.args.exprs
+    local plain = args and args[call.kind == "methodCall" and 3 or 4]
+    return plain ~= nil and (plain.kind == "true" or plain.kind == "trueExpr")
+end
+
 -- Whether an unchecked tree may take a library function as a value: a name
 -- or field spelled as one, outside a call's callee. A builder reads it to
 -- carry `nupp.runtime.libraryvalues` conservatively before checked lowering.
@@ -1220,6 +1230,20 @@ export function mayTakeLibraryValue(root: any, dynamic: boolean?): boolean
     local walk: function(any, boolean): nil
     walk = function(node: any, callee: boolean): nil
         if found or type(node) ~= "table" then
+            return
+        end
+        local target = node.kind == "call" and node.obj
+        if target
+            and target.kind == "dotIndex"
+            and target.name
+            and target.obj
+            and target.obj.kind == "name"
+            and target.obj.token
+            and target.obj.token.text == "string"
+            and patternFunctions[target.name.text]
+            and (target.name.text ~= "find" or not plainStringSearch(node))
+        then
+            found = true
             return
         end
         if node.kind == "dotIndex"
@@ -1644,6 +1668,9 @@ local function libraryName(call: any): string?
     -- The prelude's `unpack` is `table.unpack`.
     if name == "unpack" then
         name = "table.unpack"
+    end
+    if name == "string.match" or name == "string.gsub" or name == "string.find" and not plainStringSearch(call) then
+        return nil
     end
     if name == "math.randomseed" or not rawConstructor and (name == "coroutine.create" or name == "coroutine.wrap") then
         return nil

@@ -1,9 +1,10 @@
-module nupp.patterns.internal.byteclass
+module nupp.patterns.internal.characterclass
 
 const {type CharacterClass, type ClassMember} = require("nupp.patterns.internal.syntax")
 const {type Account, spend} = require("nupp.patterns.internal.work")
+const unicode = require("nupp.patterns.internal.unicodeclass")
 
-local function named(byte: integer, name: integer): boolean
+local function byteClass(byte: integer, name: integer): boolean
     local digit = byte >= 48 and byte <= 57
     local lower = byte >= 97 and byte <= 122
     local upper = byte >= 65 and byte <= 90
@@ -25,15 +26,22 @@ local function named(byte: integer, name: integer): boolean
     end
 end
 
-local function includes(member: ClassMember, byte: integer): boolean
+local function named(value: integer, name: integer, account: Account, scalar: boolean): boolean
+    if scalar then
+        return unicode.named(value, name, account)
+    end
+    return byteClass(value, name)
+end
+
+local function includes(member: ClassMember, byte: integer, account: Account, scalar: boolean): boolean
     return switch member.kind do
         case "literal" -> byte == member.first
         case "range" -> byte >= member.first and byte <= (member.last as integer)
-        case "named" -> named(byte, member.first) ~= (member.inverted == true)
+        case "named" -> named(byte, member.first, account, scalar) ~= (member.inverted == true)
     end
 end
 
-export function contains(class: CharacterClass, byte: integer, account: Account): boolean
+export function contains(class: CharacterClass, byte: integer, account: Account, scalar: boolean): boolean
     if not spend(account, 1) then
         return false
     end
@@ -42,13 +50,13 @@ export function contains(class: CharacterClass, byte: integer, account: Account)
     end
     local inverted = class.inverted == true
     if class.kind == "named" then
-        return named(byte, class.name as integer) ~= inverted
+        return named(byte, class.name as integer, account, scalar) ~= inverted
     end
     for _, member in ipairs(class.members as {ClassMember}) do
         if not spend(account, 1) then
             return false
         end
-        if includes(member, byte) then
+        if includes(member, byte, account, scalar) then
             return not inverted
         end
     end

@@ -10,6 +10,7 @@ this module when it takes a library function as a value.
 ]]
 
 local hostcalls = require("nupp.runtime.hostcalls")
+local patterns = require("nupp.patterns.internal.api")
 local snapshotobjects = require("nupp.runtime.snapshotobjects")
 local scalarcalls = require("nupp.runtime.scalarcalls")
 local debugcalls = require("nupp.runtime.debugcalls")
@@ -477,12 +478,9 @@ export const functions: {[string]: any} = {
 
         return table.concat(parts)
     end,
-    ["string.find"] = function(s: string, pattern: string, init: integer?, plain: boolean?): ...any
-        return string.find(s, pattern, init, plain)
-    end,
-    ["string.match"] = function(s: string, pattern: string, init: integer?): ...any
-        return string.match(s, pattern, init)
-    end,
+    ["string.find"] = patterns.find,
+    ["string.match"] = patterns.match,
+    ["string.pattern"] = patterns.pattern,
     ["string.sub"] = function(s: string, i: integer, j: integer?): string
         return string.sub(s, i, j)
     end,
@@ -492,23 +490,8 @@ export const functions: {[string]: any} = {
     ["string.format"] = function(format: string, ...: any): string
         return string.format(format, ...)
     end,
-    ["string.gmatch"] = function(s: string, pattern: string): function(): ...any
-        local state = hostcalls.gmatchstate(s, pattern)
-        return function(): ...any
-            local pack = hostcalls.gmatchvalues(state)
-            return table.unpack(pack, 1, pack[0] as integer)
-        end
-    end,
-    ["string.gsub"] = function(s: string, pattern: string, replacement: any, n: integer?): (string, integer)
-        if type(replacement) == "function" then
-            return string.gsub(s, pattern, replacement as function(...: string): any, n)
-        elseif type(replacement) == "table" then
-            -- Read through its __index, as Lua reads it.
-            return string.gsub(s, pattern, replacement as {[string]: string}, n)
-        end
-
-        return string.gsub(s, pattern, replacement as string | {[string]: string}, n)
-    end,
+    ["string.gmatch"] = patterns.gmatch,
+    ["string.gsub"] = patterns.gsub,
     ["table.concat"] = function(t: {string}, sep: string?, i: integer?, j: integer?): string
         return table.concat(t, sep, i, j)
     end,
@@ -626,10 +609,10 @@ local libraries: {
     [string]: {[string]: any}
 } = {math = mathmembers, string = stringmembers, table = {}, coroutine = {}, debug = {}}
 for name, value in pairs(functions) do
-    local library, field = string.match(name, "^(%a+)%.(%a+)$")
-    local members = library and libraries[library]
-    if members ~= nil then
-        members[field as string] = value
+    local period = string.find(name, ".", 1, true)
+    local members = period and libraries[string.sub(name, 1, period - 1)]
+    if members ~= nil and period ~= nil and not string.find(name, ".", period + 1, true) then
+        members[string.sub(name, period + 1)] = value
     end
 end
 -- Scalar functions and namespace aliases read these same canonical tables.

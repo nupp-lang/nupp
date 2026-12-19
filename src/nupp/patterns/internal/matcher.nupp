@@ -1,8 +1,9 @@
 module nupp.patterns.internal.matcher
 
 const {type Ast, type Capture, type CharacterClass, type Node} = require("nupp.patterns.internal.syntax")
-const {contains} = require("nupp.patterns.internal.byteclass")
+const {contains} = require("nupp.patterns.internal.characterclass")
 const {type Account, spend} = require("nupp.patterns.internal.work")
+const utf8 = require("utf8")
 
 export type Span = {
     first: integer,
@@ -38,6 +39,7 @@ local type Choice = {
 
 local type State = {
     source: string,
+    unicode: boolean,
     origin: integer,
     at: integer,
     account: Account,
@@ -51,7 +53,9 @@ local type State = {
     captures: {Capture},
     span: {[integer]: Span?},
     undo: {Undo},
-    choices: {Choice}
+    choices: {Choice},
+    undoSlots: integer,
+    choiceSlots: integer
 }
 
 -- These slots bound the matcher-owned tables, condition keys, and entries.
@@ -127,6 +131,9 @@ end
 -- Interning the marked continuations keeps the memo key independent of the
 -- subject offsets of those iterations.
 local function advance(state: State, before: Point?): Point?
+    if not before or not before.pending then
+        return before
+    end
     local pending: {Point} = {}
     local tail = before
     while tail and tail.pending do
@@ -177,19 +184,30 @@ local function visit(state: State, point: Point): boolean
 end
 
 local function save(state: State, nextPoint: Point?): boolean
-    if not nextPoint or not reserve(state, CHOICE_SLOT) then
+    if not nextPoint then
         return false
     end
-    state.choices[#state.choices + 1] = {point = nextPoint, at = state.at, undo = #state.undo}
+    local index = #state.choices + 1
+    if index > state.choiceSlots then
+        if not reserve(state, CHOICE_SLOT) then
+            return false
+        end
+        state.choiceSlots = index
+    end
+    state.choices[index] = {point = nextPoint, at = state.at, undo = #state.undo}
 
     return true
 end
 
 local function setSpan(state: State, id: integer, first: integer, following: integer?): boolean
-    if not reserve(state, UNDO_SLOT) then
-        return false
+    local index = #state.undo + 1
+    if index > state.undoSlots then
+        if not reserve(state, UNDO_SLOT) then
+            return false
+        end
+        state.undoSlots = index
     end
-    state.undo[#state.undo + 1] = {captureId = id, before = state.span[id]}
+    state.undo[index] = {captureId = id, before = state.span[id]}
     state.span[id] = {first = first, following = following}
 
     return true
@@ -204,7 +222,6 @@ local function restore(state: State, height: integer)
         local undo = state.undo[index]
         state.span[undo.captureId] = undo.before
         state.undo[index] = nil
-        state.scratch = state.scratch - UNDO_SLOT
     end
 end
 
@@ -216,7 +233,6 @@ local function retry(state: State): Point?
     end
     local choice = state.choices[height]
     state.choices[height] = nil
-    state.scratch = state.scratch - CHOICE_SLOT
     restore(state, choice.undo)
     state.at = choice.at
 
@@ -295,19 +311,64 @@ local function consume(state: State, tail: Point?, bytes: integer): Point?
     return advance(state, tail)
 end
 
+local function scalarAt(subject: string, at: integer, unicode: boolean): (integer?, integer)
+    local byte = string.byte(subject, at)
+    if byte == nil or not unicode or byte < 128 then
+        return byte, at + 1
+    end
+
+    return utf8.decodeat(subject, at)
+end
+
+export function nextOffset(ast: Ast, subject: string, at: integer): integer
+    local _, following = scalarAt(subject, at, ast.unicode)
+    return following
+end
+
+export function validateSubject(ast: Ast, subject: string, account: Account): string?
+    if not ast.unicode then
+        return nil
+    end
+    local at: integer = 1
+    while at <= #subject do
+        local _, following = scalarAt(subject, at, true)
+        if following == at + 1 and (string.byte(subject, at) as integer) >= 128 then
+            return "invalid UTF-8 in subject"
+        end
+        if not spend(account, following - at) then
+            return account.problem
+        end
+        at = following
+    end
+
+    return nil
+end
+
 local function character(state: State, class: CharacterClass, tail: Point?): Point?
-    local byte = string.byte(state.source, state.at)
-    if byte and contains(class, byte, state.account) then
-        return consume(state, tail, 1)
+    local scalar, following = scalarAt(state.source, state.at, state.unicode)
+    if scalar
+        and spend(state.account, following - state.at)
+        and contains(class, scalar, state.account, state.unicode)
+    then
+        return consume(state, tail, following - state.at)
     end
 
     return nil
 end
 
 local function frontier(state: State, class: CharacterClass, tail: Point?): Point?
-    local previous = state.at > 1 and string.byte(state.source, state.at - 1) or 0
-    local nextByte = string.byte(state.source, state.at) or 0
-    if not contains(class, previous, state.account) and contains(class, nextByte, state.account) then
+    local previous: integer = 0
+    if state.at > 1 then
+        if state.unicode then
+            previous = utf8.decodebefore(state.source, state.at) or 0
+        else
+            previous = string.byte(state.source, state.at - 1) or 0
+        end
+    end
+    local nextScalar = scalarAt(state.source, state.at, state.unicode) or 0
+    if not contains(class, previous, state.account, state.unicode)
+        and contains(class, nextScalar, state.account, state.unicode)
+    then
         return tail
     end
 
@@ -365,23 +426,25 @@ end
 
 local function balanced(state: State, node: Node, tail: Point?): Point?
     local start = state.at
-    if string.byte(state.source, start) ~= node.open then
+    local open, at = scalarAt(state.source, start, state.unicode)
+    if open ~= node.open then
         return nil
     end
     local depth = 1
-    for index = start + 1, #state.source do
-        if not spend(state.account, 1) then
+    while at <= #state.source do
+        local scalar, following = scalarAt(state.source, at, state.unicode)
+        if not spend(state.account, following - at) then
             return nil
         end
-        local byte = string.byte(state.source, index)
-        if byte == node.close then
+        if scalar == node.close then
             depth = depth - 1
             if depth == 0 then
-                return consume(state, tail, index - start + 1)
+                return consume(state, tail, following - start)
             end
-        elseif byte == node.open then
+        elseif scalar == node.open then
             depth = depth + 1
         end
+        at = following
     end
 
     return nil
@@ -441,17 +504,33 @@ end
 -- With N subject bytes and K reachable continuation points this visits at most
 -- (N + 1) * K pairs. A transition's list walks are bounded by the AST size and
 -- by K, including the continuation walk that marks a consuming repeat.
-export function find(ast: Ast, source: string, first: integer, account: Account): (Match?, string?)
-    if ast.unicode then
-        return nil, "this matcher handles byte patterns"
-    end
+export function find(
+    ast: Ast,
+    source: string,
+    first: integer,
+    account: Account,
+    validatedSubject: boolean?
+): (Match?, string?)
     local endByte = #source + 1
     if first < 1 or first > endByte then
         return nil, nil
     end
+    if ast.unicode then
+        if not validatedSubject then
+            local problem = validateSubject(ast, source, account)
+            if problem then
+                return nil, problem
+            end
+        end
+        local initial = string.byte(source, first)
+        if initial and initial >= 128 and initial <= 191 then
+            return nil, "pattern start splits a UTF-8 scalar"
+        end
+    end
     local regular = ast.capability == "regular"
     local state: State = {
         source = source,
+        unicode = ast.unicode,
         origin = first,
         at = first,
         scratch = 0,
@@ -465,9 +544,11 @@ export function find(ast: Ast, source: string, first: integer, account: Account)
         captures = ast.captures,
         span = {},
         undo = {},
-        choices = {}
+        choices = {},
+        undoSlots = 0,
+        choiceSlots = 0
     }
-    if not reserve(state, TABLE_SLOT * 8) then
+    if not reserve(state, TABLE_SLOT * (8 + #ast.captures)) then
         return nil, account.problem
     end
     local accept = point(state, "accept", ast.expression, nil, 0, false)
@@ -475,7 +556,8 @@ export function find(ast: Ast, source: string, first: integer, account: Account)
     local children = ast.expression.children
     local leading = children and children[1]
     local lastStart = leading and leading.kind == "anchor" and leading.edge == "start" and first or endByte
-    for startByte = first, lastStart do
+    local startByte = first
+    while startByte <= lastStart do
         state.at = startByte
         local nextPoint = root
         while nextPoint and spend(account, 1) do
@@ -498,6 +580,7 @@ export function find(ast: Ast, source: string, first: integer, account: Account)
         if account.problem then
             return nil, account.problem
         end
+        startByte = nextOffset(ast, source, startByte)
     end
 
     return nil, account.problem
