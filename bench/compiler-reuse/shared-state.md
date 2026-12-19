@@ -279,6 +279,27 @@ a median of 1.04 GiB at quiescence, exceeding the limit in all ten pairs.
 [First pair](https://github.com/nupp-lang/nupp/actions/runs/50491745598)
 and [remaining pairs](https://github.com/nupp-lang/nupp/actions/runs/50491851158).
 
+### Tecs body-edit agent loops on Linux
+
+All ten pairs returned identical diagnostics, reference counts and bytecode.
+Six pairs used Neoverse-N2 and four used Neoverse-V3. The median cycle took
+226.70 seconds one shot, 61.63 seconds on the retained connection, 64.50
+seconds through the thin CLI and 62.01 seconds in process. The retained
+connection was 3.61× faster in paired measurements, with a 95% bootstrap
+interval of 3.58–3.72×. Bytecode still took a median of 60.61 seconds on the
+retained connection.
+
+Every pair recovered the retained connection's startup cost within ten
+cycles. Startup and ten cycles took a median of 2,270.88 seconds one shot
+and 665.80 seconds with the retained connection. Peak aggregate RSS rose
+from 0.85 to 5.87 GiB, and the server retained a median of 5.84 GiB at
+quiescence. Both RSS limits were exceeded in every pair.
+
+Seven of the original body-edit jobs reached their 150-minute limit.
+The retries kept the frozen inputs, alternating order, and twenty measured
+cycles. The [last retry](https://github.com/nupp-lang/nupp/actions/runs/50512607131)
+completed the cohort.
+
 ### Tecs with an editor on Linux
 
 All ten pairs returned identical agent diagnostics, reference counts and
@@ -404,15 +425,23 @@ samples determine the pilot's throughput and editor-latency results.
 
 ### Production gate failures
 
-The measured retention and editor-latency gates both fail. All ten editor
-pairs for each project exceeded the permitted regressions for diagnostic
-and reference latency. Quiescent aggregate RSS exceeded the limit in
-every repeated Nupp agent pair, and in every Tecs unchanged-agent and
-editor pair. Eviction and collection left 7.53 GiB resident after 1,000
-revisions. Under the requirement that every production gate pass, these
-results already rule out proceeding with the measured implementation.
+**Stop.** The measured implementation failed the retention and editor
+latency requirements. All ten editor pairs for each project exceeded the
+permitted regressions for diagnostic and reference latency. Quiescent
+aggregate RSS exceeded the limit in every repeated agent and editor pair
+for both projects. Eviction and collection left 7.53 GiB resident after
+1,000 revisions. The watch-and-reload comparison remains conditional on
+both routes having equivalent VM reload.
 
-The Tecs body-edit cohort is still being collected. Seven of its original
-jobs reached their 150-minute limit. The retries keep the frozen inputs,
-alternating order, and twenty measured cycles. The watch-and-reload
-comparison remains conditional on both routes having equivalent VM reload.
+The complete Linux record covers 80 matched pairs and one transport run
+with 241 completed route sessions and zero answer mismatches.
+[Raw samples](shared-state/runs/sharing-linux/samples.jsonl.gz) ·
+[Per-pair provenance](shared-state/runs/sharing-linux/pair-provenance.tsv)
+
+To reproduce the summary from the retained samples, decompress them into
+a clean output directory named `OUT_DIR` and run the analyzer.
+
+```sh
+gzip -dc bench/compiler-reuse/shared-state/runs/sharing-linux/samples.jsonl.gz > OUT_DIR/samples.jsonl
+python3 bench/compiler-reuse/shared-state/sharing.py bench/compiler-reuse/shared-state/sharing.json OUT_DIR --summarize
+```

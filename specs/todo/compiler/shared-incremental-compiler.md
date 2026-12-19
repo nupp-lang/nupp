@@ -402,7 +402,7 @@ graph TD
   - [x] `sharing-correctness` Pass the correctness gate on shared state
     - Verify diagnostics, artifacts and invalidation against clean builds.
     - Tests cover each case the design's correctness gate lists, from body and interface edits through client and server restart, and each shared-state result matches a fresh one-shot run.
-  - [ ] `sharing-verdict` Measure the sharing pilot and record the go/stop verdict
+  - [x] `sharing-verdict` Measure the sharing pilot and record the go/stop verdict
     - `bench/compiler-reuse/shared-state.md` records at least ten alternating session pairs over the design's workloads on Nupp's compiler project and a Tecs application, and the go or stop verdict against the design's thresholds.
   - [ ] `shared-compiler-production` Decide whether to proceed with a production daemon (**MANUAL**)
     - Use the performance and correctness gates in the design. Scope production work and reload adoption only after a passing sharing pilot.
