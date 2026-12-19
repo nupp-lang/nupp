@@ -471,11 +471,18 @@ local function enter(g: any, loop: any, r: any): nil
     -- the loop was entered with, and the index past the words summed.
     params = carried(finish, ACCUMULATORS)
     total = finish.params[ACCUMULATORS + count + 1]
-    local all: integer = finish.params[1]
-    for i = 2, ACCUMULATORS do
-        all = make(g, finish, "NativeVBinary", {all, finish.params[i], "add"}, "int64x2")
+    local partials: {integer} = {}
+    for i = 1, ACCUMULATORS do
+        partials[i] = finish.params[i]
     end
-    local reduced = make(g, finish, "NativeVReduceI", {all, "add"}, sumKind)
+    local stride: integer = 1
+    while stride < ACCUMULATORS do
+        for i = 1, ACCUMULATORS, stride * 2 do
+            partials[i] = make(g, finish, "NativeVBinary", {partials[i], partials[i + stride], "add"}, "int64x2")
+        end
+        stride *= 2
+    end
+    local reduced = make(g, finish, "NativeVReduceI", {partials[1], "add"}, sumKind)
     local words = make(g, finish, "IShl", {total, literal(g, finish, ROUND_SHIFT)}, "int64")
     params[r.sum] = make(g, finish, "IAdd", {params[r.sum], reduced}, sumKind)
     params[r.index] = make(g, finish, "IAdd", {params[r.index], words}, "int64")
