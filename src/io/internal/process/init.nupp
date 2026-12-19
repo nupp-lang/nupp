@@ -28,7 +28,7 @@ local target = require("nupp.runtime.target")
 
 const byteio = require("nupp.io")
 const {type Reader as Reader2} = require("nupp.io")
-const {type Buffer} = require("nupp.io.internal.bytes")
+const {type Buffer, copyStringToSpan} = require("nupp.io.internal.bytes")
 const {type Writer as Writer2} = require("nupp.io")
 
 local suspension = require("nupp.suspension")
@@ -263,10 +263,7 @@ record process.Reader is byteio.Reader
             if chunk == nil then
                 return nil, reason
             end
-            local input = span.fromstring(chunk)
-            for index = 1, #chunk do
-                destination[index] = input[index]
-            end
+            copyStringToSpan(destination, chunk)
             return #chunk
         end
         if self.eof then
