@@ -2,7 +2,23 @@ def epoch:
   if . == null or . == "" then null else fromdateiso8601 end;
 
 def tenth:
-  (. * 10 | round) / 10;
+  . as $value
+  | (. * 10) as $scaled
+  | ($scaled | floor) as $below
+  | if $scaled == $below + 0.5 then
+      # Preserve the previous rounding at decimal boundaries. The fused
+      # operation retains which side of the boundary the input was on.
+      fma($value; 10; -$scaled) as $residual
+      | if $residual > 0 or ($residual == 0 and $below % 2 != 0)
+        then ($below + 1) / 10 else $below / 10 end
+    else ($scaled | round) / 10 end;
+
+def utc:
+  floor as $second
+  | ((. - $second) * 1000000 | floor) as $microseconds
+  | ($second | strftime("%Y-%m-%dT%H:%M:%S"))
+    + (if $microseconds == 0 then "" else "." + ("000000" + ($microseconds | tostring))[-6:] end)
+    + "+00:00";
 
 def elapsed($start; $end):
   if $start == null or $end == null then null else ($end - $start) | tenth end;
@@ -50,9 +66,9 @@ if ($run | length) != 1 or ($pages | length) != 1 then error("expected one API r
     revision: env.GITHUB_SHA,
     createdAt: $run.created_at,
     workflowStartedAt: $run.run_started_at,
-    startedAt: ($start | if . then strftime("%Y-%m-%dT%H:%M:%S+00:00") else null end),
+    startedAt: ($start | if . then utc else null end),
     criticalJob: $critical,
-    recordedAt: ($now | strftime("%Y-%m-%dT%H:%M:%S+00:00")),
+    recordedAt: ($now | utc),
     queueSeconds: elapsed(($run.created_at | epoch); $start),
     executionSeconds: elapsed($start; $now),
     selection: $selection,
