@@ -1,106 +1,106 @@
-name: Measurements
-
-# Numbers, not verdicts.
-#
-# Cold-build times, latency, throughput, resident memory, artifact size and the
-# reification benchmarks used to run inside the required matrix, where a broken
-# measurement fixture failed two jobs across nine consecutive trunk revisions and
-# every one of those failures was reported as "this change is broken". A
-# benchmark harness that does not compile is still a bug -- it fails here, is
-# owned here, and blocks a release here -- but it is not an answer about an
-# unrelated documentation or compiler change.
-#
-# Hosted-runner timings are measurements, never absolute acceptance thresholds.
-# Correctness failures inside these scripts still fail the job; variation in a
-# valid latency, throughput, RSS, build-time or size result does not.
+name: Verify native x86-64 integer vectorization
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 5 * * *"
-  push:
-    # Not a pre-release tag (`v0.0.15-vm.1`): one is published to move a
-    # branch's stage-zero pin, and its numbers would sit beside a release's.
-    tags:
-      - "*"
-      - "!v*-*"
-  # The harnesses themselves are source, and source that does not compile is a
-  # defect wherever it lives. Only their own inputs bring this workflow into a
-  # pull request; nothing else waits on a measurement.
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - ".github/workflows/measurements.yml"
-      - "bench/**"
+    inputs:
+      source:
+        required: true
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  NUPP_CORE_BUILD_JOBS: "4"
+  NUPP_NATIVE_JOBS: "2"
 
 jobs:
-  reification:
-    name: Array-of-structs / ${{ matrix.name }}
-    # A draft runs nothing; marking it ready starts the run.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout }}
+  checked-vectors:
     strategy:
       fail-fast: false
       matrix:
-        # A pull request leaves hosted macOS out unless it is labeled
-        # `ci:macos`, as the Compiler matrix does: the change was measured on
-        # a Mac before it was pushed. Release tags, the nightly job and manual
-        # runs keep it.
-        include: >-
-          ${{ fromJSON(format('[{0},{1}{2}]',
-          '{"name":"Linux x64","os":"ubuntu-24.04","timeout":95,"artifact":"linux-x64"}',
-          '{"name":"Windows x64","os":"windows-2022","timeout":135,"artifact":"windows-x64"}',
-          (github.event_name != 'pull_request'
-          || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
-          && ',{"name":"macOS arm64","os":"macos-15","timeout":240,"artifact":"macos-arm64"}'
-          || '')) }}
+        runner: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 70
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-
-      - name: Restore the pinned build tools
-        uses: actions/cache@v4
+      - uses: actions/checkout@v5
         with:
-          path: ${{ runner.temp }}/nupp-ci-tools
-          key: >-
-            nupp-tools-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins') }}
+          ref: ${{ inputs.source }}
+          fetch-depth: 32
 
-      - name: Prepare the compiler
-        uses: ./.github/actions/prepare
+      - name: Confirm the source
+        shell: bash
+        env:
+          EXPECTED_SOURCE: ${{ inputs.source }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+
+      - uses: ./.github/actions/prepare
         with:
-          save: "true"
+          trunk-commits: 36dc33da96fcbacce5b0d0c0b8c20749f75734a1
 
-      # One immutable, platform-qualified artifact per commit keeps the
-      # reification speedup bisectable without pretending hosted runner timing
-      # is stable enough for an absolute wall-clock gate.
-      - name: Measure array-of-structs performance
+      - name: Select Git Bash for the Windows test runner
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          bash_path=$(command -v bash)
+          printf 'NUPP_TEST_BASH=%s\n' "$(cygpath -w "$bash_path")" >> "$GITHUB_ENV"
+          printf 'NUPP_TEST_SH=%s\n' "$(cygpath -w "$(dirname "$bash_path")/sh.exe")" >> "$GITHUB_ENV"
+
+      - name: Check native integer sums and the generated corpus
         shell: bash
         run: |
           set -euo pipefail
-          results=build/ci-benchmarks
-          mkdir -p "$results"
-          {
-            printf 'commit=%s\n' "$GITHUB_SHA"
-            printf 'runner=%s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
-          } > "$results/metadata.txt"
-          # The default 120 s per child is a local answer; a hosted Windows
-          # runner takes over two minutes just to list the cases.
-          ./bin/nupp bench --timeout-ms 600000 --file bench/aos.bench.nupp | tee "$results/aos.txt"
+          mkdir -p build/vector-receipts
+          NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp test --fresh --jobs=1 --json \
+            --case=pegraphstagetest/test_x64_sse2_encoding_and_packet_preservation \
+            --case=pegraphstagetest/test_x64_selects_vector_loop_operands \
+            --case=pegraphstagetest/test_sums_of_an_array_are_vectorized \
+            --case=pegraphstagetest/test_generated_programs_agree_with_the_interpreter \
+            > build/vector-receipts/focused.json
+          jq -e '.ok and .passed == 4' build/vector-receipts/focused.json
+          stage=".nupp/core-cli/$(cat .nupp/core-cli/current)"
+          runtime="$stage/runtime"
+          if [ -f "$runtime.exe" ]; then runtime="$runtime.exe"; fi
+          sha256sum "$runtime" "$stage/compiler.bundle" > build/vector-receipts/compiler-digests.txt
 
-      - name: Upload array-of-structs measurements
-        if: always()
-        uses: actions/upload-artifact@v4
+      - name: Restore the pinned Clang
+        if: runner.os == 'Linux'
+        id: clang
+        uses: actions/cache@v4
         with:
-          name: reification-${{ matrix.artifact }}-${{ github.sha }}
-          path: build/ci-benchmarks
-          if-no-files-found: warn
-          retention-days: 90
+          path: ${{ runner.temp }}/vector-clang
+          key: nupp-vector-clang-x64-23.1.1-b7ddbabd70fa
+
+      - name: Download the pinned Clang
+        if: runner.os == 'Linux' && steps.clang.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/vector-clang.tar.zst"
+          curl --fail --location --retry 2 \
+            'https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.1/LLVM-23.1.1-Linux-X64.tar.zst' \
+            --output "$archive"
+          printf '%s  %s\n' b7ddbabd70fa1d206948bc83f59e59aa84eaf4cd09b6b89cc3ece28177710a6f "$archive" | sha256sum -c -
+          root="$RUNNER_TEMP/vector-clang"
+          mkdir -p "$root"
+          tar --zstd -xf "$archive" -C "$root" LLVM-23.1.1-Linux-X64/bin/clang \
+            LLVM-23.1.1-Linux-X64/bin/clang-23 LLVM-23.1.1-Linux-X64/lib/clang
+
+      - name: Compare the wrapping sum with Clang
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/vector-clang/LLVM-23.1.1-Linux-X64/bin:$PATH"
+          clang --version
+          NUPP_CORE_AUTO_REBUILD=0 NUPP_PE_MEASURE=1 NUPP_PE_MEASURE_LOOP=wsum ./bin/nupp test \
+            --fresh --jobs=1 --case=pegraphstagetest/test_measure
+          cp build/pe-graphstage-measure.md build/vector-receipts/paired-wsum.md
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checked-x86-vectors-${{ matrix.runner }}
+          path: build/vector-receipts/
+          retention-days: 7
