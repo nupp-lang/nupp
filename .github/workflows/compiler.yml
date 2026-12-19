@@ -1841,9 +1841,9 @@ jobs:
           && contains(needs.classify.outputs.selection, '"measurement"')
         shell: bash
         run: |
-          # Keep executing the x64 ABI's guests on the ARM64 runner.
+          # The tier cases use the Win64 executor and its libuv-backed worker.
           export NUPP_NATIVE_TARGET=x86_64-pc-windows-msvc
-          bridge=$(sh scripts/core-bridge)
+          bridge=$(sh scripts/core-bridge --win64-contracts)
           ffi=$(NUPP_CC=cl sh scripts/native-libraries libffi)
           export NUPP_TEST_WIN64_LIBFFI="$(cygpath -m "$ffi/lib/libnuppffi.dll")"
           export NUPP_CORE_BRIDGE="$(cygpath -m "$bridge/nupp-core.exe")"
