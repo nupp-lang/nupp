@@ -131,7 +131,10 @@ end
 -- RPO is allocation order only: MIR instruction and block IDs never change.
 -- A one-pass candidate dominator tree is checked against every CFG edge before
 -- it is used. Irreducible regions conservatively overlap their live values.
-local function order(f: ir.Function, a: allocate.Allocation): ({integer}, {integer}, {integer}, {integer}, {integer})
+local function order(
+    f: ir.Function,
+    a: allocate.Allocation
+): ({integer}, {integer}, {integer}, {integer}, {integer}, boolean)
     local n = #f.blockStart
     assert(n > 0, "S0 allocation: no blocks")
     local blockOf, head, nextEdge, predecessors, nextPred = zeros(
@@ -212,10 +215,12 @@ local function order(f: ir.Function, a: allocate.Allocation): ({integer}, {integ
         parent[r] = candidate
     end
     local reach, bad = zeros(n), zeros(n)
+    local hasBackEdge = false
     for e = 1, #f.edgeTarget do
         local from, to = blockOf[f.edgeFrom[e]], f.edgeTarget[e]
         local r, t = rank[from], rank[to]
         if t <= r then
+            hasBackEdge = true
             reach[t] = math.max(reach[t], r)
             loopEnd[to] = math.max(loopEnd[to], a.blockExit[from])
             if not dominates(parent, t, r) then
@@ -250,13 +255,12 @@ local function order(f: ir.Function, a: allocate.Allocation): ({integer}, {integ
         first = last + 1
     end
 
-    return rank, loopEnd, regionStart, regionEnd, blockOf
+    return rank, loopEnd, regionStart, regionEnd, blockOf, hasBackEdge
 end
 
--- Sparse live-in lists share flat storage. The current block uses a stamp set;
--- there is no per-instruction object and no iterative production dataflow.
-local function intervals(f: ir.Function, a: allocate.Allocation): nil
-    local rank, loopEnd, regionStart, regionEnd, blockOf = order(f, a)
+-- Sparse live-in lists share flat storage. The current block uses a stamp set.
+local function intervals(f: ir.Function, a: allocate.Allocation): boolean
+    local rank, loopEnd, regionStart, regionEnd, blockOf, hasBackEdge = order(f, a)
     local definedRegion = zeros(#f.valueKinds)
     for v = 1, #f.valueKinds do
         if f.valueKinds[v] ~= 0 then
@@ -361,6 +365,8 @@ local function intervals(f: ir.Function, a: allocate.Allocation): nil
         a.acrossInternal[v] = f.valueKinds[v] ~= 0 and internal[a.finish[v] - 1] > internal[a.start[v]]
         a.acrossC[v] = f.valueKinds[v] ~= 0 and external[a.finish[v] - 1] > external[a.start[v]]
     end
+
+    return hasBackEdge
 end
 
 local function spill(f: ir.Function, a: allocate.Allocation, v: integer): nil
@@ -2139,8 +2145,10 @@ function allocate.run(f: ir.Function, target: allocate.Target): allocate.Allocat
         a.used = usedParameters(f)
         a.edgeLiterals = true
     end
-    intervals(f, a)
-    if target.saveAcrossCalls == true then
+    local hasBackEdge = intervals(f, a)
+    -- A loop may be split by reverse postorder. Keep values alive on every
+    -- path around it, including when the target spills values across calls.
+    if target.saveAcrossCalls == true or hasBackEdge then
         local preserved: integer = 0
         for _, reg in ipairs(target.integerRegisters) do
             if target.preservedInternal[reg] then
