@@ -452,31 +452,31 @@ graph TD
 
 ## Tasks
 
-- [ ] `patterns-core` Freeze the syntax and build the parser, matcher and string APIs (**PHASE**)
-  - [ ] `patterns-syntax` Freeze pattern syntax, results and compatibility
+- [x] `patterns-core` Freeze the syntax and build the parser, matcher and string APIs (**PHASE**)
+  - [x] `patterns-syntax` Freeze pattern syntax, results and compatibility
     - Door: one-way: plain-string `%{` changes meaning for every existing caller of `string.find`, `match`, `gmatch` and `gsub`, and the frozen pattern language is what user code is written in.
     - Every language and result decision has a fixture.
     - Unknown syntax is read the same way by the checker, the static compiler and the runtime parser.
     - The optional-capture policy is decided and tested for strings and Patterns.
-  - [ ] `patterns-parser-ast` Build the shared pattern parser and immutable AST
+  - [x] `patterns-parser-ast` Build the shared pattern parser and immutable AST
     - Door: one-way: `Pattern.ast` is a public, versioned data contract user code reads.
     - The same text and settings give equivalent ASTs and diagnostics through literal calls, constructor calls and dynamic strings.
     - Pattern.ast is deeply immutable and unchanged by matching and specialization.
-  - [ ] `patterns-matcher` Write the Pattern matcher in Nupp
-    - [ ] `patterns-regular-automaton` Match the regular class in the matcher with a stated work bound
+  - [x] `patterns-matcher` Write the Pattern matcher in Nupp
+    - [x] `patterns-regular-automaton` Match the regular class in the matcher with a stated work bound
       - The matcher interprets the Pattern AST, and its results agree with `corepattern.nupp` on Lua-syntax fixtures in the regular class.
       - Deterministic work counters show the stated bound on hostile ambiguous inputs.
-    - [ ] `patterns-legacy-class` Match balanced and backreference items in the matcher
+    - [x] `patterns-legacy-class` Match balanced and backreference items in the matcher
       - Results agree with `corepattern.nupp` on Lua-syntax fixtures that use balanced matching or backreferences, and each run stays within the legacy class's budgets.
-    - [ ] `patterns-work-account` Charge the shared work account and use fallible scratch
+    - [x] `patterns-work-account` Charge the shared work account and use fallible scratch
       - Every matcher path charges the shared work account and uses fallible scratch.
-  - [ ] `patterns-string-and-unicode` Wire string APIs, then implement UTF-8 mode
-    - [ ] `patterns-string-api` Route the string functions through Pattern and the matcher
+  - [x] `patterns-string-and-unicode` Wire string APIs, then implement UTF-8 mode
+    - [x] `patterns-string-api` Route the string functions through Pattern and the matcher
       - Door: one-way: adds `string.pattern`, the `Pattern` type, the Pattern overloads of the string functions, the `regularOnly` option and the `PatternLimits` contract, which user code calls and passes.
       - find, match, gmatch and gsub agree across static and dynamic strings and Patterns on the unspecialized matcher, including exact Lua mode and nested callbacks.
       - A dynamic pattern is parsed once per cache key, and the cache's retained entries stay under its bound on a stream of distinct patterns.
       - `regularOnly=true` refuses a legacy-class pattern with a recoverable error, and a `PatternLimits` value with an omitted or non-finite limit is refused.
-    - [ ] `patterns-unicode` Add explicit UTF-8 pattern mode
+    - [x] `patterns-unicode` Add explicit UTF-8 pattern mode
       - Door: one-way: adds the public `unicode=true` mode of `string.pattern`, which user code selects.
       - Static and dynamic results agree for the specified Unicode feature set.
       - `docs/reference/patterns.md` lists the Unicode table bytes and the package size delta.
