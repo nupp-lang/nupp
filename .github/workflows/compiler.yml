@@ -851,9 +851,12 @@ jobs:
         shell: bash
         run: |
           mkdir -p .nupp-cache/leg-key
-          python3 -c 'import os, sys; sys.stdout.buffer.write(os.urandom(32))' > .nupp-cache/leg-key/compile-cache.key \
-            || python -c 'import os, sys; sys.stdout.buffer.write(os.urandom(32))' > .nupp-cache/leg-key/compile-cache.key
-          test "$(wc -c < .nupp-cache/leg-key/compile-cache.key)" -eq 32
+          key=.nupp-cache/leg-key/compile-cache.key
+          staged=$(mktemp "$key.XXXXXX")
+          trap 'rm -f "$staged"' EXIT
+          node -e 'process.stdout.write(require("node:crypto").randomBytes(32))' > "$staged"
+          test "$(wc -c < "$staged")" -eq 32
+          mv "$staged" "$key"
 
       - &save-leg-key
         name: Save the legs' sealing key

@@ -38,10 +38,10 @@ env -u NUPP_LUAROCKS ./bin/nupp test --fresh \
 
 | Invocation | Live driver or assertion |
 | --- | --- |
-| [Compiler workflow](../../../.github/workflows/compiler.yml) cache job | Inline Python creates a fresh cache key. |
 | Compiler workflow toolchain checks | `test-restore-pr-compiler.py` covers the compiler artifact handoff. |
 | [Prepare compiler action](../../../.github/actions/prepare/action.yml) | `restore-pr-compiler.py` validates and restores the build before a native test can run. |
 | [GPU harness](../../../.github/scripts/test-gpu-conformance.sh) and its [Windows entry point](../../../.github/scripts/test-gpu-conformance-windows.sh) | `test-wgpu-conformance.py` checks runner outputs and failure behavior. |
+| [Compiler relay](../../../.github/scripts/relay-mini-compiler.sh) | Inline Python validates the two expected files before forwarding the archive. |
 
 The [queue cleanup workflow](../../../.github/workflows/ci-supersede.yml) now
 uses Bash and jq to verify obsolete merge-queue candidates. The compiler's
@@ -58,6 +58,9 @@ uses Bash and jq, carries both Windows x64 and Windows ARM64 history, and
 reports slow jobs and cases.
 The [build trace report](../../../.github/scripts/summarize-build-trace.sh)
 uses the same tools to keep timings and cache outcomes in its public output.
+The [compiler workflow](../../../.github/workflows/compiler.yml) generates the
+32-byte cache key with the Node runtime already present in its build jobs.
+[Node.js `crypto.randomBytes`](https://nodejs.org/api/crypto.html#cryptorandombytessize-callback).
 
 The compiler workflow, prepare action, and Windows GPU entry point are under
 active change in [the Windows ARM64 CI PR](https://github.com/nupp-lang/nupp/pull/928).
