@@ -61,7 +61,7 @@ jobs:
               baseline_pattern='nupp-compiler-v1-nupp-corecli-v3-Linux-X64-*-x86_64-unknown-linux-gnu-ubuntu24-'
               ;;
             Windows)
-              expected=63e02dae2fd9fa04bdc1466cd5ddb4921b5e3e92
+              expected=68389c4c05965affc79ab8e6f3731decb16591ba
               baseline_run=50496813008
               baseline_pattern='nupp-compiler-v1-nupp-corecli-v3-Windows-X64-*-x86_64-pc-windows-msvc-win22-'
               ;;
@@ -85,7 +85,19 @@ jobs:
       - name: Select the Windows x64 core SDK
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./.github/scripts/select-msvc-x64.ps1
+        run: |
+          ./.github/scripts/select-msvc-x64.ps1
+          $nasm = Get-Command nasm.exe -ErrorAction SilentlyContinue
+          if (!$nasm) {
+            choco install nasm --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NASM provisioning failed' }
+            $nasm = Get-Command nasm.exe -ErrorAction SilentlyContinue
+          }
+          $nasmPath = if ($nasm) { $nasm.Source } else { Join-Path $env:ProgramFiles 'NASM/nasm.exe' }
+          if (!(Test-Path $nasmPath)) { throw 'Could not locate the NASM executable' }
+          & $nasmPath -v
+          if ($LASTEXITCODE -ne 0) { throw 'Could not run NASM' }
+          Add-Content -LiteralPath $env:GITHUB_PATH ([IO.Path]::GetDirectoryName($nasmPath))
       - uses: actions/cache/restore@v4
         with:
           path: .nupp-cache/toolchain
