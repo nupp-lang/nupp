@@ -56,6 +56,8 @@ jobs:
         working-directory: worktree
         run: |
           set -euo pipefail
+          seed=$(sh scripts/toolchain core-seed)
+          sh scripts/core-cli install "$seed/runtime" "$seed/compiler.bundle"
           sh scripts/core-cli build
           sh scripts/core-cli current
           generation=$(cat .nupp/core-cli/current)
