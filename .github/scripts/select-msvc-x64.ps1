@@ -25,6 +25,34 @@ if (!$sdkBin -or !(Test-Path (Join-Path $sdkBin 'rc.exe')) -or !(Test-Path (Join
     throw 'The Windows x64 SDK resource compiler and manifest tool are required'
 }
 
+function Find-Win64Clang([string[]]$candidates) {
+    foreach ($clang in $candidates) {
+        if (!(Test-Path -LiteralPath $clang -PathType Leaf)) { continue }
+        $builtins = & $clang '--target=x86_64-pc-windows-msvc' '-print-libgcc-file-name' 2>$null
+        if ($LASTEXITCODE -eq 0 -and $builtins -and (Test-Path -LiteralPath $builtins -PathType Leaf)) {
+            return $clang
+        }
+    }
+}
+
+function Install-Win64Clang {
+    $version = '23.1.1'
+    $sha256 = 'c8a12d754b5050c5668b56a5425c806792d46c70f7244b1216046164aa4b6462'
+    $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/clang%2Bllvm-$version-x86_64-pc-windows-msvc.tar.zst"
+    $directory = Join-Path $env:RUNNER_TEMP "nupp-win64-llvm-$version"
+    $archive = "$directory.tar.zst"
+    Write-Host "Downloading pinned Windows x64 LLVM $version"
+    & curl.exe --fail --location --retry 3 --output $archive $url
+    if ($LASTEXITCODE) { throw 'Windows x64 LLVM download failed' }
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $sha256) {
+        throw 'The Windows x64 LLVM archive digest does not match its pin'
+    }
+    New-Item -ItemType Directory -Force -Path $directory | Out-Null
+    & "$env:SystemRoot/System32/tar.exe" -xf $archive -C $directory --strip-components 1
+    if ($LASTEXITCODE) { throw 'Windows x64 LLVM extraction failed' }
+    return (Join-Path $directory 'bin/clang.exe')
+}
+
 $llvmBin = $null
 if ($arm64) {
     # The MinGW ARM64 Clang can emit x64 objects but has no x64 MSVC builtins.
@@ -33,16 +61,11 @@ if ($arm64) {
         (Join-Path $installation 'VC/Tools/Llvm/ARM64/bin/clang.exe')
         (Join-Path $installation 'VC/Tools/Llvm/bin/clang.exe')
     ) + @(Get-Command clang.exe -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
-    foreach ($clang in $candidates) {
-        if (!(Test-Path -LiteralPath $clang -PathType Leaf)) { continue }
-        $builtins = & $clang '--target=x86_64-pc-windows-msvc' '-print-libgcc-file-name' 2>$null
-        if ($LASTEXITCODE -eq 0 -and $builtins -and (Test-Path -LiteralPath $builtins -PathType Leaf)) {
-            $llvmBin = Split-Path -Parent $clang
-            Write-Host "Win64 Clang: $clang"
-            break
-        }
-    }
-    if (!$llvmBin) { throw 'Clang with the Windows x64 MSVC runtime libraries is required' }
+    $clang = Find-Win64Clang $candidates
+    if (!$clang) { $clang = Find-Win64Clang @(Install-Win64Clang) }
+    if (!$clang) { throw 'Clang with the Windows x64 MSVC runtime libraries is required' }
+    $llvmBin = Split-Path -Parent $clang
+    Write-Host "Win64 Clang: $clang"
 }
 
 $nativePerl = $null
