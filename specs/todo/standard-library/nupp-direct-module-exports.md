@@ -107,167 +107,196 @@ graph TD
 
 ## Remaining file inventory
 
-The following paths come from the earlier audit. Use the batch tasks above to work through compatible changes. `direct-export-guard` updates the inventory once the batches land. Each path still uses an explicit assembled export at the recorded core revision.
+Entries marked remaining are ordinary namespaces or descriptors that still need
+a binding audit before conversion. Retained entries rely on the existing module
+value's identity or behavior. Keep this list in lockstep with source when
+converting a module.
 
-- src/nupp/bench/internal/statistics.nupp: coefficientOfVariation.
-- src/nupp/compiler/analysis.nupp: queries.
-- src/nupp/compiler/annotatedlua.nupp: tags.
-- src/nupp/compiler/annotations.nupp: Registry.
-- src/nupp/compiler/aot/target.nupp: architecture.
-- src/nupp/compiler/apiidentity.nupp: path.
-- src/nupp/compiler/builtinextensions.nupp: require.
-- src/nupp/compiler/bundled.nupp: moduleDir.
-- src/nupp/compiler/check/derive.nupp: MAX_GENERATED_MEMBERS.
-- src/nupp/compiler/check/expr.nupp: EXPANDS.
-- src/nupp/compiler/check/init.nupp: lints.
-- src/nupp/compiler/hash.nupp: digest.
-- src/nupp/compiler/lints.nupp: level.
-- src/nupp/compiler/native.nupp: feature.
-- src/nupp/compiler/process.nupp: command.
-- src/nupp/compiler/project/env.nupp: findModulePath.
-- src/nupp/compiler/project/fingerprint.nupp: contentDigest.
-- src/nupp/compiler/project/preludecache.nupp: origin.
-- src/nupp/compiler/runtime/extensions.nupp: host.
-- src/nupp/compiler/syntax/cst.nupp: FUNCTION_DECLARATIONS.
-- src/nupp/compiler/syntax/lexer.nupp: arena.
-- src/nupp/compiler/targetprofile.nupp: system.
-- src/nupp/compiler/types/associated.nupp: declares.
-- src/nupp/compiler/types/generics.nupp: normalize.
-- src/nupp/compiler/types/init.nupp: identity.
-- src/nupp/compiler/types/members.nupp: lookup.
-- src/nupp/compiler/types/predicate.nupp: key.
-- src/nupp/compiler/types/relations.nupp: isA.
-- src/nupp/compiler/workerchannel.nupp: frame.
-- src/nupp/derive.nupp: entry.
-- src/nupp/digest/internal/streaming.nupp: sha256.
-- src/nupp/io/path/pathtext.nupp: part.
-- src/nupp/runtime/browser/crypto.nupp: hex.
-- src/nupp/runtime/browser/effects.nupp: request.
-- src/nupp/runtime/browser/host.nupp: route.
-- src/nupp/runtime/browser/hostwire.nupp: reader.
-- src/nupp/runtime/hotreload.nupp: module.
-- src/nupp/runtime/native.nupp: bytes.
-- src/nupp/runtime/provider/nativehost.nupp: route.
-- src/nupp/runtime/provider/nativetime.nupp: now.
-- src/nupp/serde/internal/valuebuilder.nupp: bytes.
-- src/nupp/tasks.nupp: race.
-- src/nupp/tools/build/modules.nupp: typeFingerprint.
-- src/nupp/tools/build/native.nupp: build.
-- src/nupp/tools/build/package.nupp: hostAbiVersion.
-- src/nupp/tools/build/parallelcheck.nupp: plan.
-- src/nupp/tools/build/platform.nupp: keys.
-- src/nupp/tools/build/project.nupp: test.
-- src/nupp/tools/cli/compile.nupp: settings.
-- src/nupp/tools/cli/error.nupp: message.
-- src/nupp/tools/cli/init.nupp: names.
-- src/nupp/tools/cli/report.nupp: RANGE.
-- src/nupp/tools/cli/watch.nupp: driver.
-- src/nupp/tools/doc/annotationapi.nupp: items.
-- src/nupp/tools/doc/assets.nupp: ICONS.
-- src/nupp/tools/doc/files.nupp: exists.
-- src/nupp/tools/doc/home.nupp: features.
-- src/nupp/tools/doc/html.nupp: markdownHtml.
-- src/nupp/tools/doc/init.nupp: json.
-- src/nupp/tools/doc/markdown.nupp: overview.
-- src/nupp/tools/explain.nupp: codes.
-- src/nupp/tools/lsp/complete.nupp: completionWords.
-- src/nupp/tools/lsp/semantic.nupp: addSemanticSpan.
-- src/nupp/tools/lsp/wire.nupp: json.
-- src/nupp/tools/reference.nupp: slug.
-- src/nupp/tools/syntaxstyle.nupp: spans.
-- src/nupp/tools/template.nupp: step.
-- src/nupp/tools/terminalhighlight.nupp: palette.
-- src/io/cli.nupp: TableOptions.
-- src/nupp/tools/build/tasks.nupp: tasks.
-- src/nupp/tools/hotsession.nupp: Session.
-- src/nupp/compiler/comptime/materialize/derive.nupp: installEvaluator.
-- src/nupp/compiler/comptime/materialize/fieldcodec.nupp: installEvaluator.
-- src/nupp/compiler/comptime/materialize/providers.nupp: installEvaluator.
-- src/nupp/compiler/comptime/materialize/typeprovider.nupp: installEvaluator.
-- src/nupp/compiler/project/projectconfig.nupp: absolute.
-- src/nupp/tools/build/deps.nupp: sharedLibraryName.
-- src/nupp/codec/json/aot.nupp.
-- src/nupp/codec/json/provider.nupp.
-- src/nupp/compiler/bundledlist.nupp.
-- src/nupp/compiler/check/callexpr.nupp.
-- src/nupp/compiler/check/receiverintrinsics.nupp.
-- src/nupp/compiler/comptime/materialize/codec.nupp.
-- src/nupp/compiler/syntax/docsyntax.nupp.
-- src/nupp/compiler/syntax/filedirectives.nupp.
-- src/nupp/io/path/provider.nupp.
-- src/nupp/io/uri/provider.nupp.
-- src/nupp/runtime/browser/memory.nupp.
-- src/nupp/runtime/browser/path.nupp.
-- src/nupp/runtime/browser/time.nupp.
-- src/nupp/runtime/browser/uri.nupp.
-- src/nupp/runtime/provider/checksum.nupp.
-- src/nupp/runtime/provider/digest.nupp.
-- src/nupp/runtime/provider/lunajson.nupp.
-- src/nupp/runtime/provider/mac.nupp.
-- src/nupp/runtime/provider/nativecompression.nupp.
-- src/nupp/runtime/provider/nativeuri.nupp.
-- src/nupp/runtime/uuidprovider.nupp.
-- src/nupp/tools/doc/annotationprose.nupp.
-- src/nupp/compiler/check/surfaces.nupp.
-- src/nupp/compiler/hostservices.nupp.
-- src/nupp/compiler/init.nupp.
-- src/nupp/compiler/shellsyntax.nupp.
-- src/nupp/io/net/internal.nupp.
-- src/nupp/runtime/bitops.nupp.
-- src/nupp/runtime/browser/crc.nupp.
-- src/nupp/runtime/browser/http.nupp.
-- src/nupp/runtime/provider/nativecrc.nupp.
-- src/nupp/runtime/provider/nativehttp.nupp.
-- src/nupp/runtime/provider/nativenet.nupp.
-- src/nupp/runtime/provider/nativeprocess.nupp.
-- src/nupp/runtime/provider/nativetls.nupp.
-- src/nupp/runtime/provider/scalarbitops.nupp.
-- src/nupp/runtime/structvalue.nupp.
-- src/nupp/tools/cli/ast.nupp.
-- src/nupp/tools/cli/bc.nupp.
-- src/nupp/tools/cli/bench.nupp.
-- src/nupp/tools/cli/build.nupp.
-- src/nupp/tools/cli/check.nupp.
-- src/nupp/tools/cli/clean.nupp.
-- src/nupp/tools/cli/completionscommand.nupp.
-- src/nupp/tools/cli/doc.nupp.
-- src/nupp/tools/cli/explain.nupp.
-- src/nupp/tools/cli/exportc.nupp.
-- src/nupp/tools/cli/fixpoint.nupp.
-- src/nupp/tools/cli/fmt.nupp.
-- src/nupp/tools/cli/importc.nupp.
-- src/nupp/tools/cli/initcommand.nupp.
-- src/nupp/tools/cli/lints.nupp.
-- src/nupp/tools/cli/lsp.nupp.
-- src/nupp/tools/cli/migrate.nupp.
-- src/nupp/tools/cli/ownershipaudit.nupp.
-- src/nupp/tools/cli/reference.nupp.
-- src/nupp/tools/cli/run.nupp.
-- src/nupp/tools/cli/task.nupp.
-- src/nupp/tools/cli/test.nupp.
-- src/nupp/tools/cli/version.nupp.
-- src/nupp/tools/init.nupp.
-- src/nupp/compiler/cinterop/cabi.nupp.
-- src/nupp/compiler/comptime/init.nupp.
-- src/nupp/compiler/comptime/materialize/ir.nupp.
-- src/nupp/compiler/comptime/materialize/observe.nupp.
-- src/nupp/compiler/comptime/worker.nupp.
-- src/nupp/compiler/reflection.nupp.
-- src/nupp/compiler/stable.nupp.
-- src/nupp/compiler/targetlayout.nupp.
-- src/nupp/compiler/types/typeblueprint.nupp.
-- src/io/internal/process/init.nupp: Result.
-- src/nupp/gpu/operations.nupp: Phases.
-- src/nupp/gpu/types.nupp: ArtifactSet.
-- src/nupp/io/http/init.nupp: FileBody.
-- src/nupp/runtime/browser/suspension.nupp: Installed.
-- src/nupp/runtime/browser/workers.nupp: Scope.
-- src/nupp/runtime/provider/suspension.nupp: Installed.
-- src/nupp/runtime/provider/workers.nupp: Scope.
-- src/nupp/suspension/host.nupp: Installed.
-- src/nupp/suspension/init.nupp: Context.
-- src/types/init.nupp: Key.
-- src/nupp/mem/span.nupp.
-- src/nupp/tools/lsp/artifacts.nupp.
-- src/nupp/tools/lsp/diagnostics.nupp.
-- src/nupp/workers/init.nupp.
+- `src/assert.nupp` — retained, callable value. The global and `require("assert")` share the helper table and its call metamethod. Protected by `asserttest.theCallableIsTheGlobalAndRequiredModule`.
+- `src/debug/internal/clock.nupp` — retained, callable value. `debug.log` calls the selected clock value directly to cache its timestamps. Protected by `logtest.theTimestampIsCachedToTheSecond`.
+- `src/events.nupp` — remaining.
+- `src/io/cli.nupp` — remaining.
+- `src/io/internal/process/init.nupp` — remaining.
+- `src/nupp/bench/internal/statistics.nupp` — remaining.
+- `src/nupp/codec/json/aot.nupp` — remaining.
+- `src/nupp/codec/json/provider.nupp` — retained, true alias. JSON value and compiled serde consumers use the original portable codec provider and its shared markers. Protected by `providerconformancetest.directAliasesKeepTheProviderObject`.
+- `src/nupp/compiler/analysis.nupp` — remaining.
+- `src/nupp/compiler/annotatedlua.nupp` — remaining.
+- `src/nupp/compiler/annotations.nupp` — remaining.
+- `src/nupp/compiler/aot/target.nupp` — remaining.
+- `src/nupp/compiler/apiidentity.nupp` — remaining.
+- `src/nupp/compiler/builtinextensions.nupp` — remaining.
+- `src/nupp/compiler/bundled.nupp` — remaining.
+- `src/nupp/compiler/bundledlist.nupp` — remaining.
+- `src/nupp/compiler/check/callexpr.nupp` — remaining.
+- `src/nupp/compiler/check/derive.nupp` — remaining.
+- `src/nupp/compiler/check/expr.nupp` — remaining.
+- `src/nupp/compiler/check/init.nupp` — remaining.
+- `src/nupp/compiler/check/receiverintrinsics.nupp` — remaining.
+- `src/nupp/compiler/check/surfaces.nupp` — remaining.
+- `src/nupp/compiler/cinterop/cdecl.nupp` — remaining.
+- `src/nupp/compiler/cinterop/model.nupp` — remaining.
+- `src/nupp/compiler/comptime/materialize/codec.nupp` — remaining.
+- `src/nupp/compiler/constructors.nupp` — remaining.
+- `src/nupp/compiler/hash.nupp` — remaining.
+- `src/nupp/compiler/hostservices.nupp` — remaining.
+- `src/nupp/compiler/init.nupp` — remaining.
+- `src/nupp/compiler/lints.nupp` — remaining.
+- `src/nupp/compiler/native.nupp` — remaining.
+- `src/nupp/compiler/process.nupp` — remaining.
+- `src/nupp/compiler/project/env.nupp` — remaining.
+- `src/nupp/compiler/project/fingerprint.nupp` — remaining.
+- `src/nupp/compiler/project/preludecache.nupp` — remaining.
+- `src/nupp/compiler/project/projectconfig.nupp` — remaining.
+- `src/nupp/compiler/runtime/extensions.nupp` — remaining.
+- `src/nupp/compiler/s0/allocate.nupp` — remaining.
+- `src/nupp/compiler/s0/allocationcheck.nupp` — remaining.
+- `src/nupp/compiler/s0/arm64.nupp` — remaining.
+- `src/nupp/compiler/s0/arm64target.nupp` — remaining.
+- `src/nupp/compiler/s0/ir.nupp` — remaining.
+- `src/nupp/compiler/s0/link.nupp` — remaining.
+- `src/nupp/compiler/s0/literal.nupp` — remaining.
+- `src/nupp/compiler/s0/nativegraph.nupp` — remaining.
+- `src/nupp/compiler/s0/oracle.nupp` — remaining.
+- `src/nupp/compiler/s0/reader.nupp` — remaining.
+- `src/nupp/compiler/s0/select.nupp` — remaining.
+- `src/nupp/compiler/shellsyntax.nupp` — remaining.
+- `src/nupp/compiler/stable.nupp` — remaining.
+- `src/nupp/compiler/syntax/cst.nupp` — remaining.
+- `src/nupp/compiler/syntax/docsyntax.nupp` — remaining.
+- `src/nupp/compiler/syntax/filedirectives.nupp` — remaining.
+- `src/nupp/compiler/syntax/lexer.nupp` — remaining.
+- `src/nupp/compiler/targetprofile.nupp` — remaining.
+- `src/nupp/compiler/types/associated.nupp` — remaining.
+- `src/nupp/compiler/types/generics.nupp` — remaining.
+- `src/nupp/compiler/types/init.nupp` — remaining.
+- `src/nupp/compiler/types/members.nupp` — remaining.
+- `src/nupp/compiler/types/predicate.nupp` — remaining.
+- `src/nupp/compiler/types/relations.nupp` — remaining.
+- `src/nupp/compiler/workerchannel.nupp` — remaining.
+- `src/nupp/derive.nupp` — remaining.
+- `src/nupp/digest/internal/streaming.nupp` — remaining.
+- `src/nupp/gpu/operations.nupp` — remaining.
+- `src/nupp/gpu/types.nupp` — remaining.
+- `src/nupp/io/http/init.nupp` — remaining.
+- `src/nupp/io/net/internal.nupp` — retained, dynamic registry. The network stream implementation installs the handle accessor that TLS subsequently reads from the same table. Protected by `tlstest.aVerifiedHandshakeCarriesBytesBothWays`.
+- `src/nupp/io/path/pathtext.nupp` — remaining.
+- `src/nupp/io/path/provider.nupp` — retained, true alias. `nupp.io.path` shares the selected environmental path provider by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
+- `src/nupp/io/uri/provider.nupp` — retained, true alias. `nupp.io.uri` shares the selected URI parser by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
+- `src/nupp/mem/span.nupp` — remaining.
+- `src/nupp/runtime/bindings/entropy.nupp` — retained, true alias. `nupp.runtime.entropy` uses the selected entropy provider by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
+- `src/nupp/runtime/bindings/files.nupp` — retained, true alias. `io.internal.files` and `io.internal.portablefile` use the selected file provider by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
+- `src/nupp/runtime/bindings/gpu.nupp` — retained, true alias. `io.gpu` loads the selected GPU provider by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
+- `src/nupp/runtime/bindings/host.nupp` — retained, true alias. `os.host` uses the selected host-services provider by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
+- `src/nupp/runtime/bindings/http.nupp` — retained, true alias. `nupp.io.http` uses the selected HTTP transport by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
+- `src/nupp/runtime/bindings/suspension.nupp` — retained, true alias. `nupp.suspension.selected` shares the selected provider with the suspension facade and host API by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
+- `src/nupp/runtime/bindings/system.nupp` — retained, true alias. `nupp.runtime.system` uses the selected system provider by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
+- `src/nupp/runtime/bitops.nupp` — retained, true alias. Compiler and standard library consumers use the built-in `bit` table directly. Protected by `providerconformancetest.directAliasesKeepTheProviderObject`.
+- `src/nupp/runtime/browser/crc.nupp` — remaining.
+- `src/nupp/runtime/browser/crypto.nupp` — remaining.
+- `src/nupp/runtime/browser/effects.nupp` — remaining.
+- `src/nupp/runtime/browser/host.nupp` — remaining.
+- `src/nupp/runtime/browser/hostwire.nupp` — remaining.
+- `src/nupp/runtime/browser/http.nupp` — remaining.
+- `src/nupp/runtime/browser/memory.nupp` — retained, true alias. Browser HTTP, files and GPU borrow memory through the active guest transport, including its installed lease bookkeeping. Protected by `hostfacadestest.browserMemoryIsTheActiveGuestTransport`.
+- `src/nupp/runtime/browser/path.nupp` — remaining.
+- `src/nupp/runtime/browser/suspension.nupp` — remaining.
+- `src/nupp/runtime/browser/time.nupp` — remaining.
+- `src/nupp/runtime/browser/uri.nupp` — remaining.
+- `src/nupp/runtime/browser/workers.nupp` — remaining.
+- `src/nupp/runtime/coveragecounter.nupp` — retained, mutable value. Probe writes use the dynamic file and site metatables read by the test runner. Protected by `coveragetest.theCountersModuleCountsWhereTheRunnerReads`.
+- `src/nupp/runtime/hotreload.nupp` — remaining.
+- `src/nupp/runtime/native.nupp` — remaining.
+- `src/nupp/runtime/provider/bufferfallback.nupp` — retained, dynamic registry. The VM maps the native-buffer module onto an open empty table so optional hooks select the checked buffer path. Protected by `bufferapitest`.
+- `src/nupp/runtime/provider/checksum.nupp` — retained, dynamic registry. The checksum facade loads the provider and retains dynamically keyed algorithm descriptors. Protected by `digestprovidertest.builtinChecksumProviderRetainsCanonicalDescriptors`.
+- `src/nupp/runtime/provider/corelogclock.nupp` — retained, callable value. Core-built logging calls the clock function directly for timestamps. Protected by `corewarnlogtest.currentLoggerRetainsTimestampControls`.
+- `src/nupp/runtime/provider/coreuri.nupp` — remaining.
+- `src/nupp/runtime/provider/digest.nupp` — retained, dynamic registry. The digest facade retains the provider and its canonical algorithm descriptors across operations. Protected by `digestprovidertest.builtinDigestProviderRetainsCanonicalDescriptors`.
+- `src/nupp/runtime/provider/lunajson.nupp` — remaining.
+- `src/nupp/runtime/provider/mac.nupp` — retained, dynamic registry. The MAC facade retains the keyed provider catalog across operations. Protected by `digestprovidertest.checksumAndMacRetainCatalogsDuringOperations`.
+- `src/nupp/runtime/provider/nativecompression.nupp` — remaining.
+- `src/nupp/runtime/provider/nativecrc.nupp` — retained, true alias. The native CRC facility receives the exact selected C symbol namespace. Protected by `providerconformancetest.directAliasesKeepTheProviderObject`.
+- `src/nupp/runtime/provider/nativegpu.nupp` — remaining.
+- `src/nupp/runtime/provider/nativehost.nupp` — remaining.
+- `src/nupp/runtime/provider/nativehttp.nupp` — remaining.
+- `src/nupp/runtime/provider/nativenet.nupp` — remaining.
+- `src/nupp/runtime/provider/nativeprocess.nupp` — remaining.
+- `src/nupp/runtime/provider/nativesqlite.nupp` — remaining.
+- `src/nupp/runtime/provider/nativetime.nupp` — retained, mutable value. The scheduler and core-clock facade share one timer provider instance, including its pending wakeups. Protected by `timerstest.timeSelectsTheRustBaseProvider`.
+- `src/nupp/runtime/provider/nativetls.nupp` — remaining.
+- `src/nupp/runtime/provider/nativeuri.nupp` — remaining.
+- `src/nupp/runtime/provider/scalarbitops.nupp` — remaining.
+- `src/nupp/runtime/provider/suspension.nupp` — retained, true alias. The native suspension binding reuses the internal provider and its handler registrations. Protected by `providerconformancetest.directAliasesKeepTheProviderObject`.
+- `src/nupp/runtime/provider/workers.nupp` — remaining.
+- `src/nupp/runtime/structvalue.nupp` — retained, true alias. Struct lowering uses the selected memory representation's exact struct constructor table. Protected by `providerconformancetest.directAliasesKeepTheProviderObject`.
+- `src/nupp/runtime/uuidprovider.nupp` — retained, true alias. The UUID facade loads the selected provider once and calls its original operations. Protected by `hostfacadestest.hostAndVmBindingsSelectTheTargetImplementationOnce`.
+- `src/nupp/serde/internal/valuebuilder.nupp` — remaining.
+- `src/nupp/suspension/host.nupp` — remaining.
+- `src/nupp/suspension/init.nupp` — remaining.
+- `src/nupp/tasks.nupp` — remaining.
+- `src/nupp/tools/build/deps.nupp` — remaining.
+- `src/nupp/tools/build/libraries.nupp` — remaining.
+- `src/nupp/tools/build/modules.nupp` — remaining.
+- `src/nupp/tools/build/native.nupp` — remaining.
+- `src/nupp/tools/build/package.nupp` — remaining.
+- `src/nupp/tools/build/parallelcheck.nupp` — remaining.
+- `src/nupp/tools/build/platform.nupp` — remaining.
+- `src/nupp/tools/build/project.nupp` — remaining.
+- `src/nupp/tools/build/tasks.nupp` — remaining.
+- `src/nupp/tools/build/testbuild.nupp` — remaining.
+- `src/nupp/tools/cli/ast.nupp` — remaining.
+- `src/nupp/tools/cli/bc.nupp` — remaining.
+- `src/nupp/tools/cli/bench.nupp` — remaining.
+- `src/nupp/tools/cli/build.nupp` — remaining.
+- `src/nupp/tools/cli/check.nupp` — remaining.
+- `src/nupp/tools/cli/clean.nupp` — remaining.
+- `src/nupp/tools/cli/compile.nupp` — remaining.
+- `src/nupp/tools/cli/completionscommand.nupp` — remaining.
+- `src/nupp/tools/cli/doc.nupp` — remaining.
+- `src/nupp/tools/cli/duplicates.nupp` — remaining.
+- `src/nupp/tools/cli/error.nupp` — remaining.
+- `src/nupp/tools/cli/explain.nupp` — remaining.
+- `src/nupp/tools/cli/exportc.nupp` — remaining.
+- `src/nupp/tools/cli/fixpoint.nupp` — remaining.
+- `src/nupp/tools/cli/fmt.nupp` — remaining.
+- `src/nupp/tools/cli/importc.nupp` — remaining.
+- `src/nupp/tools/cli/init.nupp` — remaining.
+- `src/nupp/tools/cli/initcommand.nupp` — remaining.
+- `src/nupp/tools/cli/lints.nupp` — remaining.
+- `src/nupp/tools/cli/lsp.nupp` — remaining.
+- `src/nupp/tools/cli/migrate.nupp` — remaining.
+- `src/nupp/tools/cli/ownershipaudit.nupp` — remaining.
+- `src/nupp/tools/cli/reference.nupp` — remaining.
+- `src/nupp/tools/cli/report.nupp` — remaining.
+- `src/nupp/tools/cli/run.nupp` — remaining.
+- `src/nupp/tools/cli/task.nupp` — remaining.
+- `src/nupp/tools/cli/test.nupp` — remaining.
+- `src/nupp/tools/cli/version.nupp` — remaining.
+- `src/nupp/tools/cli/watch.nupp` — remaining.
+- `src/nupp/tools/doc/annotationapi.nupp` — remaining.
+- `src/nupp/tools/doc/annotationprose.nupp` — remaining.
+- `src/nupp/tools/doc/assets.nupp` — remaining.
+- `src/nupp/tools/doc/constructors.nupp` — remaining.
+- `src/nupp/tools/doc/files.nupp` — remaining.
+- `src/nupp/tools/doc/home.nupp` — remaining.
+- `src/nupp/tools/doc/html.nupp` — remaining.
+- `src/nupp/tools/doc/init.nupp` — remaining.
+- `src/nupp/tools/doc/markdown.nupp` — remaining.
+- `src/nupp/tools/duplicates.nupp` — remaining.
+- `src/nupp/tools/explain.nupp` — remaining.
+- `src/nupp/tools/hotsession.nupp` — remaining.
+- `src/nupp/tools/init.nupp` — remaining.
+- `src/nupp/tools/lsp/artifacts.nupp` — remaining.
+- `src/nupp/tools/lsp/complete.nupp` — remaining.
+- `src/nupp/tools/lsp/diagnostics.nupp` — remaining.
+- `src/nupp/tools/lsp/semantic.nupp` — remaining.
+- `src/nupp/tools/lsp/wire.nupp` — remaining.
+- `src/nupp/tools/reference.nupp` — remaining.
+- `src/nupp/tools/syntaxstyle.nupp` — remaining.
+- `src/nupp/tools/template.nupp` — remaining.
+- `src/nupp/tools/terminalhighlight.nupp` — remaining.
+- `src/nupp/tools/vm/project.nupp` — remaining.
+- `src/nupp/workers/init.nupp` — remaining.
+- `src/simd.nupp` — remaining.
+- `src/types/init.nupp` — remaining.
+- `src/warn.nupp` — retained, true alias. The global and the module are the same debug logger function and share the warning controls. Protected by `warntest.checkedGlobalAndRequireShareOneFunction`.
