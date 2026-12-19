@@ -160,6 +160,34 @@ function M.x64FloatScratchKeepsOutgoingArgumentsLive()
     end
 end
 
+function M.anX64AtomicLoadAndCompareAndSwapNeedNoRuntimeSymbol()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local f = reader.read(
+        [[
+function %atomic(i64, i64, i64) -> i64 tail {
+    sig0 = (i64, i64) -> i64 system_v
+    sig1 = (i64, i64, i64, i64) -> i64 system_v
+    fn0 = %load sig0
+    fn1 = %compareAndSwap sig1
+block0(v0:i64, v1:i64, v2:i64):
+    v3 = call fn0(v0, v1)
+    v4 = call fn1(v0, v1, v3, v2)
+    return v4
+}
+]]
+    )[1]
+    f.importNames[1], f.importNames[2] = "routine\0atomicload", "routine\0atomiccas"
+    for _, systemV in ipairs({true, false}) do
+        local emitted = selector.run(f, systemV)
+        local load = systemV and "\x48\x8b\x04\x37" or "\x48\x8b\x04\x11"
+        local cas = systemV and "\xf0\x48\x0f\xb1\x0c\x37" or "\xf0\x4c\x0f\xb1\x0c\x11"
+        test.eq(#emitted.calls, 0, "atomics need no platform linker symbol")
+        test(emitted.bytes:find(load, 1, true), "load the word at base plus offset")
+        test(emitted.bytes:find(cas, 1, true), "replace the word with a locked compare-and-swap")
+    end
+end
+
 function M.anX64WideLoadAndBitcastKeepTheirResultWidths()
     local reader = require("nupp.compiler.s0.reader")
     local selector = require("nupp.compiler.s0.x64select")

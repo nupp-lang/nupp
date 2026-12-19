@@ -25,6 +25,8 @@ const ARENA = target.ARENA
 const JUMP = "\xe9"
 const JE = "\x0f\x84"
 const JNE = "\x0f\x85"
+const ATOMIC_LOAD = "routine\0atomicload"
+const ATOMIC_CAS = "routine\0atomiccas"
 
 const OP_ICONST: 1 = ir.OP_ICONST as 1
 const OP_FCONST: 2 = ir.OP_FCONST as 2
@@ -236,6 +238,7 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         local indirect = op == OP_CALL_INDIRECT or op == OP_RETURN_CALL_INDIRECT
         local id = f.aux[at]
         local signature = f.signatures[indirect and id or f.importSignatures[id]]
+        local name = indirect and "" or f.importNames[id]
         local internal = signature.convention == ir.INTERNAL
         local first = f.firstArg[at]
         local start = first + (indirect and 1 or 0)
@@ -300,8 +303,22 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         end
         if indirect then
             emit(encoding.registers(32, "\xff", internal and 4 or 2, TMP2))
+        elseif name == ATOMIC_LOAD or name == ATOMIC_CAS then
+            assert(not internal and not tail, "x64: invalid atomic call convention")
+            local base = target.register(assert(layout.registers[1]))
+            local offset = target.register(assert(layout.registers[2]))
+            if name == ATOMIC_LOAD then
+                -- A naturally aligned x86-64 load is atomic. The memory
+                -- model orders it with the locked compare-and-swap below.
+                emit(encoding.indexed(64, "\x8b", RAX, base, offset, 0, 0))
+            else
+                local expected = target.register(assert(layout.registers[3]))
+                local replacement = target.register(assert(layout.registers[4]))
+                scalar.moveInteger(b, RAX, expected, 64)
+                emit(encoding.indexed(64, "\x0f\xb1", replacement, base, offset, 0, 0, "\xf0"))
+            end
         else
-            code.link(b, internal and JUMP or "\xe8", f.importNames[id])
+            code.link(b, internal and JUMP or "\xe8", name)
         end
         if after ~= nil then
             code.label(b, after)
