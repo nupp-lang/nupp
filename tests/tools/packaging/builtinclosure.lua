@@ -85,16 +85,24 @@ function closure.platform()
     return name:find("darwin", 1, true) and "darwin" or "linux"
 end
 
---- The file name a library base name has on this platform.
-function closure.filename(base)
-    local platform = closure.platform()
-    if platform == "windows" then
-        return base .. ".dll"
-    elseif platform == "darwin" then
-        return "lib" .. base .. ".dylib"
+--- The filenames supplied by the library's supported toolchains.
+function closure.filenames(base)
+    return require("nupp.compiler.project.libraries").installedFilenames(base)
+end
+
+--- The staged filename when known, otherwise the platform's default name.
+function closure.filename(base, generation)
+    local names = closure.filenames(base)
+    if generation then
+        local fs = require("nupp.compiler.fs")
+        for _, name in ipairs(names) do
+            if fs.exists(generation .. "/lib/" .. name) then
+                return name
+            end
+        end
     end
 
-    return "lib" .. base .. ".so"
+    return names[1]
 end
 
 --- Why the harness cannot run here, or nil: it builds core binaries.
@@ -273,7 +281,9 @@ function closure.runMany(options, hellos)
     end
     local files, notices = {}, {}
     for _, library in ipairs(entry.libraries or {}) do
-        files[#files + 1] = closure.filename(library.file)
+        for _, file in ipairs(closure.filenames(library.file)) do
+            files[#files + 1] = file
+        end
         for _, notice in ipairs(library.notices or {}) do
             notices[#notices + 1] = notice
         end
@@ -302,8 +312,9 @@ function closure.runMany(options, hellos)
             end
         end
         local bundle = read(usesGeneration .. "/" .. usesReport.artifact:match("([^/]+)$") .. ".bundle") or ""
-        for _, file in ipairs(files) do
-            if not bundle:find("@lib/" .. file, 1, true) then
+        for _, library in ipairs(entry.libraries or {}) do
+            local file = closure.filename(library.file, usesGeneration)
+            if not bundle:find("@lib/" .. file .. "\0", 1, true) then
                 problem(result, "uses's bundle names no @lib/%s", file)
             end
             local staged = usesGeneration .. "/lib/" .. file

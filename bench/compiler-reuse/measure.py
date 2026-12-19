@@ -147,6 +147,7 @@ with (
             ("bridge", "scripts/core-bridge --c-runtime"),
             ("link", "-flto=thin -framework"),
             ("runtime-link", "-DNUPP_CORE_C_RUNTIME "),
+            ("runtime-link", "-DNUPP_CORE_CATALOG_RUNTIME "),
             ("guard-link", "/guard.c "),
         ):
             if any(token in p[3] for p in procs):
