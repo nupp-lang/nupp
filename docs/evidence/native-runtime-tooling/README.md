@@ -45,9 +45,10 @@ env -u NUPP_LUAROCKS ./bin/nupp test --fresh \
 | [GPU harness](../../../.github/scripts/test-gpu-conformance.sh) and its [Windows entry point](../../../.github/scripts/test-gpu-conformance-windows.sh) | `test-wgpu-conformance.py` checks runner outputs and failure behavior. |
 
 The [queue cleanup workflow](../../../.github/workflows/ci-supersede.yml) now
-uses Bash and jq to verify obsolete merge-queue candidates. The `cichangeclassifiertest`
-case `queueSweeperCancelsOnlyVerifiedObsoleteCandidates` exercises the shell
-driver with recorded API responses and checks the exact request sequence.
+uses Bash and jq to verify obsolete merge-queue candidates. The compiler's
+[required-run receipt driver](../../../.github/scripts/record-required-run.sh)
+also uses Bash and jq. The `cichangeclassifiertest` cases replay API responses
+to check exact cleanup requests, timing, and failed-step records.
 
 The compiler workflow, prepare action, and Windows GPU entry point are under
 active change in [the Windows ARM64 CI PR](https://github.com/nupp-lang/nupp/pull/928).
