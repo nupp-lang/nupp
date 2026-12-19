@@ -3,7 +3,6 @@ module nupp.patterns.internal.matcher
 const {type Ast, type Capture, type CharacterClass, type Node} = require("nupp.patterns.internal.syntax")
 const {contains} = require("nupp.patterns.internal.characterclass")
 const {type Account, spend} = require("nupp.patterns.internal.work")
-const utf8 = require("utf8")
 
 export type Span = {
     first: integer,
@@ -34,6 +33,7 @@ local type Undo = {
 local type Choice = {
     point: Point,
     at: integer,
+    firstAt: integer,
     undo: integer
 }
 
@@ -49,7 +49,7 @@ local type State = {
     points: {[string]: Point},
     nodeIds: {[table]: integer},
     progress: {[integer]: Point},
-    visited: {[integer]: {[integer]: boolean}},
+    visited: {[integer]: {[integer]: integer}},
     captures: {Capture},
     span: {[integer]: Span?},
     undo: {Undo},
@@ -63,6 +63,7 @@ local type State = {
 const TABLE_SLOT: integer = 256
 const CHOICE_SLOT: integer = 128
 const UNDO_SLOT: integer = 192
+const VISIT_WORD_BITS: integer = 30
 
 local function reserve(state: State, bytes: integer): boolean
     if bytes > state.account.scratchBytes - state.scratch then
@@ -172,13 +173,17 @@ local function visit(state: State, point: Point): boolean
         entries = {}
         state.visited[point.id] = entries
     end
-    if entries[state.at] then
+    local position = state.at - 1
+    local index = position // VISIT_WORD_BITS + 1
+    local bit = 1 << (position % VISIT_WORD_BITS)
+    local prior = entries[index] or 0
+    if (prior & bit) ~= 0 then
         return false
     end
-    if not reserve(state, TABLE_SLOT) then
+    if prior == 0 and not reserve(state, TABLE_SLOT) then
         return false
     end
-    entries[state.at] = true
+    entries[index] = prior | bit
 
     return true
 end
@@ -187,14 +192,23 @@ local function save(state: State, nextPoint: Point?): boolean
     if not nextPoint then
         return false
     end
-    local index = #state.choices + 1
+    local height = #state.choices
+    local top = state.choices[height]
+    local undo = #state.undo
+    -- Consecutive fallbacks for a greedy byte repeat have the same
+    -- continuation and capture state. Keep their descending range together.
+    if top and top.point == nextPoint and top.undo == undo and top.at + 1 == state.at then
+        top.at = state.at
+        return true
+    end
+    local index = height + 1
     if index > state.choiceSlots then
         if not reserve(state, CHOICE_SLOT) then
             return false
         end
         state.choiceSlots = index
     end
-    state.choices[index] = {point = nextPoint, at = state.at, undo = #state.undo}
+    state.choices[index] = {point = nextPoint, at = state.at, firstAt = state.at, undo = undo}
 
     return true
 end
@@ -232,9 +246,13 @@ local function retry(state: State): Point?
         return nil
     end
     local choice = state.choices[height]
-    state.choices[height] = nil
     restore(state, choice.undo)
     state.at = choice.at
+    if choice.at > choice.firstAt then
+        choice.at = choice.at - 1
+    else
+        state.choices[height] = nil
+    end
 
     return choice.point
 end
@@ -317,6 +335,8 @@ local function scalarAt(subject: string, at: integer, unicode: boolean): (intege
         return byte, at + 1
     end
 
+    const utf8 = require("utf8")
+
     return utf8.decodeat(subject, at)
 end
 
@@ -360,6 +380,7 @@ local function frontier(state: State, class: CharacterClass, tail: Point?): Poin
     local previous: integer = 0
     if state.at > 1 then
         if state.unicode then
+            const utf8 = require("utf8")
             previous = utf8.decodebefore(state.source, state.at) or 0
         else
             previous = string.byte(state.source, state.at - 1) or 0

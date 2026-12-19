@@ -18,35 +18,36 @@ local function span(result, capture, first, following)
     assert(actual and actual.first == first and actual.following == following, "capture " .. tostring(capture))
 end
 
-function M.bytePatternsAgreeWithTheCurrentLuaControl()
+function M.bytePatternsAgreeWithTheLuaControlFixtures()
+    -- These endpoint and capture packs came from corepattern's string.find
+    -- before the standard string operations switched to the AST matcher.
     for _, fixture in ipairs({
-        {"ab", "a?ab"},
-        {"aaab", "a-"},
-        {"axybxb", "a.-b"},
-        {"axybxb", "a.*b"},
-        {"xaaabx", "(a+)(b)"},
-        {"dash-a", "[%-a]+"},
-        {"x foo road", "%f[%w]foo%f[%W]"},
-        {"x", "%f[%z]"},
-        {"x(a(b)c)z", "%b()"},
-        {"zaax", "(a)%1"},
-        {"a", "()%1"},
-        {"a\0b", "a%.b"},
-        {"a\0b", "a.b"},
-        {"a\0b", "%z"},
-        {"a\0b", "%Z+"},
-        {"xax", "^a", 2},
-        {"ba", "a$"},
-        {"aab", "a()b"},
+        {"ab", "a?ab", 1, {1, 2}},
+        {"aaab", "a-", 1, {1, 0}},
+        {"axybxb", "a.-b", 1, {1, 4}},
+        {"axybxb", "a.*b", 1, {1, 6}},
+        {"xaaabx", "(a+)(b)", 1, {2, 5, "aaa", "b"}},
+        {"dash-a", "[%-a]+", 1, {2, 2}},
+        {"x foo road", "%f[%w]foo%f[%W]", 1, {3, 5}},
+        {"x", "%f[%z]", 1, {2, 1}},
+        {"x(a(b)c)z", "%b()", 1, {2, 8}},
+        {"zaax", "(a)%1", 1, {2, 3, "a"}},
+        {"a", "()%1", 1, {}},
+        {"a\0b", "a%.b", 1, {}},
+        {"a\0b", "a.b", 1, {1, 3}},
+        {"a\0b", "%z", 1, {2, 2}},
+        {"a\0b", "%Z+", 1, {1, 1}},
+        {"xax", "^a", 2, {2, 2}},
+        {"ba", "a$", 1, {2, 2}},
+        {"aab", "a()b", 1, {2, 3, 3}},
     }) do
-        local source, pattern, first = fixture[1], fixture[2], fixture[3] or 1
-        local expected = table.pack(string.find(source, pattern, first))
+        local source, pattern, first, expected = table.unpack(fixture)
         local result = match(source, pattern, false, first)
         if expected[1] == nil then
             assert(result == nil, pattern)
         else
             assert(result and result.first == expected[1] and result.following == expected[2] + 1, pattern)
-            for index = 3, expected.n do
+            for index = 3, #expected do
                 local capture = result.spans[index - 2]
                 local value = expected[index]
                 assert(capture, pattern)
@@ -99,6 +100,15 @@ function M.regularWorkGrowsWithInputForAFixedExpression()
     local longer, long = match(string.rep("a", 16) .. "z", pattern, true)
     assert(shorter == nil and longer == nil)
     assert(long.used > short.used and long.used <= 2 * short.used)
+end
+
+function M.aGreedyByteRunKeepsItsFallbackPositionsInBoundedScratch()
+    local subject = string.rep("a", 256) .. "b"
+    local ast = assert(parser.parse("a*ab", true, false))
+    local account = work.newAccount(10000, 24 * 1024, 100)
+    local matched, problem = matcher.find(ast, subject, 1, account)
+    assert(problem == nil, problem)
+    assert(matched and matched.first == 1 and matched.following == #subject + 1)
 end
 
 return M

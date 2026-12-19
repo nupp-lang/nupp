@@ -550,14 +550,33 @@ end
 
 --- @local
 @comptime
-local function __NuppPatternCaptures(source: string): any
+local function __NuppPatternCaptures(source: string, extended: boolean?, unicode: boolean?): any
     local internal = types as any
     if internal.__patterncaptures == nil then
         return __NuppSeedPatternCaptures(source)
     end
-    -- The string entry points remain in Lua mode until they use the AST matcher.
 
-    return internal.__patterncaptures(source, false)
+    return internal.__patterncaptures(source, extended ~= false, unicode == true)
+end
+
+--- @local
+@comptime
+local function __NuppCaptureType(descriptor: any): type
+    local capture = types.string
+    if descriptor.kind == "position" then
+        capture = types.integer
+    end
+    if descriptor.optional then
+        return types.union({capture, types.literal(false)})
+    end
+
+    return capture
+end
+
+--- @local
+@comptime
+local function __NuppDynamicPattern(info: any): boolean
+    return info.kind == "shape" or info.kind == "nominal" or info.kind == "union"
 end
 
 --- @local
@@ -565,6 +584,9 @@ end
 local function __NuppMatchResults(Pattern: type): typepack
     local info = types.describe(Pattern)
     local value = info.value
+    if __NuppDynamicPattern(info) then
+        return types.pack({}, types.any)
+    end
     if info.kind ~= "literal" then
         return types.pack({types.optional(types.string)})
     end
@@ -581,10 +603,7 @@ local function __NuppMatchResults(Pattern: type): typepack
         results[1] = types.optional(types.string)
     else
         for index, descriptor in ipairs(parsed.captures) do
-            local capture = types.string
-            if descriptor.kind == "position" then
-                capture = types.integer
-            end
+            local capture = __NuppCaptureType(descriptor)
             if index == 1 then
                 capture = types.optional(capture)
             end
@@ -600,10 +619,16 @@ end
 local function __NuppFindResults(Pattern: type, Plain: type): typepack
     local plain = types.describe(Plain)
     local endpoints = {types.optional(types.integer), types.optional(types.integer)}
+    local info = types.describe(Pattern)
     if plain.kind == "literal" and plain.value == true then
+        if info.kind == "shape" or info.kind == "nominal" then
+            types.error("plain search requires a string")
+        end
         return types.pack(endpoints)
     end
-    local info = types.describe(Pattern)
+    if __NuppDynamicPattern(info) then
+        return types.pack(endpoints, types.any)
+    end
     local value = info.value
     if info.kind ~= "literal" then
         return types.pack(endpoints)
@@ -617,11 +642,7 @@ local function __NuppFindResults(Pattern: type, Plain: type): typepack
         types.error("invalid Lua pattern: " .. parsed.error)
     end
     for _, descriptor in ipairs(parsed.captures) do
-        if descriptor.kind == "position" then
-            endpoints[#endpoints + 1] = types.integer
-        else
-            endpoints[#endpoints + 1] = types.string
-        end
+        endpoints[#endpoints + 1] = __NuppCaptureType(descriptor)
     end
 
     return types.pack(endpoints)
@@ -633,6 +654,9 @@ local function __NuppGmatchResults(Pattern: type): typepack
     local results = {types.string}
     local info = types.describe(Pattern)
     local value = info.value
+    if __NuppDynamicPattern(info) then
+        return types.pack({}, types.any)
+    end
     if info.kind == "literal" and type(value) == "string" then
         local pattern = value as string
         local parsed = __NuppPatternCaptures(pattern)
@@ -642,11 +666,7 @@ local function __NuppGmatchResults(Pattern: type): typepack
         if #parsed.captures > 0 then
             results = {}
             for index, descriptor in ipairs(parsed.captures) do
-                if descriptor.kind == "position" then
-                    results[index] = types.integer
-                else
-                    results[index] = types.string
-                end
+                results[index] = __NuppCaptureType(descriptor)
             end
         end
     end
@@ -668,6 +688,29 @@ local function __NuppGsubResults(Pattern: type): typepack
     end
 
     return types.pack({types.string, types.integer})
+end
+
+--- @local
+@comptime
+local function __NuppPatternFactory(Source: type, Extended: type, Unicode: type, Regular: type, Result: type): typepack
+    local info = types.describe(Source)
+    local internal = types as any
+    if internal.__patterncaptures ~= nil and info.kind == "literal" and type(info.value) == "string" then
+        local mode = types.describe(Extended)
+        local unicode = types.describe(Unicode).value == true
+        local parsed = __NuppPatternCaptures(info.value as string, mode.value ~= false, unicode)
+        if parsed.error and (mode.name == "boolean" or mode.kind == "union") then
+            parsed = __NuppPatternCaptures(info.value as string, false, unicode)
+        end
+        if parsed.error then
+            types.error("invalid Lua pattern: " .. parsed.error)
+        end
+        if types.describe(Regular).value == true and parsed.capability == "legacy" then
+            types.error("legacy pattern features are disabled by regularOnly")
+        end
+    end
+
+    return types.pack({Result})
 end
 
 ----------------------------------------------------------------------------
@@ -863,13 +906,18 @@ local string: {
     --- @param unicode whether matching uses UTF-8 scalars, false by default
     --- @param regularOnly whether to reject balanced items and backreferences
     --- @param limits the caller's pattern resource policy
-    pattern: @nosuspend function(
-        source: string | string.Pattern,
-        extended: boolean?,
-        unicode: boolean?,
-        regularOnly: boolean?,
+    pattern: @nosuspend function<
+        Source is string | string.Pattern,
+        Extended is boolean?,
+        Unicode is boolean?,
+        Regular is boolean?
+    >(
+        source: Source,
+        extended: Extended?,
+        unicode: Unicode?,
+        regularOnly: Regular?,
         limits: string.PatternLimits?
-    ): string.Pattern,
+    ): unpackof __NuppPatternFactory(Source, Extended, Unicode, Regular, string.Pattern),
 
     --- Returns `n` copies of `s`, with `sep` between consecutive copies.
     ---

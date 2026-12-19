@@ -3,8 +3,9 @@ module nupp.patterns.internal.api
 const {type Ast, type Diagnostic} = require("nupp.patterns.internal.syntax")
 const {type Limits, parse, validLimits} = require("nupp.patterns.internal.parser")
 const {type Match, find as search, nextOffset, validateSubject} = require("nupp.patterns.internal.matcher")
-const {type Account, newAccount} = require("nupp.patterns.internal.work")
+const {type Account, newAccount, spend} = require("nupp.patterns.internal.work")
 const cache = require("nupp.patterns.internal.cache")
+const taskCancellation = require("nupp.suspension.cancellation")
 
 export type PatternLimits = {
     parse: Limits,
@@ -36,7 +37,8 @@ local type Settings = {
 local type Output = {
     chunks: {string},
     bytes: integer,
-    maximum: integer
+    maximum: integer,
+    account: Account
 }
 
 const SUPPORTED_LIMITS: PatternLimits = table.freeze({
@@ -48,11 +50,11 @@ const SUPPORTED_LIMITS: PatternLimits = table.freeze({
         alternatives = 1024,
         count = 8192
     }),
-    regularWork = 5000000,
+    regularWork = 32000000,
     legacyWork = 1000000,
-    scratchBytes = 8 * 1024 * 1024,
+    scratchBytes = 32 * 1024 * 1024,
     matcherStates = 8192,
-    outputBytes = 8 * 1024 * 1024,
+    outputBytes = 32 * 1024 * 1024,
     resultCount = 100000,
 })
 
@@ -188,6 +190,11 @@ local function currentThread(): any
     return coroutine.running() or mainThread
 end
 
+local function checkCancellation(): boolean
+    taskCancellation.checkRequested()
+    return false
+end
+
 local function accountFor(ast: Ast, limits: PatternLimits): Account
     local inherited = active[currentThread()]
     if inherited then
@@ -195,7 +202,7 @@ local function accountFor(ast: Ast, limits: PatternLimits): Account
     end
     local work = ast.capability == "regular" and limits.regularWork or limits.legacyWork
 
-    return newAccount(work, limits.scratchBytes, limits.matcherStates)
+    return newAccount(work, limits.scratchBytes, limits.matcherStates, checkCancellation)
 end
 
 local function run(ast: Ast, subject: string, first: integer, account: Account, validated: boolean?): Match?
@@ -226,16 +233,31 @@ local function offset(subject: string, start: number?): integer
     return math.max(1, first)
 end
 
-local function captures(ast: Ast, subject: string, matched: Match, whole: boolean, maxBytes: integer): {any}
+local function charge(account: Account, bytes: integer)
+    if not spend(account, bytes) then
+        error(account.problem, 0)
+    end
+end
+
+local function captures(
+    ast: Ast,
+    subject: string,
+    matched: Match,
+    whole: boolean,
+    maxBytes: integer,
+    account: Account
+): {any}
     if #ast.captures == 0 and whole then
         if matched.following - matched.first > maxBytes then
             error("pattern exceeds its output byte limit", 0)
         end
+        charge(account, matched.following - matched.first)
         return {string.sub(subject, matched.first, matched.following - 1)}
     end
     local entries: {any} = {}
     local copied: integer = 0
     for index, capture in ipairs(ast.captures) do
+        charge(account, 1)
         local span = matched.spans[index]
         local following = span and span.following
         if not span or not following then
@@ -248,6 +270,7 @@ local function captures(ast: Ast, subject: string, matched: Match, whole: boolea
                 error("pattern exceeds its output byte limit", 0)
             end
             copied = copied + length
+            charge(account, length)
             entries[index] = string.sub(subject, span.first, following - 1)
         end
     end
@@ -258,7 +281,8 @@ end
 richMatch = function(self: Pattern, subject: string, start: number?): PatternMatch?
     local ast = self.ast
     local limits = limitsOf(self)
-    local matched = run(ast, subject, offset(subject, start), accountFor(ast, limits))
+    local account = accountFor(ast, limits)
+    local matched = run(ast, subject, offset(subject, start), account)
     if not matched then
         return nil
     end
@@ -266,7 +290,8 @@ richMatch = function(self: Pattern, subject: string, start: number?): PatternMat
     if length > limits.outputBytes then
         error("pattern exceeds its output byte limit", 0)
     end
-    local values = captures(ast, subject, matched, false, limits.outputBytes - length)
+    charge(account, length)
+    local values = captures(ast, subject, matched, false, limits.outputBytes - length, account)
     local names: {[string]: integer} = {}
     for _, description in ipairs(ast.captures) do
         if description.name then
@@ -312,13 +337,14 @@ export function find(subject: string, source: string | Pattern, start: number?, 
     local ast = compiled.ast
     local limits = limitsOf(compiled)
     local first = offset(subject, start)
-    local matched = run(ast, subject, first, accountFor(ast, limits))
+    local account = accountFor(ast, limits)
+    local matched = run(ast, subject, first, account)
     if not matched then
         return nil
     end
 
     return matched.first, matched.following - 1, table.unpack(
-        captures(ast, subject, matched, false, limits.outputBytes)
+        captures(ast, subject, matched, false, limits.outputBytes, account)
     )
 end
 
@@ -326,12 +352,13 @@ export function match(subject: string, source: string | Pattern, start: number?)
     local compiled = pattern(source)
     local ast = compiled.ast
     local limits = limitsOf(compiled)
-    local matched = run(ast, subject, offset(subject, start), accountFor(ast, limits))
+    local account = accountFor(ast, limits)
+    local matched = run(ast, subject, offset(subject, start), account)
     if not matched then
         return nil
     end
 
-    return table.unpack(captures(ast, subject, matched, true, limits.outputBytes))
+    return table.unpack(captures(ast, subject, matched, true, limits.outputBytes, account))
 end
 
 export function gmatch(subject: string, source: string | Pattern): function(): ...any
@@ -364,7 +391,7 @@ export function gmatch(subject: string, source: string | Pattern): function(): .
                 end
                 results = results + 1
                 first, previousEnd = matched.following, matched.following
-                return table.unpack(captures(ast, subject, matched, true, limits.outputBytes))
+                return table.unpack(captures(ast, subject, matched, true, limits.outputBytes, account))
             end
             first = nextOffset(ast, subject, matched.first)
         end
@@ -378,6 +405,11 @@ local function append(output: Output, value: string)
         error("pattern exceeds its output byte limit", 0)
     end
     if #value > 0 then
+        local slots = (#output.chunks + 1) * 64
+        if slots + output.bytes + #value > output.account.scratchBytes then
+            error("pattern exceeds its match scratch limit", 0)
+        end
+        charge(output.account, #value)
         output.chunks[#output.chunks + 1] = value
         output.bytes = output.bytes + #value
     end
@@ -388,6 +420,7 @@ local function appendSpan(output: Output, value: string, first: integer, followi
         error("pattern exceeds its output byte limit", 0)
     end
     if following > first then
+        charge(output.account, following - first)
         append(output, string.sub(value, first, following - 1))
     end
 end
@@ -396,6 +429,7 @@ local function replacementString(output: Output, subject: string, matched: Match
     local at: integer = 1
     local start = at
     while at <= #replacement do
+        charge(output.account, 1)
         if string.byte(replacement, at) == 37 then
             appendSpan(output, replacement, start, at)
             local nextByte = string.byte(replacement, at + 1) or 0
@@ -441,7 +475,7 @@ local function lookupReplacement(replacement: any, entries: {any}, account: Acco
 end
 
 local function replace(output: Output, ast: Ast, subject: string, matched: Match, replacement: any, account: Account)
-    local entries = captures(ast, subject, matched, true, account.scratchBytes)
+    local entries = captures(ast, subject, matched, true, account.scratchBytes, account)
     local kind = type(replacement)
     if kind == "string" or kind == "number" then
         replacementString(output, subject, matched, entries, tostring(replacement))
@@ -469,7 +503,7 @@ export function gsub(subject: string, source: string | Pattern, replacement: any
     end
     local account = accountFor(ast, limits)
     validate(ast, subject, account)
-    local output: Output = {chunks = {}, bytes = 0, maximum = limits.outputBytes}
+    local output: Output = {chunks = {}, bytes = 0, maximum = limits.outputBytes, account = account}
     local first: integer = 1
     local copied: integer = 1
     local previousEnd: integer = 0

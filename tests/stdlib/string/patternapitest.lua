@@ -1,4 +1,4 @@
-local api = require("nupp.patterns.internal.api")
+local api = string
 local M = {}
 
 function M.patternsAndStringsReturnTheSameCaptureTuples()
@@ -23,6 +23,46 @@ function M.patternsAndStringsReturnTheSameCaptureTuples()
     assert(api.match("{", exact) == "{")
     assert(not pcall(api.find, "{", exact, 1, true))
     assert(not pcall(api.pattern, "%b()", true, false, true))
+end
+
+function M.stringMethodsUseTheCanonicalMatcher()
+    local source = "%{(a)|%{letter=b}}"
+    local first, last, absent, value = ("b"):find(source)
+    assert(first == 1 and last == 1 and absent == false and value == "b")
+    absent, value = ("b"):match(source)
+    assert(absent == false and value == "b")
+    local iter = ("b"):gmatch(source)
+    absent, value = iter()
+    assert(absent == false and value == "b" and iter() == nil)
+    local found = {}
+    for left, right in ("ba"):gmatch(source) do
+        found[#found + 1] = {left, right}
+    end
+    assert(#found == 2 and found[1][1] == false and found[1][2] == "b")
+    assert(found[2][1] == "a" and found[2][2] == false)
+    local replaced, count = ("b"):gsub(source, "%2%1")
+    assert(replaced == "b" and count == 1)
+end
+
+function M.customLimitsRejectOmittedAndUnboundedValues()
+    local limits = {
+        parse = {sourceBytes = 16, depth = 2, nodes = 12, captures = 2, alternatives = 2, count = 2},
+        regularWork = 5,
+        legacyWork = 5,
+        scratchBytes = 65536,
+        matcherStates = 32,
+        outputBytes = 16,
+        resultCount = 2
+    }
+    local pattern = api.pattern("%a", nil, nil, nil, limits)
+    local ok, why = pcall(api.match, "example", pattern)
+    assert(not ok and why == "pattern exceeds its match work limit")
+    limits.resultCount = math.huge
+    ok, why = pcall(api.pattern, "a", nil, nil, nil, limits)
+    assert(not ok and why == "invalid PatternLimits")
+    limits.resultCount = nil
+    ok, why = pcall(api.pattern, "a", nil, nil, nil, limits)
+    assert(not ok and why == "invalid PatternLimits")
 end
 
 function M.richResultsExposeNamedAndNumberedCaptures()

@@ -20,6 +20,7 @@ module nupp.suspension.cancellation
 
 local TaskCancellationMT: any = {}
 TaskCancellationMT.__index = TaskCancellationMT
+local pending: (function(): any)? = nil
 
 function TaskCancellationMT.__tostring(self: any): string
     if self.reason ~= nil then
@@ -42,3 +43,17 @@ export const create = taskCancellation
 
 --- Tests cancellation identity without parsing its diagnostic text.
 export const is = isTaskCancellation
+
+-- A state-local provider lets synchronous work observe cancellation without
+-- loading or advancing the scheduler.
+export function installProbe(probe: function(): any): nil
+    pending = probe
+end
+
+export function checkRequested(): nil
+    local probe = pending
+    local problem = probe and probe()
+    if problem ~= nil then
+        error(problem, 0)
+    end
+end

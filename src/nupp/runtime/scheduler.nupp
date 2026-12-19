@@ -376,6 +376,18 @@ local function current(): any
     return calls.data(thread)
 end
 
+taskCancellation.installProbe(function(): any
+    if nupp_worker_cancelled() == 1 then
+        return cancellation("worker task", nil)
+    end
+    local record = current()
+    if record ~= nil and record.requested then
+        return record.cancelled
+    end
+
+    return nil
+end)
+
 -- The scopes each root or task opened, innermost last.
 local rootscopes: {any} = {}
 local coroutinescopes = coroutines.localMap("core task scopes")

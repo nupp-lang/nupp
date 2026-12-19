@@ -155,7 +155,7 @@ function typeprovider.installEvaluator(state, env, opaque, provenance)
     state.typeOpaque = opaque
     local library = {}
     installIntrinsic(state, library, "__patterncaptures", function(at, args)
-        return patterncapture.describe(state.budget, at, args[1], args[2])
+        return patterncapture.describe(state.budget, at, args[1], args[2], args[3])
     end)
 
     local function primitive(name)

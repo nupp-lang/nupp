@@ -5,15 +5,15 @@ local policy = require("nupp.compiler.pe.policy")
 
 -- The type helpers consume the capture descriptors from the same parse that
 -- supplies the runtime AST. Its bounded source pass is charged to comptime.
-export function describe(budget: any, at: any, source: any, extended: any): any
-    if type(source) ~= "string" or type(extended) ~= "boolean" then
+export function describe(budget: any, at: any, source: any, extended: any, unicode: any): any
+    if type(source) ~= "string" or type(extended) ~= "boolean" or type(unicode) ~= "boolean" then
         return {error = "pattern capture information needs a string and a syntax mode"}
     end
     policy.spend(budget, #source, at)
-    local ast, diagnostic = parser.parse(source as string, extended as boolean, false)
+    local ast, diagnostic = parser.parse(source as string, extended as boolean, unicode as boolean)
     if not ast then
         return {error = diagnostic and diagnostic.message, diagnostic = diagnostic}
     end
 
-    return {captures = ast.captures}
+    return {captures = ast.captures, capability = ast.capability}
 end

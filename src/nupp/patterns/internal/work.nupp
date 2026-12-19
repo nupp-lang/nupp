@@ -36,15 +36,17 @@ export function spend(account: Account, units: integer): boolean
         account.problem = "pattern exceeds its match work limit"
         return false
     end
-    account.used = account.used + units
-    if account.used >= account.nextPoll then
-        account.nextPoll = account.used + POLL_INTERVAL
+    local target = account.used + units
+    while target >= account.nextPoll do
+        account.used = account.nextPoll
+        account.nextPoll = account.nextPoll + POLL_INTERVAL
         local cancelled = account.cancelled
         if cancelled and cancelled() then
             account.problem = "pattern matching was cancelled"
             return false
         end
     end
+    account.used = target
 
     return true
 end

@@ -9,7 +9,6 @@ const {
     type Kind,
     type Node
 } = require("nupp.patterns.internal.syntax")
-const utf8 = require("utf8")
 const {VERSION as UNICODE_VERSION} = require("nupp.patterns.internal.unicodedata")
 
 export type Limits = {
@@ -75,6 +74,7 @@ local function scalarAt(state: State, at: integer): (integer, integer)
     if not state.unicode or byte < 128 then
         return byte, at + 1
     end
+    const utf8 = require("utf8")
     local scalar, following = utf8.decodeat(state.source, at)
 
     return scalar or END, following
@@ -661,6 +661,7 @@ export function parse(
         }
     end
     if unicode then
+        const utf8 = require("utf8")
         local prefix = utf8.validprefixlen(source, #source)
         if prefix < #source then
             return nil, {
