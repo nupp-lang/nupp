@@ -426,6 +426,12 @@ local RESOURCES = {
     {source = "src/nupp/snapshot.nupp", output = "nupp/compiler/nupp/snapshot.nupp"},
     {source = "src/nupp/patterns/internal/parser.nupp", output = "nupp/compiler/nupp/patterns/internal/parser.nupp",},
     {source = "src/nupp/patterns/internal/syntax.nupp", output = "nupp/compiler/nupp/patterns/internal/syntax.nupp",},
+    {source = "src/nupp/patterns/internal/work.nupp", output = "nupp/compiler/nupp/patterns/internal/work.nupp",},
+    {
+        source = "src/nupp/patterns/internal/byteclass.nupp",
+        output = "nupp/compiler/nupp/patterns/internal/byteclass.nupp",
+    },
+    {source = "src/nupp/patterns/internal/matcher.nupp", output = "nupp/compiler/nupp/patterns/internal/matcher.nupp",},
     {source = "src/nupp/compression/contracts.nupp", output = "nupp/compiler/nupp/compression/contracts.nupp"},
     {
         source = "src/nupp/runtime/provider/nativecompression.nupp",

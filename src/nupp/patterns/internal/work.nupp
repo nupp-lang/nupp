@@ -1,0 +1,50 @@
+module nupp.patterns.internal.work
+
+export type Account = {
+    limit: integer,
+    scratchBytes: integer,
+    stateLimit: integer,
+    used: integer,
+    nextPoll: integer,
+    cancelled: (function(): boolean)?,
+    problem: string?
+}
+
+const POLL_INTERVAL: integer = 4096
+
+export function newAccount(
+    limit: integer,
+    scratchBytes: integer,
+    stateLimit: integer,
+    cancelled: (function(): boolean)?
+): Account
+    return {
+        limit = limit,
+        scratchBytes = scratchBytes,
+        stateLimit = stateLimit,
+        used = 0,
+        nextPoll = POLL_INTERVAL,
+        cancelled = cancelled
+    }
+end
+
+export function spend(account: Account, units: integer): boolean
+    if account.problem ~= nil then
+        return false
+    end
+    if units > account.limit - account.used then
+        account.problem = "pattern exceeds its match work limit"
+        return false
+    end
+    account.used = account.used + units
+    if account.used >= account.nextPoll then
+        account.nextPoll = account.used + POLL_INTERVAL
+        local cancelled = account.cancelled
+        if cancelled and cancelled() then
+            account.problem = "pattern matching was cancelled"
+            return false
+        end
+    end
+
+    return true
+end

@@ -1,0 +1,504 @@
+module nupp.patterns.internal.matcher
+
+const {type Ast, type Capture, type CharacterClass, type Node} = require("nupp.patterns.internal.syntax")
+const {contains} = require("nupp.patterns.internal.byteclass")
+const {type Account, spend} = require("nupp.patterns.internal.work")
+
+export type Span = {
+    first: integer,
+    following: integer?
+}
+export type Match = {
+    first: integer,
+    following: integer,
+    spans: {[integer]: Span?}
+}
+
+local type Phase = "enter" | "close" | "repeat" | "afterRepeat" | "accept"
+
+local interface Point
+    id: integer
+    phase: Phase
+    node: Node
+    tail: Point?
+    iteration: integer
+    advanced: boolean
+    pending: boolean
+end
+
+local type Undo = {
+    captureId: integer,
+    before: Span?
+}
+local type Choice = {
+    point: Point,
+    at: integer,
+    undo: integer
+}
+
+local type State = {
+    source: string,
+    origin: integer,
+    at: integer,
+    account: Account,
+    scratch: integer,
+    pointCount: integer,
+    nodeCount: integer,
+    points: {[string]: Point},
+    nodeIds: {[table]: integer},
+    progress: {[integer]: Point},
+    visited: {[integer]: {[integer]: boolean}},
+    captures: {Capture},
+    span: {[integer]: Span?},
+    undo: {Undo},
+    choices: {Choice}
+}
+
+-- These slots bound the matcher-owned tables, condition keys, and entries.
+-- Points hold the original AST nodes, and never duplicate a child tree.
+const TABLE_SLOT: integer = 256
+const CHOICE_SLOT: integer = 128
+const UNDO_SLOT: integer = 192
+
+local function reserve(state: State, bytes: integer): boolean
+    if bytes > state.account.scratchBytes - state.scratch then
+        state.account.problem = "pattern exceeds its match scratch limit"
+        return false
+    end
+    state.scratch = state.scratch + bytes
+
+    return true
+end
+
+local function point(
+    state: State,
+    phase: Phase,
+    node: Node,
+    tail: Point?,
+    iteration: integer,
+    advanced: boolean
+): Point?
+    if not spend(state.account, 1) then
+        return nil
+    end
+    local nodeKey = node as table
+    local nodeId = state.nodeIds[nodeKey]
+    if nodeId == nil then
+        if not reserve(state, TABLE_SLOT) then
+            return nil
+        end
+        state.nodeCount = state.nodeCount + 1
+        nodeId = state.nodeCount
+        state.nodeIds[nodeKey] = nodeId
+    end
+    local tailId = tail and tail.id or 0
+    local key = string.format("%s:%d:%d:%d:%d", phase, nodeId, tailId, iteration, advanced and 1 or 0)
+    local cached = state.points[key]
+    if cached then
+        return cached
+    end
+    if state.pointCount >= state.account.stateLimit then
+        state.account.problem = "pattern exceeds its matcher state limit"
+        return nil
+    end
+    if not reserve(state, TABLE_SLOT * 2) then
+        return nil
+    end
+    state.pointCount = state.pointCount + 1
+    local result: Point = {
+        id = state.pointCount,
+        phase = phase,
+        node = node,
+        tail = tail,
+        iteration = iteration,
+        advanced = advanced,
+        pending = (phase == "afterRepeat" and not advanced) or (tail ~= nil and tail.pending)
+    }
+    state.points[key] = result
+
+    return result
+end
+
+local function enter(state: State, node: Node, tail: Point?): Point?
+    return point(state, "enter", node, tail, 0, false)
+end
+
+-- A consuming transition marks every active iteration as having made progress.
+-- Interning the marked continuations keeps the memo key independent of the
+-- subject offsets of those iterations.
+local function advance(state: State, before: Point?): Point?
+    local pending: {Point} = {}
+    local tail = before
+    while tail and tail.pending do
+        local cached = state.progress[tail.id]
+        if cached then
+            tail = cached
+            break
+        end
+        if not spend(state.account, 1) or not reserve(state, TABLE_SLOT) then
+            return nil
+        end
+        pending[#pending + 1] = tail
+        tail = tail.tail
+    end
+    for index = #pending, 1, -1 do
+        local previous = pending[index]
+        local advanced = previous.advanced or previous.phase == "afterRepeat"
+        local after = point(state, previous.phase, previous.node, tail, previous.iteration, advanced)
+        if not after then
+            return nil
+        end
+        -- The scratch slot used by this pending entry now holds a cache entry.
+        state.progress[previous.id] = after
+        tail = after
+    end
+
+    return tail
+end
+
+local function visit(state: State, point: Point): boolean
+    local entries = state.visited[point.id]
+    if entries == nil then
+        if not reserve(state, TABLE_SLOT) then
+            return false
+        end
+        entries = {}
+        state.visited[point.id] = entries
+    end
+    if entries[state.at] then
+        return false
+    end
+    if not reserve(state, TABLE_SLOT) then
+        return false
+    end
+    entries[state.at] = true
+
+    return true
+end
+
+local function save(state: State, nextPoint: Point?): boolean
+    if not nextPoint or not reserve(state, CHOICE_SLOT) then
+        return false
+    end
+    state.choices[#state.choices + 1] = {point = nextPoint, at = state.at, undo = #state.undo}
+
+    return true
+end
+
+local function setSpan(state: State, id: integer, first: integer, following: integer?): boolean
+    if not reserve(state, UNDO_SLOT) then
+        return false
+    end
+    state.undo[#state.undo + 1] = {captureId = id, before = state.span[id]}
+    state.span[id] = {first = first, following = following}
+
+    return true
+end
+
+local function restore(state: State, height: integer)
+    while #state.undo > height do
+        if not spend(state.account, 1) then
+            return
+        end
+        local index = #state.undo
+        local undo = state.undo[index]
+        state.span[undo.captureId] = undo.before
+        state.undo[index] = nil
+        state.scratch = state.scratch - UNDO_SLOT
+    end
+end
+
+local function retry(state: State): Point?
+    local height = #state.choices
+    if height == 0 then
+        restore(state, 0)
+        return nil
+    end
+    local choice = state.choices[height]
+    state.choices[height] = nil
+    state.scratch = state.scratch - CHOICE_SLOT
+    restore(state, choice.undo)
+    state.at = choice.at
+
+    return choice.point
+end
+
+local function sequence(state: State, nodes: {Node}, tail: Point?): Point?
+    local nextPoint = tail
+    for index = #nodes, 1, -1 do
+        nextPoint = enter(state, nodes[index], nextPoint)
+        if not nextPoint then
+            return nil
+        end
+    end
+
+    return nextPoint
+end
+
+local function alternative(state: State, nodes: {Node}, tail: Point?): Point?
+    for index = #nodes, 2, -1 do
+        if not save(state, enter(state, nodes[index], tail)) then
+            return nil
+        end
+    end
+
+    return enter(state, nodes[1], tail)
+end
+
+local function repetition(state: State, node: Node, tail: Point?, iteration: integer): Point?
+    local maximum = node.maximum
+    if maximum and iteration >= maximum then
+        return tail
+    end
+    local after = point(state, "afterRepeat", node, tail, iteration, false)
+    if not after then
+        return nil
+    end
+    local child = enter(state, node.child as Node, after)
+    if not child then
+        return nil
+    end
+    if iteration < (node.minimum as integer) then
+        return child
+    end
+    if node.mode == "shortest" then
+        if save(state, child) then
+            return tail
+        end
+    elseif save(state, tail) then
+        return child
+    end
+
+    return nil
+end
+
+local function afterRepeat(state: State, before: Point): Point?
+    local node = before.node
+    local nextIteration = before.iteration + 1
+    local minimum = node.minimum as integer
+    if not before.advanced and nextIteration >= minimum then
+        return before.tail
+    end
+    if node.maximum == nil and nextIteration > minimum then
+        nextIteration = minimum
+    end
+
+    return point(state, "repeat", node, before.tail, nextIteration, false)
+end
+
+local function consume(state: State, tail: Point?, bytes: integer): Point?
+    state.at = state.at + bytes
+    if bytes == 0 then
+        return tail
+    end
+
+    return advance(state, tail)
+end
+
+local function character(state: State, class: CharacterClass, tail: Point?): Point?
+    local byte = string.byte(state.source, state.at)
+    if byte and contains(class, byte, state.account) then
+        return consume(state, tail, 1)
+    end
+
+    return nil
+end
+
+local function frontier(state: State, class: CharacterClass, tail: Point?): Point?
+    local previous = state.at > 1 and string.byte(state.source, state.at - 1) or 0
+    local nextByte = string.byte(state.source, state.at) or 0
+    if not contains(class, previous, state.account) and contains(class, nextByte, state.account) then
+        return tail
+    end
+
+    return nil
+end
+
+local function anchor(state: State, node: Node, tail: Point?): Point?
+    local target = node.edge == "start" and state.origin or #state.source + 1
+    if state.at == target then
+        return tail
+    end
+
+    return nil
+end
+
+local function literal(state: State, bytes: string, tail: Point?): Point?
+    local at = state.at
+    for index = 1, #bytes do
+        if not spend(state.account, 1) or string.byte(bytes, index) ~= string.byte(state.source, at + index - 1) then
+            return nil
+        end
+    end
+
+    return consume(state, tail, #bytes)
+end
+
+local function capture(state: State, node: Node, tail: Point?): Point?
+    if not setSpan(state, node.captureId as integer, state.at, nil) then
+        return nil
+    end
+    local close = point(state, "close", node, tail, 0, false)
+    if not close then
+        return nil
+    end
+
+    return enter(state, node.child as Node, close)
+end
+
+local function position(state: State, node: Node, tail: Point?): Point?
+    if setSpan(state, node.captureId as integer, state.at, state.at) then
+        return tail
+    end
+    return nil
+end
+
+local function closeCapture(state: State, node: Node, tail: Point?): Point?
+    local id = node.captureId as integer
+    local span = state.span[id]
+    if span and setSpan(state, id, span.first, state.at) then
+        return tail
+    end
+
+    return nil
+end
+
+local function balanced(state: State, node: Node, tail: Point?): Point?
+    local start = state.at
+    if string.byte(state.source, start) ~= node.open then
+        return nil
+    end
+    local depth = 1
+    for index = start + 1, #state.source do
+        if not spend(state.account, 1) then
+            return nil
+        end
+        local byte = string.byte(state.source, index)
+        if byte == node.close then
+            depth = depth - 1
+            if depth == 0 then
+                return consume(state, tail, index - start + 1)
+            end
+        elseif byte == node.open then
+            depth = depth + 1
+        end
+    end
+
+    return nil
+end
+
+local function backreference(state: State, node: Node, tail: Point?): Point?
+    local id = node.captureId as integer
+    local span = state.span[id]
+    if not span or state.captures[id].kind == "position" then
+        return nil
+    end
+    local following = span.following
+    if not following or following - span.first > #state.source + 1 - state.at then
+        return nil
+    end
+    for index = span.first, following - 1 do
+        if not spend(state.account, 1)
+            or string.byte(state.source, index) ~= string.byte(state.source, state.at + index - span.first)
+        then
+            return nil
+        end
+    end
+
+    return consume(state, tail, following - span.first)
+end
+
+local function executeNode(state: State, node: Node, tail: Point?): Point?
+    return switch node.kind do
+        case "literal" -> literal(state, node.bytes as string, tail)
+        case "class" -> character(state, node.class as CharacterClass, tail)
+        case "frontier" -> frontier(state, node.class as CharacterClass, tail)
+        case "anchor" -> anchor(state, node, tail)
+        case "sequence" -> sequence(state, node.children as {Node}, tail)
+        case "alternative" -> alternative(state, node.children as {Node}, tail)
+        case "group" -> enter(state, node.child as Node, tail)
+        case "capture" -> capture(state, node, tail)
+        case "positionCapture" -> position(state, node, tail)
+        case "repeat" -> repetition(state, node, tail, 0)
+        case "balanced" -> balanced(state, node, tail)
+        case "backreference" -> backreference(state, node, tail)
+    end
+end
+
+local function step(state: State, before: Point): Point?
+    return switch before.phase do
+        case "enter" -> executeNode(state, before.node, before.tail)
+        case "close" -> closeCapture(state, before.node, before.tail)
+        case "repeat" -> repetition(state, before.node, before.tail, before.iteration)
+        case "afterRepeat" -> afterRepeat(state, before)
+        case "accept" -> nil
+    end
+end
+
+-- The first visit to a regular (point, byte position) has the highest priority.
+-- Capture writes do not change regular transitions, so a later visit cannot
+-- make that state succeed. The search shares visits across starting offsets.
+-- With N subject bytes and K reachable continuation points this visits at most
+-- (N + 1) * K pairs. A transition's list walks are bounded by the AST size and
+-- by K, including the continuation walk that marks a consuming repeat.
+export function find(ast: Ast, source: string, first: integer, account: Account): (Match?, string?)
+    if ast.unicode then
+        return nil, "this matcher handles byte patterns"
+    end
+    local endByte = #source + 1
+    if first < 1 or first > endByte then
+        return nil, nil
+    end
+    local regular = ast.capability == "regular"
+    local state: State = {
+        source = source,
+        origin = first,
+        at = first,
+        scratch = 0,
+        account = account,
+        pointCount = 0,
+        nodeCount = 0,
+        points = {},
+        nodeIds = {},
+        progress = {},
+        visited = {},
+        captures = ast.captures,
+        span = {},
+        undo = {},
+        choices = {}
+    }
+    if not reserve(state, TABLE_SLOT * 8) then
+        return nil, account.problem
+    end
+    local accept = point(state, "accept", ast.expression, nil, 0, false)
+    local root = accept and enter(state, ast.expression, accept) or nil
+    local children = ast.expression.children
+    local leading = children and children[1]
+    local lastStart = leading and leading.kind == "anchor" and leading.edge == "start" and first or endByte
+    for startByte = first, lastStart do
+        state.at = startByte
+        local nextPoint = root
+        while nextPoint and spend(account, 1) do
+            local accepting = nextPoint.phase == "accept"
+            if accepting then
+                return {first = startByte, following = state.at, spans = state.span}, nil
+            end
+            if not regular or visit(state, nextPoint) then
+                nextPoint = step(state, nextPoint)
+            else
+                nextPoint = nil
+            end
+            if account.problem then
+                return nil, account.problem
+            end
+            if not nextPoint then
+                nextPoint = retry(state)
+            end
+        end
+        if account.problem then
+            return nil, account.problem
+        end
+    end
+
+    return nil, account.problem
+end
