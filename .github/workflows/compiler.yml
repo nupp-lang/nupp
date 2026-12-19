@@ -1096,6 +1096,7 @@ jobs:
             --case=pegraphstagetest/test_the_emitted_interpreter_agrees_with_the_shipped_handlers \
             --case=pegraphstagetest/aFunctionCanExitAtEveryInstructionBoundary \
             --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice \
+            --case=pepublishtest/anX64GuestRunsACheckedProgram \
             --case=pepublishtest/anX64TierUpRequestPublishesItsCode
 
   # The differential with no skip list (pecappeddifferentialtest): each

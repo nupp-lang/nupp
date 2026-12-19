@@ -125,4 +125,27 @@ function M.anX64TierUpRequestPublishesItsCode()
     test.contains(output, "published x86-64 graph bytes")
 end
 
+-- base-passes: this bridge case runs on x86-64.
+function M.anX64GuestRunsACheckedProgram()
+    local target = targetlayout.hostKey()
+    if target ~= "x86_64-unknown-linux-gnu" and target ~= "x86_64-pc-windows-msvc" then
+        return
+    end
+    local build = dofile(paths.tests .. "/compiler/pe/x64guestharness.lua")
+    local bundle = os.tmpname()
+    local input, output = bundle .. ".in", bundle .. ".out"
+    harness.write(bundle, build(paths.root, target))
+    harness.write(input, "")
+    local status, text = process.captureIsolated({harness.bridge(), bundle, input, output}, {
+        cwd = paths.root,
+        timeoutMs = 600000
+    })
+    local answer = status == 0 and harness.source(output)
+    os.remove(output)
+    os.remove(input)
+    os.remove(bundle)
+    test.eq(status, 0, text)
+    test.eq(answer, harness.words({0x7ffb000000000000}), "the checked guest returns true")
+end
+
 return M
