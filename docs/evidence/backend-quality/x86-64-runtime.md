@@ -33,6 +33,22 @@ the respective packages above.
 | Linux x86-64 | `75dcbd5767ec4c72faddecef54866fbf2ab0bde5f0d11669fd0e1d66397d7d10` |
 | Windows x86-64 | `d68c0e7d0d54db6ceed5de0db5001ec8defb1df476ded939e8cac87201d512a4` |
 
+## Native suite coverage
+
+The full Linux and Windows runs are incomplete. The existing publication
+test reached its ten-minute child timeout on both hosts. The isolated
+Linux retry reached the same timeout. Several suite shards were canceled
+after partial execution. [Linux suites](https://github.com/nupp-lang/nupp/actions/runs/50513906290) ·
+[Windows suites](https://github.com/nupp-lang/nupp/actions/runs/50514699594) ·
+[Windows shell retry](https://github.com/nupp-lang/nupp/actions/runs/50515125281) ·
+[Isolated publication retry](https://github.com/nupp-lang/nupp/actions/runs/50525220510)
+
+Two Linux URI corpus cases failed against Node 22.23.5. On the same native
+Linux runner, the generated-C and owned executors loaded the same compiler
+bundle and reported the same failures. Both cases passed on both executors
+with Node 26.13.1 in the local x86-64 Linux container.
+[Native matched URI rerun](https://github.com/nupp-lang/nupp/actions/runs/50527207234)
+
 ## Linux x86-64 workloads
 
 The native runner uses an AMD EPYC 9V45 with Ubuntu 24.04. The generated-C
