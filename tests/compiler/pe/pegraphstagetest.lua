@@ -83,6 +83,7 @@ block1(v5:v128):
     v6 = vload.i64x2 v0+16
     v7 = vbin.i64x2 add v5, v6
     v8 = vreduce.i64x2 add v7
+    v9 = iconst.i64 0x1122334455667788
     return v8
 }
 ]]
@@ -94,6 +95,7 @@ block1(v5:v128):
         test(emitted.bytes:find("\x0f\x6f", 1, true) ~= nil, "vector load")
         test(emitted.bytes:find("\x0f\xd4", 1, true) ~= nil, "packed wrapping add")
         test(emitted.bytes:find("\x0f\x70", 1, true) ~= nil, "horizontal sum")
+        test(emitted.bytes:find("\x88\x77\x66\x55\x44\x33\x22\x11", 1, true) == nil, "unused literal")
     end
 end
 
