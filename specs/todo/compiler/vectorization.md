@@ -62,7 +62,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `graph-vectorize` Vectorize integer reduction loops (**PHASE**)
+- [x] `graph-vectorize` Vectorize integer reduction loops (**PHASE**)
   - Depends on spec: `graph-stage`
   - The graph stage has native-only vector operations (load, splat, lane-wise binary and reduction) that `graph.verify` checks, and the owned backend selects them with NEON on ARM64. The pass runs only for a target whose backend selects them.
   - A `vectorize` pass after `rotate` rewrites an innermost counted loop that reduces a contiguous integer array with a wrapping sum into a vector loop and a scalar remainder, and leaves every other loop as it was.
