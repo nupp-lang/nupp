@@ -24,6 +24,7 @@
 -- registered and must be byte-identical, which is the strongest statement that an
 -- unreached builtin costs nothing.
 local json = require("testjson")
+local nativeLibraries = require("nupp.compiler.project.libraries")
 
 local closure = {}
 
@@ -95,6 +96,23 @@ function closure.filename(base)
     end
 
     return "lib" .. base .. ".so"
+end
+
+--- The basename staged by this package, with the toolchain's prefix if present.
+function closure.stagedLibrary(generation, base)
+    local found
+    for _, file in ipairs(nativeLibraries.installedFilenames(base)) do
+        local handle = io.open(generation .. "/lib/" .. file, "rb")
+        if handle then
+            handle:close()
+            if found then
+                error("the package stages both " .. found .. " and " .. file)
+            end
+            found = file
+        end
+    end
+
+    return found
 end
 
 --- Why the harness cannot run here, or nil: it builds core binaries.
@@ -273,7 +291,9 @@ function closure.runMany(options, hellos)
     end
     local files, notices = {}, {}
     for _, library in ipairs(entry.libraries or {}) do
-        files[#files + 1] = closure.filename(library.file)
+        for _, file in ipairs(nativeLibraries.installedFilenames(library.file)) do
+            files[#files + 1] = file
+        end
         for _, notice in ipairs(library.notices or {}) do
             notices[#notices + 1] = notice
         end
@@ -302,15 +322,15 @@ function closure.runMany(options, hellos)
             end
         end
         local bundle = read(usesGeneration .. "/" .. usesReport.artifact:match("([^/]+)$") .. ".bundle") or ""
-        for _, file in ipairs(files) do
-            if not bundle:find("@lib/" .. file, 1, true) then
-                problem(result, "uses's bundle names no @lib/%s", file)
-            end
-            local staged = usesGeneration .. "/lib/" .. file
-            if read(staged) == nil then
-                problem(result, "uses's package has no lib/%s", file)
+        for _, library in ipairs(entry.libraries or {}) do
+            local file = closure.stagedLibrary(usesGeneration, library.file)
+            if file == nil then
+                problem(result, "uses's package has no library for %s", library.file)
             else
-                for name in pairs((symbols(staged))) do
+                if not bundle:find("@lib/" .. file .. "\0", 1, true) then
+                    problem(result, "uses's bundle names no @lib/%s", file)
+                end
+                for name in pairs((symbols(usesGeneration .. "/lib/" .. file))) do
                     exported[name] = true
                 end
             end
