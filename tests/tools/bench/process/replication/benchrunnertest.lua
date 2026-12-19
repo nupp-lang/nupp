@@ -1,7 +1,6 @@
 local fixture = require("helpers.benchprocess")
 local testAssert = fixture.testAssert
 local json = fixture.json
-local HERE = fixture.HERE
 local NUPP = fixture.NUPP
 local TIMEOUT_MS = fixture.TIMEOUT_MS
 local read = fixture.read
@@ -64,6 +63,7 @@ function M.replicatedRunKeepsEveryForkAndFixesTheWorkAcrossThem()
 end
 
 function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
+    local fs = require("nupp.compiler.fs")
     local working = workspace()
     local stdout = working .. "/stdout.json"
     local program = working .. "/stamped.bench.nupp"
@@ -97,13 +97,18 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
     source:close()
     -- The other launcher has the layout of a checkout, so the process resolver
     -- would otherwise bypass it and start the current compiler.
-    testAssert.eq(os.execute(("mkdir -p %q %q"):format(otherCheckout .. "/bin", otherCheckout .. "/scripts")), 0)
+    assert(fs.mkdir(otherCheckout))
+    assert(fs.mkdir(otherCheckout .. "/bin"))
+    assert(fs.mkdir(otherCheckout .. "/scripts"))
     local chooser = assert(io.open(otherCheckout .. "/scripts/core-cli", "wb"))
     chooser:close()
     local wrapper = assert(io.open(other, "wb"))
     wrapper:write(('#!/bin/sh\nexport NUPP_TEST_BENCH_SELECTION=other\nexec %q "$@"\n'):format(NUPP))
     wrapper:close()
-    os.execute(("chmod +x %q"):format(other))
+    local platform = os.info().platform
+    if platform ~= "windows" then
+        assert(require("nupp.runtime.filesystem").chmod(other, tonumber("755", 8)))
+    end
 
     local function run(against)
         local command = (
@@ -111,6 +116,9 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
             .. TIMEOUT_MS
             .. " --file %q --forks 2 --against %q --margin 5 --json > %q 2>/dev/null"
         ):format(NUPP, program, against, stdout)
+        if platform == "windows" then
+            command = "unset NUPP_TEST_BASH && " .. command
+        end
         local status = os.execute(inWorkspace(working, command))
 
         return status, json.decode(read(stdout))
@@ -139,26 +147,19 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
         testAssert.eq(#side.forks, 2, "both forks of both sides are kept")
         testAssert.eq(side.forks[1].againstFirst, false, "round one runs the candidate first")
         testAssert.eq(side.forks[2].againstFirst, true, "round two runs the other executable first")
-        local timed = io.open("/usr/bin/time", "rb")
-        if timed then
-            timed:close()
-            local uname = assert(io.popen("uname -s")):read("*l")
-            if uname == "Darwin" or uname == "Linux" then
-                for _, fork in ipairs(side.forks) do
-                    assert(
-                        type(fork.maxRssBytes) == "number" and fork.maxRssBytes > 0,
-                        "a fork records its peak resident set"
-                    )
-                end
-                assert(side.summary.maxRssBytes > 0, "and the summary the median")
+        if (platform == "macos" or platform == "linux") and fs.exists("/usr/bin/time") then
+            for _, fork in ipairs(side.forks) do
+                assert(
+                    type(fork.maxRssBytes) == "number" and fork.maxRssBytes > 0,
+                    "a fork records its peak resident set"
+                )
             end
+            assert(side.summary.maxRssBytes > 0, "and the summary the median")
         end
     end
 
-    -- The runner names its own executable through the launcher's root, so the same
-    -- path has to be spelled the same way for the two sides to agree.
-    local root = assert(io.popen(("cd %q && pwd"):format(HERE .. "/.."))):read("*l")
-    status, report = run(root .. "/bin/nupp")
+    local current = assert(candidate.summary.checksum:match("^current:(.+)$"))
+    status, report = run(current)
     testAssert.eq(status, 0, "the same executable on both sides agrees: " .. read(stdout))
     testAssert.eq(report.ok, true, "and the run succeeds")
     comparison = report.comparisons[1]
@@ -173,7 +174,7 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
         comparison.baseline.benchmarks[1].summary.checksum,
         "both sides agree"
     )
-    os.execute(("rm -rf %q"):format(working))
+    assert(os.remove(working, true))
 end
 
 return M
