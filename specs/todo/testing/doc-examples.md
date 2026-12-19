@@ -145,7 +145,7 @@ graph TD
     - Blocks run in `build/doc-examples/`, not at the top of the checkout.
     - The `Documentation and site` job checks out two commits and runs it on a PR and a merge group, and with `--all-docs` on the nightly run and a dispatch; the pre-push hook runs it through `--compiler`.
     - `tests/tools/repository/authorcheckstest.lua` covers, in process with a stand-in for the run, a right claim, a wrong claim, an output line no claim names, `...`, a note after a claim, each marker, an untouched failing block, a hung changed block, a block the row's bound did not reach, and `--all-docs`.
-  - [ ] `doc-examples-markers` Mark and convert the existing examples
+  - [x] `doc-examples-markers` Mark and convert the existing examples
     - Every `lua` block under `docs/` and in `README.md` that cannot run alone has `:norun` or `:fragment`, and `scripts/author-checks --all-docs --only "Doc examples"` passes on the PR's head.
     - The output claims in `docs/learn/language/lua-differences.md` are `-->` claims that match the core.
     - `docs/learn/tooling/documentation.md` describes `:norun` and the `-->` claims beside `:fragment` and `:refused`.
