@@ -284,5 +284,12 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
         emit(x64.littleEndian(b.labels[label], 8))
     end
 
-    return adapter .. code.finish(b).bytes
+    local offsets = {}
+    for name, offset in pairs(symbols) do
+        offsets[name] = #adapter + offset
+    end
+
+    return adapter .. code.finish(
+        b
+    ).bytes, {symbols = offsets, entry = compiled and #adapter + b.labels[compiledAt], halt = #adapter + b.labels[halt]}
 end

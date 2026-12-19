@@ -204,7 +204,7 @@
           "suites": ["pegraphemittest"],
           "guarantees": [
             "the x86-64 encoder matches its golden bytes and native graph execution, exits and safepoints match the shipped interpreter on Linux x64",
-            "the tier-up compiler relocates x86-64 code in pages allocated by the bridge and the bridge seals those pages"
+            "a checked loop enters x86-64 code published by the bridge and resumes from the interpreter state recovered on a budget exit"
           ]
         }
       ]

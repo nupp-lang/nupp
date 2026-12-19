@@ -1196,7 +1196,7 @@ function H.supported()
     return x64Host() ~= nil or arm64()
 end
 
-H.compiled, H.target = compiled, target
+H.compiled, H.target, H.imageX64 = compiled, target, imageX64
 H.image, H.bundle, H.inputOf, H.words, H.unwords, H.bridge = image, bundle, inputOf, words, unwords, bridge
 H.shellRun, H.write, H.source, H.SCRATCH = shellRun, write, source, SCRATCH
 H.DATA_WORDS, H.DATA_WORD, H.DATA_POINTER = DATA_WORDS, DATA_WORD, DATA_POINTER
