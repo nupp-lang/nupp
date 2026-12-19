@@ -1097,6 +1097,8 @@ jobs:
             --case=pegraphstagetest/aFunctionCanExitAtEveryInstructionBoundary \
             --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice \
             --case=pepublishtest/anX64GuestRunsACheckedProgram \
+            --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
+            --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter \
             --case=pepublishtest/anX64TierUpRequestPublishesItsCode
 
   # The differential with no skip list (pecappeddifferentialtest): each
@@ -1420,6 +1422,18 @@ jobs:
           && contains(needs.classify.outputs.selection, '"measurement"')
         shell: bash
         run: ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=measurement
+
+      - name: Run the Windows x64 checked guest tier
+        if: >-
+          matrix.kind == 'gates' && runner.os == 'Windows'
+          && contains(needs.classify.outputs.selection, '"measurement"')
+        shell: bash
+        run: |
+          bridge=$(sh scripts/core-bridge)
+          export NUPP_CORE_BRIDGE="$(cygpath -m "$bridge/nupp-core.exe")"
+          ./bin/nupp test --jobs=1 --fresh \
+            --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
+            --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
 
       # The Nupp-authored interpreter core: the handler sources lowered to CLIF,
       # compiled into an object by the glue, and the runtime's native contract

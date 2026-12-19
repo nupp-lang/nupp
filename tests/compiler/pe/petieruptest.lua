@@ -22,6 +22,8 @@
 local test = require("assert")
 local paths = require("helpers.paths")
 local fs = require("nupp.compiler.fs")
+local process = require("nupp.compiler.process")
+local targetlayout = require("nupp.compiler.targetlayout")
 local sharedcache = require("nupp.core.sharedcache")
 local guestbuild = require("nupp.core.guestbuild")
 local shim = require("nupp.core.guestshim")
@@ -39,6 +41,7 @@ local background = require("nupp.compiler.pe.background")
 local tierup = require("nupp.compiler.pe.tierup")
 local M = {}
 
+local LINUX_X64, WINDOWS_X64, DARWIN_X64 = "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "x86_64-apple-darwin"
 local MEASURE = os.getenv("NUPP_PE_MEASURE") == "1"
 local REPORT = paths.root .. "/build/pe-tierup-measure.md"
 
@@ -78,15 +81,24 @@ local function arm64()
     return status == 0 and (text:match("arm64") or text:match("aarch64")) ~= nil
 end
 
-local function bridge()
+local function bridge(target)
+    if target == DARWIN_X64 then
+        return assert(os.getenv("NUPP_TEST_ROSETTA_BRIDGE"))
+    end
     local given = os.getenv("NUPP_CORE_BRIDGE")
     if given then
         return given
     end
-    local status, output = shellRun("sh " .. quote(paths.root .. "/scripts/core-bridge"))
+    local command = "sh " .. quote(paths.root .. "/scripts/core-bridge")
+    if target == WINDOWS_X64 then
+        command = 'bridge=$(' .. command .. ') && cygpath -m "$bridge/nupp-core.exe"'
+    end
+    local status, output = shellRun(command)
     assert(status == 0, "bridge build failed: " .. output)
 
-    return assert(output:match("([^\r\n]+)\r?\n?$")) .. "/nupp-core"
+    local built = assert(output:match("([^\r\n]+)\r?\n?$"))
+
+    return target == WINDOWS_X64 and built or built .. "/nupp-core"
 end
 
 local SCRATCH = 1048576
@@ -255,26 +267,43 @@ end
 -- as the bundle the bridge runs with the bundle runtime, and the kit its
 -- compiler needs for that runtime (nupp.compiler.pe.tierup): the handler
 -- graphs, and where the linked runtime has what their code calls.
-local function program(fixture, chunk, opcodes)
+local function program(fixture, chunk, opcodes, target)
     local case = guestbuild.declareProgram(fixture)
     -- A chunk compiles before the runtime's selection, as the guest
     -- runner's do.
     local chunkProgram = chunk and guestbuild.chunk(paths.root .. "/" .. chunk, guestbuild.version(case))
+    local bundle, source, scopes, dispatch, extent
+    local symbols, heights = {}, {}
     -- As the producer makes a bundle of the bundle runtime
     -- (nupp.core.guestprogramproducer), with the link kept: the kit names
     -- places in it.
-    local source = guestbuild.guest(case, "normal", sharedcache.directory("kernels"), false)
-    assert(#source.chunks == 0, "the program carries no binary chunks")
-    local output = shim.build(source, source.selected, SCRATCH)
-    local bundle = guestBundle(source, output, 1)
+    local named, spilled
+    if target then
+        local build = dofile(paths.tests .. "/compiler/pe/x64guestharness.lua")
+        source = build(paths.root, target, case)
+        local image, linked = source.emit()
+        bundle, scopes = image, source.scopes
+        dispatch, extent, named = linked.dispatch, linked.extent, linked.symbols
+        spilled = function(name)
+            return linked.heights[name]
+        end
+    else
+        source = guestbuild.guest(case, "normal", sharedcache.directory("kernels"), false)
+        assert(#source.chunks == 0, "the program carries no binary chunks")
+        local output = shim.build(source, source.selected, SCRATCH)
+        bundle, scopes = guestBundle(source, output, 1), source.scopes
+        dispatch, extent, named = output.dispatch, output.callBytes, output.named
+        local seen = {}
+        spilled = function(name)
+            local code = source.selected[name]
+            return code and height(code, source.selected, seen)
+        end
+    end
     local r = derived(opcodes)
-    local symbols, heights, seen = {}, {}, {}
     for _, g in pairs(r.graphs) do
         eachCall(g, function(declaration)
             local name = calleeOf(declaration)
-            local code = source.selected[name]
-            local at = output.named[name]
-            local spills = code and height(code, source.selected, seen)
+            local at, spills = named[name], spilled(name)
             if at and spills then
                 symbols[name], heights[name] = at, spills
             end
@@ -286,6 +315,8 @@ local function program(fixture, chunk, opcodes)
     end
     local jmp = opcode("Jmp")
     local kit = {
+        machine = target and graphstage.X86_64 or nil,
+        windows = target == WINDOWS_X64 or nil,
         graphs = r.graphs,
         effects = r.effects,
         units = {handlers.STEP_MODULE},
@@ -301,14 +332,14 @@ local function program(fixture, chunk, opcodes)
             answerBytes = r.tiering.RECORD_ANSWER_BYTES.value
         },
         refused = r.tiering.REFUSED.value,
-        anchor = {opcode = jmp, offset = output.dispatch[jmp + 1]},
+        anchor = {opcode = jmp, offset = dispatch[jmp + 1]},
         symbols = symbols,
         heights = heights,
-        extent = output.callBytes,
+        extent = extent,
         options = {speculate = true}
     }
 
-    return bundle, kit, chunkProgram and writer.chunk(chunkProgram, source.scopes), source
+    return bundle, kit, chunkProgram and writer.chunk(chunkProgram, scopes, target), source
 end
 
 -- One run of the bundle at `dir`: its status, its result word (nil when it
@@ -318,21 +349,41 @@ end
 local function run(tool, dir, jit, options)
     write(dir .. "/in.bin", "")
     os.remove(dir .. "/out.bin")
-    local status, text = shellRun(
-        (
-            "env %s %s NUPP_TIERUP_KIT=%s NUPP_TIERUP_CHUNK=%s %s %s %s %s %s"
-        ):format(
-            options and options.printed and "-u GC_STATS" or "",
-            (jit and "NUPP_CORE_JIT=1" or "-u NUPP_CORE_JIT") .. (options and options.printed and "" or " GC_STATS=1"),
-            quote(dir .. "/" .. (options and options.kit or "kit.bin")),
-            quote(dir .. "/loaded.chunk"),
-            options and options.environment or "",
-            quote(tool),
-            quote(dir .. "/program.bundle"),
-            quote(dir .. "/in.bin"),
-            quote(dir .. "/out.bin")
+    local status, text
+    if options and options.x64 then
+        local environment = {
+            NUPP_CORE_JIT = jit and "1" or "0",
+            NUPP_TIERUP_KIT = dir .. "/kit.bin",
+            NUPP_TIERUP_CHUNK = dir .. "/loaded.chunk",
+            NUPP_PE_SCALAR_CASE = options.scalarCase
+        }
+        if not options.printed then
+            environment.GC_STATS = "1"
+        end
+        status, text = process.captureIsolated({tool, dir .. "/program.bundle", dir .. "/in.bin", dir .. "/out.bin"}, {
+            cwd = paths.root,
+            env = environment,
+            timeoutMs = 900000
+        })
+    else
+        status, text = shellRun(
+            (
+                "env %s %s NUPP_TIERUP_KIT=%s NUPP_TIERUP_CHUNK=%s %s %s %s %s %s"
+            ):format(
+                options and options.printed and "-u GC_STATS" or "",
+                (
+                    jit and "NUPP_CORE_JIT=1" or "-u NUPP_CORE_JIT"
+                ) .. (options and options.printed and "" or " GC_STATS=1"),
+                quote(dir .. "/" .. (options and options.kit or "kit.bin")),
+                quote(dir .. "/loaded.chunk"),
+                options and options.environment or "",
+                quote(tool),
+                quote(dir .. "/program.bundle"),
+                quote(dir .. "/in.bin"),
+                quote(dir .. "/out.bin")
+            )
         )
-    )
+    end
     local out = read(dir .. "/out.bin")
     local result
     if out and #out == 8 then
@@ -394,19 +445,33 @@ end
 -- A directory that holds `fixture` built: `program.bundle`, `kit.bin`, and
 -- `lib`, where a bundle loads libffi from for its `cdef` calls
 -- (`nupp.runtime.core.foreignabi`). Answers it with the kit.
-local function staged(fixture, chunk)
-    local bundle, kit, chunkBytes = program(fixture, chunk)
+local function stageLibrary(dir, target)
+    local libffi = target == WINDOWS_X64 and "libnuppffi.dll" or "libnuppffi"
+    local library
+    if target == DARWIN_X64 then
+        library = assert(os.getenv("NUPP_TEST_ROSETTA_LIBFFI"), "the Rosetta bridge needs its x86-64 libffi")
+    elseif target then
+        local runtimePath = assert(os.getenv("NUPP_CORE_RUNTIME"), "the core runtime is not installed")
+        library = assert(runtimePath:match("^(.*)[/\\][^/\\]+$")) .. "/lib/" .. libffi
+    else
+        local status, output = shellRun("sh " .. quote(paths.root .. "/scripts/native-libraries") .. " libffi")
+        assert(status == 0, "libffi did not build: " .. output)
+        library = assert(output:match("([^\r\n]+)\r?\n?$")) .. "/lib/" .. libffi
+    end
+    assert(fs.mkdir(dir .. "/lib"))
+    assert(fs.copyFile(library, dir .. "/lib/" .. libffi), "cannot stage libffi")
+end
+
+-- The guest bundle, its tier-up kit, and its optional checked chunk.
+local function staged(fixture, chunk, target)
+    local bundle, kit, chunkBytes = program(fixture, chunk, nil, target)
     local dir = directory()
     write(dir .. "/program.bundle", bundle)
     write(dir .. "/kit.bin", background.encode(kit))
     if chunkBytes then
         write(dir .. "/loaded.chunk", chunkBytes)
     end
-    local status, output = shellRun("sh " .. quote(paths.root .. "/scripts/native-libraries") .. " libffi")
-    assert(status == 0, "libffi did not build: " .. output)
-    local prefix = assert(output:match("([^\r\n]+)\r?\n?$"))
-    assert(fs.mkdir(dir .. "/lib"))
-    assert(fs.copyFile(prefix .. "/lib/libnuppffi", dir .. "/lib/libnuppffi"), "cannot stage libffi")
+    stageLibrary(dir, target)
 
     return dir, kit
 end
@@ -416,12 +481,27 @@ local function discard(dir, names)
         os.remove(dir .. "/" .. name)
     end
     os.remove(dir .. "/lib/libnuppffi")
+    os.remove(dir .. "/lib/libnuppffi.dll")
     os.remove(dir .. "/lib")
     os.remove(dir)
 end
 
 local function supported()
     return arm64() and package.config:sub(1, 1) ~= "\\"
+end
+
+local function x64Target()
+    if os.getenv("NUPP_TEST_ROSETTA_BRIDGE") then
+        return DARWIN_X64
+    end
+    local target = targetlayout.hostKey()
+    if target == LINUX_X64 or target == WINDOWS_X64 then
+        return target
+    end
+end
+
+local function hasEmittedCode(code)
+    return code.bytes ~= nil and #code.bytes > 0 or code.words ~= nil and #code.words > 0
 end
 
 -- A program of 16-byte instructions: an opcode, then a branch's signed
@@ -470,11 +550,14 @@ function M.aGraphLoopsWhenABlockReachesItself()
 end
 
 function M.compilesAWholeFunctionWithNoBackEdge()
-    if not supported() then
+    local target = x64Target()
+    if not target and not supported() then
         return
     end
     local r = derived()
     local kit = {
+        machine = target and graphstage.X86_64 or nil,
+        windows = target == WINDOWS_X64 or nil,
         graphs = r.graphs,
         effects = r.effects,
         dispatch = r.context.DISPATCH_TABLE.value,
@@ -487,12 +570,12 @@ function M.compilesAWholeFunctionWithNoBackEdge()
     local whole, why = tierup.compileFunction(kit, code, 3)
     test(whole ~= nil, tostring(why))
     test.eq(whole.last, 2)
-    test(#whole.code.words > 0)
+    test(hasEmittedCode(whole.code))
     for exitAt = 0, 2 do
         local prefix, problem = tierup.compileFunction(kit, code, 3, exitAt)
         test(prefix ~= nil, tostring(problem))
         test.eq(prefix.last, 2)
-        test(#prefix.code.words > 0)
+        test(hasEmittedCode(prefix.code))
     end
 end
 
@@ -528,8 +611,14 @@ local function compareFunction(tool, dir, source, kit, name, body, inputs, expec
         local ok, compiled, why = pcall(tierup.compileFunction, kit, body.code, body.instructionCount, exitAt)
         test(ok, label .. ": " .. tostring(compiled))
         test(compiled ~= nil, label .. ": " .. tostring(why))
-        local output = shim.build(source, source.selected, SCRATCH, {owner = body.owner, code = compiled.code})
-        write(dir .. "/program.bundle", guestBundle(source, output, 2))
+        local route = {owner = body.owner, code = compiled.code}
+        local bundle
+        if source.emit then
+            bundle = source.emit(route)
+        else
+            bundle = guestBundle(source, shim.build(source, source.selected, SCRATCH, route), 2)
+        end
+        write(dir .. "/program.bundle", bundle)
         for i, options in ipairs(inputs) do
             local result = run(tool, dir, false, options)
             local sample = label .. ", sample " .. i
@@ -556,14 +645,18 @@ local function interpretFunction(tool, dir, inputs)
 end
 
 function M.aCheckedFunctionCanResumeInTheInterpreter()
-    if not supported() then
+    local target = x64Target()
+    if not target and not supported() then
         return
     end
     local fixture = "tests/compiler/pe/tierup/compiledfunction"
-    local original, kit, _, source = program(fixture, nil, {"K", "Move", "Add", "Ret"})
+    local original, kit, _, source = program(fixture, nil, {"K", "Move", "Add", "Ret"}, target)
     local bodies = bodiesFor(source, fixture, {twice = true})
-    local dir, tool = directory(), bridge()
-    local inputs = {{}}
+    local dir, tool = directory(), bridge(target)
+    if target then
+        stageLibrary(dir, target)
+    end
+    local inputs = {{x64 = target ~= nil}}
     write(dir .. "/program.bundle", original)
     local expected = interpretFunction(tool, dir, inputs)
     compareFunction(tool, dir, source, kit, "twice", bodies.twice, inputs, expected)
@@ -574,7 +667,7 @@ local SCALAR_CORPUS = paths.tests .. "/compiler/pe/corpus/"
 
 -- Use the scalar evaluator's definitions and inputs. An environment choice
 -- keeps the guest entry from treating those calls as compile-time constants.
-local function scalarFixture(fixture, module, names, cases)
+local function scalarFixture(fixture, module, names, cases, target)
     local original = assert(read(SCALAR_CORPUS .. "scalar.nupp"))
     local definitions = assert(original:match("^(.*)\nreturn {\n"))
     local source = {
@@ -592,7 +685,14 @@ local function scalarFixture(fixture, module, names, cases)
             end
             local key = name .. i
             source[#source + 1] = ('    case "%s" -> %s(%s)'):format(key, name, table.concat(args, ", "))
-            options[i] = {environment = "NUPP_PE_SCALAR_CASE=" .. quote(key), printed = true}
+            options[
+                i
+            ] = {
+                environment = "NUPP_PE_SCALAR_CASE=" .. quote(key),
+                scalarCase = key,
+                x64 = target ~= nil,
+                printed = true
+            }
         end
         inputs[name] = options
     end
@@ -607,7 +707,8 @@ local function scalarFixture(fixture, module, names, cases)
 end
 
 function M.theScalarCorpusResumesAtEachBoundary()
-    if not supported() then
+    local target = x64Target()
+    if not target and not supported() then
         return
     end
     local cases = dofile(SCALAR_CORPUS .. "scalarsamples.lua")
@@ -622,11 +723,14 @@ function M.theScalarCorpusResumesAtEachBoundary()
             opcodes[#opcodes + 1] = name
         end
     end
-    local dir, tool = directory(), bridge()
+    local dir, tool = directory(), bridge(target)
+    if target then
+        stageLibrary(dir, target)
+    end
     local module = "pegraphscalar" .. assert(dir:match("[%w]+$")):lower()
     local fixture = "build/" .. module
-    local inputs = scalarFixture(fixture, module, names, cases)
-    local original, kit, _, source = program(fixture, nil, opcodes)
+    local inputs = scalarFixture(fixture, module, names, cases, target)
+    local original, kit, _, source = program(fixture, nil, opcodes, target)
     local bodies = bodiesFor(source, fixture, cases)
     local expected = {}
     write(dir .. "/program.bundle", original)
@@ -645,12 +749,15 @@ end
 -- page: a header whose opcode has no graph, a header nothing branches back
 -- to, a call the kit does not place and a frame past the handlers'.
 function M.theCompilerRefusesWhatItDoesNotHold()
-    if not supported() then
+    local target = x64Target()
+    if not target and not supported() then
         return
     end
     local r = derived()
     local jmp, move, ret = opcode("Jmp"), opcode("Move"), opcode("Ret")
     local kit = {
+        machine = target and graphstage.X86_64 or nil,
+        windows = target == WINDOWS_X64 or nil,
         graphs = r.graphs,
         effects = r.effects,
         branches = {[jmp] = true},
@@ -668,7 +775,7 @@ function M.theCompilerRefusesWhatItDoesNotHold()
     local made, why = tierup.compile(kit, loop, 2, 0)
     test(made ~= nil, "a loop of a move compiles: " .. tostring(why))
     test.eq(made.last, 1)
-    test(#made.code.words > 0, "it has code")
+    test(hasEmittedCode(made.code), "it has code")
 
     local function refusal(code, count, header, with)
         local changed = {}
@@ -694,12 +801,13 @@ function M.theCompilerRefusesWhatItDoesNotHold()
 end
 
 function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
-    if not supported() then
+    local target = x64Target()
+    if target == nil and not supported() then
         return
     end
-    local dir = staged("tests/compiler/pe/tierup/hot", "tests/compiler/pe/tierup/loaded")
-    local tool = bridge()
-    local interpreted, tiered = run(tool, dir, false), run(tool, dir, true)
+    local dir = staged("tests/compiler/pe/tierup/hot", "tests/compiler/pe/tierup/loaded", target)
+    local tool, options = bridge(target), target and {x64 = true} or nil
+    local interpreted, tiered = run(tool, dir, false, options), run(tool, dir, true, options)
     test.eq(interpreted.status, 0, "interpreted: " .. interpreted.text)
     test.eq(tiered.status, 0, "tiered: " .. tiered.text)
     test(interpreted.result ~= nil, "the program answers")

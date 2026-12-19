@@ -928,6 +928,7 @@ function M.everyTierUpInputReachesTheMeasurementSurface()
         "src/nupp/runtime/core/tiering.nupp",
         "src/nupp/runtime/core/compiledcode.nupp",
         "tests/compiler/pe/petieruptest.lua",
+        "tests/compiler/pe/x64guestharness.lua",
         "tests/compiler/pe/tierup/hot.nupp",
         "tests/compiler/pe/tierup/compiledfunction.nupp",
         "tests/compiler/pe/corpus/scalar.nupp",

@@ -132,9 +132,10 @@ function M.anX64GuestRunsACheckedProgram()
         return
     end
     local build = dofile(paths.tests .. "/compiler/pe/x64guestharness.lua")
+    local fixture = build(paths.root, target)
     local bundle = os.tmpname()
     local input, output = bundle .. ".in", bundle .. ".out"
-    harness.write(bundle, build(paths.root, target))
+    harness.write(bundle, (fixture.emit()))
     harness.write(input, "")
     local status, text = process.captureIsolated({harness.bridge(), bundle, input, output}, {
         cwd = paths.root,

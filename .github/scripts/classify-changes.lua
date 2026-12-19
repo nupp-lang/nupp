@@ -243,6 +243,7 @@ local rules = {
     {"^src/nupp/runtime/core/tiering%.nupp$", {"measurement"}},
     {"^src/nupp/runtime/core/compiledcode%.nupp$", {"measurement"}},
     {"^tests/compiler/pe/petieruptest%.lua$", {"measurement"}},
+    {"^tests/compiler/pe/x64guestharness%.lua$", {"measurement"}},
     {"^tests/compiler/pe/tierup/", {"measurement"}},
     {"^tests/compiler/pe/corpus/scalar%.nupp$", {"measurement"}},
     {"^tests/compiler/pe/corpus/scalarsamples%.lua$", {"measurement"}},
