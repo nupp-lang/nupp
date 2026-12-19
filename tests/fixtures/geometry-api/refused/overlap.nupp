@@ -2,7 +2,7 @@
 -- NUPP2607, so an aliased destination never works by accident of argument
 -- order. The in-place form is the one that writes over its input.
 
-local f64 = require("math.geometry.f64")
+local f64 = require("example.geometry.f64")
 
 local a = f64.Vec3(1.0, 2.0, 3.0)
 local b = f64.Vec3(4.0, 5.0, 6.0)
