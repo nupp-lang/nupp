@@ -561,7 +561,9 @@ local queueDir = nil
 -- An isolated queue worker is a supervisor only. It claims work dynamically,
 -- but runs every claimed piece in a new process so process-global state cannot
 -- cross the suite boundary.
-local freshQueuePieces = os.getenv("NUPP_TEST_FRESH_QUEUE_PIECES") == "1"
+local queueMode = os.getenv("NUPP_TEST_FRESH_QUEUE_PIECES") == "1" and "isolated"
+    or os.getenv("NUPP_TEST_SHARED_LANE") == "1" and "shared"
+    or nil
 local supervisedPiece = os.getenv("NUPP_TEST_SUPERVISED_PIECE") == "1"
 local jobs = nil
 local colorMode = "auto"
@@ -1119,6 +1121,7 @@ do
             end)
         end
         stopExporting("NUPP_TEST_FRESH_QUEUE_PIECES")
+        stopExporting("NUPP_TEST_SHARED_LANE")
         stopExporting("NUPP_TEST_SUPERVISED_PIECE")
 
         local terminal = false
@@ -3609,14 +3612,16 @@ then
                     local processProgressFd = progressFd and (package.config:sub(1, 1) == "\\" and 2 or progressFd)
                         or nil
                     local progress = processProgressFd and ("NUPP_TEST_PROGRESS_FD=%d "):format(processProgressFd) or ""
-                    local fresh = executionLane == "isolated" and "NUPP_TEST_FRESH_QUEUE_PIECES=1 " or ""
+                    local laneEnvironment = executionLane == "isolated" and "NUPP_TEST_FRESH_QUEUE_PIECES=1 "
+                        or executionLane == "shared" and "NUPP_TEST_SHARED_LANE=1 "
+                        or ""
                     local invocation = rawget(_G, "__NUPP_TEST_RUNNER_COMMAND") or ("luajit '%s'"):format(arg[0])
                     local worker = (
                         "%s%s%s%s --json --worker-report=%s %s --color=%s%s"
                     ):format(
                         cache,
                         progress,
-                        fresh,
+                        laneEnvironment,
                         invocation,
                         shellQuote(artifacts.report),
                         lane.arg,
@@ -4192,23 +4197,10 @@ local function runSuite(suiteInfo, slices)
     end
 end
 
--- What a queue piece is allowed to leave behind for the next one, which is
--- nothing it can be seen to have changed.
---
--- Both kinds of lane restore now. They restore `package.loaded` differently,
--- and the difference is the whole reason a Nupp lane could not restore before:
---
---   * A process lane is a plain Lua state whose warm content is worth nothing
---     to the next piece, so it is put back exactly -- a module loaded during a
---     piece is removed.
---   * A Nupp lane's warm content is a compiled compiler, which is most of what
---     the lane exists to reuse, so it is repaired rather than reset: an entry
---     that was there when the lane started and is no longer the same value is
---     put back, and an entry that was not there is left alone. That catches the
---     contamination a piece can actually cause -- a module cleared to prove it
---     loads lazily, then "restored" as a fresh instance every earlier caller's
---     captured identity no longer matches -- without discarding the compiler
---     between every piece.
+-- Shared lanes keep modules loaded by earlier pieces. A shared lane can be
+-- an embedded worker or a separate process. Restoring the original module
+-- entries keeps their identity without recompiling newly loaded modules.
+-- Other lanes put `package.loaded` back exactly between pieces.
 --
 -- `package.path` and `package.cpath` are in the baseline because a suite that
 -- points the loader somewhere and does not put it back changes where the next
@@ -4263,7 +4255,8 @@ restoreLane = function()
         end
     end
 
-    if embedded then
+    local shared = embedded or queueMode == "shared"
+    if shared then
         repair(package.loaded, laneBaseline.loaded)
     else
         restore(package.loaded, laneBaseline.loaded)
@@ -4281,9 +4274,44 @@ restoreLane = function()
     -- later process handles unknown to both: `io.type` answered nil, and
     -- `io.close` refused the handle as not a FILE*.
     local runtimeState = {}
+    local replacements = {}
     for key, item in pairs(_G) do
-        if type(key) == "string" and (key:sub(1, 18) == "\0nupp:local-state:" or RUNTIME_REGISTRIES[key]) then
+        local state = type(key) == "string" and (key:sub(1, 18) == "\0nupp:local-state:" or RUNTIME_REGISTRIES[key])
+        if state then
             runtimeState[key] = item
+        elseif shared and laneBaseline.globals[key] ~= nil and laneBaseline.globals[key] ~= item then
+            local kind = type(item)
+            if kind == "function" or kind == "table" then
+                replacements[key] = item
+            end
+        end
+    end
+    if next(replacements) ~= nil then
+        -- A kept module can publish one of its exports as a global. Preserve
+        -- that identity when it replaces an existing global.
+        local published = {}
+
+        local function remember(item)
+            local kind = type(item)
+            if kind == "function" or kind == "table" then
+                published[item] = true
+            end
+        end
+
+        for name, module in pairs(package.loaded) do
+            if laneBaseline.loaded[name] == nil then
+                remember(module)
+                if type(module) == "table" then
+                    for _, item in pairs(module) do
+                        remember(item)
+                    end
+                end
+            end
+        end
+        for key, item in pairs(replacements) do
+            if published[item] then
+                runtimeState[key] = item
+            end
         end
     end
     restore(_G, laneBaseline.globals)
@@ -4456,7 +4484,7 @@ local function takeWork()
         end
         local spec = specs[took]
         claimed[#claimed + 1] = spec
-        if freshQueuePieces then
+        if queueMode == "isolated" then
             if workerReportPath or sharedProgressStream then
                 io.stderr:write("__suite__:", spec, "\n")
             end

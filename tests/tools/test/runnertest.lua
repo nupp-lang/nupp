@@ -59,6 +59,7 @@ do
     end
 end
 
+-- base-passes: the shell setup is in tests/run.lua and moves with the test files.
 function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen()
     local source = read(ROOT .. "/tests/run.lua")
     local first = assert(source:find("-- The suites predate Windows support", 1, true))
@@ -1154,6 +1155,52 @@ return M
     test.eq(invocation.status, 0, "every piece found its handles" .. evidence(invocation))
     test.eq(report.passed, 3)
     os.execute("rm -rf " .. string.format("%q", dir))
+end
+
+-- base-passes: the queue implementation is in tests/run.lua and moves with the test
+-- files.
+function M.aSharedProcessKeepsModulesAndTheirPublishedGlobals()
+    local dir = copiedRunner()
+    local queue = dir .. "/queue"
+    assert(os.execute("mkdir -p " .. string.format("%q", queue)) == 0)
+    write(dir .. "/tests/lanekept.lua", [[
+local M = {loads = 0}
+M.output = function() end
+_G.print = M.output
+return M
+]])
+    write(
+        dir .. "/tests/afirstloadtest.lua",
+        [[
+return {loadModule = function()
+    _G.laneLeakedGlobal = "left behind"
+    require("lanekept").loads = 1
+end}
+]]
+    )
+    write(
+        dir .. "/tests/bsecondloadtest.lua",
+        [[
+return {checkModule = function()
+    local kept = require("lanekept")
+    assert(kept.loads == 1, "the module loaded again")
+    assert(print == kept.output, "a loaded module's global was reset")
+    assert(rawget(_G, "laneLeakedGlobal") == nil, "a suite's global escaped")
+end}
+]]
+    )
+    write(queue .. "/order", "afirstloadtest\nbsecondloadtest\n")
+    write(queue .. "/piece-1", "afirstloadtest\n")
+    write(queue .. "/piece-2", "bsecondloadtest\n")
+
+    local output, invocation = capturedRun(
+        (
+            "cd %q && NUPP_TEST_SHARED_LANE=1 NUPP_TEST_BUILD=build %q --json --queue=%q 2>/dev/null"
+        ):format(dir, RUNNER, queue)
+    )
+    os.execute("rm -rf " .. string.format("%q", dir))
+    test.eq(invocation.status, 0, evidence(invocation))
+    test.eq(decode(output).passed, 2, output)
 end
 
 function M.nestedRunnerTemporaryNamesStayProcessDistinct()
