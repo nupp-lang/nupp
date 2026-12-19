@@ -873,6 +873,7 @@ local coreLibrary: {[string]: boolean} = {
     ["table.isfrozen"] = true,
     ["table.new"] = true,
     ["table.clear"] = true,
+    ["table.fill"] = true,
     ["table.clone"] = true,
     ["table.contains"] = true,
     ["table.createset"] = true,
@@ -1664,7 +1665,9 @@ end
 
 -- The library functions that answer nothing, which a library call's core
 -- form answers one nil for.
-const answersNothing: {[string]: boolean} = {print = true, ["table.insert"] = true, ["table.clear"] = true, warn = true}
+const answersNothing: {
+    [string]: boolean
+} = {print = true, ["table.insert"] = true, ["table.clear"] = true, ["table.fill"] = true, warn = true}
 
 -- The library calls with several results, which answer them as a pack.
 local packedlibrary: {

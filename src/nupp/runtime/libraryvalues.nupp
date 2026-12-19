@@ -549,6 +549,9 @@ export const functions: {[string]: any} = {
     ["table.clear"] = function(t: table)
         table.clear(t)
     end,
+    ["table.fill"] = function(t: {[integer]: any}, value: any, first: integer?, last: integer?)
+        table.fill(t, value, first, last)
+    end,
     ["table.clone"] = function(t: table): table
         return table.clone(t)
     end,

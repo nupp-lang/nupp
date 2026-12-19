@@ -106,6 +106,93 @@ function M.tableNewAndClearRun()
     testAssert.eq(next(second), nil, "second table was cleared")
 end
 
+function M.tableFillUsesInclusiveRawRanges()
+    local unchanged, shared, first, middle, last, wide, calls = run(
+        [[
+local data: {any} = {"a", "b", "c"}
+local seen = 0
+setmetatable(data, {
+    __index = function() seen = seen + 1 return "missing" end,
+    __newindex = function() seen = seen + 1 end,
+    __len = function() seen = seen + 1 return 8 end,
+})
+rawset(data, "named", "preserved")
+local item = {text = "shared"}
+table.fill(data, item)
+local shared = rawget(data, 1) == item and rawget(data, 2) == item and rawget(data, 3) == item
+assert(select("#", table.fill(data, "outside", 5, 4)) == 0)
+table.fill(data, nil, 2, 3)
+table.fill(data, "tail", 7, 7)
+table.fill(data, "wide", 0x7ffffffffffffffe, 0x7fffffffffffffff)
+table.fill(data, nil, 0x7ffffffffffffffe, 0x7ffffffffffffffe)
+return rawget(data, "named") as string, shared, rawget(data, 2) as string?, rawget(data, 5) as string?,
+    rawget(data, 7) as string, rawget(data, 0x7fffffffffffffff) as string, seen
+]]
+    )
+    testAssert.eq(unchanged, "preserved")
+    testAssert.eq(shared, true)
+    testAssert.eq(first, nil)
+    testAssert.eq(middle, nil)
+    testAssert.eq(last, "tail")
+    testAssert.eq(wide, "wide")
+    testAssert.eq(calls, 0)
+end
+
+function M.tableFillChecksItsBoundsAndReceiverBeforeWriting()
+    local start, last, fractional, oversized, frozen, set, first, second = run(
+        [[
+local data: {string} = {"one", "two"}
+local fill: any = table.fill
+local start = pcall(fill, data, "changed", 0, 2)
+local last = pcall(fill, data, "changed", 1, 0)
+local fractional = pcall(fill, data, "changed", 1, 2.5)
+local oversized = pcall(fill, data, "changed", 1, 0x7fffffffffffffff)
+table.freeze(data)
+local frozen = pcall(fill, data, "changed")
+local set = pcall(fill, table.createset(1, 2), true, 1, 2)
+return start, last, fractional, oversized, frozen, set, data[1], data[2]
+]]
+    )
+    testAssert.eq(start, false)
+    testAssert.eq(last, false)
+    testAssert.eq(fractional, false)
+    testAssert.eq(oversized, false)
+    testAssert.eq(frozen, false)
+    testAssert.eq(set, false)
+    testAssert.eq(first, "one")
+    testAssert.eq(second, "two")
+end
+
+function M.tableFillChecksGeneralIntegerIndexers()
+    local value, before = run(
+        [[
+local data: {[integer]: string} = {}
+table.fill(data, "filled", 4, 6)
+return data[6], data[3]
+]]
+    )
+    testAssert.eq(value, "filled")
+    testAssert.eq(before, nil)
+
+    local source = [[
+local data: {[integer]: string} = {}
+table.fill(data, 9)
+local readOnly: const {string} = {"fixed"}
+table.fill(readOnly, "changed")
+local record Closed
+    label: string
+end
+table.fill(Closed(label = "fixed"), "changed")
+]]
+    local result = parser.parse(source, "test.nupp")
+    testAssert.eq(#result.errors, 0)
+    local diagnostics = check.check(result, "test.nupp", env)
+    testAssert.eq(#diagnostics, 3)
+    testAssert.eq(diagnostics[1].code, "NUPP2006")
+    testAssert.eq(diagnostics[2].code, "NUPP2006")
+    testAssert.eq(diagnostics[3].code, "NUPP2006")
+end
+
 function M.leavesAShadowedTableAlone()
     local src = table.concat(
         {

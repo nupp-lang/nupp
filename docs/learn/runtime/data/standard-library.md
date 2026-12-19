@@ -104,6 +104,22 @@ intrinsic namespaces and the declared modules:
 See [gpu.md](../../performance/ahead-of-time/gpu.md) for GPU kernels, and [workers.md](../concurrency/workers.md) for the worker
 scheduler and sendable values.
 
+### Filling a table range
+
+`table.fill(t, value, first, last)` assigns the same value to an inclusive range
+of integer keys in a mutable general table. The bounds default to 1 and the raw
+length at entry. Supply both bounds when filling a sparse range. Each bound
+you supply must be a positive integer. Reversed bounds select an empty range.
+
+Passing nil clears the selected keys. Reference values remain shared. The
+operation uses raw entries and skips indexing and length metamethods. Sets,
+closed records, and packed storage require their own operations.
+
+```nupp
+local states: {string} = {"queued", "queued", "queued"}
+table.fill(states, "ready", 1, 2)
+```
+
 ## Availability and initialization
 
 Compiler namespaces and builtin-table extensions use canonical declarations.

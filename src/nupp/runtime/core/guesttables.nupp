@@ -262,6 +262,54 @@ export function tableClear(ctx: voidptr, list: uint64, all: boolean): uint64
     end
 end
 
+-- table.fill checks the full range and receiver before the first raw write.
+export function tableFill(ctx: voidptr, list: uint64, value: uint64, first: uint64, last: uint64): uint64
+    local t = guestvalues.tablearg(ctx, list, 1ULL)
+    if tables.isSet(t)
+        or tables.packedkind(t) ~= 0ULL
+        or guestmeta.metaField(ctx, t, guestmeta.META_FIELDS) ~= values.NIL
+    then
+        error("table.fill expects a general table")
+    end
+    writable(ctx, t)
+    if guestmeta.snapshotGuarded(ctx, list) then
+        error("snapshot: cannot fill the target during restore")
+    end
+    local start = guestvalues.intarg(ctx, first, 1, 3ULL)
+    local finish = guestvalues.intarg(ctx, last, native.index(tables.length(t)), 4ULL)
+    if start < 1 then
+        texts.argumentError(ctx, 3ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, first)
+    end
+    if finish < 1 and last ~= values.NIL then
+        texts.argumentError(ctx, 4ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, last)
+    end
+    if start > finish then
+        return values.NIL
+    end
+    local count = native.word(finish - start) + 1ULL
+    if count > MAX_NEW_CAPACITY then
+        error("table.fill range is too large")
+    end
+    local h = guestvalues.guestheap(ctx)
+    local bits = native.word(start)
+    local offset: uint64 = 0ULL
+    while offset < count do
+        local key: uint64 = 0ULL
+        if value == values.NIL then
+            key = ints.find(h, bits + offset)
+        else
+            key = ints.make(h, bits + offset)
+        end
+        if key ~= 0ULL and tables.set(h, t, key, value) ~= tables.OK then
+            error("not enough memory")
+        end
+        offset = offset + 1ULL
+    end
+    tables.drain(h)
+
+    return values.NIL
+end
+
 export function tableClone(ctx: voidptr, list: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)
