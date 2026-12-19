@@ -1,6 +1,12 @@
 name: Linux ARM64 shell follow-up
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      focus:
+        type: choice
+        options: [shard, tier-up]
+        default: shard
 
 permissions:
   actions: read
@@ -10,6 +16,7 @@ env:
   NUPP_CORE_AUTO_REBUILD: '0'
   NUPP_CORE_BUILD_JOBS: '3'
   NUPP_NATIVE_JOBS: '2'
+  NUPP_TEST_TRACE_CASES: '1'
   SHELL_SCOPE: annotatedluatest benchpilotprocesstest benchrunnertest bootstraptest builtinpackagetest cachestamptest clidoctest edgestest explaintest fmtclitest fmttree3test importctest libcurlpintest modulecachetest nativephysicaltest netnativetest pedifferentialtest petieruptest projectclinktest projectexportedlayouttest projectinvalidationtest projectmoduletest projectsyntaxtest referencetest sqliteclosuretest windowtest
 
 jobs:
@@ -20,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [corpus, 1, 2, 3, 4]
+        shard: ${{ fromJSON(inputs.focus == 'tier-up' && '["scalar", "other-tier-up"]' || '["corpus", "1", "2", "3", "4"]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -48,7 +55,24 @@ jobs:
           cmp "$stage/catalog-facts" "$generation/catalog-facts"
           read -r -a scope <<< "$SHELL_SCOPE"
           test "${#scope[@]}" -eq 26
-          if [[ "$SHARD" == corpus ]]; then
+          cases=()
+          if [[ "$SHARD" == scalar ]]; then
+            suites=(petieruptest)
+            workers=1
+            cases=(--case=petieruptest/theScalarCorpusResumesAtEachBoundary)
+          elif [[ "$SHARD" == other-tier-up ]]; then
+            suites=(petieruptest)
+            workers=1
+            cases=(
+              --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter
+              --case=petieruptest/aGraphLoopsWhenABlockReachesItself
+              --case=petieruptest/aLoopEndsAtItsLastBackEdge
+              --case=petieruptest/compilesAWholeFunctionWithNoBackEdge
+              --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
+              --case=petieruptest/measuredLoops
+              --case=petieruptest/theCompilerRefusesWhatItDoesNotHold
+            )
+          elif [[ "$SHARD" == corpus ]]; then
             suites=(petieruptest)
             workers=1
           else
@@ -63,7 +87,7 @@ jobs:
           fi
           printf '%s\n' "${suites[@]}"
           ./bin/nupp test --internal-runner --fresh --scope=all --lane=shell --exclude-group=device \
-            --jobs="$workers" --json "${suites[@]}" > "build/linux-shell-receipts/$SHARD.json"
+            --jobs="$workers" --json "${suites[@]}" "${cases[@]}" > "build/linux-shell-receipts/$SHARD.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
