@@ -484,7 +484,7 @@ jobs:
         run: |
           bash .github/scripts/test-required-ci.sh
           python3 .github/scripts/test-merge-suite-timings.py
-          python3 .github/scripts/test-trunk-compiler-keys.py
+          bash .github/scripts/test-trunk-compiler-keys.sh
           python3 .github/scripts/test-restore-pr-compiler.py
           python3 .github/scripts/test-restore-queue-artifact.py
 

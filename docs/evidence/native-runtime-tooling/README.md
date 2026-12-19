@@ -39,7 +39,7 @@ env -u NUPP_LUAROCKS ./bin/nupp test --fresh \
 | Invocation | Live driver or assertion |
 | --- | --- |
 | [Compiler workflow](../../../.github/workflows/compiler.yml) timing jobs | `merge-suite-timings.py` and the companion `test-merge-suite-timings.py`. Inline Python summarizes timing artifacts and creates a fresh cache key. |
-| Compiler workflow toolchain checks | `test-trunk-compiler-keys.py`, `test-restore-pr-compiler.py`, and `test-restore-queue-artifact.py` cover their respective shell and Python entry points. |
+| Compiler workflow toolchain checks | `test-restore-pr-compiler.py` and `test-restore-queue-artifact.py` cover their respective shell and Python entry points. |
 | Compiler workflow measurement leg | `summarize-build-trace.py` reports the collected build trace. |
 | [Prepare compiler action](../../../.github/actions/prepare/action.yml) | `restore-pr-compiler.py` validates and restores the build before a native test can run. |
 | [GPU harness](../../../.github/scripts/test-gpu-conformance.sh) and its [Windows entry point](../../../.github/scripts/test-gpu-conformance-windows.sh) | `test-wgpu-conformance.py` checks runner outputs and failure behavior. |
@@ -51,7 +51,8 @@ and [job aggregate](../../../.github/scripts/require-selected-jobs.sh) also use
 Bash and jq. The `cichangeclassifiertest` cases replay API and workflow inputs
 to check cleanup requests, timing receipts, and the required job verdict.
 The same Nupp suite checks the merge-group trigger used by the LuaJIT
-[lens gate preflight](../../../.github/scripts/test-lens-gate.lua).
+[lens gate preflight](../../../.github/scripts/test-lens-gate.lua) and replays
+the Bash [ancestor cache key fixture](../../../.github/scripts/test-trunk-compiler-keys.sh).
 
 The compiler workflow, prepare action, and Windows GPU entry point are under
 active change in [the Windows ARM64 CI PR](https://github.com/nupp-lang/nupp/pull/928).

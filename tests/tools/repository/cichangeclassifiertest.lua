@@ -33,6 +33,12 @@ function M.requiredCiFailsForUnreportedOrUnsuccessfulSelectedJobs()
     end
 end
 
+function M.compilerCacheKeysUseOnlyTheNearestAncestorMarkers()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-trunk-compiler-keys.sh"), 0)
+    end
+end
+
 local function classifier()
     return dofile(".github/scripts/classify-changes.lua")
 end
