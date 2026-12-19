@@ -1259,6 +1259,7 @@ function M.initListsItsTemplatesAsJson()
     assert(report.templates[1].name and report.templates[1].kind == "builtin", "with its name and kind")
 end
 
+-- base-passes: this verifies the native launcher's existing doc JSON contract.
 function M.docJsonNamesTheGeneratedMarkdown()
     local dir = scratchdir.holding({
         ["sample.nupp"] = "module sample\n--- A documented answer.\nexport const answer = 42\n",
