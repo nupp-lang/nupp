@@ -1,0 +1,14 @@
+name: Provision the Windows ARM64 core SDK
+description: Install the clangarm64 tools used by the native core and C libraries
+runs:
+  using: composite
+  steps:
+    - name: Provision MSYS2 clangarm64
+      shell: pwsh
+      run: |
+        $bash = 'C:/msys64/usr/bin/bash.exe'
+        if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
+        & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
+        if ($LASTEXITCODE -ne 0) { throw 'clangarm64 provisioning failed' }
+        Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
+        Add-Content $env:GITHUB_ENV 'NUPP_LIBCLANG=C:/msys64/clangarm64/bin/libclang.dll'

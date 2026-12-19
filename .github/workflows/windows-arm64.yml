@@ -1,12 +1,6 @@
 name: Windows ARM64 native core
-# The native core on Windows 11 ARM64, run on request while Windows CI moves
-# from the x64 Rust VM legs (#134). Nothing here runs the Rust VM on Windows:
-# a Linux ARM64 job lowers the Windows core compiler with its VM, as a host
-# without a pinned core seed builds its first one, and the Windows job builds
-# the C bridge from the pinned libraries, installs the pair and runs it with
-# a tripwire on every Rust tool. Once a Windows core seed is pinned the Windows
-# job builds its compiler from that seed instead, and these legs move into the
-# Compiler matrix (compose-integration-matrix.lua).
+# Exercise the two native bootstrap stages as independent hosted jobs before
+# adding their compiler to the integration matrix.
 on:
   workflow_dispatch:
     inputs:
@@ -16,143 +10,94 @@ on:
         default: explaintest referencetest cachestamptest
 permissions:
   contents: read
-env:
-  # The guest cases a Windows host runs as Linux emits them: those that are
-  # not POSIX-shell, signal or macOS-library fixtures.
-  WINDOWS_GUESTS: >-
-    callsProtected clockprovider entropy errorsTexts filesystem gcfinalizers gcweak iofiles numberAdd
-    numbersText osfiles ostime outputPrint stringsFormat systeminfo systemprovider tablesSort tasksbasic
-    threadsbasic
 concurrency:
   group: windows-arm64-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  compiler:
-    name: Lower the Windows ARM64 core compiler / Linux arm64
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 120
+  seed:
+    name: Compile from the pin / Windows ARM64
+    runs-on: windows-11-arm
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v5
-      - name: Build the compiler
-        uses: ./.github/actions/prepare
-      - name: Lower the core compiler for Windows
+      - uses: ./.github/actions/windows-arm64-tools
+      - name: Restore the native toolchain
+        uses: actions/cache/restore@v4
+        with:
+          path: .nupp-cache/toolchain
+          key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
+          restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build the compiler on the pinned Windows ARM64 core
         shell: bash
         run: |
-          # The bundle names its libraries by the files the overrides name;
-          # the Windows job stages the pinned DLLs under those names.
-          names="$PWD/build/windows-library-names"
-          mkdir -p "$names"
-          for file in libnupp_markdown.dll libnupp_crc.dll libz.dll libcrypto-3.dll libssl-3.dll libcurl.dll; do
-            : > "$names/$file"
-          done
-          NUPP_COMPILER_ROOT=$PWD NUPP_CORE_CATALOG=1 \
-          NUPP_MARKDOWN_LIBRARY=$names/libnupp_markdown.dll NUPP_CRC_LIBRARY=$names/libnupp_crc.dll \
-          NUPP_ZLIB_LIBRARY=$names/libz.dll NUPP_CRYPTO_LIBRARY=$names/libcrypto-3.dll \
-          NUPP_SSL_LIBRARY=$names/libssl-3.dll NUPP_CURL_LIBRARY=$names/libcurl.dll \
-            ./bin/nupp __core-compiler "$PWD/build/windows-core"
-          test "$(head -c 8 build/windows-core/compiler.bundle)" = NUPPCORE
-          mkdir -p build/windows-core/generated
-          NUPP_COMPILER_ROOT=$PWD ./bin/nupp __core-c "$PWD/build/windows-core/generated"
+          bash .github/scripts/build-windows-arm64-compiler.sh pin build/windows-stage
+          tar -cf build/windows-stage.tar -C build/windows-stage .
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-arm64-core-compiler
-          path: |
-            build/windows-core/compiler.bundle
-            build/windows-core/generated
+          name: windows-arm64-stage-one
+          path: build/windows-stage.tar
           if-no-files-found: error
 
-  guests:
-    name: Emit the core guests / Linux arm64
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 120
+  compiler:
+    name: Rebuild with stage one / Windows ARM64
+    needs: seed
+    runs-on: windows-11-arm
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v5
-      - name: Build the compiler
-        uses: ./.github/actions/prepare
-      - name: Emit the guests Windows runs
+      - uses: ./.github/actions/windows-arm64-tools
+      - name: Restore the native toolchain
+        uses: actions/cache/restore@v4
+        with:
+          path: .nupp-cache/toolchain
+          key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
+          restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-arm64-stage-one
+          path: build
+      - name: Rebuild the compiler on the first stage
         shell: bash
-        env:
-          # Emitted, not run, here: the bridge and guard are never started.
-          NUPP_GUEST_EMIT_ONLY: '1'
-          NUPP_GUEST_BRIDGE: /usr/bin/true
-          NUPP_GUEST_GUARD: /usr/bin/true
-          NUPP_GUEST_SHARDS: '1'
-          NUPP_GUEST_MODES: normal
-          NUPP_GUEST_STRESS: '0'
         run: |
-          cd tests/core/guests
-          # shellcheck disable=SC2086 # the cases are a list of names
-          NUPP_COMPILER_ROOT=$GITHUB_WORKSPACE ../../../bin/nupp run run.lua $WINDOWS_GUESTS
-          cd "$GITHUB_WORKSPACE/build/core-guests"
-          mkdir -p "$GITHUB_WORKSPACE/build/windows-guests"
-          cp ./*-normal.bundle ./*-normal.expected "$GITHUB_WORKSPACE/build/windows-guests/"
+          mkdir -p build/windows-stage-one
+          tar -xf build/windows-stage.tar -C build/windows-stage-one
+          (cd build/windows-stage-one && sha256sum -c stage.sha256)
+          bash .github/scripts/build-windows-arm64-compiler.sh build/windows-stage-one build/windows-stage-two
+          tar -cf build/windows-compiler.tar -C build/windows-stage-two .
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-arm64-core-guests
-          path: build/windows-guests
+          name: windows-arm64-native-compiler
+          path: build/windows-compiler.tar
           if-no-files-found: error
 
   windows:
-    name: Native core / Windows 11 ARM64
-    needs: [compiler, guests]
+    name: Verify the native compiler / Windows ARM64
+    needs: compiler
     runs-on: windows-11-arm
-    timeout-minutes: 240
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v5
-      - name: Provision MSYS2's clangarm64 toolchain
-        shell: pwsh
-        run: |
-          $bash = 'C:/msys64/usr/bin/bash.exe'
-          if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
-          & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
-          if ($LASTEXITCODE) { throw 'clangarm64 provisioning failed' }
-          Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
-      - uses: actions/cache@v4
-        with:
-          path: .nupp-c-library-cache
-          key: c-libraries-aarch64-pc-windows-gnullvm-${{ hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/host-machine', 'scripts/c-libraries/**', 'native/crc/**', 'native/markdown/**', 'notices/*LICENSE*') }}
-          restore-keys: |
-            c-libraries-aarch64-pc-windows-gnullvm-
+      - uses: ./.github/actions/windows-arm64-tools
       - uses: actions/download-artifact@v4
         with:
-          name: windows-arm64-core-compiler
-          path: build/windows-core
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-arm64-core-guests
-          path: build/windows-guests
-      - name: Run the native core without Rust
+          name: windows-arm64-native-compiler
+          path: build
+      - name: Run the native compiler and selected suites
         shell: bash
         env:
-          NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-c-library-cache
-          NUPP_NATIVE_JOBS: '4'
+          NUPP_CORE_AUTO_REBUILD: '0'
           SUITES: ${{ inputs.suites }}
         run: |
-          [ "$(sh scripts/stage0-runtime --host)" = aarch64-pc-windows-gnullvm ]
-          sh scripts/core-bridge --test
-          # The pinned DLLs under the names the bundle was lowered with.
-          lib=build/windows-core/lib
-          mkdir -p "$lib"
-          cp "$(sh scripts/native-libraries cmark)/bin/libnupp_markdown.dll" "$lib/libnupp_markdown.dll"
-          cp "$(sh scripts/native-libraries isal)/bin/libnupp_crc.dll" "$lib/libnupp_crc.dll"
-          cp "$(sh scripts/native-libraries zlib)/bin/libz.dll" "$lib/libz.dll"
-          cp "$(sh scripts/native-libraries libffi)/lib/libnuppffi.dll" "$lib/libnuppffi.dll"
-          # The guests Linux emitted, through this host's bridge and ABI guard.
-          mkdir -p build/windows-guests/lib
-          cp "$lib/libnuppffi.dll" build/windows-guests/lib/
-          sh tests/core/guests/runbundles.sh build/windows-guests \
-            "$PWD/build/c-core-bridge/nupp-core.exe" "$PWD/build/c-core-bridge/nupp-core-guard.exe"
-          NUPP_CORE_BRIDGE_DIR="$PWD/build/c-core-runtime" \
-            sh scripts/core-bridge --c-runtime="$PWD/build/windows-core/generated"
-          sh scripts/core-cli install build/c-core-runtime/nupp-core build/windows-core/compiler.bundle
-          export NUPP_RUNTIME=core NUPP_CORE_AUTO_REBUILD=0
-          # The clangarm64 libclang the bridge was built with, whose DLLs sit beside it.
-          export NUPP_LIBCLANG=C:/msys64/clangarm64/bin/libclang.dll
-          export NUPP_TEST_BASH="$(cygpath -w "$(command -v bash)")"
-          export NUPP_TEST_SH="$(cygpath -w "$(dirname "$(command -v bash)")/sh.exe")"
-          ./bin/nupp --version
+          mkdir -p build/windows-stage-two
+          tar -xf build/windows-compiler.tar -C build/windows-stage-two
+          (cd build/windows-stage-two && sha256sum -c stage.sha256)
+          stage="$PWD/build/windows-stage-two"
+          installed=$(sh scripts/core-cli install "$stage/runtime.exe" "$stage/compiler.bundle")
+          cmp "$stage/catalog-facts" "$installed/catalog-facts"
+          export NUPP_TEST_BASH="$(cygpath -m "$(command -v bash)")"
+          export NUPP_TEST_SH="$(cygpath -m "$(dirname "$(command -v bash)")/sh.exe")"
           printf 'print("hello from " .. os.info().platform .. " " .. os.info().arch)\n' > build/hello.nupp
           ./bin/nupp check build/hello.nupp
           ./bin/nupp run build/hello.nupp | grep -qx 'hello from windows aarch64'
-          # shellcheck disable=SC2086 # the suites are a list of names
-          ./bin/nupp test --internal-runner --jobs=2 $SUITES
+          # shellcheck disable=SC2086 # suites are separate names
+          ./bin/nupp test --internal-runner --fresh --jobs=2 $SUITES
