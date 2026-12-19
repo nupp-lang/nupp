@@ -274,6 +274,22 @@ The single pair is supplemental to the Linux timing comparisons.
 The raw samples are in the [macOS run's
 artifact](https://github.com/nupp-lang/nupp/actions/runs/50491004864/artifacts/17312838748).
 
+### Nupp with an editor on Linux
+
+All ten Linux ARM64 Neoverse-N2 pairs returned identical agent diagnostics,
+reference counts and bytecode. The median agent loop fell from 188.05 to
+15.75 seconds. The median paired speedup was 11.96×, with a 95% bootstrap
+interval of 11.20–12.08×.
+
+Across the measured cycles, editor diagnostic p95 rose from 138 ms to
+1.74 seconds and reference p95 rose from 394 ms to 1.98 seconds. Both
+exceeded the editor latency limit in every pair. Cancellation p95 stayed
+within the limit, rising from 0.90 to 1.58 ms, and all 200 measured
+cancellations in the shared route returned a cancellation response.
+Quiescent aggregate RSS rose from a median of 1.63 to 3.18 GiB.
+[First pair](https://github.com/nupp-lang/nupp/actions/runs/50491745598)
+and [remaining pairs](https://github.com/nupp-lang/nupp/actions/runs/50491851158).
+
 ### Concurrent transport
 
 On the Linux ARM64 runner, the Nupp agent's bytecode request spent a median
