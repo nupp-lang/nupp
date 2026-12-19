@@ -1,4 +1,4 @@
-name: Windows ARM64 remaining shell validation
+name: Windows ARM64 provisioned shell cases
 on: workflow_dispatch
 permissions:
   actions: read
@@ -7,51 +7,11 @@ env:
   NUPP_CORE_AUTO_REBUILD: '0'
   NUPP_NATIVE_TARGET: aarch64-pc-windows-gnullvm
   NUPP_LIBCLANG: C:/msys64/clangarm64/bin/libclang.dll
-  SHELL_TAIL: >-
-    plaincodectest
-    preludecachetest
-    projectchecktest
-    projectclinktest
-    projectcrossaggregatetest
-    projectcrosscontracttest
-    projectctest
-    projectexportedlayouttest
-    projectfixpointtest
-    projectgeneratortest
-    projecthashtest
-    projectinvalidationtest
-    projectlayoutcachetest
-    projectmanifesttest
-    projectmaterializationtest
-    projectmoduletest
-    projectnativetest
-    projectpathtest
-    projectprocesstest
-    projectsyntaxtest
-    projecttasktest
-    projecttest
-    projecttestcommandtest
-    referencetest
-    serdecapabilitycontracttest
-    serdecontracttest
-    sharedcachetest
-    sqliteclosuretest
-    sqliteheadertest
-    testtimingstest
-    tlstest
-    windowtest
-    worktreetest
-    xmlconformancetest
-
 jobs:
   shell:
-    name: Windows ARM64 remaining shell / shard ${{ matrix.shard }}
+    name: Windows ARM64 provisioned shell cases
     runs-on: windows-11-arm
     timeout-minutes: 70
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -73,12 +33,11 @@ jobs:
           path: build
           github-token: ${{ github.token }}
           run-id: 50482529443
-      - name: Verify the assigned shell suites
+      - name: Verify the two cases with the pinned test dependencies
         shell: bash
         env:
           NUPP_CORE_BUILD_JOBS: '2'
           NUPP_NATIVE_JOBS: '1'
-          SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           mkdir -p build/arm64-package build/windows-shell-receipts
@@ -88,17 +47,18 @@ jobs:
           export NUPP_TEST_SH="$(cygpath -m "$(command -v sh)")"
           generation=$(sh scripts/core-cli install "$stage/runtime.exe" "$stage/compiler.bundle")
           cmp "$stage/catalog-facts" "$generation/catalog-facts"
-          read -r -a tail_suites <<< "$SHELL_TAIL"
-          test "${#tail_suites[@]}" -eq 34
-          suites=()
-          for ((index = SHARD - 1; index < ${#tail_suites[@]}; index += 4)); do
-            suites+=("${tail_suites[index]}")
-          done
-          printf '%s\n' "${suites[@]}"
-          ./bin/nupp test --internal-runner --fresh --scope=all --lane=shell --exclude-group=device --jobs=2 --json "${suites[@]}" > "build/windows-shell-receipts/shard-$SHARD.json"
+          luarocks=$(sh scripts/toolchain luarocks)
+          export NUPP_LUAROCKS="$luarocks/luarocks.bat"
+          export NUPP_XMLTS="$(sh scripts/toolchain xmlts)"
+          test -f "$NUPP_LUAROCKS"
+          test -f "$NUPP_XMLTS/xmlconf.xml"
+          ./bin/nupp test --internal-runner --fresh --scope=all --lane=shell --exclude-group=device --jobs=2 --json \
+            --case=projectgeneratortest/aFailingGeneratorReportsWhatItPrinted \
+            --case=xmlconformancetest/everyCaseBehavesAsClassified \
+            > build/windows-shell-receipts/provisioned-cases.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-arm64-shell-shard-${{ matrix.shard }}
+          name: windows-arm64-shell-provisioned-cases
           path: build/windows-shell-receipts
           if-no-files-found: ignore
