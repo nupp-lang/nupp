@@ -398,19 +398,48 @@ def footprint(pid):
     return now, peak
 
 
+def aggregate_rss():
+    """Sum RSS in KiB across the compiler processes running for this session."""
+    snapshot = subprocess.run(
+        ["ps", "-axo", "pid=,ppid=,rss=,comm="], capture_output=True, text=True, check=True
+    ).stdout
+    children = {}
+    for line in snapshot.splitlines():
+        pid, parent, rss, command = line.split(maxsplit=3)
+        if Path(command).name not in ("ps", "footprint"):
+            children.setdefault(int(parent), []).append((int(pid), int(rss)))
+    pending = children.get(os.getpid(), []).copy()
+    resident = 0
+    while pending:
+        pid, rss = pending.pop()
+        resident += rss
+        pending.extend(children.get(pid, ()))
+    return resident
+
+
 class Sampler(threading.Thread):
-    """Samples the summed physical footprint of a set of processes until stopped."""
+    """Sample persistent-process footprint and the entire session's RSS."""
 
     def __init__(self, pids):
         super().__init__(daemon=True)
         self.pids = pids
         self.peak = 0
-        self.running = True
+        self.peak_rss = 0
+        self.stop = threading.Event()
 
     def run(self):
-        while self.running:
+        while not self.stop.is_set():
             self.peak = max(self.peak, sum(footprint(p)[0] for p in self.pids()))
-            time.sleep(1)
+            self.peak_rss = max(self.peak_rss, aggregate_rss())
+            self.stop.wait(1)
+
+    def finish(self, session):
+        self.stop.set()
+        self.join()
+        quiescent = aggregate_rss()
+        session["sampledPeakFootprintKiB"] = self.peak
+        session["aggregatePeakRssKiB"] = max(self.peak_rss, quiescent)
+        session["aggregateQuiescentRssKiB"] = quiescent
 
 
 class Server:
@@ -500,9 +529,13 @@ def run_session(samples, work, scenario, route, pair, texts, files, path, identi
     elif scenario == "transport":
         transport_session(samples, work, base, texts, path, identity, out, label, session)
     elif route == "oneshot":
+        peak_rss = 0
         for cycle in range(1, warmup + cycles + 1):
             value = oneshot_cycle(work, path, texts[variant_of(cycle)])
             samples.record(dict(base, kind="cycle", cycle=cycle, warmup=cycle <= warmup, variant=variant_of(cycle), **value))
+            # The one-shot commands run one at a time and macOS time reports bytes.
+            peak_rss = max(peak_rss, value["rss"] // 1024)
+        session.update(aggregatePeakRssKiB=peak_rss, aggregateQuiescentRssKiB=0)
     elif route == "direct":
         extra = {
             "SCB_ROOT": root(work),
@@ -549,9 +582,9 @@ def run_session(samples, work, scenario, route, pair, texts, files, path, identi
         if client:
             session["bytes"] = {"sent": client.sent_bytes, "received": client.received_bytes}
             client.sock.close()
-        sampler.running = False
+        sampler.finish(session)
         usage_ = server.close()
-        session.update(serverCpu=usage_["cpu"], serverRss=usage_["rss"], sampledPeakFootprintKiB=sampler.peak)
+        session.update(serverCpu=usage_["cpu"], serverRss=usage_["rss"])
         for record in server.records:
             samples.record(dict(base, **{**record, "kind": "server", "item": record.get("kind")}))
     elif route in ("separate", "shared"):
@@ -651,8 +684,7 @@ def editor_session(samples, work, route, base, texts, path, identity, out, label
                 **result["agent"],
             )
         )
-    sampler.running = False
-    session["sampledPeakFootprintKiB"] = sampler.peak
+    sampler.finish(session)
     if server:
         session["quiescentFootprintKiB"], session["peakFootprintKiB"] = footprint(server.pid)
         editor.sock.close()
