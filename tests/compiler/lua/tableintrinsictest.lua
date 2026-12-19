@@ -73,6 +73,64 @@ return destination, result == destination, empty == destination and destination[
     testAssert.matches(tostring(problem), "number expected")
 end
 
+function M.tableMoveKeepsHolesDuringSelfCopyAndOverwrite()
+    local same, cleared = run(
+        [[
+local source: {any} = {"one", "hole", "three"}
+source[2] = nil
+local destination: {any} = {"old", "keep or clear", "old"}
+local same = table.move(source, 1, 3, 1, source) == source
+table.move(source, 1, 3, 1, destination)
+return same, rawget(destination, 2) == nil and destination[3] == "three"
+]]
+    )
+    testAssert.eq(same, true)
+    testAssert.eq(cleared, true)
+end
+
+function M.tableMoveCallsIndexMetamethods()
+    local wrote, read, written = run(
+        [[
+local source: {any} = {"one", "hole", "three"}
+source[2] = nil
+local read, written = 0, 0
+setmetatable(source, {__index = function() read = read + 1 return "from meta" end})
+local target: {any} = {}
+local captured: {any} = {}
+setmetatable(target, {__newindex = function(_, index: integer, item: any)
+    written = written + 1
+    captured[index] = item
+end})
+table.move(source, 1, 3, 1, target)
+return rawget(captured, 2) as string?, read, written
+]]
+    )
+    testAssert.eq(wrote, "from meta")
+    testAssert.eq(read, 1)
+    testAssert.eq(written, 3)
+end
+
+function M.tableMoveKeepsReferencesAcrossCollection()
+    local first, last = run(
+        [[
+local destination: {any} = {}
+for i = 1, 384 do destination[i] = false end
+collectgarbage("generational")
+collectgarbage("collect")
+do
+    local source: {any} = {}
+    for i = 1, 384 do source[i] = {label = i} end
+    table.move(source, 1, 384, 1, destination)
+end
+for _ = 1, 6 do collectgarbage("step", 1) end
+collectgarbage("collect")
+return destination[1].label as integer, destination[384].label as integer
+]]
+    )
+    testAssert.eq(first, 1)
+    testAssert.eq(last, 384)
+end
+
 function M.tableMoveKeepsAdjacentInt64EndpointKeys()
     local same, first, last = run(
         [[
@@ -347,6 +405,25 @@ function M.cloneCarriesTheMetatableAcross()
     local absent, shared = run(src)
     testAssert.eq(absent, "from base", "__index still answers for the copy")
     testAssert.eq(shared, true, "the copy shares the metatable it was cloned from")
+end
+
+function M.cloneLetsWeakValuesBeCollected()
+    local held, collected = run(
+        [[
+local function make(): ({any}, boolean)
+    local value = {label = "weak"}
+    local source: {any} = {value}
+    setmetatable(source, {__mode = "v"})
+    local copy = table.clone(source)
+    return copy, copy[1] == value
+end
+local copy, shared = make()
+collectgarbage("collect")
+return shared, rawget(copy, 1) == nil
+]]
+    )
+    testAssert.eq(held, true)
+    testAssert.eq(collected, true)
 end
 
 return M
