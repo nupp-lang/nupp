@@ -355,3 +355,4 @@ precisionAndExceptionalInputs()
 
 require("matrix").verify()
 require("quaternion").verify()
+require("transform").verify()

@@ -4,6 +4,7 @@ module math.geometry.f64
 const vectors = require("math.geometry.internal.vector64")
 const matrices = require("math.geometry.internal.matrix64")
 const quaternions = require("math.geometry.internal.quaternion64")
+const transforms = require("math.geometry.internal.transform64")
 
 export type Vec2 = vectors.Vec2
 export const Vec2 = vectors.Vec2
@@ -22,3 +23,6 @@ export const Mat4 = matrices.Mat4
 
 export type Quat = quaternions.Quat
 export const Quat = quaternions.Quat
+
+export type Transform3 = transforms.Transform3
+export const Transform3 = transforms.Transform3

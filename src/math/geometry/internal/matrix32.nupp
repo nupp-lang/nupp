@@ -383,3 +383,134 @@ function Mat4.tryInverse(borrows a: Mat4, tolerance: number): Mat4?
 
     return out
 end
+
+--- Transforms a position by an affine matrix without a perspective divide.
+function Mat4.transformPointInto(exclusive out: vectors.Vec3, borrows a: Mat4, borrows p: vectors.Vec3): nil
+    const m = a.m
+    out.x, out.y, out.z = math.f32.add(
+        math.f32.add(math.f32.add(math.f32.mul(m[0], p.x), math.f32.mul(m[4], p.y)), math.f32.mul(m[8], p.z)),
+        m[12]
+    ), math.f32.add(
+        math.f32.add(math.f32.add(math.f32.mul(m[1], p.x), math.f32.mul(m[5], p.y)), math.f32.mul(m[9], p.z)),
+        m[13]
+    ), math.f32.add(
+        math.f32.add(math.f32.add(math.f32.mul(m[2], p.x), math.f32.mul(m[6], p.y)), math.f32.mul(m[10], p.z)),
+        m[14]
+    )
+end
+
+function Mat4.transformPoint(borrows a: Mat4, borrows p: vectors.Vec3): vectors.Vec3
+    local out = vectors.Vec3()
+    Mat4.transformPointInto(out, a, p)
+    return out
+end
+
+--- Transforms a direction by the linear part of the matrix.
+function Mat4.transformDirectionInto(exclusive out: vectors.Vec3, borrows a: Mat4, borrows d: vectors.Vec3): nil
+    const m = a.m
+    out.x, out.y, out.z = math.f32.add(
+        math.f32.add(math.f32.mul(m[0], d.x), math.f32.mul(m[4], d.y)),
+        math.f32.mul(m[8], d.z)
+    ), math.f32.add(
+        math.f32.add(math.f32.mul(m[1], d.x), math.f32.mul(m[5], d.y)),
+        math.f32.mul(m[9], d.z)
+    ), math.f32.add(math.f32.add(math.f32.mul(m[2], d.x), math.f32.mul(m[6], d.y)), math.f32.mul(m[10], d.z))
+end
+
+function Mat4.transformDirection(borrows a: Mat4, borrows d: vectors.Vec3): vectors.Vec3
+    local out = vectors.Vec3()
+    Mat4.transformDirectionInto(out, a, d)
+    return out
+end
+
+--- Applies the perspective divide explicitly. A zero or non-finite divisor,
+--- or a non-finite result, leaves the destination unchanged.
+function Mat4.tryProjectInto(exclusive out: vectors.Vec3, borrows a: Mat4, borrows p: vectors.Vec3): boolean
+    const m = a.m
+    const w = math.f32.add(
+        math.f32.add(math.f32.add(math.f32.mul(m[3], p.x), math.f32.mul(m[7], p.y)), math.f32.mul(m[11], p.z)),
+        m[15]
+    )
+    if w == 0.0 or not finite(w) then
+        return false
+    end
+    const x = math.f32.div(
+        math.f32.add(
+            math.f32.add(math.f32.add(math.f32.mul(m[0], p.x), math.f32.mul(m[4], p.y)), math.f32.mul(m[8], p.z)),
+            m[12]
+        ),
+        w
+    )
+    const y = math.f32.div(
+        math.f32.add(
+            math.f32.add(math.f32.add(math.f32.mul(m[1], p.x), math.f32.mul(m[5], p.y)), math.f32.mul(m[9], p.z)),
+            m[13]
+        ),
+        w
+    )
+    const z = math.f32.div(
+        math.f32.add(
+            math.f32.add(math.f32.add(math.f32.mul(m[2], p.x), math.f32.mul(m[6], p.y)), math.f32.mul(m[10], p.z)),
+            m[14]
+        ),
+        w
+    )
+    if not (finite(x) and finite(y) and finite(z)) then
+        return false
+    end
+    out.x, out.y, out.z = x, y, z
+
+    return true
+end
+
+function Mat4.tryProject(borrows a: Mat4, borrows p: vectors.Vec3): vectors.Vec3?
+    local out = vectors.Vec3()
+    if not Mat4.tryProjectInto(out, a, p) then
+        return nil
+    end
+
+    return out
+end
+
+--- Writes a right-handed perspective with a negative-Z view direction and
+--- depth in [0, 1]. Invalid parameters leave the destination unchanged.
+function Mat4.tryPerspectiveInto(exclusive out: Mat4, fovY: number, aspect: number, near: number, far: number): boolean
+    const angle, shape = math.f32.narrow(fovY), math.f32.narrow(aspect)
+    const front, back = math.f32.narrow(near), math.f32.narrow(far)
+    if not (
+        angle > 0.0
+        and angle < math.pi
+        and shape > 0.0
+        and finite(shape)
+        and front > 0.0
+        and back > front
+        and finite(back)
+    ) then
+        return false
+    end
+    const half = math.f32.mul(angle, 0.5)
+    const tangent = math.f32.narrow(math.tan(half))
+    const focal = math.f32.div(1.0, tangent)
+    const horizontal = math.f32.div(focal, shape)
+    const depth = math.f32.div(back, math.f32.sub(front, back))
+    const offset = math.f32.mul(front, depth)
+    if not (finite(focal) and finite(horizontal) and finite(depth) and finite(offset)) then
+        return false
+    end
+    const m = out.m
+    for i = 0, 15 do
+        m[i] = 0.0
+    end
+    m[0], m[5], m[10], m[11], m[14] = horizontal, focal, depth, -1.0, offset
+
+    return true
+end
+
+function Mat4.tryPerspective(fovY: number, aspect: number, near: number, far: number): Mat4?
+    local out = Mat4()
+    if not Mat4.tryPerspectiveInto(out, fovY, aspect, near, far) then
+        return nil
+    end
+
+    return out
+end

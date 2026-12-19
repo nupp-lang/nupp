@@ -164,6 +164,8 @@ export const implementations: {
     ["math.geometry.internal.matrix64"] = "/math/geometry/internal/matrix64.nupp",
     ["math.geometry.internal.quaternion32"] = "/math/geometry/internal/quaternion32.nupp",
     ["math.geometry.internal.quaternion64"] = "/math/geometry/internal/quaternion64.nupp",
+    ["math.geometry.internal.transform32"] = "/math/geometry/internal/transform32.nupp",
+    ["math.geometry.internal.transform64"] = "/math/geometry/internal/transform64.nupp",
     ["math.internal.random"] = "/math/internal/random.nupp",
     ["bytes"] = "/bytes/init.nupp",
     ["nupp.runtime.entropy"] = "/nupp/runtime/entropy.nupp",
