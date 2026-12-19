@@ -442,7 +442,7 @@ record http.Body is io.Reader
         if #chunk == 0 then
             return 0
         end
-        local lease = require("nupp.io.internal.bytes").reserveAt(destination, at, wanted)
+        local lease = require("nupp.io.internal.bytes").reserveAt(destination, at, #chunk)
         do
             local output = lease:span()
             byteapi.copyStringToSpan(output, chunk)

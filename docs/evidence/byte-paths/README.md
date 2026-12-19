@@ -95,3 +95,16 @@ Guest heap growth on a quiet pipe includes the polling machinery as well as the
 descriptor read attempt. The source establishes that the builder is prepared on
 every attempt. The measurement does not give an allocation count or peak bytes per
 pending attempt.
+
+## Libcurl response destinations
+
+The body owns the transport ring while a read waits. `readspan` copies the
+landed chunk into its checked destination. `readinto` opens its destination
+lease after a chunk arrives and reserves only its length. `transferto`
+retains the chunk through any short writes, then releases it. The ring
+continues to bound data received ahead of the consumer.
+
+The `httpnativetest` loopback cases use all three methods on one response
+cursor and check EOF, redirects, cancellation, and transfer to a file. A
+small response requested with a 1 MiB upper bound leaves the destination
+capacity below 1 MiB.

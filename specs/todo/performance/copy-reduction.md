@@ -68,7 +68,7 @@ graph TD
       - [ ] `byte-path-destination-leases` Use direct destination leases on supported read paths
         - Prove bounds and lifetime for the file (`src/nupp/runtime/provider/nativefiles.nupp`), process (`src/nupp/runtime/provider/nativeprocess.nupp`) and network (`src/nupp/runtime/provider/nativenet.nupp`) providers where they accept caller-owned storage. Cover partial progress and failure before commit.
         - Tests for each of those three providers cover partial progress and a failed read that publishes no destination bytes, and `docs/evidence/byte-paths/README.md` names any of them that keeps a copy and why.
-    - [ ] `byte-path-http-bodies` Verify direct HTTP body transfer paths
+    - [x] `byte-path-http-bodies` Verify direct HTTP body transfer paths
       - Exercise the current libcurl transport with readSpan, readInto and transferTo. Preserve retry ownership, redirect semantics and bounded buffering.
     - [ ] `byte-path-codec-output` Measure direct codec output
       - Compare the existing span-stepping provider with lease output on representative chunks. Preserve expansion limits, flush and trailer semantics.
