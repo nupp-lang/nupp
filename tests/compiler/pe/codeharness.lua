@@ -1133,22 +1133,26 @@ local function runInterpreted(s, programs, dir, perInstruction, compiler)
         return table.concat(rows, "\n")
     end)
     write(dir .. "/main.c", main)
+    local host = targetlayout.hostKey() or ""
+    local executable = dir .. (host:find("-windows-", 1, true) and "/oracle.exe" or "/oracle")
+    local mathLibrary = host:find("-linux-", 1, true) and " -lm" or ""
     local status, text = shellRun(
         (
-            "%s -std=c11 -O2 -w -I%s %s %s -o %s"
+            "%s -std=c11 -O2 -w -I%s %s %s%s -o %s"
         ):format(
             quote(compiler or "clang"),
             quote(paths.root .. "/native/corec"),
             quote(dir .. "/handlers.c"),
             quote(dir .. "/main.c"),
-            quote(dir .. "/oracle")
+            mathLibrary,
+            quote(executable)
         )
     )
     test(status == 0, "the interpreter's handlers build: " .. text)
-    local status2, output = shellRun(quote(dir .. "/oracle"))
+    local status2, output = shellRun(quote(executable))
     test(status2 == 0, output)
     local results, rows = {}, {}
-    for line in output:gmatch("[^\n]+") do
+    for line in output:gmatch("[^\r\n]+") do
         if line == "end" then
             results[#results + 1], rows = rows, {}
         else
