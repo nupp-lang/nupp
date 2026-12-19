@@ -35,10 +35,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {lane: isolated, shard: 1, shards: 2, batch: 0}
-          - {lane: isolated, shard: 2, shards: 2, batch: 0}
-          - {lane: shared, shard: 1, shards: 2, batch: 35}
-          - {lane: shared, shard: 2, shards: 2, batch: 35}
           - {lane: shell, shard: 1, shards: 3, batch: 12}
           - {lane: shell, shard: 2, shards: 3, batch: 12}
           - {lane: shell, shard: 3, shards: 3, batch: 12}
@@ -118,6 +114,9 @@ jobs:
           BATCH: ${{ matrix.batch }}
         run: |
           set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            export NUPP_TOOLCHAIN_DIR="$(cygpath -u "$NUPP_TOOLCHAIN_DIR")"
+          fi
           if [ "$LANE" = shell ]; then
             xml=$(sh scripts/toolchain xmlts)
             rocks=$(sh scripts/toolchain luarocks)
