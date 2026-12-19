@@ -1,4 +1,4 @@
--- Encodes scalar x86-64 instructions. Register operands are hardware numbers.
+-- Encodes x86-64 instructions. Register operands are hardware numbers.
 module nupp.compiler.s0.x64
 
 const REGISTER_MODE = 0xc0
@@ -100,6 +100,40 @@ export function indexed(
     local sib = (shift << 6) | ((x & 7) << 3) | (b & 7)
 
     return header(bits, legacy, r, x, b, bits == 8 and byteRegister(r)) .. opcode .. string.char(mod, sib) .. suffix
+end
+
+--- Unaligned 128-bit vector load, with a byte displacement or a byte index.
+export function loadVector(dst: integer, base: integer, offset: integer, index: integer?): string
+    if index ~= nil then
+        return indexed(32, "\x0f\x6f", dst, base, index, 0, offset, "\xf3")
+    end
+
+    return memory(32, "\x0f\x6f", dst, base, offset, "\xf3")
+end
+
+export function storeVector(src: integer, base: integer, offset: integer): string
+    return memory(32, "\x0f\x7f", src, base, offset, "\xf3")
+end
+
+export function zeroVector(dst: integer): string
+    return registers(32, "\x0f\xef", dst, dst, "\x66")
+end
+
+--- Adds two 64-bit lanes to the existing destination lanes, with wrapping.
+export function addI64x2(dst: integer, src: integer): string
+    return registers(32, "\x0f\xd4", dst, src, "\x66")
+end
+
+--- Swaps the two halves into a spare XMM register, adds them and takes the low word.
+export function sumI64x2(dst: integer, src: integer, scratch: integer): string
+    assert(src ~= scratch, "x64: horizontal sum needs a spare XMM register")
+    return registers(
+        32,
+        "\x0f\x70",
+        scratch,
+        src,
+        "\x66"
+    ) .. "\x4e" .. addI64x2(scratch, src) .. registers(64, "\x0f\x7e", scratch, dst, "\x66")
 end
 
 export function moveImmediate(reg: integer, value: integer): string
