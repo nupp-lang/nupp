@@ -111,4 +111,14 @@ function M.aGreedyByteRunKeepsItsFallbackPositionsInBoundedScratch()
     assert(matched and matched.first == 1 and matched.following == #subject + 1)
 end
 
+function M.aLoneGreedyByteClassScansTheFirstRunWithinBudget()
+    local ast = assert(parser.parse("%d+", true, false))
+    local account = work.newAccount(100, 256, 1)
+    local matched, problem = matcher.find(ast, "--12-34", 1, account)
+    assert(problem == nil and matched.first == 3 and matched.following == 5)
+    assert(account.used == 11)
+    matched, problem = matcher.find(ast, "--12-34", 1, work.newAccount(10, 256, 1))
+    assert(matched == nil and problem == "pattern exceeds its match work limit")
+end
+
 return M

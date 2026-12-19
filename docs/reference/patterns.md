@@ -91,6 +91,11 @@ The character classes use the Unicode 18.0.0 properties below, and an
 uppercase class name complements its lowercase class. The packed property
 tables occupy 19,080 bytes. [Unicode Character Database](https://www.unicode.org/reports/tr44/)
 
+In paired macOS ARM64 standalone builds of `string.pattern("%a+")`, the byte
+and Unicode modes each produced a 1,370,296-byte program bundle. Selecting
+Unicode adds zero bytes to that bundle because both modes share the matcher
+and its property tables.
+
 | Class | Unicode property |
 | --- | --- |
 | `%a` | `Alphabetic` |

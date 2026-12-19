@@ -15,6 +15,7 @@ export type Match = {
 }
 
 local type Phase = "enter" | "close" | "repeat" | "afterRepeat" | "accept"
+const phaseIds: {[Phase]: integer} = {enter = 0, close = 1, ["repeat"] = 2, afterRepeat = 3, accept = 4}
 
 local interface Point
     id: integer
@@ -45,9 +46,7 @@ local type State = {
     account: Account,
     scratch: integer,
     pointCount: integer,
-    nodeCount: integer,
-    points: {[string]: Point},
-    nodeIds: {[table]: integer},
+    points: {[table]: {[integer]: Point}},
     progress: {[integer]: Point},
     visited: {[integer]: {[integer]: integer}},
     captures: {Capture},
@@ -64,6 +63,10 @@ const TABLE_SLOT: integer = 256
 const CHOICE_SLOT: integer = 128
 const UNDO_SLOT: integer = 192
 const VISIT_WORD_BITS: integer = 30
+-- A continuation id is at most 65536 and an iteration at most 1048576.
+-- These radices keep all keys distinct and within exact integer precision.
+const TAIL_RADIX: integer = 131072
+const PHASE_RADIX: integer = 8
 
 local function reserve(state: State, bytes: integer): boolean
     if bytes > state.account.scratchBytes - state.scratch then
@@ -87,18 +90,18 @@ local function point(
         return nil
     end
     local nodeKey = node as table
-    local nodeId = state.nodeIds[nodeKey]
-    if nodeId == nil then
+    local entries = state.points[nodeKey]
+    if entries == nil then
         if not reserve(state, TABLE_SLOT) then
             return nil
         end
-        state.nodeCount = state.nodeCount + 1
-        nodeId = state.nodeCount
-        state.nodeIds[nodeKey] = nodeId
+        entries = {}
+        state.points[nodeKey] = entries
     end
     local tailId = tail and tail.id or 0
-    local key = string.format("%s:%d:%d:%d:%d", phase, nodeId, tailId, iteration, advanced and 1 or 0)
-    local cached = state.points[key]
+    local phaseId = phaseIds[phase] as integer
+    local key = (((iteration * PHASE_RADIX + phaseId) * 2 + (advanced and 1 or 0)) * TAIL_RADIX + tailId) as integer
+    local cached = entries[key]
     if cached then
         return cached
     end
@@ -119,7 +122,7 @@ local function point(
         advanced = advanced,
         pending = (phase == "afterRepeat" and not advanced) or (tail ~= nil and tail.pending)
     }
-    state.points[key] = result
+    entries[key] = result
 
     return result
 end
@@ -134,6 +137,10 @@ end
 local function advance(state: State, before: Point?): Point?
     if not before or not before.pending then
         return before
+    end
+    local known = state.progress[before.id]
+    if known then
+        return known
     end
     local pending: {Point} = {}
     local tail = before
@@ -519,6 +526,57 @@ local function step(state: State, before: Point): Point?
     end
 end
 
+local function greedyByteClass(nodes: {Node}?): CharacterClass?
+    if not nodes or #nodes ~= 1 then
+        return nil
+    end
+    local repeatNode = nodes[1]
+    local child = repeatNode.child
+    if repeatNode.kind == "repeat"
+        and repeatNode.mode == "greedy"
+        and repeatNode.minimum == 1
+        and repeatNode.maximum == nil
+        and child
+        and child.kind == "class"
+    then
+        return child.class
+    end
+
+    return nil
+end
+
+local function scanByteRun(source: string, first: integer, class: CharacterClass, account: Account): (Match?, string?)
+    if account.scratchBytes < TABLE_SLOT then
+        return nil, "pattern exceeds its match scratch limit"
+    end
+    if account.stateLimit < 1 then
+        return nil, "pattern exceeds its matcher state limit"
+    end
+    if not spend(account, 1) then
+        return nil, account.problem
+    end
+    local run: integer? = nil
+    local at = first
+    while at <= #source do
+        if not spend(account, 1) then
+            return nil, account.problem
+        end
+        if contains(class, string.byte(source, at) as integer, account, false) then
+            run = run or at
+        elseif account.problem then
+            return nil, account.problem
+        elseif run then
+            break
+        end
+        at = at + 1
+    end
+    if run then
+        return {first = run, following = at, spans = {}}, nil
+    end
+
+    return nil, nil
+end
+
 -- The first visit to a regular (point, byte position) has the highest priority.
 -- Capture writes do not change regular transitions, so a later visit cannot
 -- make that state succeed. The search shares visits across starting offsets.
@@ -536,6 +594,7 @@ export function find(
     if first < 1 or first > endByte then
         return nil, nil
     end
+    local children = ast.expression.children
     if ast.unicode then
         if not validatedSubject then
             local problem = validateSubject(ast, source, account)
@@ -547,6 +606,12 @@ export function find(
         if initial and initial >= 128 and initial <= 191 then
             return nil, "pattern start splits a UTF-8 scalar"
         end
+    else
+        -- A lone greedy class has no suffix, captures, or retry positions.
+        local class = greedyByteClass(children)
+        if class then
+            return scanByteRun(source, first, class, account)
+        end
     end
     local regular = ast.capability == "regular"
     local state: State = {
@@ -557,9 +622,7 @@ export function find(
         scratch = 0,
         account = account,
         pointCount = 0,
-        nodeCount = 0,
         points = {},
-        nodeIds = {},
         progress = {},
         visited = {},
         captures = ast.captures,
@@ -574,7 +637,6 @@ export function find(
     end
     local accept = point(state, "accept", ast.expression, nil, 0, false)
     local root = accept and enter(state, ast.expression, accept) or nil
-    local children = ast.expression.children
     local leading = children and children[1]
     local lastStart = leading and leading.kind == "anchor" and leading.edge == "start" and first or endByte
     local startByte = first

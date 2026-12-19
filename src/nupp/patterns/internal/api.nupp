@@ -221,8 +221,23 @@ local function validate(ast: Ast, subject: string, account: Account)
     end
 end
 
+local function textArgument(value: any): string
+    return switch type(value) do
+        case "string" -> value as string
+        case "number" -> tostring(value)
+        else -> error("string expected", 0)
+    end
+end
+
+local function patternArgument(source: any): string | Pattern
+    if type(source) == "number" then
+        return tostring(source)
+    end
+    return source as string | Pattern
+end
+
 local function offset(subject: string, start: number?): integer
-    local first = math.tointeger(start or 1)
+    local first = start == nil and 1 or math.tointeger(start)
     if first == nil then
         return error("pattern start must be an integer", 0)
     end
@@ -326,14 +341,16 @@ local function anchored(ast: Ast): boolean
     return leading ~= nil and leading.kind == "anchor" and leading.edge == "start"
 end
 
-export function find(subject: string, source: string | Pattern, start: number?, plain: boolean?): ...any
+export function find(value: any, source: any, start: number?, plain: boolean?): ...any
+    local subject = textArgument(value)
+    local requested = patternArgument(source)
     if plain then
-        if type(source) ~= "string" then
+        if type(requested) ~= "string" then
             error("plain search requires a string", 0)
         end
-        return string.find(subject, source as string, start, true)
+        return string.find(subject, requested as string, start, true)
     end
-    local compiled = pattern(source)
+    local compiled = pattern(requested)
     local ast = compiled.ast
     local limits = limitsOf(compiled)
     local first = offset(subject, start)
@@ -348,8 +365,9 @@ export function find(subject: string, source: string | Pattern, start: number?, 
     )
 end
 
-export function match(subject: string, source: string | Pattern, start: number?): ...any
-    local compiled = pattern(source)
+export function match(value: any, source: any, start: number?): ...any
+    local subject = textArgument(value)
+    local compiled = pattern(patternArgument(source))
     local ast = compiled.ast
     local limits = limitsOf(compiled)
     local account = accountFor(ast, limits)
@@ -361,8 +379,9 @@ export function match(subject: string, source: string | Pattern, start: number?)
     return table.unpack(captures(ast, subject, matched, true, limits.outputBytes, account))
 end
 
-export function gmatch(subject: string, source: string | Pattern): function(): ...any
-    local compiled = pattern(source)
+export function gmatch(value: any, source: any): function(): ...any
+    local subject = textArgument(value)
+    local compiled = pattern(patternArgument(source))
     local ast = compiled.ast
     local limits = limitsOf(compiled)
     if anchored(ast) then
@@ -474,12 +493,12 @@ local function lookupReplacement(replacement: any, entries: {any}, account: Acco
     return value
 end
 
-local function replace(output: Output, ast: Ast, subject: string, matched: Match, replacement: any, account: Account)
+local function replace(output: Output, ast: Ast, subject: string, matched: Match, replacement: any, kind: string)
+    local account = output.account
     local entries = captures(ast, subject, matched, true, account.scratchBytes, account)
-    local kind = type(replacement)
     if kind == "string" or kind == "number" then
         replacementString(output, subject, matched, entries, tostring(replacement))
-    elseif kind == "function" or kind == "table" then
+    else
         local value = lookupReplacement(replacement, entries, account)
         if value == nil or value == false then
             appendSpan(output, subject, matched.first, matched.following)
@@ -488,16 +507,19 @@ local function replace(output: Output, ast: Ast, subject: string, matched: Match
         else
             error("invalid replacement value", 0)
         end
-    else
-        error("invalid replacement", 0)
     end
 end
 
-export function gsub(subject: string, source: string | Pattern, replacement: any, limit: number?): (string, integer)
-    local compiled = pattern(source)
+export function gsub(value: any, source: any, replacement: any, limit: number?): (string, integer)
+    local subject = textArgument(value)
+    local compiled = pattern(patternArgument(source))
     local ast = compiled.ast
     local limits = limitsOf(compiled)
-    local maximum = math.tointeger(limit or (#subject + 1))
+    local kind = type(replacement)
+    if kind ~= "string" and kind ~= "number" and kind ~= "table" and kind ~= "function" then
+        error("invalid replacement", 0)
+    end
+    local maximum = limit == nil and (#subject + 1) or math.tointeger(limit)
     if maximum == nil then
         error("substitution limit must be an integer", 0)
     end
@@ -520,7 +542,7 @@ export function gsub(subject: string, source: string | Pattern, replacement: any
                 error("pattern exceeds its result count limit", 0)
             end
             appendSpan(output, subject, copied, matched.first)
-            replace(output, ast, subject, matched, replacement, account)
+            replace(output, ast, subject, matched, replacement, kind)
             count = count + 1
             first, copied, previousEnd = matched.following, matched.following, matched.following
         end

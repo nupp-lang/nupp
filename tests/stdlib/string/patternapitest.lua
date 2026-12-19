@@ -134,6 +134,18 @@ function M.luaAnchorsAndEmptyMatchesProgress()
     assert(result == ".b" and n == 1)
 end
 
+function M.luaArgumentCoercionAndValidationRemainCompatible()
+    assert(api.find(42, 2) == 2)
+    assert(api.match(42, 2) == "2")
+    local values = api.gmatch(242, 2)
+    assert(values() == "2" and values() == "2" and values() == nil)
+    local replaced, count = api.gsub(242, 2, 8)
+    assert(replaced == "848" and count == 2)
+    assert(not pcall(api.match, "a", "a", false))
+    assert(not pcall(api.gsub, "a", "b", true))
+    assert(not pcall(api.gsub, "a", "b", "c", false))
+end
+
 function M.substitutionPreservesAbsentAndPositionValues()
     local source = "%{(a)|%{letter=b}}()"
     local result, n = api.gsub("b", source, "[%1:%2:%3:%0]")
@@ -145,6 +157,25 @@ function M.substitutionPreservesAbsentAndPositionValues()
         return api.match("42", "%d+")
     end)
     assert(result == "42" and n == 1)
+end
+
+function M.substitutionCallbacksSpendTheEnclosingWorkBudget()
+    local limits = {
+        parse = {sourceBytes = 64, depth = 8, nodes = 32, captures = 4, alternatives = 4, count = 8},
+        regularWork = 100,
+        legacyWork = 100,
+        scratchBytes = 65536,
+        matcherStates = 32,
+        outputBytes = 1024,
+        resultCount = 2
+    }
+    local pattern = api.pattern("x", nil, nil, nil, limits)
+    local text = string.rep("a", 128)
+    assert(api.match(text, "%a+") == text)
+    local ok, why = pcall(api.gsub, "x", pattern, function()
+        return api.match(text, "%a+")
+    end)
+    assert(not ok and why == "pattern exceeds its match work limit")
 end
 
 return M
