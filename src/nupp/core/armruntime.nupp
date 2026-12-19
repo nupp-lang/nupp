@@ -8,96 +8,12 @@ local service = require("nupp.compiler.vm.nativeservice")
 local sharedcache = require("nupp.core.sharedcache")
 local stepHandlers = require("nupp.compiler.pe.handlers")
 local runner = require("nupp.core.unitrunner")
-local context = require("nupp.runtime.core.context")
-local nativeos = require("nupp.compiler.vm.nativeos")
-local targetlayout = require("nupp.compiler.targetlayout")
+local ownedlayout = require("nupp.core.ownedlayout")
 
 const DARWIN = "aarch64-apple-darwin"
 const LINUX = "aarch64-unknown-linux-gnu"
 const WINDOWS = "aarch64-pc-windows-msvc"
 const SCRATCH = 1048576
-
-local function layoutHeader(built: any, target: string, spillBytes: integer): string
-    local lines = {
-        "/* ARM64 catalog entry layout, from the checked runtime. */",
-        "#define NUPP_RUNTIME_OWNED_SPILL_BYTES " .. spillBytes,
-        "#define OS_IMPORT_COUNT " .. nativeos.importCount()
-    }
-    for _, name in ipairs({
-        "SIZE",
-        "DISPATCH_TABLE",
-        "CANCELLED",
-        "STATUS",
-        "ERROR_PC",
-        "REMAINING",
-        "UNLIMITED",
-        "SERVICE_SCOPE",
-        "ROOT_SERIAL",
-        "CODE_START",
-        "STATE",
-        "ROOT_CONTROL"
-    }) do
-        local value = assert((context as any)[name])
-        lines[#lines + 1] = ("#define CONTEXT_%s 0x%x"):format(name, value)
-    end
-    for _, request in ipairs({
-        {"frames", "Frame", "code", "values", "integers", "floats"},
-        {"frames", "State", "active"},
-        {"frames", "RootControl", "value"},
-        {
-            "guestcatalog",
-            "Descriptor",
-            "version",
-            "records",
-            "ownerCount",
-            "moduleCount",
-            "frameDepth",
-            "instanceBound"
-        },
-        {"guestcatalog", "Function", "valueCount"},
-        {
-            "guestentry",
-            "Binding",
-            "data",
-            "dataBytes",
-            "code",
-            "codeBytes",
-            "context",
-            "contextBytes",
-            "world",
-            "worldBytes",
-            "storage",
-            "storageBytes",
-            "pool",
-            "poolBytes",
-            "helper",
-            "helperBytes"
-        },
-        {"guestscope", "Services", "storage", "pool", "poolbytes", "allocationSites", "allocationDispatch"},
-        {"instances", "World"}
-    }) do
-        local scope = built.session.module("nupp.runtime.core." .. request[1])
-        local name = request[1] .. "_" .. request[2]
-        local definition = assert(scope.checkedExports.types[request[2]])
-        local layout = assert(targetlayout.of(definition, target))
-        local selected = assert(targetlayout.of(definition, DARWIN))
-        assert(layout.size == selected.size, "ARM64 catalog layout size: " .. name)
-        lines[#lines + 1] = "#define SIZE_" .. name .. " " .. layout.size
-        local words: {[string]: boolean} = {}
-        for _, field in ipairs(layout.fields) do
-            words[field.name] = field.size == 8 and field.bitWidth == nil
-        end
-        for index = 3, #request do
-            local field = request[index]
-            local offset = assert(layout.offsets[field])
-            assert(words[field], "ARM64 catalog entry requires a word: " .. name .. "." .. field)
-            assert(offset == selected.offsets[field], "ARM64 catalog layout field: " .. name .. "." .. field)
-            lines[#lines + 1] = "#define FIELD_" .. name .. "_" .. field .. " " .. offset
-        end
-    end
-
-    return table.concat(lines, "\n") .. "\n"
-end
 
 -- The ARM64 guest selection uses the same internal ABI on all three hosts.
 -- External calls enter the bridge's platform import table through x22.
@@ -198,5 +114,5 @@ export function emit(
         write('.section .note.GNU-stack,"",@progbits\n')
     end
 
-    return #names, layoutHeader(built, target, linked.callBytes)
+    return #names, ownedlayout.header(built, target, DARWIN, linked.callBytes)
 end

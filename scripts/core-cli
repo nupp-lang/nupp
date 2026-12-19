@@ -323,7 +323,7 @@ prune() {
 build_core_stage() (
     # The opt-in executor is tested with core-self-build or installed as an
     # explicit pair. The checkout's automatic generation cache builds C.
-    unset NUPP_CORE_OWNED_ARM64
+    unset NUPP_CORE_OWNED_ARM64 NUPP_CORE_OWNED_X64
     if [ "${4:-}" != seed ]; then
         export NUPP_CORE_DISCOVERY_PROBE=${NUPP_CORE_DISCOVERY_PROBE-retain}
     fi

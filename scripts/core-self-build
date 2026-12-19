@@ -20,6 +20,17 @@ ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 # small-input fixtures to the real compiler.
 SELF_BUILD='__core-compiler'
 bootstrap_bundle=
+owned_arch=
+if [ "${NUPP_CORE_OWNED_ARM64:-0}" = 1 ]; then
+    owned_arch=arm
+fi
+if [ "${NUPP_CORE_OWNED_X64:-0}" = 1 ]; then
+    if [ -n "$owned_arch" ]; then
+        echo "core-self-build: choose one owned runtime" >&2
+        exit 2
+    fi
+    owned_arch=x64
+fi
 
 # `$1` from the root of the file system.
 absolute() {
@@ -68,9 +79,9 @@ plan_workers() {
 build_runtime() {
     runtime_source="$output/.runtime-source"
     mkdir "$runtime_source"
-    if [ "${NUPP_CORE_OWNED_ARM64:-0}" = 1 ]; then
-        target=$(sh "$ROOT/scripts/core-arm" --target)
-        "$@" __core-arm "$target" "$runtime_source" ${bootstrap_bundle:+"$bootstrap_bundle"}
+    if [ -n "$owned_arch" ]; then
+        target=$(sh "$ROOT/scripts/core-owned" "$owned_arch" --target)
+        "$@" "__core-$owned_arch" "$target" "$runtime_source" ${bootstrap_bundle:+"$bootstrap_bundle"}
         bridge_option="--owned-runtime=$runtime_source"
     else
         "$@" __core-c "$runtime_source" ${bootstrap_bundle:+"$bootstrap_bundle"}
@@ -116,7 +127,7 @@ build_catalog() {
     export NUPP_CORE_RUNTIME_FACTS NUPP_CORE_SELF_BUILD_TARGET
     runtime_status=0
     compiler_status=0
-    if [ "${NUPP_CORE_OWNED_ARM64:-0}" = 1 ] && ! "$@" __core-arm --ready >/dev/null 2>&1; then
+    if [ -n "$owned_arch" ] && ! "$@" "__core-$owned_arch" --ready >/dev/null 2>&1; then
         # The pinned seed supplies the process and interpreter for the new
         # compiler. The current compiler supplies every module of the emitter.
         : > "$runtime_log"

@@ -13,6 +13,7 @@ local machine = require("nupp.compiler.s0.nativegraph")
 local selector = require("nupp.compiler.s0.win64stack")
 local x64select = require("nupp.compiler.s0.x64select")
 local stepHandlers = require("nupp.compiler.pe.handlers")
+local ownedx64 = require("nupp.core.ownedx64")
 
 const LINUX = "x86_64-unknown-linux-gnu"
 const WINDOWS = "x86_64-pc-windows-msvc"
@@ -79,8 +80,8 @@ local function lower(item: any, resolved: {[string]: any}, context: any, target:
     )
 end
 
-export function select(root: string, target: string): Selected
-    local built, names, resolved = checkedGraphs(root, target)
+local function selectRuntime(root: string, target: string): (any, {string}, {x64select.Result}, {{string}})
+    local built, names, resolved, entries = checkedGraphs(root, target)
     local context = built.session.module("nupp.runtime.core.context")
     local systemV = target ~= WINDOWS
     local functions: {x64select.Result} = {}
@@ -88,7 +89,22 @@ export function select(root: string, target: string): Selected
         functions[index] = x64select.run(lower(resolved[name], resolved, context, target).machine, systemV)
     end
 
+    return built, names, functions, entries
+end
+
+export function select(root: string, target: string): Selected
+    local built, names, functions = selectRuntime(root, target)
     return {names = names, functions = functions, artifact = guestbuild.catalogInputs(built)}
+end
+
+export function emitCatalog(
+    root: string,
+    target: string,
+    write: function(string): nil,
+    publishFacts: (function(any): nil)?
+): (integer, string)
+    local built, names, functions, entries = selectRuntime(root, target)
+    return ownedx64.emit(built, names, functions, entries, target, write, publishFacts)
 end
 
 export function emit(root: string, target: string, write: function(string): nil): Runtime
