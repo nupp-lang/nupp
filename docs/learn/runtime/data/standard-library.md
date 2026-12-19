@@ -120,6 +120,20 @@ local states: {string} = {"queued", "queued", "queued"}
 table.fill(states, "ready", 1, 2)
 ```
 
+### Reserving table capacity
+
+`table.reserve(t, nseq, nrec)` requests a minimum number of sequence slots and
+space for at least `nrec` hash entries. Omit either count to leave that region's
+requirement unchanged. Counts must be nonnegative integers. The core may round
+them up. Reserving space preserves all entries, and failure leaves the table's
+existing storage intact.
+
+`table.capacity(t)` returns the allocated sequence slots and the number of hash
+entries the table can accommodate under its load policy. It reads both counts
+without scanning entries or allocating. These operations support general tables
+with open integer keys on the native core. Packed arrays, sets, and closed
+records are outside this interface. Frozen general tables allow inspection.
+
 ## Availability and initialization
 
 Compiler namespaces and builtin-table extensions use canonical declarations.

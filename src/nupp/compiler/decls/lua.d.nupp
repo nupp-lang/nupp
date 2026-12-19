@@ -945,6 +945,22 @@ const table: {
     --- @param last the last positive integer key
     @readonly fill: @nosuspend function<V>(t: {[integer]: V}, value: V?, first: integer?, last: integer?),
 
+    --- Reserves minimum sequence slots and hash-entry room in `t`. An omitted count
+    --- leaves that region's requirement unchanged. Entries stay in `t`.
+    ---
+    --- @typearg V the element type
+    --- @param t the general table to reserve space in
+    --- @param nseq the requested sequence capacity
+    --- @param nrec the requested hash-entry capacity
+    @readonly reserve: @nosuspend function<V>(t: {[integer]: V}, nseq: integer?, nrec: integer?),
+
+    --- Reports allocated sequence slots and allocated room for hash entries.
+    ---
+    --- @typearg V the element type
+    --- @param t the general table to inspect
+    --- @return the sequence capacity and hash-entry capacity
+    @readonly capacity: @nosuspend function<V>(t: const{[integer]: V}): (integer, integer),
+
     --- Copies `t` one level deep: every key it holds directly, and its metatable, are
     --- carried over, while a value that is itself a table stays shared between the two.
     --- Neither `__index` nor `__pairs` is consulted, so what comes back is what `next`

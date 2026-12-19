@@ -193,6 +193,67 @@ table.fill(Closed(label = "fixed"), "changed")
     testAssert.eq(diagnostics[3].code, "NUPP2006")
 end
 
+function M.tableReserveAndCapacityKeepIndependentRegions()
+    local empty, sequence, hash, retained, cleared, same = run(
+        [[
+local entries: {[integer]: string} = {}
+local capacity = table.capacity
+local reserve = table.reserve
+local seq, rec = capacity(entries)
+local empty = seq == 0 and rec == 0
+reserve(entries, 16)
+seq, rec = table.capacity(entries)
+local sequence = seq == 16 and rec == 0 and next(entries) == nil
+table.reserve(entries, nil, 15)
+seq, rec = capacity(entries)
+local hash = seq == 16 and rec >= 15 and next(entries) == nil
+entries[1], entries[-2] = "first", "other"
+table.reserve(entries, 8, 2)
+local afterSeq, afterRec = capacity(entries)
+local retained = entries[1] == "first" and entries[-2] == "other"
+    and afterSeq == seq and afterRec == rec
+    and select("#", table.reserve(entries, 8, 2)) == 0
+table.clear(entries)
+local cleared = next(entries) == nil
+entries[1], entries[-2] = "again", "other"
+table.freeze(entries)
+local frozen: const {[integer]: string} = entries
+afterSeq, afterRec = table.capacity(frozen)
+return empty, sequence, hash, retained, cleared,
+    afterSeq == seq and afterRec == rec and entries[1] == "again"
+]]
+    )
+    testAssert.eq(empty, true)
+    testAssert.eq(sequence, true)
+    testAssert.eq(hash, true)
+    testAssert.eq(retained, true)
+    testAssert.eq(cleared, true)
+    testAssert.eq(same, true)
+end
+
+function M.tableReserveRejectsInvalidRequestsBeforeGrowth()
+    local rejected, untouched = run(
+        [[
+local entries: {[integer]: string} = {}
+table.reserve(entries, 8, 2)
+entries[1] = "kept"
+local reserve: any = table.reserve
+local capacity: any = table.capacity
+local negative = pcall(reserve, entries, 16, -1)
+local fraction = pcall(reserve, entries, 16, 2.5)
+local huge = pcall(reserve, entries, 16, 0x7fffffffffffffff)
+local seq, rec = table.capacity(entries)
+table.freeze(entries)
+local frozen = pcall(reserve, entries, 16, 2)
+local set = pcall(capacity, table.createset(1, 2))
+return not (negative or fraction or huge or frozen or set),
+    seq == 8 and rec == 2 and entries[1] == "kept"
+]]
+    )
+    testAssert.eq(rejected, true)
+    testAssert.eq(untouched, true)
+end
+
 function M.leavesAShadowedTableAlone()
     local src = table.concat(
         {

@@ -262,15 +262,21 @@ export function tableClear(ctx: voidptr, list: uint64, all: boolean): uint64
     end
 end
 
--- table.fill checks the full range and receiver before the first raw write.
-export function tableFill(ctx: voidptr, list: uint64, value: uint64, first: uint64, last: uint64): uint64
+local function generalTable(ctx: voidptr, list: uint64): uint64
     local t = guestvalues.tablearg(ctx, list, 1ULL)
     if tables.isSet(t)
         or tables.packedkind(t) ~= 0ULL
         or guestmeta.metaField(ctx, t, guestmeta.META_FIELDS) ~= values.NIL
     then
-        error("table.fill expects a general table")
+        error("expected a general table")
     end
+
+    return t
+end
+
+-- table.fill checks the full range and receiver before the first raw write.
+export function tableFill(ctx: voidptr, list: uint64, value: uint64, first: uint64, last: uint64): uint64
+    local t = generalTable(ctx, list)
     writable(ctx, t)
     if guestmeta.snapshotGuarded(ctx, list) then
         error("snapshot: cannot fill the target during restore")
@@ -308,6 +314,36 @@ export function tableFill(ctx: voidptr, list: uint64, value: uint64, first: uint
     tables.drain(h)
 
     return values.NIL
+end
+
+export function tableReserve(ctx: voidptr, list: uint64, sequence: uint64, entries: uint64): uint64
+    local t = generalTable(ctx, list)
+    writable(ctx, t)
+    if guestmeta.snapshotGuarded(ctx, list) then
+        error("snapshot: cannot reserve the target during restore")
+    end
+    local nseq = guestvalues.intarg(ctx, sequence, 0, 2ULL)
+    local nrec = guestvalues.intarg(ctx, entries, 0, 3ULL)
+    if nseq < 0 then
+        texts.argumentError(ctx, 2ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, sequence)
+    end
+    if nrec < 0 then
+        texts.argumentError(ctx, 3ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, entries)
+    end
+    local h = guestvalues.guestheap(ctx)
+    local status = tables.reserve(h, t, native.word(nseq), native.word(nrec))
+    if status == tables.INVALID_CAPACITY then
+        error("table.reserve capacity is too large")
+    elseif status ~= tables.OK then
+        error("not enough memory")
+    end
+    tables.drain(h)
+
+    return values.NIL
+end
+
+export function tableCapacity(ctx: voidptr, list: uint64, hashed: uint64): uint64
+    return values.TAG_INTEGER | tables.capacityOf(generalTable(ctx, list), hashed == values.TRUE)
 end
 
 export function tableClone(ctx: voidptr, list: uint64): uint64

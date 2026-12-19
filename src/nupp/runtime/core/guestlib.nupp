@@ -445,6 +445,10 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guesttables.tableClear(ctx, a, id == tablelibrary.TABLE_CLEAR_ALL)
     elseif id == tablelibrary.TABLE_FILL then
         return guesttables.tableFill(ctx, a, b, c, d)
+    elseif id == tablelibrary.TABLE_RESERVE then
+        return guesttables.tableReserve(ctx, a, b, c)
+    elseif id == tablelibrary.TABLE_CAPACITY then
+        return guesttables.tableCapacity(ctx, a, b)
     elseif id == tablelibrary.TABLE_CLONE then
         return guesttables.tableClone(ctx, a)
     elseif id == tablelibrary.TABLE_CREATESET then
