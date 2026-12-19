@@ -386,3 +386,33 @@ come from the native generated-C package at the Nupp corpus revision above.
 Its runtime and compiler bundle SHA-256 digests were
 `1b05a48380b929c1df920c6ca2932586e3ac477739ac1dc9245c0daa0467e1f4`
 and `e4fe3648eda1df3b2bb66e144a20e53c8913be7c79c06e0c17008ad781fe6695`.
+
+### First diagnostics after start and restart
+
+An Apple M5 Pro run measured one observation per project, with separate
+empty disk caches for the one-shot check and the first server start.
+Restarting the server retained only its disk caches. Each diagnostic
+response had the same diagnostic codes as its one-shot check.
+
+| Project | One-shot check | First server check | First check after restart |
+| --- | ---: | ---: | ---: |
+| Nupp | 16.27 s | 14.39 s | 15.61 s |
+| Tecs | 33.74 s | 27.38 s | 22.39 s |
+
+The server totals include startup and connection. The paired Linux
+samples determine the pilot's throughput and editor-latency results.
+
+### Production gate failures
+
+The measured retention and editor-latency gates both fail. All ten editor
+pairs for each project exceeded the permitted regressions for diagnostic
+and reference latency. Quiescent aggregate RSS exceeded the limit in
+every repeated Nupp agent pair, and in every Tecs unchanged-agent and
+editor pair. Eviction and collection left 7.53 GiB resident after 1,000
+revisions. Under the requirement that every production gate pass, these
+results already rule out proceeding with the measured implementation.
+
+The Tecs body-edit cohort is still being collected. Seven of its original
+jobs reached their 150-minute limit. The retries keep the frozen inputs,
+alternating order, and twenty measured cycles. The watch-and-reload
+comparison remains conditional on both routes having equivalent VM reload.
