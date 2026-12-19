@@ -8,6 +8,10 @@ on:
         type: choice
         options: [first-pair, remaining-pairs]
         default: first-pair
+      selections:
+        description: Comma-separated workload:scenario:pair selections for a retry
+        type: string
+        required: false
       compiler-run:
         description: Earlier run with the compiler package for the same sources
         type: string
@@ -32,21 +36,27 @@ jobs:
       - id: workloads
         env:
           PAIRS: ${{ inputs.pairs }}
+          SELECTIONS: ${{ inputs.selections }}
         run: |
-          jq -rc --arg pairs "$PAIRS" '
+          jq -rc --arg pairs "$PAIRS" --arg only "$SELECTIONS" '
             {include: [
               .workloads[] as $work
               | $work.scenarios[] as $scenario
               | (if $scenario == "stress" or $scenario == "transport" then
-                  select($pairs == "first-pair") | 0
+                  select($only != "" or $pairs == "first-pair") | 0
+                elif $only != "" then range(0; 10)
                 elif $pairs == "first-pair" then 0
                 else range(1; 10)
                 end) as $pair
+              | ([$work.name, $scenario, ($pair | tostring)] | join(":")) as $selection
+              | select($only == "" or ($only | split(",") | index($selection) != null))
               | {
                   name: ([$work.name, $scenario, ($pair | tostring)] | join("-")),
-                  selection: ([$work.name, $scenario, ($pair | tostring)] | join(":"))
+                  selection: $selection
                 }
             ]}
+            | if $only != "" and (.include | length) != ($only | split(",") | length)
+              then error("unknown or duplicate selection") else . end
             | "matrix=" + tojson
           ' bench/compiler-reuse/shared-state/sharing.json >> "$GITHUB_OUTPUT"
 
@@ -88,7 +98,7 @@ jobs:
       !cancelled() && needs.plan.result == 'success'
       && (needs.compiler.result == 'success' || inputs.compiler-run != '')
     runs-on: ${{ inputs.platform == 'linux' && 'ubuntu-24.04-arm' || 'macos-15' }}
-    timeout-minutes: 150
+    timeout-minutes: ${{ inputs.selections != '' && 240 || 150 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
