@@ -1157,8 +1157,7 @@ return M
     os.execute("rm -rf " .. string.format("%q", dir))
 end
 
--- base-passes: the queue implementation is in tests/run.lua and moves with the test
--- files.
+-- base-passes: the shared-lane code moves with tests/run.lua.
 function M.aSharedProcessKeepsModulesAndTheirPublishedGlobals()
     local dir = copiedRunner()
     local queue = dir .. "/queue"
@@ -1214,6 +1213,9 @@ return function()
     local source = assert(io.open("src/typedvalue.nupp", "wb"))
     source:write("module typedvalue\nexport const value: integer = missingRuntimeProjectValue\n")
     source:close()
+    local valid = assert(io.open("src/goodvalue.nupp", "wb"))
+    valid:write("module goodvalue\nexport const value: integer = 42\n")
+    valid:close()
 end
 ]]
     )
@@ -1228,6 +1230,8 @@ end
 local function refusesAnUncheckedProjectModule(): nil
     local create = require("createvalue") as any
     create()
+    local valid = "good" .. "value"
+    assert((require(valid) as any).value == 42)
     local name = "typed" .. "value"
     local ok, problem = pcall(function(): any
         return require(name)

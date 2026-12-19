@@ -73,6 +73,7 @@ const ENVIRONMENT = "__nupp_env"
 -- a global calls the core for directly while the environment holds them.
 const BUILTINS = "__nupp_builtins"
 const ENVIRONMENT_OPENING = "local __nupp_env, __nupp_builtins = require(\"nupp.runtime.\" .. \"luaload\").environment() "
+const STRICT_ENVIRONMENT_OPENING = "local __nupp_env, __nupp_builtins = (require(\"nupp.runtime.\" .. \"luaload\") as any).environment() "
 const OPENING = ENVIRONMENT_OPENING .. "return function(...) "
 -- A Nupp module's chunk is the module itself, its environment declared on
 -- its module line: its value is the module's, made afresh each time the
@@ -579,7 +580,7 @@ export function describeModule(
     -- checkout's src/, as the standard library's are, and its environment
     -- is declared where its first statement starts.
     local name, statement = cst.declaredModule(plain.root)
-    local opening = ENVIRONMENT_OPENING
+    local opening = strict and STRICT_ENVIRONMENT_OPENING or ENVIRONMENT_OPENING
     local arguments: string? = nil
     if commandLine and text:find("...", 1, true) ~= nil then
         -- The module initializer has no incoming parameters. Read argv from
