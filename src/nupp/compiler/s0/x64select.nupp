@@ -81,6 +81,11 @@ const OP_CALL_INDIRECT: 48 = ir.OP_CALL_INDIRECT as 48
 const OP_RETURN_CALL: 49 = ir.OP_RETURN_CALL as 49
 const OP_RETURN_CALL_INDIRECT: 50 = ir.OP_RETURN_CALL_INDIRECT as 50
 const OP_RETURN: 53 = ir.OP_RETURN as 53
+const OP_VLOAD: 55 = ir.OP_VLOAD as 55
+const OP_VSPLAT: 56 = ir.OP_VSPLAT as 56
+const OP_VBIN: 57 = ir.OP_VBIN as 57
+const OP_VREDUCE: 58 = ir.OP_VREDUCE as 58
+const DISPLACEMENT_LIMIT = 1 << 31
 
 local bin: {
     [integer]: string
@@ -123,6 +128,10 @@ export type Result = {
 
 local function align(bytes: integer, boundary: integer): integer
     return (bytes + boundary - 1) & -boundary
+end
+
+local function bitsOf(kind: integer): integer
+    return kind == 0 and 64 or ir.isVector(kind) and 128 or scalar.width(kind)
 end
 
 local function resultRegister(kind: integer, index: integer): integer
@@ -195,7 +204,7 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
 
     local function read(value: integer, integerTemp: integer, floatTemp: integer): integer
         local kind = f.valueKinds[value]
-        return scalar.read(b, a.location[value], kind, ir.isFloat(kind) and floatTemp or integerTemp, spill)
+        return scalar.read(b, a.location[value], kind, ir.floatBank(kind) and floatTemp or integerTemp, spill)
     end
 
     local function write(value: integer, src: integer): nil
@@ -420,13 +429,28 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         scalar.narrow(b, RAX, bits)
     end
 
+    local function vectorDestination(result: integer): integer
+        local location = a.location[result]
+        return location > 0 and target.register(location) or FPTMP
+    end
+
+    local function vectorLoad(dst: integer, base: integer, offset: integer, index: integer?): nil
+        if offset < -DISPLACEMENT_LIMIT or offset >= DISPLACEMENT_LIMIT then
+            assert(index == nil and base ~= RDX, "x64: large vector address uses its displacement register")
+            emit(encoding.moveImmediate(RDX, offset))
+            emit(encoding.loadVector(dst, base, 0, RDX))
+        else
+            emit(encoding.loadVector(dst, base, offset, index))
+        end
+    end
+
     local function operation(at: integer): nil
         local op, aux, kind = f.op[at], f.aux[at], f.kind[at]
         local first, n = f.firstArg[at], f.nargs[at]
         local result, imm = f.result[at], f.imm[at]
-        local bits = kind == 0 and 64 or scalar.width(kind)
+        local bits = bitsOf(kind)
         local srcKind = n >= 1 and f.valueKinds[f.args[first]] or kind
-        local srcBits = srcKind == 0 and 64 or scalar.width(srcKind)
+        local srcBits = bitsOf(srcKind)
         local x = n >= 1 and read(f.args[first], TMP, FPTMP) or 0
         local y = n >= 2 and read(f.args[first + 1], TMP2, FPTMP2) or 0
         local dst = ir.isFloat(kind) and FPTMP or RAX
@@ -553,6 +577,32 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
             end
             case OP_STORE -> do
                 scalar.store(b, x, y, imm, srcKind, aux)
+                yield true
+            end
+            case OP_VLOAD -> do
+                dst = vectorDestination(result)
+                vectorLoad(dst, x, imm, n == 2 and y or nil)
+                yield true
+            end
+            case OP_VSPLAT -> do
+                assert(imm == 0, "x64: vector splat needs a zero literal")
+                dst = vectorDestination(result)
+                emit(encoding.zeroVector(dst))
+                yield true
+            end
+            case OP_VBIN -> do
+                dst = vectorDestination(result)
+                if dst == y then
+                    x, y = y, x
+                end
+                if dst ~= x then
+                    emit(encoding.registers(32, "\x0f\x28", dst, x))
+                end
+                emit(encoding.addI64x2(dst, y))
+                yield true
+            end
+            case OP_VREDUCE -> do
+                emit(encoding.sumI64x2(dst, x, FPTMP2))
                 yield true
             end
             case OP_IREDUCE, OP_UEXTEND, OP_SEXTEND -> do

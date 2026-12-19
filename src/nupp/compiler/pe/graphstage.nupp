@@ -412,7 +412,7 @@ export function optimize(g: any, options: any?): any
     end
 
     local disabled = opts.disabled
-    if opts.machine ~= MACHINE then
+    if opts.machine ~= MACHINE and opts.machine ~= X86_64 then
         disabled = shallow(disabled or {})
         disabled.vectorize = true
     end

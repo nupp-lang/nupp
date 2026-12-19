@@ -138,7 +138,7 @@ export function write(b: code.Buffer, src: integer, location: integer, kind: int
     elseif location > 0 then
         local dst = target.register(location)
         if src ~= dst then
-            if ir.isFloat(kind) then
+            if ir.floatBank(kind) then
                 code.write(b, x64.registers(32, "\x0f\x28", dst, src))
             else
                 moveInteger(b, dst, src, 64)
@@ -148,7 +148,7 @@ export function write(b: code.Buffer, src: integer, location: integer, kind: int
 end
 
 export function copy(b: code.Buffer, src: integer, dst: integer, kind: integer, baseOffset: integer): nil
-    local temp = ir.isFloat(kind) and target.FLOAT_COPY or target.COPY
+    local temp = ir.floatBank(kind) and target.FLOAT_COPY or target.COPY
     write(b, read(b, src, kind, temp, baseOffset), dst, kind, baseOffset)
 end
 
