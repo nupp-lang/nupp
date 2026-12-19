@@ -20,5 +20,8 @@ trap 'rm -rf "$stage"' EXIT
 if ! NUPP_COMPILER_ROOT="$ROOT" sh "$ROOT/bin/nupp" __core-arm --ready >/dev/null 2>&1; then
     sh "$ROOT/scripts/core-cli" build >/dev/null
 fi
-NUPP_COMPILER_ROOT="$ROOT" sh "$ROOT/bin/nupp" __core-arm "$target" "$stage"
-NUPP_CORE_BRIDGE_DIR="$OUT/bridge" sh "$ROOT/scripts/core-bridge" --owned-runtime="$stage"
+NUPP_COMPILER_ROOT="$ROOT" NUPP_CORE_RUNTIME_FACTS="$stage/catalog-facts" \
+    sh "$ROOT/bin/nupp" __core-arm "$target" "$stage"
+bridge=$(NUPP_CORE_BRIDGE_DIR="$OUT/bridge" sh "$ROOT/scripts/core-bridge" --owned-runtime="$stage")
+mv -f "$stage/catalog-facts" "$bridge/catalog-facts"
+printf '%s\n' "$bridge"
