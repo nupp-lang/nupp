@@ -7,7 +7,7 @@ incompressible data, and either the whole-value API or a stream chunked as a
 socket or TLS record would chunk it. See README.md for how to run it and
 what each column means.
 
-    nupp run bench/compression/throughput.nupp [FORMAT] [TRIALS]
+    nupp run bench/compression/throughput.nupp [FORMAT] [TRIALS] [compare]
 ]]
 const {type CompressionWriterOptions} = require("bytes")
 
@@ -16,6 +16,7 @@ local io = require("io")
 
 const SMALL: integer = 256
 const LARGE: integer = 4 * 1048576
+const COMPARISON_VALUE: integer = 65536
 -- A TCP segment's payload on a 1500-byte MTU, and a full TLS record.
 const CHUNKS: {integer} = {1460, 16384}
 -- Each trial runs a workload until it has moved this much uncompressed data.
@@ -26,6 +27,8 @@ local arguments = (rawget(_G, "arg") or {}) as {string}
 local formatName = arguments[1] or "gzip"
 local trials = assert(math.tointeger(tonumber(arguments[2] or "5")))
 assert(trials >= 1, "trials must be positive")
+local compare = arguments[3] == "compare"
+assert(arguments[3] == nil or compare, "expected compare as the third argument")
 local format = byteapi.compress(formatName)
 
 local function writerOptions(workspace: integer?): CompressionWriterOptions
@@ -147,8 +150,7 @@ end
 
 -- Guest heap KiB one operation allocates with the collector stopped, and the
 -- KiB still held after a full collection once its result is dropped.
-local function memory(work: Workload): (number, number)
-    local run = operation(work)
+local function memory(work: Workload, run: function(Workload): integer): (number, number)
     collectgarbage("collect")
     collectgarbage("collect")
     local before = collectgarbage("count")
@@ -163,9 +165,9 @@ local function memory(work: Workload): (number, number)
     return during - before, after - before
 end
 
-local function measure(work: Workload): {[string]: any}
-    local run = operation(work)
-    local repetitions = math.max(1, TRIAL_BYTES // work.size)
+local function measure(work: Workload, run: function(Workload): integer): {[string]: any}
+    local trialBytes = compare and 16384 or TRIAL_BYTES
+    local repetitions = math.max(1, trialBytes // work.size)
     local produced: integer = run(work)
     local samples: {number} = {}
     for _ = 1, trials do
@@ -177,7 +179,7 @@ local function measure(work: Workload): {[string]: any}
         samples[#samples + 1] = (os.monotonic() - started) / repetitions
     end
     local milliseconds = median(samples)
-    local allocated, retained = memory(work)
+    local allocated, retained = memory(work, run)
 
     return {
         workload = work.name,
@@ -197,15 +199,17 @@ end
 
 local function workloads(): {Workload}
     local result: {Workload} = {}
-    for _, size in ipairs({SMALL, LARGE}) do
+    local large = compare and COMPARISON_VALUE or LARGE
+    for _, size in ipairs({SMALL, large}) do
         for _, data in ipairs({"compressible", "incompressible"}) do
             local plain = data == "compressible" and compressible(size) or incompressible(size)
             local compressed = format:compress(plain, writerOptions(nil))
             assert(format:decompress(compressed) == plain, "the value did not round-trip")
-            for _, direction in ipairs({"compress", "decompress"}) do
+            local directions = compare and {"decompress"} or {"compress", "decompress"}
+            for _, direction in ipairs(directions) do
                 local chunks: {integer} = {0}
-                if size == LARGE then
-                    chunks = {0, CHUNKS[1], CHUNKS[2]}
+                if size == large then
+                    chunks = compare and {0, CHUNKS[1]} or {0, CHUNKS[1], CHUNKS[2]}
                 end
                 for _, chunk in ipairs(chunks) do
                     local mode = chunk == 0 and "whole" or "chunk" .. chunk
@@ -229,9 +233,9 @@ local function workloads(): {Workload}
     return result
 end
 
-print("workload\tformat\tdirection\tsize\tdata\tchunk\tcompressed\tus_per_op\tmib_per_s\tallocated_kib\tretained_kib")
-for _, work in ipairs(workloads()) do
-    local row = measure(work)
+local function printRow(work: Workload, provider: string, run: function(Workload): integer): nil
+    local row = measure(work, run)
+    local suffix = compare and "\t" .. provider or ""
     print(
         (
             "%s\t%s\t%s\t%d\t%s\t%d\t%d\t%.2f\t%.1f\t%.1f\t%.1f"
@@ -247,6 +251,32 @@ for _, work in ipairs(workloads()) do
             row.mibps,
             row.allocatedkib,
             row.retainedkib
-        )
+        ) .. suffix
     )
+end
+
+local header = "workload\tformat\tdirection\tsize\tdata\tchunk\tcompressed\tus_per_op\tmib_per_s\tallocated_kib\tretained_kib"
+if compare then
+    print(header .. "\tprovider")
+    const providers = require(
+        "bench.compression.providerdecode"
+    ) as {decode: function(provider: string, name: string, input: string, chunk: integer): string}
+    for _, work in ipairs(workloads()) do
+        for _, provider in ipairs({"native", "portable"}) do
+            local function run(value: Workload): integer
+                return #providers.decode(provider, formatName, value.compressed, value.chunk)
+            end
+
+            assert(
+                providers.decode(provider, formatName, work.compressed, work.chunk) == work.plain,
+                "decode differs from the original"
+            )
+            printRow(work, provider, run)
+        end
+    end
+else
+    print(header)
+    for _, work in ipairs(workloads()) do
+        printRow(work, "native", operation(work))
+    end
 end
