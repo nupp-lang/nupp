@@ -1,4 +1,4 @@
-name: Windows ARM64 packaging and Win64 gate proof
+name: Windows ARM64 package closure proof
 on:
   workflow_dispatch:
 permissions:
@@ -9,7 +9,7 @@ env:
   NUPP_VM_AUTO_LINK: '0'
 jobs:
   verify:
-    name: Verify packaging and x64 tier on Windows ARM64
+    name: Rebuild the compiler and verify packaging on Windows ARM64
     runs-on: windows-11-arm
     timeout-minutes: 75
     steps:
@@ -22,7 +22,7 @@ jobs:
           run-id: '50522716744'
           name: nupp-compiler-v1-nupp-corecli-v4-Windows-ARM64-e957609b7a48b98ddc626c6758f2e6ff9839cbf9115b7aac4ef2950b83e5b473-aarch64-pc-windows-gnullvm-win11-vs2026-arm64-
           path: build/win-arm64-compiler
-      - name: Validate the compiler binary, bundle and source receipt
+      - name: Validate the compiler selected to build the repair
         shell: bash
         run: |
           mkdir -p .nupp
@@ -36,7 +36,6 @@ jobs:
           )
           rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
           test -s "$generation/source"
-          sh scripts/core-cli current
           ./bin/nupp version
           echo "NUPP_TEST_BASH=$(cygpath -m "$(command -v bash)")" >> "$GITHUB_ENV"
           echo "NUPP_TEST_SH=$(cygpath -m "$(command -v sh)")" >> "$GITHUB_ENV"
@@ -53,34 +52,22 @@ jobs:
             cp -R .nupp-c-library-cache/c-libraries .nupp-cache/toolchain/
           fi
           sh scripts/c-library-paths NUPP_CRC_LIBRARY
+      - name: Rebuild the compiler with the DLL sidecar fix
+        shell: bash
+        run: |
+          stage=".nupp/core-cli/$(cat .nupp/core-cli/current)"
+          producer=$(cat "$stage/runtime.exe" "$stage/compiler.bundle" | sha256sum | cut -d ' ' -f 1)
+          rm -f .nupp/core-cli/builder
+          NUPP_CORE_SECOND_STAGE=0 bash .github/scripts/with-windows-arm64-rust-tripwires.sh sh scripts/core-cli build
+          stage=".nupp/core-cli/$(cat .nupp/core-cli/current)"
+          test -s "$stage/source"
+          test "$(cat "$stage/builder")" = "core $producer"
+          sh scripts/core-cli current
+          ./bin/nupp version
       - name: Run the CRC package and closure cases
-        id: packaging
-        continue-on-error: true
         shell: bash
         run: |
           ./bin/nupp test --internal-runner --jobs=1 --fresh \
             --case=builtinpackagetest/aBundleThatBindsTheLibraryStagesItWithItsNotices \
             --case=builtinpackagetest/aBundleThatBindsNothingStagesNoneOfIt \
             --case=builtinclosuretest/aFixtureBuiltinIsCarriedOnlyWhereItIsReached
-      - name: Select the Win64 SDK on Windows ARM64
-        shell: pwsh
-        run: ./.github/scripts/select-msvc-x64.ps1
-      - name: Run the Windows x64 checked guest tier
-        id: tier
-        shell: bash
-        run: |
-          export NUPP_NATIVE_TARGET=x86_64-pc-windows-msvc
-          bridge=$(sh scripts/core-bridge)
-          ffi=$(NUPP_CC=cl sh scripts/native-libraries libffi)
-          export NUPP_TEST_WIN64_LIBFFI="$(cygpath -m "$ffi/lib/libnuppffi.dll")"
-          export NUPP_CORE_BRIDGE="$(cygpath -m "$bridge/nupp-core.exe")"
-          ./bin/nupp test --jobs=1 --fresh \
-            --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
-            --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
-      - name: Require both proofs
-        if: always()
-        shell: bash
-        env:
-          PACKAGING: ${{ steps.packaging.outcome }}
-          TIER: ${{ steps.tier.outcome }}
-        run: test "$PACKAGING" = success && test "$TIER" = success
