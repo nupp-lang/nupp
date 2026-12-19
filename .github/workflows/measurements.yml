@@ -1,18 +1,26 @@
-name: Linux ARM64 owned runtime shared validation
+name: Linux ARM64 shell follow-up
+
 on: workflow_dispatch
+
 permissions:
   actions: read
   contents: read
 
+env:
+  NUPP_CORE_AUTO_REBUILD: '0'
+  NUPP_CORE_BUILD_JOBS: '3'
+  NUPP_NATIVE_JOBS: '2'
+  SHELL_SCOPE: annotatedluatest benchpilotprocesstest benchrunnertest bootstraptest builtinpackagetest cachestamptest clidoctest edgestest explaintest fmtclitest fmttree3test importctest libcurlpintest modulecachetest nativephysicaltest netnativetest pedifferentialtest petieruptest projectclinktest projectexportedlayouttest projectinvalidationtest projectmoduletest projectsyntaxtest referencetest sqliteclosuretest windowtest
+
 jobs:
-  arm64-shared:
-    name: Linux ARM64 shared / shard ${{ matrix.shard }}
+  shell:
+    name: Linux ARM64 shell follow-up / ${{ matrix.shard }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 85
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [corpus, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -23,13 +31,9 @@ jobs:
           path: build
           github-token: ${{ github.token }}
           run-id: 50481734309
-      - name: Verify the shared shard
+      - name: Run the assigned shell suites
         shell: bash
         env:
-          NUPP_CORE_AUTO_REBUILD: '0'
-          NUPP_CORE_BUILD_JOBS: '2'
-          NUPP_NATIVE_JOBS: '1'
-          NUPP_CI_PR_PROFILE: 'true'
           SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
@@ -37,9 +41,32 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y libicu-dev pkg-config
           fi
-          mkdir -p build/arm64-package
+          mkdir -p build/arm64-package build/linux-shell-receipts
           tar -xf build/arm64-package.tar -C build/arm64-package
           stage="$PWD/build/arm64-package"
           generation=$(sh scripts/core-cli install "$stage/runtime" "$stage/compiler.bundle")
           cmp "$stage/catalog-facts" "$generation/catalog-facts"
-          bash .github/scripts/run-suite-shard.sh "$SHARD" 6 8 2 --lane=shared --exclude-group=device
+          read -r -a scope <<< "$SHELL_SCOPE"
+          test "${#scope[@]}" -eq 26
+          if [[ "$SHARD" == corpus ]]; then
+            suites=(petieruptest)
+            workers=1
+          else
+            cursor=0
+            suites=()
+            for suite in "${scope[@]}"; do
+              if [[ "$suite" == petieruptest ]]; then continue; fi
+              if ((cursor % 4 + 1 == SHARD)); then suites+=("$suite"); fi
+              cursor=$((cursor+1))
+            done
+            workers=2
+          fi
+          printf '%s\n' "${suites[@]}"
+          ./bin/nupp test --internal-runner --fresh --scope=all --lane=shell --exclude-group=device \
+            --jobs="$workers" --json "${suites[@]}" > "build/linux-shell-receipts/$SHARD.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-arm64-shell-follow-up-${{ matrix.shard }}
+          path: build/linux-shell-receipts
+          if-no-files-found: ignore
