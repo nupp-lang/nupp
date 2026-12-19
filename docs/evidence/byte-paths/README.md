@@ -108,3 +108,13 @@ The `httpnativetest` loopback cases use all three methods on one response
 cursor and check EOF, redirects, cancellation, and transfer to a file. A
 small response requested with a 1 MiB upper bound leaves the destination
 capacity below 1 MiB.
+
+## Quiet process polls
+
+On macOS, a standalone guest polled the same open, quiet pipe 256 times
+with no wait and compared its allocation counters with a zero-poll control.
+Each poll returned `nil, false` at both requested sizes. Moving the waiting
+callback into the timed path removed 512 captured-variable allocations at
+2 KiB and 16 KiB. The 16 KiB path still allocated 256 storage objects. The
+small fixed count of other allocations and external storage counters were
+unchanged by the change.
