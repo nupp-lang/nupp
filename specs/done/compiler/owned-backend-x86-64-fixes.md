@@ -28,7 +28,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `x64-same-graph-clang` Measure checked x86-64 graphs against Clang (**PHASE**)
+- [x] `x64-same-graph-clang` Measure checked x86-64 graphs against Clang (**PHASE**)
   - The opt-in graph-stage measurement runs on Linux x86-64 and uses the
     same graph instance for the owned selector and the extracted renderer
     in both plain and speculative modes.
