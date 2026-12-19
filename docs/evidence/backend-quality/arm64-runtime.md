@@ -13,6 +13,7 @@ sh scripts/core-arm
 The packaged runtime accepts the same catalog bundle format as the generated-C
 runtime. macOS uses Mach-O, Linux uses ELF, and Windows uses COFF.
 
+The fixpoint and measurements here use runtime revision `cde0b5378`.
 The pinned macOS rebuild produced byte-identical compiler bundles, executors,
 and catalog facts in stages two and three. These are the SHA-256 digests for
 the builds in the same checkout.
