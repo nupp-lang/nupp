@@ -69,6 +69,7 @@ local SOURCES: {
     Source
 } = {
     Source(file = "/decls/lua.d.nupp"),
+    Source(file = "/decls/debug.d.nupp"),
     Source(file = "/decls/prelude.d.nupp"),
     Source(file = "/decls/ffi.d.nupp", required = "ffi"),
     Source(file = "/decls/jit/util.d.nupp", required = "jit.util"),

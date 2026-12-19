@@ -4,6 +4,8 @@ module nupp.compiler.vm.graphcalls
 --- invoke keeps, and which calls are the core's library calls.
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 
+local bundled = require("nupp.compiler.bundled")
+
 local analysis = require("nupp.compiler.analysis")
 local escapeeffects = require("nupp.compiler.escapeeffects")
 
@@ -915,7 +917,7 @@ end
 -- Whether `node` is a name the prelude declares (Lua's globals).
 export function preludeName(node: any): boolean
     local definition = node and node.kind == "name" and node.token and node.token.definition
-    return type(definition) == "table" and definition.filename == "nupp:lua.d.nupp"
+    return type(definition) == "table" and bundled.isLuaPrelude(definition.filename)
 end
 
 -- The library functions `nupp.runtime.libraryvalues` carries, which a name

@@ -67,6 +67,11 @@ function bundled.bind(files: {[string]: string}): nil
     embedded = files
 end
 
+--- Whether a checked declaration belongs to Lua's ambient library tables.
+function bundled.isLuaPrelude(filename: string?): boolean
+    return filename == "nupp:lua.d.nupp" or filename == "nupp:debug.d.nupp"
+end
+
 --- Where the compiler's carried files sit in a bundle whose entry is elsewhere in
 --- `nupp`: the packager keys a file outside the entry's directory from the directory
 --- of its namespace, and the command line's entry is `nupp.tools.main`.

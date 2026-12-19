@@ -14,6 +14,7 @@ module nupp.compiler.check.bindings
 local lexer = require("nupp.compiler.syntax.lexer")
 
 local apiidentity = require("nupp.compiler.apiidentity")
+local bundled = require("nupp.compiler.bundled")
 local native = require("nupp.compiler.native")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local T = require("nupp.compiler.types")
@@ -34,9 +35,6 @@ local type Type = T.Type
 --- A node of the tree being checked.
 local type Node = cst.Node
 
--- The file the prelude's declarations (Lua's globals) come from.
-const PRELUDE_FILE = "nupp:lua.d.nupp"
-
 -- The library function `node` names when it is one of the prelude's, or
 -- a field of one of its tables (`string.byte`), or nil. A local bound to one
 -- and never assigned again names that function wherever it is called
@@ -46,7 +44,7 @@ local function preludeLibrary(node: any): string?
         local token = name.kind == "name" and name.token or nil
         local definition = token and token.definition
 
-        return definition ~= nil and definition.filename == PRELUDE_FILE
+        return definition ~= nil and bundled.isLuaPrelude(definition.filename)
     end
 
     if node == nil then
