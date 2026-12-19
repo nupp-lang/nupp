@@ -448,6 +448,10 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         local op, aux, kind = f.op[at], f.aux[at], f.kind[at]
         local first, n = f.firstArg[at], f.nargs[at]
         local result, imm = f.result[at], f.imm[at]
+        -- A folded displacement can leave its constant without a machine use.
+        if (op == OP_ICONST or op == OP_FCONST) and uses[result] == nil then
+            return
+        end
         local bits = bitsOf(kind)
         local srcKind = n >= 1 and f.valueKinds[f.args[first]] or kind
         local srcBits = bitsOf(srcKind)
