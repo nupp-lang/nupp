@@ -230,25 +230,25 @@ graph TD
     - A pull request with the `ci:windows` label runs the same marked legs whatever paths it changes, as `ci:macos` asks for the macOS suite on a pull request. `compiler.yml` passes the label to the classifier, and `classifier.forPullRequest` keeps `windows-integration` for a labeled pull request that reaches no `windows-pr` path. AGENTS.md names the label beside `ci:macos` and says which paths run the subset without it.
     - The `pull_request` trigger in `compiler.yml` lists `labeled` and `unlabeled` beside `opened`, `synchronize`, `reopened` and `ready_for_review`, so a label added to or removed from an open pull request starts a run that keeps or drops the subset without a push.
     - `cichangeclassifiertest` covers a labeled pull request that changes no `windows-pr` path and an unlabeled one that changes none, and fails when the label check is removed.
-- [ ] `ci-windows-arm64` Run the Windows CI legs on ARM64 (**PHASE**)
-  - [ ] `ci-windows-arm64-chained-jobs` Keep each Windows ARM64 job under GitHub's 6-hour limit
+- [x] `ci-windows-arm64` Run the Windows CI legs on ARM64 (**PHASE**)
+  - [x] `ci-windows-arm64-chained-jobs` Keep each Windows ARM64 job under GitHub's 6-hour limit
     - The Windows ARM64 seed build, which runs past the limit in run [47966592829](https://github.com/nupp-lang/nupp/actions/runs/47966592829), is split into chained jobs that pass their output on as artifacts.
     - Each Windows ARM64 job has a `timeout-minutes` under 360, and a run on `windows-11-arm` finishes every one of them inside it.
     - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
-  - [ ] `ci-windows-arm64-compiler` Build the Windows ARM64 compiler on `windows-11-arm` from the seed
+  - [x] `ci-windows-arm64-compiler` Build the Windows ARM64 compiler on `windows-11-arm` from the seed
     - The Windows ARM64 compiler job runs on `windows-11-arm` and builds from the pinned core seed, and no Linux ARM64 job lowers the Windows compiler.
     - The job's Rust tool tripwires (cargo, rustc, rustup, cargo-c) record no call.
     - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
-  - [ ] `ci-windows-arm64-matrix` Add Windows 11 ARM64 legs to the integration matrix
+  - [x] `ci-windows-arm64-matrix` Add Windows 11 ARM64 legs to the integration matrix
     - `.github/scripts/compose-integration-matrix.lua` has a Windows 11 ARM64 entry, built from the pinned seed, whose legs select the same suites and shell cases as the Windows x64 legs, and `compiler.yml` runs them on `windows-11-arm`.
     - The ARM64 entry has its own `platform.key`, `windows-arm64`, until `ci-windows-arm64-drop-x64`, and the composer's Windows subset test accepts both `windows` and `windows-arm64`, so the entry's `pr`-marked legs run for a pull request's Windows subset.
     - `cichangeclassifiertest` covers the ARM64 entry's legs and their selection.
     - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
-  - [ ] `ci-windows-arm64-gpu` Pin `wgpu-native` for Windows ARM64 and move the DX12 job
+  - [x] `ci-windows-arm64-gpu` Pin `wgpu-native` for Windows ARM64 and move the DX12 job
     - `scripts/wgpu-native.pins.json` has an `aarch64-pc-windows-msvc` target with its asset, archive hash, library and file hashes.
     - `GPU conformance / Windows DX12` runs on `windows-11-arm` with that asset and passes.
     - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
-  - [ ] `ci-windows-arm64-drop-x64` Drop the x64 Windows legs and the dispatch-only workflow
+  - [x] `ci-windows-arm64-drop-x64` Drop the x64 Windows legs and the dispatch-only workflow
     - No job in `compiler.yml` runs on a Windows x64 runner, and the phase PR's own Compiler run passes every Windows leg on `windows-11-arm`.
     - `release.yml`, `c-libraries.yml` and `measurements.yml` keep their x64 Windows jobs, and the `nupp-windows-x86_64` release artifact is unchanged.
     - The phase's author disables `windows-arm64.yml` with `gh workflow disable` before the phase PR merges, and the PR deletes its file.
