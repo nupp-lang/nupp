@@ -1,0 +1,8 @@
+const {f32, f64} = require("math.geometry")
+
+local a = f32.Vec2(1, 2)
+local b = f32.Vec2(3, 4)
+f32.Vec2.addInto(a, a, b)
+local c = f64.Vec3(1, 2, 3)
+local d = f64.Vec3(4, 5, 6)
+f64.Vec3.crossInto(c, d, c)

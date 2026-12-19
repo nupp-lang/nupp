@@ -1,0 +1,14 @@
+--[[
+Fixed-layout vectors for ordinary Nupp code. Choose `f32` for binary32
+arithmetic or `f64` for binary64 arithmetic. Each family provides `Vec2`,
+`Vec3` and `Vec4` with `x`, `y`, `z` and `w` components as applicable.
+
+Operations that return vectors create fresh values. The corresponding `Into`
+operations write an exclusive destination and borrow their inputs. Use
+`addInPlace` to add to an existing vector. Normalization returns `nil` or
+`false` for zero and non-finite inputs. Its destination is unchanged on
+failure. `lerp` preserves both endpoints and extrapolates outside `[0, 1]`.
+]]
+module math.geometry
+
+export = {f32 = require("math.geometry.f32"), f64 = require("math.geometry.f64"),}

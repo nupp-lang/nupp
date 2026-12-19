@@ -4,20 +4,21 @@
 -- reads back their layouts, and runs the worked examples of its conventions
 -- and exceptional inputs against their expected results.
 local fs = require("nupp.compiler.fs")
+local contractproject = require("helpers.contractproject")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/../../..")
 
 local M = {}
 
 local function project()
-    return require("helpers.contractproject").open(ROOT .. "/tests/fixtures/geometry-api")
+    return contractproject.open(ROOT .. "/tests/fixtures/geometry-api")
 end
 
 local SOURCES = {
     "src/main.nupp",
     "src/layouts.nupp",
     "src/conventions.nupp",
-    "src/math/geometry/f64.nupp",
-    "src/math/geometry/f32.nupp"
+    "src/example/geometry/f64.nupp",
+    "src/example/geometry/f32.nupp"
 }
 
 function M.apiChecks()
@@ -40,6 +41,22 @@ end
 
 function M.layoutsAndWorkedExamplesHold()
     project().run("src/main.nupp")
+end
+
+function M.standardVectorsCheckAndRunInBothPrecisions()
+    local vectors = contractproject.open(ROOT .. "/tests/fixtures/geometry-vectors")
+    local ok, diagnostics = vectors.check({"src/main.nupp"})
+    assert(ok and #diagnostics == 0, diagnostics[1] and diagnostics[1].message)
+    vectors.run("src/main.nupp")
+end
+
+function M.standardVectorsRejectOverlappingDestinations()
+    local vectors = contractproject.open(ROOT .. "/tests/fixtures/geometry-vectors")
+    local ok, diagnostics = vectors.check({"refused/overlap.nupp"})
+    assert(not ok and #diagnostics == 2, diagnostics[1] and diagnostics[1].message)
+    for _, diagnostic in ipairs(diagnostics) do
+        assert(diagnostic.code == "NUPP2607", diagnostic.code .. ": " .. diagnostic.message)
+    end
 end
 
 return M
