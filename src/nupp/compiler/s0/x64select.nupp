@@ -118,7 +118,9 @@ local floatCondition: {
 export type Result = {
     bytes: string,
     calls: {code.Relocation},
-    frameBytes: integer
+    frameBytes: integer,
+    spillSlots: integer,
+    callSavePairs: integer
 }
 
 local function align(bytes: integer, boundary: integer): integer
@@ -129,13 +131,28 @@ local function resultRegister(kind: integer, index: integer): integer
     return ir.isFloat(kind) and 65 or (index == 1 and RAX + 1 or RDX + 1)
 end
 
-export function allocateRegisters(f: ir.Function, systemV: boolean): allocate.Allocation
-    return allocate.run(f, target.allocator(systemV))
+local function allocatorFor(f: ir.Function, systemV: boolean, saveAcrossCalls: boolean?): allocate.Target
+    local registers = target.allocator(systemV)
+    if saveAcrossCalls ~= false then
+        for _, op in ipairs(f.op) do
+            if op == OP_CALL or op == OP_CALL_INDIRECT then
+                registers.saveAcrossCalls = true
+                registers.eagerCallSaves = true
+                break
+            end
+        end
+    end
+
+    return registers
+end
+
+export function allocateRegisters(f: ir.Function, systemV: boolean, saveAcrossCalls: boolean?): allocate.Allocation
+    return allocate.run(f, allocatorFor(f, systemV, saveAcrossCalls))
 end
 
 export function run(f: ir.Function, systemV: boolean, allocation: allocate.Allocation?): Result
     assert(f.signature.convention == ir.INTERNAL and f.signature.fixed == nil, "x64: expected internal entry")
-    local registers = target.allocator(systemV)
+    local registers = allocatorFor(f, systemV, nil)
     local a = allocation or allocate.run(f, registers)
     local b = code.new()
     local incoming = abi.arguments(f.signature.params, true)
@@ -233,6 +250,27 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         emit(encoding.memory(32, "\xff", 4, ARENA, RETURN_ADDRESS))
     end
 
+    local callSavePairs: integer = 0
+
+    local function transferCallSaves(live: {integer}?, preserved: {boolean}, saving: boolean): nil
+        if live == nil then
+            return
+        end
+        for _, value in ipairs(live) do
+            local location, slot = a.location[value], a.saveSlot[value]
+            if slot ~= 0 and not preserved[location] then
+                local register, kind = target.register(location), f.valueKinds[value]
+                local offset = spill + (slot - 1) * WORD
+                if saving then
+                    scalar.store(b, register, ARENA, offset, kind, 0)
+                    callSavePairs = callSavePairs + 1
+                else
+                    scalar.load(b, register, ARENA, offset, kind, 0, false)
+                end
+            end
+        end
+    end
+
     local function call(at: integer, op: integer): nil
         local tail = op == OP_RETURN_CALL or op == OP_RETURN_CALL_INDIRECT
         local indirect = op == OP_CALL_INDIRECT or op == OP_RETURN_CALL_INDIRECT
@@ -245,6 +283,8 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         local layout = abi.arguments(signature.params, internal or systemV)
         local home = internal and 0 or abi.homeBytes(systemV)
         local stack = internal and 0 or align(home + layout.stackBytes, 16)
+        local live, preserved = a.callLive[at], internal and registers.preservedInternal or registers.preservedC
+        transferCallSaves(live, preserved, true)
         if indirect then
             scalar.moveInteger(b, RAX, read(f.args[first], TMP, FPTMP), 64)
         end
@@ -356,6 +396,7 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
             end
         end
         move(from, to, used)
+        transferCallSaves(live, preserved, false)
     end
 
     local function edge(e: integer, fallthrough: integer): nil
@@ -728,5 +769,11 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
     end
     local finished = code.finish(b)
 
-    return {bytes = finished.bytes, calls = finished.calls, frameBytes = frame}
+    return {
+        bytes = finished.bytes,
+        calls = finished.calls,
+        frameBytes = frame,
+        spillSlots = a.spillSlots,
+        callSavePairs = callSavePairs
+    }
 end

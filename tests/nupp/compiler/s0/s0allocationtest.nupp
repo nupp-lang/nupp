@@ -244,6 +244,7 @@ block0(v0: i64, v1: i64, v2: i64):
     -- reads keeps one each.
     local saving = target(false)
     saving.saveAcrossCalls = true
+    saving.optimizeMachineIR = true
     for r = 25, 29 do
         saving.preservedInternal[r] = true
     end
@@ -449,6 +450,7 @@ export function large(): string
     for _, tiny in ipairs({false, true}) do
         local t = target(tiny)
         t.saveAcrossCalls = true
+        t.optimizeMachineIR = true
         for r = 25, 29 do
             t.preservedInternal[r] = true
         end

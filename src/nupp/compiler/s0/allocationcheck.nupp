@@ -40,7 +40,7 @@ end
 local function literalEdge(f: ir.Function, target: allocate.Target, parameter: integer, value: integer): boolean
     local definition = f.definitions[value]
 
-    return target.saveAcrossCalls == true
+    return target.optimizeMachineIR == true
         and definition > 0
         and f.op[definition] == ir.opcode("iconst")
         and not ir.isFloat(f.valueKinds[parameter])

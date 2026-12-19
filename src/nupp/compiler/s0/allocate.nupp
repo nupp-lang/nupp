@@ -11,10 +11,13 @@ record allocate.Target
     scratchInt: integer
     scratchFloat: integer
     -- A value live across a call that clobbers its register keeps that
-    -- register and a save slot (Allocation.saveSlot), which the selector
-    -- writes at its definition and reloads after such a call; without this,
-    -- the value is spilled for its whole life.
+    -- register and a save slot (Allocation.saveSlot) that the selector
+    -- uses to preserve it; without this, the value is spilled for its whole life.
     saveAcrossCalls: boolean?
+    -- A save and a reload are emitted at each call that clobbers a live value.
+    eagerCallSaves: boolean?
+    -- Whether the selector accepts optimized machine IR and literal edge moves.
+    optimizeMachineIR: boolean?
     -- Where each argument of the convention goes (allocator IDs), to hint
     -- the values that a call takes, a function receives or a return gives.
     integerArguments: {integer}?
@@ -521,6 +524,16 @@ local function shared(
     for _, value in ipairs(f.edgeArgs) do
         uses[value] = uses[value] + 1
     end
+    local internalCalls, cCalls: {integer} = {}, {}
+    if target.eagerCallSaves == true then
+        for at, live in pairs(a.callLive) do
+            local signature = f.op[at] == CALL and f.importSignatures[f.aux[at]] or f.aux[at]
+            local counts = f.signatures[signature].convention == ir.INTERNAL and internalCalls or cCalls
+            for _, value in ipairs(live) do
+                counts[value] = (counts[value] or 0) + 1
+            end
+        end
+    end
 
     local function weight(w: integer): integer
         return uses[w] + 1
@@ -557,6 +570,14 @@ local function shared(
         for _, reg in ipairs(list) do
             if rank == best then
                 break
+            end
+            if target.eagerCallSaves == true then
+                local clobbers = (
+                    target.preservedInternal[reg] and 0 or internalCalls[v] or 0
+                ) + (target.preservedC[reg] and 0 or cCalls[v] or 0)
+                if clobbers * 2 >= weight(v) then
+                    continue
+                end
             end
             local blocks = held[reg] or {}
             held[reg] = blocks
@@ -2133,7 +2154,7 @@ local function common(f: ir.Function): nil
 end
 
 function allocate.run(f: ir.Function, target: allocate.Target): allocate.Allocation
-    if target.saveAcrossCalls == true then
+    if target.optimizeMachineIR == true then
         allocate.simplify(f)
         common(f)
         decided(f)
@@ -2141,7 +2162,7 @@ function allocate.run(f: ir.Function, target: allocate.Target): allocate.Allocat
         hoist(f)
     end
     local a = newAllocation(f)
-    if target.saveAcrossCalls == true then
+    if target.optimizeMachineIR == true then
         a.used = usedParameters(f)
         a.edgeLiterals = true
     end

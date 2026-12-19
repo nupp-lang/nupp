@@ -118,6 +118,7 @@ function selector.target(): allocate.Target
         scratchInt = 17,
         scratchFloat = 96,
         saveAcrossCalls = true,
+        optimizeMachineIR = true,
         integerArguments = target.cIntegerArguments,
         floatArguments = target.cFloatArguments
     )

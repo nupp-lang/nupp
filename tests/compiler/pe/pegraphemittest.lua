@@ -160,6 +160,61 @@ function M.x64FloatScratchKeepsOutgoingArgumentsLive()
     end
 end
 
+function M.x64KeepsAHotFloatInARegisterAcrossAnInternalCall()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local x64 = require("nupp.compiler.s0.x64")
+    local target = require("nupp.compiler.s0.x64target")
+    local check = require("nupp.compiler.s0.allocationcheck")
+
+    local function read()
+        return reader.read(
+            [[
+function %sumAfterCall(f64, f64) -> f64 tail {
+    sig0 = (f64) -> f64 tail
+    fn0 = %callee sig0
+block0(v0: f64, v1: f64):
+    v2 = call fn0(v0)
+    v3 = fadd v2, v1
+    v4 = fadd v3, v1
+    v5 = fadd v4, v1
+    return v5
+}
+function %callee(f64) -> f64 tail {
+block0(v0: f64):
+    return v0
+}
+]]
+        )[1]
+    end
+
+    for _, systemV in ipairs({false, true}) do
+        local f = read()
+        local a = selector.allocateRegisters(f, systemV)
+        local registers = target.allocator(systemV)
+        registers.saveAcrossCalls = true
+        test(check.run(f, registers, a))
+        test(a.location[2] >= 65, "the live float keeps an XMM register")
+        test.eq(a.acrossInternal[2], true, "the incoming float is live across the call")
+        test(a.saveSlot[2] > 0, "preserve the caller-saved float in the arena")
+        test.eq(a.saveSlot[3], 0, "the return value does not cross the call")
+        local selected = selector.run(f, systemV, a)
+        local baseline = read()
+        local spilled = selector.allocateRegisters(baseline, systemV, false)
+        test(spilled.location[2] < 0, "the old policy spills the float throughout the function")
+        test.eq(selected.callSavePairs, 1)
+        test.eq(selector.run(baseline, systemV, spilled).callSavePairs, 0)
+        local reg = target.register(a.location[2])
+        local offset = 16 + (a.saveSlot[2] - 1) * 8
+        local save = x64.memory(32, "\x0f\x11", reg, target.ARENA, offset, "\xf2")
+        local reload = x64.memory(32, "\x0f\x10", reg, target.ARENA, offset, "\xf2")
+        local call = selected.calls[1].offset
+        local storeAt = assert(selected.bytes:find(save, 1, true), "save the register directly to its slot")
+        local loadAt = assert(selected.bytes:find(reload, 1, true), "reload directly into the live register")
+        test(storeAt < call and call < loadAt, "the call separates the save and reload")
+    end
+end
+
 function M.anX64AtomicLoadAndCompareAndSwapNeedNoRuntimeSymbol()
     local reader = require("nupp.compiler.s0.reader")
     local selector = require("nupp.compiler.s0.x64select")
