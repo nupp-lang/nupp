@@ -1,5 +1,6 @@
 # Select the Windows SDK and a native Perl for builds driven by Git Bash.
 $ErrorActionPreference = 'Stop'
+$arm64 = $env:RUNNER_ARCH -eq 'ARM64'
 $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
 $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (!$installation) { throw 'MSVC x64 tools are required' }
@@ -24,6 +25,26 @@ if (!$sdkBin -or !(Test-Path (Join-Path $sdkBin 'rc.exe')) -or !(Test-Path (Join
     throw 'The Windows x64 SDK resource compiler and manifest tool are required'
 }
 
+$llvmBin = $null
+if ($arm64) {
+    # The MinGW ARM64 Clang can emit x64 objects but has no x64 MSVC builtins.
+    $candidates = @(
+        (Join-Path $installation 'VC/Tools/Llvm/x64/bin/clang.exe')
+        (Join-Path $installation 'VC/Tools/Llvm/ARM64/bin/clang.exe')
+        (Join-Path $installation 'VC/Tools/Llvm/bin/clang.exe')
+    ) + @(Get-Command clang.exe -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+    foreach ($clang in $candidates) {
+        if (!(Test-Path -LiteralPath $clang -PathType Leaf)) { continue }
+        $builtins = & $clang '--target=x86_64-pc-windows-msvc' '-print-libgcc-file-name' 2>$null
+        if ($LASTEXITCODE -eq 0 -and $builtins -and (Test-Path -LiteralPath $builtins -PathType Leaf)) {
+            $llvmBin = Split-Path -Parent $clang
+            Write-Host "Win64 Clang: $clang"
+            break
+        }
+    }
+    if (!$llvmBin) { throw 'Clang with the Windows x64 MSVC runtime libraries is required' }
+}
+
 $nativePerl = $null
 foreach ($candidate in (Get-Command perl.exe -All -ErrorAction SilentlyContinue)) {
     & $candidate.Source -e 'exit($^O eq "MSWin32" && eval { require Locale::Maketext::Simple; 1 } ? 0 : 1)'
@@ -39,7 +60,7 @@ $packages = @()
 if (!(Test-Path $make)) {
     $packages += 'make'
 }
-if (($env:RUNNER_ARCH -eq 'ARM64') -and !(Test-Path $cmcldeps)) {
+if ($arm64 -and !(Test-Path $cmcldeps)) {
     # The clangarm64 CMake package ships its MSVC resource wrapper separately.
     $packages += 'mingw-w64-clang-aarch64-cmake-cmcldeps'
 }
@@ -63,10 +84,11 @@ if ($packages.Count -gt 0) {
     }
 }
 if (!(Test-Path $make)) { throw 'MSYS2 make provisioning failed' }
-if (($env:RUNNER_ARCH -eq 'ARM64') -and !(Test-Path $cmcldeps)) { throw 'CMake MSVC resource wrapper is required' }
+if ($arm64 -and !(Test-Path $cmcldeps)) { throw 'CMake MSVC resource wrapper is required' }
 
 Add-Content -LiteralPath $env:GITHUB_ENV "NUPP_NATIVE_MSVC_BIN=$compilerBin"
 Add-Content -LiteralPath $env:GITHUB_ENV "NUPP_NATIVE_PERL_BIN=$perlBin"
 Add-Content -LiteralPath $env:GITHUB_PATH $compilerBin
 Add-Content -LiteralPath $env:GITHUB_PATH $sdkBin
 Add-Content -LiteralPath $env:GITHUB_PATH $perlBin
+if ($llvmBin) { Add-Content -LiteralPath $env:GITHUB_PATH $llvmBin }
