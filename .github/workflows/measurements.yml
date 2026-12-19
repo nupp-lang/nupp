@@ -1,106 +1,130 @@
-name: Measurements
-
-# Numbers, not verdicts.
-#
-# Cold-build times, latency, throughput, resident memory, artifact size and the
-# reification benchmarks used to run inside the required matrix, where a broken
-# measurement fixture failed two jobs across nine consecutive trunk revisions and
-# every one of those failures was reported as "this change is broken". A
-# benchmark harness that does not compile is still a bug -- it fails here, is
-# owned here, and blocks a release here -- but it is not an answer about an
-# unrelated documentation or compiler change.
-#
-# Hosted-runner timings are measurements, never absolute acceptance thresholds.
-# Correctness failures inside these scripts still fail the job; variation in a
-# valid latency, throughput, RSS, build-time or size result does not.
+name: Compiler sharing pilot measurements
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 5 * * *"
-  push:
-    # Not a pre-release tag (`v0.0.15-vm.1`): one is published to move a
-    # branch's stage-zero pin, and its numbers would sit beside a release's.
-    tags:
-      - "*"
-      - "!v*-*"
-  # The harnesses themselves are source, and source that does not compile is a
-  # defect wherever it lives. Only their own inputs bring this workflow into a
-  # pull request; nothing else waits on a measurement.
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - ".github/workflows/measurements.yml"
-      - "bench/**"
+    inputs:
+      pairs:
+        description: Paired session numbers to run
+        type: choice
+        options: [first-pair, remaining-pairs]
+        default: first-pair
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  reification:
-    name: Array-of-structs / ${{ matrix.name }}
-    # A draft runs nothing; marking it ready starts the run.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # A pull request leaves hosted macOS out unless it is labeled
-        # `ci:macos`, as the Compiler matrix does: the change was measured on
-        # a Mac before it was pushed. Release tags, the nightly job and manual
-        # runs keep it.
-        include: >-
-          ${{ fromJSON(format('[{0},{1}{2}]',
-          '{"name":"Linux x64","os":"ubuntu-24.04","timeout":95,"artifact":"linux-x64"}',
-          '{"name":"Windows x64","os":"windows-2022","timeout":135,"artifact":"windows-x64"}',
-          (github.event_name != 'pull_request'
-          || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
-          && ',{"name":"macOS arm64","os":"macos-15","timeout":240,"artifact":"macos-arm64"}'
-          || '')) }}
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.workloads.outputs.matrix }}
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+      - id: workloads
+        env:
+          PAIRS: ${{ inputs.pairs }}
+        run: |
+          jq -rc --arg pairs "$PAIRS" '
+            {include: [
+              .workloads[] as $work
+              | $work.scenarios[] as $scenario
+              | (if $scenario == "stress" or $scenario == "transport" then
+                  select($pairs == "first-pair") | 0
+                elif $pairs == "first-pair" then 0
+                else range(1; 10)
+                end) as $pair
+              | {
+                  name: ([$work.name, $scenario, ($pair | tostring)] | join("-")),
+                  selection: ([$work.name, $scenario, ($pair | tostring)] | join(":"))
+                }
+            ]}
+            | "matrix=" + tojson
+          ' bench/compiler-reuse/shared-state/sharing.json >> "$GITHUB_OUTPUT"
 
-      - name: Restore the pinned build tools
-        uses: actions/cache@v4
+  compiler:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
         with:
-          path: ${{ runner.temp }}/nupp-ci-tools
-          key: >-
-            nupp-tools-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins') }}
-
-      - name: Prepare the compiler
-        uses: ./.github/actions/prepare
+          path: worktree
+      - uses: actions/cache/restore@v4
         with:
-          save: "true"
-
-      # One immutable, platform-qualified artifact per commit keeps the
-      # reification speedup bisectable without pretending hosted runner timing
-      # is stable enough for an absolute wall-clock gate.
-      - name: Measure array-of-structs performance
-        shell: bash
+          path: worktree/.nupp-cache/toolchain
+          key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worktree/scripts/toolchain.pins', 'worktree/scripts/toolchain') }}
+          restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build and hash the generated-C compiler package
+        working-directory: worktree
         run: |
           set -euo pipefail
-          results=build/ci-benchmarks
-          mkdir -p "$results"
-          {
-            printf 'commit=%s\n' "$GITHUB_SHA"
-            printf 'runner=%s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
-          } > "$results/metadata.txt"
-          # The default 120 s per child is a local answer; a hosted Windows
-          # runner takes over two minutes just to list the cases.
-          ./bin/nupp bench --timeout-ms 600000 --file bench/aos.bench.nupp | tee "$results/aos.txt"
-
-      - name: Upload array-of-structs measurements
-        if: always()
-        uses: actions/upload-artifact@v4
+          sh scripts/core-cli build
+          sh scripts/core-cli current
+          generation=$(cat .nupp/core-cli/current)
+          mkdir -p "$RUNNER_TEMP/nupp-sharing-package"
+          cd ".nupp/core-cli/$generation"
+          shasum -a 256 runtime compiler.bundle catalog-facts > "$RUNNER_TEMP/nupp-sharing-package/digests"
+          tar -cf "$RUNNER_TEMP/nupp-sharing-package/compiler.tar" runtime compiler.bundle catalog-facts lib notices
+      - uses: actions/upload-artifact@v4
         with:
-          name: reification-${{ matrix.artifact }}-${{ github.sha }}
-          path: build/ci-benchmarks
-          if-no-files-found: warn
-          retention-days: 90
+          name: sharing-pilot-compiler
+          path: ${{ runner.temp }}/nupp-sharing-package
+
+  measure:
+    name: ${{ matrix.name }}
+    needs: [plan, compiler]
+    runs-on: macos-15
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: worktree
+      - uses: actions/checkout@v5
+        with:
+          repository: tecs-dev/tecs
+          ref: 479256d849231d50cc9783897b88640c9592d08d
+          path: scs-corpus-tecs
+      - uses: actions/download-artifact@v4
+        with:
+          name: sharing-pilot-compiler
+          path: ${{ runner.temp }}/nupp-sharing-package
+      - name: Install the exact compiler and corpus
+        working-directory: worktree
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin 049294046665f73dcb97ec212e65d720ff0f975e
+          git config core.fsmonitor false
+          git worktree add --detach ../scs-corpus-nupp 049294046665f73dcb97ec212e65d720ff0f975e
+          package="$RUNNER_TEMP/nupp-sharing-package"
+          (cd "$package" && tar -xf compiler.tar && shasum -a 256 -c digests)
+          sh scripts/core-cli install "$package/runtime" "$package/compiler.bundle"
+          sh scripts/core-cli current
+          NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp version
+      - name: Run a paired session on this runner
+        working-directory: worktree
+        env:
+          BENCH_SELECTION: ${{ matrix.selection }}
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/nupp-sharing-receipt"
+          mkdir -p "$receipt"
+          {
+            git rev-parse HEAD
+            git -C ../scs-corpus-nupp rev-parse HEAD
+            git -C ../scs-corpus-tecs rev-parse HEAD
+            cat "$RUNNER_TEMP/nupp-sharing-package/digests"
+            sw_vers
+            sysctl machdep.cpu.brand_string hw.memsize hw.ncpu
+            uptime
+          } > "$receipt/host.txt"
+          python3 -u bench/compiler-reuse/shared-state/sharing.py \
+            bench/compiler-reuse/shared-state/sharing.json "$receipt" --only "$BENCH_SELECTION" \
+            2>&1 | tee "$receipt/driver.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sharing-pilot-${{ matrix.name }}
+          path: ${{ runner.temp }}/nupp-sharing-receipt
+          if-no-files-found: ignore
