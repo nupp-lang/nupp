@@ -831,7 +831,7 @@ others:
 | --- | --- |
 | [graph-stage](graph-stage.md#tasks) | `graph-specializer`, `graph-function-compile` |
 | [compiled-tiers](../../todo/compiler/compiled-tiers.md#tasks) | `graph-regalloc-speed`, `background-jit`, `graph-retire-stitching`, `guest-aot`, and the call-target, plugin, generator, on-stack entry and JIT goal tasks |
-| [owned-backend-x86-64](../../todo/compiler/owned-backend-x86-64.md#tasks) | `clang-comparison`, `owned-x86-64` |
+| [owned-backend-x86-64](owned-backend-x86-64.md#tasks) | `clang-comparison`, `owned-x86-64` |
 | [owned-runtime](../../todo/compiler/owned-runtime.md#tasks) | `owned-runtime-arm64`, `owned-runtime-x86-64`, `owned-runtime-accept`, `owned-runtime-seed`, `delete-cemit` |
 | [gpu-kernels](gpu-kernels.md#tasks) | `gpu-map-kernels` |
 | [vectorization](../../todo/compiler/vectorization.md#tasks) | `graph-vectorize`, `vector-x86-64`, `vector-loop-shapes`, `simd-native-route` |
