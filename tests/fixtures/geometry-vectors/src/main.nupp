@@ -354,3 +354,4 @@ binary64Vec4()
 precisionAndExceptionalInputs()
 
 require("matrix").verify()
+require("quaternion").verify()

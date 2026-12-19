@@ -3,7 +3,7 @@ module math.geometry.internal.norm
 
 -- Scaling before squaring keeps normalization defined at both ends of the
 -- finite range. A shorter vector supplies zero for its missing components.
-local function largest(x: number, y: number, z: number, w: number): number
+export function largest(x: number, y: number, z: number, w: number): number
     if x ~= x or y ~= y or z ~= z or w ~= w then
         return 0.0 / 0.0
     end

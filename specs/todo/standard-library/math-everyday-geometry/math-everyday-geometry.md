@@ -369,7 +369,7 @@ report the measurements.
   - [x] `geometry-matrices` Implement the matrix operations
     - Door: one-way: adds the public `math.geometry` matrix types and operations, which the Tecs camera replacement calls.
     - `math.geometry` provides the Matrices row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
-  - [ ] `geometry-quaternions` Implement the quaternion operations
+  - [x] `geometry-quaternions` Implement the quaternion operations
     - Door: one-way: adds the public `math.geometry` quaternion types and operations, which Tecs transform code calls.
     - `math.geometry` provides the Quaternions row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
   - [ ] `geometry-transforms` Implement the transform operations

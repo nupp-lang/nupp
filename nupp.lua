@@ -195,6 +195,14 @@ local RESOURCES = {
         source = "src/math/geometry/internal/matrix64.nupp",
         output = "nupp/compiler/math/geometry/internal/matrix64.nupp"
     },
+    {
+        source = "src/math/geometry/internal/quaternion32.nupp",
+        output = "nupp/compiler/math/geometry/internal/quaternion32.nupp"
+    },
+    {
+        source = "src/math/geometry/internal/quaternion64.nupp",
+        output = "nupp/compiler/math/geometry/internal/quaternion64.nupp"
+    },
     {source = "src/math/internal/random.nupp", output = "nupp/compiler/math/internal/random.nupp"},
     {source = "src/bytes/init.nupp", output = "nupp/compiler/bytes/init.nupp"},
     {source = "src/bytes/allocator.nupp", output = "nupp/compiler/bytes/allocator.nupp"},
