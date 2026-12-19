@@ -193,3 +193,59 @@ from the samples:
 ```sh
 python3 bench/compiler-reuse/shared-state/pilot.py bench/compiler-reuse/shared-state/pilot.json bench/compiler-reuse/shared-state/runs/pilot --summarize
 ```
+
+## Sharing pilot workloads
+
+The transport pilot uses Nupp's compiler project at
+`049294046665f73dcb97ec212e65d720ff0f975e` and Tecs's glTF 3D application at
+`479256d849231d50cc9783897b88640c9592d08d`. The glTF application exercises a
+camera controller and textured scene. The compiler can check it, resolve
+references and produce bytecode. The particles example at this Tecs revision
+checks but still hits a layout refusal when lowering a struct with a
+`number` field.
+
+The application's loop checks `examples/nupp/gltf3d.nupp`, finds references
+to `host.createWithPlugin` and requests the file's bytecode. The body edit
+changes the camera's starting distance from 2.5 to 2.75. The structural
+workload edits the camera controller's default movement speed and exported
+`Options` type, then adds, renames and deletes a dependency and edits the
+manifest. The harness resolves corpus paths before starting the clients so a
+file reached through a relative path and an absolute path has one identity.
+
+Make both corpus worktrees beside the compiler checkout. Run each numbered
+pair on one quiet host to keep the two routes on the same compiler package
+and hardware. `sharing.py` alternates route order by pair number. It measures
+aggregate RSS on macOS and Linux, with macOS physical footprint and Linux
+RSS for the per-process samples.
+
+```sh
+git worktree add --detach ../scs-corpus-nupp 049294046665f73dcb97ec212e65d720ff0f975e
+git -C "$TECS" worktree add --detach "$PWD/../scs-corpus-tecs" 479256d849231d50cc9783897b88640c9592d08d
+python3 bench/compiler-reuse/shared-state/sharing.py bench/compiler-reuse/shared-state/sharing.json OUT_DIR
+```
+
+To distribute runs across hosts, pass `--only WORKLOAD:SCENARIO:PAIR` with
+distinct output directories and combine the resulting `samples.jsonl`
+files. The record includes the workload, route and pair for each session.
+Run the same command with `--summarize` to regenerate `summary.json` from
+the collected samples.
+
+### Tecs structural edit preflight
+
+One 20-cycle session pair on an Apple M1 running macOS 15.3.2 produced
+identical diagnostics for every edit. The median fell from 33.65 seconds
+one shot to 3.42 seconds with the retained server. Median rename latency was
+33.98 seconds one shot and 0.43 seconds with the server. Median manifest edit
+latency was 23.39 seconds one shot and 31.82 seconds with the server.
+The manifest change invalidates retained project state, and the server
+rebuilds it before answering.
+
+### Concurrent transport
+
+On the Linux ARM64 runner, the Nupp agent's bytecode request spent a median
+13.63 seconds in the server and 3.13 ms outside it. Diagnostics spent
+2.96 seconds in the server and 9.55 ms outside it. References spent
+0.86 seconds in the server and 0.71 ms outside it. The analyzer pairs each
+client request with its recorded server dispatch and reports the median
+difference. When requests share a dispatch and the log identifies only
+the first connection, the affected client still has end-to-end timing.
