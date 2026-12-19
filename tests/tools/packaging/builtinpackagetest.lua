@@ -193,7 +193,8 @@ function M.aBundleThatBindsTheLibraryStagesItWithItsNotices()
     local report, built, errors = closure.build(directory, "", fixture())
     assert(built, errors:sub(-2000))
     local at = generation(directory, report)
-    local crc = assert(closure.stagedLibrary(at, "nupp_crc"), "the CRC library is staged")
+    local crc = closure.filename("nupp_crc", at)
+    assert(read(at .. "/lib/" .. crc), "the CRC library is staged")
     assert(
         read(at .. "/notices/ISA-L-LICENSE.txt") and read(at .. "/notices/ISA-L-CRC-LICENSE.txt"),
         "with its notices"
@@ -228,7 +229,9 @@ function M.aBundleThatBindsNothingStagesNoneOfIt()
     -- Neither the CRC library, which the compiler beside the runtime also
     -- binds, nor zlib's, which only the standard binding stages.
     for _, base in ipairs({"nupp_crc", "z"}) do
-        assert(closure.stagedLibrary(at, base) == nil, base .. " is not staged")
+        for _, file in ipairs(closure.filenames(base)) do
+            assert(read(at .. "/lib/" .. file) == nil, file .. " is not staged")
+        end
     end
     assert(read(at .. "/notices/ISA-L-LICENSE.txt") == nil, "nor its notice")
     -- The runtime's own sidecars still are.
