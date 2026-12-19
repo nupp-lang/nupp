@@ -168,6 +168,20 @@ export function plan(source: any, scratchBytes: integer, target: string): Plan
 end
 
 -- The invalid entry fills slots for opcodes this runtime does not carry.
+export function dispatchNames(handlers: {[string]: boolean}): {string}
+    local dispatch: {string} = {}
+    for index = 1, 256 do
+        dispatch[index] = "Invalid"
+    end
+    for id, name in pairs(require("nupp.compiler.vm.corebytecode").dispatchNames()) do
+        if handlers[name] then
+            dispatch[id + 1] = name
+        end
+    end
+
+    return dispatch
+end
+
 export function dispatch(byName: {[string]: integer}): {integer}
     local dispatch = {}
     for index = 1, 256 do

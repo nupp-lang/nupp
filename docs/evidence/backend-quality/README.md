@@ -22,6 +22,9 @@ with a different Clang version fails before writing timing results.
 
 See the [x86-64 results](x86-64-graph-comparison.md) for the scalar comparison.
 
+The [linked ARM64 runtime measurements](arm64-runtime.md) cover the VM
+workloads and the runtime's reproducibility.
+
 ## Renderer equivalence
 
 The paired run used an Apple M5 Pro running macOS 26.6, Homebrew Clang

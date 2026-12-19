@@ -358,12 +358,19 @@ local function bindingOwnedFiles(): {[string]: boolean}
     local libraries: any = require("nupp.compiler.project.libraries")
     local builtins = require("nupp.compiler.project.builtins")
     local owned: {[string]: boolean} = {}
+
+    local function excludeLibrary(name: string): nil
+        for _, filename in ipairs(libraries.installedFilenames(name)) do
+            owned["lib/" .. filename] = true
+        end
+    end
+
     for _, library in pairs(libraries.STANDARD as {[string]: any}) do
-        owned["lib/" .. libraries.filename(library.name)] = true
+        excludeLibrary(library.name)
     end
     for _, builtin in pairs(builtins.entries()) do
         for _, library in ipairs(builtin.libraries) do
-            owned["lib/" .. libraries.filename(library.file)] = true
+            excludeLibrary(library.file)
         end
     end
     for notice in pairs(builtins.notices()) do
