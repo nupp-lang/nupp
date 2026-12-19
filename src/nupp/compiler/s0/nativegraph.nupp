@@ -191,6 +191,7 @@ end
 
 const X64_WINDOWS = "x86_64-pc-windows-msvc"
 const X64_LINUX = "x86_64-unknown-linux-gnu"
+const X64_DARWIN = "x86_64-apple-darwin"
 
 -- Resolve a call against the checked catalog. An inlined call must meet
 -- the same source, service and physical ABI contracts as an emitted call.
@@ -267,7 +268,7 @@ local function lower(
 ): sink.Result
     local g = bound.graph
     graph.verify(g)
-    local x64 = physicalTarget == X64_WINDOWS or physicalTarget == X64_LINUX
+    local x64 = physicalTarget == X64_WINDOWS or physicalTarget == X64_LINUX or physicalTarget == X64_DARWIN
     assert(physicalTarget == nil or x64, "S0 graph: unsupported compiler graph target")
     if g.nativePhysical then
         assert(g.native.abi == "leaf", "S0 graph: physical graphs require leaf ABI")
@@ -1291,12 +1292,12 @@ end
 --- call is an import by the callee's qualified name, which whoever places
 --- the code binds to an address. `g` is a graph the graph stage derived,
 --- which no catalog issued, so nothing here authenticates it or its callees.
-function sink.derivedHandler(g: any, name: string, dispatchOffset: integer): sink.Result
+function sink.derivedHandler(g: any, name: string, dispatchOffset: integer, physicalTarget: string?): sink.Result
     assert(dispatchOffset >= 0 and dispatchOffset % 8 == 0, "S0 graph: context dispatch bounds")
     local bound = {graph = g, body = g, pc = 0, count = 1}
     derivedRequests[bound] = {dispatchOffset = dispatchOffset}
 
-    return lower(bound, name, true, nil, nil, nil)
+    return lower(bound, name, true, nil, nil, physicalTarget)
 end
 
 -- Build-time checked compiler graphs only.

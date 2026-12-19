@@ -88,6 +88,177 @@ function M.aHandlerGraphIsEmittedAsCodeWithItsCallsByName()
     graph.verify(g)
 end
 
+function M.anX64HandlerBindsTheSameRuntimeCalls()
+    local x64 = require("nupp.compiler.s0.x64code")
+    local encoding = require("nupp.compiler.s0.x64")
+    local g = handler()
+    local sys = graphstage.emit(g, {machine = graphstage.X86_64, dispatch = DISPATCH})
+    local win = graphstage.emit(g, {machine = graphstage.X86_64, dispatch = DISPATCH, windows = true})
+    test.eq(sys.bytes, win.bytes, "an internal handler has the same entry and calls on both targets")
+    test.eq(sys.frameBytes % 16, 0)
+    test.eq(#sys.calls, 2)
+    for _, call in ipairs(sys.calls) do
+        test.eq(call.name, CHARGE)
+        test.eq(sys.bytes:sub(call.offset + 1, call.offset + 4), "\0\0\0\0")
+    end
+    local address, callee = 0x1000, 0x1100
+    local bound = graphstage.placeX64(sys, address, {[CHARGE] = callee})
+    local limit = graphstage.extent(sys, 1)
+    test.eq(#bound % 4, 0)
+    test(#bound <= limit)
+    test.eq(bound:sub(1, #sys.bytes), x64.place(sys, address, {[CHARGE] = callee}))
+    for _, call in ipairs(sys.calls) do
+        local expected = encoding.relative32("", callee - address - call.offset - 4)
+        test.eq(bound:sub(call.offset + 1, call.offset + 4), expected)
+    end
+end
+
+function M.anX64TailCallRestoresRegistersBeforeReusingTheArgumentArea()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local x64 = require("nupp.compiler.s0.x64")
+    local f = reader.read(
+        [[
+function %forward(i64, i64) -> i64 tail {
+    sig0 = (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64 tail
+    fn0 = %target sig0
+block0(v0:i64, v1:i64):
+    v2 = iconst.i64 10
+    v3 = iconst.i64 20
+    v4 = iconst.i64 30
+    v5 = iconst.i64 40
+    return_call fn0(v0, v1, v2, v3, v4, v5, v2, v3, v4, v5)
+}
+function %target(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64, v2:i64, v3:i64, v4:i64, v5:i64, v6:i64, v7:i64, v8:i64, v9:i64):
+    return v9
+}
+]]
+    )[1]
+    for _, systemV in ipairs({true, false}) do
+        local emitted = selector.run(f, systemV)
+        local restore = x64.memory(64, "\x8b", 3, 15, 16)
+        local overwrite = x64.memory(64, "\x89", 10, 15, 16)
+        local read = assert(emitted.bytes:find(restore, 1, true), "restore RBX from the arena")
+        local write = assert(emitted.bytes:find(overwrite, 1, true), "reuse the same word for the seventh argument")
+        test(read < write, "the outgoing argument cannot overwrite the saved register")
+    end
+end
+
+function M.x64FloatScratchKeepsOutgoingArgumentsLive()
+    local target = require("nupp.compiler.s0.x64target")
+    for _, systemV in ipairs({true, false}) do
+        local registers = target.allocator(systemV)
+        local copy = target.FLOAT_COPY + 65
+        for _, argument in ipairs(registers.floatArguments) do
+            test(argument ~= copy, "copying a spill must preserve each outgoing argument")
+            test(argument ~= registers.scratchFloat, "breaking a move cycle must preserve each outgoing argument")
+        end
+        for _, allocated in ipairs(registers.floatRegisters) do
+            test(allocated ~= copy, "copying a spill must preserve allocated values")
+        end
+    end
+end
+
+function M.anX64AtomicLoadAndCompareAndSwapNeedNoRuntimeSymbol()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local f = reader.read(
+        [[
+function %atomic(i64, i64, i64) -> i64 tail {
+    sig0 = (i64, i64) -> i64 system_v
+    sig1 = (i64, i64, i64, i64) -> i64 system_v
+    fn0 = %load sig0
+    fn1 = %compareAndSwap sig1
+block0(v0:i64, v1:i64, v2:i64):
+    v3 = call fn0(v0, v1)
+    v4 = call fn1(v0, v1, v3, v2)
+    return v4
+}
+]]
+    )[1]
+    f.importNames[1], f.importNames[2] = "routine\0atomicload", "routine\0atomiccas"
+    for _, systemV in ipairs({true, false}) do
+        local emitted = selector.run(f, systemV)
+        local load = systemV and "\x48\x8b\x04\x37" or "\x48\x8b\x04\x11"
+        local cas = systemV and "\xf0\x48\x0f\xb1\x0c\x37" or "\xf0\x4c\x0f\xb1\x0c\x11"
+        test.eq(#emitted.calls, 0, "atomics need no platform linker symbol")
+        test(emitted.bytes:find(load, 1, true), "load the word at base plus offset")
+        test(emitted.bytes:find(cas, 1, true), "replace the word with a locked compare-and-swap")
+    end
+end
+
+function M.anX64WideLoadAndBitcastKeepTheirResultWidths()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local f = reader.read(
+        [[
+function %narrow(i64) -> i64 tail {
+block0(v0:i64):
+    v1 = uload64.i8 v0
+    v2 = uextend.i64 v1
+    v3 = bitcast.i64 v2
+    return v3
+}
+]]
+    )[1]
+    local emitted = selector.run(f, true).bytes
+    test(emitted:find("\x0f\xb6\xc0", 1, true), "zero-extend the low byte of the loaded word")
+    test(not emitted:find("\x0f\x7e", 1, true), "the integer bitcast stays in the integer bank")
+end
+
+function M.anX64BranchKeepsComparisonResultsOnlyWhenTheyAreUsed()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local functions = reader.read(
+        [[
+function %single(i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64):
+    v2 = icmp eq v0, v1
+    brif v2, block1(v0), block2(v1)
+block1(v3:i64):
+    return v3
+block2(v4:i64):
+    return v4
+}
+function %shared(i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64):
+    v2 = icmp eq v0, v1
+    brif v2, block1(v2), block2(v1)
+block1(v3:i8):
+    v5 = uextend.i64 v3
+    return v5
+block2(v4:i64):
+    return v4
+}
+]]
+    )
+    local materialize = "\x0f\x94"
+    test(not selector.run(functions[1], true).bytes:find(materialize, 1, true), "the branch can use the flags")
+    test(selector.run(functions[2], true).bytes:find(materialize, 1, true), "the edge still needs the boolean")
+end
+
+function M.anX64AllocationKeepsValuesLiveThroughNestedLoops()
+    local paths = require("helpers.paths")
+    local reader = require("nupp.compiler.s0.reader")
+    local checker = require("nupp.compiler.s0.allocationcheck")
+    local selector = require("nupp.compiler.s0.x64select")
+    local target = require("nupp.compiler.s0.x64target")
+    local cases = dofile(paths.tests .. "/core/s0/cases.lua")({arm = arm})
+    local source
+    for _, case in ipairs(cases) do
+        if case.name == "ssum" then
+            source = case.text
+            break
+        end
+    end
+    local f = reader.read(assert(source, "missing scalar sum fixture"))[1]
+    for _, systemV in ipairs({true, false}) do
+        local allocation = selector.allocateRegisters(f, systemV)
+        test(checker.run(f, target.allocator(systemV), allocation))
+    end
+end
+
 function M.theSameGraphAndTargetEmitTheSameCode()
     local g = handler()
     local first, second = graphstage.emit(g, TARGET), graphstage.emit(g, TARGET)
@@ -112,8 +283,8 @@ function M.emitTimesItsPassesAndRefusesAnotherMachine()
     for _, pass in ipairs({"lower", "allocate", "select"}) do
         test(type(phases[pass]) == "number" and phases[pass] >= 0, pass .. " is timed")
     end
-    local ok, err = pcall(graphstage.emit, g, {machine = "x86_64", dispatch = DISPATCH})
-    test(not ok and tostring(err):find("no code for machine x86_64", 1, true), tostring(err))
+    local ok, err = pcall(graphstage.emit, g, {machine = "riscv64", dispatch = DISPATCH})
+    test(not ok and tostring(err):find("no code for machine riscv64", 1, true), tostring(err))
 end
 
 function M.placedCodeCallsItsCalleesWhereTheyAre()

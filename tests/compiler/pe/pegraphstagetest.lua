@@ -20,6 +20,123 @@ local cases = dofile(paths.tests .. "/compiler/pe/differentialcases.lua")
 local GRAPH_STAGE = cases.GRAPH_STAGE
 local M = {}
 
+function M.test_x64_encoding()
+    local x64 = require("nupp.compiler.s0.x64")
+    test.eq(x64.registers(64, "\x89", 10, 13), "\x4d\x89\xd5", "mov r13, r10")
+    test.eq(x64.registers(8, "\x88", 4, 0), "\x40\x88\xe0", "mov al, spl")
+    test.eq(x64.registers(16, "\x89", 9, 8), "\x66\x45\x89\xc8", "mov r8w, r9w")
+    test.eq(x64.memory(64, "\x8b", 0, 4, 0), "\x48\x8b\x04\x24", "mov rax, [rsp]")
+    test.eq(x64.memory(64, "\x8b", 9, 12, 0), "\x4d\x8b\x0c\x24", "mov r9, [r12]")
+    test.eq(x64.memory(64, "\x8b", 0, 5, 0), "\x48\x8b\x45\x00", "mov rax, [rbp]")
+    test.eq(x64.memory(64, "\x8b", 10, 13, -8), "\x4d\x8b\x55\xf8", "mov r10, [r13 - 8]")
+    test.eq(x64.memory(64, "\x8b", 10, 13, 128), "\x4d\x8b\x95\x80\x00\x00\x00", "mov r10, [r13 + 128]")
+    test.eq(x64.indexed(64, "\x8b", 9, 10, 12, 3, 127), "\x4f\x8b\x4c\xe2\x7f", "mov r9, [r10 + r12*8 + 127]")
+    test.eq(x64.registers(32, "\x0f\x58", 9, 10, "\xf2"), "\xf2\x45\x0f\x58\xca", "addsd xmm9, xmm10")
+    test.eq(x64.moveImmediate(9, 0x1122334455667788), "\x49\xb9\x88\x77\x66\x55\x44\x33\x22\x11", "movabs r9")
+    test.eq(x64.relative32("\xe8", -4), "\xe8\xfc\xff\xff\xff", "call rel32")
+    test.eq((pcall(x64.indexed, 64, "\x8b", 9, 10, 4, 0, 0)), false, "RSP is invalid as a SIB index")
+    test.eq((pcall(x64.relative32, "\xe8", 0x80000000)), false, "rel32 displacement overflow")
+end
+
+function M.test_x64_scalar_abi()
+    local abi = require("nupp.compiler.s0.x64abi")
+    local ir = require("nupp.compiler.s0.ir")
+    local kinds = {
+        ir.I64,
+        ir.F64,
+        ir.I64,
+        ir.F32,
+        ir.I64,
+        ir.I64,
+        ir.I64,
+        ir.I64,
+        ir.I64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+    }
+    local win = abi.arguments(kinds, false)
+    test.eq(abi.homeBytes(false), 32)
+    test.eq(abi.name(win.registers[1]), "rcx")
+    test.eq(abi.name(win.registers[2]), "xmm1")
+    test.eq(abi.name(win.registers[3]), "r8")
+    test.eq(abi.name(win.registers[4]), "xmm3")
+    test.eq(abi.name(abi.win64IntegerArgument(2)), "rdx")
+    test.eq(win.offsets[5], 0)
+    test.eq(win.offsets[16], 88)
+    test.eq(win.stackBytes, 96)
+
+    local sys = abi.arguments(kinds, true)
+    test.eq(abi.homeBytes(true), 0)
+    test.eq(abi.name(sys.registers[1]), "rdi")
+    test.eq(abi.name(sys.registers[2]), "xmm0")
+    test.eq(abi.name(sys.registers[3]), "rsi")
+    test.eq(abi.name(sys.registers[4]), "xmm1")
+    test.eq(abi.name(sys.registers[8]), "r9")
+    test.eq(abi.name(sys.registers[15]), "xmm7")
+    test.eq(sys.offsets[9], 0)
+    test.eq(sys.offsets[16], 8)
+    test.eq(sys.stackBytes, 16)
+    test.eq(sys.floatRegisters, 8)
+end
+
+function M.test_x64_relocation()
+    local code = require("nupp.compiler.s0.x64code")
+    local builder = code.new()
+    code.label(builder, 1)
+    code.branch(builder, "\x0f\x85", 2)
+    code.link(builder, "\xe8", "callee")
+    code.link(builder, "\xe9", "alias")
+    code.label(builder, 2)
+    code.branch(builder, "\xe9", 1)
+    local emitted = code.finish(builder)
+    local prefix = "\x0f\x85\x0a\0\0\0"
+    local suffix = "\xe9\xeb\xff\xff\xff"
+    test.eq(emitted.bytes, prefix .. "\xe8\0\0\0\0\xe9\0\0\0\0" .. suffix)
+    test.eq(code.extent(emitted), #emitted.bytes + 2 * 13)
+    test.eq(
+        code.place(emitted, 0x1000, {
+            callee = 0x1020,
+            alias = 0x1000
+        }),
+        prefix .. "\xe8\x15\0\0\0\xe9\xf0\xff\xff\xff" .. suffix,
+        "call forward and jump backward"
+    )
+    local far = 0x554433221100
+    test.eq(
+        code.place(emitted, 0x1000, {
+            callee = far,
+            alias = far
+        }),
+        prefix .. "\xe8\x0a\0\0\0\xe9\x05\0\0\0" .. suffix .. "\x49\xbb\x00\x11\x22\x33\x44\x55\0\0\x41\xff\xe3",
+        "a far call and a tail jump share one veneer by address"
+    )
+    test.eq((pcall(code.place, emitted, 0x1000, {callee = far})), false, "unbound alias")
+end
+
+function M.test_x64_arena_return()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local f = reader.read(
+        [[
+function %sum(i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64):
+    v2 = iadd.i64 v0, v1
+    return v2
+}
+]]
+    )[1]
+    local sys, win = selector.run(f, true), selector.run(f, false)
+    test.eq(sys.frameBytes, 16)
+    test.eq(sys.bytes, win.bytes, "internal convention is the same on both targets")
+    test.eq(#sys.calls, 0)
+    test.eq(sys.bytes:sub(-3), "\x41\xff\x27", "jump to the return address in the arena")
+end
+
 local FIELDS, HALT = harness.FIELDS, harness.HALT
 local opcode, encode = harness.opcode, harness.encode
 local FULL = os.getenv("NUPP_PE_MEASURE") == "1"
@@ -127,7 +244,7 @@ end
 -- out change how good the code is, never what it does; and a function is
 -- entered at more than its first instruction.
 function M.test_generated_programs_agree_with_the_interpreter()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local s = harness.built()
@@ -153,7 +270,7 @@ end
 -- owned backend lowered it, dispatched through the table. Compiled code
 -- leaves to these handlers, so they are checked by themselves too.
 function M.test_the_emitted_interpreter_agrees_with_the_shipped_handlers()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local s = harness.built()
@@ -257,7 +374,7 @@ local function program(w)
 end
 
 function M.aFunctionCanExitAtEveryInstructionBoundary()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local instructions = {
@@ -600,7 +717,7 @@ end
 
 -- base-passes: Checks the existing charge and resumption ABI across slices.
 function M.graphResumesAcrossBudgetCharges()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local s = extended()
@@ -643,7 +760,7 @@ end
 
 -- base-passes: Exercises scalar branches through the existing graph emitter.
 function M.scalarBranchesResumeAtEveryInstructionBoundary()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local chunk = require("nupp.compiler.vm.corechunk")
@@ -714,7 +831,9 @@ function M.test_survey()
     local graphs = s.graphs
     for _, name in ipairs(ARITHMETIC) do
         out[#out + 1] = name .. " inlined: " .. summary(graphs[opcode(name)])
-        out[#out + 1] = "  handler: " .. #graphstage.emit(graphs[opcode(name)], harness.target(s)).words .. " words"
+        local code = graphstage.emit(graphs[opcode(name)], harness.target(s))
+        local size = code.bytes and #code.bytes .. " bytes" or #code.words .. " words"
+        out[#out + 1] = "  handler: " .. size
     end
     -- Which of the core interpreter's opcodes (nupp.runtime.core.gueststep)
     -- have a handler the step function yields.
@@ -890,8 +1009,14 @@ function M.test_disassemble()
             local g = composed(s, p, os.getenv("NUPP_PE_PLAIN") and {promote = true} or {speculate = true})
             local code = graphstage.emit(g, harness.target(s, "whole"))
             local lines = {".text", ".globl _whole", "_whole:"}
-            for _, word in ipairs(code.words) do
-                lines[#lines + 1] = ("  .long 0x%08x"):format(word)
+            if code.bytes then
+                for at = 1, #code.bytes do
+                    lines[#lines + 1] = ("  .byte 0x%02x"):format(code.bytes:byte(at))
+                end
+            else
+                for _, word in ipairs(code.words) do
+                    lines[#lines + 1] = ("  .long 0x%08x"):format(word)
+                end
             end
             harness.write(paths.root .. "/build/pe-" .. w.name .. "-owned.s", table.concat(lines, "\n") .. "\n")
             harness.write(

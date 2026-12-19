@@ -137,7 +137,7 @@
       "steps": [
         {
           "name": "Build the compiler",
-          "guarantees": ["the compiler builds from these sources, once, for every Linux job that runs it"]
+          "guarantees": ["the compiler builds from these sources, once, for the Linux ARM64 jobs"]
         }
       ]
     },
@@ -192,6 +192,33 @@
         {
           "name": "Run the compiler's author checks",
           "guarantees": ["the repetition a change adds is listed for its review"]
+        }
+      ]
+    },
+    "owned-backend-linux-x64": {
+      "platforms": ["linux"],
+      "selectedBy": "linux-integration",
+      "steps": [
+        {
+          "name": "Run the x86-64 encoder and graph differentials",
+          "suites": ["pegraphemittest"],
+          "guarantees": [
+            "the x86-64 encoder matches its golden bytes and native graph execution, exits and safepoints match the shipped interpreter on Linux x64"
+          ]
+        },
+        {
+          "name": "Run x86-64 guest publication and recovery",
+          "guarantees": [
+            "the x86-64 guest runtime admits, runs and retires a checked program",
+            "a checked x86-64 function forced out at each instruction boundary resumes with the interpreted result",
+            "a checked loop enters x86-64 code published by the bridge and resumes from the interpreter state recovered on a budget exit"
+          ]
+        },
+        {
+          "name": "Run x86-64 checked hot loops",
+          "guarantees": [
+            "a checked guest publishes hot x86-64 loops and matches its interpreted result"
+          ]
         }
       ]
     },
@@ -254,6 +281,14 @@
           "groups": ["measurement"],
           "guarantees": [
             "the benchmark runner's process boundary: listing, selection, replication and the pilot"
+          ]
+        },
+        {
+          "name": "Run the Windows x64 checked guest tier",
+          "platforms": ["windows"],
+          "guarantees": [
+            "Windows x64 guests publish hot loops and agree with the interpreter",
+            "Windows x64 guests resume with the interpreted result after each forced exit"
           ]
         },
         {

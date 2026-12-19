@@ -78,9 +78,6 @@ local activeBatch: any = nil
 -- Finalizers can call back into tier-up during an operation on its records.
 local transitioning = false
 
--- The words a far call's veneer takes (`graphstage.place`).
-const VENEER_WORDS = 5
-
 local function load(at: integer): integer
     return nupp_core_code(LOAD, at, 8) as integer
 end
@@ -94,11 +91,14 @@ local function bytes(at: integer, count: integer): string
     return storage.string(target, count)
 end
 
+local function wordAt(code: string, at: integer): integer
+    local b1, b2, b3, b4 = string.byte(code, at, at + 3)
+    return (b1 as integer) | ((b2 as integer) << 8) | ((b3 as integer) << 16) | ((b4 as integer) << 24)
+end
+
 -- The signed displacement in the second word of instruction `i` of `code`.
 local function displacement(code: string, i: integer): integer
-    local at = i * INSTRUCTION_BYTES + 5
-    local b1, b2, b3, b4 = string.byte(code, at, at + 3)
-    local value = (b1 as integer) | ((b2 as integer) << 8) | ((b3 as integer) << 16) | ((b4 as integer) << 24)
+    local value = wordAt(code, i * INSTRUCTION_BYTES + 5)
     if value >= 0x80000000 then
         value = value - 0x100000000
     end
@@ -163,7 +163,12 @@ local function compileSpan(
     -- Save at the definition so the slot is current on every path to the call.
     local emitted = graphstage.emit(
         g,
-        {machine = graphstage.MACHINE, dispatch = kit.dispatch, eagerCallSaves = true},
+        {
+            machine = kit.machine or graphstage.MACHINE,
+            windows = kit.windows,
+            dispatch = kit.dispatch,
+            eagerCallSaves = true
+        },
         phases
     )
     local deepest = 0
@@ -254,10 +259,19 @@ end
 -- Places `emitted` at `at` and stores its words into the `size` bytes of
 -- pages mapped there.
 local function fill(emitted: any, at: integer, size: number, symbols: {[string]: integer}): nil
-    local words = graphstage.place(emitted, at, symbols)
-    assert(#words * 4 <= size, "tierup: the code outgrew its pages")
-    for i, word in ipairs(words) do
-        assert(nupp_core_code(STORE32, at + (i - 1) * 4, word) == 1, "tierup: the bridge refused a store")
+    if emitted.bytes ~= nil then
+        local placed = graphstage.placeX64(emitted, at, symbols)
+        assert(#placed <= size, "tierup: the code outgrew its pages")
+        for i = 1, #placed, 4 do
+            local word = wordAt(placed, i)
+            assert(nupp_core_code(STORE32, at + i - 1, word) == 1, "tierup: the bridge refused a store")
+        end
+    else
+        local words = graphstage.place(emitted, at, symbols)
+        assert(#words * 4 <= size, "tierup: the code outgrew its pages")
+        for i, word in ipairs(words) do
+            assert(nupp_core_code(STORE32, at + (i - 1) * 4, word) == 1, "tierup: the bridge refused a store")
+        end
     end
 end
 
@@ -286,7 +300,7 @@ local function place(kit: any, emitted: any, record: integer): (integer?, any)
     local dispatch = load(context + (kit.dispatch as integer))
     local base = load(dispatch + (kit.anchor.opcode as integer) * 8) - (kit.anchor.offset as integer)
     local symbols: {[string]: integer} = {}
-    local callees = 0
+    local callees: integer = 0
     for _, call in ipairs(emitted.calls) do
         local name = call.name as string
         if symbols[name] == nil then
@@ -294,7 +308,7 @@ local function place(kit: any, emitted: any, record: integer): (integer?, any)
             callees = callees + 1
         end
     end
-    local size = (#emitted.words + callees * VENEER_WORDS) * 4
+    local size = graphstage.extent(emitted, callees)
     local at = nupp_core_code(MAP, 0, size) as integer
     if at == 0 then
         return nil, "the bridge mapped no pages"

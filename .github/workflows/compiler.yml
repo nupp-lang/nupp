@@ -736,12 +736,8 @@ jobs:
   # the same six minutes of lowering in every job at once. This job is the one
   # that pays; the rest restore what it saves (`.github/actions/prepare`).
   #
-  # Every Linux job that runs the compiler runs on ARM64. The native core that
-  # replaces the Rust VM encodes ARM64 and nothing else yet, so the Linux legs
-  # moved while the VM still ran there, and the flip is a runtime switch rather
-  # than a new runner and a new runtime at once. Linux x64 users stay on the
-  # last release before the flip until an x86 encoder exists. The classifier
-  # and `required-ci`, which run no compiler, stay where they were.
+  # Linux's full compiler matrix runs on ARM64. The focused x86-64 job builds
+  # its own compiler and runs the backend against the Linux x64 runtime.
   mini-linux:
     name: mini/ci (linux)
     needs: classify
@@ -1072,6 +1068,56 @@ jobs:
             nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-${{
             hashFiles('src/**', 'nupp.lua', 'scripts/toolchain.pins') }}
 
+  owned-backend-linux-x64:
+    name: Owned backend / Linux x64 / ${{ matrix.check }}
+    needs: classify
+    if: needs.classify.outputs.linux-integration == 'true'
+    runs-on: ubuntu-24.04
+    # The cold x64 compiler took 27 minutes to prepare. Each check also
+    # needs time to build and run its own guest with that compiler.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [graphs, recovery, hot-loops]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Prepare the compiler
+        uses: ./.github/actions/prepare
+        with:
+          save: "true"
+          trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
+
+      - name: Check the x86-64 compiler target
+        run: test "$(sh scripts/stage0-runtime --host)" = x86_64-unknown-linux-gnu
+
+      - name: Run the x86-64 encoder and graph differentials
+        if: matrix.check == 'graphs'
+        run: |
+          ./bin/nupp test pegraphemittest --fresh
+          ./bin/nupp test --jobs=1 --fresh \
+            --case=pegraphstagetest/test_x64_encoding \
+            --case=pegraphstagetest/test_x64_scalar_abi \
+            --case=pegraphstagetest/test_x64_relocation \
+            --case=pegraphstagetest/test_x64_arena_return \
+            --case=pegraphstagetest/test_the_emitted_interpreter_agrees_with_the_shipped_handlers \
+            --case=pegraphstagetest/aFunctionCanExitAtEveryInstructionBoundary \
+            --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice
+
+      - name: Run x86-64 guest publication and recovery
+        if: matrix.check == 'recovery'
+        run: |
+          ./bin/nupp test --jobs=1 --fresh \
+            --case=pepublishtest/anX64GuestRunsACheckedProgram \
+            --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
+            --case=pepublishtest/anX64TierUpRequestPublishesItsCode
+
+      - name: Run x86-64 checked hot loops
+        if: matrix.check == 'hot-loops'
+        run: ./bin/nupp test --jobs=1 --fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
+
   # The differential with no skip list (pecappeddifferentialtest): each
   # chunk and module instance against its recorded answer, and each
   # generated program through the graph stage and the interpreter. A PR or
@@ -1393,6 +1439,18 @@ jobs:
           && contains(needs.classify.outputs.selection, '"measurement"')
         shell: bash
         run: ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=measurement
+
+      - name: Run the Windows x64 checked guest tier
+        if: >-
+          matrix.kind == 'gates' && runner.os == 'Windows'
+          && contains(needs.classify.outputs.selection, '"measurement"')
+        shell: bash
+        run: |
+          bridge=$(sh scripts/core-bridge)
+          export NUPP_CORE_BRIDGE="$(cygpath -m "$bridge/nupp-core.exe")"
+          ./bin/nupp test --jobs=1 --fresh \
+            --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
+            --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
 
       # The Nupp-authored interpreter core: the handler sources lowered to CLIF,
       # compiled into an object by the glue, and the runtime's native contract
@@ -2121,6 +2179,7 @@ jobs:
       - build-macos
       - build-windows
       - fast-checks
+      - owned-backend-linux-x64
       - integration-linux
       - integration-macos
       - integration-windows
