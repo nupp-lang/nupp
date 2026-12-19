@@ -3,6 +3,7 @@
 set -euo pipefail
 
 results=build/ci-record
+scripts="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$results"
 record="$results/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
 inputs=$(mktemp -d)
@@ -21,7 +22,7 @@ read_api "$inputs/run" '{}' "$run_path"
 read_api "$inputs/jobs" '[]' --paginate --slurp "$run_path/attempts/$GITHUB_RUN_ATTEMPT/jobs"
 
 # Read API responses from files so a matrix listing can exceed the command-line limit.
-jq -nSe --slurpfile run "$inputs/run" --slurpfile pages "$inputs/jobs" \
-  --argjson selection "${SELECTION:-null}" -f "$(dirname "$0")/record-required-run.jq" > "$inputs/record"
+jq -nSe -L "$scripts" --slurpfile run "$inputs/run" --slurpfile pages "$inputs/jobs" \
+  --argjson selection "${SELECTION:-null}" -f "$scripts/record-required-run.jq" > "$inputs/record"
 mv "$inputs/record" "$record"
 jq '{revision, event, queueSeconds, executionSeconds, criticalJob, runnerMinutes, conclusion}' "$record"

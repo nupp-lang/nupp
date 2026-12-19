@@ -1,17 +1,7 @@
-def epoch:
-  if . == null or . == "" then null else fromdateiso8601 end;
+include "ci-time";
 
 def tenth:
-  . as $value
-  | (. * 10) as $scaled
-  | ($scaled | floor) as $below
-  | if $scaled == $below + 0.5 then
-      # Preserve the previous rounding at decimal boundaries. The fused
-      # operation retains which side of the boundary the input was on.
-      fma($value; 10; -$scaled) as $residual
-      | if $residual > 0 or ($residual == 0 and $below % 2 != 0)
-        then ($below + 1) / 10 else $below / 10 end
-    else ($scaled | round) / 10 end;
+  decimal(10);
 
 def utc:
   floor as $second

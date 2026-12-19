@@ -48,3 +48,29 @@ bash "$driver" delta "$root/absent.json" "$root/invalid.json" "$root/cleaned.jso
 jq -e '.suites == {valid: 2} and .cases == {}' "$root/cleaned.json" > /dev/null
 bash "$driver" delta "$windows" "$windows" "$root/unchanged.json"
 [[ ! -e $root/unchanged.json ]]
+
+write "$root/jobs.json" '{"name":"exactly ten","started_at":"2026-01-01T00:00:00Z","completed_at":"2026-01-01T00:10:00Z"}'
+printf '%s\n' '{"name":"long check","started_at":"2026-01-01T00:00:00Z","completed_at":"2026-01-01T00:15:30Z"}' \
+  '{"name":"quarter minute","started_at":"2026-01-01T00:00:00Z","completed_at":"2026-01-01T00:14:15Z"}' \
+  '{"name":"skipped","started_at":"2026-01-01T00:00:00Z","completed_at":"2026-01-01T00:50:00Z","conclusion":"skipped"}' \
+  '{"name":"unfinished","started_at":"2026-01-01T00:00:00Z"}' >> "$root/jobs.json"
+write "$first/suite-timings-1-other/Windows-ARM64.json" '{"cases":{"shell":{"compile":63000,"exactlyMinute":60000}}}'
+write "$first/suite-timings-2-other/Windows-ARM64.json" '{"cases":{"shell":{"compile":82000}}}'
+write "$first/suite-timings-2-other/Windows-X64.json" '{"cases":{"shell":{"compile":66000}}}'
+bash "$driver" summary "$first" "$root/jobs.json" > "$root/summary"
+diff -u <(cat <<'SUMMARY'
+### Jobs over 10 minutes
+
+- 15.5 min: long check
+- 14.2 min: quarter minute
+
+### Test cases over 60 seconds
+
+- 82 s: shell/compile (Windows-ARM64)
+- 66 s: shell/compile (Windows-X64)
+SUMMARY
+) "$root/summary"
+
+: > "$root/jobs.json"
+bash "$driver" summary "$root/absent" "$root/jobs.json" > "$root/summary"
+diff -u <(printf '### Jobs over 10 minutes\n\nNone.\n\n### Test cases over 60 seconds\n\nNone.\n') "$root/summary"

@@ -70,11 +70,60 @@ merge() {
   done
 }
 
+slow_jobs() {
+  jq -brs -L "$scripts" '
+    include "ci-time";
+    map(select(.started_at and .completed_at and .conclusion != "skipped")
+      | [(((.completed_at | epoch) - (.started_at | epoch)) / 60), .name]
+      | select(.[0] > 10)) | sort | reverse[] | .[0] |= decimal(10) | @tsv
+  ' "$1"
+}
+
+slow_cases() (
+  shopt -s nullglob
+  local paths=("$1"/suite-timings-*/*.json)
+  if (( ${#paths[@]} )); then
+    jq -brn -L "$scripts" '
+      include "ci-time";
+      [inputs
+        | (input_filename | split("/") | last | rtrimstr(".json")) as $platform
+        | (.cases // {}) | to_entries[] | .key as $suite
+        | .value | to_entries[] | select(.value > 60000)
+        | [.value / 1000, $platform, "\($suite)/\(.key)"]]
+      | group_by([.[1], .[2]]) | map(max_by(.[0])) | sort | reverse[] | .[0] |= decimal(1) | @tsv
+    ' "${paths[@]}"
+  fi
+)
+
+summary() {
+  local jobs cases minutes seconds platform name
+  jobs=$(slow_jobs "$2")
+  cases=$(slow_cases "$1")
+  printf '### Jobs over 10 minutes\n\n'
+  if [[ -z $jobs ]]; then
+    printf 'None.\n'
+  else
+    while IFS=$'\t' read -r minutes name; do
+      LC_ALL=C printf -- '- %.1f min: %s\n' "$minutes" "$name"
+    done <<< "$jobs"
+  fi
+
+  printf '\n### Test cases over 60 seconds\n\n'
+  if [[ -z $cases ]]; then
+    printf 'None.\n'
+  else
+    while IFS=$'\t' read -r seconds platform name; do
+      LC_ALL=C printf -- '- %.0f s: %s (%s)\n' "$seconds" "$name" "$platform"
+    done <<< "$cases"
+  fi
+}
+
 case "${1:-}:$#" in
   delta:4) delta "$2" "$3" "$4" ;;
   merge:3) merge "$2" "$3" ;;
+  summary:3) summary "$2" "$3" ;;
   *)
-    printf 'usage: %s delta SNAPSHOT SHARD OUTPUT | merge HISTORY SHARDS\n' "$0" >&2
+    printf 'usage: %s delta SNAPSHOT SHARD OUTPUT | merge HISTORY SHARDS | summary SHARDS JOBS\n' "$0" >&2
     exit 2
     ;;
 esac
