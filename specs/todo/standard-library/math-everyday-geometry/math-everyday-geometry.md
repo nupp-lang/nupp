@@ -381,7 +381,7 @@ report the measurements.
 - [ ] `geometry-correctness` Verify independent geometry behavior (**PARALLEL**) (**PHASE**)
   - [x] `geometry-reference-cases` Add independent numerical reference cases
     - Analytic cases and independent reference calculations cover multiplication, inversion, rotation, composition, projection and transformed bounds. Exact operations meet their bit contracts and approximate ones meet named error bounds.
-  - [ ] `geometry-edge-cases` Test floating-point and geometric edge cases
+  - [x] `geometry-edge-cases` Test floating-point and geometric edge cases
     - Tests cover zeros, subnormals, extreme magnitudes, non-finite inputs, signed zero, singular/ill-conditioned matrices, quaternion antipodes and failure atomicity.
   - [ ] `geometry-tecs` Match the Tecs conventions
     - [ ] `geometry-tecs-adapter` Preserve existing Tecs conventions in a small adapter before any broad port.
