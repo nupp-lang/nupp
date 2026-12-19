@@ -38,7 +38,7 @@ env -u NUPP_LUAROCKS ./bin/nupp test --fresh \
 
 | Invocation | Live driver or assertion |
 | --- | --- |
-| [Compiler workflow](../../../.github/workflows/compiler.yml) timing jobs | `merge-suite-timings.py` and the companion `test-merge-suite-timings.py`. Inline Python summarizes timing artifacts and creates a fresh cache key. |
+| [Compiler workflow](../../../.github/workflows/compiler.yml) timing and cache jobs | Inline Python summarizes timing artifacts and creates a fresh cache key. |
 | Compiler workflow toolchain checks | `test-restore-pr-compiler.py` covers the compiler artifact handoff. |
 | Compiler workflow measurement leg | `summarize-build-trace.py` reports the collected build trace. |
 | [Prepare compiler action](../../../.github/actions/prepare/action.yml) | `restore-pr-compiler.py` validates and restores the build before a native test can run. |
@@ -54,6 +54,8 @@ The same Nupp suite checks the merge-group trigger used by the LuaJIT
 [lens gate preflight](../../../.github/scripts/test-lens-gate.lua) and replays
 the Bash [ancestor cache key](../../../.github/scripts/test-trunk-compiler-keys.sh)
 and [queue artifact](../../../.github/scripts/test-restore-queue-artifact.sh) fixtures.
+The [suite timing driver](../../../.github/scripts/merge-suite-timings.sh)
+uses Bash and jq and carries both Windows x64 and Windows ARM64 history.
 
 The compiler workflow, prepare action, and Windows GPU entry point are under
 active change in [the Windows ARM64 CI PR](https://github.com/nupp-lang/nupp/pull/928).

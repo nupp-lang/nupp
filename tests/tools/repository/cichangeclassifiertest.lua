@@ -45,6 +45,12 @@ function M.queueRestoreRequiresTheCurrentCompilerOrIdenticalProofInputs()
     end
 end
 
+function M.suiteTimingDeltasPreserveBothWindowsPlatformHistories()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-merge-suite-timings.sh"), 0)
+    end
+end
+
 local function classifier()
     return dofile(".github/scripts/classify-changes.lua")
 end

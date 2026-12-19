@@ -483,7 +483,7 @@ jobs:
       - name: Validate selected-job aggregation
         run: |
           bash .github/scripts/test-required-ci.sh
-          python3 .github/scripts/test-merge-suite-timings.py
+          bash .github/scripts/test-merge-suite-timings.sh
           bash .github/scripts/test-trunk-compiler-keys.sh
           python3 .github/scripts/test-restore-pr-compiler.py
           bash .github/scripts/test-restore-queue-artifact.sh
@@ -1746,7 +1746,7 @@ jobs:
         if: ${{ !cancelled() && matrix.kind != 'core' }}
         shell: bash
         run: |
-          python .github/scripts/merge-suite-timings.py delta \
+          bash .github/scripts/merge-suite-timings.sh delta \
             "build/ci-timings/$RUNNER_OS-$RUNNER_ARCH.json" \
             build/test-runner/.nupp-test-times.json "build/timing-delta/$RUNNER_OS-$RUNNER_ARCH.json"
 
@@ -2252,7 +2252,7 @@ jobs:
           if [ "${{ steps.latest-suite-history.outputs.cache-matched-key }}" = "" ] && [ -d "$baseline" ]; then
             cp "$baseline/"*.json build/ci-timings/
           fi
-          python3 .github/scripts/merge-suite-timings.py merge build/ci-timings build/timing-artifacts
+          bash .github/scripts/merge-suite-timings.sh merge build/ci-timings build/timing-artifacts
           echo "merged=true" >> "$GITHUB_OUTPUT"
 
       # The bar is every job at ten minutes or less, and a job's time is its
