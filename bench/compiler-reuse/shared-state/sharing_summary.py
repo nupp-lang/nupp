@@ -34,6 +34,10 @@ def summarize_single(rows, work, scenario):
         # Footprint every 50 revisions: the first and last tenth say whether
         # retention keeps growing.
         entry["footprintKiB"] = [[r["revision"], r["footprintKiB"]] for r in footprints]
+        session = next((r for r in reversed(mine) if r.get("kind") == "session"), {})
+        for field in ("quiescentFootprintKiB", "postEvictionFootprintKiB", "evictionMs", "evictionRecoveryMs"):
+            if field in session:
+                entry[field] = session[field]
         return entry
     attempts = [r for r in mine if r.get("kind") == "cycle"]
     cycles = [r for r in attempts if not r["warmup"]]

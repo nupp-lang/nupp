@@ -525,6 +525,17 @@ class Server:
         first, last = window[0], window[-1]
         return (last["cpu"] - first["cpu"]) * 1000 / (last["at"] - first["at"]) * 100
 
+    def evict(self):
+        start = time.monotonic()
+        staged = self.stop.with_suffix(".request")
+        staged.write_text("evict")
+        staged.replace(self.stop)
+        while self.stop.exists():
+            assert self.process.poll() is None, "server stopped before eviction"
+            assert time.monotonic() - start < 600, "server did not acknowledge eviction"
+            time.sleep(0.05)
+        return (time.monotonic() - start) * 1000
+
     def close(self):
         self.stop.write_text("")
         _, stderr = self.process.communicate(timeout=600)
@@ -831,7 +842,7 @@ def stress_session(samples, work, base, texts, path, identity, out, label, sessi
     for revision in range(1, config["stressRevisions"] + 1):
         start = time.monotonic()
         path.write_text(texts[revision % 2])
-        client.request("textDocument/diagnostic", {"textDocument": document})
+        diagnostics = client.request("textDocument/diagnostic", {"textDocument": document})["items"]
         if revision % 10 == 0:
             client.request("textDocument/references", {"textDocument": document, "position": position})
             client.request("nupp/artifact", {"textDocument": document, "kind": "bytecode"})
@@ -851,6 +862,13 @@ def stress_session(samples, work, base, texts, path, identity, out, label, sessi
     client.sock.close()
     time.sleep(5)
     session["quiescentFootprintKiB"], session["peakFootprintKiB"] = footprint(server.pid)
+    session["evictionMs"] = server.evict()
+    session["postEvictionFootprintKiB"], _ = footprint(server.pid)
+    start = time.monotonic()
+    client = server.connect("lines", identity)
+    assert client.request("textDocument/diagnostic", {"textDocument": document})["items"] == diagnostics
+    session["evictionRecoveryMs"] = (time.monotonic() - start) * 1000
+    client.sock.close()
     usage_ = server.close()
     session.update(serverCpu=usage_["cpu"], serverRss=usage_["rss"])
 
