@@ -86,15 +86,19 @@ declarations when their signatures are explicit and their bindings do not
 change. Reassignment, competing bindings, and reads before publication prevent
 that conversion.
 
-For repository migrations, build the compiler once and run the same refactor
-across files. The script previews by default; `--write` applies eligible edits
-and reports files that need review:
+For repository migrations, run the same refactor from the repository root.
+The script previews edits and reports files that need review. Pass `--write`
+to apply the edits.
 
 ```bash
-./bin/nupp build --target compiler
-luajit scripts/module-exports.lua src/example.nupp
-luajit scripts/module-exports.lua --write src/example.nupp
+./bin/nupp run scripts/module-exports.lua src/example.nupp
+./bin/nupp run scripts/module-exports.lua --write src/example.nupp
 ```
+
+Pass `--record-namespace` only after checking that callers use the exported
+record solely as a namespace. The refactor checks the record body and its
+uses within the file. Callers that construct the record or rely on the
+record declaration itself need the original export.
 
 ## Lifecycle and framing
 

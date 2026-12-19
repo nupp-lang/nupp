@@ -5,8 +5,8 @@ local check = require("helpers.fragment")
 local program = require("program")
 local M = {}
 
-local function convert(source)
-    local result = refactor.plan(source)
+local function convert(source, recordNamespace)
+    local result = refactor.plan(source, recordNamespace)
     assert(result.source, result.reason)
     test.eq(#parser.parse(result.source).errors, 0)
     return result.source
@@ -162,6 +162,76 @@ export = api
     )
     test.matches(result, "export function api%(%)")
     test.matches(result, "return api%(%)")
+end
+
+function M.auditedRecordNamespacePreservesThePublicConstructor()
+    local source = [=[module sample
+record api.Point
+    x: integer
+end
+local record api
+    answer: integer
+    make: function(): api.Point
+    sameType: function(): boolean
+end
+api.answer = 42
+function api.make(): api.Point
+    return api.Point(x = api.answer)
+end
+function api.sameType(): boolean
+    local instance: api.Point = api.make()
+    local metatable = getmetatable(instance)
+    return metatable ~= nil and metatable == getmetatable(api.Point(x = 0))
+end
+export = api
+]=]
+    test.eq(refactor.plan(source).reason, "exported record needs a caller identity audit")
+    local converted = convert(source, true)
+    test.matches(converted, "export const answer: integer = 42")
+    test.matches(converted, "export record Point")
+    test.matches(converted, "export function make%(%)%: Point")
+    local saved = package.loaded.sample
+    for _, text in ipairs({source, converted}) do
+        local parsed = parser.parse(text, "sample.nupp")
+        local diagnostics = check.check(parsed, "sample.nupp")
+        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+        local module = program.run(parsed, "sample", "sample.nupp")
+        test.eq(module.make().x, 42)
+        test.eq(module.sameType(), true)
+    end
+    package.loaded.sample = saved
+end
+
+function M.recordNamespaceRefusesBehaviorAndEscapingIdentity()
+    local fixtures = {
+        {"answer: integer = 1", "", "exported record has behavior beyond named namespace fields"},
+        {"answer: integer", "local saved = api", "module value escapes or has a computed member"},
+        {"answer: integer\n    optional: integer?", "", "record namespace field has no separate declaration: optional"},
+        {"-- Describe the field.\n    answer: integer", "", "record namespace has field comments to preserve"},
+    }
+    for _, fixture in ipairs(fixtures) do
+        local source = "module sample\nlocal record api\n    " .. fixture[
+            1
+        ] .. "\nend\napi.answer = 42\n" .. fixture[2] .. "\nexport = api\n"
+        local result = refactor.plan(source, true)
+        test.eq(result.edits, nil)
+        test.eq(result.reason, fixture[3])
+    end
+end
+
+function M.identifiesNestedGenericBindingCollision()
+    local source = [=[module sample
+local api = {}
+function api.item(): integer return 42 end
+function api.invoke(): integer
+    local function call<item>(value: item): item return value end
+    return call(api.item())
+end
+export = api
+]=]
+    local result = refactor.plan(source)
+    test.eq(result.edits, nil)
+    test.eq(result.reason, "local binding would collide: item")
 end
 
 function M.convertedExportsExecuteWithRecursionAndTypeMethods()
