@@ -1,4 +1,4 @@
-name: Check native x86-64 publication in isolation
+name: Compare existing URI checks on both x86-64 runtimes
 
 on:
   workflow_dispatch:
@@ -9,13 +9,11 @@ permissions:
 
 env:
   NUPP_CORE_AUTO_REBUILD: "0"
-  NUPP_CORE_BUILD_JOBS: "2"
-  NUPP_NATIVE_JOBS: "2"
 
 jobs:
-  publication:
+  uri:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v5
         with:
@@ -23,29 +21,50 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: owned-x64-package-ubuntu-24.04
-          path: build/owned-receipts
+          path: build/uri-receipts/owned
           github-token: ${{ github.token }}
           run-id: "50512206535"
-      - name: Verify and install the native package
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nupp-compiler-v1-nupp-corecli-v3-Linux-X64-*-x86_64-unknown-linux-gnu-ubuntu24-
+          path: build/uri-receipts/generated-c
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          run-id: "50507576417"
+      - name: Verify the runtime inputs and run the same URI cases
+        shell: bash
         run: |
           set -euo pipefail
-          mkdir -p build/owned-x64
-          tar -xf build/owned-receipts/package.tar -C build/owned-x64
-          sha256sum -c build/owned-receipts/package-digests.txt
-          stage="$PWD/build/owned-x64"
-          generation=$(sh scripts/core-cli install "$stage/runtime" "$stage/compiler.bundle")
-          cmp "$stage/catalog-facts" "$generation/catalog-facts"
-      - name: Recheck the publication case without other tests
-        run: |
-          set -euo pipefail
-          ./bin/nupp test --internal-runner --scope=all --fresh --jobs=1 --json \
-            --case=pepublishtest/anX64TierUpRequestPublishesItsCode \
-            | tee build/owned-receipts/publication.json
+          mkdir -p build/owned-x64 build/generated-c
+          tar -xf build/uri-receipts/owned/package.tar -C build/owned-x64
+          sha256sum -c build/uri-receipts/owned/package-digests.txt
+          tar -xf build/uri-receipts/generated-c/core-cli.tar -C build/generated-c
+          owned="$PWD/build/owned-x64"
+          baseline="$PWD/build/generated-c/core-cli"
+          baseline="$baseline/$(cat "$baseline/current")"
+          printf '%s  %s\n' d55f094626541c4a6b796b548a876b78acf2818267b8d0c755d4e5417a26cc6e "$baseline/runtime" | sha256sum -c -
+          cmp "$baseline/catalog-facts" "$owned/catalog-facts"
+          output="$PWD/build/uri-receipts"
+          node --version | tee "$output/node-version.txt"
+          for route in generated-c owned; do
+            executor="$baseline"
+            if [ "$route" = owned ]; then executor="$owned"; fi
+            installed=$(sh scripts/core-cli install "$executor/runtime" "$owned/compiler.bundle")
+            cmp "$installed/catalog-facts" "$owned/catalog-facts"
+            status=0
+            NUPP_CACHE_DIR="$output/cache-$route" ./bin/nupp test --fresh --jobs=1 --json \
+              --case=uritest/seededCorpusAgreesAcrossProviders \
+              --case=uritest/seededReferencesResolveAsTheHostDoes > "$output/$route.json" || status=$?
+            printf '%s\n' "$status" > "$output/$route.status"
+            jq -e '.total == 2 and (.tests | length) == 2' "$output/$route.json"
+            jq '[.tests[] | {id,status,failure}]' "$output/$route.json"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: owned-x64-publication-isolated
+          name: x64-uri-runtime-comparison
           path: |
-            build/owned-receipts/publication.json
-            build/owned-receipts/package-digests.txt
+            build/uri-receipts/*.json
+            build/uri-receipts/*.status
+            build/uri-receipts/node-version.txt
           retention-days: 7
