@@ -134,8 +134,8 @@ converting a module.
 - `src/nupp/compiler/check/init.nupp` — remaining.
 - `src/nupp/compiler/check/receiverintrinsics.nupp` — remaining.
 - `src/nupp/compiler/check/surfaces.nupp` — remaining.
-- `src/nupp/compiler/cinterop/cdecl.nupp` — remaining.
-- `src/nupp/compiler/cinterop/model.nupp` — remaining.
+- `src/nupp/compiler/cinterop/cdecl.nupp` — retained, true alias. C header importers use the same model table extended with declaration operations. Protected by `cdecltest.declarationFunctionsExtendTheModelTableInPlace`.
+- `src/nupp/compiler/cinterop/model.nupp` — retained, mutable value. `nupp.compiler.cinterop.cdecl` installs its declaration operations into this exact table. Protected by `cdecltest.declarationFunctionsExtendTheModelTableInPlace`.
 - `src/nupp/compiler/comptime/materialize/codec.nupp` — remaining.
 - `src/nupp/compiler/constructors.nupp` — remaining.
 - `src/nupp/compiler/hash.nupp` — remaining.
@@ -161,7 +161,7 @@ converting a module.
 - `src/nupp/compiler/s0/reader.nupp` — remaining.
 - `src/nupp/compiler/s0/select.nupp` — remaining.
 - `src/nupp/compiler/shellsyntax.nupp` — remaining.
-- `src/nupp/compiler/stable.nupp` — remaining.
+- `src/nupp/compiler/stable.nupp` — retained, callable value. Checker and build caches invoke the memoization formatter directly. Protected by `cachestamptest.stableTextDoesNotDependOnCollidingKeyInsertionOrder`.
 - `src/nupp/compiler/syntax/cst.nupp` — remaining.
 - `src/nupp/compiler/syntax/docsyntax.nupp` — remaining.
 - `src/nupp/compiler/syntax/filedirectives.nupp` — remaining.
@@ -214,7 +214,7 @@ converting a module.
 - `src/nupp/runtime/provider/digest.nupp` — retained, dynamic registry. The digest facade retains the provider and its canonical algorithm descriptors across operations. Protected by `digestprovidertest.builtinDigestProviderRetainsCanonicalDescriptors`.
 - `src/nupp/runtime/provider/lunajson.nupp` — remaining.
 - `src/nupp/runtime/provider/mac.nupp` — retained, dynamic registry. The MAC facade retains the keyed provider catalog across operations. Protected by `digestprovidertest.checksumAndMacRetainCatalogsDuringOperations`.
-- `src/nupp/runtime/provider/nativecompression.nupp` — remaining.
+- `src/nupp/runtime/provider/nativecompression.nupp` — retained, dynamic registry. The compression facade resolves and retains the catalog of native format instances. Protected by `compressionprovidertest.targetBindingRetainsCatalogWithoutDiscovery`.
 - `src/nupp/runtime/provider/nativecrc.nupp` — retained, true alias. The native CRC facility receives the exact selected C symbol namespace. Protected by `providerconformancetest.directAliasesKeepTheProviderObject`.
 - `src/nupp/runtime/provider/nativegpu.nupp` — remaining.
 - `src/nupp/runtime/provider/nativehost.nupp` — remaining.

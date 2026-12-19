@@ -3,6 +3,12 @@ local cdecl = require("nupp.compiler.cinterop.cdecl")
 
 local M = {}
 
+function M.declarationFunctionsExtendTheModelTableInPlace()
+    local model = require("nupp.compiler.cinterop.model")
+    assert(rawequal(model, cdecl))
+    assert(type(model.inspect) == "function")
+end
+
 function M.inspectionReturnsNeutralDeclarations()
     local parsed, err = cdecl.inspect(
         table.concat(
