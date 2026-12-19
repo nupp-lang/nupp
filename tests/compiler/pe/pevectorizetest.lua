@@ -129,7 +129,12 @@ end
 -- `g` through the pass alone, every block held to reading only its own
 -- values: how many loops the pass took.
 local function vectorized(g)
-    local report = graphstage.optimize(g, {pipeline = {{name = "vectorize", passes = {"vectorize"}}}, check = true})
+    local report = graphstage.optimize(g, {
+        pipeline = {{name = "vectorize", passes = {"vectorize"}}},
+        check = true,
+        machine = graphstage.MACHINE
+    })
+
     return report.passes.vectorize.changes
 end
 

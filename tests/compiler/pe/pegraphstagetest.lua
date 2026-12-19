@@ -177,6 +177,7 @@ local function composed(s, program, options, timed, entry)
         exitAt = program.exitAt,
         effects = s.effects,
         context = {[TEMPLATES] = 0},
+        machine = harness.target(s, "whole").machine,
     }
     for k, v in pairs(options or {}) do
         with[k] = v
@@ -251,6 +252,9 @@ function M.test_generated_programs_agree_with_the_interpreter()
     local generated = harness.generate(GRAPH_STAGE.seed, FULL and GRAPH_STAGE.fullCount or GRAPH_STAGE.count)
     for _, set in ipairs(GRAPH_STAGE.sets) do
         agree(s, cases.programsOf(set, generated), set.options, set.label)
+    end
+    if harness.arm64() then
+        agree(s, generated, {disabled = {vectorize = true}}, "generated programs with vectorization disabled")
     end
     local exits = {}
     for _, p in ipairs(generated) do
@@ -994,6 +998,9 @@ function M.test_sums_of_an_array_are_vectorized()
     test((operations(g, "NativeVLoad") > 0) == not without, "the pass takes the loop unless it is left out")
     g = composed(s, programs[#programs], {speculate = true, disabled = {vectorize = true}})
     test(operations(g, "NativeVLoad") == 0, "left out, the pass leaves the loop scalar")
+    local scalar, report = composed(s, programs[#programs], {speculate = true, machine = graphstage.X86_64})
+    test.eq(report.passes.vectorize, nil, "the pass is skipped for x86-64")
+    test.eq(operations(scalar, "NativeVLoad"), 0, "x86-64 receives the scalar loop")
 end
 
 -- `NUPP_PE_DISASSEMBLE=1` writes the `sum` loop (or `NUPP_PE_LOOP`), speculating, as
