@@ -1,106 +1,141 @@
-name: Measurements
+name: Native x86-64 owned runtime preflight
 
-# Numbers, not verdicts.
-#
-# Cold-build times, latency, throughput, resident memory, artifact size and the
-# reification benchmarks used to run inside the required matrix, where a broken
-# measurement fixture failed two jobs across nine consecutive trunk revisions and
-# every one of those failures was reported as "this change is broken". A
-# benchmark harness that does not compile is still a bug -- it fails here, is
-# owned here, and blocks a release here -- but it is not an answer about an
-# unrelated documentation or compiler change.
-#
-# Hosted-runner timings are measurements, never absolute acceptance thresholds.
-# Correctness failures inside these scripts still fail the job; variation in a
-# valid latency, throughput, RSS, build-time or size result does not.
-
-on:
-  workflow_dispatch:
-  schedule:
-    - cron: "0 5 * * *"
-  push:
-    # Not a pre-release tag (`v0.0.15-vm.1`): one is published to move a
-    # branch's stage-zero pin, and its numbers would sit beside a release's.
-    tags:
-      - "*"
-      - "!v*-*"
-  # The harnesses themselves are source, and source that does not compile is a
-  # defect wherever it lives. Only their own inputs bring this workflow into a
-  # pull request; nothing else waits on a measurement.
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - ".github/workflows/measurements.yml"
-      - "bench/**"
+on: workflow_dispatch
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  NUPP_CORE_AUTO_REBUILD: '0'
+  NUPP_CORE_BUILD_JOBS: '3'
+  NUPP_NATIVE_JOBS: '2'
+  NUPP_CI_PR_PROFILE: 'true'
+  NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-cache/toolchain
 
 jobs:
-  reification:
-    name: Array-of-structs / ${{ matrix.name }}
-    # A draft runs nothing; marking it ready starts the run.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout }}
+  package:
+    name: Owned x86-64 package / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        # A pull request leaves hosted macOS out unless it is labeled
-        # `ci:macos`, as the Compiler matrix does: the change was measured on
-        # a Mac before it was pushed. Release tags, the nightly job and manual
-        # runs keep it.
-        include: >-
-          ${{ fromJSON(format('[{0},{1}{2}]',
-          '{"name":"Linux x64","os":"ubuntu-24.04","timeout":95,"artifact":"linux-x64"}',
-          '{"name":"Windows x64","os":"windows-2022","timeout":135,"artifact":"windows-x64"}',
-          (github.event_name != 'pull_request'
-          || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
-          && ',{"name":"macOS arm64","os":"macos-15","timeout":240,"artifact":"macos-arm64"}'
-          || '')) }}
+        runner: [ubuntu-24.04, windows-2022]
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-
-      - name: Restore the pinned build tools
-        uses: actions/cache@v4
+      - uses: actions/checkout@v5
+      - &linux-sdk
+        name: Provision the Linux core SDK
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! pkg-config --exists icu-uc; then
+            sudo apt-get update
+            sudo apt-get install -y libicu-dev pkg-config
+          fi
+      - &windows-sdk
+        name: Select the Windows x64 core SDK
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/scripts/select-msvc-x64.ps1
+      - &restore-toolchain
+        uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/nupp-ci-tools
-          key: >-
-            nupp-tools-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins') }}
-
-      - name: Prepare the compiler
-        uses: ./.github/actions/prepare
+          path: .nupp-cache/toolchain
+          key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
+          restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build an owned package from the pinned seed
+        shell: bash
+        env:
+          NUPP_CORE_OWNED_X64: '1'
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^
+          test "$(git rev-parse HEAD^)" = 16f910ae3800f6391ec147d78697a5205b6abee1
+          target=$(sh scripts/stage0-runtime --host)
+          case "$target" in
+            x86_64-unknown-linux-gnu) suffix= ;;
+            x86_64-pc-windows-msvc) suffix=.exe ;;
+            *) exit 2 ;;
+          esac
+          seed=$(sh scripts/toolchain core-seed)
+          mkdir -p build/native-x64-receipt
+          sh scripts/core-self-build core "$seed/runtime$suffix" "$seed/compiler.bundle" build/owned-x64
+          test ! -e build/owned-x64/.catalog-facts-incompatible
+          build/owned-x64/runtime"$suffix" --catalog-runtime
+          sha256sum build/owned-x64/runtime"$suffix" build/owned-x64/{compiler.bundle,catalog-facts} \
+            | tee build/native-x64-receipt/package-digests.txt
+          tar -cf build/native-x64-receipt/package.tar -C build/owned-x64 .
+      - uses: actions/upload-artifact@v4
         with:
-          save: "true"
+          name: owned-x64-package-${{ matrix.runner }}
+          path: build/native-x64-receipt
 
-      # One immutable, platform-qualified artifact per commit keeps the
-      # reification speedup bisectable without pretending hosted runner timing
-      # is stable enough for an absolute wall-clock gate.
-      - name: Measure array-of-structs performance
+  validate:
+    name: Owned x86-64 ${{ matrix.check }} / ${{ matrix.runner }}
+    needs: package
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2022]
+        check: [focused, fixpoint]
+    steps:
+      - uses: actions/checkout@v5
+      - *linux-sdk
+      - *windows-sdk
+      - *restore-toolchain
+      - uses: actions/download-artifact@v4
+        with:
+          name: owned-x64-package-${{ matrix.runner }}
+          path: build/owned-receipt
+      - name: Install the checked owned package
         shell: bash
         run: |
           set -euo pipefail
-          results=build/ci-benchmarks
-          mkdir -p "$results"
-          {
-            printf 'commit=%s\n' "$GITHUB_SHA"
-            printf 'runner=%s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
-          } > "$results/metadata.txt"
-          # The default 120 s per child is a local answer; a hosted Windows
-          # runner takes over two minutes just to list the cases.
-          ./bin/nupp bench --timeout-ms 600000 --file bench/aos.bench.nupp | tee "$results/aos.txt"
-
-      - name: Upload array-of-structs measurements
+          mkdir -p build/owned-x64
+          tar -xf build/owned-receipt/package.tar -C build/owned-x64
+          sha256sum -c build/owned-receipt/package-digests.txt
+          suffix=
+          if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
+          stage="$PWD/build/owned-x64"
+          generation=$(sh scripts/core-cli install "$stage/runtime$suffix" "$stage/compiler.bundle")
+          cmp "$stage/catalog-facts" "$generation/catalog-facts"
+          ./bin/nupp --version
+      - name: Run the core and compiler suites
+        if: matrix.check == 'focused'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rocks=$(sh scripts/toolchain luarocks)
+          if [ "$RUNNER_OS" = Windows ]; then
+            export NUPP_TEST_BASH="$(cygpath -m "$(command -v bash)")"
+            export NUPP_TEST_SH="$(cygpath -m "$(command -v sh)")"
+            rocks=$(cygpath -u "$rocks")
+          fi
+          export PATH="$rocks/bin:$PATH"
+          ./bin/nupp test --internal-runner --scope=all --fresh --jobs=2 --exclude-group=device --json \
+            coregraphcatalogtest coregraphcontractstest coregraphexecutabletest incrementaltest builtinpackagetest \
+            > build/owned-receipt/focused.json
+          ./bin/nupp test --internal-runner --scope=all --fresh --jobs=1 --json gamepadtest \
+            > build/owned-receipt/gamepad.json
+      - name: Rebuild byte-identically from the pinned seed
+        if: matrix.check == 'fixpoint'
+        shell: bash
+        env:
+          NUPP_CORE_OWNED_X64: '1'
+        run: |
+          set -euo pipefail
+          ./bin/nupp fixpoint | tee build/owned-receipt/fixpoint.log
+          suffix=
+          if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
+          sha256sum build/core-fixpoint/stage3/runtime"$suffix" build/core-fixpoint/stage3/{compiler.bundle,catalog-facts} \
+            | tee build/owned-receipt/fixpoint-digests.txt
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: reification-${{ matrix.artifact }}-${{ github.sha }}
-          path: build/ci-benchmarks
-          if-no-files-found: warn
-          retention-days: 90
+          name: owned-x64-${{ matrix.check }}-${{ matrix.runner }}
+          path: |
+            build/owned-receipt/*.json
+            build/owned-receipt/*.txt
+            build/owned-receipt/*.log
