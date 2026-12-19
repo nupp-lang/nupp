@@ -13,10 +13,15 @@ sh scripts/core-arm
 The packaged runtime accepts the same catalog bundle format as the generated-C
 runtime. macOS uses Mach-O, Linux uses ELF, and Windows uses COFF.
 
-The pinned macOS rebuild produced matching compiler bundles and catalog facts
-in stages two and three. Both compilers emitted the same assembler input and
-linked the same runtime after the bridge disabled debug paths in the URI
-conversion object.
+The pinned macOS rebuild produced byte-identical compiler bundles, executors,
+and catalog facts in stages two and three. These are the SHA-256 digests for
+the builds in the same checkout.
+
+| Output | SHA-256 |
+| --- | --- |
+| Compiler bundle | `ec87a50a73176bdea097ab5d6d4344d63b09e2e1e3239ba63f10124616d53319` |
+| Runtime | `24cac0aef8a32132647d5a1af3a6cb00dbd9066ebfc657b24a05bc4e5d69798c` |
+| Catalog facts | `1423e21a1e30d6d2ceefd474c9b384aa88ffa513752e2796a05c4bedb67388dc` |
 
 ## VM workloads
 
@@ -42,6 +47,31 @@ parity. [Timing pairs](arm64-vm-pairs.tsv)
 | `strings` | 542.44 | 1,078.62 | 1.92 | 1.75–2.51 |
 | `records` | 259.71 | 446.05 | 1.74 | 1.72–2.06 |
 | `closures` | 291.03 | 535.87 | 1.72 | 1.54–1.86 |
+
+## Cold self-build
+
+Each run starts from the same compiler bundle with a fresh project cache and
+shared cache. The measured command is `scripts/core-self-build core`, which
+emits a compiler bundle and links the selected runtime in parallel. Each run
+uses 16 compiler workers and caps native builds at four jobs. The pairs ran in
+opposite orders on the same Apple M5 Pro. Platform validation shared the host.
+
+| Pair | Runtime | Elapsed (s) | Compiler emission (s) | User CPU (s) |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Generated C | 171.37 | 151.652 | 818.83 |
+| 1 | Owned | 317.14 | 282.861 | 1,530.85 |
+| 2 | Owned | 427.40 | 383.090 | 1,719.90 |
+| 2 | Generated C | 247.32 | 226.288 | 826.94 |
+
+Each run emitted 661 modules and reused zero pieces. The four compiler bundles
+were byte-identical with SHA-256
+`b301409d09c133244faed7d9c71e2dafafac721ef29b619e8484da284ed58a2e`.
+The catalog facts also matched, and each runtime reproduced its own executable.
+
+The owned build took 1.85 and 1.73 times as long in the two pairs. The compiler
+emission step's additional time accounted for 90% and 87% of the elapsed gaps.
+That step runs the compiler on the selected executor. The increased CPU time
+also appeared in both orders, alongside the VM workload differences above.
 
 ## Hot paths
 
