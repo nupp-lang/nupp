@@ -39,6 +39,12 @@ function M.compilerCacheKeysUseOnlyTheNearestAncestorMarkers()
     end
 end
 
+function M.queueRestoreRequiresTheCurrentCompilerOrIdenticalProofInputs()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-restore-queue-artifact.sh"), 0)
+    end
+end
+
 local function classifier()
     return dofile(".github/scripts/classify-changes.lua")
 end

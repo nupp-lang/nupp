@@ -486,7 +486,7 @@ jobs:
           python3 .github/scripts/test-merge-suite-timings.py
           bash .github/scripts/test-trunk-compiler-keys.sh
           python3 .github/scripts/test-restore-pr-compiler.py
-          python3 .github/scripts/test-restore-queue-artifact.py
+          bash .github/scripts/test-restore-queue-artifact.sh
 
       - name: Validate the workflow against the classifier
         run: luajit .github/scripts/validate-ci-coverage.lua
