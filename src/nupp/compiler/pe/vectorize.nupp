@@ -2,7 +2,7 @@
 The graph stage's vectorizer (nupp.compiler.pe.graphstage, pass
 `vectorize`): a counted loop that sums a contiguous array of 64-bit
 integers, wrapping, is entered through a loop that sums it two lanes at a
-time, four vectors an iteration, and is itself left to sum what remains.
+time, and is itself left to sum what remains.
 
 The loop it takes is an innermost one of one block, or of a block that
 tests and a block that goes round, in which:
@@ -19,7 +19,7 @@ tests and a block that goes round, in which:
 Such a loop does nothing but read until it leaves, so any number of its
 first iterations may be run another way as long as it is then entered with
 the index and the sum those iterations leave. Wrapping addition may be
-done in any order, so the vector loop's four sums of two lanes each, added
+done in any order, so the vector loop's eight sums of two lanes each, added
 together, are the sum the scalar loop makes of the same words. The scalar
 loop is unchanged: it runs the rest, at least its last iteration where it
 tests after its body, and makes whatever leaves the loop. Every other loop
@@ -29,13 +29,14 @@ module nupp.compiler.pe.vectorize
 
 local graph = require("nupp.compiler.vm.graph")
 
--- The vectors an iteration of the vector loop loads, each into a sum of
--- its own, and the bytes of one. An iteration sums eight words, two a
--- vector: `ROUND_SHIFT` is the logarithm of that, `WORD_SHIFT` of a word's
--- bytes.
-const VECTORS = 4
+-- Each iteration sums 32 words over eight independent accumulators. Load
+-- four vectors at a time so the allocator never holds an entire iteration's
+-- input in registers. The shifts convert between rounds, words and bytes.
+const VECTORS = 16
+const ACCUMULATORS = 8
+const LOAD_GROUP = 4
 const VECTOR_BYTES = 16
-const ROUND_SHIFT = 3
+const ROUND_SHIFT = 5
 const WORD_SHIFT = 3
 
 -- What a loop may hold besides its one load: operations that read no
@@ -254,7 +255,7 @@ local function reduction(g: any, loop: any): any
     if kinds[indexValue] ~= "int64" or kinds[h.params[sum as integer]] ~= kinds[word] then
         return nil
     end
-    -- A vector cannot be spilled, and the vector loop holds eight beside
+    -- A vector cannot be spilled, and the vector loop holds up to twelve beside
     -- every float the loop carries: a loop that carries many is left.
     local floats: integer = 0
     for _, p in ipairs(h.params) do
@@ -385,7 +386,7 @@ local function enter(g: any, loop: any, r: any): nil
     end
 
     local sums: {string} = {}
-    for i = 1, VECTORS do
+    for i = 1, ACCUMULATORS do
         sums[i] = "int64x2"
     end
     local leading: {string} = {"voidptr", "int64"}
@@ -426,33 +427,29 @@ local function enter(g: any, loop: any, r: any): nil
     local pointer = make(g, start, "PointerOffset", {fixedIn(start, params, r.base, nil), offset}, "voidptr")
     local nothing = make(g, start, "NativeVSplat", {"0"}, "int64x2")
     local first: {integer} = {pointer, total}
-    for i = 1, VECTORS do
+    for i = 1, ACCUMULATORS do
         first[2 + i] = nothing
     end
     start.term = {kind = "jump", edges = {{target = body.id, args = listed(first, params, {total})}}, pos = 0}
     -- The vector loop: each sum and the vector at its place, the address
     -- past them, and round again while rounds are left.
-    params = carried(body, 2 + VECTORS)
-    pointer, total = body.params[1], body.params[2 + VECTORS + count + 1]
-    local loaded: {integer} = {}
-    for i = 1, VECTORS do
-        loaded[
-            i
-        ] = make(
-            g,
-            body,
-            "NativeVLoad",
-            {
-                pointer,
-                literal(g, body, (i - 1) * VECTOR_BYTES),
-                {kind = "int64x2", source = r.contract.source, width = VECTOR_BYTES, write = false}
-            },
-            "int64x2"
-        )
-    end
+    params = carried(body, 2 + ACCUMULATORS)
+    pointer, total = body.params[1], body.params[2 + ACCUMULATORS + count + 1]
     local added: {integer} = {}
-    for i = 1, VECTORS do
-        added[i] = make(g, body, "NativeVBinary", {body.params[2 + i], loaded[i], "add"}, "int64x2")
+    for i = 1, ACCUMULATORS do
+        added[i] = body.params[2 + i]
+    end
+    local loaded: {integer} = {}
+    for firstVector = 0, VECTORS - 1, LOAD_GROUP do
+        for i = 1, LOAD_GROUP do
+            local byteOffset = (firstVector + i - 1) * VECTOR_BYTES
+            local access = {kind = "int64x2", source = r.contract.source, width = VECTOR_BYTES, write = false}
+            loaded[i] = make(g, body, "NativeVLoad", {pointer, literal(g, body, byteOffset), access}, "int64x2")
+        end
+        for i = 1, LOAD_GROUP do
+            local sum = (firstVector + i - 1) % ACCUMULATORS + 1
+            added[sum] = make(g, body, "NativeVBinary", {added[sum], loaded[i], "add"}, "int64x2")
+        end
     end
     local nextPointer = make(g, body, "PointerOffset", {pointer, literal(g, body, VECTORS * VECTOR_BYTES)}, "voidptr")
     local left = make(g, body, "ISub", {body.params[2], literal(g, body, 1)}, "int64")
@@ -472,10 +469,10 @@ local function enter(g: any, loop: any, r: any): nil
     }
     -- The finish: the sums as one, its lanes as one word, added to the sum
     -- the loop was entered with, and the index past the words summed.
-    params = carried(finish, VECTORS)
-    total = finish.params[VECTORS + count + 1]
+    params = carried(finish, ACCUMULATORS)
+    total = finish.params[ACCUMULATORS + count + 1]
     local all: integer = finish.params[1]
-    for i = 2, VECTORS do
+    for i = 2, ACCUMULATORS do
         all = make(g, finish, "NativeVBinary", {all, finish.params[i], "add"}, "int64x2")
     end
     local reduced = make(g, finish, "NativeVReduceI", {all, "add"}, sumKind)

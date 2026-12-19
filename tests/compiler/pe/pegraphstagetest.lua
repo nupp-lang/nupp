@@ -1420,12 +1420,13 @@ function M.test_measure()
         for k in ipairs(kinds) do
             ns[k] = least(samples[k][i]) / ((w.iterations or ITERATIONS) * (w.elements or 1)) * 1e9
             -- A word summed takes a small part of a nanosecond.
-            row[#row + 1] = (w.elements and "%.3f" or "%.2f"):format(ns[k])
+            row[#row + 1] = (w.elements and "%.5f" or "%.2f"):format(ns[k])
         end
         row[#row + 1] = ("%.2f"):format(ns[1] / ns[4])
         row[#row + 1] = ("%.2f"):format(ns[1] / ns[7])
-        row[#row + 1] = ("%.2f"):format(ns[4] / ns[6])
-        row[#row + 1] = ("%.2f"):format(ns[7] / ns[8])
+        local ratioFormat = w.elements and "%.4f" or "%.2f"
+        row[#row + 1] = ratioFormat:format(ns[4] / ns[6])
+        row[#row + 1] = ratioFormat:format(ns[7] / ns[8])
         out[#out + 1] = "| " .. table.concat(row, " | ") .. " |"
     end
     local _, machine = harness.shellRun("sysctl -n machdep.cpu.brand_string; uname -sm")
