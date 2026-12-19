@@ -19,6 +19,9 @@ loop and their ratios, with and without speculation. The smoke test checks
 that the programs agree. Measuring with a different Clang version fails
 before writing timing results.
 
+The [linked ARM64 runtime measurements](arm64-runtime.md) cover the VM
+workloads and the runtime's reproducibility.
+
 ## Renderer equivalence
 
 The paired run used an Apple M5 Pro running macOS 26.6, Homebrew Clang
