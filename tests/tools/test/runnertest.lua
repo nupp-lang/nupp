@@ -59,6 +59,81 @@ do
     end
 end
 
+function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen()
+    local source = read(ROOT .. "/tests/run.lua")
+    local first = assert(source:find("-- The suites predate Windows support", 1, true))
+    local last = assert(source:find("local caseDefinitions", first, true))
+    local setup = assert(
+        loadstring(
+            "local _G, package, os, io, require = ...\n" .. source:sub(
+                first,
+                last - 1
+            ) .. "\nreturn runnerShell.popen, runnerShell.execute",
+            "@nupp:test-runner"
+        )
+    )
+
+    local temporary = os.tmpname()
+    os.remove(temporary)
+    local packageMock = {config = "\\", loaded = {}}
+    local processIo = {open = io.open}
+    local received
+    local closes = 0
+    local executed
+    local args = {
+        getenv = function(name)
+            return name == "NUPP_BASH" and "C:/Program Files/Git/bin/bash.exe" or nil
+        end,
+        tmpname = function()
+            return temporary
+        end,
+        remove = os.remove,
+        execute = function(command)
+            executed = command
+            return 0
+        end,
+    }
+
+    local function standardPopen(command, mode)
+        received = {command, mode}
+        return {
+            read = function()
+                return "piece report"
+            end,
+            close = function()
+                closes = closes + 1
+                return true
+            end,
+        }
+    end
+
+    local function standardIo(name)
+        test.eq(name, "nupp.runtime.standardio")
+        processIo.popen = standardPopen
+        return {popen = standardPopen}
+    end
+
+    local popen, execute = setup({}, packageMock, args, processIo, standardIo)
+    test(processIo.popen ~= standardPopen, "the test wrapper installs over the provider")
+    processIo.popen = function()
+        error("the suite's replacement is not the runner's shell")
+    end
+    args.execute = processIo.popen
+
+    local pipe = popen("printf 'piece report'", "r")
+    test.eq(read(temporary .. ".sh"), "printf 'piece report'\n")
+    test.eq(pipe:read("*a"), "piece report")
+    pipe:_drop()
+    test.eq(pipe:close(), true)
+    test.eq(closes, 1)
+    test.eq(received[1][1], "C:/Program Files/Git/bin/bash.exe")
+    test.eq(received[1][2], temporary .. ".sh")
+    test.eq(received[2], "r")
+    test.eq(io.open(temporary .. ".sh", "rb"), nil)
+    test.eq(execute("printf 'piece report'"), 0)
+    test(executed:find("C:/Program Files/Git/bin/bash.exe", 1, true))
+end
+
 -- The suite's records as data. Decoded here rather than through the runner's
 -- own codec, which only a running runner preloads.
 local function decode(text)

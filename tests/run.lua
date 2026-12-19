@@ -327,9 +327,25 @@ end
 -- otherwise hand those commands to cmd.exe even though the runner itself was
 -- launched by Git Bash. Keep one shell dialect for the tests, and keep native
 -- paths for the Windows programs those commands start.
+-- Suites can reinstall the process operations. The runner uses this table to
+-- keep the Windows shell while looking up the current operations elsewhere.
+local runnerShell = {
+    popen = function(command, mode)
+        return io.popen(command, mode)
+    end,
+    execute = function(command)
+        return os.execute(command)
+    end,
+}
 if package.config:sub(1, 1) == "\\" then
-    local rawExecute, rawPopen = os.execute, io.popen
+    -- Load the standard I/O provider before installing the test wrapper. A
+    -- standalone copy of the runner can use the LuaJIT CRT when it is absent.
     local standardIO = package.loaded["nupp.runtime.standardio"]
+    if standardIO == nil then
+        local loaded, module = pcall(require, "nupp.runtime.standardio")
+        standardIO = loaded and module or nil
+    end
+    local rawExecute, rawPopen = os.execute, io.popen
     -- The VM's and the native core's popen take an argument vector; only a
     -- copied runner on plain LuaJIT (which has `jit`) has the CRT's string.
     local nativePopen = (standardIO and rawPopen == standardIO.popen) or rawget(_G, "jit") == nil
@@ -337,7 +353,10 @@ if package.config:sub(1, 1) == "\\" then
     -- step as the empty string, which is true in Lua, so a bare `assert` let it
     -- through and every shelled-out command became `""` instead.
     local bash = os.getenv("NUPP_TEST_BASH")
-    assert(bash and bash ~= "", "NUPP_TEST_BASH must name Git Bash on Windows")
+    if not bash or bash == "" then
+        bash = os.getenv("NUPP_BASH")
+    end
+    assert(bash and bash ~= "", "NUPP_TEST_BASH or NUPP_BASH must name Git Bash on Windows")
     local nativeMarker = "__NUPP_WINDOWS_COMMAND__"
     _G.__NUPP_TEST_CMD_MARKER = nativeMarker
     _G.__NUPP_TEST_BASH = bash
@@ -385,6 +404,14 @@ if package.config:sub(1, 1) == "\\" then
         return ('"%s" "%s"'):format(bash:gsub('"', '\\"'), path:gsub('"', '\\"'))
     end
 
+    function runnerShell.execute(command)
+        local path = script(command)
+        local result = rawExecute(invocation(path))
+        os.remove(path)
+
+        return result
+    end
+
     os.execute = function(command)
         if type(command) ~= "string" then
             return rawExecute(command)
@@ -397,25 +424,11 @@ if package.config:sub(1, 1) == "\\" then
         if not usesTestShell(source) then
             return rawExecute(command)
         end
-        local path = script(command)
-        local result = rawExecute(invocation(path))
-        os.remove(path)
 
-        return result
+        return runnerShell.execute(command)
     end
 
-    io.popen = function(command, mode)
-        if type(command) ~= "string" then
-            return rawPopen(command, mode)
-        end
-        if command:sub(1, #nativeMarker) == nativeMarker then
-            return rawPopen(command:sub(#nativeMarker + 1), mode)
-        end
-        local caller = getinfo(2, "S")
-        local source = caller and caller.source:gsub("\\", "/") or ""
-        if not usesTestShell(source) then
-            return rawPopen(command, mode)
-        end
+    function runnerShell.popen(command, mode)
         if command == "pwd" then
             local unread = true
             return {
@@ -440,6 +453,8 @@ if package.config:sub(1, 1) == "\\" then
                 close = function()
                     return true
                 end,
+                _drop = function()
+                end,
             }
         end
         local path = script(command)
@@ -449,6 +464,7 @@ if package.config:sub(1, 1) == "\\" then
         local launch = nativePopen and {bash, path} or ('"' .. invocation(path) .. '"')
         local pipe = assert(rawPopen(launch, mode))
         local proxy = {}
+        local closed = false
         function proxy:read(...)
             return pipe:read(...)
         end
@@ -458,12 +474,37 @@ if package.config:sub(1, 1) == "\\" then
         end
 
         function proxy:close()
+            if closed then
+                return true
+            end
+            closed = true
             local result = {pipe:close()}
             os.remove(path)
+
             return unpack(result)
         end
 
+        function proxy:_drop()
+            self:close()
+        end
+
         return proxy
+    end
+
+    io.popen = function(command, mode)
+        if type(command) ~= "string" then
+            return rawPopen(command, mode)
+        end
+        if command:sub(1, #nativeMarker) == nativeMarker then
+            return rawPopen(command:sub(#nativeMarker + 1), mode)
+        end
+        local caller = getinfo(2, "S")
+        local source = caller and caller.source:gsub("\\", "/") or ""
+        if not usesTestShell(source) then
+            return rawPopen(command, mode)
+        end
+
+        return runnerShell.popen(command, mode)
     end
 end
 
@@ -764,7 +805,7 @@ local function hostFfi()
         if windows then
             return "Windows"
         end
-        local pipe = io.popen("uname -s 2>/dev/null")
+        local pipe = runnerShell.popen("uname -s 2>/dev/null")
         local name = pipe and pipe:read("*l") or ""
         if pipe then
             pipe:close()
@@ -1047,7 +1088,7 @@ do
                     },
                     "; "
                 )
-                os.execute(watcher)
+                runnerShell.execute(watcher)
             end)
         end
         if grouping and ffi.os ~= "Windows" then
@@ -2395,7 +2436,7 @@ end
 --- so run order swamped the effect. One per core is the setting that does not
 --- oversubscribe, and `--jobs=N` is there for a machine that wants otherwise.
 local function defaultJobs()
-    local handle = io.popen("getconf _NPROCESSORS_ONLN 2>/dev/null")
+    local handle = runnerShell.popen("getconf _NPROCESSORS_ONLN 2>/dev/null")
     local text = handle and handle:read("*l") or nil
     if handle then
         handle:close()
@@ -2439,7 +2480,7 @@ do
             handed.setenv("NUPP_COMPILE_CACHE", "0", 1)
         else
             local directory = require("nupp.compiler.fs").absolute(shardCacheRoot .. "/modules")
-            if os.execute("mkdir -p '" .. directory .. "'") == 0 then
+            if runnerShell.execute("mkdir -p '" .. directory .. "'") == 0 then
                 handed.setenv("NUPP_CORE_MODULE_CACHE", directory, 1)
             end
         end
@@ -2451,10 +2492,13 @@ local workerReports = {root = nil, next = 0}
 
 local function workerArtifacts()
     if not workerReports.root then
-        assert(os.execute("mkdir -p " .. shellQuote(shardCacheRoot)) == 0, "cannot create the worker report root")
+        assert(
+            runnerShell.execute("mkdir -p " .. shellQuote(shardCacheRoot)) == 0,
+            "cannot create the worker report root"
+        )
         local ticket = assert(os.tmpname():match("[^/\\]+$"))
         local directory = shardCacheRoot .. "/reports-" .. ticket
-        assert(os.execute("mkdir " .. shellQuote(directory)) == 0, "cannot reserve worker reports")
+        assert(runnerShell.execute("mkdir " .. shellQuote(directory)) == 0, "cannot reserve worker reports")
         workerReports.root = directory
     end
     workerReports.next = workerReports.next + 1
@@ -2804,7 +2848,7 @@ local function rememberTimings(records, cases)
     end
     local file = io.open(timingsPath, "wb")
     if not file then
-        os.execute("mkdir -p " .. string.format("%q", buildRoot))
+        runnerShell.execute("mkdir -p " .. string.format("%q", buildRoot))
         file = io.open(timingsPath, "wb")
     end
     if file then
@@ -3468,7 +3512,8 @@ then
                     for _, lane in ipairs(lanes) do
                         local index = children + 1
                         children = index
-                        madeShardRoot = madeShardRoot or os.execute("mkdir -p '" .. shardCacheRoot .. "'") ~= nil
+                        madeShardRoot = madeShardRoot
+                            or runnerShell.execute("mkdir -p '" .. shardCacheRoot .. "'") ~= nil
                         local cache = ("%s/shard-%d"):format(shardCacheRoot, index)
                         running[
                             #running + 1
@@ -3534,7 +3579,7 @@ then
                     -- whoever writes into it, and nothing had yet. A redirect into a
                     -- directory that is not there fails in the shell, before the child
                     -- runs, so every one of them would have died saying nothing.
-                    madeShardRoot = madeShardRoot or os.execute("mkdir -p '" .. shardCacheRoot .. "'") ~= nil
+                    madeShardRoot = madeShardRoot or runnerShell.execute("mkdir -p '" .. shardCacheRoot .. "'") ~= nil
                     -- Kept rather than inherited, so a child that dies can be asked
                     -- why. One that wrote no report used to say only that, which is the
                     -- least useful thing known about it: whether it was killed, ran out
@@ -3594,7 +3639,7 @@ then
                         artifacts = artifacts,
                         index = index,
                         startedAt = now() - started,
-                        pipe = io.popen(command, "r")
+                        pipe = runnerShell.popen(command, "r")
                     }
                 end
             end
@@ -3797,12 +3842,15 @@ then
             )
             predictions[executionLane] = prediction
             if not madeShardRoot then
-                assert(os.execute("mkdir -p '" .. shardCacheRoot .. "'") == 0, "cannot create the test queue root")
+                assert(
+                    runnerShell.execute("mkdir -p '" .. shardCacheRoot .. "'") == 0,
+                    "cannot create the test queue root"
+                )
                 madeShardRoot = true
             end
             local ticket = os.tmpname():match("[^/\\]+$") or tostring(#order)
             local queue = shardCacheRoot .. "/queue-" .. ticket
-            assert(os.execute("mkdir '" .. queue .. "'") == 0, "cannot reserve a unique test queue")
+            assert(runnerShell.execute("mkdir '" .. queue .. "'") == 0, "cannot reserve a unique test queue")
             local listing = assert(io.open(queue .. "/order", "wb"))
             listing:write(table.concat(order, "\n") .. "\n")
             listing:close()
@@ -3833,7 +3881,7 @@ then
                 return
             end
             absorb(collect())
-            os.execute("rm -rf '" .. queue.path .. "'")
+            runnerShell.execute("rm -rf '" .. queue.path .. "'")
 
             -- Work nobody reported having run. A worker that dies holding a piece
             -- takes it with it, and silently doing less than requested is a failure.
@@ -4308,7 +4356,7 @@ local function runFreshPiece(spec)
         errors,
         true
     )
-    local pipe = io.popen(command, "r")
+    local pipe = runnerShell.popen(command, "r")
     if not pipe then
         recordPieceFailure(spec, "the isolated piece could not be started; artifacts: " .. artifacts.report)
         mark("E")
