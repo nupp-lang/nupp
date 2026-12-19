@@ -768,6 +768,8 @@ export function vectorGolden(): string
     assert(arm64.ldr_q_reg(31, 30, 0) == 0x3ce06bdf, "ldr q31, [x30, x0]")
     assert(arm64.movi_zero(4) == 0x6f00e404, "movi v4.2d, #0")
     assert(arm64.movi_zero(31) == 0x6f00e41f, "movi v31.2d, #0")
+    assert(arm64.ldp_q(4, 5, 10, 0) == 0xad401544, "ldp q4, q5, [x10]")
+    assert(arm64.ldp_q(4, 5, 10, 32) == 0xad411544, "ldp q4, q5, [x10, #32]")
     assert(arm64.add_2d(1, 2, 3) == 0x4ee38441, "add v1.2d, v2.2d, v3.2d")
     assert(arm64.add_2d(31, 0, 30) == 0x4efe841f, "add v31.2d, v0.2d, v30.2d")
     assert(arm64.addp_d(1, 2) == 0x5ef1b841, "addp d1, v2.2d")

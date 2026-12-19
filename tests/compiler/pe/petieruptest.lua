@@ -603,9 +603,10 @@ local function bodiesFor(source, fixture, names)
     return bodies
 end
 
-local function compareFunction(tool, dir, source, kit, name, body, inputs, expected, recordExit)
+local function compareFunction(tool, dir, source, kit, name, body, inputs, expected, recordExit, wholeOnly)
     test(body ~= nil, "no checked body for " .. name)
-    for each = 0, body.instructionCount do
+    local first = wholeOnly and body.instructionCount or 0
+    for each = first, body.instructionCount do
         local exitAt = each < body.instructionCount and each or nil
         local label = name .. (exitAt and " at exit " .. exitAt or " without a forced exit")
         local ok, compiled, why = pcall(tierup.compileFunction, kit, body.code, body.instructionCount, exitAt)
@@ -744,6 +745,12 @@ function M.theScalarCorpusResumesAtEachBoundary()
     end
     for _, name in ipairs(names) do
         compareFunction(tool, dir, source, kit, name, bodies[name], inputs[name], expected[name])
+    end
+    if not target then
+        kit.options.disabled = {vectorize = true}
+        for _, name in ipairs(names) do
+            compareFunction(tool, dir, source, kit, name, bodies[name], inputs[name], expected[name], false, true)
+        end
     end
     os.remove(paths.root .. "/" .. fixture .. ".nupp")
     os.remove(paths.root .. "/build/core-guest-programs/source/" .. module .. ".nupp")
