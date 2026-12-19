@@ -50,9 +50,9 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          if ! pkg-config --exists icu-uc; then
+          if ! pkg-config --exists icu-uc || ! command -v nasm >/dev/null; then
             sudo apt-get update
-            sudo apt-get install -y libicu-dev pkg-config
+            sudo apt-get install -y libicu-dev pkg-config nasm
           fi
       - name: Select the Windows x64 core SDK
         if: runner.os == 'Windows'
@@ -72,7 +72,7 @@ jobs:
           set -euo pipefail
           [[ "$PACKAGE_RUN" =~ ^[0-9]+$ ]]
           case "$RUNNER_OS" in
-            Linux) expected=3a2cca98c90708ff8489e9c6eddcfa3534c02c3b ;;
+            Linux) expected=58946005c7b45de7a49f72a363de34a6da67d41a ;;
             Windows) expected=63e02dae2fd9fa04bdc1466cd5ddb4921b5e3e92 ;;
           esac
           actual=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN" --jq .head_sha)
