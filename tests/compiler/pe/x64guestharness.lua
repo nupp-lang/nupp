@@ -16,6 +16,7 @@ local RAX, RCX, RDX, RSP, RSI, RDI, R8, R9 = 0, 1, 2, 4, 6, 7, 8, 9
 local R10, R11, R12, R13, R14, R15 = 10, 11, 12, 13, 14, 15
 local JUMP, JE, JNE = "\xe9", "\x0f\x84", "\x0f\x85"
 local SCRATCH, WORD = 1048576, 8
+local OPCODES = 256
 local ARTIFACT_PATH_BYTES = 4096
 local COMPILED_ENTRY = "compiled guest entry"
 local tableSlot, openSlot, symbolSlot = nativeos.foreignImports()
@@ -170,13 +171,17 @@ local function guestEntry(plan, compiledEntry)
     local returned, completed, failed, teardown, closed, finished, done = 5, 6, 7, 8, 9, 10, 11
     local chooseWorker, dispatchHandler, recovered, complete = 12, 13, 14, 15
     local route, interpret = 16, 17
+    local observe, dispatchObserved = 18, 19
     local binding, frame = plan.layouts.Binding.offsets, plan.layouts.Frame.offsets
     local descriptor, rootControl = plan.layouts.Descriptor.offsets, plan.layouts.RootControl.offsets
     local saved = plan.contextBytes
     local returnAt, originalAt, scopeAt, resultAt = saved, saved + WORD, saved + 2 * WORD, saved + 3 * WORD
     local workerAt = saved + 4 * WORD
     local originalHandlerAt = saved + 5 * WORD
-    local extra = 6 * WORD
+    local frameAt = saved + 6 * WORD
+    local probeAt = saved + 8 * WORD
+    local recordExit = compiledEntry and compiledEntry.recordExit
+    local extra = (recordExit and 8 + OPCODES or 6) * WORD
     local bindingAt, worldAt = plan.bindingOffset + extra, plan.worldOffset + extra
     local storageAt, poolAt = plan.storageOffset + extra, plan.poolOffset + extra
     local dispatchAt, servicesAt = plan.dispatchOffset + extra, plan.servicesOffset + extra
@@ -186,6 +191,10 @@ local function guestEntry(plan, compiledEntry)
     if compiledEntry then
         constant(b, R10, 0)
         store(b, R10, R13, WORD)
+    end
+    if recordExit then
+        constant(b, R10, -1)
+        store(b, R10, R13, 2 * WORD)
     end
     load(b, R14, RDI, 56)
     load(b, R12, RDI, 40)
@@ -275,13 +284,21 @@ local function guestEntry(plan, compiledEntry)
     load(b, RDX, R11, descriptor.dispatch)
     code.write(b, x64.registers(64, "\x01", RDX, R11))
     load(b, R10, R12, bindingAt + binding.code)
-    constant(b, RCX, 256)
+    constant(b, RCX, OPCODES)
+    if recordExit then
+        rip(b, RSI, observe)
+        address(b, R9, R12, probeAt)
+    end
     code.label(b, fillDispatch)
     load(b, RDX, R11, 0)
     code.write(b, x64.registers(64, "\x01", R10, RDX))
     store(b, RDX, R8, 0)
     address(b, R11, R11, WORD)
     address(b, R8, R8, WORD)
+    if recordExit then
+        store(b, RSI, R9, 0)
+        address(b, R9, R9, WORD)
+    end
     code.write(b, x64.registers(64, "\xff", 1, RCX))
     code.branch(b, JNE, fillDispatch)
 
@@ -365,11 +382,36 @@ local function guestEntry(plan, compiledEntry)
         -- interpreted handler before entering the compiled function.
         load(b, R11, R12, originalHandlerAt)
         store(b, R11, R12, dispatchAt + compiledEntry.opcode * WORD)
+        if recordExit then
+            store(b, R9, R12, frameAt)
+            address(b, R11, R12, probeAt)
+            store(b, R11, R12, context.DISPATCH_TABLE)
+        end
         constant(b, R10, 1)
         store(b, R10, R13, WORD)
         code.link(b, JUMP, COMPILED_ENTRY)
         code.label(b, interpret)
         load(b, R11, R12, originalHandlerAt)
+        jump(b, R11)
+    end
+
+    if recordExit then
+        -- Observe only the first dispatch out of compiled code. A dispatch
+        -- into its caller keeps the sentinel written at entry.
+        code.label(b, observe)
+        address(b, R11, R12, dispatchAt)
+        store(b, R11, R12, context.DISPATCH_TABLE)
+        load(b, R10, R12, frameAt)
+        code.write(b, x64.registers(64, "\x3b", R9, R10))
+        code.branch(b, JNE, dispatchObserved)
+        load(b, R10, R9, frame.code)
+        move(b, R11, RDI)
+        code.write(b, x64.registers(64, "\x2b", R11, R10))
+        store(b, R11, R13, 2 * WORD)
+        code.label(b, dispatchObserved)
+        code.write(b, x64.memory(32, "\x0f\xb6", R10, RDI, 0))
+        address(b, R11, R12, dispatchAt)
+        code.write(b, x64.indexed(64, "\x8b", R11, R11, R10, 3, 0))
         jump(b, R11)
     end
 
@@ -383,7 +425,12 @@ local function bundle(selected, program, target, compiledEntry)
     if compiledEntry then
         local body = assert(program.functions[compiledEntry.owner + 1])
         assert(body.owner == compiledEntry.owner and body.instructionCount > 0)
-        compiledEntry = {owner = body.owner, opcode = assert(body.code:byte(1)), code = compiledEntry.code}
+        compiledEntry = {
+            owner = body.owner,
+            opcode = assert(body.code:byte(1)),
+            code = compiledEntry.code,
+            recordExit = compiledEntry.recordExit
+        }
     end
     local arenaAt, wrapper = guestEntry(plan, compiledEntry)
     local adapter = entry.packet(systemV, arenaAt)
@@ -458,7 +505,7 @@ local function bundle(selected, program, target, compiledEntry)
     local data = artifact.encode(program, scopes, dispatch, #image, selected.artifact.raises, target)
     local abi = target == "x86_64-apple-darwin" and "x86_64-unknown-linux-gnu" or target
     if compiledEntry then
-        return transport.encode(abi, 0, image, data.bytes, SCRATCH, 2)
+        return transport.encode(abi, 0, image, data.bytes, SCRATCH, compiledEntry.recordExit and 3 or 2)
     end
 
     local selectedByName, internalSymbols, heights = {}, {}, {}

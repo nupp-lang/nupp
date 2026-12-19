@@ -21,6 +21,7 @@
 -- on a quiet machine (bench/jit/results.md records the measurements).
 local test = require("assert")
 local paths = require("helpers.paths")
+local coreBridge = require("helpers.corebridge")
 local fs = require("nupp.compiler.fs")
 local process = require("nupp.compiler.process")
 local targetlayout = require("nupp.compiler.targetlayout")
@@ -85,20 +86,8 @@ local function bridge(target)
     if target == DARWIN_X64 then
         return assert(os.getenv("NUPP_TEST_ROSETTA_BRIDGE"))
     end
-    local given = os.getenv("NUPP_CORE_BRIDGE")
-    if given then
-        return given
-    end
-    local command = "sh " .. quote(paths.root .. "/scripts/core-bridge")
-    if target == WINDOWS_X64 then
-        command = 'bridge=$(' .. command .. ') && cygpath -m "$bridge/nupp-core.exe"'
-    end
-    local status, output = shellRun(command)
-    assert(status == 0, "bridge build failed: " .. output)
 
-    local built = assert(output:match("([^\r\n]+)\r?\n?$"))
-
-    return target == WINDOWS_X64 and built or built .. "/nupp-core"
+    return coreBridge()
 end
 
 local SCRATCH = 1048576
@@ -257,6 +246,15 @@ local function wordBytes(words)
     return table.concat(parts)
 end
 
+local function readWord(bytes, first)
+    local word = 0
+    for at = first + 7, first, -1 do
+        word = (word << 8) | bytes:byte(at)
+    end
+
+    return word
+end
+
 local function guestBundle(source, output, outputs)
     local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
 
@@ -387,10 +385,7 @@ local function run(tool, dir, jit, options)
     local out = read(dir .. "/out.bin")
     local result
     if out and #out == 8 then
-        result = 0
-        for at = 8, 1, -1 do
-            result = (result << 8) | out:byte(at)
-        end
+        result = readWord(out, 1)
     end
     local refusals = {}
     for why in text:gmatch("tierup refused: ([^\n]*)") do
@@ -603,7 +598,7 @@ local function bodiesFor(source, fixture, names)
     return bodies
 end
 
-local function compareFunction(tool, dir, source, kit, name, body, inputs, expected)
+local function compareFunction(tool, dir, source, kit, name, body, inputs, expected, recordExit)
     test(body ~= nil, "no checked body for " .. name)
     for each = 0, body.instructionCount do
         local exitAt = each < body.instructionCount and each or nil
@@ -611,7 +606,7 @@ local function compareFunction(tool, dir, source, kit, name, body, inputs, expec
         local ok, compiled, why = pcall(tierup.compileFunction, kit, body.code, body.instructionCount, exitAt)
         test(ok, label .. ": " .. tostring(compiled))
         test(compiled ~= nil, label .. ": " .. tostring(why))
-        local route = {owner = body.owner, code = compiled.code}
+        local route = {owner = body.owner, code = compiled.code, recordExit = recordExit}
         local bundle
         if source.emit then
             bundle = source.emit(route)
@@ -624,8 +619,13 @@ local function compareFunction(tool, dir, source, kit, name, body, inputs, expec
             local sample = label .. ", sample " .. i
             test.eq(result.status, 0, sample .. ": " .. result.text)
             local actual = assert(read(dir .. "/out.bin"))
+            test.eq(#actual, recordExit and 24 or 16, "output size " .. sample)
             test.eq(actual:sub(1, 8) .. (options.printed and result.text or ""), expected[i], sample)
-            test.eq(actual:sub(9), "\1" .. string.rep("\0", 7), "entered " .. sample)
+            test.eq(readWord(actual, 9), 1, "entered " .. sample)
+            if recordExit then
+                local byteOffset = exitAt and exitAt * graphstage.INSTRUCTION_BYTES or -1
+                test.eq(readWord(actual, 17), byteOffset, "reentered " .. sample)
+            end
         end
     end
 end
@@ -659,7 +659,7 @@ function M.aCheckedFunctionCanResumeInTheInterpreter()
     local inputs = {{x64 = target ~= nil}}
     write(dir .. "/program.bundle", original)
     local expected = interpretFunction(tool, dir, inputs)
-    compareFunction(tool, dir, source, kit, "twice", bodies.twice, inputs, expected)
+    compareFunction(tool, dir, source, kit, "twice", bodies.twice, inputs, expected, target ~= nil)
     discard(dir, {"program.bundle", "in.bin", "out.bin"})
 end
 

@@ -14,6 +14,7 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("helpers.fragment")
 local environment = require("nupp.compiler.project.env")
 local paths = require("helpers.paths")
+local bridge = require("helpers.corebridge")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
 local transport = require("nupp.core.transportbundle")
@@ -737,24 +738,6 @@ local function unwords(bytes)
     end
 
     return out
-end
-
--- The bridge's runner, built once per process: `scripts/core-bridge` takes
--- about 20 s even when the bridge is current, and every run asks for it.
-local builtBridge
-
-local function bridge()
-    local given = os.getenv("NUPP_CORE_BRIDGE")
-    if given then
-        return given
-    end
-    if not builtBridge then
-        local status, output = shellRun("sh " .. quote(paths.root .. "/scripts/core-bridge"))
-        assert(status == 0, "bridge build failed: " .. output)
-        builtBridge = assert(output:match("([^\r\n]+)\r?\n?$")) .. "/nupp-core"
-    end
-
-    return builtBridge
 end
 
 -- A run's input: budget, cancellation, status, the instruction it enters at,
