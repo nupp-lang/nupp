@@ -85,7 +85,7 @@ const OP_VLOAD: 55 = ir.OP_VLOAD as 55
 const OP_VSPLAT: 56 = ir.OP_VSPLAT as 56
 const OP_VBIN: 57 = ir.OP_VBIN as 57
 const OP_VREDUCE: 58 = ir.OP_VREDUCE as 58
-const DISPLACEMENT_LIMIT = 1 << 31
+const SIGNED_DWORD_LIMIT = 1 << 31
 
 local bin: {
     [integer]: string
@@ -191,6 +191,21 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
     end
     for _, value in ipairs(f.edgeArgs) do
         uses[value] = (uses[value] or 0) + 1
+    end
+    local immediates: {[integer]: integer} = {}
+    for at, op in ipairs(f.op) do
+        if op == OP_IADD or op == OP_ISUB or op == OP_ICMP then
+            local first = f.firstArg[at]
+            local left, right = f.args[first], f.args[first + 1]
+            local definition = f.definitions[right]
+            if f.valueKinds[left] == ir.I64 and f.op[definition] == OP_ICONST then
+                local value = f.imm[definition]
+                if value >= -SIGNED_DWORD_LIMIT and value < SIGNED_DWORD_LIMIT then
+                    immediates[at] = value
+                    uses[right] = (assert(uses[right])) - 1
+                end
+            end
+        end
     end
 
     local function label(): integer
@@ -385,8 +400,12 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         emit(encoding.registers(64, "\x85", reg, reg))
     end
 
-    local function compareInteger(x: integer, y: integer, bits: integer): nil
-        emit(encoding.registers(bits, bits == 8 and "\x3a" or "\x3b", x, y))
+    local function compareInteger(x: integer, y: integer, bits: integer, immediate: integer?): nil
+        if immediate ~= nil then
+            emit(encoding.integerImmediate(x, 7, immediate))
+        else
+            emit(encoding.registers(bits, bits == 8 and "\x3a" or "\x3b", x, y))
+        end
     end
 
     local function division(op: integer, bits: integer, x: integer, y: integer): nil
@@ -435,7 +454,7 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
     end
 
     local function vectorLoad(dst: integer, base: integer, offset: integer, index: integer?): nil
-        if offset < -DISPLACEMENT_LIMIT or offset >= DISPLACEMENT_LIMIT then
+        if offset < -SIGNED_DWORD_LIMIT or offset >= SIGNED_DWORD_LIMIT then
             assert(index == nil and base ~= RDX, "x64: large vector address uses its displacement register")
             emit(encoding.moveImmediate(RDX, offset))
             emit(encoding.loadVector(dst, base, 0, RDX))
@@ -449,14 +468,15 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         local first, n = f.firstArg[at], f.nargs[at]
         local result, imm = f.result[at], f.imm[at]
         -- A folded displacement can leave its constant without a machine use.
-        if (op == OP_ICONST or op == OP_FCONST) and uses[result] == nil then
+        if (op == OP_ICONST or op == OP_FCONST) and (uses[result] or 0) == 0 then
             return
         end
         local bits = bitsOf(kind)
         local srcKind = n >= 1 and f.valueKinds[f.args[first]] or kind
         local srcBits = bitsOf(srcKind)
         local x = n >= 1 and read(f.args[first], TMP, FPTMP) or 0
-        local y = n >= 2 and read(f.args[first + 1], TMP2, FPTMP2) or 0
+        local immediate = immediates[at]
+        local y = n >= 2 and immediate == nil and read(f.args[first + 1], TMP2, FPTMP2) or 0
         local dst = ir.isFloat(kind) and FPTMP or RAX
         local mathWidth = bits < 32 and 32 or bits
         local _ = switch op do
@@ -473,6 +493,11 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
                 local selected = a.location[result]
                 if selected > 0 then
                     dst = target.register(selected)
+                end
+                if immediate ~= nil then
+                    scalar.moveInteger(b, dst, x, 64)
+                    emit(encoding.integerImmediate(dst, op == OP_IADD and 0 or 5, immediate))
+                    yield true
                 end
                 if dst == y and dst ~= x then
                     if op == OP_ISUB then
@@ -543,7 +568,7 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
                 yield true
             end
             case OP_ICMP -> do
-                compareInteger(x, y, srcBits)
+                compareInteger(x, y, srcBits, immediate)
                 set(assert(integerCondition[aux], "x64: invalid integer condition"), dst)
                 scalar.narrow(b, dst, 8)
                 yield true
@@ -764,10 +789,12 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
                 else -> do
                     if fused and at == compareAt then
                         local left, right = f.args[first], f.args[first + 1]
+                        local immediate = immediates[at]
                         compareInteger(
                             read(left, TMP, FPTMP),
-                            read(right, TMP2, FPTMP2),
-                            scalar.width(f.valueKinds[left])
+                            immediate == nil and read(right, TMP2, FPTMP2) or 0,
+                            scalar.width(f.valueKinds[left]),
+                            immediate
                         )
                         local condition = assert(integerCondition[f.aux[at]], "x64: invalid branch condition")
                         taken = string.char(0x0f, 0x80 + condition)

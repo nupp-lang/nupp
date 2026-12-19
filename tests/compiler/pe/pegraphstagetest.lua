@@ -33,6 +33,9 @@ function M.test_x64_encoding()
     test.eq(x64.indexed(64, "\x8b", 9, 10, 12, 3, 127), "\x4f\x8b\x4c\xe2\x7f", "mov r9, [r10 + r12*8 + 127]")
     test.eq(x64.registers(32, "\x0f\x58", 9, 10, "\xf2"), "\xf2\x45\x0f\x58\xca", "addsd xmm9, xmm10")
     test.eq(x64.moveImmediate(9, 0x1122334455667788), "\x49\xb9\x88\x77\x66\x55\x44\x33\x22\x11", "movabs r9")
+    test.eq(x64.integerImmediate(9, 0, 256), "\x49\x81\xc1\x00\x01\x00\x00", "add r9, 256")
+    test.eq(x64.integerImmediate(9, 5, -128), "\x49\x83\xe9\x80", "sub r9, -128")
+    test.eq(x64.integerImmediate(9, 7, 0), "\x49\x83\xf9\x00", "cmp r9, 0")
     test.eq(x64.relative32("\xe8", -4), "\xe8\xfc\xff\xff\xff", "call rel32")
     test.eq((pcall(x64.indexed, 64, "\x8b", 9, 10, 4, 0, 0)), false, "RSP is invalid as a SIB index")
     test.eq((pcall(x64.relative32, "\xe8", 0x80000000)), false, "rel32 displacement overflow")
@@ -71,6 +74,7 @@ end
 function M.test_x64_selects_vector_loop_operands()
     local reader = require("nupp.compiler.s0.reader")
     local selector = require("nupp.compiler.s0.x64select")
+    local x64 = require("nupp.compiler.s0.x64")
     local f = reader.read(
         [[
 function %vector(i64, i64) -> i64 tail {
@@ -84,7 +88,9 @@ block1(v5:v128):
     v7 = vbin.i64x2 add v5, v6
     v8 = vreduce.i64x2 add v7
     v9 = iconst.i64 0x1122334455667788
-    return v8
+    v10 = iconst.i64 0x12345678
+    v11 = iadd.i64 v8, v10
+    return v11
 }
 ]]
     )[1]
@@ -96,6 +102,12 @@ block1(v5:v128):
         test(emitted.bytes:find("\x0f\xd4", 1, true) ~= nil, "packed wrapping add")
         test(emitted.bytes:find("\x0f\x70", 1, true) ~= nil, "horizontal sum")
         test(emitted.bytes:find("\x88\x77\x66\x55\x44\x33\x22\x11", 1, true) == nil, "unused literal")
+        local immediate = false
+        for register = 0, 15 do
+            test(emitted.bytes:find(x64.moveImmediate(register, 0x12345678), 1, true) == nil, "folded literal")
+            immediate = immediate or emitted.bytes:find(x64.integerImmediate(register, 0, 0x12345678), 1, true) ~= nil
+        end
+        test(immediate, "the scalar add uses its immediate operand")
     end
 end
 

@@ -141,6 +141,15 @@ export function moveImmediate(reg: integer, value: integer): string
     return header(64, nil, 0, 0, b, false) .. string.char(0xb8 | (b & 7)) .. littleEndian(value, 8)
 end
 
+-- A group-one integer operation with a sign-extended immediate operand.
+export function integerImmediate(reg: integer, operation: integer, value: integer): string
+    if value >= -128 and value <= 127 then
+        return registers(64, "\x83", operation, reg) .. string.char(value & 255)
+    end
+
+    return registers(64, "\x81", operation, reg) .. signed32(value)
+end
+
 -- Displacements of near branches and calls are relative to the next byte.
 export function relative32(opcode: string, offset: integer): string
     return opcode .. signed32(offset)
