@@ -41,7 +41,7 @@ limits described below.
 
 ```lua
 local date = string.pattern(
-    "%{year=%d%{4}}%-%{month=%d%{2}}%-%{day=%d%{2}}"
+    "%{year=%d%{4}}-%{month=%d%{2}}-%{day=%d%{2}}"
 )
 local words = string.pattern("%a+", extended=true, unicode=true)
 local legacy = string.pattern(source, extended=false)
@@ -153,9 +153,7 @@ Parse a block by its complete structure, never by substring guesses:
   postfix quantifier on the preceding atom. Validate ordered bounds and limits
   without expanding the source.
 - An identifier followed by an unescaped equals sign at the start introduces a
-  named capture; the rest of the block is its pattern. A name starts with an
-  ASCII letter or underscore and continues with ASCII letters, digits or
-  underscores. Names are unique within a pattern.
+  named capture; the rest of the block is its pattern.
 - Otherwise the block is a noncapturing expression. Unescaped top-level pipes
   separate alternatives, which may hold ordinary patterns and nested blocks.
 - Recognize nesting, captures, escapes, sets and multi-byte tokens before
@@ -166,24 +164,13 @@ Parse a block by its complete structure, never by substring guesses:
   named-capture separator. Outside a block, braces, pipe and equals keep their
   old literal meanings except for the opening sequence.
 - Greedy and shortest quantifiers keep their meanings and can quantify a block.
-  Escape a literal hyphen after a block as `%-`.
-  Counts use greedy priority and can also quantify a completed text capture.
-  Ordinary Lua postfix operators after an ordinary capture are literal.
-  Position captures, anchors, frontier assertions, balanced items and
-  backreferences cannot take counts. A count without a repeatable preceding
-  atom is a syntax error. Empty repetitions may satisfy the minimum count.
-  After that, a repetition stops advancing a branch once an iteration consumes
-  zero bytes from the subject.
+  Counts can quantify completed captures under explicit capture rules.
+  Empty-match repetition terminates by defined rules.
 - Alternatives are leftmost-first, and a later failure can reconsider an
   earlier choice. Captures are numbered in
   source order, whichever alternative participates.
 
-In exact Lua mode, `%{` still matches a literal `{`. Use `[{]` when the same
-pattern must match a literal opening brace in either mode. The repository's
-existing escaped openings in JSON, CSS and checker fixtures use this form.
-Entire decimal blocks are counts even when their bounds are invalid. A block
-such as `%{2,x}` is an expression. Any further block prefix or escape needs a
-language decision and fixtures.
+Any further block prefix or escape needs a language decision and fixtures.
 
 ### Public API and results
 
@@ -202,14 +189,9 @@ language decision and fixtures.
 - A repeated capture reports its last participating occurrence. Captures on
   abandoned paths are restored; not participating is distinct from an empty
   span.
-- An absent capture occupies its declared position and returns `false`.
-  An empty text capture returns `""`, a position capture returns an integer,
-  and `nil` signals no match or the end of `gmatch`. A callback receives the
-  same capture tuple. A numbered replacement in a replacement string expands
-  an absent capture to empty text. A replacement table uses the first capture
-  as its key, including `false` for an absent first capture. The rich accessor
-  returns `nil` for an undeclared capture and `false` for a declared capture
-  that did not participate.
+- Before signatures freeze, settle how a tuple API reports an absent capture.
+  An optional first capture must never end `gmatch` early, and behavior must not
+  depend on the argument type.
 - Anchors, start offsets, negative offsets, byte positions and empty-match
   progress keep each function's Lua contract.
 - Compile-time errors carry source locations; dynamic errors use the matching
@@ -229,13 +211,11 @@ Anchor(kind)                   Frontier(set)
 Balanced(open, close)          Backreference(captureId)
 ```
 
-Every node has a half-open byte range `[startByte, endByte)` with 1-based
-offsets. Capture metadata records numbering, names, position or text captures,
-and optional or repeated participation. The version-1 root records the syntax
-and Unicode settings, capability class (`regular` or `legacy`) and whether
-matching may consume zero bytes. Nodes, lists and capture metadata are deeply
-read-only. Public AST construction, mutation, regex translation and
-serialization are later APIs.
+Every node has its source byte range. Capture metadata records numbering,
+names, position or text captures, and optional or repeated participation. The
+root records the syntax and Unicode settings and a capability class (regular or
+legacy Lua). The tree is deeply read-only. Public AST construction, mutation,
+regex translation and serialization are later APIs.
 
 ### Specialization
 
