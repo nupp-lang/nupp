@@ -210,6 +210,27 @@ block2(v4:i64):
     test(selector.run(functions[2], true).bytes:find(materialize, 1, true), "the edge still needs the boolean")
 end
 
+function M.anX64AllocationKeepsValuesLiveThroughNestedLoops()
+    local paths = require("helpers.paths")
+    local reader = require("nupp.compiler.s0.reader")
+    local checker = require("nupp.compiler.s0.allocationcheck")
+    local selector = require("nupp.compiler.s0.x64select")
+    local target = require("nupp.compiler.s0.x64target")
+    local cases = dofile(paths.tests .. "/core/s0/cases.lua")({arm = arm})
+    local source
+    for _, case in ipairs(cases) do
+        if case.name == "ssum" then
+            source = case.text
+            break
+        end
+    end
+    local f = reader.read(assert(source, "missing scalar sum fixture"))[1]
+    for _, systemV in ipairs({true, false}) do
+        local allocation = selector.allocateRegisters(f, systemV)
+        test(checker.run(f, target.allocator(systemV), allocation))
+    end
+end
+
 function M.theSameGraphAndTargetEmitTheSameCode()
     local g = handler()
     local first, second = graphstage.emit(g, TARGET), graphstage.emit(g, TARGET)
