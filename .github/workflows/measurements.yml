@@ -5,7 +5,7 @@ on:
     inputs:
       focus:
         type: choice
-        options: [shard, tier-up]
+        options: [shard, tier-up, scalar-slices]
         default: shard
 
 permissions:
@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.focus == 'tier-up' && '["scalar", "other-tier-up"]' || '["corpus", "1", "2", "3", "4"]') }}
+        shard: ${{ fromJSON(inputs.focus == 'scalar-slices' && '["scalar-1", "scalar-2", "scalar-3", "scalar-4", "scalar-5", "scalar-6"]' || inputs.focus == 'tier-up' && '["scalar", "other-tier-up"]' || '["corpus", "1", "2", "3", "4"]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -56,7 +56,40 @@ jobs:
           read -r -a scope <<< "$SHELL_SCOPE"
           test "${#scope[@]}" -eq 26
           cases=()
-          if [[ "$SHARD" == scalar ]]; then
+          if [[ "$SHARD" == scalar-* ]]; then
+            export NUPP_PE_CORPUS_SLICE="${SHARD#scalar-}"
+            python3 - <<'PY'
+          import hashlib
+          import os
+          import re
+          from pathlib import Path
+
+          suite = Path("tests/compiler/pe/petieruptest.lua")
+          original = suite.read_text()
+          body = """    for _, name in ipairs(names) do
+                  compareFunction(tool, dir, source, kit, name, bodies[name], inputs[name], expected[name])
+              end"""
+          selected = """    local slice = assert(tonumber(os.getenv("NUPP_PE_CORPUS_SLICE")))
+              assert(slice >= 1 and slice <= 6)
+              for index, name in ipairs(names) do
+                  if (index - 1) % 6 + 1 == slice then
+                      compareFunction(tool, dir, source, kit, name, bodies[name], inputs[name], expected[name])
+                  end
+              end"""
+          assert original.count(body) == 1
+          fixture = suite.parent / "corpus" / "scalarsamples.lua"
+          names = sorted(re.findall(r"(?m)^    (\w+) = ", fixture.read_text()))
+          assert len(names) == len(set(names)) == 24
+          index = int(os.environ["NUPP_PE_CORPUS_SLICE"]) - 1
+          receipt = Path("build/linux-shell-receipts") / f"scalar-{index + 1}-scope.txt"
+          digest = hashlib.sha256(original.encode()).hexdigest()
+          receipt.write_text(f"Original suite SHA-256 {digest}\n" + "\n".join(names[index::6]) + "\n")
+          suite.write_text(original.replace(body, selected, 1))
+          PY
+            suites=(petieruptest)
+            workers=1
+            cases=(--case=petieruptest/theScalarCorpusResumesAtEachBoundary)
+          elif [[ "$SHARD" == scalar ]]; then
             suites=(petieruptest)
             workers=1
             cases=(--case=petieruptest/theScalarCorpusResumesAtEachBoundary)
