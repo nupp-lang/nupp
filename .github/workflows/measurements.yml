@@ -48,12 +48,15 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ARCH" = X64
           source=a1434b27b4e2e535d020f8d97dfae0c22caa127b
+          if ! git cat-file -e "$source^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$source"
+          fi
           git diff --exit-code "$source" HEAD -- . ':(exclude).github/workflows/measurements.yml' \
             ':(exclude).github/scripts/owned-x64-vm-pairs.py'
           [[ "$PACKAGE_RUN" =~ ^[0-9]+$ ]]
           case "$RUNNER_OS" in
             Linux)
-              expected=58946005c7b45de7a49f72a363de34a6da67d41a
+              expected=67af5026219dd4e096813624f51f3ef68cfe8db9
               baseline_run=50507576417
               baseline_pattern='nupp-compiler-v1-nupp-corecli-v3-Linux-X64-*-x86_64-unknown-linux-gnu-ubuntu24-'
               ;;
