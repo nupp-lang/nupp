@@ -1,11 +1,15 @@
-name: Scoped macOS core guest validation
-run-name: Scoped macOS core guests at ${{ inputs.source }}
+name: Scoped macOS compiler workload validation
+run-name: Scoped macOS compiler workloads at ${{ inputs.source }}
 
 on:
   workflow_dispatch:
     inputs:
       source:
-        description: Exact source commit to test
+        description: Exact source commit shared with the catalog run
+        required: true
+        type: string
+      catalog_run:
+        description: Scoped catalog run that builds the exact Mac compiler
         required: true
         type: string
 
@@ -14,71 +18,53 @@ permissions:
   actions: read
 
 env:
-  NUPP_CI_COMPILER_HANDOFF: 'true'
   NUPP_TEST_NODE_VERSION: '26.14.0'
   NUPP_VM_AUTO_LINK: '0'
   SOURCE_SHA: ${{ inputs.source }}
 
 jobs:
-  prepare:
-    name: Build the exact macOS compiler
-    runs-on: macos-15
+  compiler-artifact:
+    name: Wait for the catalog run’s exact macOS compiler
+    runs-on: ubuntu-24.04
     timeout-minutes: 185
+    outputs:
+      artifact: ${{ steps.compiler.outputs.artifact }}
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.source }}
-          fetch-depth: 0
-      - name: Verify the source commit and name its trunk ancestors
-        id: source
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          git fetch origin core-dev
-          common=$(git merge-base HEAD origin/core-dev)
-          echo "ancestors=$(git log -40 --format=%H "$common" | paste -sd' ' -)" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/prepare
-        with:
-          save: 'true'
-          trunk-commits: ${{ steps.source.outputs.ancestors }}
-      - uses: ./.github/actions/test-node
-        with:
-          save: 'true'
-      - name: Identify the catalog kernel cache
-        id: catalog-key
+      - name: Verify the source and find its prepared compiler
+        id: compiler
         shell: bash
         env:
-          CATALOG_INPUTS: >-
-            ${{ hashFiles('src/nupp/compiler/decls/**', 'src/nupp/runtime/vm/**',
-            'vm/decls/**', 'tests/core/units/nupp.lua') }}
-        run: &catalog_key |
-          generation=$(cat .nupp/core-cli/current)
-          printf 'key=nupp-catalog-kernels-v1-%s-%s-%s-%s\n' \
-            "$RUNNER_OS" "$RUNNER_ARCH" "$generation" "$CATALOG_INPUTS" >> "$GITHUB_OUTPUT"
-      - name: Cache the catalog kernels
-        id: catalog-kernels
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/nupp/kernels
-          key: ${{ steps.catalog-key.outputs.key }}
-      - name: Prepare the catalog kernels
-        if: steps.catalog-kernels.outputs.cache-hit != 'true'
-        shell: bash
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CATALOG_RUN: ${{ inputs.catalog_run }}
         run: |
-          ./bin/nupp run tests/core/guests/acceptance.nupp --ci --target aarch64-apple-darwin --jobs 2 fresh
-          test -n "$(find "$HOME/.cache/nupp/kernels" -type f -name '*.json' -print -quit)"
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$CATALOG_RUN" =~ ^[0-9]+$ ]]
+          name=$(gh api "repos/$REPO/actions/runs/$CATALOG_RUN" --jq .display_title)
+          test "$name" = "Scoped macOS core guests at $SOURCE_SHA"
+          while true; do
+            jobs=$(gh api "repos/$REPO/actions/runs/$CATALOG_RUN/jobs?per_page=100")
+            state=$(jq -er '.jobs[] | select(.name=="Build the exact macOS compiler") | .status' <<< "$jobs")
+            if [ "$state" = completed ]; then
+              jq -e '.jobs[] | select(.name=="Build the exact macOS compiler") | .conclusion=="success"' <<< "$jobs"
+              artifact=$(gh api "repos/$REPO/actions/runs/$CATALOG_RUN/artifacts?per_page=100" \
+                --jq '.artifacts[] | select((.name|startswith("nupp-compiler-v1-")) and (.expired|not)) | .name')
+              test -n "$artifact"
+              echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+              break
+            fi
+            sleep 30
+          done
 
-  core-guests:
-    name: macOS arm64 / core guests ${{ matrix.shard }}/8
-    needs: prepare
+  workloads:
+    name: macOS arm64 / core compiler ${{ matrix.shard }}/4
+    needs: compiler-artifact
     runs-on: macos-15
     timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -87,6 +73,33 @@ jobs:
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - uses: ./.github/actions/test-node
+      - name: Download the compiler from the catalog run
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.catalog_run }}
+          name: ${{ needs.compiler-artifact.outputs.artifact }}
+          path: ${{ runner.temp }}/catalog-compiler
+      - name: Verify and install the same-source compiler
+        shell: bash
+        env:
+          CORE_INPUTS: >-
+            ${{ hashFiles('src/**', 'templates/**', 'native/**', 'vm/**', 'runtime/**', 'scripts/**', 'bin/**',
+            'nupp.lua', 'notices/**', 'tests/run.lua') }}
+        run: |
+          set -euo pipefail
+          handoff="$RUNNER_TEMP/catalog-compiler"
+          receipt=$(cat "$handoff/compiler-key")
+          case "$receipt" in
+            nupp-corecli-v3-"$RUNNER_OS"-"$RUNNER_ARCH"-*-"$CORE_INPUTS"-stage-self) ;;
+            *) echo 'The catalog compiler receipt does not match this checkout' >&2; exit 1 ;;
+          esac
+          mkdir -p .nupp
+          tar -xf "$handoff/core-cli.tar" -C .nupp
+          generation=$(cat .nupp/core-cli/current)
+          echo "CATALOG_COMPILER_GENERATION=$generation" >> "$GITHUB_ENV"
+          printf 'Downloaded exact catalog compiler generation %s for %s.\n' "$generation" "$SOURCE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/prepare
       - name: Identify the catalog kernel cache
         id: catalog-key
@@ -95,48 +108,50 @@ jobs:
           CATALOG_INPUTS: >-
             ${{ hashFiles('src/nupp/compiler/decls/**', 'src/nupp/runtime/vm/**',
             'vm/decls/**', 'tests/core/units/nupp.lua') }}
-        run: *catalog_key
+        run: |
+          generation=$(cat .nupp/core-cli/current)
+          printf 'key=nupp-catalog-kernels-v1-%s-%s-%s-%s\n' \
+            "$RUNNER_OS" "$RUNNER_ARCH" "$generation" "$CATALOG_INPUTS" >> "$GITHUB_OUTPUT"
       - name: Restore the catalog kernels
+        id: catalog-kernels
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/nupp/kernels
           key: ${{ steps.catalog-key.outputs.key }}
-      - name: Restore compiled guest selections
+      - name: Restore compiled workload selections
+        id: workload-selections
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/nupp/programs
           key: >-
-            nupp-guest-selections-v1-macos-core-guests-${{ matrix.shard }}-${{
+            nupp-guest-selections-v1-macos-core-compiler-${{ matrix.shard }}-${{
             hashFiles('.nupp/core-cli/current', 'src/**', 'native/**', 'vm/**', 'nupp.lua',
             'tests/core/**', 'tests/fixtures/nativeheap/**') }}
-      - name: Run the bridge under the sanitizers
-        if: matrix.shard == 1
+      - name: Record the selected caches
         shell: bash
+        env:
+          KERNEL_CACHE: ${{ steps.catalog-kernels.outputs.cache-hit }}
+          WORKLOAD_CACHE: ${{ steps.workload-selections.outputs.cache-hit }}
         run: |
-          ./scripts/core-bridge --sanitize --test
-          NUPP_CORE_BRIDGE_SANITIZE=1 ./bin/nupp run tests/core/guests/acceptance.nupp \
-            --target aarch64-apple-darwin cbridge ffiaggregates entropyfailure markdown
-      - name: Run the core guests and units
+          generation=$(cat .nupp/core-cli/current)
+          reused=false
+          if [ "$generation" = "$CATALOG_COMPILER_GENERATION" ]; then reused=true; fi
+          printf 'Catalog compiler reused: %s\nCatalog kernels cache hit: %s\nWorkload selections cache hit: %s\n' \
+            "$reused" "${KERNEL_CACHE:-false}" "${WORKLOAD_CACHE:-false}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Run the compiler workload in both modes
         shell: bash
         env:
           SHARD: ${{ matrix.shard }}
         run: >-
           ./bin/nupp run tests/core/guests/acceptance.nupp --ci --target aarch64-apple-darwin
-          --part "$SHARD/8" --jobs 2 --group catalog
-      - name: Upload the guest and unit timings
+          --part "$SHARD/4" --jobs 1 --group compiler
+      - name: Upload the workload timing and diagnostics
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: scoped-core-guest-costs-${{ matrix.shard }}
-          path: build/core-acceptance/costs.json
+          name: scoped-compiler-workload-${{ matrix.shard }}
+          path: |
+            build/core-acceptance/costs.json
+            build/core-acceptance/*.log
           if-no-files-found: ignore
           retention-days: 14
-      - name: Upload diagnostics for a failed shard
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: scoped-core-guest-diagnostics-${{ matrix.shard }}
-          path: |
-            build/core-acceptance/*.log
-            build/core-guests/jobs*/pool.log
-          if-no-files-found: ignore
