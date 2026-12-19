@@ -259,6 +259,7 @@ scopes.xmlconformancetest = "integration"
 scopes.tracebacktest = "component"
 scopes.resultliststest = "integration"
 scopes.handlerordertest = "integration"
+scopes.partitionworkloadtest = "integration"
 scopes.luaparitytest = "integration"
 scopes.snapshotresourcetest = "integration"
 scopes.snapshotrecordtest = "integration"
@@ -890,9 +891,14 @@ luaparitytest/tableUnpackGivesItsRange
 unsignedtexttest
 ]]
 )
-requires("core", "worker threads in the core's C bridge (native/corebridge/worker.h)", [[
+requires(
+    "core",
+    "worker threads in the core's C bridge (native/corebridge/worker.h)",
+    [[
 bundlethreadtest
-]])
+partitionworkloadtest
+]]
+)
 requires("core", "the core storage adapter", "snapshotstoragetest")
 requires("core", "serde.yaml's libyaml codec, which writes through the core's C bridge", [[
 yamlbindingtest
