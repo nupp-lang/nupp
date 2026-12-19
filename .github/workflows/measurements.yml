@@ -1,58 +1,53 @@
-name: Windows ARM64 owned runtime validation
+name: Windows ARM64 remaining shell validation
 on: workflow_dispatch
 permissions:
+  actions: read
   contents: read
 env:
   NUPP_CORE_AUTO_REBUILD: '0'
   NUPP_NATIVE_TARGET: aarch64-pc-windows-gnullvm
   NUPP_LIBCLANG: C:/msys64/clangarm64/bin/libclang.dll
+  SHELL_TAIL: >-
+    plaincodectest
+    preludecachetest
+    projectchecktest
+    projectclinktest
+    projectcrossaggregatetest
+    projectcrosscontracttest
+    projectctest
+    projectexportedlayouttest
+    projectfixpointtest
+    projectgeneratortest
+    projecthashtest
+    projectinvalidationtest
+    projectlayoutcachetest
+    projectmanifesttest
+    projectmaterializationtest
+    projectmoduletest
+    projectnativetest
+    projectpathtest
+    projectprocesstest
+    projectsyntaxtest
+    projecttasktest
+    projecttest
+    projecttestcommandtest
+    referencetest
+    serdecapabilitycontracttest
+    serdecontracttest
+    sharedcachetest
+    sqliteclosuretest
+    sqliteheadertest
+    testtimingstest
+    tlstest
+    windowtest
+    worktreetest
+    xmlconformancetest
 
 jobs:
-  package:
-    name: Build the Windows ARM64 package
+  shell:
+    name: Windows ARM64 remaining shell / shard ${{ matrix.shard }}
     runs-on: windows-11-arm
-    timeout-minutes: 100
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: d53d1b9b8576c94ef81a8c314e04def6ed205fea
-      - &tools
-        name: Provision the ARM64 SDK
-        shell: pwsh
-        run: |
-          & 'C:/msys64/usr/bin/bash.exe' -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
-          if ($LASTEXITCODE -ne 0) { throw 'clangarm64 provisioning failed' }
-          Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
-      - &tool-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: .nupp-cache/toolchain
-          key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
-          restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
-      - name: Build the owned runtime
-        shell: bash
-        env:
-          NUPP_CORE_OWNED_ARM64: '1'
-          NUPP_CORE_BUILD_JOBS: '4'
-          NUPP_NATIVE_JOBS: '2'
-        run: |
-          set -euo pipefail
-          clang -dumpmachine | grep -q '^aarch64'
-          seed=$(sh scripts/toolchain core-seed)
-          sh scripts/core-self-build core "$seed/runtime.exe" "$seed/compiler.bundle" build/arm64-package
-          test ! -f build/arm64-package/.catalog-facts-incompatible
-          sha256sum build/arm64-package/{runtime.exe,compiler.bundle,catalog-facts}
-          tar -cf build/arm64-package.tar -C build/arm64-package .
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-arm64-owned-package
-          path: build/arm64-package.tar
-
-  shared:
-    name: Windows ARM64 shared / shard ${{ matrix.shard }}
-    runs-on: windows-11-arm
-    needs: package
-    timeout-minutes: 100
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
@@ -61,26 +56,49 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: d53d1b9b8576c94ef81a8c314e04def6ed205fea
-      - *tools
-      - *tool-cache
+      - name: Provision the ARM64 SDK
+        shell: pwsh
+        run: |
+          & 'C:/msys64/usr/bin/bash.exe' -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
+          if ($LASTEXITCODE -ne 0) { throw 'clangarm64 provisioning failed' }
+          Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
+      - uses: actions/cache/restore@v4
+        with:
+          path: .nupp-cache/toolchain
+          key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
+          restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/download-artifact@v4
         with:
           name: windows-arm64-owned-package
           path: build
-      - name: Verify the shared shard
+          github-token: ${{ github.token }}
+          run-id: 50482529443
+      - name: Verify the assigned shell suites
         shell: bash
         env:
           NUPP_CORE_BUILD_JOBS: '2'
           NUPP_NATIVE_JOBS: '1'
-          NUPP_CI_PR_PROFILE: 'true'
           SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
-          mkdir -p build/arm64-package
+          mkdir -p build/arm64-package build/windows-shell-receipts
           tar -xf build/arm64-package.tar -C build/arm64-package
           stage="$PWD/build/arm64-package"
           export NUPP_TEST_BASH="$(cygpath -m "$(command -v bash)")"
           export NUPP_TEST_SH="$(cygpath -m "$(command -v sh)")"
           generation=$(sh scripts/core-cli install "$stage/runtime.exe" "$stage/compiler.bundle")
           cmp "$stage/catalog-facts" "$generation/catalog-facts"
-          bash .github/scripts/run-suite-shard.sh "$SHARD" 4 8 2 --lane=shared --exclude-group=device
+          read -r -a tail_suites <<< "$SHELL_TAIL"
+          test "${#tail_suites[@]}" -eq 34
+          suites=()
+          for ((index = SHARD - 1; index < ${#tail_suites[@]}; index += 4)); do
+            suites+=("${tail_suites[index]}")
+          done
+          printf '%s\n' "${suites[@]}"
+          ./bin/nupp test --internal-runner --fresh --scope=all --lane=shell --exclude-group=device --jobs=2 --json "${suites[@]}" > "build/windows-shell-receipts/shard-$SHARD.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-arm64-shell-shard-${{ matrix.shard }}
+          path: build/windows-shell-receipts
+          if-no-files-found: ignore
