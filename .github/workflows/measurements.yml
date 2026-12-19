@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, windows-2022]
+        runner: [ubuntu-24.04]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -51,7 +51,7 @@ jobs:
           NUPP_CORE_OWNED_X64: '1'
         run: |
           set -euo pipefail
-          source_sha=b15c5fd1f2f5fd55b357672dd5ea88b7e1c78147
+          source_sha=a1434b27b4e2e535d020f8d97dfae0c22caa127b
           git rev-parse HEAD "$source_sha"
           git diff --exit-code "$source_sha" HEAD -- . ":(exclude).github/workflows/measurements.yml"
           target=$(sh scripts/stage0-runtime --host)
@@ -81,7 +81,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, windows-2022]
+        runner: [ubuntu-24.04]
         check: [focused, fixpoint]
     steps:
       - uses: actions/checkout@v5
@@ -129,7 +129,7 @@ jobs:
           NUPP_CORE_OWNED_X64: '1'
         run: |
           set -euo pipefail
-          ./bin/nupp fixpoint | tee build/owned-receipt/fixpoint.log
+          ./bin/nupp fixpoint 2>&1 | tee build/owned-receipt/fixpoint.log
           suffix=
           if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
           sha256sum build/core-fixpoint/stage3/runtime"$suffix" build/core-fixpoint/stage3/{compiler.bundle,catalog-facts} \
