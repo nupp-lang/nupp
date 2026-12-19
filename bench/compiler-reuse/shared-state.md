@@ -240,6 +240,19 @@ latency was 23.39 seconds one shot and 31.82 seconds with the server.
 The manifest change invalidates retained project state, and the server
 rebuilds it before answering.
 
+### Tecs structural edits on Linux
+
+All ten alternating pairs on Linux ARM64 Neoverse-N2 returned identical
+diagnostics. Across 200 measured edits per route, the median edit latency
+across sessions fell from 64.88 seconds one shot to 6.58 seconds with the
+server. The median paired speedup was 9.69×. Resampling whole sessions
+gave a 95% bootstrap interval of 9.60–9.95×.
+
+Renaming a dependency fell from 67.10 to 0.77 seconds. Adding a comment
+to the manifest rose from 45.68 to 61.47 seconds. Overall edit p95 fell
+from 70.60 to 63.11 seconds. [First pair](https://github.com/nupp-lang/nupp/actions/runs/50491745598)
+and [remaining pairs](https://github.com/nupp-lang/nupp/actions/runs/50491851158).
+
 ### Tecs agent loop preflight
 
 One 20-cycle pair on an Apple M5 Pro with a background VM returned the
