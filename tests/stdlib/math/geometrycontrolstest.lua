@@ -27,4 +27,11 @@ function M.cameraAdapterPreservesTheControlConvention()
     camera.run("src/cameraadapter.nupp")
 end
 
+function M.cameraFixtureKeepsItsMatricesWhenUsingGeometry()
+    local camera = project()
+    local ok, diagnostics = camera.check({"src/camerareplacement.nupp"})
+    assert(ok, diagnostics[1] and diagnostics[1].message)
+    camera.run("src/camerareplacement.nupp")
+end
+
 return M

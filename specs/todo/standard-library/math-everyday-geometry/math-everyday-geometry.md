@@ -378,16 +378,16 @@ report the measurements.
   - [x] `geometry-bounds` Implement the bounds operations
     - Door: one-way: adds the public `math.geometry` bounds types and operations, which the retained batch bounds fixture calls.
     - `math.geometry` provides the Bounds row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
-- [ ] `geometry-correctness` Verify independent geometry behavior (**PARALLEL**) (**PHASE**)
+- [x] `geometry-correctness` Verify independent geometry behavior (**PARALLEL**) (**PHASE**)
   - [x] `geometry-reference-cases` Add independent numerical reference cases
     - Analytic cases and independent reference calculations cover multiplication, inversion, rotation, composition, projection and transformed bounds. Exact operations meet their bit contracts and approximate ones meet named error bounds.
   - [x] `geometry-edge-cases` Test floating-point and geometric edge cases
     - Tests cover zeros, subnormals, extreme magnitudes, non-finite inputs, signed zero, singular/ill-conditioned matrices, quaternion antipodes and failure atomicity.
-  - [ ] `geometry-tecs` Match the Tecs conventions
+  - [x] `geometry-tecs` Match the Tecs conventions
     - [x] `geometry-tecs-adapter` Preserve existing Tecs conventions in a small adapter before any broad port.
       - Door: one-way: adds a public `math.geometry` convention adapter (right-handed, negative-Z, `[0, 1]` depth), which the Tecs camera replacement calls.
       - A `math.geometry` adapter for the right-handed, negative-Z, `[0, 1]` depth convention reproduces the retained Tecs fixture outputs.
-    - [ ] `geometry-tecs-replacement` Replace one real Tecs geometry calculation or add its general-library adapter
+    - [x] `geometry-tecs-replacement` Replace one real Tecs geometry calculation or add its general-library adapter
       - The retained Tecs camera calculation runs through the library and adapter with the same units, conventions, result lifetime and outputs as the fixture.
 - [ ] `geometry-targets` Implement and compare independent target routes (**PARALLEL**) (**PHASE**)
   - [ ] `geometry-native-aggregation` Compose geometry helpers natively
