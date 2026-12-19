@@ -1,4 +1,4 @@
-name: Full native x86-64 owned-runtime suites
+name: Native x86-64 owned-runtime comparison
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ on:
           - linux
           - windows
       package-run:
-        description: Run that built the owned package
+        description: Run supplying the checked owned runtime
         type: string
         required: true
 
@@ -21,32 +21,57 @@ permissions:
 
 env:
   NUPP_CORE_AUTO_REBUILD: '0'
-  NUPP_CORE_BUILD_JOBS: '2'
+  NUPP_CORE_BUILD_JOBS: '3'
   NUPP_NATIVE_JOBS: '2'
   NUPP_CI_PR_PROFILE: 'true'
   NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-cache/toolchain
 
 jobs:
-  suites:
-    name: x86-64 ${{ inputs.platform }} / ${{ matrix.lane }} ${{ matrix.shard }}/${{ matrix.shards }}
+  compare:
+    name: x86-64 ${{ inputs.platform }} / ${{ matrix.workload }}
     runs-on: ${{ inputs.platform == 'linux' && 'ubuntu-24.04' || 'windows-2022' }}
-    timeout-minutes: 130
+    timeout-minutes: 160
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {lane: isolated, shard: 1, shards: 2, batch: 0}
-          - {lane: isolated, shard: 2, shards: 2, batch: 0}
-          - {lane: shared, shard: 1, shards: 2, batch: 35}
-          - {lane: shared, shard: 2, shards: 2, batch: 35}
-          - {lane: shell, shard: 1, shards: 3, batch: 12}
-          - {lane: shell, shard: 2, shards: 3, batch: 12}
-          - {lane: shell, shard: 3, shards: 3, batch: 12}
+        workload: [vm, self-build]
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: a1434b27b4e2e535d020f8d97dfae0c22caa127b
-      - name: Provision the core SDK
+          fetch-depth: 5
+      - name: Confirm measured source and packages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_RUN: ${{ inputs.package-run }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = X64
+          source=a1434b27b4e2e535d020f8d97dfae0c22caa127b
+          git diff --exit-code "$source" HEAD -- . ':(exclude).github/workflows/measurements.yml' \
+            ':(exclude).github/scripts/owned-x64-vm-pairs.py'
+          [[ "$PACKAGE_RUN" =~ ^[0-9]+$ ]]
+          case "$RUNNER_OS" in
+            Linux)
+              expected=3a2cca98c90708ff8489e9c6eddcfa3534c02c3b
+              baseline_run=50507576417
+              baseline_pattern='nupp-compiler-v1-nupp-corecli-v3-Linux-X64-*-x86_64-unknown-linux-gnu-ubuntu24-'
+              ;;
+            Windows)
+              expected=63e02dae2fd9fa04bdc1466cd5ddb4921b5e3e92
+              baseline_run=50496813008
+              baseline_pattern='nupp-compiler-v1-nupp-corecli-v3-Windows-X64-*-x86_64-pc-windows-msvc-win22-'
+              ;;
+          esac
+          actual=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN" --jq .head_sha)
+          test "$actual" = "$expected"
+          baseline_source=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$baseline_run" --jq .head_sha)
+          test "$baseline_source" = 60448dd30ddddf885fc448e2d5292d84bab4a7db
+          {
+            echo "BASELINE_RUN=$baseline_run"
+            echo "BASELINE_PATTERN=$baseline_pattern"
+          } >> "$GITHUB_ENV"
+      - name: Provision the Linux core SDK
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -63,78 +88,115 @@ jobs:
           path: .nupp-cache/toolchain
           key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
           restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
-      - name: Verify package run provenance
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PACKAGE_RUN: ${{ inputs.package-run }}
-        run: |
-          set -euo pipefail
-          [[ "$PACKAGE_RUN" =~ ^[0-9]+$ ]]
-          case "$RUNNER_OS" in
-            Linux) expected=3a2cca98c90708ff8489e9c6eddcfa3534c02c3b ;;
-            Windows) expected=63e02dae2fd9fa04bdc1466cd5ddb4921b5e3e92 ;;
-          esac
-          actual=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN" --jq .head_sha)
-          test "$actual" = "$expected"
       - uses: actions/download-artifact@v4
         with:
           name: owned-x64-package-${{ inputs.platform == 'linux' && 'ubuntu-24.04' || 'windows-2022' }}
-          path: build/owned-receipts
+          path: build/owned-input
           github-token: ${{ github.token }}
           run-id: ${{ inputs.package-run }}
-      - name: Install the provenanced owned package
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ env.BASELINE_PATTERN }}
+          path: build/baseline-input
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BASELINE_RUN }}
+      - name: Set up both runtimes and record the hardware
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p build/owned-x64
-          tar -xf build/owned-receipts/package.tar -C build/owned-x64
-          sha256sum -c build/owned-receipts/package-digests.txt
+          mkdir -p build/owned-x64 build/baseline-input/build build/x64-measurements
+          mkdir -p build/core-guests
+          tar -xf build/owned-input/package.tar -C build/owned-x64
+          sha256sum -c build/owned-input/package-digests.txt
+          tar -xf build/baseline-input/core-cli.tar -C build/baseline-input/build
           suffix=
           if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
-          stage="$PWD/build/owned-x64"
-          generation=$(sh scripts/core-cli install "$stage/runtime$suffix" "$stage/compiler.bundle")
-          cmp "$stage/catalog-facts" "$generation/catalog-facts"
-          ./bin/nupp --version
-          rm build/owned-receipts/package.tar
-      - name: Run this suite shard
+          owned="$PWD/build/owned-x64"
+          base="$PWD/build/baseline-input/build/core-cli"
+          generated="$base/$(cat "$base/current")"
+          "$owned/runtime$suffix" --catalog-runtime
+          "$generated/runtime$suffix" --catalog-runtime
+          cmp "$generated/catalog-facts" "$owned/catalog-facts"
+          generation=$(sh scripts/core-cli install "$owned/runtime$suffix" "$owned/compiler.bundle")
+          cmp "$owned/catalog-facts" "$generation/catalog-facts"
+          if [ "$RUNNER_OS" = Windows ]; then
+            generated=$(cygpath -m "$generated")
+            owned=$(cygpath -m "$owned")
+          fi
+          {
+            echo "C_RUNTIME=$generated/runtime$suffix"
+            echo "OWNED_RUNTIME=$owned/runtime$suffix"
+            echo "COMPILER=$owned/compiler.bundle"
+            echo "RUNTIME_SUFFIX=$suffix"
+          } >> "$GITHUB_ENV"
+          {
+            git rev-parse HEAD
+            sh scripts/host-machine
+            uname -a
+            clang --version
+            if [ "$RUNNER_OS" = Linux ]; then lscpu; fi
+            if [ "$RUNNER_OS" = Windows ]; then powershell.exe -NoProfile -Command 'Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors'; fi
+          } > build/x64-measurements/host.txt
+          sha256sum "$generated/runtime$suffix" "$owned/runtime$suffix" "$owned/compiler.bundle" "$owned/catalog-facts" \
+            > build/x64-measurements/input-digests.txt
+      - name: Measure the same guest bundle on both runtimes
+        if: matrix.workload == 'vm'
         shell: bash
-        env:
-          LANE: ${{ matrix.lane }}
-          SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ matrix.shards }}
-          BATCH: ${{ matrix.batch }}
         run: |
           set -euo pipefail
-          if [ "$LANE" = shell ]; then
-            xml=$(sh scripts/toolchain xmlts)
-            rocks=$(sh scripts/toolchain luarocks)
-            if [ "$RUNNER_OS" = Windows ]; then
-              export NUPP_XMLTS="$(cygpath -m "$xml")"
-              export NUPP_LUAROCKS="$(cygpath -m "$rocks")/luarocks.bat"
+          python .github/scripts/owned-x64-vm-pairs.py --write-source \
+            bench/vm/workloads.bench.nupp build/owned-workload-pair.nupp
+          ./bin/nupp __core-compiler build/vm-workload build/owned-workload-pair.nupp \
+            2>&1 | tee build/x64-measurements/workload-build.log
+          sha256sum build/vm-workload/owned-workload-pair.bundle >> build/x64-measurements/input-digests.txt
+          python .github/scripts/owned-x64-vm-pairs.py --pairs 6 \
+            "$C_RUNTIME" "$OWNED_RUNTIME" build/vm-workload/owned-workload-pair.bundle build/x64-measurements/vm \
+            | tee build/x64-measurements/vm-summary.jsonl
+      - name: Measure paired cold self-builds
+        if: matrix.workload == 'self-build'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Warm shared native toolchain inputs before measuring new compiler caches.
+          sh scripts/core-bridge > build/x64-measurements/native-prep.log 2>&1
+          sh scripts/native-libraries libffi >> build/x64-measurements/native-prep.log 2>&1
+          sh scripts/toolchain cmark >> build/x64-measurements/native-prep.log 2>&1
+          run() (
+            variant=$1
+            pair=$2
+            runtime=$3
+            if [ "$variant" = owned ]; then
+              export NUPP_CORE_OWNED_X64=1
             else
-              export NUPP_XMLTS="$xml"
-              export PATH="$rocks/bin:$PATH"
+              unset NUPP_CORE_OWNED_X64
             fi
-          fi
-          if [ "$RUNNER_OS" = Windows ]; then
-            bash_path=$(command -v bash)
-            export NUPP_TEST_BASH="$(cygpath -m "$bash_path")"
-            export NUPP_TEST_SH="$(cygpath -m "$(dirname "$bash_path")/sh.exe")"
-          fi
-          ./bin/nupp test --internal-runner --scope=all --lane="$LANE" --exclude-group=device --list-suites \
-            > build/owned-receipts/expected.txt
-          .github/scripts/run-suite-shard.sh "$SHARD" "$SHARDS" "$BATCH" 2 --lane="$LANE" --exclude-group=device \
-            2>&1 | tee build/owned-receipts/test.log
-          if [ "$LANE:$SHARD" = isolated:1 ]; then
-            ./bin/nupp test --internal-runner --scope=all --fresh --jobs=1 --json gamepadtest \
-              | tee build/owned-receipts/fake-gamepad.json
-          fi
+            work="$PWD/build/x64-measurements/$pair-$variant"
+            mkdir "$work"
+            export NUPP_CACHE_DIR="$work/project-cache"
+            export NUPP_CACHE_HOME="$work/shared-cache"
+            {
+              time sh scripts/core-self-build core "$runtime" "$COMPILER" "$work/output"
+            } > "$work/build.log" 2>&1
+            grep -E '^(guest cold catalog:|cemit: runtime closure|nupp: selected|real|user|sys)' "$work/build.log"
+            sha256sum "$work/output/compiler.bundle" "$work/output/runtime$RUNTIME_SUFFIX" "$work/output/catalog-facts" \
+              >> build/x64-measurements/output-digests.txt
+          )
+          run generated-c 1 "$C_RUNTIME"
+          run owned 1 "$OWNED_RUNTIME"
+          run owned 2 "$OWNED_RUNTIME"
+          run generated-c 2 "$C_RUNTIME"
+          for output in build/x64-measurements/*/output; do
+            cmp "build/x64-measurements/1-generated-c/output/compiler.bundle" "$output/compiler.bundle"
+            cmp "build/x64-measurements/1-generated-c/output/catalog-facts" "$output/catalog-facts"
+            grep -q 'reusing 0 kept pieces' "$output/../build.log"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: x64-${{ inputs.platform }}-${{ matrix.lane }}-${{ matrix.shard }}
+          name: x64-${{ inputs.platform }}-${{ matrix.workload }}-comparison
           path: |
-            build/owned-receipts/*.json
-            build/owned-receipts/*.txt
-            build/owned-receipts/*.log
+            build/x64-measurements/**/*.txt
+            build/x64-measurements/**/*.log
+            build/x64-measurements/**/*.jsonl
+            build/x64-measurements/vm/*.json
