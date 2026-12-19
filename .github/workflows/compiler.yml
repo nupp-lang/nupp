@@ -1069,11 +1069,17 @@ jobs:
             hashFiles('src/**', 'nupp.lua', 'scripts/toolchain.pins') }}
 
   owned-backend-linux-x64:
-    name: Owned backend / Linux x64
+    name: Owned backend / Linux x64 / ${{ matrix.check }}
     needs: classify
     if: needs.classify.outputs.linux-integration == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # The cold x64 compiler took 27 minutes to prepare. Each check also
+    # needs time to build and run its own guest with that compiler.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [graphs, recovery, hot-loops]
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -1084,9 +1090,12 @@ jobs:
           save: "true"
           trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
+      - name: Check the x86-64 compiler target
+        run: test "$(sh scripts/stage0-runtime --host)" = x86_64-unknown-linux-gnu
+
       - name: Run the x86-64 encoder and graph differentials
+        if: matrix.check == 'graphs'
         run: |
-          test "$(sh scripts/stage0-runtime --host)" = x86_64-unknown-linux-gnu
           ./bin/nupp test pegraphemittest --fresh
           ./bin/nupp test --jobs=1 --fresh \
             --case=pegraphstagetest/test_x64_encoding \
@@ -1095,11 +1104,19 @@ jobs:
             --case=pegraphstagetest/test_x64_arena_return \
             --case=pegraphstagetest/test_the_emitted_interpreter_agrees_with_the_shipped_handlers \
             --case=pegraphstagetest/aFunctionCanExitAtEveryInstructionBoundary \
-            --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice \
+            --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice
+
+      - name: Run x86-64 guest publication and recovery
+        if: matrix.check == 'recovery'
+        run: |
+          ./bin/nupp test --jobs=1 --fresh \
             --case=pepublishtest/anX64GuestRunsACheckedProgram \
             --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
-            --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter \
             --case=pepublishtest/anX64TierUpRequestPublishesItsCode
+
+      - name: Run x86-64 checked hot loops
+        if: matrix.check == 'hot-loops'
+        run: ./bin/nupp test --jobs=1 --fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
 
   # The differential with no skip list (pecappeddifferentialtest): each
   # chunk and module instance against its recorded answer, and each

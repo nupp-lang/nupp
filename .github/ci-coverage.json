@@ -203,11 +203,21 @@
           "name": "Run the x86-64 encoder and graph differentials",
           "suites": ["pegraphemittest"],
           "guarantees": [
-            "the x86-64 encoder matches its golden bytes and native graph execution, exits and safepoints match the shipped interpreter on Linux x64",
+            "the x86-64 encoder matches its golden bytes and native graph execution, exits and safepoints match the shipped interpreter on Linux x64"
+          ]
+        },
+        {
+          "name": "Run x86-64 guest publication and recovery",
+          "guarantees": [
             "the x86-64 guest runtime admits, runs and retires a checked program",
-            "a checked guest publishes hot x86-64 loops and matches its interpreted result",
             "a checked x86-64 function forced out at each instruction boundary resumes with the interpreted result",
             "a checked loop enters x86-64 code published by the bridge and resumes from the interpreter state recovered on a budget exit"
+          ]
+        },
+        {
+          "name": "Run x86-64 checked hot loops",
+          "guarantees": [
+            "a checked guest publishes hot x86-64 loops and matches its interpreted result"
           ]
         }
       ]
