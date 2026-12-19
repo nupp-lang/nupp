@@ -53,7 +53,7 @@ jobs:
           [[ "$PACKAGE_RUN" =~ ^[0-9]+$ ]]
           case "$RUNNER_OS" in
             Linux)
-              expected=3a2cca98c90708ff8489e9c6eddcfa3534c02c3b
+              expected=58946005c7b45de7a49f72a363de34a6da67d41a
               baseline_run=50507576417
               baseline_pattern='nupp-compiler-v1-nupp-corecli-v3-Linux-X64-*-x86_64-unknown-linux-gnu-ubuntu24-'
               ;;
@@ -75,9 +75,9 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          if ! pkg-config --exists icu-uc; then
+          if ! pkg-config --exists icu-uc || ! command -v nasm >/dev/null; then
             sudo apt-get update
-            sudo apt-get install -y libicu-dev pkg-config
+            sudo apt-get install -y libicu-dev pkg-config nasm
           fi
       - name: Select the Windows x64 core SDK
         if: runner.os == 'Windows'
