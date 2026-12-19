@@ -44,20 +44,61 @@ changing the meaning of Lua's capacity hints.
 
 ### Baseline and adoption
 
-`src/nupp/compiler/decls/lua.d.nupp` declares the Lua-style table
-operations, `table.new` and `table.clear`, and Nupp's `table.clone`. The
-main API adoption plan already tracks missing typed exposure of `move`. A
-missing declaration is adoption work, not a new copying API.
+[`lua.d.nupp`](../../../src/nupp/compiler/decls/lua.d.nupp) declares
+`table.move`, `table.new`, `table.clear` and `table.clone`.
+[`corelibrary.nupp`](../../../src/nupp/compiler/vm/corelibrary.nupp)
+binds the calls to the native implementation in
+[`guesttables.nupp`](../../../src/nupp/runtime/core/guesttables.nupp).
+`table.new` owns initial allocation hints, `table.clear` owns whole-table
+reuse, `table.move` owns range copies, and `table.clone` owns shallow copies.
 
 Use [Lua 5.5 table manipulation](https://www.lua.org/manual/5.5/manual.html#6.7)
 as the baseline. `create(nseq, nrec)` allocates an empty table with capacity
 hints; it does not fill elements. `move` already supports overlapping source
 and destination ranges and returns its destination.
 
-Recheck the source and adoption plan before implementation because other API
-work is active. Do not introduce aliases or reimplement facilities already
-supplied by the host. Coordinate the eventual public home of the existing
-`new` with Lua 5.5 `create` through the adoption plan.
+The [main API adoption plan](nupp-api-on-main.md#design) owns any
+additional Lua exposure and the public home of the existing `new`.
+
+### Native capacity units
+
+The same general table storage serves macOS ARM64, Linux ARM64 and x86-64,
+and Windows ARM64 and x86-64. For a general table,
+[`coretables.nupp`](../../../src/nupp/runtime/core/coretables.nupp)
+stores a `ValueArray` and a `ValueTable` in the object body. Read them
+directly for capacity:
+
+- `nseq` is `ValueArray.capacity` in tagged value slots. The logical length
+  lives in a separate field. [`valuearray.nupp`](../../../src/nupp/runtime/vm/valuearray.nupp)
+  can reserve backing for additions to the current length. Public
+  `table.reserve` instead accepts a minimum total capacity.
+- `nrec` is three quarters of `ValueTable.capacity`, which counts buckets.
+  [`objecttable.nupp`](../../../src/nupp/runtime/vm/objecttable.nupp) uses
+  power-of-two bucket counts, a minimum of eight buckets, and a 75% load
+  limit. The insertion order and rank arrays occupy the same backing
+  allocation. Capacity describes the load limit, including space for
+  future entries. Deletions can still make the next insertion rehash to
+  compact the order array.
+- An unallocated region reports zero. The reservation validates both
+  proposed extents before allocating. When both regions need growth,
+  prepare both replacement backings and publish them only after both
+  are ready. Use the native backing and collector accounting for each
+  region. Satisfied requests leave both descriptors alone.
+
+Portable Lua's creation hints and the browser provider expose no supported
+capacity query. The initial API has the same contract on all five native
+targets.
+
+### Receiver admission
+
+The new operations take a general table with open integer keys. The checker
+checks the receiver and the assigned value as it does for an indexed store.
+A closed record, a packed array, and a set each have their own representation
+contract. The mutation path validates the receiver before any write, honors
+the runtime's frozen-table and snapshot checks, and uses the ordinary
+raw-entry insertion and collector barriers. A dynamic receiver must pass the
+same runtime representation checks. Capacity inspection reads ordinary
+table descriptors without writing them.
 
 ### Public contracts
 
