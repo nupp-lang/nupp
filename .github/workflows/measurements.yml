@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04]
+        runner: [windows-2022]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -37,7 +37,19 @@ jobs:
       - name: Select the Windows x64 core SDK
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./.github/scripts/select-msvc-x64.ps1
+        run: |
+          ./.github/scripts/select-msvc-x64.ps1
+          $nasm = Get-Command nasm.exe -ErrorAction SilentlyContinue
+          if (!$nasm) {
+            choco install nasm --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NASM provisioning failed' }
+            $nasm = Get-Command nasm.exe -ErrorAction SilentlyContinue
+          }
+          $nasmPath = if ($nasm) { $nasm.Source } else { Join-Path $env:ProgramFiles 'NASM/nasm.exe' }
+          if (!(Test-Path $nasmPath)) { throw 'Could not locate the NASM executable' }
+          & $nasmPath -v
+          if ($LASTEXITCODE -ne 0) { throw 'Could not run NASM' }
+          Add-Content -LiteralPath $env:GITHUB_PATH ([IO.Path]::GetDirectoryName($nasmPath))
       - uses: actions/cache/restore@v4
         with:
           path: .nupp-cache/toolchain
@@ -82,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04]
+        runner: [windows-2022]
         check: [focused, fixpoint]
     steps:
       - uses: actions/checkout@v5
@@ -98,7 +110,19 @@ jobs:
       - name: Select the Windows x64 core SDK
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./.github/scripts/select-msvc-x64.ps1
+        run: |
+          ./.github/scripts/select-msvc-x64.ps1
+          $nasm = Get-Command nasm.exe -ErrorAction SilentlyContinue
+          if (!$nasm) {
+            choco install nasm --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NASM provisioning failed' }
+            $nasm = Get-Command nasm.exe -ErrorAction SilentlyContinue
+          }
+          $nasmPath = if ($nasm) { $nasm.Source } else { Join-Path $env:ProgramFiles 'NASM/nasm.exe' }
+          if (!(Test-Path $nasmPath)) { throw 'Could not locate the NASM executable' }
+          & $nasmPath -v
+          if ($LASTEXITCODE -ne 0) { throw 'Could not run NASM' }
+          Add-Content -LiteralPath $env:GITHUB_PATH ([IO.Path]::GetDirectoryName($nasmPath))
       - uses: actions/cache/restore@v4
         with:
           path: .nupp-cache/toolchain
