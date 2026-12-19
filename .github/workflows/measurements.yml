@@ -72,7 +72,7 @@ jobs:
           set -euo pipefail
           [[ "$PACKAGE_RUN" =~ ^[0-9]+$ ]]
           case "$RUNNER_OS" in
-            Linux) expected=58946005c7b45de7a49f72a363de34a6da67d41a ;;
+            Linux) expected=67af5026219dd4e096813624f51f3ef68cfe8db9 ;;
             Windows) expected=63e02dae2fd9fa04bdc1466cd5ddb4921b5e3e92 ;;
           esac
           actual=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN" --jq .head_sha)
