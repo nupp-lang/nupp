@@ -1,142 +1,18 @@
-name: Native backend validation
+name: Linux ARM64 owned runtime shared validation
 on: workflow_dispatch
 permissions:
   actions: read
   contents: read
 
 jobs:
-  compare:
-    name: Compare owned code with Clang on ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: windows-2022
-            compiler_artifact: 17293862589
-            clang_archive: clang+llvm-23.1.1-x86_64-pc-windows-msvc.tar.zst
-            clang_sha256: c8a12d754b5050c5668b56a5425c806792d46c70f7244b1216046164aa4b6462
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v5
-      - if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./.github/scripts/select-msvc-x64.ps1
-      - name: Restore the validated compiler
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          COMPILER_ARTIFACT: ${{ matrix.compiler_artifact }}
-        run: |
-          set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$COMPILER_ARTIFACT/zip" > "$RUNNER_TEMP/compiler.zip"
-          mkdir -p .nupp
-          powershell.exe -NoProfile -Command 'Expand-Archive -LiteralPath "$env:RUNNER_TEMP/compiler.zip" -DestinationPath "$env:RUNNER_TEMP/compiler-artifact"'
-          tar -xf "$(cygpath -u "$RUNNER_TEMP")/compiler-artifact/core-cli.tar" -C .nupp
-      - name: Provision the pinned Clang
-        shell: bash
-        env:
-          CLANG_ARCHIVE: ${{ matrix.clang_archive }}
-          CLANG_SHA256: ${{ matrix.clang_sha256 }}
-        run: |
-          set -euo pipefail
-          version=$(sed -n 's/^BACKEND_CLANG_VERSION=//p' scripts/toolchain.pins)
-          work=$(mktemp -d)
-          curl --fail --location --silent --show-error --retry 2 \
-            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$CLANG_ARCHIVE" \
-            -o "$work/$CLANG_ARCHIVE"
-          printf '%s  %s\n' "$CLANG_SHA256" "$work/$CLANG_ARCHIVE" | sha256sum -c -
-          prefix=${CLANG_ARCHIVE%.tar.zst}
-          if [ "$RUNNER_OS" = Windows ]; then
-            "/c/Program Files/7-Zip/7z.exe" x -so "$work/$CLANG_ARCHIVE" |
-              tar -xf - -C "$work" "$prefix/bin/clang.exe" "$prefix/bin/lld-link.exe" "$prefix/lib/clang"
-            cygpath -m "$work/$prefix/bin" >> "$GITHUB_PATH"
-          else
-            tar --zstd -xf "$work/$CLANG_ARCHIVE" -C "$work" "$prefix/bin/clang" "$prefix/bin/clang-23" "$prefix/lib/clang"
-            printf '%s\n' "$work/$prefix/bin" >> "$GITHUB_PATH"
-          fi
-      - name: Run the native comparison
-        shell: bash
-        env:
-          NUPP_CORE_AUTO_REBUILD: '0'
-          NUPP_PE_MEASURE: '1'
-        run: |
-          set -euo pipefail
-          mkdir -p build/graph-comparison
-          package="$PWD/.nupp/core-cli/$(tr -d '\r\n' < .nupp/core-cli/current)"
-          export NUPP_CORE_BRIDGE="$package/runtime"
-          export NUPP_COMPILER_ROOT="$PWD"
-          if [ "$RUNNER_OS" = Windows ]; then
-            export NUPP_CORE_BRIDGE="$(cygpath -m "$package/runtime.exe")"
-            export NUPP_COMPILER_ROOT="$(cygpath -m "$PWD")"
-            export NUPP_TEST_BASH="$(cygpath -m "$(command -v bash)")"
-            export NUPP_TEST_SH="$(cygpath -m "$(command -v sh)")"
-          fi
-          {
-            echo "harness=$(git log -1 --format=%H -- tests/compiler/pe/pegraphstagetest.lua)"
-            uname -a
-            if [ "$RUNNER_OS" = Linux ]; then
-              lscpu
-            else
-              powershell.exe -NoProfile -Command '(Get-CimInstance Win32_Processor).Name'
-            fi
-            clang --version
-            sha256sum "$NUPP_CORE_BRIDGE" "$package/compiler.bundle"
-          } | tee build/graph-comparison/host.txt
-          ./bin/nupp test --internal-runner --jobs=1 --fresh --case=pegraphstagetest/test_measure \
-            | tee build/graph-comparison/test.txt
-          cp build/pe-graphstage-measure.md build/graph-comparison/report.md
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: graph-comparison-${{ matrix.runner }}
-          path: build/graph-comparison
-          if-no-files-found: ignore
-
-  arm64-package:
-    name: Build the opt-in ARM64 runtime
+  arm64-shared:
+    name: Linux ARM64 shared / shard ${{ matrix.shard }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 55
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: d53d1b9b8576c94ef81a8c314e04def6ed205fea
-      - uses: actions/cache/restore@v4
-        with:
-          path: .nupp-cache/toolchain
-          key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
-          restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
-      - name: Build the native ARM64 package
-        shell: bash
-        env:
-          NUPP_CORE_OWNED_ARM64: '1'
-          NUPP_CORE_BUILD_JOBS: '4'
-          NUPP_NATIVE_JOBS: '2'
-        run: |
-          set -euo pipefail
-          if ! pkg-config --exists icu-uc; then
-            sudo apt-get update
-            sudo apt-get install -y libicu-dev pkg-config
-          fi
-          seed=$(sh scripts/toolchain core-seed)
-          sh scripts/core-self-build core "$seed/runtime" "$seed/compiler.bundle" build/arm64-package
-          test ! -f build/arm64-package/.catalog-facts-incompatible
-          (cd build/arm64-package; tar -cf ../arm64-package.tar runtime compiler.bundle catalog-facts lib notices)
-          sha256sum build/arm64-package/{runtime,compiler.bundle,catalog-facts}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: owned-arm64-validation-package
-          path: build/arm64-package.tar
-
-  arm64-shell:
-    name: Linux ARM64 shell / shard ${{ matrix.shard }}
-    runs-on: ubuntu-24.04-arm
-    needs: arm64-package
     timeout-minutes: 85
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -145,7 +21,9 @@ jobs:
         with:
           name: owned-arm64-validation-package
           path: build
-      - name: Verify the shell shard
+          github-token: ${{ github.token }}
+          run-id: 50481734309
+      - name: Verify the shared shard
         shell: bash
         env:
           NUPP_CORE_AUTO_REBUILD: '0'
@@ -164,4 +42,4 @@ jobs:
           stage="$PWD/build/arm64-package"
           generation=$(sh scripts/core-cli install "$stage/runtime" "$stage/compiler.bundle")
           cmp "$stage/catalog-facts" "$generation/catalog-facts"
-          bash .github/scripts/run-suite-shard.sh "$SHARD" 4 8 2 --lane=shell --exclude-group=device
+          bash .github/scripts/run-suite-shard.sh "$SHARD" 6 8 2 --lane=shared --exclude-group=device
