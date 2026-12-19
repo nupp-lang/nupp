@@ -312,7 +312,7 @@ link_bridge() {
         "$icu" "$stage/lib/$uv_name" "$stage/lib/libssl.$shared_suffix" "$stage/lib/libcrypto.$shared_suffix"
 }
 if [ "$platform" = Darwin:arm64 ]; then
-    if [ -n "$c_runtime" ]; then
+    if [ -n "$c_runtime" ] || [ -n "$owned_runtime" ]; then
         compile -g0 -c "$http/uriidna.c" -o "$stage/uriidna.o"
     else
         compile -c "$http/uriidna.c" -o "$stage/uriidna.o"
