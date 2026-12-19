@@ -38,7 +38,7 @@ env -u NUPP_LUAROCKS ./bin/nupp test --fresh \
 
 | Invocation | Live driver or assertion |
 | --- | --- |
-| [Compiler workflow](../../../.github/workflows/compiler.yml) required-check and receipt jobs | `require-selected-jobs.py`, `merge-suite-timings.py`, and the companion `test-required-ci.py` and `test-merge-suite-timings.py`. Inline Python summarizes timing artifacts and creates a fresh cache key. |
+| [Compiler workflow](../../../.github/workflows/compiler.yml) timing jobs | `merge-suite-timings.py` and the companion `test-merge-suite-timings.py`. Inline Python summarizes timing artifacts and creates a fresh cache key. |
 | Compiler workflow toolchain checks | `test-trunk-compiler-keys.py`, `test-restore-pr-compiler.py`, `test-restore-queue-artifact.py`, and `test-lens-gate.py` cover their respective shell and Python entry points. |
 | Compiler workflow measurement leg | `summarize-build-trace.py` reports the collected build trace. |
 | [Prepare compiler action](../../../.github/actions/prepare/action.yml) | `restore-pr-compiler.py` validates and restores the build before a native test can run. |
@@ -47,8 +47,9 @@ env -u NUPP_LUAROCKS ./bin/nupp test --fresh \
 The [queue cleanup workflow](../../../.github/workflows/ci-supersede.yml) now
 uses Bash and jq to verify obsolete merge-queue candidates. The compiler's
 [required-run receipt driver](../../../.github/scripts/record-required-run.sh)
-also uses Bash and jq. The `cichangeclassifiertest` cases replay API responses
-to check exact cleanup requests, timing, and failed-step records.
+and [job aggregate](../../../.github/scripts/require-selected-jobs.sh) also use
+Bash and jq. The `cichangeclassifiertest` cases replay API and workflow inputs
+to check cleanup requests, timing receipts, and the required job verdict.
 
 The compiler workflow, prepare action, and Windows GPU entry point are under
 active change in [the Windows ARM64 CI PR](https://github.com/nupp-lang/nupp/pull/928).

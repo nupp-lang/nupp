@@ -27,6 +27,12 @@ function M.requiredRunReceiptPreservesQueueTimingAndFailedSteps()
     end
 end
 
+function M.requiredCiFailsForUnreportedOrUnsuccessfulSelectedJobs()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-required-ci.sh"), 0)
+    end
+end
+
 local function classifier()
     return dofile(".github/scripts/classify-changes.lua")
 end

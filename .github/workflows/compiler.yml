@@ -482,7 +482,7 @@ jobs:
       # check, which runs before anything expensive is provisioned.
       - name: Validate selected-job aggregation
         run: |
-          python3 .github/scripts/test-required-ci.py
+          bash .github/scripts/test-required-ci.sh
           python3 .github/scripts/test-merge-suite-timings.py
           python3 .github/scripts/test-trunk-compiler-keys.py
           python3 .github/scripts/test-restore-pr-compiler.py
@@ -2203,7 +2203,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           SELECTION: ${{ needs.classify.outputs.selection }}
-        run: .github/scripts/require-selected-jobs.py
+        run: bash .github/scripts/require-selected-jobs.sh
 
       - name: Restore the latest suite history for this ref
         id: latest-suite-history
