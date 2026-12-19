@@ -1,0 +1,27 @@
+#!/bin/sh
+# Build the opt-in ARM64 catalog runtime with the owned backend.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+case "$(sh "$ROOT/scripts/host-machine")" in
+    Darwin:arm64) target=aarch64-apple-darwin ;;
+    Linux:aarch64 | Linux:arm64) target=aarch64-unknown-linux-gnu ;;
+    MINGW*:aarch64 | MSYS*:aarch64) target=aarch64-pc-windows-msvc ;;
+    *) printf 'core-arm: the linked owned runtime requires ARM64\n' >&2; exit 2 ;;
+esac
+case "$#:${1:-}" in
+    1:--target) printf '%s\n' "$target"; exit 0 ;;
+    0:) ;;
+    *) printf 'usage: scripts/core-arm [--target]\n' >&2; exit 2 ;;
+esac
+OUT="$ROOT/build/core-arm"
+mkdir -p "$OUT"
+stage=$(mktemp -d "$OUT/.source.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+if ! NUPP_COMPILER_ROOT="$ROOT" sh "$ROOT/bin/nupp" __core-arm --ready >/dev/null 2>&1; then
+    sh "$ROOT/scripts/core-cli" build >/dev/null
+fi
+NUPP_COMPILER_ROOT="$ROOT" NUPP_CORE_RUNTIME_FACTS="$stage/catalog-facts" \
+    sh "$ROOT/bin/nupp" __core-arm "$target" "$stage"
+bridge=$(NUPP_CORE_BRIDGE_DIR="$OUT/bridge" sh "$ROOT/scripts/core-bridge" --owned-runtime="$stage")
+mv -f "$stage/catalog-facts" "$bridge/catalog-facts"
+printf '%s\n' "$bridge"

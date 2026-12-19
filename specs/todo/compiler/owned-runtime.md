@@ -47,7 +47,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `owned-runtime-arm64` Build the ARM64 runtime through the owned backend (**PHASE**)
+- [x] `owned-runtime-arm64` Build the ARM64 runtime through the owned backend (**PHASE**)
   - Depends on spec: `graph-stage`
   - The runtime's native graphs go through the graph stage and the owned backend, linked as assembler data by the platform linker, and the full suite passes on macOS, Linux and Windows ARM64.
   - `docs/evidence/backend-quality/` records the VM workloads and self-build time against the generated-C runtime, and names the cause of each one that is slower.
