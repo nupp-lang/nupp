@@ -40,21 +40,21 @@
     {
       "name": "tecs",
       "root": "../scs-corpus-tecs",
-      "file": "examples/nupp/particles.nupp",
-      "line": 78,
+      "file": "examples/nupp/gltf3d.nupp",
+      "line": 68,
       "column": 17,
-      "from": "seed = 17",
-      "to": "seed = 18",
+      "from": "camera.z = 2.5",
+      "to": "camera.z = 2.75",
       "edits": {
-        "provider": "src/tecs/gfx/layers.nupp",
-        "reader": "examples/nupp/particles.nupp",
+        "provider": "src/tecs/gfx/flycamera3d.nupp",
+        "reader": "examples/nupp/gltf3d.nupp",
         "body": [
-          "config.parallax ?? 1.0",
-          "config.parallax ?? 2.0"
+          "options.moveSpeed or 5.0",
+          "options.moveSpeed or 6.0"
         ],
         "exported": [
-          "    parallax: number?\n}",
-          "    parallax: number?,\n    note: string?\n}"
+          "    maxPitch: number?\n}",
+          "    maxPitch: number?,\n    note: string?\n}"
         ],
         "requireAfter": "const host = require(\"tecs.host\")",
         "probe": "examples/nupp/scsprobe.nupp",

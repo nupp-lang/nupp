@@ -19,8 +19,8 @@ local server = shared.new({
 })
 io.write("ready\n")
 io.stdout:flush()
--- The harness asks the server to stop by creating SCS_STOP, which costs one
--- file check per idle turn rather than a signal handler.
+-- The harness uses SCS_STOP for control, which costs one file check
+-- per idle turn. An empty file stops the process.
 -- While idle it logs its own CPU time once a second, which is how the harness
 -- measures idle CPU without reading another process.
 local clock = require("nupp.runtime.provider.wallclock")
@@ -40,8 +40,15 @@ while true do
         if idle % 4 == 0 then
             local file = io.open(stop, "rb")
             if file then
+                local command = file:read("a")
                 file:close()
-                break
+                if command == "evict" then
+                    server.evict()
+                    collectgarbage("collect")
+                    assert(os.remove(stop))
+                else
+                    break
+                end
             end
         end
     end

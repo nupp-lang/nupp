@@ -193,3 +193,113 @@ from the samples:
 ```sh
 python3 bench/compiler-reuse/shared-state/pilot.py bench/compiler-reuse/shared-state/pilot.json bench/compiler-reuse/shared-state/runs/pilot --summarize
 ```
+
+## Sharing pilot workloads
+
+The transport pilot uses Nupp's compiler project at
+`049294046665f73dcb97ec212e65d720ff0f975e` and Tecs's glTF 3D application at
+`479256d849231d50cc9783897b88640c9592d08d`. The glTF application exercises a
+camera controller and textured scene. The compiler can check it, resolve
+references and produce bytecode. The particles example at this Tecs revision
+checks but still hits a layout refusal when lowering a struct with a
+`number` field.
+
+The application's loop checks `examples/nupp/gltf3d.nupp`, finds references
+to `host.createWithPlugin` and requests the file's bytecode. The body edit
+changes the camera's starting distance from 2.5 to 2.75. The structural
+workload edits the camera controller's default movement speed and exported
+`Options` type, then adds, renames and deletes a dependency and edits the
+manifest by adding and removing a comment. Canonical corpus paths give
+each source file one identity across the clients.
+
+Make both corpus worktrees beside the compiler checkout. Run each numbered
+pair on one quiet host to keep the two routes on the same compiler package
+and hardware. `sharing.py` alternates route order by pair number. It measures
+aggregate RSS on macOS and Linux, with macOS physical footprint and Linux
+RSS for the per-process samples.
+
+```sh
+git worktree add --detach ../scs-corpus-nupp 049294046665f73dcb97ec212e65d720ff0f975e
+git -C "$TECS" worktree add --detach "$PWD/../scs-corpus-tecs" 479256d849231d50cc9783897b88640c9592d08d
+python3 bench/compiler-reuse/shared-state/sharing.py bench/compiler-reuse/shared-state/sharing.json OUT_DIR
+```
+
+To distribute runs across hosts, pass `--only WORKLOAD:SCENARIO:PAIR` with
+distinct output directories and combine the resulting `samples.jsonl`
+files. The record includes the workload, route and pair for each session.
+Run the same command with `--summarize` to regenerate `summary.json` from
+the collected samples.
+
+### Tecs structural edit preflight
+
+One 20-cycle session pair on an Apple M1 running macOS 15.3.2 produced
+identical diagnostics for every edit. The median fell from 33.65 seconds
+one shot to 3.42 seconds with the retained server. Median rename latency was
+33.98 seconds one shot and 0.43 seconds with the server. Median manifest edit
+latency was 23.39 seconds one shot and 31.82 seconds with the server.
+The manifest change invalidates retained project state, and the server
+rebuilds it before answering.
+
+### Tecs structural edits on Linux
+
+All ten alternating pairs on Linux ARM64 Neoverse-N2 returned identical
+diagnostics. Across 200 measured edits per route, the median edit latency
+across sessions fell from 64.88 seconds one shot to 6.58 seconds with the
+server. The median paired speedup was 9.69×. Resampling whole sessions
+gave a 95% bootstrap interval of 9.60–9.95×.
+
+Renaming a dependency fell from 67.10 to 0.77 seconds. Adding a comment
+to the manifest rose from 45.68 to 61.47 seconds. Overall edit p95 fell
+from 70.60 to 63.11 seconds. [First pair](https://github.com/nupp-lang/nupp/actions/runs/50491745598)
+and [remaining pairs](https://github.com/nupp-lang/nupp/actions/runs/50491851158).
+
+### Tecs agent loop preflight
+
+One 20-cycle pair on an Apple M5 Pro with a background VM returned the
+same diagnostics, reference counts and bytecode in all four routes. The
+median loop took 86.64 seconds one shot, 23.26 seconds on the retained
+connection, 24.89 seconds through the thin CLI and 21.72 seconds in
+process. Peak aggregate RSS rose from 0.82 GiB one shot to 5.18 GiB with
+the retained connection. The server kept 5.14 GiB at quiescence.
+
+### Nupp editor and agent preflight
+
+One 20-cycle pair on a hosted macOS ARM64 runner returned identical agent
+diagnostics, references and bytecode. With the editor attached, the median
+agent loop fell from 130.00 seconds with separate compiler processes to
+11.97 seconds with the shared compiler. Editor reference p95 rose from
+0.63 to 1.48 seconds, and cancellation p95 rose from 0.17 to 9.78 seconds.
+The single pair is supplemental to the Linux timing comparisons.
+
+The raw samples are in the [macOS run's
+artifact](https://github.com/nupp-lang/nupp/actions/runs/50491004864/artifacts/17312838748).
+
+### Concurrent transport
+
+On the Linux ARM64 runner, the Nupp agent's bytecode request spent a median
+13.63 seconds in the server and 3.13 ms outside it. Diagnostics spent
+2.96 seconds in the server and 9.55 ms outside it. References spent
+0.86 seconds in the server and 0.71 ms outside it. The analyzer pairs each
+client request with its recorded server dispatch and reports the median
+difference. When requests share a dispatch and the log identifies only
+the first connection, the affected client still has end-to-end timing.
+
+### Reconnect stress preflight
+
+The Apple M1 server completed 1,000 revisions and 20 reconnects with
+SIGPIPE ignored in the disposable server process. Its physical footprint
+went from 1.92 GiB at revision 50 to 5.95 GiB after the final client
+disconnected. The peak was 6.12 GiB.
+
+A separate 1,000-revision run in a native Linux ARM64 container used the
+same compiler package as the Linux comparisons. RSS rose from 2.76 GiB
+at revision 50 to 7.89 GiB at revision 1,000, with a peak of 8.14 GiB.
+Eviction and collection left 7.53 GiB RSS. Eviction took 5.27 seconds
+and the first check after reconnect returned the same diagnostics in
+3.05 seconds. The server missed the bounded-retention gate.
+
+The [raw Linux stress samples](shared-state/runs/sharing-stress/samples.jsonl)
+come from the native generated-C package at the Nupp corpus revision above.
+Its runtime and compiler bundle SHA-256 digests were
+`1b05a48380b929c1df920c6ca2932586e3ac477739ac1dc9245c0daa0467e1f4`
+and `e4fe3648eda1df3b2bb66e144a20e53c8913be7c79c06e0c17008ad781fe6695`.
