@@ -1,0 +1,51 @@
+# Native launcher tooling
+
+The native launcher cases below ran on macOS ARM64 with the compiler selected
+from `core-dev` at `049294046665f73dcb97ec212e65d720ff0f975e`. The tool tests use
+the CLI command path. The test helper calls the command in process when the
+host supports it.
+
+| Tool | Integration case |
+| --- | --- |
+| Command reference | `clidoctest` compares the published help and replayable command examples. |
+| Documentation | `doctest/documentsTheProjectSourcesRatherThanTheWholeTree` and `clitest/docJsonNamesTheGeneratedMarkdown` exercise Markdown output and its JSON receipt. |
+| Reference and diagnostics | `referencetest/oneSectionIsSelectableAndFarSmallerThanItsChapter` and `explaintest/lookupIsCaseInsensitiveThroughTheCommand`. |
+| Formatter and lint rules | `fmtclitest/writesTheProjectAndSaysWhatItChanged` and `clitest/lintsUsesDefaultsOutsideAConfiguredProject`. |
+| Completions | `clidoctest` replays `nupp completions bash`. `clitest/completionsAskTheProgramWhereTheCursorIs` checks Bash, Zsh, and Fish output. |
+| Syntax and bytecode | `buildtest/astCommandDumpsJsonSyntaxTreesCompactOrPretty` and `clitest/bcListsTheInstructionsBesideTheSourceLines`. |
+| Duplicate scan and ownership audit | `duplicateclitest/projectAuditUsesIncludeRootsAndProducesNavigableJSON` and `clitest/ownershipAuditEnumeratesForeignContractsAndUnsafeSites`. |
+| LSP | `lspclitest/inspectDefinitionReferencesAndSymbols`. |
+| Migration and C interop | `clitest/migrateChecksThenAtomicallyRenamesAnnotatedLua`, `importctest/importEmitsTypedDeclarations`, and `clitest/exportCEmitsTheCanonicalTypedHeader`. |
+
+The checked-in project manifests declare no LuaRocks dependencies. The native
+launcher uses the pinned LuaRocks 3.13.0 with the vendored `tinyrock` and
+`providerrock` fixtures. The bundle test checks the installed module in a fresh
+project tree and runs the resulting program with empty Lua search paths. The
+generator test exercises a second installed rock and checks the failure output
+from its entry point. [Toolchain pin](../../../scripts/toolchain.pins),
+[bundle test](../../../tests/tools/packaging/bundle/delivery/bundletest.lua),
+[generator test](../../../tests/compiler/project/contracts/generators/projectgeneratortest.lua).
+
+```sh
+./scripts/luarocks --version
+env -u NUPP_LUAROCKS ./bin/nupp test --fresh \
+  --case=clitest/docJsonNamesTheGeneratedMarkdown \
+  --case=bundletest/aBundleCarriesTheRockModulesItWasToldTo \
+  --case=projectgeneratortest/aFailingGeneratorReportsWhatItPrinted
+```
+
+## Python in the native workflows
+
+| Invocation | Live driver or assertion |
+| --- | --- |
+| [Compiler workflow](../../../.github/workflows/compiler.yml) required-check and receipt jobs | `require-selected-jobs.py`, `merge-suite-timings.py`, and the companion `test-required-ci.py` and `test-merge-suite-timings.py`. Inline Python summarizes timing artifacts and creates a fresh cache key. |
+| Compiler workflow toolchain checks | `test-trunk-compiler-keys.py`, `test-restore-pr-compiler.py`, `test-restore-queue-artifact.py`, and `test-lens-gate.py` cover their respective shell and Python entry points. |
+| Compiler workflow measurement leg | `summarize-build-trace.py` reports the collected build trace. |
+| [Prepare compiler action](../../../.github/actions/prepare/action.yml) | `restore-pr-compiler.py` validates and restores the build before a native test can run. |
+| [Queue cleanup workflow](../../../.github/workflows/ci-supersede.yml) | `prune-merge-queue-runs.py` cancels superseded queue runs. |
+| [GPU harness](../../../.github/scripts/test-gpu-conformance.sh) and its [Windows entry point](../../../.github/scripts/test-gpu-conformance-windows.sh) | `test-wgpu-conformance.py` checks runner outputs and failure behavior. |
+
+The compiler workflow, prepare action, and Windows GPU entry point are under
+active change in [the Windows ARM64 CI PR](https://github.com/nupp-lang/nupp/pull/928).
+The LuaRocks and documentation checks can land independently. The Python task
+remains open until the affected workflow calls and their assertions move together.

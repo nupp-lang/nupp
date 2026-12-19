@@ -1259,6 +1259,22 @@ function M.initListsItsTemplatesAsJson()
     assert(report.templates[1].name and report.templates[1].kind == "builtin", "with its name and kind")
 end
 
+function M.docJsonNamesTheGeneratedMarkdown()
+    local dir = scratchdir.holding({
+        ["sample.nupp"] = "module sample\n--- A documented answer.\nexport const answer = 42\n",
+    })
+    local output, ok = captureJsonAt(dir, "doc --kind markdown -o api.md --json sample.nupp")
+    local api = require("nupp.compiler.fs").readFile(dir .. "/api.md")
+    scratchdir.remove(dir)
+
+    assert(ok, "documenting a source file succeeds: " .. output)
+    local report = json.decode(output)
+    assert(report.ok and #report.diagnostics == 0, output)
+    assert(report.kind == "markdown" and report.output == "api.md", output)
+    assert(#report.files == 1 and report.files[1] == "api.md", output)
+    assert(api and api:find("A documented answer.", 1, true), "the report names the generated API page")
+end
+
 function M.docJsonReportsEarlyConfigurationFailures()
     local output, code = captureStatusAt(HERE .. "/..", "doc --json --target definitely-missing")
     assert(code == 1, "an unknown documentation target must fail: " .. output)
