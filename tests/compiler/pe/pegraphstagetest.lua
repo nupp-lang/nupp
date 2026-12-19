@@ -996,6 +996,15 @@ function M.test_sums_of_an_array_are_vectorized()
     local without = (os.getenv("NUPP_PE_WITHOUT") or ""):find("vectorize", 1, true)
     local g = composed(s, programs[#programs], {speculate = true})
     test((operations(g, "NativeVLoad") > 0) == not without, "the pass takes the loop unless it is left out")
+    if not without then
+        local arm = require("nupp.compiler.s0.arm64")
+        local pair = arm.ldp_q(1, 2, 0, 0) & 0xffc00000
+        local pairs = 0
+        for _, word in ipairs(emit(s, g).words) do
+            pairs = pairs + (word & 0xffc00000 == pair and 1 or 0)
+        end
+        test(pairs >= 2, "the native loop loads adjacent vectors in pairs")
+    end
     g = composed(s, programs[#programs], {speculate = true, disabled = {vectorize = true}})
     test(operations(g, "NativeVLoad") == 0, "left out, the pass leaves the loop scalar")
     local scalar, report = composed(s, programs[#programs], {speculate = true, machine = graphstage.X86_64})

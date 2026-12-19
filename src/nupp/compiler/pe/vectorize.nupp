@@ -254,7 +254,7 @@ local function reduction(g: any, loop: any): any
     if kinds[indexValue] ~= "int64" or kinds[h.params[sum as integer]] ~= kinds[word] then
         return nil
     end
-    -- A vector cannot be spilled, and the vector loop holds five beside
+    -- A vector cannot be spilled, and the vector loop holds eight beside
     -- every float the loop carries: a loop that carries many is left.
     local floats: integer = 0
     for _, p in ipairs(h.params) do
@@ -434,9 +434,11 @@ local function enter(g: any, loop: any, r: any): nil
     -- past them, and round again while rounds are left.
     params = carried(body, 2 + VECTORS)
     pointer, total = body.params[1], body.params[2 + VECTORS + count + 1]
-    local added: {integer} = {}
+    local loaded: {integer} = {}
     for i = 1, VECTORS do
-        local loaded = make(
+        loaded[
+            i
+        ] = make(
             g,
             body,
             "NativeVLoad",
@@ -447,7 +449,10 @@ local function enter(g: any, loop: any, r: any): nil
             },
             "int64x2"
         )
-        added[i] = make(g, body, "NativeVBinary", {body.params[2 + i], loaded, "add"}, "int64x2")
+    end
+    local added: {integer} = {}
+    for i = 1, VECTORS do
+        added[i] = make(g, body, "NativeVBinary", {body.params[2 + i], loaded[i], "add"}, "int64x2")
     end
     local nextPointer = make(g, body, "PointerOffset", {pointer, literal(g, body, VECTORS * VECTOR_BYTES)}, "voidptr")
     local left = make(g, body, "ISub", {body.params[2], literal(g, body, 1)}, "int64")
