@@ -51,6 +51,12 @@ function M.suiteTimingDeltasPreserveBothWindowsPlatformHistories()
     end
 end
 
+function M.buildTraceSummariesPreserveTimingsAndOmitRunnerDetails()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-summarize-build-trace.sh"), 0)
+    end
+end
+
 local function classifier()
     return dofile(".github/scripts/classify-changes.lua")
 end

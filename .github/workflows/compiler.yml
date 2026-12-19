@@ -1605,7 +1605,7 @@ jobs:
         env:
           RESTORED_PIECES: ${{ steps.project-pieces.outputs.cache-matched-key }}
         run: |
-          python .github/scripts/summarize-build-trace.py "$RUNNER_TEMP/nupp-build-trace" \
+          bash .github/scripts/summarize-build-trace.sh "$RUNNER_TEMP/nupp-build-trace" \
             "$RUNNER_TEMP/build-report.json" --summary "$GITHUB_STEP_SUMMARY" \
             --restored-cache "$RESTORED_PIECES" --before "$RUNNER_TEMP/pieces-before" --after "$RUNNER_TEMP/pieces-after"
 
