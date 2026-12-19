@@ -235,14 +235,22 @@ composer.platforms = {
         variable = "SELECTED_WINDOWS_ARM64",
         name = "Windows ARM64",
         target = "aarch64-pc-windows-gnullvm",
-        -- The longest leg deadline, for the legs a suite-only change deals.
+        -- The default deadline for the legs a suite-only change deals.
         timeout = 65,
         legs = {
             -- A single Windows LSP suite can occupy a shell worker for 17 minutes.
             -- Deal its independent cases into the existing case jobs.
             deadline(30, lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2, false, WINDOWS_SHELL_CASES)),
             deadline(65, caseLeg("shell cases", WINDOWS_SHELL_CASES, 7)),
-            deadline(50, pr({kind = "gates", title = "native gates"})),
+            -- The two Win64 tier cases under emulation can take about an hour
+            -- on top of native preparation and the cold x64 bridge build.
+            deadline(
+                100,
+                pr({
+                    kind = "gates",
+                    title = "native gates"
+                })
+            ),
             pr({
                 kind = "lane",
                 title = "native preflight",
