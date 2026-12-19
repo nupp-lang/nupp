@@ -10,6 +10,16 @@ local test = require("assert")
 
 local M = {}
 
+function M.queueSweeperCancelsOnlyVerifiedObsoleteCandidates()
+    if package.config:sub(1, 1) == "\\" then
+        return
+    end
+    if os.execute("command -v bash >/dev/null && command -v jq >/dev/null") ~= 0 then
+        return
+    end
+    test.eq(os.execute("bash .github/scripts/test-prune-merge-queue-runs.sh"), 0)
+end
+
 local function classifier()
     return dofile(".github/scripts/classify-changes.lua")
 end

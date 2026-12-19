@@ -42,10 +42,14 @@ env -u NUPP_LUAROCKS ./bin/nupp test --fresh \
 | Compiler workflow toolchain checks | `test-trunk-compiler-keys.py`, `test-restore-pr-compiler.py`, `test-restore-queue-artifact.py`, and `test-lens-gate.py` cover their respective shell and Python entry points. |
 | Compiler workflow measurement leg | `summarize-build-trace.py` reports the collected build trace. |
 | [Prepare compiler action](../../../.github/actions/prepare/action.yml) | `restore-pr-compiler.py` validates and restores the build before a native test can run. |
-| [Queue cleanup workflow](../../../.github/workflows/ci-supersede.yml) | `prune-merge-queue-runs.py` cancels superseded queue runs. |
 | [GPU harness](../../../.github/scripts/test-gpu-conformance.sh) and its [Windows entry point](../../../.github/scripts/test-gpu-conformance-windows.sh) | `test-wgpu-conformance.py` checks runner outputs and failure behavior. |
+
+The [queue cleanup workflow](../../../.github/workflows/ci-supersede.yml) now
+uses Bash and jq to verify obsolete merge-queue candidates. The `cichangeclassifiertest`
+case `queueSweeperCancelsOnlyVerifiedObsoleteCandidates` exercises the shell
+driver with recorded API responses and checks the exact request sequence.
 
 The compiler workflow, prepare action, and Windows GPU entry point are under
 active change in [the Windows ARM64 CI PR](https://github.com/nupp-lang/nupp/pull/928).
-The LuaRocks and documentation checks can land independently. The Python task
-remains open until the affected workflow calls and their assertions move together.
+The Python task remains open until the other workflow calls and their
+assertions move together.
