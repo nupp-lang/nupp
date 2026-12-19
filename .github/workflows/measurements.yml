@@ -1,106 +1,101 @@
-name: Measurements
-
-# Numbers, not verdicts.
-#
-# Cold-build times, latency, throughput, resident memory, artifact size and the
-# reification benchmarks used to run inside the required matrix, where a broken
-# measurement fixture failed two jobs across nine consecutive trunk revisions and
-# every one of those failures was reported as "this change is broken". A
-# benchmark harness that does not compile is still a bug -- it fails here, is
-# owned here, and blocks a release here -- but it is not an answer about an
-# unrelated documentation or compiler change.
-#
-# Hosted-runner timings are measurements, never absolute acceptance thresholds.
-# Correctness failures inside these scripts still fail the job; variation in a
-# valid latency, throughput, RSS, build-time or size result does not.
-
-on:
-  workflow_dispatch:
-  schedule:
-    - cron: "0 5 * * *"
-  push:
-    # Not a pre-release tag (`v0.0.15-vm.1`): one is published to move a
-    # branch's stage-zero pin, and its numbers would sit beside a release's.
-    tags:
-      - "*"
-      - "!v*-*"
-  # The harnesses themselves are source, and source that does not compile is a
-  # defect wherever it lives. Only their own inputs bring this workflow into a
-  # pull request; nothing else waits on a measurement.
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - ".github/workflows/measurements.yml"
-      - "bench/**"
-
+name: Native x86-64 graph comparison
+on: workflow_dispatch
 permissions:
+  actions: read
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  reification:
-    name: Array-of-structs / ${{ matrix.name }}
-    # A draft runs nothing; marking it ready starts the run.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout }}
+  compare:
+    name: Compare owned code with Clang on ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        # A pull request leaves hosted macOS out unless it is labeled
-        # `ci:macos`, as the Compiler matrix does: the change was measured on
-        # a Mac before it was pushed. Release tags, the nightly job and manual
-        # runs keep it.
-        include: >-
-          ${{ fromJSON(format('[{0},{1}{2}]',
-          '{"name":"Linux x64","os":"ubuntu-24.04","timeout":95,"artifact":"linux-x64"}',
-          '{"name":"Windows x64","os":"windows-2022","timeout":135,"artifact":"windows-x64"}',
-          (github.event_name != 'pull_request'
-          || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
-          && ',{"name":"macOS arm64","os":"macos-15","timeout":240,"artifact":"macos-arm64"}'
-          || '')) }}
+        include:
+          - runner: ubuntu-24.04
+            compiler_artifact: 17293562007
+            clang_archive: LLVM-23.1.1-Linux-X64.tar.zst
+            clang_sha256: b7ddbabd70fa1d206948bc83f59e59aa84eaf4cd09b6b89cc3ece28177710a6f
+          - runner: windows-2022
+            compiler_artifact: 17293862589
+            clang_archive: clang+llvm-23.1.1-x86_64-pc-windows-msvc.tar.zst
+            clang_sha256: c8a12d754b5050c5668b56a5425c806792d46c70f7244b1216046164aa4b6462
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-
-      - name: Restore the pinned build tools
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/nupp-ci-tools
-          key: >-
-            nupp-tools-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins') }}
-
-      - name: Prepare the compiler
-        uses: ./.github/actions/prepare
-        with:
-          save: "true"
-
-      # One immutable, platform-qualified artifact per commit keeps the
-      # reification speedup bisectable without pretending hosted runner timing
-      # is stable enough for an absolute wall-clock gate.
-      - name: Measure array-of-structs performance
+      - uses: actions/checkout@v5
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/scripts/select-msvc-x64.ps1
+      - name: Restore the validated compiler
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPILER_ARTIFACT: ${{ matrix.compiler_artifact }}
         run: |
           set -euo pipefail
-          results=build/ci-benchmarks
-          mkdir -p "$results"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$COMPILER_ARTIFACT/zip" > "$RUNNER_TEMP/compiler.zip"
+          mkdir -p .nupp
+          unzip -p "$RUNNER_TEMP/compiler.zip" core-cli.tar | tar -xf - -C .nupp
+          if [ "$RUNNER_OS" = Linux ] && ! pkg-config --exists icu-uc; then
+            sudo apt-get update
+            sudo apt-get install -y libicu-dev pkg-config
+          fi
+      - name: Provision the pinned Clang
+        shell: bash
+        env:
+          CLANG_ARCHIVE: ${{ matrix.clang_archive }}
+          CLANG_SHA256: ${{ matrix.clang_sha256 }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^BACKEND_CLANG_VERSION=//p' scripts/toolchain.pins)
+          work=$(mktemp -d)
+          curl --fail --location --silent --show-error --retry 2 \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$CLANG_ARCHIVE" \
+            -o "$work/$CLANG_ARCHIVE"
+          printf '%s  %s\n' "$CLANG_SHA256" "$work/$CLANG_ARCHIVE" | sha256sum -c -
+          prefix=${CLANG_ARCHIVE%.tar.zst}
+          if [ "$RUNNER_OS" = Windows ]; then
+            "/c/Program Files/7-Zip/7z.exe" x -so "$work/$CLANG_ARCHIVE" |
+              tar -xf - -C "$work" "$prefix/bin/clang.exe" "$prefix/bin/lld-link.exe" "$prefix/lib/clang"
+            cygpath -m "$work/$prefix/bin" >> "$GITHUB_PATH"
+          else
+            tar --zstd -xf "$work/$CLANG_ARCHIVE" -C "$work" "$prefix/bin/clang" "$prefix/bin/clang-23" "$prefix/lib/clang"
+            printf '%s\n' "$work/$prefix/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Run the native comparison
+        shell: bash
+        env:
+          NUPP_CORE_AUTO_REBUILD: '0'
+          NUPP_PE_MEASURE: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p build/graph-comparison
+          package="$PWD/.nupp/core-cli/$(tr -d '\r\n' < .nupp/core-cli/current)"
+          export NUPP_CORE_BRIDGE="$package/runtime"
+          export NUPP_COMPILER_ROOT="$PWD"
+          if [ "$RUNNER_OS" = Windows ]; then
+            export NUPP_CORE_BRIDGE="$(cygpath -m "$package/runtime.exe")"
+            export NUPP_COMPILER_ROOT="$(cygpath -m "$PWD")"
+            export NUPP_TEST_BASH="$(cygpath -m "$(command -v bash)")"
+            export NUPP_TEST_SH="$(cygpath -m "$(command -v sh)")"
+          fi
           {
-            printf 'commit=%s\n' "$GITHUB_SHA"
-            printf 'runner=%s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
-          } > "$results/metadata.txt"
-          # The default 120 s per child is a local answer; a hosted Windows
-          # runner takes over two minutes just to list the cases.
-          ./bin/nupp bench --timeout-ms 600000 --file bench/aos.bench.nupp | tee "$results/aos.txt"
-
-      - name: Upload array-of-structs measurements
+            echo "harness=$(git log -1 --format=%H -- tests/compiler/pe/pegraphstagetest.lua)"
+            uname -a
+            if [ "$RUNNER_OS" = Linux ]; then
+              lscpu
+            else
+              powershell.exe -NoProfile -Command '(Get-CimInstance Win32_Processor).Name'
+            fi
+            clang --version
+            sha256sum "$NUPP_CORE_BRIDGE" "$package/compiler.bundle"
+          } | tee build/graph-comparison/host.txt
+          ./bin/nupp test --internal-runner --jobs=1 --fresh --case=pegraphstagetest/test_measure \
+            | tee build/graph-comparison/test.txt
+          cp build/pe-graphstage-measure.md build/graph-comparison/report.md
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: reification-${{ matrix.artifact }}-${{ github.sha }}
-          path: build/ci-benchmarks
-          if-no-files-found: warn
-          retention-days: 90
+          name: graph-comparison-${{ matrix.runner }}
+          path: build/graph-comparison
+          if-no-files-found: ignore
