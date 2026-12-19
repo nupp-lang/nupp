@@ -1,0 +1,202 @@
+module nupp.core.armruntime
+
+local guestbuild = require("nupp.core.guestbuild")
+local guestlayout = require("nupp.core.guestlayout")
+local linker = require("nupp.core.link")
+local selector = require("nupp.compiler.s0.select")
+local service = require("nupp.compiler.vm.nativeservice")
+local sharedcache = require("nupp.core.sharedcache")
+local stepHandlers = require("nupp.compiler.pe.handlers")
+local runner = require("nupp.core.unitrunner")
+local context = require("nupp.runtime.core.context")
+local nativeos = require("nupp.compiler.vm.nativeos")
+local targetlayout = require("nupp.compiler.targetlayout")
+
+const DARWIN = "aarch64-apple-darwin"
+const LINUX = "aarch64-unknown-linux-gnu"
+const WINDOWS = "aarch64-pc-windows-msvc"
+const SCRATCH = 1048576
+
+local function layoutHeader(built: any, target: string, spillBytes: integer): string
+    local lines = {
+        "/* ARM64 catalog entry layout, from the checked runtime. */",
+        "#define NUPP_RUNTIME_OWNED_SPILL_BYTES " .. spillBytes,
+        "#define OS_IMPORT_COUNT " .. nativeos.importCount()
+    }
+    for _, name in ipairs({
+        "SIZE",
+        "DISPATCH_TABLE",
+        "CANCELLED",
+        "STATUS",
+        "ERROR_PC",
+        "REMAINING",
+        "UNLIMITED",
+        "SERVICE_SCOPE",
+        "ROOT_SERIAL",
+        "CODE_START",
+        "STATE",
+        "ROOT_CONTROL"
+    }) do
+        local value = assert((context as any)[name])
+        lines[#lines + 1] = ("#define CONTEXT_%s 0x%x"):format(name, value)
+    end
+    for _, request in ipairs({
+        {"frames", "Frame", "code", "values", "integers", "floats"},
+        {"frames", "State", "active"},
+        {"frames", "RootControl", "value"},
+        {
+            "guestcatalog",
+            "Descriptor",
+            "version",
+            "records",
+            "ownerCount",
+            "moduleCount",
+            "frameDepth",
+            "instanceBound"
+        },
+        {"guestcatalog", "Function", "valueCount"},
+        {
+            "guestentry",
+            "Binding",
+            "data",
+            "dataBytes",
+            "code",
+            "codeBytes",
+            "context",
+            "contextBytes",
+            "world",
+            "worldBytes",
+            "storage",
+            "storageBytes",
+            "pool",
+            "poolBytes",
+            "helper",
+            "helperBytes"
+        },
+        {"guestscope", "Services", "storage", "pool", "poolbytes", "allocationSites", "allocationDispatch"},
+        {"instances", "World"}
+    }) do
+        local scope = built.session.module("nupp.runtime.core." .. request[1])
+        local name = request[1] .. "_" .. request[2]
+        local definition = assert(scope.checkedExports.types[request[2]])
+        local layout = assert(targetlayout.of(definition, target))
+        local selected = assert(targetlayout.of(definition, DARWIN))
+        assert(layout.size == selected.size, "ARM64 catalog layout size: " .. name)
+        lines[#lines + 1] = "#define SIZE_" .. name .. " " .. layout.size
+        local words: {[string]: boolean} = {}
+        for _, field in ipairs(layout.fields) do
+            words[field.name] = field.size == 8 and field.bitWidth == nil
+        end
+        for index = 3, #request do
+            local field = request[index]
+            local offset = assert(layout.offsets[field])
+            assert(words[field], "ARM64 catalog entry requires a word: " .. name .. "." .. field)
+            assert(offset == selected.offsets[field], "ARM64 catalog layout field: " .. name .. "." .. field)
+            lines[#lines + 1] = "#define FIELD_" .. name .. "_" .. field .. " " .. offset
+        end
+    end
+
+    return table.concat(lines, "\n") .. "\n"
+end
+
+-- The ARM64 guest selection uses the same internal ABI on all three hosts.
+-- External calls enter the bridge's platform import table through x22.
+export function emit(
+    root: string,
+    target: string,
+    write: function(string): nil,
+    publishFacts: (function(any): nil)?
+): (integer, string)
+    assert(target == DARWIN or target == LINUX or target == WINDOWS, "unsupported ARM64 assembler target")
+    local fixtures, roots, handlers = guestbuild.runtimeUnits(root, false)
+    local built = service.buildUnits(fixtures, roots, handlers)
+    local dispatched = guestbuild.dispatchedHandlers()
+    local handlerNames: {[string]: boolean} = {}
+    for _, name in ipairs(dispatched) do
+        handlerNames[name] = true
+    end
+    local dispatch = guestlayout.dispatchNames(handlerNames)
+    if publishFacts ~= nil then
+        local facts = guestbuild.catalogRuntimeFacts(built)
+        facts.dispatch = dispatch
+        publishFacts(facts)
+    end
+    local chosen = runner.select(
+        built,
+        "normal",
+        sharedcache.directory("kernels"),
+        handlers,
+        function(_: string): nil
+        end,
+        built.session.module("nupp.runtime.core.context"),
+        dispatched
+    )
+    local codes = chosen.codes as {[string]: any}
+    local linked = linker.assembleTrusted({}, {}, codes, SCRATCH)
+    local names: {string} = {}
+    local symbols: {[string]: string} = {}
+    local prefix = target == DARWIN and "_nupp_arm_" or "nupp_arm_"
+    local public: {[string]: boolean} = {}
+    for _, entry in ipairs(roots) do
+        public[entry[1] .. "." .. entry[2]] = true
+    end
+    for _, handler in ipairs(dispatched) do
+        public[stepHandlers.qualified(handler)] = true
+    end
+    public["nupp.runtime.core.guestcatalog.validate"] = true
+    public["nupp.runtime.core.guestentry.storageBytes"] = true
+    for name in pairs(codes) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    local used: {[string]: boolean} = {}
+    for _, name in ipairs(names) do
+        if public[name] then
+            local suffix = assert(name:match("([^.]+%.[^.]+)$"))
+            symbols[name] = prefix .. (suffix:gsub("%.", "_"))
+        else
+            symbols[name] = prefix .. "unit_" .. (name:gsub("^nupp%.runtime%.", ""):gsub("%.", "_"))
+        end
+        local symbol = assert(symbols[name])
+        assert(not used[symbol], "duplicate ARM64 assembler symbol: " .. symbol)
+        used[symbol] = true
+    end
+    write(".text\n.p2align 2\n")
+    for _, name in ipairs(names) do
+        local symbol = assert(symbols[name])
+        if public[name] then
+            write(".globl " .. symbol .. "\n")
+        end
+        local lines: {string} = {symbol .. ":"}
+        local code = codes[name]
+        local branches: {[integer]: string} = {}
+        for index, kind in ipairs(code.fixupKind) do
+            if kind == selector.B26 or kind == selector.BL26 then
+                local callee = assert(symbols[code.fixupName[index]], "ARM64 assembler callee")
+                branches[code.fixupWord[index]] = (kind == selector.B26 and "  b " or "  bl ") .. callee
+            end
+        end
+        local start = (linked.named[name] as integer) // 4
+        for index = 1, #code.words do
+            lines[#lines + 1] = branches[index] or ("  .long 0x%08x"):format(linked.words[start + index])
+        end
+        write(table.concat(lines, "\n") .. "\n")
+    end
+    local sections: {
+        [string]: string
+    } = {
+        [DARWIN] = ".section __DATA_CONST,__const\n",
+        [LINUX] = '.section .data.rel.ro,"aw",@progbits\n',
+        [WINDOWS] = '.section .rdata,"dr"\n'
+    }
+    local tableSymbol = prefix .. "dispatch"
+    write(assert(sections[target]) .. ".p2align 3\n.globl " .. tableSymbol .. "\n" .. tableSymbol .. ":\n")
+    for _, name in ipairs(dispatch) do
+        write("  .quad " .. assert(symbols[stepHandlers.qualified(name)]) .. "\n")
+    end
+    if target == LINUX then
+        write('.section .note.GNU-stack,"",@progbits\n')
+    end
+
+    return #names, layoutHeader(built, target, linked.callBytes)
+end

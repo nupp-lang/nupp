@@ -64,16 +64,19 @@ plan_workers() {
     fi
 }
 
-# A stage ships the generated C executor beside its catalog and libraries.
+# A stage ships its executor beside its catalog and libraries.
 build_runtime() {
-    c_source="$output/.runtime-source"
-    mkdir "$c_source"
-    if [ -n "${bootstrap_bundle:-}" ]; then
-        "$@" __core-c "$c_source" "$bootstrap_bundle"
+    runtime_source="$output/.runtime-source"
+    mkdir "$runtime_source"
+    if [ "${NUPP_CORE_OWNED_ARM64:-0}" = 1 ]; then
+        target=$(sh "$ROOT/scripts/core-arm" --target)
+        "$@" run "$ROOT/scripts/emit-core-arm.lua" "$target" "$runtime_source" ${bootstrap_bundle:+"$bootstrap_bundle"}
+        bridge_option="--owned-runtime=$runtime_source"
     else
-        "$@" __core-c "$c_source"
+        "$@" __core-c "$runtime_source" ${bootstrap_bundle:+"$bootstrap_bundle"}
+        bridge_option="--c-runtime=$runtime_source"
     fi
-    bridge=$(NUPP_CORE_BRIDGE_DIR="$output/.bridge" sh "$ROOT/scripts/core-bridge" --c-runtime="$c_source")
+    bridge=$(NUPP_CORE_BRIDGE_DIR="$output/.bridge" sh "$ROOT/scripts/core-bridge" "$bridge_option")
     suffix=
     [ ! -f "$bridge/nupp-core.exe" ] || suffix=.exe
     cp "$bridge/nupp-core$suffix" "$output/runtime$suffix"
@@ -87,13 +90,13 @@ build_runtime() {
         [ ! -f "$dll" ] || cp "$dll" "$output/"
     done
     if [ -n "${bootstrap_bundle:-}" ]; then
-        mv -f "$c_source/compiler.catalog.bundle" "$bootstrap_bundle"
+        mv -f "$runtime_source/compiler.catalog.bundle" "$bootstrap_bundle"
     fi
-    rm -rf "$c_source" "$output/.bridge"
+    rm -rf "$runtime_source" "$output/.bridge"
 }
 
 
-# A catalog compiler can emit its bundle and the runtime C independently.
+# A catalog compiler can emit its bundle and the linked runtime independently.
 # Gather in separate directories and publish the runtime's sidecars after
 # the compiler's, in the same order as a serial self-build.
 build_catalog() {
