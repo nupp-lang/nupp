@@ -262,6 +262,39 @@ connection, 24.89 seconds through the thin CLI and 21.72 seconds in
 process. Peak aggregate RSS rose from 0.82 GiB one shot to 5.18 GiB with
 the retained connection. The server kept 5.14 GiB at quiescence.
 
+### Tecs unchanged agent loops on Linux
+
+All ten matched pairs returned identical diagnostics, reference counts and
+bytecode. Nine pairs used Neoverse-N2 and one used Neoverse-V3. The median
+cycle took 220.15 seconds one shot, 0.50 seconds on the retained connection,
+3.28 seconds through the thin CLI and 0.084 seconds in process. The paired
+speedup on the retained connection was 434.05×, with a 95% bootstrap interval
+of 427.27–446.31×.
+
+The retained connection recovered startup in every pair. Startup and ten
+cycles took a median of 2,206.53 seconds one shot and 133.39 seconds with
+the retained connection. Median peak aggregate RSS rose from 0.85 to
+1.05 GiB. Peak RSS exceeded the limit in five pairs, and the server kept
+a median of 1.04 GiB at quiescence, exceeding the limit in all ten pairs.
+[First pair](https://github.com/nupp-lang/nupp/actions/runs/50491745598)
+and [remaining pairs](https://github.com/nupp-lang/nupp/actions/runs/50491851158).
+
+### Tecs with an editor on Linux
+
+All ten pairs returned identical agent diagnostics, reference counts and
+bytecode. Six pairs used Neoverse-N2 and four used Neoverse-V3. The median
+agent loop fell from 221.53 to 61.38 seconds. The paired speedup was 3.67×,
+with a 95% bootstrap interval of 3.63–3.71×.
+
+Across the measured cycles, editor diagnostic p95 rose from 382 ms to
+1.10 seconds and reference p95 rose from 164 to 648 ms. Both exceeded
+the editor latency limit in every pair. The shared route answered 198
+of 200 cancellations, and one pair exceeded the cancellation latency
+limit. Median quiescent aggregate RSS rose from 0.71 to 6.23 GiB and
+exceeded the limit in all ten pairs.
+[First pair](https://github.com/nupp-lang/nupp/actions/runs/50491745598)
+and [remaining pairs](https://github.com/nupp-lang/nupp/actions/runs/50491851158).
+
 ### Nupp editor and agent preflight
 
 One 20-cycle pair on a hosted macOS ARM64 runner returned identical agent
