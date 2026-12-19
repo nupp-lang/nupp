@@ -700,11 +700,23 @@ function M.workLoopStatusWorkflowsDoNotBuildTheCompiler()
         ".github/workflows/minimal.yml",
         ".github/workflows/lens-gate.yml",
         ".github/workflows/spec-status.yml",
-        ".github/scripts/test-lens-gate.py",
+        ".github/scripts/test-lens-gate.lua",
     }) do
         local selection = classifier().classify({path})
         test(selection.surfaces.automation)
         test(next(selection.jobs) == nil, path .. " selects no compiler job")
+    end
+end
+
+function M.theLensGateHasExactlyTheMergeGroupTrigger()
+    local validator = dofile(".github/scripts/test-lens-gate.lua")
+    local file = assert(io.open(".github/workflows/lens-gate.yml", "rb"))
+    local text = file:read("*a")
+    file:close()
+    test(validator.mergeGroupOnly(text))
+    test(not validator.mergeGroupOnly("name: x\non:\n  merge_group:\n  pull_request:\njobs:\n"))
+    for _, key in ipairs({"on", '"on"', "'on'", "true"}) do
+        test(not validator.mergeGroupOnly("on:\n  merge_group:\njobs:\n" .. key .. ": push\n"))
     end
 end
 

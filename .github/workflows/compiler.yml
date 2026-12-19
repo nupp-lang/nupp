@@ -494,7 +494,7 @@ jobs:
       # Its check runs stand in for lens statuses, so on a PR head they would
       # pass lenses that never ran.
       - name: Check the lens gate runs only in the merge queue
-        run: python3 .github/scripts/test-lens-gate.py
+        run: luajit .github/scripts/test-lens-gate.lua
 
       # Each platform's legs as data, and which platforms need a compiler built.
       - name: Compose the integration matrices
