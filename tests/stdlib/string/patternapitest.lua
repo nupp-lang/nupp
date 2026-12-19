@@ -122,6 +122,7 @@ function M.unicodeEmptyMatchesNeverStartInsideScalars()
     assert(not ok and why == "invalid UTF-8 in subject")
 end
 
+-- base-passes: anchors and empty-match progress must keep their Lua behavior.
 function M.luaAnchorsAndEmptyMatchesProgress()
     assert(api.match("xabc", "^abc", 2) == "abc")
     local anchors = api.gmatch("^^abc", "^+")
@@ -134,6 +135,7 @@ function M.luaAnchorsAndEmptyMatchesProgress()
     assert(result == ".b" and n == 1)
 end
 
+-- base-passes: the Lua argument conversions and validation are unchanged.
 function M.luaArgumentCoercionAndValidationRemainCompatible()
     assert(api.find(42, 2) == 2)
     assert(api.match(42, 2) == "2")
