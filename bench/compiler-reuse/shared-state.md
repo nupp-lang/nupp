@@ -274,6 +274,40 @@ The single pair is supplemental to the Linux timing comparisons.
 The raw samples are in the [macOS run's
 artifact](https://github.com/nupp-lang/nupp/actions/runs/50491004864/artifacts/17312838748).
 
+### Nupp agent loops on Linux
+
+Each workload ran ten matched session pairs on native Linux ARM64.
+All routes returned identical diagnostics, reference counts and bytecode.
+The table gives the median of session medians in seconds.
+
+| Workload | One shot | Retained connection | Thin CLI | Direct calls |
+| --- | ---: | ---: | ---: | ---: |
+| Body edit | 183.94 | 14.84 | 17.64 | 12.42 |
+| Unchanged | 181.50 | 2.65 | 5.47 | 0.12 |
+
+The retained connection's paired speedup was 12.32× for body edits
+(95% bootstrap interval 12.04–12.71×) and 65.47× for unchanged inputs
+(63.36–70.02×). On the body-edit workload, references fell from a median
+152.70 seconds to 0.92 seconds. Bytecode still took 12.84 seconds on the
+retained connection.
+
+The retained connection recovered its startup cost within ten requests
+in every pair with warm disk caches. On body edits, median peak aggregate
+RSS rose from 1.17 to 3.14 GiB and the server kept 3.04 GiB at quiescence.
+Both agent workloads exceeded the peak and quiescent limits in all ten
+pairs. [First pairs](https://github.com/nupp-lang/nupp/actions/runs/50491745598)
+and [remaining pairs](https://github.com/nupp-lang/nupp/actions/runs/50491851158).
+
+### Nupp structural edits on Linux
+
+In ten pairs of mixed structural edits, the median fell from
+128.20 to 2.27 seconds while p95 rose from 143.11 to 160.39 seconds.
+Renaming a dependency fell from 135.31 to 2.49 seconds. A comment change
+in the manifest rose from 10.20 to 153.20 seconds, and the body edit in
+this sequence rose from 12.94 to 56.02 seconds.
+[First pair](https://github.com/nupp-lang/nupp/actions/runs/50491745598)
+and [remaining pairs](https://github.com/nupp-lang/nupp/actions/runs/50491851158).
+
 ### Nupp with an editor on Linux
 
 All ten Linux ARM64 Neoverse-N2 pairs returned identical agent diagnostics,
