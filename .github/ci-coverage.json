@@ -165,11 +165,31 @@
     },
     "build-windows": {
       "platforms": ["windows"],
-      "selectedBy": "windows-integration, gpu-windows",
+      "selectedBy": "windows-integration",
       "steps": [
         {
           "name": "Build the compiler",
           "guarantees": ["the compiler builds from these sources, once, for every Windows leg"]
+        }
+      ]
+    },
+    "build-windows-arm64-seed": {
+      "platforms": ["windows"],
+      "selectedBy": "windows-integration, gpu-windows",
+      "steps": [
+        {
+          "name": "Build the compiler on the pinned Windows ARM64 core",
+          "guarantees": ["the first self-build starts on the native Windows ARM64 core seed without Rust"]
+        }
+      ]
+    },
+    "build-windows-arm64": {
+      "platforms": ["windows"],
+      "selectedBy": "windows-integration, gpu-windows",
+      "steps": [
+        {
+          "name": "Build the compiler",
+          "guarantees": ["the compiler builds from these sources, once, for every Windows ARM64 leg"]
         }
       ]
     },
@@ -322,6 +342,11 @@
       "sharesStepsOf": "integration-linux"
     },
     "integration-windows": {
+      "platforms": ["windows"],
+      "selectedBy": "windows-integration",
+      "sharesStepsOf": "integration-linux"
+    },
+    "integration-windows-arm64": {
       "platforms": ["windows"],
       "selectedBy": "windows-integration",
       "sharesStepsOf": "integration-linux"

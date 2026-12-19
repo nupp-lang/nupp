@@ -14,6 +14,9 @@ inputs:
       Off the default branch, the default branch's commits this one contains,
       nearest first. A build may start from a compiler built from one of them.
     default: ""
+  windows-arm64-bootstrap:
+    description: Restore stage one's Windows ARM64 compiler when no exact compiler was cached.
+    default: "false"
 outputs:
   runtime:
     description: The runtime selected by the host's stage-zero pin.
@@ -21,6 +24,8 @@ outputs:
 runs:
   using: composite
   steps:
+    - uses: ./.github/actions/windows-arm64-tools
+      if: runner.os == 'Windows' && runner.arch == 'ARM64'
     - uses: ./.github/actions/c-assembler
     # One spelling of each key, read by the restores and the saves below.
     - id: keys
@@ -301,7 +306,30 @@ runs:
     # launcher fetches its own compiler seed only when it needs to build.
     - if: steps.keys.outputs.runtime == 'core'
       shell: bash
-      run: ./scripts/toolchain luarocks
+      run: |
+        if [ "$RUNNER_OS" = Windows ] && [ -n "${NUPP_TOOLCHAIN_DIR:-}" ]; then
+          export NUPP_TOOLCHAIN_DIR="$(cygpath -u "$NUPP_TOOLCHAIN_DIR")"
+        fi
+        ./scripts/toolchain luarocks
+
+    - name: Download the compiler built from the Windows ARM64 seed
+      if: inputs.windows-arm64-bootstrap == 'true' && steps.corecli.outputs.cache-hit != 'true'
+      uses: actions/download-artifact@v4
+      with:
+        name: windows-arm64-stage-one
+        path: build
+
+    - name: Select the Windows ARM64 stage one compiler for rebuilding
+      if: inputs.windows-arm64-bootstrap == 'true' && steps.corecli.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        # An exact compiler from the queue may have replaced the older cache.
+        if sh scripts/core-cli current; then exit 0; fi
+        stage="$PWD/build/windows-stage-one"
+        mkdir -p "$stage"
+        tar -xf build/windows-stage.tar -C "$stage"
+        (cd "$stage" && sha256sum -c stage.sha256)
+        sh scripts/core-cli install "$stage/runtime.exe" "$stage/compiler.bundle"
 
     - name: Validate the restored compiler against this checkout
       shell: bash
@@ -316,7 +344,12 @@ runs:
         fi
         # A previous runner's timestamps cannot establish that its sources match.
         rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
-        ./bin/nupp version
+        if [ "${{ inputs.windows-arm64-bootstrap }}" = true ]; then
+          # The preceding Windows job already built stage one from the seed.
+          NUPP_CORE_SECOND_STAGE=0 bash .github/scripts/with-windows-arm64-rust-tripwires.sh ./bin/nupp version
+        else
+          ./bin/nupp version
+        fi
         if [ "${{ steps.keys.outputs.runtime }}" = core ]; then
           sh scripts/core-cli current
         fi

@@ -1154,12 +1154,32 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
 
     -- The subset is the legs marked for it, and the queue's run stays whole.
     local composer = dofile(".github/scripts/compose-integration-matrix.lua")
-    local windows
+    local platforms = {}
     for _, platform in ipairs(composer.platforms) do
-        if platform.key == "windows" then
-            windows = platform
+        platforms[platform.key] = platform
+    end
+    local windows = platforms.windows
+    local arm64 = platforms["windows-arm64"]
+
+    local function sameSelection(subset)
+        local x64Legs = composer.compose(windows, false, false, subset)
+        local arm64Legs = composer.compose(arm64, false, false, subset)
+        test.eq(#arm64Legs, #x64Legs)
+        for index, leg in ipairs(arm64Legs) do
+            local x64 = x64Legs[index]
+            test.eq(leg.target, "aarch64-pc-windows-gnullvm")
+            test.eq(leg.name, x64.name:gsub("^Windows x64", "Windows ARM64"))
+            test.eq(leg.select, x64.select)
+            test.eq(leg.kind, x64.kind)
+            test.eq(leg.shard, x64.shard)
+            test.eq(leg.shards, x64.shards)
+            test.eq(leg.batch, x64.batch)
+            test.eq(leg.jobs, x64.jobs)
         end
     end
+
+    sameSelection(false)
+    sameSelection(true)
     local full = composer.compose(windows, false, false)
     local subset = composer.compose(windows, false, false, true)
     local titles = {}

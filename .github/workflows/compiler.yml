@@ -156,9 +156,11 @@ jobs:
       linux-legs: ${{ steps.matrix.outputs.linux-legs }}
       macos-legs: ${{ steps.matrix.outputs.macos-legs }}
       windows-legs: ${{ steps.matrix.outputs.windows-legs }}
+      windows-arm64-legs: ${{ steps.matrix.outputs.windows-arm64-legs }}
       build-linux: ${{ steps.matrix.outputs.build-linux }}
       build-macos: ${{ steps.matrix.outputs.build-macos }}
       build-windows: ${{ steps.matrix.outputs.build-windows }}
+      build-windows-arm64: ${{ steps.matrix.outputs.build-windows-arm64 }}
       selection: ${{ steps.classify.outputs.selection }}
       mini-linux: ${{ steps.mini-route.outputs.linux }}
       mini-macos: ${{ steps.mini-route.outputs.macos }}
@@ -506,7 +508,9 @@ jobs:
           SELECTED_SUITES: ${{ steps.changed-suites.outputs.suites }}
           SELECTED_FAST_CHECKS: ${{ steps.classify.outputs.fast-checks }}
           SELECTED_WINDOWS: ${{ steps.classify.outputs.windows-integration }}
-          SELECTED_WINDOWS_COMPILER: >-
+          SELECTED_WINDOWS_COMPILER: ${{ contains(steps.classify.outputs.queue-builds, 'windows') }}
+          SELECTED_WINDOWS_ARM64: ${{ steps.classify.outputs.windows-integration }}
+          SELECTED_WINDOWS_ARM64_COMPILER: >-
             ${{ steps.classify.outputs.gpu-windows == 'true'
             || contains(steps.classify.outputs.queue-builds, 'windows') }}
           MACOS_FULL: ${{ env.NUPP_CI_MACOS_MODE == 'full' }}
@@ -551,7 +555,9 @@ jobs:
 
       - name: Restore merged suite history
         id: timing-history
-        if: steps.matrix.outputs.linux-legs != '[]' || steps.matrix.outputs.windows-legs != '[]' || steps.matrix.outputs.macos-legs != '[]'
+        if: >-
+          steps.matrix.outputs.linux-legs != '[]' || steps.matrix.outputs.windows-legs != '[]'
+          || steps.matrix.outputs.windows-arm64-legs != '[]' || steps.matrix.outputs.macos-legs != '[]'
         uses: actions/cache/restore@v4
         continue-on-error: true
         with:
@@ -817,7 +823,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}
-          PLATFORM: ${{ runner.os == 'Windows' && 'windows' || 'linux' }}
+          PLATFORM: ${{ runner.os == 'Windows' && (runner.arch == 'ARM64' && 'windows-arm64' || 'windows') || 'linux' }}
         # `gh run download` pages through the run's artifacts; download-artifact
         # reads another run's first hundred only, and a merge group has 200.
         run: |
@@ -826,6 +832,9 @@ jobs:
           gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --pattern "leg-caches-$PLATFORM-*" --dir "$staged"
           mkdir -p .nupp-cache/leg-caches
           for artifact in "$staged"/*/; do
+            if [ "$PLATFORM" = windows ] && [[ "$artifact" == */leg-caches-windows-arm64-*/ ]]; then
+              continue
+            fi
             cp -R "$artifact." .nupp-cache/leg-caches/
           done
           echo "collected $(ls "$staged" | wc -l) leg cache artifacts"
@@ -978,6 +987,86 @@ jobs:
       - name: Build the compiler
         uses: ./.github/actions/prepare
         with:
+          save: "true"
+          trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
+
+      - name: Prepare Node.js for this platform's test jobs
+        if: needs.classify.outputs.windows-integration == 'true' || needs.classify.outputs.queue-run != ''
+        uses: ./.github/actions/test-node
+        with:
+          save: "true"
+
+      - *restore-trunk-leg-caches
+      - *collect-queue-leg-caches
+      - *restore-leg-key
+      - *make-leg-key
+      - *save-leg-key
+      - *save-trunk-leg-caches
+
+  build-windows-arm64-seed:
+    name: Build from the pinned seed / Windows ARM64
+    needs: classify
+    if: needs.classify.outputs.build-windows-arm64 == 'true'
+    runs-on: windows-11-arm
+    timeout-minutes: 150
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Restore stage one for these compiler sources
+        id: stage-one
+        uses: actions/cache@v4
+        with:
+          path: build/windows-stage.tar
+          key: >-
+            nupp-windows-arm64-stage-one-v1-${{ hashFiles('src/**', 'templates/**', 'native/**',
+            'vm/**', 'runtime/**', 'scripts/**', 'bin/**', 'nupp.lua', 'notices/**', 'tests/run.lua',
+            '.github/scripts/build-windows-arm64-compiler.sh', '.github/scripts/with-windows-arm64-rust-tripwires.sh',
+            '.github/actions/windows-arm64-tools/action.yml') }}
+
+      - name: Provision the native SDK
+        if: steps.stage-one.outputs.cache-hit != 'true'
+        uses: ./.github/actions/windows-arm64-tools
+
+      - name: Restore the compiler's toolchain
+        if: steps.stage-one.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .nupp-cache/toolchain
+          key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
+          restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build the compiler on the pinned Windows ARM64 core
+        if: steps.stage-one.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          bash .github/scripts/build-windows-arm64-compiler.sh pin build/windows-stage
+          tar -cf build/windows-stage.tar -C build/windows-stage .
+
+      - name: Hand off the native compiler built from the seed
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-arm64-stage-one
+          path: build/windows-stage.tar
+          retention-days: 2
+          if-no-files-found: error
+
+  build-windows-arm64:
+    name: Build the compiler / Windows ARM64
+    needs: [classify, build-windows-arm64-seed]
+    if: needs.classify.outputs.build-windows-arm64 == 'true'
+    runs-on: windows-11-arm
+    # A pull request builds this only for the Windows subset, and the queue's
+    # budget is the same.
+    timeout-minutes: 150
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Build the compiler
+        uses: ./.github/actions/prepare
+        with:
+          windows-arm64-bootstrap: "true"
           save: "true"
           trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
@@ -1217,7 +1306,7 @@ jobs:
       # first such case. Each entry is checked against its own inputs before
       # use, so one built for another toolchain is a miss.
       - name: Restore the pinned C libraries
-        if: runner.os != 'macOS'
+        if: runner.os == 'Linux' || (runner.os == 'Windows' && runner.arch == 'X64')
         uses: actions/cache/restore@v4
         continue-on-error: true
         with:
@@ -1227,6 +1316,18 @@ jobs:
             hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/c-libraries/**', 'native/markdown/**',
             'native/sqlite/**', 'notices/cmark-gfm-LICENSE.txt', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
           restore-keys: c-libraries-${{ runner.os == 'Windows' && 'x86_64-pc-windows-msvc' || 'aarch64-unknown-linux-gnu' }}-
+
+      - name: Restore the pinned Windows ARM64 C libraries
+        if: runner.os == 'Windows' && runner.arch == 'ARM64'
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: .nupp-c-library-cache
+          key: >-
+            c-libraries-aarch64-pc-windows-gnullvm-${{ hashFiles('scripts/toolchain.pins', 'scripts/native-libraries',
+            'scripts/host-machine', 'scripts/c-libraries/**', 'native/crc/**', 'native/markdown/**', 'native/yaml/**',
+            'native/sqlite/**', 'notices/*LICENSE*', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
+          restore-keys: c-libraries-aarch64-pc-windows-gnullvm-
 
       - name: Place the pinned C libraries
         if: runner.os != 'macOS'
@@ -1413,6 +1514,9 @@ jobs:
           export NUPP_LUA_CORPUS="$compiler_root/.ci-corpus/teal/tl.lua"
           # The XML suite is fetched here rather than by the suite through
           # io.popen, which a typed suite could not call on the Windows VM.
+          if [ "$RUNNER_OS" = Windows ] && [ -n "${NUPP_TOOLCHAIN_DIR:-}" ]; then
+            export NUPP_TOOLCHAIN_DIR="$(cygpath -u "$NUPP_TOOLCHAIN_DIR")"
+          fi
           xmlts=$(sh scripts/toolchain xmlts)
           if command -v cygpath >/dev/null 2>&1; then
             xmlts=$(cygpath -m "$xmlts")
@@ -1439,18 +1543,6 @@ jobs:
           && contains(needs.classify.outputs.selection, '"measurement"')
         shell: bash
         run: ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=measurement
-
-      - name: Run the Windows x64 checked guest tier
-        if: >-
-          matrix.kind == 'gates' && runner.os == 'Windows'
-          && contains(needs.classify.outputs.selection, '"measurement"')
-        shell: bash
-        run: |
-          bridge=$(sh scripts/core-bridge)
-          export NUPP_CORE_BRIDGE="$(cygpath -m "$bridge/nupp-core.exe")"
-          ./bin/nupp test --jobs=1 --fresh \
-            --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
-            --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
 
       # The Nupp-authored interpreter core: the handler sources lowered to CLIF,
       # compiled into an object by the glue, and the runtime's native contract
@@ -1578,11 +1670,13 @@ jobs:
               (cd "$dir" && find . -name '*.bin' | LC_ALL=C sort)
             fi
           }
-          case "${{ matrix.id }}" in
-            windows-bundle-cases-*|windows-native-preflight-*|windows-runner-*)
-              export NUPP_TEST_TRACE_CASES=1 ;;
-          esac
-          if [[ "${{ startsWith(matrix.id, 'windows-shell-') }}" == true ]]; then
+          if [ "$RUNNER_OS" = Windows ]; then
+            case "${{ matrix.id }}" in
+              *-bundle-cases-*|*-native-preflight-*|*-runner-*)
+                export NUPP_TEST_TRACE_CASES=1 ;;
+            esac
+          fi
+          if [[ "${{ runner.os == 'Windows' && contains(matrix.id, '-shell-') }}" == true ]]; then
             export NUPP_BUILD_TRACE_DIR="$(cygpath -am "$RUNNER_TEMP/nupp-build-trace")"
             mkdir -p "$NUPP_BUILD_TRACE_DIR"
           fi
@@ -1600,7 +1694,7 @@ jobs:
 
       - name: Summarize Windows shell builds
         continue-on-error: true
-        if: always() && startsWith(matrix.id, 'windows-shell-')
+        if: always() && runner.os == 'Windows' && contains(matrix.id, '-shell-')
         shell: bash
         env:
           RESTORED_PIECES: ${{ steps.project-pieces.outputs.cache-matched-key }}
@@ -1611,7 +1705,7 @@ jobs:
 
       - name: Upload Windows shell build report
         continue-on-error: true
-        if: always() && startsWith(matrix.id, 'windows-shell-')
+        if: always() && runner.os == 'Windows' && contains(matrix.id, '-shell-')
         uses: actions/upload-artifact@v4
         with:
           name: build-report-${{ matrix.id }}
@@ -1741,6 +1835,31 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Select the Win64 SDK on the Windows ARM64 runner
+        if: >-
+          matrix.kind == 'gates' && runner.os == 'Windows' && runner.arch == 'ARM64'
+          && contains(needs.classify.outputs.selection, '"measurement"')
+        shell: pwsh
+        run: ./.github/scripts/select-msvc-x64.ps1
+
+      - name: Run the Windows x64 checked guest tier
+        if: >-
+          matrix.kind == 'gates' && runner.os == 'Windows'
+          && contains(needs.classify.outputs.selection, '"measurement"')
+        shell: bash
+        run: |
+          # Keep executing the x64 ABI's guests on the ARM64 runner.
+          export NUPP_NATIVE_TARGET=x86_64-pc-windows-msvc
+          bridge=$(sh scripts/core-bridge)
+          if [ "$RUNNER_ARCH" = ARM64 ]; then
+            ffi=$(NUPP_CC=cl sh scripts/native-libraries libffi)
+            export NUPP_TEST_WIN64_LIBFFI="$(cygpath -m "$ffi/lib/libnuppffi.dll")"
+          fi
+          export NUPP_CORE_BRIDGE="$(cygpath -m "$bridge/nupp-core.exe")"
+          ./bin/nupp test --jobs=1 --fresh \
+            --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
+            --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
+
       - name: Record this shard's suite timings
         continue-on-error: true
         if: ${{ !cancelled() && matrix.kind != 'core' }}
@@ -1792,6 +1911,21 @@ jobs:
       max-parallel: ${{ github.event_name == 'schedule' && 20 || 256 }}
       matrix:
         include: ${{ fromJSON(needs.classify.outputs.windows-legs) }}
+    steps: *leg-steps
+
+  integration-windows-arm64:
+    name: ${{ matrix.name }}
+    needs: [classify, build-windows-arm64]
+    if: needs.classify.outputs.windows-integration == 'true'
+    runs-on: windows-11-arm
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      # A scheduled matrix can otherwise occupy the Windows runners a push
+      # needs. Keep running every nightly shard at a lower concurrency.
+      max-parallel: ${{ github.event_name == 'schedule' && 20 || 256 }}
+      matrix:
+        include: ${{ fromJSON(needs.classify.outputs.windows-arm64-legs) }}
     steps: *leg-steps
 
   # Byte-identical self-hosting, which is about the compiler's own sources and
@@ -2079,10 +2213,10 @@ jobs:
 
   gpu-conformance-windows:
     name: GPU conformance / Windows DX12
-    needs: [classify, build-windows]
+    needs: [classify, build-windows-arm64]
     if: needs.classify.outputs.gpu-windows == 'true'
-    runs-on: windows-2022
-    timeout-minutes: 10
+    runs-on: windows-11-arm
+    timeout-minutes: 25
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -2178,11 +2312,14 @@ jobs:
       - build-linux
       - build-macos
       - build-windows
+      - build-windows-arm64-seed
+      - build-windows-arm64
       - fast-checks
       - owned-backend-linux-x64
       - integration-linux
       - integration-macos
       - integration-windows
+      - integration-windows-arm64
       - fixpoint
       - docs-site
       - gpu-conformance
