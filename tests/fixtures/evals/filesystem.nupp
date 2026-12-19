@@ -29,7 +29,7 @@ local jsonPath = harness.join(jsonRoot, "record.json")
 harness.writeJson(jsonPath, {z = 2, a = json.asarray({1, 2}),})
 local encoded = harness.read(jsonPath)
 harness.remove(jsonRoot)
-assert2(encoded:find('^%{\n  "a": %['), "records are readable JSON")
+assert2(encoded:find('^[{]\n  "a": %['), "records are readable JSON")
 assert2(encoded:find('\n  "z": 2\n%}\n$'), "record keys are stable")
 
 print("evaluation harness self-test passed")

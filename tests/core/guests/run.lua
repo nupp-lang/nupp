@@ -841,7 +841,7 @@ local RUNNER_SUITES = {
 OUTPUT.testrunner = function(printed)
     -- Bridge jobs combine stdout and stderr. A passing serial runner emits
     -- one progress dot per test on stderr before its JSON document.
-    local progress, document = printed:match("^([%.\n]+)(%{.*)$")
+    local progress, document = printed:match("^([%.\n]+)([{].*)$")
     if not document then
         return false
     end

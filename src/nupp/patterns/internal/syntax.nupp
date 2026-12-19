@@ -1,0 +1,72 @@
+module nupp.patterns.internal.syntax
+
+export type Kind = "literal"
+    | "class"
+    | "sequence"
+    | "alternative"
+    | "repeat"
+    | "group"
+    | "capture"
+    | "positionCapture"
+    | "anchor"
+    | "frontier"
+    | "balanced"
+    | "backreference"
+
+export type ClassMember = {
+    kind: "literal" | "range" | "named",
+    first: integer,
+    last: integer?,
+    inverted: boolean?
+}
+
+export type CharacterClass = {
+    kind: "any" | "named" | "set",
+    name: integer?,
+    inverted: boolean?,
+    members: {ClassMember}?
+}
+
+export interface Node
+    kind: Kind
+    startByte: integer
+    endByte: integer
+    bytes: string?
+    class: CharacterClass?
+    child: Node?
+    children: {Node}?
+    captureId: integer?
+    minimum: integer?
+    maximum: integer?
+    mode: ("greedy" | "shortest")?
+    edge: ("start" | "end")?
+    open: integer?
+    close: integer?
+end
+
+export type Capture = {
+    id: integer,
+    kind: "text" | "position",
+    name: string?,
+    startByte: integer,
+    endByte: integer,
+    optional: boolean,
+    repeated: boolean
+}
+
+export type Ast = {
+    version: integer,
+    extended: boolean,
+    unicode: boolean,
+    capability: "regular" | "legacy",
+    mayMatchEmpty: boolean,
+    expression: Node,
+    captures: {Capture}
+}
+
+export type Diagnostic = {
+    kind: "syntax" | "limit",
+    message: string,
+    startByte: integer,
+    endByte: integer
+}

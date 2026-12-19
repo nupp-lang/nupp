@@ -4985,9 +4985,9 @@ function M.siteMatchesTheNuppdocPageModel()
     assert(compact:find("filter:drop%-shadow"), css)
     assert(compact:find("nuppdoc%-mobile%-outline%-toggle"), css)
     assert(compact:find("is%-mobile%-outline%-open"), css)
-    assert(compact:find("html%{font%-size:16px%}"), "the root defines the prose size")
+    assert(compact:find("html[{]font%-size:16px%}"), "the root defines the prose size")
     local contentRules, explicitSize = 0, false
-    for declarations in compact:gmatch("%.nuppdoc%-content%{([^}]*)%}") do
+    for declarations in compact:gmatch("%.nuppdoc%-content[{]([^}]*)%}") do
         contentRules = contentRules + 1
         if declarations:find("font-size:", 1, true) then
             assert(declarations:find("font-size:1rem", 1, true), "prose uses the root font size")

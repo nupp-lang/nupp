@@ -1,0 +1,666 @@
+module nupp.patterns.internal.parser
+
+const {
+    type Ast,
+    type Capture,
+    type CharacterClass,
+    type ClassMember,
+    type Diagnostic,
+    type Kind,
+    type Node
+} = require("nupp.patterns.internal.syntax")
+
+export type Limits = {
+    sourceBytes: integer,
+    depth: integer,
+    nodes: integer,
+    captures: integer,
+    alternatives: integer,
+    count: integer
+}
+
+const DEFAULT: Limits = {
+    sourceBytes = 16384,
+    depth = 64,
+    nodes = 4096,
+    captures = 64,
+    alternatives = 1024,
+    count = 8192,
+}
+
+const LUA_CAPTURES: integer = 32
+const NAMED_CLASSES: {
+    [integer]: boolean
+} = {
+    [97] = true,
+    [99] = true,
+    [100] = true,
+    [103] = true,
+    [108] = true,
+    [112] = true,
+    [115] = true,
+    [117] = true,
+    [119] = true,
+    [120] = true,
+    [122] = true,
+}
+
+-- Sentinel outside the byte domain. NUL is an ordinary pattern byte.
+const END: integer = -1
+
+local type State = {
+    source: string,
+    at: integer,
+    extended: boolean,
+    limits: Limits,
+    nodes: integer,
+    alternatives: integer,
+    captures: {Capture},
+    names: {[string]: boolean},
+    closed: {[integer]: boolean},
+    legacy: boolean,
+    diagnostic: Diagnostic?
+}
+
+local function byteAt(state: State, at: integer): integer
+    return string.byte(state.source, at) or END
+end
+
+local function digit(byte: integer): boolean
+    return byte >= 48 and byte <= 57
+end
+
+local function nameStart(byte: integer): boolean
+    return byte == 95 or (byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122)
+end
+
+local function namedClass(byte: integer): integer?
+    local lower = byte
+    if byte >= 65 and byte <= 90 then
+        lower = byte + 32
+    end
+    if NAMED_CLASSES[lower] then
+        return lower
+    end
+
+    return nil
+end
+
+local function refuse(state: State, kind: "syntax" | "limit", startByte: integer, message: string)
+    if state.diagnostic == nil then
+        state.diagnostic = {kind = kind, message = message, startByte = startByte, endByte = state.at}
+    end
+end
+
+local function reserveNode(state: State, startByte: integer): boolean
+    if state.nodes >= state.limits.nodes then
+        refuse(state, "limit", startByte, "pattern exceeds its AST node limit")
+        return false
+    end
+    state.nodes = state.nodes + 1
+
+    return true
+end
+
+local function node(state: State, kind: Kind, startByte: integer): Node?
+    if not reserveNode(state, startByte) then
+        return nil
+    end
+
+    local result: Node = {kind = kind, startByte = startByte, endByte = state.at}
+
+    return result
+end
+
+local function literal(state: State, startByte: integer, byte: integer): Node?
+    local result = node(state, "literal", startByte)
+    if result then
+        result.bytes = string.char(byte)
+    end
+
+    return result
+end
+
+-- Locate the set terminator before interpreting ranges. A leading `]` is a
+-- literal, and a percent escape hides its next byte from the delimiter scan.
+local function readSet(state: State): CharacterClass?
+    local opening = state.at
+    local first = opening + 1
+    local inverted = byteAt(state, first) == 94
+    if inverted then
+        first = first + 1
+    end
+    local closing = first
+    if byteAt(state, closing) == 93 then
+        closing = closing + 1
+    end
+    while true do
+        local byte = byteAt(state, closing)
+        if byte == END then
+            state.at = closing
+            refuse(state, "syntax", opening, "malformed pattern")
+            return nil
+        elseif byte == 93 then
+            break
+        elseif byte == 37 and byteAt(state, closing + 1) ~= END then
+            closing = closing + 2
+        else
+            closing = closing + 1
+        end
+    end
+    local members: {ClassMember} = {}
+    local at = first
+    state.at = closing + 1
+    while at < closing do
+        if not reserveNode(state, at) then
+            return nil
+        end
+        local byte = byteAt(state, at)
+        local member: ClassMember
+        if byte == 37 and at + 1 < closing then
+            local escaped = byteAt(state, at + 1)
+            local lower = namedClass(escaped)
+            if lower then
+                member = {kind = "named", first = lower, inverted = lower ~= escaped}
+            else
+                member = {kind = "literal", first = escaped}
+            end
+            at = at + 2
+        elseif at + 2 < closing and byteAt(state, at + 1) == 45 then
+            member = {kind = "range", first = byte, last = byteAt(state, at + 2)}
+            at = at + 3
+        else
+            member = {kind = "literal", first = byte}
+            at = at + 1
+        end
+        members[#members + 1] = member
+    end
+
+    return {kind = "set", members = members, inverted = inverted}
+end
+
+local function readEscape(state: State, startByte: integer): Node?
+    local byte = byteAt(state, startByte + 1)
+    if byte == END then
+        state.at = startByte + 1
+        refuse(state, "syntax", startByte, "malformed pattern")
+        return nil
+    end
+    state.at = startByte + 2
+    if byte == 98 then
+        local open = byteAt(state, state.at)
+        local close = byteAt(state, state.at + 1)
+        if close == END then
+            state.at = #state.source + 1
+            refuse(state, "syntax", startByte, "malformed pattern")
+            return nil
+        end
+        state.at = state.at + 2
+        local result = node(state, "balanced", startByte)
+        if result then
+            result.open = open
+            result.close = close
+            state.legacy = true
+        end
+        return result
+    elseif byte == 102 then
+        if byteAt(state, state.at) ~= 91 then
+            refuse(state, "syntax", startByte, "malformed pattern")
+            return nil
+        end
+        local class = readSet(state)
+        if not class then
+            return nil
+        end
+        local result = node(state, "frontier", startByte)
+        if result then
+            result.class = class
+        end
+        return result
+    elseif digit(byte) then
+        local id = byte - 48
+        if not state.closed[id] then
+            refuse(state, "syntax", startByte, "invalid capture index")
+            return nil
+        end
+        local result = node(state, "backreference", startByte)
+        if result then
+            result.captureId = id
+            state.legacy = true
+        end
+        return result
+    end
+    local lower = namedClass(byte)
+    if lower then
+        local result = node(state, "class", startByte)
+        if result then
+            result.class = {kind = "named", name = lower, inverted = lower ~= byte}
+        end
+        return result
+    end
+
+    return literal(state, startByte, byte)
+end
+
+local function startCapture(state: State, startByte: integer, name: string?, kind: "text" | "position"): Capture?
+    local id = #state.captures + 1
+    if id > state.limits.captures or (not state.extended and id > LUA_CAPTURES) then
+        refuse(state, "limit", startByte, "too many captures")
+        return nil
+    end
+    if name then
+        if state.names[name] then
+            refuse(state, "syntax", startByte, "duplicate capture name")
+            return nil
+        end
+        state.names[name] = true
+    end
+    local capture: Capture = {
+        id = id,
+        name = name,
+        kind = kind,
+        startByte = startByte,
+        endByte = state.at,
+        optional = false,
+        repeated = false
+    }
+    state.captures[id] = capture
+
+    return capture
+end
+
+local function finishCapture(state: State, capture: Capture, kind: Kind, child: Node?): Node?
+    capture.endByte = state.at
+    state.closed[capture.id] = true
+    local result = node(state, kind, capture.startByte)
+    if result then
+        result.captureId = capture.id
+        result.child = child
+    end
+
+    return result
+end
+
+local type Count = {
+    following: integer,
+    minimum: integer,
+    maximum: integer?,
+    tooLarge: boolean
+}
+
+local function digits(state: State, at: integer): (integer, integer, boolean)
+    local value: integer = 0
+    local exceeded = false
+    while digit(byteAt(state, at)) do
+        local nextValue = value * 10 + byteAt(state, at) - 48
+        if nextValue > state.limits.count then
+            exceeded = true
+        else
+            value = nextValue
+        end
+        at = at + 1
+    end
+
+    return at, value, exceeded
+end
+
+-- Classify only a complete decimal block as a count. Keep scanning an
+-- oversized number to distinguish it from a group starting with digits.
+local function readCount(state: State): Count?
+    local startByte = state.at
+    if not state.extended
+        or byteAt(state, startByte) ~= 37
+        or byteAt(state, startByte + 1) ~= 123
+        or not digit(byteAt(state, startByte + 2))
+    then
+        return nil
+    end
+    local at, minimum, tooLarge = digits(state, startByte + 2)
+    local maximum: integer? = minimum
+    if byteAt(state, at) == 44 then
+        at = at + 1
+        maximum = nil
+        if digit(byteAt(state, at)) then
+            local upper, upperLarge
+            at, upper, upperLarge = digits(state, at)
+            maximum = upper
+            tooLarge = tooLarge or upperLarge
+        end
+    end
+    if byteAt(state, at) ~= 125 then
+        return nil
+    end
+
+    return {following = at + 1, minimum = minimum, maximum = maximum, tooLarge = tooLarge}
+end
+
+local parseExpression: function(state: State, opening: integer, close: integer, pipe: boolean, depth: integer): Node?
+
+local function readCapture(state: State, opening: integer, depth: integer): Node?
+    state.at = opening + 1
+    if byteAt(state, state.at) == 41 then
+        state.at = state.at + 1
+        local capture = startCapture(state, opening, nil, "position")
+        if not capture then
+            return nil
+        end
+        return finishCapture(state, capture, "positionCapture", nil)
+    end
+    local capture = startCapture(state, opening, nil, "text")
+    if not capture then
+        return nil
+    end
+    local child = parseExpression(state, opening, 41, false, depth + 1)
+    if not child then
+        return nil
+    end
+    state.at = state.at + 1
+
+    return finishCapture(state, capture, "capture", child)
+end
+
+local function readGroup(state: State, opening: integer, depth: integer): Node?
+    state.at = opening + 2
+    local name: string? = nil
+    if nameStart(byteAt(state, state.at)) then
+        local at = state.at + 1
+        while nameStart(byteAt(state, at)) or digit(byteAt(state, at)) do
+            at = at + 1
+        end
+        if byteAt(state, at) == 61 then
+            name = string.sub(state.source, state.at, at - 1)
+            state.at = at + 1
+        end
+    end
+    local capture: Capture? = nil
+    if name then
+        capture = startCapture(state, opening, name, "text")
+        if not capture then
+            return nil
+        end
+    end
+    local child = parseExpression(state, opening, 125, true, depth + 1)
+    if not child then
+        return nil
+    end
+    state.at = state.at + 1
+    if capture then
+        return finishCapture(state, capture, "capture", child)
+    end
+    local result = node(state, "group", opening)
+    if result then
+        result.child = child
+    end
+
+    return result
+end
+
+local function readAtom(state: State, depth: integer): Node?
+    local startByte = state.at
+    local byte = byteAt(state, startByte)
+    if byte == 37 then
+        if state.extended and byteAt(state, startByte + 1) == 123 then
+            local count = readCount(state)
+            if count then
+                state.at = count.following
+                refuse(state, "syntax", startByte, "count needs a preceding repeatable atom")
+                return nil
+            end
+            return readGroup(state, startByte, depth)
+        end
+        return readEscape(state, startByte)
+    elseif byte == 40 then
+        return readCapture(state, startByte, depth)
+    elseif byte == 41 then
+        state.at = startByte + 1
+        refuse(state, "syntax", startByte, "unexpected ')'")
+        return nil
+    elseif byte == 91 then
+        local class = readSet(state)
+        if not class then
+            return nil
+        end
+        local result = node(state, "class", startByte)
+        if result then
+            result.class = class
+        end
+        return result
+    end
+    state.at = startByte + 1
+    if byte == 46 then
+        local result = node(state, "class", startByte)
+        if result then
+            result.class = {kind = "any"}
+        end
+        return result
+    elseif (byte == 94 and startByte == 1) or (byte == 36 and startByte == #state.source) then
+        local result = node(state, "anchor", startByte)
+        if result then
+            result.edge = byte == 94 and "start" or "end"
+        end
+        return result
+    end
+
+    return literal(state, startByte, byte)
+end
+
+local function repeatAtom(state: State, atom: Node): Node?
+    local startByte = state.at
+    local minimum: integer
+    local maximum: integer?
+    local mode: "greedy" | "shortest" = "greedy"
+    local count = readCount(state)
+    local ordinary = atom.kind == "literal"
+        or atom.kind == "class"
+        or atom.kind == "group"
+        or (atom.kind == "capture" and byteAt(state, atom.startByte) == 37)
+    if count then
+        state.at = count.following
+        if not ordinary and atom.kind ~= "capture" then
+            refuse(state, "syntax", startByte, "count needs a preceding repeatable atom")
+            return nil
+        elseif count.tooLarge then
+            refuse(state, "limit", startByte, "count exceeds its configured limit")
+            return nil
+        elseif count.maximum and count.maximum < count.minimum then
+            refuse(state, "syntax", startByte, "count bounds are reversed")
+            return nil
+        end
+        minimum, maximum = count.minimum, count.maximum
+    elseif ordinary then
+        local byte = byteAt(state, startByte)
+        if byte == 42 or byte == 43 or byte == 45 or byte == 63 then
+            state.at = startByte + 1
+            minimum = byte == 43 and 1 or 0
+            maximum = byte == 63 and 1 or nil
+            mode = byte == 45 and "shortest" or "greedy"
+        else
+            return atom
+        end
+    else
+        return atom
+    end
+    local result = node(state, "repeat", atom.startByte)
+    if result then
+        result.child = atom
+        result.minimum = minimum
+        result.maximum = maximum
+        result.mode = mode
+    end
+
+    return result
+end
+
+local function sequence(state: State, close: integer, pipe: boolean, depth: integer): Node?
+    local startByte = state.at
+    local children: {Node} = {}
+    while true do
+        local byte = byteAt(state, state.at)
+        if byte == END or byte == close or (pipe and byte == 124) then
+            break
+        end
+        local atom = readAtom(state, depth)
+        if not atom then
+            return nil
+        end
+        local child = repeatAtom(state, atom)
+        if not child then
+            return nil
+        end
+        children[#children + 1] = child
+    end
+    local result = node(state, "sequence", startByte)
+    if result then
+        result.children = children
+    end
+
+    return result
+end
+
+parseExpression = function(state: State, opening: integer, close: integer, pipe: boolean, depth: integer): Node?
+    if depth > state.limits.depth then
+        refuse(state, "limit", opening, "pattern exceeds its nesting limit")
+        return nil
+    end
+    local startByte = state.at
+    local first = sequence(state, close, pipe, depth)
+    if not first then
+        return nil
+    end
+    local result = first
+    if pipe and byteAt(state, state.at) == 124 then
+        local children = {first}
+        while byteAt(state, state.at) == 124 do
+            if state.alternatives >= state.limits.alternatives then
+                refuse(state, "limit", state.at, "pattern exceeds its alternative limit")
+                return nil
+            end
+            state.alternatives = state.alternatives + 1
+            state.at = state.at + 1
+            local branch = sequence(state, close, pipe, depth)
+            if not branch then
+                return nil
+            end
+            children[#children + 1] = branch
+        end
+        local alternatives = node(state, "alternative", startByte)
+        if not alternatives then
+            return nil
+        end
+        alternatives.children = children
+        result = alternatives
+    end
+    if byteAt(state, state.at) ~= close then
+        local message = close == 41 and "unfinished capture" or "unfinished extension block"
+        refuse(state, "syntax", opening, message)
+        return nil
+    end
+
+    return result
+end
+
+local function sealClass(class: CharacterClass)
+    local members = class.members
+    if members then
+        for _, member in ipairs(members) do
+            table.freeze(member)
+        end
+        table.freeze(members)
+    end
+    table.freeze(class)
+end
+
+local function seal(node: Node, captures: {Capture}, optional: boolean, repeated: boolean): boolean
+    local kind = node.kind
+    local mayMatchEmpty = kind == "anchor" or kind == "frontier" or kind == "backreference" or kind == "positionCapture"
+    local captureId = node.captureId
+    if captureId and (kind == "capture" or kind == "positionCapture") then
+        local capture = captures[captureId]
+        capture.optional = optional
+        capture.repeated = repeated
+        table.freeze(capture)
+    end
+    local child = node.child
+    if child then
+        local zero = kind == "repeat" and node.minimum == 0
+        local maximum = node.maximum
+        local many = kind == "repeat" and (maximum == nil or maximum > 1)
+        local childMayMatchEmpty = seal(child, captures, optional or zero, repeated or many)
+        mayMatchEmpty = zero or childMayMatchEmpty
+    end
+    local children = node.children
+    if children then
+        local alternative = kind == "alternative"
+        mayMatchEmpty = not alternative
+        for _, entry in ipairs(children) do
+            local entryMayMatchEmpty = seal(entry, captures, optional or alternative, repeated)
+            if alternative then
+                mayMatchEmpty = mayMatchEmpty or entryMayMatchEmpty
+            else
+                mayMatchEmpty = mayMatchEmpty and entryMayMatchEmpty
+            end
+        end
+        table.freeze(children)
+    end
+    local class = node.class
+    if class then
+        sealClass(class)
+    end
+    table.freeze(node)
+
+    return mayMatchEmpty
+end
+
+local function limitValid(limit: any, maximum: integer): boolean
+    return type(limit) == "number" and limit >= 0 and limit <= maximum and limit == math.floor(limit)
+end
+
+export function parse(source: string, extended: boolean, unicode: boolean, limits: Limits?): (Ast?, Diagnostic?)
+    local policy = limits or DEFAULT
+    if not limitValid(policy.sourceBytes, 1048576)
+        or not limitValid(policy.depth, 128)
+        or not limitValid(policy.nodes, 65536)
+        or not limitValid(policy.captures, 4096)
+        or not limitValid(policy.alternatives, 65536)
+        or not limitValid(policy.count, 1048576)
+    then
+        return nil, {kind = "limit", message = "invalid pattern parse limits", startByte = 1, endByte = 1}
+    end
+    if #source > policy.sourceBytes then
+        return nil, {
+            kind = "limit",
+            message = "pattern exceeds its source byte limit",
+            startByte = 1,
+            endByte = #source + 1
+        }
+    end
+    local state: State = {
+        source = source,
+        at = 1,
+        extended = extended,
+        limits = policy,
+        nodes = 0,
+        alternatives = 0,
+        captures = {},
+        closed = {},
+        names = {},
+        legacy = false
+    }
+    local expression = parseExpression(state, 1, END, false, 0)
+    if not expression then
+        return nil, state.diagnostic
+    end
+    local mayMatchEmpty = seal(expression, state.captures, false, false)
+    table.freeze(state.captures)
+    local ast: Ast = {
+        version = 1,
+        extended = extended,
+        unicode = unicode,
+        capability = state.legacy and "legacy" or "regular",
+        mayMatchEmpty = mayMatchEmpty,
+        expression = expression,
+        captures = state.captures
+    }
+
+    return table.freeze(ast), nil
+end

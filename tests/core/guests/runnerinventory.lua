@@ -180,7 +180,9 @@ end
 -- CRC library), as scripts/c-library-paths names them.
 local libraries = ""
 do
-    local status, output = shell("sh " .. quote(ROOT .. "/scripts/c-library-paths") .. " NUPP_ZLIB_LIBRARY NUPP_CRC_LIBRARY")
+    local status, output = shell(
+        "sh " .. quote(ROOT .. "/scripts/c-library-paths") .. " NUPP_ZLIB_LIBRARY NUPP_CRC_LIBRARY"
+    )
     assert(status == 0, "could not provision the pinned C libraries:\n" .. output)
     for key, value in output:gmatch("(NUPP_[%u_]+_LIBRARY)=([^\r\n]+)") do
         libraries = libraries .. key .. "=" .. quote(value) .. " "
@@ -248,7 +250,7 @@ for _, suite in ipairs(suites) do
     local log = read(WORK .. "/" .. suite .. ".log") or ""
     local status = tonumber((read(WORK .. "/" .. suite .. ".status") or ""):match("%d+"))
     local row = {suite = suite, path = paths[suite]}
-    local document = log:match("(%{.*%})%s*$")
+    local document = log:match("([{].*%})%s*$")
     local ok, report = pcall(json.decodevalue, document or "")
     if log:find(TIMED_OUT, 1, true) then
         row.outcome, row.cause = "bound", causeOf(TIMED_OUT)

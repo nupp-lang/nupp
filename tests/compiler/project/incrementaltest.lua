@@ -536,7 +536,7 @@ function M.deriveRecipesMemoizeAndPublishBehaviorChanges()
     assert(warm.cacheHits >= 1, "the warm recipe records a cache hit")
     testAssert.eq(inc.q.stats.checkModule, coldChecks + 1, "unchanged derive interface cuts off its consumer")
 
-    inc.changeDocument(depPath, dep:gsub("%{%[string%]%: string%}", "{[integer]: string}"))
+    inc.changeDocument(depPath, dep:gsub("[{]%[string%]%: string%}", "{[integer]: string}"))
     testAssert.eq(#inc.checkFile(mainPath).diags, 0, "behavior edit stays well typed")
     testAssert.eq(inc.deriveStats().executions, 2, "a reached field-type edit computes a new plan")
     testAssert.eq(inc.q.stats.checkModule, coldChecks + 3, "changed derive behavior invalidates the requiring module")

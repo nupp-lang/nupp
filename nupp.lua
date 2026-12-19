@@ -424,6 +424,8 @@ local RESOURCES = {
     {source = "src/nupp/runtime/browser/crc.nupp", output = "nupp/compiler/nupp/runtime/browser/crc.nupp"},
     {source = "src/nupp/compression.nupp", output = "nupp/compiler/nupp/compression.nupp"},
     {source = "src/nupp/snapshot.nupp", output = "nupp/compiler/nupp/snapshot.nupp"},
+    {source = "src/nupp/patterns/internal/parser.nupp", output = "nupp/compiler/nupp/patterns/internal/parser.nupp",},
+    {source = "src/nupp/patterns/internal/syntax.nupp", output = "nupp/compiler/nupp/patterns/internal/syntax.nupp",},
     {source = "src/nupp/compression/contracts.nupp", output = "nupp/compiler/nupp/compression/contracts.nupp"},
     {
         source = "src/nupp/runtime/provider/nativecompression.nupp",
@@ -636,6 +638,7 @@ for _, tree in ipairs({
     "src/nupp/host",
     "src/nupp/io",
     "src/nupp/mem",
+    "src/nupp/patterns",
     "src/nupp/serde",
     "src/nupp/suspension",
     "src/nupp/time",
