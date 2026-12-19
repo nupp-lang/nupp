@@ -34,7 +34,8 @@ export struct Builder
     handle: uint64
 end
 
-local function releaseRetaining(borrows b: Builder*, capacityLimit: uint64): nil
+-- Explicit close is idempotent; the lexical terminal repeats it on every exit.
+export function release(borrows b: Builder*): nil
     @unsafe do
         if b.handle ~= 0ULL then
             local h = native.pointer(b.heap) as heap.Heap*
@@ -46,10 +47,10 @@ local function releaseRetaining(borrows b: Builder*, capacityLimit: uint64): nil
             b.handle = 0ULL
             b.heap = 0ULL
             collector.handleRelease(h, index)
-            -- The next builder can take this empty owner. Only one backing
-            -- is kept per heap, up to this caller's size limit.
+            -- The next builder takes the owner on, emptied, while it is clean
+            -- and small: building a string is mostly short concatenations.
             local d = corestorage.descriptor(owner)
-            if h.builderSpare == 0ULL and d.error == 0ULL and d.cap <= capacityLimit then
+            if h.builderSpare == 0ULL and d.error == 0ULL and d.cap <= INLINE_LIMIT then
                 storage.reset(d)
                 h.builderSpare = values.TAG_OBJ | owner
 
@@ -60,17 +61,6 @@ local function releaseRetaining(borrows b: Builder*, capacityLimit: uint64): nil
             storage.release(corestorage.descriptor(owner))
         end
     end
-end
-
--- Explicit close is idempotent. The lexical terminal repeats it on every exit.
-export function release(borrows b: Builder*): nil
-    releaseRetaining(b, INLINE_LIMIT)
-end
-
--- A read that produces no bytes can lend its buffer to the next builder.
--- Process readers request at most 64 KiB per read.
-export function releaseReadBuffer(borrows b: Builder*): nil
-    releaseRetaining(b, 65536ULL)
 end
 
 export function close(takes b: Builder*): nil

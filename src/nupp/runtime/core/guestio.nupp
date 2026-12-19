@@ -75,7 +75,7 @@ local function readText(ctx: voidptr, fd: uint64, room: uint64): uint64
         end
         local count = hostfiles.readInto(fd, native.pointer(strings.descriptor(builderLifetime).base), room)
         if count < 0 then
-            strings.releaseReadBuffer(builder)
+            strings.release(builder)
             return ints.make(h, native.word(count))
         end
         if strings.commit(builder, native.word(count)) ~= 0ULL then
