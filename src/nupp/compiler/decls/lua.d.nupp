@@ -454,13 +454,12 @@ local function __NuppFormatArguments(Format: type, Debug: type): typepack
     return types.pack(arguments)
 end
 
--- Literal Lua patterns carry their capture shape through ordinary prelude type
--- functions. This scanner is compile-time Nupp code; the type provider contributes
--- only type inspection and construction.
+-- The pinned seed checks this file with its original pattern declaration.
+-- Keep its capture shape until the pin contains the Pattern AST parser.
 
 --- @local
 @comptime
-local function __NuppPatternClassEnd(source: string, opening: number): any
+local function __NuppSeedPatternClassEnd(source: string, opening: number): any
     local index = opening + 1
     if source:sub(index, index) == "^" then
         index = index + 1
@@ -487,7 +486,7 @@ end
 
 --- @local
 @comptime
-local function __NuppPatternCaptures(source: string): any
+local function __NuppSeedPatternCaptures(source: string): any
     local captures = {}
     local depth = 0
     local index = 1
@@ -495,10 +494,10 @@ local function __NuppPatternCaptures(source: string): any
         local current = source:sub(index, index)
         if current == "(" then
             if source:sub(index + 1, index + 1) == ")" then
-                captures[#captures + 1] = "position"
+                captures[#captures + 1] = {kind = "position"}
                 index = index + 2
             else
-                captures[#captures + 1] = "string"
+                captures[#captures + 1] = {kind = "text"}
                 depth = depth + 1
                 if depth > 32 then
                     return {error = "too many captures"}
@@ -524,7 +523,7 @@ local function __NuppPatternCaptures(source: string): any
                 if source:sub(index + 2, index + 2) ~= "[" then
                     return {error = "malformed pattern"}
                 end
-                local parsedClass = __NuppPatternClassEnd(source, index + 2)
+                local parsedClass = __NuppSeedPatternClassEnd(source, index + 2)
                 index = parsedClass.next
                 if parsedClass.error then
                     return {error = parsedClass.error}
@@ -533,7 +532,7 @@ local function __NuppPatternCaptures(source: string): any
                 index = index + 2
             end
         elseif current == "[" then
-            local parsedClass = __NuppPatternClassEnd(source, index)
+            local parsedClass = __NuppSeedPatternClassEnd(source, index)
             index = parsedClass.next
             if parsedClass.error then
                 return {error = parsedClass.error}
@@ -547,6 +546,18 @@ local function __NuppPatternCaptures(source: string): any
     end
 
     return {captures = captures}
+end
+
+--- @local
+@comptime
+local function __NuppPatternCaptures(source: string): any
+    local internal = types as any
+    if internal.__patterncaptures == nil then
+        return __NuppSeedPatternCaptures(source)
+    end
+    -- The string entry points remain in Lua mode until they use the AST matcher.
+
+    return internal.__patterncaptures(source, false)
 end
 
 --- @local
@@ -569,9 +580,9 @@ local function __NuppMatchResults(Pattern: type): typepack
     if #parsed.captures == 0 then
         results[1] = types.optional(types.string)
     else
-        for index, kind in ipairs(parsed.captures) do
+        for index, descriptor in ipairs(parsed.captures) do
             local capture = types.string
-            if kind == "position" then
+            if descriptor.kind == "position" then
                 capture = types.integer
             end
             if index == 1 then
@@ -605,8 +616,8 @@ local function __NuppFindResults(Pattern: type, Plain: type): typepack
     if parsed.error then
         types.error("invalid Lua pattern: " .. parsed.error)
     end
-    for _, kind in ipairs(parsed.captures) do
-        if kind == "position" then
+    for _, descriptor in ipairs(parsed.captures) do
+        if descriptor.kind == "position" then
             endpoints[#endpoints + 1] = types.integer
         else
             endpoints[#endpoints + 1] = types.string
@@ -630,8 +641,8 @@ local function __NuppGmatchResults(Pattern: type): typepack
         end
         if #parsed.captures > 0 then
             results = {}
-            for index, kind in ipairs(parsed.captures) do
-                if kind == "position" then
+            for index, descriptor in ipairs(parsed.captures) do
+                if descriptor.kind == "position" then
                     results[index] = types.integer
                 else
                     results[index] = types.string

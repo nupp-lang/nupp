@@ -557,10 +557,10 @@ int32_t nupp_uri_idna_ascii (const char *domain, size_t count, char *out,
 
 typedef uint64_t (*Entry)(const uint64_t *packet, uint64_t *output);
 
-#ifdef NUPP_CORE_C_RUNTIME
+#ifdef NUPP_CORE_CATALOG_RUNTIME
 
-/* The runtime emitted as C (scripts/core-c), linked into the bridge. */
-uint64_t nupp_c_entry (const uint64_t *packet, uint64_t *output);
+/* Entry into the runtime linked into the bridge. */
+uint64_t nupp_catalog_entry (const uint64_t *packet, uint64_t *output);
 #endif
 
 /* A bundle's header fields, once read and checked. */
@@ -779,7 +779,7 @@ static int readheader (FILE *file, int64_t filebytes, struct bundle *bundle) {
 
   bundle->catalog = 0;
 
-#ifdef NUPP_CORE_C_RUNTIME
+#ifdef NUPP_CORE_CATALOG_RUNTIME
   bundle->catalog = fields[BUNDLE_ARCHITECTURE] == BUNDLE_CATALOG && plain;
 #endif
 
@@ -1481,10 +1481,10 @@ static int enter (const struct bundle *bundle, const struct regions *regions,
   };
   Entry entry = (Entry)(regions->code + bundle->entry);
 
-#ifdef NUPP_CORE_C_RUNTIME
+#ifdef NUPP_CORE_CATALOG_RUNTIME
 
   if (bundle->catalog) {
-    entry = nupp_c_entry;
+    entry = nupp_catalog_entry;
   }
 
 #endif
@@ -1885,7 +1885,7 @@ static int compilerpackage (const char *bundle) {
 }
 
 int wmain (int argc, wchar_t **argv) {
-#ifdef NUPP_CORE_C_RUNTIME
+#ifdef NUPP_CORE_CATALOG_RUNTIME
 
   if (argc == 2 && wcscmp(argv[1], L"--catalog-runtime") == 0) {
     return 0;
@@ -1972,7 +1972,7 @@ int wmain (int argc, wchar_t **argv) {
 }
 #else
 int main (int argc, char **argv) {
-#ifdef NUPP_CORE_C_RUNTIME
+#ifdef NUPP_CORE_CATALOG_RUNTIME
 
   if (argc == 2 && strcmp(argv[1], "--catalog-runtime") == 0) {
     return 0;

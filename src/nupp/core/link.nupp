@@ -29,7 +29,7 @@ local function resolve(
     extentError: string?
 ): any
     local names = sortedKeys(functions)
-    assert(#roots > 0 and #roots <= 256 and #names <= 4096, "core link function count")
+    assert(#roots + #names > 0 and #roots <= 256 and #names <= 4096, "core link function count")
     assert(available >= 0, "core link available extent")
     local spillError = extentError or "core link call-chain spill extent"
     local visiting, heights = {}, {}

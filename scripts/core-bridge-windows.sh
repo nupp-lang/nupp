@@ -77,9 +77,14 @@ link_bridge() {
 # executable that exports its symbols records its own file name in its export
 # table, so a temporary name would make each build of the same sources differ.
 mkdir "$stage/link"
-if [ -n "$c_runtime" ]; then
+if [ -n "$owned_runtime" ]; then
+    corec="$ROOT/native/corec"
+    link_bridge -g0 -municode -Wl,--no-insert-timestamp -DNUPP_CORE_CATALOG_RUNTIME -DNUPP_CORE_OWNED_RUNTIME \
+        -I"$owned_runtime" "$common/main.c" "$corec/entry.c" "$corec/ownedcall.S" "$owned_runtime/runtime.s" \
+        -o "$stage/link/nupp-core.exe"
+elif [ -n "$c_runtime" ]; then
     compile_runtime "$stage/runtime"
-    link_bridge -g0 -municode -Wl,--no-insert-timestamp -DNUPP_CORE_C_RUNTIME "$common/main.c" "$stage"/runtime/*.o \
+    link_bridge -g0 -municode -Wl,--no-insert-timestamp -DNUPP_CORE_CATALOG_RUNTIME "$common/main.c" "$stage"/runtime/*.o \
         -o "$stage/link/nupp-core.exe"
 else
     link_bridge -municode "$common/main.c" -o "$stage/link/nupp-core.exe"
