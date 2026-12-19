@@ -67,9 +67,11 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
     local working = workspace()
     local stdout = working .. "/stdout.json"
     local program = working .. "/stamped.bench.nupp"
-    local other = working .. "/other-nupp"
-    -- The checksum is the executable the child was told about, so the two sides agree
-    -- exactly when they were told the same thing.
+    local otherCheckout = working .. "/other checkout"
+    local other = otherCheckout .. "/bin/nupp"
+    -- Ask the compiler's process for a stamp that only the other launcher sets.
+    -- The reported executable is also checked below, but naming it would work
+    -- even if both sides launched the same compiler.
     local source = assert(io.open(program, "wb"))
     source:write(
         table.concat(
@@ -82,7 +84,8 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
                 "        total = total + index",
                 "    end",
                 "    bench.keep(total)",
-                '    b.checksum = os.getenv("NUPP_BENCH_EXECUTABLE") or "unset"',
+                '    local executable = os.getenv("NUPP_BENCH_EXECUTABLE") or "unset"',
+                '    b.checksum = (os.getenv("NUPP_TEST_BENCH_SELECTION") or "current") .. ":" .. executable',
                 "end, 1)",
                 "",
                 "bench.report()",
@@ -92,9 +95,13 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
         )
     )
     source:close()
-    -- The same compiler under another name.
+    -- The other launcher has the layout of a checkout, so the process resolver
+    -- would otherwise bypass it and start the current compiler.
+    testAssert.eq(os.execute(("mkdir -p %q %q"):format(otherCheckout .. "/bin", otherCheckout .. "/scripts")), 0)
+    local chooser = assert(io.open(otherCheckout .. "/scripts/core-cli", "wb"))
+    chooser:close()
     local wrapper = assert(io.open(other, "wb"))
-    wrapper:write(('#!/bin/sh\nexec %q "$@"\n'):format(NUPP))
+    wrapper:write(('#!/bin/sh\nexport NUPP_TEST_BENCH_SELECTION=other\nexec %q "$@"\n'):format(NUPP))
     wrapper:close()
     os.execute(("chmod +x %q"):format(other))
 
@@ -124,10 +131,10 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
     testAssert.eq(comparison.noninferiorityPass, false, "and nothing passes")
     local candidate, baseline = report.benchmarks[1], comparison.baseline.benchmarks[1]
     assert(
-        candidate.summary.checksum:find("/bin/nupp$"),
-        "this side's children were told this executable: " .. candidate.summary.checksum
+        candidate.summary.checksum:find("^current:.*[/\\]bin[/\\]nupp$"),
+        "this side kept the current compiler: " .. candidate.summary.checksum
     )
-    testAssert.eq(baseline.summary.checksum, other, "the other side's children were told the other executable")
+    testAssert.eq(baseline.summary.checksum, "other:" .. other, "the other side selected its own launcher")
     for _, side in ipairs({candidate, baseline}) do
         testAssert.eq(#side.forks, 2, "both forks of both sides are kept")
         testAssert.eq(side.forks[1].againstFirst, false, "round one runs the candidate first")
