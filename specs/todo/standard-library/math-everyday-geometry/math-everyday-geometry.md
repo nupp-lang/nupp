@@ -384,7 +384,7 @@ report the measurements.
   - [x] `geometry-edge-cases` Test floating-point and geometric edge cases
     - Tests cover zeros, subnormals, extreme magnitudes, non-finite inputs, signed zero, singular/ill-conditioned matrices, quaternion antipodes and failure atomicity.
   - [ ] `geometry-tecs` Match the Tecs conventions
-    - [ ] `geometry-tecs-adapter` Preserve existing Tecs conventions in a small adapter before any broad port.
+    - [x] `geometry-tecs-adapter` Preserve existing Tecs conventions in a small adapter before any broad port.
       - Door: one-way: adds a public `math.geometry` convention adapter (right-handed, negative-Z, `[0, 1]` depth), which the Tecs camera replacement calls.
       - A `math.geometry` adapter for the right-handed, negative-Z, `[0, 1]` depth convention reproduces the retained Tecs fixture outputs.
     - [ ] `geometry-tecs-replacement` Replace one real Tecs geometry calculation or add its general-library adapter
