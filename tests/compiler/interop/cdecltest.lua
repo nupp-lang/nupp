@@ -3,6 +3,7 @@ local cdecl = require("nupp.compiler.cinterop.cdecl")
 
 local M = {}
 
+-- base-passes: protects the shared C declaration model.
 function M.declarationFunctionsExtendTheModelTableInPlace()
     local model = require("nupp.compiler.cinterop.model")
     assert(rawequal(model, cdecl))

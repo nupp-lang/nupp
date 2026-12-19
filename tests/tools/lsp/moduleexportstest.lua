@@ -220,6 +220,7 @@ function M.recordNamespaceRefusesBehaviorAndEscapingIdentity()
     end
 end
 
+-- base-passes: protects the existing nested generic collision check.
 function M.identifiesNestedGenericBindingCollision()
     local source = [=[module sample
 local api = {}

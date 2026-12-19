@@ -62,6 +62,7 @@ function M.systemFactsMatchTheContract()
     verify("system", "nupp.runtime.system")
 end
 
+-- base-passes: protects the retained target provider aliases.
 function M.targetBindingsReturnTheSelectedProviderByIdentity()
     local targets = {
         {"nupp.runtime.bindings.entropy", "nupp.vm.cryptobinding", "nupp.runtime.browser.crypto"},
@@ -88,6 +89,7 @@ function M.targetBindingsReturnTheSelectedProviderByIdentity()
     end
 end
 
+-- base-passes: protects the retained provider and symbol namespace aliases.
 function M.directAliasesKeepTheProviderObject()
     assert(rawequal(require("nupp.codec.json.provider"), require("nupp.runtime.provider.lunajson")))
     assert(rawequal(require("nupp.runtime.bitops"), require("bit")))
