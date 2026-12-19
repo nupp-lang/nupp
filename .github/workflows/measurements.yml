@@ -23,6 +23,8 @@ jobs:
         runner: [ubuntu-24.04, windows-2022]
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 3
       - &linux-sdk
         name: Provision the Linux core SDK
         if: runner.os == 'Linux'
@@ -49,8 +51,9 @@ jobs:
           NUPP_CORE_OWNED_X64: '1'
         run: |
           set -euo pipefail
-          git rev-parse HEAD HEAD^
-          test "$(git rev-parse HEAD^)" = 16f910ae3800f6391ec147d78697a5205b6abee1
+          source_sha=b15c5fd1f2f5fd55b357672dd5ea88b7e1c78147
+          git rev-parse HEAD "$source_sha"
+          git diff --exit-code "$source_sha" HEAD -- . ":(exclude).github/workflows/measurements.yml"
           target=$(sh scripts/stage0-runtime --host)
           case "$target" in
             x86_64-unknown-linux-gnu) suffix= ;;
