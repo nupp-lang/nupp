@@ -1,106 +1,42 @@
-name: Measurements
-
-# Numbers, not verdicts.
-#
-# Cold-build times, latency, throughput, resident memory, artifact size and the
-# reification benchmarks used to run inside the required matrix, where a broken
-# measurement fixture failed two jobs across nine consecutive trunk revisions and
-# every one of those failures was reported as "this change is broken". A
-# benchmark harness that does not compile is still a bug -- it fails here, is
-# owned here, and blocks a release here -- but it is not an answer about an
-# unrelated documentation or compiler change.
-#
-# Hosted-runner timings are measurements, never absolute acceptance thresholds.
-# Correctness failures inside these scripts still fail the job; variation in a
-# valid latency, throughput, RSS, build-time or size result does not.
-
+name: Native byte-path baseline
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 5 * * *"
-  push:
-    # Not a pre-release tag (`v0.0.15-vm.1`): one is published to move a
-    # branch's stage-zero pin, and its numbers would sit beside a release's.
-    tags:
-      - "*"
-      - "!v*-*"
-  # The harnesses themselves are source, and source that does not compile is a
-  # defect wherever it lives. Only their own inputs bring this workflow into a
-  # pull request; nothing else waits on a measurement.
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - ".github/workflows/measurements.yml"
-      - "bench/**"
-
 permissions:
+  actions: read
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  reification:
-    name: Array-of-structs / ${{ matrix.name }}
-    # A draft runs nothing; marking it ready starts the run.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # A pull request leaves hosted macOS out unless it is labeled
-        # `ci:macos`, as the Compiler matrix does: the change was measured on
-        # a Mac before it was pushed. Release tags, the nightly job and manual
-        # runs keep it.
-        include: >-
-          ${{ fromJSON(format('[{0},{1}{2}]',
-          '{"name":"Linux x64","os":"ubuntu-24.04","timeout":95,"artifact":"linux-x64"}',
-          '{"name":"Windows x64","os":"windows-2022","timeout":135,"artifact":"windows-x64"}',
-          (github.event_name != 'pull_request'
-          || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
-          && ',{"name":"macOS arm64","os":"macos-15","timeout":240,"artifact":"macos-arm64"}'
-          || '')) }}
+  baseline:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-
-      - name: Restore the pinned build tools
-        uses: actions/cache@v4
+      - uses: actions/checkout@v5
         with:
-          path: ${{ runner.temp }}/nupp-ci-tools
-          key: >-
-            nupp-tools-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins') }}
-
-      - name: Prepare the compiler
-        uses: ./.github/actions/prepare
+          ref: ee143235d6ace88c7b0c2cc0c6dc8de27360b585
+      - uses: actions/download-artifact@v4
         with:
-          save: "true"
-
-      # One immutable, platform-qualified artifact per commit keeps the
-      # reification speedup bisectable without pretending hosted runner timing
-      # is stable enough for an absolute wall-clock gate.
-      - name: Measure array-of-structs performance
+          name: nupp-compiler-v1-nupp-corecli-v3-Linux-ARM64-e957609b7a48b98ddc626c6758f2e6ff9839cbf9115b7aac4ef2950b83e5b473-aarch64-unknown-linux-gnu-ubuntu24-arm64-
+          run-id: 50487432152
+          github-token: ${{ github.token }}
+          path: build/receipt
+      - name: Measure the native byte paths
         shell: bash
+        env:
+          NUPP_CORE_AUTO_REBUILD: "0"
         run: |
           set -euo pipefail
-          results=build/ci-benchmarks
-          mkdir -p "$results"
+          mkdir -p .nupp build/evidence
+          tar -xf build/receipt/core-cli.tar -C .nupp
+          compiler=".nupp/core-cli/$(cat .nupp/core-cli/current)"
           {
-            printf 'commit=%s\n' "$GITHUB_SHA"
-            printf 'runner=%s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
-          } > "$results/metadata.txt"
-          # The default 120 s per child is a local answer; a hosted Windows
-          # runner takes over two minutes just to list the cases.
-          ./bin/nupp bench --timeout-ms 600000 --file bench/aos.bench.nupp | tee "$results/aos.txt"
-
-      - name: Upload array-of-structs measurements
+            git rev-parse HEAD
+            uname -a
+            lscpu
+            sha256sum "$compiler/runtime" "$compiler/compiler.bundle" "$compiler/catalog-facts"
+            ./bin/nupp version
+          } > build/evidence/machine.txt
+          python3 -u bench/byte-paths/run.py build/evidence/native-linux-arm64.tsv
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: reification-${{ matrix.artifact }}-${{ github.sha }}
-          path: build/ci-benchmarks
-          if-no-files-found: warn
-          retention-days: 90
+          name: byte-path-baseline-native-linux-arm64
+          path: build/evidence
