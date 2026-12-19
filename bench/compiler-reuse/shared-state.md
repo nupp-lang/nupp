@@ -209,8 +209,8 @@ to `host.createWithPlugin` and requests the file's bytecode. The body edit
 changes the camera's starting distance from 2.5 to 2.75. The structural
 workload edits the camera controller's default movement speed and exported
 `Options` type, then adds, renames and deletes a dependency and edits the
-manifest. The harness resolves corpus paths before starting the clients so a
-file reached through a relative path and an absolute path has one identity.
+manifest by adding and removing a comment. Canonical corpus paths give
+each source file one identity across the clients.
 
 Make both corpus worktrees beside the compiler checkout. Run each numbered
 pair on one quiet host to keep the two routes on the same compiler package
@@ -240,6 +240,27 @@ latency was 23.39 seconds one shot and 31.82 seconds with the server.
 The manifest change invalidates retained project state, and the server
 rebuilds it before answering.
 
+### Tecs agent loop preflight
+
+One 20-cycle pair on an Apple M5 Pro with a background VM returned the
+same diagnostics, reference counts and bytecode in all four routes. The
+median loop took 86.64 seconds one shot, 23.26 seconds on the retained
+connection, 24.89 seconds through the thin CLI and 21.72 seconds in
+process. Peak aggregate RSS rose from 0.82 GiB one shot to 5.18 GiB with
+the retained connection. The server kept 5.14 GiB at quiescence.
+
+### Nupp editor and agent preflight
+
+One 20-cycle pair on a hosted macOS ARM64 runner returned identical agent
+diagnostics, references and bytecode. With the editor attached, the median
+agent loop fell from 130.00 seconds with separate compiler processes to
+11.97 seconds with the shared compiler. Editor reference p95 rose from
+0.63 to 1.48 seconds, and cancellation p95 rose from 0.17 to 9.78 seconds.
+The single pair is supplemental to the Linux timing comparisons.
+
+The raw samples are in the [macOS run's
+artifact](https://github.com/nupp-lang/nupp/actions/runs/50491004864/artifacts/17312838748).
+
 ### Concurrent transport
 
 On the Linux ARM64 runner, the Nupp agent's bytecode request spent a median
@@ -249,3 +270,23 @@ On the Linux ARM64 runner, the Nupp agent's bytecode request spent a median
 client request with its recorded server dispatch and reports the median
 difference. When requests share a dispatch and the log identifies only
 the first connection, the affected client still has end-to-end timing.
+
+### Reconnect stress preflight
+
+The Apple M1 server completed 1,000 revisions and 20 reconnects with
+SIGPIPE ignored in the disposable server process. Its physical footprint
+went from 1.92 GiB at revision 50 to 5.95 GiB after the final client
+disconnected. The peak was 6.12 GiB.
+
+A separate 1,000-revision run in a native Linux ARM64 container used the
+same compiler package as the Linux comparisons. RSS rose from 2.76 GiB
+at revision 50 to 7.89 GiB at revision 1,000, with a peak of 8.14 GiB.
+Eviction and collection left 7.53 GiB RSS. Eviction took 5.27 seconds
+and the first check after reconnect returned the same diagnostics in
+3.05 seconds. The server missed the bounded-retention gate.
+
+The [raw Linux stress samples](shared-state/runs/sharing-stress/samples.jsonl)
+come from the native generated-C package at the Nupp corpus revision above.
+Its runtime and compiler bundle SHA-256 digests were
+`1b05a48380b929c1df920c6ca2932586e3ac477739ac1dc9245c0daa0467e1f4`
+and `e4fe3648eda1df3b2bb66e144a20e53c8913be7c79c06e0c17008ad781fe6695`.
