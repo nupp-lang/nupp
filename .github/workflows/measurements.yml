@@ -1,4 +1,4 @@
-name: Native x86-64 graph comparison
+name: Native backend validation
 on: workflow_dispatch
 permissions:
   actions: read
@@ -11,10 +11,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-24.04
-            compiler_artifact: 17293562007
-            clang_archive: LLVM-23.1.1-Linux-X64.tar.zst
-            clang_sha256: b7ddbabd70fa1d206948bc83f59e59aa84eaf4cd09b6b89cc3ece28177710a6f
           - runner: windows-2022
             compiler_artifact: 17293862589
             clang_archive: clang+llvm-23.1.1-x86_64-pc-windows-msvc.tar.zst
@@ -35,11 +31,8 @@ jobs:
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$COMPILER_ARTIFACT/zip" > "$RUNNER_TEMP/compiler.zip"
           mkdir -p .nupp
-          unzip -p "$RUNNER_TEMP/compiler.zip" core-cli.tar | tar -xf - -C .nupp
-          if [ "$RUNNER_OS" = Linux ] && ! pkg-config --exists icu-uc; then
-            sudo apt-get update
-            sudo apt-get install -y libicu-dev pkg-config
-          fi
+          powershell.exe -NoProfile -Command 'Expand-Archive -LiteralPath "$env:RUNNER_TEMP/compiler.zip" -DestinationPath "$env:RUNNER_TEMP/compiler-artifact"'
+          tar -xf "$(cygpath -u "$RUNNER_TEMP")/compiler-artifact/core-cli.tar" -C .nupp
       - name: Provision the pinned Clang
         shell: bash
         env:
@@ -99,3 +92,76 @@ jobs:
           name: graph-comparison-${{ matrix.runner }}
           path: build/graph-comparison
           if-no-files-found: ignore
+
+  arm64-package:
+    name: Build the opt-in ARM64 runtime
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: d53d1b9b8576c94ef81a8c314e04def6ed205fea
+      - uses: actions/cache/restore@v4
+        with:
+          path: .nupp-cache/toolchain
+          key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
+          restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build the native ARM64 package
+        shell: bash
+        env:
+          NUPP_CORE_OWNED_ARM64: '1'
+          NUPP_CORE_BUILD_JOBS: '4'
+          NUPP_NATIVE_JOBS: '2'
+        run: |
+          set -euo pipefail
+          if ! pkg-config --exists icu-uc; then
+            sudo apt-get update
+            sudo apt-get install -y libicu-dev pkg-config
+          fi
+          seed=$(sh scripts/toolchain core-seed)
+          sh scripts/core-self-build core "$seed/runtime" "$seed/compiler.bundle" build/arm64-package
+          test ! -f build/arm64-package/.catalog-facts-incompatible
+          (cd build/arm64-package; tar -cf ../arm64-package.tar runtime compiler.bundle catalog-facts lib notices)
+          sha256sum build/arm64-package/{runtime,compiler.bundle,catalog-facts}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: owned-arm64-validation-package
+          path: build/arm64-package.tar
+
+  arm64-shell:
+    name: Linux ARM64 shell / shard ${{ matrix.shard }}
+    runs-on: ubuntu-24.04-arm
+    needs: arm64-package
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: d53d1b9b8576c94ef81a8c314e04def6ed205fea
+      - uses: actions/download-artifact@v4
+        with:
+          name: owned-arm64-validation-package
+          path: build
+      - name: Verify the shell shard
+        shell: bash
+        env:
+          NUPP_CORE_AUTO_REBUILD: '0'
+          NUPP_CORE_BUILD_JOBS: '2'
+          NUPP_NATIVE_JOBS: '1'
+          NUPP_CI_PR_PROFILE: 'true'
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          if ! pkg-config --exists icu-uc; then
+            sudo apt-get update
+            sudo apt-get install -y libicu-dev pkg-config
+          fi
+          mkdir -p build/arm64-package
+          tar -xf build/arm64-package.tar -C build/arm64-package
+          stage="$PWD/build/arm64-package"
+          generation=$(sh scripts/core-cli install "$stage/runtime" "$stage/compiler.bundle")
+          cmp "$stage/catalog-facts" "$generation/catalog-facts"
+          bash .github/scripts/run-suite-shard.sh "$SHARD" 4 8 2 --lane=shell --exclude-group=device
