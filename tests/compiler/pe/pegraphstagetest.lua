@@ -6,8 +6,8 @@
 --
 -- `NUPP_PE_MEASURE=1 ./bin/nupp test pegraphstagetest` also measures four
 -- loops of moves and branches, two of integer arithmetic and one that sums
--- an array, eight ways, and writes build/pe-graphstage-measure.md. Run it
--- alone on a quiet machine.
+-- an array. ARM64 reports eight variants. Linux and Windows x86-64 pair the
+-- owned backend with Clang. The report is build/pe-graphstage-measure.md.
 -- `NUPP_PE_SURVEY=1` writes what the arithmetic handlers hold to
 -- build/pe-graphstage-survey.txt.
 local test = require("assert")
@@ -1043,6 +1043,88 @@ local function same(a, b, label)
     end
 end
 
+local function measureX64(host)
+    local clang, clangVersion = harness.comparisonClang()
+    local s, ws = extended(), workloads()
+    local programs = {}
+    for i, w in ipairs(ws) do
+        programs[i] = program(w)
+    end
+    test(ROUNDS >= 1 and ROUNDS == math.floor(ROUNDS), "NUPP_PE_ROUNDS must be a positive integer")
+    local out = {
+        "# x86-64 graph stage measurements\n",
+        host .. ", " .. clangVersion .. " with `-O2`.\n",
+        "Each pair counts reference ticks around the native entry and exit.",
+        "Pairs alternate execution order. All graph outputs agree.",
+        "Both renderers use the same checked graph, with the x86-64 input kept scalar.\n",
+        "| loop | iterations | mode | pair | first | owned ticks | Clang ticks | owned / Clang |",
+        "| --- | ---: | --- | ---: | --- | ---: | ---: | ---: |",
+    }
+    for _, mode in ipairs({"plain", "speculative"}) do
+        local graphs, emitted = {}, {}
+        for _, p in ipairs(programs) do
+            local g = assert(composed(s, p, {speculate = mode == "speculative", disabled = {vectorize = true}}))
+            graphs[p], emitted[p] = g, emit(s, g)
+        end
+
+        local function owned()
+            return harness.runCompiled(
+                s,
+                programs,
+                scratch(),
+                function(p)
+                    return emitted[p]
+                end,
+                true
+            )
+        end
+
+        local function oracle()
+            return harness.runInterpreted(
+                s,
+                programs,
+                scratch(),
+                function(p)
+                    return graphs[p]
+                end,
+                clang
+            )
+        end
+
+        for round = 1, ROUNDS do
+            local ownedRuns, clangRuns
+            local ownedFirst = round % 2 == 1
+            if ownedFirst then
+                ownedRuns, clangRuns = owned(), oracle()
+            else
+                clangRuns, ownedRuns = oracle(), owned()
+            end
+            for i, w in ipairs(ws) do
+                local a, b = ownedRuns[i][1], clangRuns[i][1]
+                local label = w.name .. " " .. mode
+                same(a, b, label)
+                local ownedTicks, clangTicks = a[#FIELDS + 1], b[#FIELDS + 1]
+                test(ownedTicks > 0 and clangTicks > 0, label .. ": both counters advance")
+                out[
+                    #out + 1
+                ] = (
+                    "| %s | %d | %s | %d | %s | %d | %d | %.3f |"
+                ):format(
+                    w.name,
+                    w.iterations or ITERATIONS,
+                    mode,
+                    round,
+                    ownedFirst and "owned" or "Clang",
+                    ownedTicks,
+                    clangTicks,
+                    ownedTicks / clangTicks
+                )
+            end
+        end
+    end
+    harness.write(REPORT, table.concat(out, "\n") .. "\n")
+end
+
 function M.rejectsSuffixedClangVersions()
     local pin = assert(harness.source(paths.root .. "/scripts/toolchain.pins"):match("BACKEND_CLANG_VERSION=(%S+)"))
 
@@ -1068,6 +1150,13 @@ function M.rejectsSuffixedClangVersions()
 end
 
 function M.test_measure()
+    local x64 = harness.x64Host()
+    if x64 then
+        if FULL then
+            measureX64(x64)
+        end
+        return
+    end
     if not harness.arm64() then
         return
     end

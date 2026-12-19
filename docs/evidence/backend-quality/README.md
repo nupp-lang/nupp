@@ -7,17 +7,20 @@ backend and Clang 23.1.1 at `-O2`. The test renders those graphs to C with
 runtime operations.
 
 Put the Clang version named by
-[`BACKEND_CLANG_VERSION`](../../../scripts/toolchain.pins) on `PATH` and
-run the measurement on ARM64.
+[`BACKEND_CLANG_VERSION`](../../../scripts/toolchain.pins) on `PATH`.
+The measurement runs on ARM64 and on x86-64 Linux and Windows.
 
 ```sh
 NUPP_PE_MEASURE=1 ./bin/nupp test --fresh --case=pegraphstagetest/test_measure
 ```
 
-`build/pe-graphstage-measure.md` records owned-backend and Clang time per
-loop and their ratios, with and without speculation. The smoke test checks
-that the programs agree. Measuring with a different Clang version fails
-before writing timing results.
+`build/pe-graphstage-measure.md` records owned-backend and Clang timings
+and their ratios, with and without speculation. ARM64 reports nanoseconds
+per iteration. The x86-64 report includes both samples in each pair as
+reference ticks. Each measurement checks the program results. Measuring
+with a different Clang version fails before writing timing results.
+
+See the [x86-64 results](x86-64-graph-comparison.md) for the scalar comparison.
 
 The [linked ARM64 runtime measurements](arm64-runtime.md) cover the VM
 workloads and the runtime's reproducibility.

@@ -660,7 +660,7 @@ end
 
 local x64Image
 
-local function imageX64(s, entered, instructions, stopOpcode)
+local function imageX64(s, entered, instructions, stopOpcode, measure)
     x64Image = x64Image or dofile(paths.tests .. "/compiler/pe/x64codeharness.lua")
     local ops, codes = interpreter(s)
     local layout = {
@@ -677,6 +677,7 @@ local function imageX64(s, entered, instructions, stopOpcode)
         fails = FAILS,
         quantum = QUANTUM,
         cellValue = CELLVALUE,
+        ticks = TICKS,
         cell = CELL,
         cellBody = CELL_BODY,
         tagObject = TAG_OBJ,
@@ -698,16 +699,18 @@ local function imageX64(s, entered, instructions, stopOpcode)
         entered and entered.code,
         entered and entered.entry,
         stopOpcode,
-        s.x64 == LINUX_X64
+        s.x64 == LINUX_X64,
+        measure
     )
 end
 
 -- That code as a bundle the bridge's loader runs.
-local function bundle(s, entered, code, enter, stopOpcode)
+local function bundle(s, entered, code, enter, stopOpcode, measure)
     local outputs = #FIELDS + (enter and 3 or 2)
     if s.x64 then
         assert(enter == nil, "x64 graph harness entry uses its own convention")
-        return transport.encode(s.x64, 0, imageX64(s, entered, code, stopOpcode), string.rep("\0", 8), SCRATCH, outputs)
+        local made = imageX64(s, entered, code, stopOpcode, measure)
+        return transport.encode(s.x64, 0, made, string.rep("\0", 8), SCRATCH, outputs)
     end
     local made = image(s, entered, code, enter, stopOpcode)
 
@@ -760,7 +763,7 @@ end
 -- interpreter. A program with a `slice` runs again, from where the charge
 -- parked it with the window it left, on a fresh slice, until it does not
 -- park: the answer is one row per run.
-local function runCompiled(s, programs, dir, make)
+local function runCompiled(s, programs, dir, make, measure)
     local tool = bridge()
     local results = {}
     for p, program in ipairs(programs) do
@@ -773,7 +776,7 @@ local function runCompiled(s, programs, dir, make)
                 bundles[entry] = path .. "." .. entry .. ".bundle"
                 write(
                     bundles[entry],
-                    bundle(s, code and {code = code, entry = entry}, program.code, nil, program.stopOpcode)
+                    bundle(s, code and {code = code, entry = entry}, program.code, nil, program.stopOpcode, measure)
                 )
             end
             write(path .. ".in", words(inputOf(run, entry, regs)))
@@ -846,7 +849,6 @@ uint64_t tiering_backEdge (void *ctx, void *frame, void *pc, void *s) {
   return 0;
 }
 
-/* Only the ARM64 measurement cases read a hardware timer. */
 #if defined(__aarch64__) || defined(_M_ARM64)
 static inline uint64_t ticks (void) {
   uint64_t t;
@@ -858,6 +860,16 @@ static inline uint64_t frequency (void) {
   uint64_t f;
   __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
   return f;
+}
+#elif defined(__x86_64__) || defined(_M_X64)
+static inline uint64_t ticks (void) {
+  uint32_t low, high;
+  __asm__ volatile("lfence\n\trdtsc\n\tlfence" : "=a"(low), "=d"(high) : : "memory");
+  return ((uint64_t)high << 32) | low;
+}
+
+static inline uint64_t frequency (void) {
+  return 1; /* Report reference ticks directly. */
 }
 #else
 static inline uint64_t ticks (void) {
@@ -1121,22 +1133,26 @@ local function runInterpreted(s, programs, dir, perInstruction, compiler)
         return table.concat(rows, "\n")
     end)
     write(dir .. "/main.c", main)
+    local host = targetlayout.hostKey() or ""
+    local executable = dir .. (host:find("-windows-", 1, true) and "/oracle.exe" or "/oracle")
+    local mathLibrary = host:find("-linux-", 1, true) and " -lm" or ""
     local status, text = shellRun(
         (
-            "%s -std=c11 -O2 -w -I%s %s %s -o %s"
+            "%s -std=c11 -O2 -w -I%s %s %s%s -o %s"
         ):format(
             quote(compiler or "clang"),
             quote(paths.root .. "/native/corec"),
             quote(dir .. "/handlers.c"),
             quote(dir .. "/main.c"),
-            quote(dir .. "/oracle")
+            mathLibrary,
+            quote(executable)
         )
     )
     test(status == 0, "the interpreter's handlers build: " .. text)
-    local status2, output = shellRun(quote(dir .. "/oracle"))
+    local status2, output = shellRun(quote(executable))
     test(status2 == 0, output)
     local results, rows = {}, {}
-    for line in output:gmatch("[^\n]+") do
+    for line in output:gmatch("[^\r\n]+") do
         if line == "end" then
             results[#results + 1], rows = rows, {}
         else
@@ -1174,7 +1190,8 @@ H.EXTRA = EXTRA
 H.renderGraph = graphc.emit
 H.DERIVED, H.CALLEES, H.FIELDS, H.HALT, H.QUANTUM_STATUS = DERIVED, CALLEES, FIELDS, HALT, QUANTUM_STATUS
 H.built, H.opcode, H.encode, H.generate, H.quote = built, opcode, encode, generate, quote
-H.runCompiled, H.runInterpreted, H.arm64 = runCompiled, runInterpreted, arm64
+H.runCompiled, H.runInterpreted = runCompiled, runInterpreted
+H.arm64, H.x64Host = arm64, x64Host
 function H.supported()
     return x64Host() ~= nil or arm64()
 end

@@ -10,7 +10,7 @@ local FAIL = "nupp.runtime.core.guestops.fail"
 local CELL_HEADER = "nupp.runtime.core.guestops.cellHeader"
 local BACK_EDGE = "nupp.runtime.core.tiering.backEdge"
 
-return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, stopOpcode, systemV)
+return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, stopOpcode, systemV, measure)
     local b = code.new()
     local serial = 0
 
@@ -88,6 +88,13 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
         emit(x64.registers(32, "\xff", 4, reg))
     end
 
+    local function ticks()
+        -- LFENCE; RDTSC; LFENCE. Combine the high and low halves in RAX.
+        emit("\x0f\xae\xe8\x0f\x31\x0f\xae\xe8")
+        shl(RDX, 32)
+        bin("\x0b", RAX, RDX)
+    end
+
     local halt, bytecode, tableAt, base, returned, compiledAt = new(), new(), new(), new(), new(), new()
     local handlerLabels = {}
     local ctx, scope = layout.ctx, layout.scope
@@ -160,6 +167,10 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
     shl(R10, 4)
     bin("\x03", RDI, R10)
     address(RSI, R12, layout.frame + 32)
+    if measure then
+        ticks()
+        store(RAX, R12, layout.ticks)
+    end
     constant(RDX, 0x10)
     constant(RCX, 0x20)
     address(R8, R12, ctx)
@@ -168,6 +179,12 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
 
     here(returned)
     store(RAX, R14, 0)
+    if measure then
+        ticks()
+        load(R10, R12, layout.ticks)
+        bin("\x2b", RAX, R10)
+        store(RAX, R14, 17 * 8)
+    end
     for i, offset in ipairs({
         ctx,
         ctx + 8,
