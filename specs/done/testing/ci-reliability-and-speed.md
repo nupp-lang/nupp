@@ -55,7 +55,7 @@ The four earlier hosted macOS catalog jobs hit their 330-minute limit.
 The follow-up splits the catalog and compiler workloads, emits progress
 per case, and prepares compiled kernels once for reuse across shards.
 The same 72-case shard passed locally in 40m11s cold and 20m23s when a
-fresh checkout restored the kernel cache. The [rollout spec](../planning/rewrite-nupp.md#tasks)
+fresh checkout restored the kernel cache. The [rollout spec](../../todo/planning/rewrite-nupp.md#tasks)
 owns the full hosted run. The measurements below track general CI costs
 and feedback times.
 
