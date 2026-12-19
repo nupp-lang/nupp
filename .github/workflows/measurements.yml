@@ -12,6 +12,11 @@ on:
         description: Earlier run with the compiler package for the same sources
         type: string
         required: false
+      platform:
+        description: Native runner platform for all pairs in this run
+        type: choice
+        options: [macos, linux]
+        default: macos
 
 permissions:
   actions: read
@@ -46,7 +51,7 @@ jobs:
           ' bench/compiler-reuse/shared-state/sharing.json >> "$GITHUB_OUTPUT"
 
   compiler:
-    if: inputs.compiler-run == ''
+    if: inputs.platform == 'macos' && inputs.compiler-run == ''
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -82,7 +87,7 @@ jobs:
     if: >-
       !cancelled() && needs.plan.result == 'success'
       && (needs.compiler.result == 'success' || inputs.compiler-run != '')
-    runs-on: macos-15
+    runs-on: ${{ inputs.platform == 'linux' && 'ubuntu-24.04-arm' || 'macos-15' }}
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -98,10 +103,18 @@ jobs:
           ref: 479256d849231d50cc9783897b88640c9592d08d
           path: scs-corpus-tecs
       - uses: actions/download-artifact@v4
+        if: inputs.platform == 'macos'
         with:
           name: sharing-pilot-compiler
           path: ${{ runner.temp }}/nupp-sharing-package
           run-id: ${{ inputs.compiler-run || github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: inputs.platform == 'linux'
+        with:
+          name: nupp-compiler-v1-nupp-corecli-v3-Linux-ARM64-e957609b7a48b98ddc626c6758f2e6ff9839cbf9115b7aac4ef2950b83e5b473-aarch64-unknown-linux-gnu-ubuntu24-arm64-
+          path: ${{ runner.temp }}/nupp-sharing-package
+          run-id: ${{ inputs.compiler-run }}
           github-token: ${{ github.token }}
       - name: Install the exact compiler and corpus
         working-directory: worktree
@@ -111,8 +124,19 @@ jobs:
           git config core.fsmonitor false
           git worktree add --detach ../scs-corpus-nupp 049294046665f73dcb97ec212e65d720ff0f975e
           package="$RUNNER_TEMP/nupp-sharing-package"
-          (cd "$package" && tar -xf compiler.tar && shasum -a 256 -c digests)
-          sh scripts/core-cli install "$package/runtime" "$package/compiler.bundle"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            if [[ ! -x /usr/bin/time ]] || ! pkg-config --exists icu-uc; then
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq time pkg-config libicu-dev
+            fi
+            tar -xf "$package/core-cli.tar" -C "$package"
+            stage="$package/core-cli/$(cat "$package/core-cli/current")"
+            (cd "$stage" && sha256sum runtime compiler.bundle catalog-facts) > "$package/digests"
+          else
+            stage="$package"
+            (cd "$stage" && tar -xf compiler.tar && shasum -a 256 -c digests)
+          fi
+          sh scripts/core-cli install "$stage/runtime" "$stage/compiler.bundle"
           sh scripts/core-cli current
           NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp version
       - name: Run a paired session on this runner
@@ -128,8 +152,14 @@ jobs:
             git -C ../scs-corpus-nupp rev-parse HEAD
             git -C ../scs-corpus-tecs rev-parse HEAD
             cat "$RUNNER_TEMP/nupp-sharing-package/digests"
-            sw_vers
-            sysctl machdep.cpu.brand_string hw.memsize hw.ncpu
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              uname -a
+              lscpu
+              head -1 /proc/meminfo
+            else
+              sw_vers
+              sysctl machdep.cpu.brand_string hw.memsize hw.ncpu
+            fi
             uptime
           } > "$receipt/host.txt"
           python3 -u bench/compiler-reuse/shared-state/sharing.py \

@@ -54,6 +54,9 @@ here = Path(__file__).resolve().parent
 checkout = here.parents[2]
 nupp = str(checkout / "bin/nupp")
 env = dict(os.environ, NUPP_CORE_AUTO_REBUILD="0")
+TIME = ["/usr/bin/time", "-lp"]
+if sys.platform == "linux":
+    TIME = ["/usr/bin/time", "-f", "user %U\nsys %S\nrss_kib %M"]
 
 ROUTES = {
     "agent-unchanged": ("oneshot", "server", "thin", "direct"),
@@ -111,7 +114,7 @@ def timed(argv, cwd, extra=None):
     """Run argv under /usr/bin/time; return wall ms, cpu s, peak RSS, stdout."""
     start = time.monotonic()
     result = subprocess.run(
-        ["/usr/bin/time", "-lp", *argv],
+        [*TIME, *argv],
         cwd=cwd,
         env=dict(env, **(extra or {})),
         capture_output=True,
@@ -128,6 +131,8 @@ def usage(stderr):
         parts = line.split()
         if len(parts) == 2 and parts[0] in ("user", "sys"):
             cpu += float(parts[1])
+        if len(parts) == 2 and parts[0] == "rss_kib":
+            rss = int(parts[1]) * 1024
         if line.strip().endswith("maximum resident set size"):
             rss = int(line.split()[0])
     return {"cpu": cpu, "rss": rss}
@@ -384,7 +389,19 @@ def thin_cycle(work, path, source, extra):
 
 
 def footprint(pid):
-    """A process's physical footprint and its peak so far, in KiB, from footprint(1)."""
+    """Current and peak physical footprint on macOS or RSS on Linux, in KiB."""
+    if sys.platform == "linux":
+        try:
+            status = Path(f"/proc/{pid}/status").read_text()
+        except FileNotFoundError:
+            return 0, 0
+        values = {
+            parts[0]: int(parts[1])
+            for line in status.splitlines()
+            if (parts := line.split()) and parts[0] in ("VmRSS:", "VmHWM:")
+        }
+        return values.get("VmRSS:", 0), values.get("VmHWM:", 0)
+
     text = subprocess.run(
         ["footprint", "-p", str(pid), "-f", "bytes", "--noCategories"], capture_output=True, text=True
     ).stdout
@@ -458,7 +475,7 @@ class Server:
                 path.unlink()
         start = time.monotonic()
         self.process = subprocess.Popen(
-            ["/usr/bin/time", "-lp", nupp, "run", str(here / "server.lua")],
+            [*TIME, nupp, "run", str(here / "server.lua")],
             cwd=root(work),
             env=dict(
                 env,
@@ -533,7 +550,7 @@ def run_session(samples, work, scenario, route, pair, texts, files, path, identi
         for cycle in range(1, warmup + cycles + 1):
             value = oneshot_cycle(work, path, texts[variant_of(cycle)])
             samples.record(dict(base, kind="cycle", cycle=cycle, warmup=cycle <= warmup, variant=variant_of(cycle), **value))
-            # The one-shot commands run one at a time and macOS time reports bytes.
+            # The one-shot commands run one at a time, and usage reports bytes.
             peak_rss = max(peak_rss, value["rss"] // 1024)
         session.update(aggregatePeakRssKiB=peak_rss, aggregateQuiescentRssKiB=0)
     elif route == "direct":
@@ -609,7 +626,7 @@ def editor_session(samples, work, route, base, texts, path, identity, out, label
         session["readyMs"] = server.readyMs
     else:
         lsp = subprocess.Popen(
-            ["/usr/bin/time", "-lp", nupp, "lsp", "serve", root(work)],
+            [*TIME, nupp, "lsp", "serve", root(work)],
             cwd=root(work),
             env=env,
             stdin=subprocess.PIPE,
