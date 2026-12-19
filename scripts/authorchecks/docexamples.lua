@@ -1,5 +1,5 @@
 -- Doc examples: each `lua` block of the docs, run on the core, against what
--- the page claims it prints (specs/todo/testing/doc-examples.md). A claim
+-- the page claims it prints (specs/done/testing/doc-examples.md). A claim
 -- is a `-->` comment, one to a line of standard output, in order.
 --
 -- Finding blocks and comparing claims is pure, so the tests call it on
