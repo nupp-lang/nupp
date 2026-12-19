@@ -15,7 +15,7 @@ inputs:
       nearest first. A build may start from a compiler built from one of them.
     default: ""
   windows-arm64-bootstrap:
-    description: Restore stage one's Windows ARM64 compiler when no exact compiler was cached.
+    description: Rebuild on Windows ARM64 from stage one when no exact stage-two compiler was restored.
     default: "false"
 outputs:
   runtime:
@@ -34,7 +34,9 @@ runs:
         TOOLCHAIN: >-
           nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{
           hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
-        CORE_PREFIX: nupp-corecli-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins') }}-
+        CORE_PREFIX: >-
+          nupp-corecli-${{ runner.os == 'Windows' && runner.arch == 'ARM64' && 'v4' || 'v3' }}-${{
+          runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins') }}-
         CORE_INPUTS: >-
           ${{
           hashFiles('src/**', 'templates/**', 'native/**', 'vm/**', 'runtime/**', 'scripts/**', 'bin/**',
@@ -319,17 +321,32 @@ runs:
         name: windows-arm64-stage-one
         path: build
 
-    - name: Select the Windows ARM64 stage one compiler for rebuilding
+    - name: Rebuild the Windows ARM64 compiler with stage one
       if: inputs.windows-arm64-bootstrap == 'true' && steps.corecli.outputs.cache-hit != 'true'
       shell: bash
+      env:
+        NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
       run: |
         # An exact compiler from the queue may have replaced the older cache.
-        if sh scripts/core-cli current; then exit 0; fi
+        generation=$(cat .nupp/core-cli/current 2>/dev/null || true)
+        if [ -n "$generation" ] && [ -s ".nupp/core-cli/$generation/source" ] && sh scripts/core-cli current; then
+          exit 0
+        fi
         stage="$PWD/build/windows-stage-one"
         mkdir -p "$stage"
         tar -xf build/windows-stage.tar -C "$stage"
         (cd "$stage" && sha256sum -c stage.sha256)
         sh scripts/core-cli install "$stage/runtime.exe" "$stage/compiler.bundle"
+
+        # An installed pair without source metadata can run straight away.
+        # Request the build explicitly and require its actual producer.
+        producer=$(cat "$stage/runtime.exe" "$stage/compiler.bundle" | sha256sum | cut -d ' ' -f 1)
+        NUPP_CORE_SECOND_STAGE=0 bash .github/scripts/with-windows-arm64-rust-tripwires.sh sh scripts/core-cli build
+        built=".nupp/core-cli/$(cat .nupp/core-cli/current)"
+        test -s "$built/source"
+        test "$(cat "$built/builder")" = "core $producer"
+        result=$(cat "$built/runtime.exe" "$built/compiler.bundle" | sha256sum | cut -d ' ' -f 1)
+        printf 'Windows ARM64 stage one pair %s built stage two pair %s\n' "$producer" "$result"
 
     - name: Validate the restored compiler against this checkout
       shell: bash
@@ -344,12 +361,7 @@ runs:
         fi
         # A previous runner's timestamps cannot establish that its sources match.
         rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
-        if [ "${{ inputs.windows-arm64-bootstrap }}" = true ]; then
-          # The preceding Windows job already built stage one from the seed.
-          NUPP_CORE_SECOND_STAGE=0 bash .github/scripts/with-windows-arm64-rust-tripwires.sh ./bin/nupp version
-        else
-          ./bin/nupp version
-        fi
+        ./bin/nupp version
         if [ "${{ steps.keys.outputs.runtime }}" = core ]; then
           sh scripts/core-cli current
         fi
