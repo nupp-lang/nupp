@@ -352,3 +352,5 @@ binary64Vec2()
 binary64Vec3()
 binary64Vec4()
 precisionAndExceptionalInputs()
+
+require("matrix").verify()

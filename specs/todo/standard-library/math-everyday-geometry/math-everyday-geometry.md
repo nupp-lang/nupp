@@ -366,7 +366,7 @@ report the measurements.
   - [x] `geometry-vectors` Implement the vector operations
     - Door: one-way: adds the public `math.geometry` namespace with its `f32` and `f64` vector types and operations, which the Tecs camera replacement calls. It starts with the vector row only, and each later row is its own leaf. It is the typed layer over the smaller flat `math.mat4` and `math.vec3` arithmetic in `math-matrix-math.md`, not a second copy of it.
     - `math.geometry` provides the Vectors row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
-  - [ ] `geometry-matrices` Implement the matrix operations
+  - [x] `geometry-matrices` Implement the matrix operations
     - Door: one-way: adds the public `math.geometry` matrix types and operations, which the Tecs camera replacement calls.
     - `math.geometry` provides the Matrices row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
   - [ ] `geometry-quaternions` Implement the quaternion operations

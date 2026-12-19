@@ -1,0 +1,385 @@
+@!internal
+module math.geometry.internal.matrix32
+
+const vectors = require("math.geometry.internal.vector32")
+
+--- A 3 by 3 binary32 matrix, in column-major order.
+export struct Mat3
+    m: float32[9]
+end
+
+--- A 4 by 4 binary32 matrix, in column-major order.
+export struct Mat4
+    m: float32[16]
+end
+
+-- The largest augmented matrix has four rows and eight columns. The left
+-- half holds the scaled matrix; the right half starts as the identity.
+local struct Augmented
+    cells: float32[32]
+end
+
+local function finite(value: number): boolean
+    return value > -math.huge and value < math.huge
+end
+
+-- Row-reduce the left half while carrying the same operations through the
+-- right half. Track the determinant of the scaled input through the pivots.
+local function eliminate(exclusive work: Augmented, size: integer, tolerance: number): boolean
+    const cells = work.cells
+    const columns = size * 2
+    local determinant: float32 = 1.0
+    for c = 0, size - 1 do
+        local pivot = c
+        local magnitude = math.abs(cells[c * columns + c])
+        for r = c + 1, size - 1 do
+            const candidate = math.abs(cells[r * columns + c])
+            if candidate > magnitude then
+                pivot, magnitude = r, candidate
+            end
+        end
+        if magnitude == 0.0 or not finite(magnitude) then
+            return false
+        end
+        determinant = math.f32.mul(determinant, math.f32.narrow(magnitude))
+
+        const first = c * columns
+        if pivot ~= c then
+            const other = pivot * columns
+            for i = 0, columns - 1 do
+                cells[first + i], cells[other + i] = cells[other + i], cells[first + i]
+            end
+        end
+        const divisor = cells[first + c]
+        for i = c, columns - 1 do
+            cells[first + i] = math.f32.div(cells[first + i], divisor)
+        end
+        for r = 0, size - 1 do
+            if r ~= c then
+                const offset = r * columns
+                const coefficient = cells[offset + c]
+                if coefficient ~= 0.0 then
+                    for i = c, columns - 1 do
+                        cells[offset + i] = math.f32.sub(cells[offset + i], math.f32.mul(coefficient, cells[first + i]))
+                    end
+                end
+            end
+        end
+    end
+
+    return tolerance == 0.0 or determinant > tolerance
+end
+
+local function prepareInverse(exclusive work: Augmented, size: integer, scale: float32): boolean
+    const cells = work.cells
+    const columns = size * 2
+    for r = 0, size - 1 do
+        for c = 0, size - 1 do
+            const index = r * columns + size + c
+            const value = math.f32.div(cells[index], scale)
+            if not finite(value) then
+                return false
+            end
+            cells[index] = value
+        end
+    end
+
+    return true
+end
+
+--- Writes the identity matrix to a caller-owned destination.
+function Mat3.identityInto(exclusive out: Mat3): nil
+    const m = out.m
+    for i = 0, 8 do
+        m[i] = 0.0
+    end
+    for i = 0, 2 do
+        m[4 * i] = 1.0
+    end
+end
+
+function Mat3.identity(): Mat3
+    local out = Mat3()
+    Mat3.identityInto(out)
+    return out
+end
+
+--- Uses the three vectors as columns of the linear basis.
+function Mat3.basisInto(
+    exclusive out: Mat3,
+    borrows x: vectors.Vec3,
+    borrows y: vectors.Vec3,
+    borrows z: vectors.Vec3
+): nil
+    const m = out.m
+    m[0], m[1], m[2] = x.x, x.y, x.z
+    m[3], m[4], m[5] = y.x, y.y, y.z
+    m[6], m[7], m[8] = z.x, z.y, z.z
+end
+
+function Mat3.basis(borrows x: vectors.Vec3, borrows y: vectors.Vec3, borrows z: vectors.Vec3): Mat3
+    local out = Mat3()
+    Mat3.basisInto(out, x, y, z)
+    return out
+end
+
+--- Writes a planar homogeneous translation.
+function Mat3.translationInto(exclusive out: Mat3, x: number, y: number): nil
+    Mat3.identityInto(out)
+    const m = out.m
+    m[6], m[7] = x, y
+end
+
+function Mat3.translation(x: number, y: number): Mat3
+    local out = Mat3()
+    Mat3.translationInto(out, x, y)
+    return out
+end
+
+--- Writes the diagonal scale of the three coordinate axes.
+function Mat3.scaleInto(exclusive out: Mat3, x: number, y: number, z: number): nil
+    Mat3.identityInto(out)
+    const m = out.m
+    m[0], m[4], m[8] = x, y, z
+end
+
+function Mat3.scale(x: number, y: number, z: number): Mat3
+    local out = Mat3()
+    Mat3.scaleInto(out, x, y, z)
+    return out
+end
+
+--- Applies b first. Each element sums its products in column order.
+function Mat3.mulInto(exclusive out: Mat3, borrows a: Mat3, borrows b: Mat3): nil
+    const am, bm, om = a.m, b.m, out.m
+    for c = 0, 2 do
+        for r = 0, 2 do
+            local product = math.f32.mul(am[r], bm[3 * c])
+            for k = 1, 2 do
+                product = math.f32.add(product, math.f32.mul(am[3 * k + r], bm[3 * c + k]))
+            end
+            om[3 * c + r] = product
+        end
+    end
+end
+
+function Mat3.mul(borrows a: Mat3, borrows b: Mat3): Mat3
+    local out = Mat3()
+    Mat3.mulInto(out, a, b)
+    return out
+end
+
+function Mat3.transposeInto(exclusive out: Mat3, borrows a: Mat3): nil
+    const am, om = a.m, out.m
+    for c = 0, 2 do
+        for r = 0, 2 do
+            om[3 * c + r] = am[3 * r + c]
+        end
+    end
+end
+
+function Mat3.transpose(borrows a: Mat3): Mat3
+    local out = Mat3()
+    Mat3.transposeInto(out, a)
+    return out
+end
+
+--- Inverts a finite matrix when the absolute determinant of the matrix divided
+--- by its largest element magnitude exceeds the nonnegative tolerance. A zero
+--- tolerance rejects a zero pivot. Failure leaves the destination unchanged.
+function Mat3.tryInverseInto(exclusive out: Mat3, borrows a: Mat3, tolerance: number): boolean
+    if not (tolerance >= 0.0 and finite(tolerance)) then
+        return false
+    end
+    local maximum = 0.0
+    const m = a.m
+    for i = 0, 8 do
+        if not finite(m[i]) then
+            return false
+        end
+        maximum = math.max(maximum, math.abs(m[i]))
+    end
+    if maximum == 0.0 then
+        return false
+    end
+    const scale = math.f32.narrow(maximum)
+    local work = Augmented()
+    do
+        const cells = work.cells
+        for r = 0, 2 do
+            for c = 0, 2 do
+                cells[6 * r + c] = math.f32.div(m[3 * c + r], scale)
+            end
+            cells[6 * r + 3 + r] = 1.0
+        end
+    end
+    if not eliminate(work, 3, tolerance) or not prepareInverse(work, 3, scale) then
+        return false
+    end
+    const cells, answer = work.cells, out.m
+    for c = 0, 2 do
+        for r = 0, 2 do
+            answer[3 * c + r] = cells[6 * r + 3 + c]
+        end
+    end
+
+    return true
+end
+
+function Mat3.tryInverse(borrows a: Mat3, tolerance: number): Mat3?
+    local out = Mat3()
+    if not Mat3.tryInverseInto(out, a, tolerance) then
+        return nil
+    end
+
+    return out
+end
+
+--- Writes the identity matrix to a caller-owned destination.
+function Mat4.identityInto(exclusive out: Mat4): nil
+    const m = out.m
+    for i = 0, 15 do
+        m[i] = 0.0
+    end
+    for i = 0, 3 do
+        m[5 * i] = 1.0
+    end
+end
+
+function Mat4.identity(): Mat4
+    local out = Mat4()
+    Mat4.identityInto(out)
+    return out
+end
+
+--- Uses the three vectors as columns of the linear basis.
+function Mat4.basisInto(
+    exclusive out: Mat4,
+    borrows x: vectors.Vec3,
+    borrows y: vectors.Vec3,
+    borrows z: vectors.Vec3
+): nil
+    const m = out.m
+    m[0], m[1], m[2] = x.x, x.y, x.z
+    m[4], m[5], m[6] = y.x, y.y, y.z
+    m[8], m[9], m[10] = z.x, z.y, z.z
+    m[3], m[7], m[11], m[12], m[13], m[14], m[15] = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0
+end
+
+function Mat4.basis(borrows x: vectors.Vec3, borrows y: vectors.Vec3, borrows z: vectors.Vec3): Mat4
+    local out = Mat4()
+    Mat4.basisInto(out, x, y, z)
+    return out
+end
+
+--- Writes a three-dimensional homogeneous translation.
+function Mat4.translationInto(exclusive out: Mat4, x: number, y: number, z: number): nil
+    Mat4.identityInto(out)
+    const m = out.m
+    m[12], m[13], m[14] = x, y, z
+end
+
+function Mat4.translation(x: number, y: number, z: number): Mat4
+    local out = Mat4()
+    Mat4.translationInto(out, x, y, z)
+    return out
+end
+
+--- Writes the diagonal scale of the three coordinate axes.
+function Mat4.scaleInto(exclusive out: Mat4, x: number, y: number, z: number): nil
+    Mat4.identityInto(out)
+    const m = out.m
+    m[0], m[5], m[10] = x, y, z
+end
+
+function Mat4.scale(x: number, y: number, z: number): Mat4
+    local out = Mat4()
+    Mat4.scaleInto(out, x, y, z)
+    return out
+end
+
+--- Applies b first. Each element sums its products in column order.
+function Mat4.mulInto(exclusive out: Mat4, borrows a: Mat4, borrows b: Mat4): nil
+    const am, bm, om = a.m, b.m, out.m
+    for c = 0, 3 do
+        for r = 0, 3 do
+            local product = math.f32.mul(am[r], bm[4 * c])
+            for k = 1, 3 do
+                product = math.f32.add(product, math.f32.mul(am[4 * k + r], bm[4 * c + k]))
+            end
+            om[4 * c + r] = product
+        end
+    end
+end
+
+function Mat4.mul(borrows a: Mat4, borrows b: Mat4): Mat4
+    local out = Mat4()
+    Mat4.mulInto(out, a, b)
+    return out
+end
+
+function Mat4.transposeInto(exclusive out: Mat4, borrows a: Mat4): nil
+    const am, om = a.m, out.m
+    for c = 0, 3 do
+        for r = 0, 3 do
+            om[4 * c + r] = am[4 * r + c]
+        end
+    end
+end
+
+function Mat4.transpose(borrows a: Mat4): Mat4
+    local out = Mat4()
+    Mat4.transposeInto(out, a)
+    return out
+end
+
+--- Inverts a finite matrix when the absolute determinant of the matrix divided
+--- by its largest element magnitude exceeds the nonnegative tolerance. A zero
+--- tolerance rejects a zero pivot. Failure leaves the destination unchanged.
+function Mat4.tryInverseInto(exclusive out: Mat4, borrows a: Mat4, tolerance: number): boolean
+    if not (tolerance >= 0.0 and finite(tolerance)) then
+        return false
+    end
+    local maximum = 0.0
+    const m = a.m
+    for i = 0, 15 do
+        if not finite(m[i]) then
+            return false
+        end
+        maximum = math.max(maximum, math.abs(m[i]))
+    end
+    if maximum == 0.0 then
+        return false
+    end
+    const scale = math.f32.narrow(maximum)
+    local work = Augmented()
+    do
+        const cells = work.cells
+        for r = 0, 3 do
+            for c = 0, 3 do
+                cells[8 * r + c] = math.f32.div(m[4 * c + r], scale)
+            end
+            cells[8 * r + 4 + r] = 1.0
+        end
+    end
+    if not eliminate(work, 4, tolerance) or not prepareInverse(work, 4, scale) then
+        return false
+    end
+    const cells, answer = work.cells, out.m
+    for c = 0, 3 do
+        for r = 0, 3 do
+            answer[4 * c + r] = cells[8 * r + 4 + c]
+        end
+    end
+
+    return true
+end
+
+function Mat4.tryInverse(borrows a: Mat4, tolerance: number): Mat4?
+    local out = Mat4()
+    if not Mat4.tryInverseInto(out, a, tolerance) then
+        return nil
+    end
+
+    return out
+end

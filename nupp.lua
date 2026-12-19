@@ -179,6 +179,22 @@ local RESOURCES = {
     {source = "src/math/geometry/f32.nupp", output = "nupp/compiler/math/geometry/f32.nupp"},
     {source = "src/math/geometry/f64.nupp", output = "nupp/compiler/math/geometry/f64.nupp"},
     {source = "src/math/geometry/internal/norm.nupp", output = "nupp/compiler/math/geometry/internal/norm.nupp"},
+    {
+        source = "src/math/geometry/internal/vector32.nupp",
+        output = "nupp/compiler/math/geometry/internal/vector32.nupp"
+    },
+    {
+        source = "src/math/geometry/internal/vector64.nupp",
+        output = "nupp/compiler/math/geometry/internal/vector64.nupp"
+    },
+    {
+        source = "src/math/geometry/internal/matrix32.nupp",
+        output = "nupp/compiler/math/geometry/internal/matrix32.nupp"
+    },
+    {
+        source = "src/math/geometry/internal/matrix64.nupp",
+        output = "nupp/compiler/math/geometry/internal/matrix64.nupp"
+    },
     {source = "src/math/internal/random.nupp", output = "nupp/compiler/math/internal/random.nupp"},
     {source = "src/bytes/init.nupp", output = "nupp/compiler/bytes/init.nupp"},
     {source = "src/bytes/allocator.nupp", output = "nupp/compiler/bytes/allocator.nupp"},
