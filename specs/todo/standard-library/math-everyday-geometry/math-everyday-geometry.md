@@ -379,7 +379,7 @@ report the measurements.
     - Door: one-way: adds the public `math.geometry` bounds types and operations, which the retained batch bounds fixture calls.
     - `math.geometry` provides the Bounds row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
 - [ ] `geometry-correctness` Verify independent geometry behavior (**PARALLEL**) (**PHASE**)
-  - [ ] `geometry-reference-cases` Add independent numerical reference cases
+  - [x] `geometry-reference-cases` Add independent numerical reference cases
     - Analytic cases and independent reference calculations cover multiplication, inversion, rotation, composition, projection and transformed bounds. Exact operations meet their bit contracts and approximate ones meet named error bounds.
   - [ ] `geometry-edge-cases` Test floating-point and geometric edge cases
     - Tests cover zeros, subnormals, extreme magnitudes, non-finite inputs, signed zero, singular/ill-conditioned matrices, quaternion antipodes and failure atomicity.

@@ -59,4 +59,11 @@ function M.standardOperationsRejectOverlappingDestinations()
     end
 end
 
+function M.geometryMatchesIndependentNumericalReferences()
+    local geometry = contractproject.open(ROOT .. "/tests/fixtures/geometry-operations")
+    local ok, diagnostics = geometry.check({"src/reference.nupp"})
+    assert(ok and #diagnostics == 0, diagnostics[1] and diagnostics[1].message)
+    geometry.run("src/reference.nupp")
+end
+
 return M
