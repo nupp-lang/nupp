@@ -340,12 +340,15 @@ fi
 if [ -n "$owned_runtime" ]; then
     corec="$ROOT/native/corec"
     if [ "$owned_x64" = 1 ]; then
-        set -- "$corec/ownedcallx64.S" "$corec/edges.c" -Wl,--no-as-needed -lm -Wl,--as-needed
+        # ELF records the catalog object's name in the linked symbol table.
+        # Give it a stable basename instead of using Clang's temporary object.
+        "$CC" -c "$owned_runtime/runtime.s" -o "$stage/runtime.o"
+        set -- "$corec/ownedcallx64.S" "$corec/edges.c" -Wl,--no-as-needed -lm -Wl,--as-needed "$stage/runtime.o"
     else
-        set -- "$corec/ownedcall.S"
+        set -- "$corec/ownedcall.S" "$owned_runtime/runtime.s"
     fi
     link_bridge -g0 -DNUPP_CORE_CATALOG_RUNTIME -DNUPP_CORE_OWNED_RUNTIME -I"$owned_runtime" \
-        "$common/main.c" "$common/uv.c" "$corec/entry.c" "$@" "$owned_runtime/runtime.s" \
+        "$common/main.c" "$common/uv.c" "$corec/entry.c" "$@" \
         -o "$stage/nupp-core"
     mv "$stage/nupp-core" "$OUT/nupp-core$pending"
 elif [ -n "$c_runtime" ]; then
