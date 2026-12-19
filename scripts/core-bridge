@@ -7,6 +7,7 @@ test=0
 # The runtime emitted as C (scripts/core-c), linked in place of the runtime
 # code a bundle carries.
 c_runtime=
+owned_runtime=
 win64_mode=
 for argument in "$@"; do
     case "$argument" in
@@ -14,8 +15,9 @@ for argument in "$@"; do
         --thread-sanitize) sanitize=thread ;;
         --test) test=1 ;;
         --c-runtime=*) c_runtime=${argument#--c-runtime=} ;;
+        --owned-runtime=*) owned_runtime=${argument#--owned-runtime=} ;;
         --win64-contracts | --win64-http-link) win64_mode=$argument ;;
-        *) printf 'usage: scripts/core-bridge [--sanitize|--thread-sanitize] [--test] [--c-runtime=DIR] | --win64-contracts | --win64-http-link\n' >&2; exit 2 ;;
+        *) printf 'usage: scripts/core-bridge [--sanitize|--thread-sanitize] [--test] [--c-runtime=DIR|--owned-runtime=DIR] | --win64-contracts | --win64-http-link\n' >&2; exit 2 ;;
     esac
 done
 defaults=
@@ -35,6 +37,17 @@ else
 fi
 die() { printf 'core-bridge: %s\n' "$*" >&2; exit 1; }
 platform="$(sh "$ROOT/scripts/host-machine")"
+if [ -n "$owned_runtime" ]; then
+    [ -z "$c_runtime" ] || die '--c-runtime and --owned-runtime are mutually exclusive'
+    [ -r "$owned_runtime/runtime.s" ] && [ -r "$owned_runtime/runtime-layout.h" ] ||
+        die 'the owned runtime directory lacks runtime.s or runtime-layout.h'
+    case "$platform" in
+        Darwin:arm64 | Linux:aarch64 | Linux:arm64 | MINGW*:aarch64 | MSYS*:aarch64) ;;
+        *) die 'the linked owned runtime requires ARM64' ;;
+    esac
+    [ "${NUPP_NATIVE_TARGET:-}" != x86_64-pc-windows-msvc ] ||
+        die 'the linked owned runtime requires an ARM64 target'
+fi
 if [ "$sanitize" = thread ]; then
     case "$platform" in
         Linux:*) ;;
@@ -157,7 +170,7 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
             compile_runtime "$stage/runtime" --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll
             # Clang still asks LINK for a PDB with -g0. Suppress it so the
             # executable does not record the temporary staging directory.
-            link_http -g0 -Xlinker -Brepro -Xlinker -DEBUG:NONE -DNUPP_CORE_C_RUNTIME \
+            link_http -g0 -Xlinker -Brepro -Xlinker -DEBUG:NONE -DNUPP_CORE_CATALOG_RUNTIME \
                 "$common/main.c" "$stage_native"/runtime/*.o -o "$stage_native/nupp-core.exe"
         else
             link_http "$common/main.c" -o "$stage_native/nupp-core.exe"
@@ -171,18 +184,18 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
         printf '%s\n' "$stage"
         exit 0
     fi
+    compile_win64_process() {
+        compile_win64 -DNUPP_WIN64_PROCESS -iquote "$common" \
+            "$common/process.c" "$common/winpipe.c" "$common/streamio.c" "$@"
+    }
     tests="$root_native/tests/core"
-    compile_win64 "$common/main.c" "$common/worker.c" "$common/channel.c" "$common/uv.c" "$common/winposix.c" -lbcrypt -o "$stage_native/nupp-core.exe"
+    compile_win64_process "$common/main.c" "$common/worker.c" "$common/channel.c" \
+        "$common/uv.c" "$common/winposix.c" -lbcrypt -o "$stage_native/nupp-core.exe"
     compile_win64 "$tests/socketbrokerwin64.c" -o "$stage_native/socket-broker.exe"
-    compile_win64 -DNUPP_WIN64_PROCESS -iquote "$common" \
-        "$tests/bridgeloaderwin64contract.c" "$common/uv.c" "$common/winposix.c" -lbcrypt \
-        "$common/process.c" "$common/winpipe.c" "$common/streamio.c" "$common/worker.c" "$common/channel.c" \
-        -o "$stage_native/bridge-loader.exe"
+    compile_win64_process "$tests/bridgeloaderwin64contract.c" "$common/uv.c" "$common/winposix.c" \
+        "$common/worker.c" "$common/channel.c" -lbcrypt -o "$stage_native/bridge-loader.exe"
     compile_win64 "$tests/bridgeabiwin64contract.c" "$tests/bridge-abi-win64.S" -o "$stage_native/bridge-abi.exe"
-    compile_win64 -DNUPP_WIN64_PROCESS -iquote "$common" \
-        "$tests/processwin64contract.c" "$common/process.c" "$common/uv.c" \
-        "$common/winpipe.c" "$common/streamio.c" \
-        -o "$stage_native/process.exe"
+    compile_win64_process "$tests/processwin64contract.c" "$common/uv.c" -o "$stage_native/process.exe"
     compile_win64 -iquote "$common" "$tests/tcpcontracts.c" "$common/tcp.c" \
         "$common/streamio.c" \
         -o "$stage_native/tcp.exe"
@@ -227,6 +240,7 @@ case "$platform" in
         fi
         CC=${NUPP_CC:-cc}
         [ -z "$c_runtime" ] || CC=${NUPP_CC:-clang}
+        [ -z "$owned_runtime" ] || CC=${NUPP_CC:-clang}
         . "$ROOT/scripts/core-http-linux-sdk.sh"
         uv_name=libuv.so
         shared_suffix=so
@@ -298,7 +312,7 @@ link_bridge() {
         "$icu" "$stage/lib/$uv_name" "$stage/lib/libssl.$shared_suffix" "$stage/lib/libcrypto.$shared_suffix"
 }
 if [ "$platform" = Darwin:arm64 ]; then
-    if [ -n "$c_runtime" ]; then
+    if [ -n "$c_runtime" ] || [ -n "$owned_runtime" ]; then
         compile -g0 -c "$http/uriidna.c" -o "$stage/uriidna.o"
     else
         compile -c "$http/uriidna.c" -o "$stage/uriidna.o"
@@ -306,7 +320,13 @@ if [ "$platform" = Darwin:arm64 ]; then
 else
     compile -I"$icu_include" -c "$http/uriidna.c" -o "$stage/uriidna.o"
 fi
-if [ -n "$c_runtime" ]; then
+if [ -n "$owned_runtime" ]; then
+    corec="$ROOT/native/corec"
+    link_bridge -g0 -DNUPP_CORE_CATALOG_RUNTIME -DNUPP_CORE_OWNED_RUNTIME -I"$owned_runtime" \
+        "$common/main.c" "$common/uv.c" "$corec/entry.c" "$corec/ownedcall.S" "$owned_runtime/runtime.s" \
+        -o "$stage/nupp-core"
+    mv "$stage/nupp-core" "$OUT/nupp-core$pending"
+elif [ -n "$c_runtime" ]; then
     if [ "$platform" = Darwin:arm64 ]; then
         compile_runtime "$stage/runtime" -target arm64-apple-macos11.0 -isysroot "$SDKROOT" -flto=thin
         set -- -flto=thin
@@ -322,7 +342,7 @@ if [ -n "$c_runtime" ]; then
         set -- -flto=thin -fuse-ld=lld -lm
     fi
     # shellcheck disable=SC2086
-    link_bridge -g0 ${NUPP_CORE_C_FLAGS:-} -DNUPP_CORE_C_RUNTIME "$common/main.c" "$common/uv.c" "$stage"/runtime/*.o "$@" \
+    link_bridge -g0 ${NUPP_CORE_C_FLAGS:-} -DNUPP_CORE_CATALOG_RUNTIME "$common/main.c" "$common/uv.c" "$stage"/runtime/*.o "$@" \
         -o "$stage/nupp-core"
     mv "$stage/nupp-core" "$OUT/nupp-core$pending"
 else

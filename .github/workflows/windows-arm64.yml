@@ -9,7 +9,7 @@ env:
   NUPP_VM_AUTO_LINK: '0'
 jobs:
   verify:
-    name: Run the x64 tier against the full Win64 bridge
+    name: Run the x64 tier against the process-enabled Win64 contracts bridge
     runs-on: windows-11-arm
     timeout-minutes: 120
     steps:
@@ -36,24 +36,25 @@ jobs:
           )
           rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
           test -s "$generation/source"
-          sh scripts/core-cli current
           ./bin/nupp version
           echo "NUPP_TEST_BASH=$(cygpath -m "$(command -v bash)")" >> "$GITHUB_ENV"
           echo "NUPP_TEST_SH=$(cygpath -m "$(command -v sh)")" >> "$GITHUB_ENV"
       - name: Select the Win64 SDK on Windows ARM64
         shell: pwsh
         run: ./.github/scripts/select-msvc-x64.ps1
-      - name: Build the full Win64 bridge and FFI library
+      - name: Build the process-enabled Win64 contracts bridge and FFI library
         shell: bash
         run: |
           export NUPP_NATIVE_TARGET=x86_64-pc-windows-msvc
-          bridge=$(sh scripts/core-bridge)
+          bridge=$(sh scripts/core-bridge --win64-contracts)
           llvm-objdump -f "$bridge/nupp-core.exe" | grep -q coff-x86-64
           ffi=$(NUPP_CC=cl sh scripts/native-libraries libffi)
           echo "NUPP_NATIVE_TARGET=$NUPP_NATIVE_TARGET" >> "$GITHUB_ENV"
           echo "NUPP_TEST_WIN64_LIBFFI=$(cygpath -m "$ffi/lib/libnuppffi.dll")" >> "$GITHUB_ENV"
           echo "NUPP_CORE_BRIDGE=$(cygpath -m "$bridge/nupp-core.exe")" >> "$GITHUB_ENV"
       - name: Run both retained Windows x64 tier cases
+        env:
+          NUPP_CORE_TRACE_SYMBOLS: '1'
         shell: bash
         run: |
           ./bin/nupp test --jobs=1 --fresh \
