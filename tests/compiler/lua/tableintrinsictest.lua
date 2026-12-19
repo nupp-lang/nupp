@@ -254,6 +254,28 @@ return not (negative or fraction or huge or frozen or set),
     testAssert.eq(untouched, true)
 end
 
+function M.tableReserveKeepsYoungReferencesInRehashedTables()
+    local retained, unchanged = run(
+        [[
+local entries: {[integer]: any} = {}
+table.reserve(entries, 0, 256)
+entries[-1] = "old"
+collectgarbage("generational")
+collectgarbage("collect")
+local function store()
+    entries[-287] = {label = "young"}
+    table.reserve(entries, 32, 1024)
+end
+store()
+for _ = 1, 6 do collectgarbage("step", 1) end
+collectgarbage("collect")
+return entries[-287].label as string, entries[-1] == "old" and rawget(entries, 1) == nil
+]]
+    )
+    testAssert.eq(retained, "young")
+    testAssert.eq(unchanged, true)
+end
+
 function M.leavesAShadowedTableAlone()
     local src = table.concat(
         {
