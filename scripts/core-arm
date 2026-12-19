@@ -17,5 +17,8 @@ OUT="$ROOT/build/core-arm"
 mkdir -p "$OUT"
 stage=$(mktemp -d "$OUT/.source.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
-NUPP_COMPILER_ROOT="$ROOT" sh "$ROOT/bin/nupp" run "$ROOT/scripts/emit-core-arm.lua" "$target" "$stage"
+if ! NUPP_COMPILER_ROOT="$ROOT" sh "$ROOT/bin/nupp" __core-arm --ready >/dev/null 2>&1; then
+    sh "$ROOT/scripts/core-cli" build >/dev/null
+fi
+NUPP_COMPILER_ROOT="$ROOT" sh "$ROOT/bin/nupp" __core-arm "$target" "$stage"
 NUPP_CORE_BRIDGE_DIR="$OUT/bridge" sh "$ROOT/scripts/core-bridge" --owned-runtime="$stage"
