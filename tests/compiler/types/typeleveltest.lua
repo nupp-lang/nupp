@@ -1003,6 +1003,11 @@ function M.luaPatternsDeriveLiteralCaptureResults()
         "NUPP2006",
         "invalid Lua pattern: malformed pattern"
     )
+    oneDiagnostic(
+        "local bad = string.match('name', '(%1)')\nprint(bad)",
+        "NUPP2006",
+        "invalid Lua pattern: invalid capture index"
+    )
 end
 
 function M.comptimeTypeLibraryDoesNotLeakIntoRuntimeCode()

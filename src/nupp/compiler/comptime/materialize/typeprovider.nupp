@@ -8,6 +8,7 @@ the finalized graph through `nupp.compiler.types.typeblueprint`.
 module nupp.compiler.comptime.materialize.typeprovider
 
 local hash = require("nupp.compiler.hash")
+local patterncapture = require("nupp.compiler.comptime.materialize.patterncapture")
 local reflection = require("nupp.compiler.reflection")
 local stable = require("nupp.compiler.stable")
 
@@ -153,6 +154,9 @@ function typeprovider.installEvaluator(state, env, opaque, provenance)
     state.typeNominalFamilies = {}
     state.typeOpaque = opaque
     local library = {}
+    installIntrinsic(state, library, "__patterncaptures", function(at, args)
+        return patterncapture.describe(state.budget, at, args[1], args[2])
+    end)
 
     local function primitive(name)
         return make(
