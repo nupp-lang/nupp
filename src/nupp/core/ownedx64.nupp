@@ -1,0 +1,222 @@
+module nupp.core.ownedx64
+
+local guestbuild = require("nupp.core.guestbuild")
+local guestlayout = require("nupp.core.guestlayout")
+local nativeos = require("nupp.compiler.vm.nativeos")
+local ownedlayout = require("nupp.core.ownedlayout")
+local stepHandlers = require("nupp.compiler.pe.handlers")
+local x64select = require("nupp.compiler.s0.x64select")
+
+const LINUX = "x86_64-unknown-linux-gnu"
+const WINDOWS = "x86_64-pc-windows-msvc"
+const SCRATCH_BYTES = 1048576
+const WORD = 8
+const GROUP_BYTES = 24
+
+local hex: {[integer]: string} = {}
+for byte = 0, 255 do
+    hex[byte] = ("0x%02x"):format(byte)
+end
+
+local function writeBytes(write: function(string): nil, text: string, first: integer, last: integer): nil
+    for start = first, last, GROUP_BYTES do
+        local atoms: {string} = {}
+        for offset = start, math.min(start + GROUP_BYTES - 1, last) do
+            atoms[#atoms + 1] = hex[text:byte(offset)] as string
+        end
+        write("  .byte " .. table.concat(atoms, ",") .. "\n")
+    end
+end
+
+local function sortedKeys(values: {[string]: any}): {string}
+    local keys: {string} = {}
+    for key in pairs(values) do
+        keys[#keys + 1] = key
+    end
+    table.sort(keys)
+
+    return keys
+end
+
+-- An internal jump may keep its caller's frame until its continuation.
+-- Adding that frame for each direct call also bounds tail transfers.
+local function spillBound(codes: {[string]: any}, names: {string}): integer
+    local visiting: {[string]: boolean} = {}
+    local extents: {[string]: integer} = {}
+    local height: function(string): integer
+    height = function(name: string): integer
+        local cached = extents[name]
+        if cached ~= nil then
+            return cached
+        end
+        assert(not visiting[name], "recursive native runtime frame: " .. name)
+        visiting[name] = true
+        local code = codes[name]
+        local frame: integer = code.frameBytes
+        assert(frame > 0 and frame % 16 == 0, "unaligned native runtime frame")
+        local largest: integer = frame
+        for _, call in ipairs(code.calls) do
+            if codes[call.name] ~= nil then
+                largest = math.max(largest, frame + height(call.name)) as integer
+            end
+        end
+        visiting[name], extents[name] = nil, largest
+
+        return largest
+    end
+    local largest: integer = 0
+    for _, name in ipairs(names) do
+        largest = math.max(largest, height(name)) as integer
+    end
+    assert(largest <= SCRATCH_BYTES, "native runtime frame exceeds scratch")
+
+    return largest
+end
+
+local function writeBody(write: function(string): nil, code: any, symbols: {[string]: string}, name: string): nil
+    local first: integer = 1
+    for _, call in ipairs(code.calls) do
+        local offset: integer = call.offset
+        local opcode = code.bytes:byte(offset)
+        assert(offset >= first and offset + 4 <= #code.bytes, "native runtime relocation: " .. name)
+        assert(opcode == 0xe8 or opcode == 0xe9, "native runtime call or jump: " .. name)
+        writeBytes(write, code.bytes, first, offset - 1)
+        -- The selector has fixed the other displacements within this body.
+        -- Keep the five-byte instruction even when the target is nearby.
+        write("  .byte " .. (hex[opcode] as string) .. "\n")
+        write("  .long " .. assert(symbols[call.name]) .. " - . - 4\n")
+        first = offset + 5
+    end
+    writeBytes(write, code.bytes, first, #code.bytes)
+end
+
+local function writeImports(
+    write: function(string): nil,
+    imports: {string},
+    symbols: {[string]: string},
+    systemV: boolean
+): nil
+    local strings: {string} = {}
+    local importArgument = systemV and "%rdi" or "%rcx"
+    local slotArgument = systemV and "%esi" or "%edx"
+    local libraryArgument = systemV and "%rdx" or "%r8"
+    local symbolArgument = systemV and "%rcx" or "%r9"
+    local cellIndex = 0
+    for _, name in ipairs(imports) do
+        local label = assert(symbols[name])
+        local slot = tonumber(name:match("^core_os_(%d+)$"))
+        write(label .. ":\n")
+        if slot ~= nil then
+            assert(slot < nativeos.importCount(), "native runtime OS import")
+            write(("  jmp *%d(%%r14)\n"):format(slot * WORD))
+        elseif name == "routine\0collector" then
+            write("  leaq nupp_collector(%rip), %rax\n  retq\n")
+        else
+            local cells = tonumber(name:match("^routine%z" .. "cells%z(%d+)$"))
+            if cells ~= nil then
+                assert(cells < nativeos.importCount(), "native runtime symbol store")
+                write(("  movq %d(%%r14), %%rax\n  retq\n"):format(cells * WORD))
+            else
+                local tableSlot, library, symbol = name:match("^foreign%z(%d+)%z%d+%z%d+%z([^%z]*)%z([^%z]+)$")
+                local tableIndex = assert(tonumber(tableSlot), "native runtime import: " .. name)
+                assert(tableIndex < nativeos.importCount(), "native runtime symbol import")
+                assert(cellIndex < nativeos.kernelCells(), "native runtime symbol count")
+                write(("  movq %d(%%r14), %%rax\n"):format(tableIndex * WORD))
+                write(("  movq %d(%%rax), %%rax\n"):format(cellIndex * WORD))
+                write("  testq %rax, %rax\n  jnz " .. label .. "_return\n")
+                write("  movq %r14, " .. importArgument .. "\n")
+                write(("  movl $%d, %s\n"):format(cellIndex, slotArgument))
+                write("  leaq " .. label .. "_library(%rip), " .. libraryArgument .. "\n")
+                write("  leaq " .. label .. "_symbol(%rip), " .. symbolArgument .. "\n")
+                write("  jmp nupp_owned_resolve\n" .. label .. "_return:\n  retq\n")
+                strings[#strings + 1] = label .. "_library"
+                strings[#strings + 1] = library .. "\0"
+                strings[#strings + 1] = label .. "_symbol"
+                strings[#strings + 1] = symbol .. "\0"
+                cellIndex = cellIndex + 1
+            end
+        end
+    end
+    write(systemV and ".section .rodata\n" or '.section .rdata,"dr"\n')
+    for index = 1, #strings, 2 do
+        local data = strings[index + 1]
+        write(strings[index] .. ":\n")
+        writeBytes(write, data, 1, #data)
+    end
+end
+
+export function emit(
+    built: any,
+    names: {string},
+    functions: {x64select.Result},
+    roots: {{string}},
+    target: string,
+    write: function(string): nil,
+    publishFacts: (function(any): nil)?
+): (integer, string)
+    assert(target == LINUX or target == WINDOWS, "unsupported x86-64 assembler target")
+    local systemV = target == LINUX
+    local dispatched = guestbuild.dispatchedHandlers()
+    local handlerNames: {[string]: boolean} = {}
+    for _, name in ipairs(dispatched) do
+        handlerNames[name] = true
+    end
+    local dispatch = guestlayout.dispatchNames(handlerNames)
+    if publishFacts ~= nil then
+        local facts = guestbuild.catalogRuntimeFacts(built)
+        facts.dispatch = dispatch
+        publishFacts(facts)
+    end
+    local codes: {[string]: x64select.Result} = {}
+    for index, name in ipairs(names) do
+        codes[name] = functions[index]
+    end
+    local symbols: {[string]: string} = {}
+    local public: {[string]: boolean} = {}
+    for _, entry in ipairs(roots) do
+        public[entry[1] .. "." .. entry[2]] = true
+    end
+    public["nupp.runtime.core.guestcatalog.validate"] = true
+    public["nupp.runtime.core.guestentry.storageBytes"] = true
+    for index, name in ipairs(names) do
+        if public[name] then
+            local suffix = assert(name:match("([^.]+%.[^.]+)$"))
+            symbols[name] = "nupp_x64_" .. (suffix:gsub("%.", "_"))
+        else
+            symbols[name] = "nupp_x64_unit_" .. index
+        end
+    end
+    local imports: {[string]: boolean} = {}
+    for _, name in ipairs(names) do
+        for _, call in ipairs(assert(codes[name]).calls) do
+            if symbols[call.name] == nil then
+                imports[call.name] = true
+            end
+        end
+    end
+    local importNames = sortedKeys(imports)
+    for index, name in ipairs(importNames) do
+        symbols[name] = "nupp_x64_import_" .. index
+    end
+    local bound = spillBound(codes, names)
+    write(".text\n")
+    for _, name in ipairs(names) do
+        local symbol = assert(symbols[name])
+        if public[name] then
+            write(".globl " .. symbol .. "\n")
+        end
+        write(".p2align 4\n" .. symbol .. ":\n")
+        writeBody(write, codes[name], symbols, name)
+    end
+    writeImports(write, importNames, symbols, systemV)
+    write(systemV and '.section .data.rel.ro,"aw",@progbits\n' or '.section .rdata,"dr"\n')
+    write(".p2align 3\n.globl nupp_x64_dispatch\nnupp_x64_dispatch:\n")
+    for _, name in ipairs(dispatch) do
+        write("  .quad " .. assert(symbols[stepHandlers.qualified(name)]) .. "\n")
+    end
+    if systemV then
+        write('.section .note.GNU-stack,"",@progbits\n')
+    end
+
+    return #names, "#define NUPP_RUNTIME_OWNED_X64 1\n" .. ownedlayout.header(built, target, target, bound)
+end

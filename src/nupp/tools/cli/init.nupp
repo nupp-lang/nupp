@@ -190,14 +190,14 @@ function cli.main(argv: {string}): integer
         local emitter = require("nupp.tools.vm.corec") as {main: function({string}): integer}
 
         return emitter.main(rest)
-    elseif name == "__core-arm" then
+    elseif name == "__core-arm" or name == "__core-x64" then
         local rest: {string} = {}
         for index = 2, #argv do
             rest[#rest + 1] = argv[index]
         end
-        local emitter = require("nupp.tools.vm.corearm") as {main: function({string}): integer}
+        local emitter = require("nupp.tools.vm.corearm")
 
-        return emitter.main(rest)
+        return emitter.main(rest, name == "__core-x64")
     end
     local schemaStatus = writeSchema(argv)
     if schemaStatus ~= nil then
