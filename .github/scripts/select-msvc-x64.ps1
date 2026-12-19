@@ -34,24 +34,36 @@ $perlBin = [IO.Path]::GetDirectoryName($nativePerl)
 
 $msysBin = 'C:/msys64/usr/bin'
 $make = Join-Path $msysBin 'make.exe'
+$cmcldeps = 'C:/msys64/clangarm64/bin/cmcldeps.exe'
+$packages = @()
 if (!(Test-Path $make)) {
+    $packages += 'make'
+}
+if (($env:RUNNER_ARCH -eq 'ARM64') -and !(Test-Path $cmcldeps)) {
+    # The clangarm64 CMake package ships its MSVC resource wrapper separately.
+    $packages += 'mingw-w64-clang-aarch64-cmake-cmcldeps'
+}
+if ($packages.Count -gt 0) {
     $bash = Join-Path $msysBin 'bash.exe'
     if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
+    $install = 'pacman -S --needed --noconfirm ' + ($packages -join ' ')
     # The geo redirect can send the package and its signature to different
     # mirrors. Prefer the primary and retain the image's mirrors as fallbacks.
     $mirrorList = 'C:/msys64/etc/pacman.d/mirrorlist.msys'
     $mirrors = Get-Content -LiteralPath $mirrorList -Raw
     try {
         Set-Content -LiteralPath $mirrorList -Value ('Server = https://repo.msys2.org/msys/$arch/' + "`n" + $mirrors)
-        & $bash -lc 'pacman -S --needed --noconfirm make'
-        if ($LASTEXITCODE -or !(Test-Path $make)) {
-            & $bash -lc 'pacman -S --needed --noconfirm make'
+        & $bash -lc $install
+        if ($LASTEXITCODE) {
+            & $bash -lc $install
         }
-        if (!(Test-Path $make)) { throw 'MSYS2 make provisioning failed' }
+        if ($LASTEXITCODE) { throw 'MSYS2 SDK tool provisioning failed' }
     } finally {
         Set-Content -LiteralPath $mirrorList -Value $mirrors -NoNewline
     }
 }
+if (!(Test-Path $make)) { throw 'MSYS2 make provisioning failed' }
+if (($env:RUNNER_ARCH -eq 'ARM64') -and !(Test-Path $cmcldeps)) { throw 'CMake MSVC resource wrapper is required' }
 
 Add-Content -LiteralPath $env:GITHUB_ENV "NUPP_NATIVE_MSVC_BIN=$compilerBin"
 Add-Content -LiteralPath $env:GITHUB_ENV "NUPP_NATIVE_PERL_BIN=$perlBin"
