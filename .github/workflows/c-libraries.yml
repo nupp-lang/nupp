@@ -46,8 +46,10 @@ permissions:
 env:
   # Every other ref restores the default branch's entries.
   SAVE_CACHE: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+# A draft push can arrive after ready_for_review for the same ref.
+# Keep its skipped run from canceling the checks that just started.
 concurrency:
-  group: c-libraries-${{ github.ref }}
+  group: ${{ github.event.pull_request.draft && 'draft-' || '' }}c-libraries-${{ github.ref }}
   # The default branch waits for its previous run to save the cache.
   cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
 jobs:

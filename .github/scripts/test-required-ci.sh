@@ -45,3 +45,13 @@ reject '{}' '{}' 'classify concluded "absent"'
 reject '{"classify":{"result":"skipped"}}' '{}' 'classify concluded "skipped"'
 reject '{"classify":{"result":"success"}}' '' 'no classifier selection was reported'
 reject '{"classify":{"result":"success"}}' '{"linux-integration":true}' 'concluded "absent"'
+
+# A Mini compiler can satisfy the ARM build. It cannot replace either
+# the Linux x64 compiler or the jobs that consume it.
+linux='{"linux-integration":true}'
+complete=$(jq -c '.jobs | map_values({result:"success"})
+  | .["mini-linux"].outputs.ready = "true" | .["build-linux"].result = "skipped"' "$scripts/../ci-coverage.json")
+NEEDS=$complete SELECTION=$linux bash "$driver" > "$fixture/stdout"
+for job in build-linux-x64 owned-backend-linux-x64; do
+  reject "$(jq -c --arg job "$job" '.[$job].result = "skipped"' <<< "$complete")" "$linux" "$job concluded"
+done
