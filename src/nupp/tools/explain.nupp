@@ -733,6 +733,71 @@ local ENTRIES: {any} = {
         docs = "docs/learn/language/types/associated-types.md#cycles-report-once-per-component",
     },
     {
+        code = "NUPP2150",
+        summary = "A function declares an invalid projection equality",
+        rule = "The left side must project an associated type through a generic parameter. The right side "
+        .. "must be another parameter projection or a concrete type. The equalities must agree with "
+        .. "each other and with the projections' bounds.",
+        wrong = [=[
+local interface Source
+    associated type Item
+end
+local function read<S is Source>(source: S, value: S.Item): string where S == string
+    return value
+end
+return read
+]=],
+        right = [=[
+local interface Source
+    associated type Item
+end
+local function read<S is Source>(source: S, value: S.Item): string where S.Item == string
+    return value
+end
+return read
+]=],
+        related = {"NUPP2134", "NUPP2151"},
+        docs = "docs/learn/language/types/associated-types.md#projection-equality-constraints",
+    },
+    {
+        code = "NUPP2151",
+        summary = "The type arguments do not satisfy a projection equality",
+        rule = "A function's where clause checks the exact associated types after type argument inference. "
+        .. "Pass arguments whose associated types satisfy the equality.",
+        wrong = [=[
+local interface Source
+    associated type Item
+end
+local record Numbers is Source
+    associated type Item = integer
+end
+local function read<S is Source>(source: S, value: S.Item): number where S.Item == number
+    return value
+end
+local function use(source: Numbers): number
+    return read(source, 1)
+end
+return use
+]=],
+        right = [=[
+local interface Source
+    associated type Item
+end
+local record Numbers is Source
+    associated type Item = number
+end
+local function read<S is Source>(source: S, value: S.Item): number where S.Item == number
+    return value
+end
+local function use(source: Numbers): number
+    return read(source, 1)
+end
+return use
+]=],
+        related = {"NUPP2150"},
+        docs = "docs/learn/language/types/associated-types.md#projection-equality-constraints",
+    },
+    {
         code = "NUPP2136",
         summary = "A sealed interface is implemented outside its owning module",
         rule = "A sealed interface carries hidden invariants that its public shape cannot "

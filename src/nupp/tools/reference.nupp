@@ -830,7 +830,7 @@ return m
 
     reference.Section(
         title = "Associated types",
-        codes = {"NUPP2127", "NUPP2128", "NUPP2129", "NUPP2134", "NUPP2135"},
+        codes = {"NUPP2127", "NUPP2128", "NUPP2129", "NUPP2134", "NUPP2135", "NUPP2150", "NUPP2151"},
         body = [=[
 An interface may state a type it does not name. Whatever takes the contract
 names it, and the name is reached through whatever answered it: `T.Item` on a
@@ -862,6 +862,11 @@ projection is legal only once it resolves concretely where a C layout is needed,
 and an interface leaving one unsettled cannot carry `satisfies`. `== any` is
 fixed and still settles nothing. An answer whose head inference never reached is
 checked as `any` and reported by `erased-projection`.
+
+A generic function can follow its result types with `where A.Item == B.Item`
+or `where A.Item == string`. Separate multiple equalities with commas. In the
+body, equal projections are interchangeable. A call must prove the equalities
+from its inferred or explicit type arguments. The clause erases at runtime.
 ]=],
         example = [=[
 local m = {}

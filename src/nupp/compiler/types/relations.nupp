@@ -15,6 +15,7 @@ local apiidentity = require("nupp.compiler.apiidentity")
 local T = require("nupp.compiler.types")
 local members = require("nupp.compiler.types.members")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
+local equalities = require("nupp.compiler.types.equalities")
 
 local relations = {}
 local rigidBinders: {[T.Type]: boolean} = setmetatable({}, {__mode = "k"}) as {[T.Type]: boolean}
@@ -234,6 +235,26 @@ local cache: {[Type]: {[Type]: boolean | string}} = setmetatable({}, {__mode = "
 -- declaration could have reached, and the hot path stays one table lookup.
 local generation = 0
 local cachedAt = 0
+
+local type EqualityScope = {
+    groups: equalities.Groups?,
+    cache: {[Type]: {[Type]: boolean | string}},
+    generation: number
+}
+
+--- Answers derived under a clause belong to that body, never the outer cache.
+function relations.assume(groups: equalities.Groups): EqualityScope
+    const scope: EqualityScope = {groups = equalities.setCurrent(groups), cache = cache, generation = cachedAt}
+    cache = setmetatable({}, {__mode = "k"})
+    cachedAt = generation
+
+    return scope
+end
+
+function relations.restore(scope: EqualityScope): nil
+    equalities.setCurrent(scope.groups)
+    cache, cachedAt = scope.cache, scope.generation
+end
 
 local isA: function(a: Type, b: Type): (boolean, string?)
 
@@ -1542,8 +1563,8 @@ local function check(a: Type, b: Type): boolean, string?
     end
     if atag == "projection" then
         local associated = require("nupp.compiler.types.associated")
-        local found = associated.lookup((a as T.Projection).of, (a as T.Projection).name)
-        if found.bound and isA(found.bound, b) then
+        local bound = associated.effectiveBound(a as T.Projection)
+        if bound and isA(bound, b) then
             return true
         end
 
@@ -1950,8 +1971,27 @@ local function check(a: Type, b: Type): boolean, string?
                     return false, ("type argument %s does not satisfy %s"):format(T.tostring(actual), T.tostring(bound))
                 end
             end
-            local concrete = generic.instantiateFunction(a, map)
+            local concrete, problem = generic.instantiateFunction(a, map)
+            if problem ~= nil then
+                return false, problem
+            end
             return isA(concrete, b)
+        end
+        if a.equalities ~= nil or b.equalities ~= nil then
+            const generic = require("nupp.compiler.types.generics")
+            const groups, conflict = equalities.extend(equalities.current(), b.equalities or {})
+            if conflict ~= nil then
+                return fail(a, b)
+            end
+            const scope = relations.assume(groups)
+            const problem = generic.typeEqualityFailure(a.equalities)
+            local ok, why = false, problem
+            if problem == nil then
+                ok, why = isA(T.funcWith(a, {equalities = false}), T.funcWith(b, {equalities = false}))
+            end
+            relations.restore(scope)
+
+            return ok, why
         end
         -- A computed parameter tail is a parameter list as soon as its type reduces,
         -- so both sides expand before anything is counted or compared. Left as a tail
