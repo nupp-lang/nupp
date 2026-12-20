@@ -45,3 +45,7 @@ reject '{}' '{}' 'classify concluded "absent"'
 reject '{"classify":{"result":"skipped"}}' '{}' 'classify concluded "skipped"'
 reject '{"classify":{"result":"success"}}' '' 'no classifier selection was reported'
 reject '{"classify":{"result":"success"}}' '{"linux-integration":true}' 'concluded "absent"'
+
+# Both hosted and local validation run this file. Exercise the handoff
+# whose ready output decides whether the hosted build has to run.
+bash "$scripts/test-route-mini-compiler.sh"
