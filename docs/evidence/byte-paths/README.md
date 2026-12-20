@@ -130,3 +130,38 @@ The 32-poll and 256-poll controls had identical allocation counts.
 The [gzip output comparison](codec-output.md) measures reused spans against a
 fresh destination lease per read at 2 KiB and 16 KiB. The codec transfer keeps
 its reusable workspace.
+
+## Destination bounds and retained storage
+
+The reader commits only the count it receives from the provider. A failed
+read drops its lease. A closed pipe or TCP peer at EOF commits zero. Successful
+short reads leave the destination's unread bytes outside the committed range
+untouched. The direct core calls accept only a live writable byte allocation
+or a view of an active lease. The host borrows its address for one synchronous
+call. A foreign pointer uses the checked string-copy path.
+
+| Endpoint | Storage kept while the reader or transfer is live | Destination route |
+| --- | --- | --- |
+| File | The view anchors the file and shares its cursor. Lua's file keeps unread text for mixed format reads. The native asynchronous read owns worker storage until completion, including after cancellation. | Keep both string boundaries. The Lua file view preserves buffered text, and the worker can finish after the calling task releases its destination. The native provider copies the landed bytes in one bounded operation. [File view](../../../src/io/internal/fileviews.nupp), [native provider](../../../src/nupp/runtime/provider/nativefiles.nupp), [reactor](../../../src/nupp/runtime/reactor.nupp). |
+| Process | The endpoint owns its child reference and any unread pending text. A waiting operation keeps its destination borrow until it returns. | The core descriptor writes straight to a managed range. Buffered pending text and frozen providers still copy. On Windows, the pipe bridge drains its own inbound storage directly into the destination. [Reader](../../../src/io/internal/process/init.nupp), [core provider](../../../src/nupp/runtime/provider/coreprocesshost.nupp), [Windows pipe](../../../native/corebridge/winpipe.c). |
+| TCP | The connection owns libuv's inbound window. The read operation holds its borrow while waiting for readiness. | The core drains the inbound window into a managed destination without creating a guest string. The frozen host still copies a string. [Reader](../../../src/nupp/io/net/init.nupp), [core provider](../../../src/nupp/runtime/provider/corenethost.nupp), [inbound buffer](../../../native/corebridge/streamio.c). |
+| HTTP | The response body owns libcurl's ring. Transfer holds only the current landed string across short writes. | Reads copy the arrived chunk. A buffer lease is acquired after progress and covers only the landed bytes. [Body reader](../../../src/nupp/runtime/provider/nativehttp.nupp). |
+| Codec | The decoder owns its source and reusable compressed-input workspace. Transfer also owns one reusable output workspace. | A codec step writes directly into its output span and clears the native pointers after the call. [Decoder](../../../src/nupp/compression.nupp), [native step](../../../src/nupp/runtime/core/compressioncodec.nupp). |
+
+Buffer readers still borrow the source, and retained span readers root their
+source storage. The endpoint changes preserve these lifetimes and the bytes
+already visible through snapshots. [In-memory readers](../../../src/nupp/io/internal/bytes.nupp).
+
+A scoped macOS ARM64 run compared verified payloads from the same candidate
+using one fresh process per route. Figures show guest heap growth for one
+transfer with collection paused.
+
+| Path | Fixture | Chunk | String KiB | Managed span KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Process | 16 KiB | 2 KiB | 41.90 | 27.16 |
+| Process | 256 KiB | 16 KiB | 549.27 | 39.65 |
+| TCP | 16 KiB | 2 KiB | 36.95 | 24.20 |
+| TCP | 256 KiB | 16 KiB | 574.45 | 65.93 |
+
+Reproduce the scoped comparison with
+`python3 bench/byte-paths/run.py build/byte-paths/direct-read.tsv --only process --only network --forks 1 --rounds 1`.

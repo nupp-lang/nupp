@@ -28,6 +28,7 @@ const guesturi = require("nupp.runtime.core.guesturi")
 const guestnet = require("nupp.runtime.core.guestnet")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const hostfiles = require("nupp.runtime.core.hostfiles")
+const storage = require("nupp.runtime.core.corestorage")
 const guesthash = require("nupp.runtime.core.guesthash")
 const servicescope = require("nupp.runtime.core.servicescope")
 
@@ -262,6 +263,11 @@ export function files(ctx: voidptr, op: uint64, a: uint64, b: uint64, c: uint64)
             local fd = hostfiles.openFile(h, s, integerOf(b))
             return ints.make(h, native.word(fd))
         elseif operation == librarylayouts.FILE_READ then
+            if not ints.isInteger(b) then
+                local target = storage.writableByteStorage(b)
+                local out = native.pointer(storage.storagebase(target))
+                return ints.make(h, native.word(hostfiles.readInto(integerOf(a), out, storage.bytelength(target))))
+            end
             return readText(ctx, integerOf(a), integerOf(b))
         elseif operation == librarylayouts.FILE_WRITE then
             -- The text's bytes from `first`, 1-based as Lua's strings count.
