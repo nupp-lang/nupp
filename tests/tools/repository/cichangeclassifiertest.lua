@@ -10,6 +10,53 @@ local test = require("assert")
 
 local M = {}
 
+local function workflowShellAvailable()
+    return package.config:sub(1, 1) ~= "\\"
+        and os.execute("command -v bash >/dev/null && command -v jq >/dev/null") == 0
+end
+
+function M.queueSweeperCancelsOnlyVerifiedObsoleteCandidates()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-prune-merge-queue-runs.sh"), 0)
+    end
+end
+
+function M.requiredRunReceiptPreservesQueueTimingAndFailedSteps()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-record-required-run.sh"), 0)
+    end
+end
+
+function M.requiredCiFailsForUnreportedOrUnsuccessfulSelectedJobs()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-required-ci.sh"), 0)
+    end
+end
+
+function M.compilerCacheKeysUseOnlyTheNearestAncestorMarkers()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-trunk-compiler-keys.sh"), 0)
+    end
+end
+
+function M.queueRestoreRequiresTheCurrentCompilerOrIdenticalProofInputs()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-restore-queue-artifact.sh"), 0)
+    end
+end
+
+function M.suiteTimingDeltasPreserveBothWindowsPlatformHistories()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-merge-suite-timings.sh"), 0)
+    end
+end
+
+function M.buildTraceSummariesPreserveTimingsAndOmitRunnerDetails()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-summarize-build-trace.sh"), 0)
+    end
+end
+
 local function classifier()
     return dofile(".github/scripts/classify-changes.lua")
 end
@@ -677,11 +724,23 @@ function M.workLoopStatusWorkflowsDoNotBuildTheCompiler()
         ".github/workflows/minimal.yml",
         ".github/workflows/lens-gate.yml",
         ".github/workflows/spec-status.yml",
-        ".github/scripts/test-lens-gate.py",
+        ".github/scripts/test-lens-gate.lua",
     }) do
         local selection = classifier().classify({path})
         test(selection.surfaces.automation)
         test(next(selection.jobs) == nil, path .. " selects no compiler job")
+    end
+end
+
+function M.theLensGateHasExactlyTheMergeGroupTrigger()
+    local validator = dofile(".github/scripts/test-lens-gate.lua")
+    local file = assert(io.open(".github/workflows/lens-gate.yml", "rb"))
+    local text = file:read("*a")
+    file:close()
+    test(validator.mergeGroupOnly(text))
+    test(not validator.mergeGroupOnly("name: x\non:\n  merge_group:\n  pull_request:\njobs:\n"))
+    for _, key in ipairs({"on", '"on"', "'on'", "true"}) do
+        test(not validator.mergeGroupOnly("on:\n  merge_group:\njobs:\n" .. key .. ": push\n"))
     end
 end
 
