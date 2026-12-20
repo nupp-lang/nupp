@@ -342,7 +342,7 @@ above.
 
 - Read the skills from a checkout of
   [mtdowling/avoozl](https://github.com/mtdowling/avoozl), under `skill/`,
-  pinned to tag `v0.7.7` (commit `a4631abec`). Don't copy them into
+  pinned to commit `4169645673b4cea9e93d491f81c6a2c4f321cd2c`. Don't copy them into
   `.agents/skills/`.
 - Every PR a session opens, a phase PR, a small PR or a red base fix,
   lands through the work loop's `land` script, which marks it ready and
@@ -365,7 +365,7 @@ above.
   first. Stages are a priority. Between specs, only a `Depends on spec:`
   bullet makes a phase wait.
 - Check a spec before you build a phase from it, as the work loop's
-  [Check the spec](https://github.com/mtdowling/avoozl/blob/v0.7.7/skill/work-loop/SKILL.md#check-the-spec)
+  [Check the spec](https://github.com/mtdowling/avoozl/blob/4169645673b4cea9e93d491f81c6a2c4f321cd2c/skill/work-loop/SKILL.md#check-the-spec)
   says.
 - `core-dev` requires every review thread to be resolved. Once the push
   that fixes a finding is up, reply on its thread and resolve it.
@@ -375,6 +375,23 @@ above.
 - The red base step counts only a failing `required-ci` on a `core-dev` push.
   A failing nightly or measurements run gets its own fix and stops no other
   work.
+
+## Avoozl settings
+
+- `INTEGRATION_MODE`: github
+- `LOCAL_VALIDATE`: scripts/validate-local
+- `LOCAL_BATCH_MAX`: 4
+
+GitHub lands the PRs while Avoozl runs in shadow. On the coordinating
+host, follow [local integration](https://github.com/mtdowling/avoozl/blob/4169645673b4cea9e93d491f81c6a2c4f321cd2c/skill/work-loop/local-integration.md#shadow-validation)
+with the merge group's exact run ID and the validator on the base.
+Compare the required jobs, cases, results and elapsed time, including
+retries and runner waits. Exclude canceled, superseded or incomplete
+runs from speed comparisons. Keep failed checks visible.
+
+Group related work before CI when possible. Keep the changes separately
+buildable and validate their union. Count each landed PR once and track
+ready-to-merge time separately from the number of tasks it completes.
 
 ## Speed
 
