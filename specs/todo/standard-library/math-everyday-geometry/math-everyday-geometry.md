@@ -391,7 +391,7 @@ report the measurements.
       - The retained Tecs camera calculation runs through the library and adapter with the same units, conventions, result lifetime and outputs as the fixture.
 - [ ] `geometry-targets` Implement and compare independent target routes (**PARALLEL**) (**PHASE**)
   - [ ] `geometry-native-aggregation` Compose geometry helpers natively
-    - [ ] `geometry-core-lowering` Inspect the current core lowering and allocation profile on measured cases.
+    - [x] `geometry-core-lowering` Inspect the current core lowering and allocation profile on measured cases.
       - A benchmark reports the managed allocations and materialized temporaries of a composed transform on the native core.
     - [ ] `geometry-borrowed-destinations` Carry borrowed destinations and fixed-layout intermediates through `@aot` helpers
       - A composed `@aot` transform that calls geometry destination forms checks and runs on the native core. Each case the subset still refuses is listed with its diagnostic code, and the compiler is extended only for a refusal a measured case shows.
