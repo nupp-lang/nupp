@@ -17,16 +17,13 @@ local members = require("nupp.compiler.types.members")
 local consteval = require("nupp.compiler.types.consteval")
 local narrowing = require("nupp.compiler.types.narrowing")
 
+local generics = {}
+
 --- A type, as nupp.compiler.types builds them.
 local type Type = T.Type
 
 --- What a binder stands for, per instantiation.
 local type Bindings = {[any]: any}
-
--- Substitution and inference call each other across the declaration walk.
-local rebindType: function(t: Type, map: Bindings): Type
-local instantiateApplication: function(n: T.Nominal, map: Bindings): T.Nominal
-local unifyType: function(param: Type, arg: Type, map: Bindings, typeArgument: boolean?): nil
 
 ----------------------------------------------------------------------------
 -- Substitution
@@ -92,7 +89,7 @@ end
 
 -- The one evaluator, and the state it runs on. Declared here because projection
 -- reduction is written above them and recurses through both.
-local normalizeWithBudget: function(t: Type, memo: any, budget: any): (Type, string?)
+local normalize: function(t: Type, memo: any, budget: any): (Type, string?)
 
 local newBudget: function(control: any): any
 
@@ -438,7 +435,7 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
         then
             return t
         end
-        return instantiateApplication(origin, applied)
+        return generics.instantiate(origin, applied)
     elseif tag == "func" then
         local paramPack = substPackWith(t.paramPack, map, unmapped)
         local retPack = substPackWith(t.retPack, map, unmapped)
@@ -615,7 +612,7 @@ reduceProjection = function(head: Type, name: string, memo: ReductionMemo, budge
         -- default is copied to every implementor, so the binder is rebound here --
         -- against the head actually being projected -- rather than where it was
         -- written. Rebinding, so the answer's other binders survive.
-        answer = rebindType(answer, {[entry.selfBinder] = head})
+        answer = generics.rebind(answer, {[entry.selfBinder] = head})
     end
     local key = head.id .. "." .. name
     if budget.active[key] then
@@ -653,7 +650,7 @@ reduceProjection = function(head: Type, name: string, memo: ReductionMemo, budge
     -- itself a projection reduces here rather than being handed back half done.
     -- Recursing through the evaluator, not through substitution: the answer may be a
     -- match, a mapped type or an indexed member, and only one traversal sees all of it.
-    local reduced, err = normalizeWithBudget(answer, memo, budget)
+    local reduced, err = normalize(answer, memo, budget)
     budget.path[#budget.path] = nil
     budget.active[key] = nil
 
@@ -665,7 +662,7 @@ end
 ----------------------------------------------------------------------------
 
 --- What normalizing produced.
-export type Normalized = {
+type generics.Normalized = {
     --- The reduced type. A projection nothing could reduce is still that projection,
     --- and one on a cycle is where the walk stopped -- never `any`.
     type: Type,
@@ -681,24 +678,37 @@ export type Normalized = {
     cycleKeys: {string}?
 }
 
+--- Reduces every projection in `t` to a fixed point.
+---
+--- Separate from substitution on purpose. Substituting a head is what makes a
+--- projection reducible, and a constructor that reduced one hop would look like this
+--- and quietly not be it. Normalizing an already normalized type returns it unchanged.
+---
+--- @param t the type to reduce
+function generics.normalize(t: Type): generics.Normalized
+    local found = generics.evaluate(t)
+
+    return {type = found.type, gradual = found.gradual, cycle = found.cycle, cycleKeys = found.cycleKeys}
+end
+
 --- What normalizing a value sequence produced.
-export type NormalizedPack = {
+type generics.NormalizedPack = {
     pack: T.Pack,
     gradual: {string},
     cycle: {string}?
 }
 
 --- `generics.normalize` for a value sequence.
-export function normalizePack(pack: T.Pack): NormalizedPack
+function generics.normalizePack(pack: T.Pack): generics.NormalizedPack
     local budget = newBudget(nil)
     local memo: ReductionMemo = {}
     local head: {Type} = {}
     for j, value in ipairs(pack.head) do
-        head[j] = (normalizeWithBudget(value, memo, budget))
+        head[j] = (normalize(value, memo, budget))
     end
     local tail = pack.tail
     if tail and tail.kind == "homogeneous" then
-        tail = {kind = "homogeneous", type = (normalizeWithBudget(tail.type, memo, budget)), mode = tail.mode}
+        tail = {kind = "homogeneous", type = (normalize(tail.type, memo, budget)), mode = tail.mode}
     end
 
     return {pack = T.pack(head, tail, pack.modes, pack.names), gradual = budget.gradual, cycle = budget.cycle,}
@@ -712,11 +722,9 @@ end
 ---
 --- @param t the type to substitute into
 --- @param map what each binder stands for
-rebindType = function(t: Type, map: Bindings): Type
+function generics.rebind(t: Type, map: Bindings): Type
     return substitutionWalk(substWith, t, map, PRESERVE)
 end
-
-export const rebind = rebindType
 
 --- Rebuilds `t` with the binders `map` names replaced, and every binder it does not
 --- name filled with `any`. This is what a call site does once inference has run: a
@@ -725,7 +733,7 @@ export const rebind = rebindType
 ---
 --- @param t the type to substitute into
 --- @param map what inference worked out
-export function materialize(t: Type, map: Bindings): Type
+function generics.materialize(t: Type, map: Bindings): Type
     return substitutionWalk(substWith, t, map, MATERIALIZE)
 end
 
@@ -788,7 +796,7 @@ local type ReductionMemoEntry = {
     error: string?
 }
 local type ReductionMemo = {[Type]: ReductionMemoEntry}
-export type ReductionControl = {
+type generics.ReductionControl = {
     cancelled: (function(): boolean)?,
     evaluateTypeFunction: (function(any, {any}): (Type | T.Pack | nil, any))?
 }
@@ -806,7 +814,7 @@ export type ReductionControl = {
 --- result rather than the bare type.
 local type ReductionBudget = {
     visits: integer,
-    control: ReductionControl?,
+    control: generics.ReductionControl?,
 
     --- Projection answers being reduced, so a cycle is met once rather than followed.
     active: {[string]: boolean},
@@ -831,7 +839,7 @@ local type ReductionBudget = {
 }
 
 --- A fresh evaluation state.
-newBudget = function(control: ReductionControl?): ReductionBudget
+newBudget = function(control: generics.ReductionControl?): ReductionBudget
     return {visits = 0, control = control, active = {}, path = {}, gradual = {},}
 end
 
@@ -847,13 +855,13 @@ local function blocked(t: Type): boolean
 end
 
 local function reduceKeyof(t: T.Neutral, memo: ReductionMemo, budget: ReductionBudget): Type, string?
-    local subject, err = normalizeWithBudget(t.subject as Type, memo, budget)
+    local subject, err = normalize(t.subject as Type, memo, budget)
     if err then
         return T.any, err
     end
     local surfaceSubject = subject
     if subject.tag == "typevar" and subject.bound then
-        surfaceSubject, err = normalizeWithBudget(subject.bound, memo, budget)
+        surfaceSubject, err = normalize(subject.bound, memo, budget)
         if err then
             return T.any, err
         end
@@ -883,11 +891,11 @@ local function reduceKeyof(t: T.Neutral, memo: ReductionMemo, budget: ReductionB
 end
 
 local function reduceMember(t: T.Neutral, memo: ReductionMemo, budget: ReductionBudget): Type, string?
-    local subject, subjectErr = normalizeWithBudget(t.subject as Type, memo, budget)
+    local subject, subjectErr = normalize(t.subject as Type, memo, budget)
     if subjectErr then
         return T.any, subjectErr
     end
-    local key, keyErr = normalizeWithBudget(t.key as Type, memo, budget)
+    local key, keyErr = normalize(t.key as Type, memo, budget)
     if keyErr then
         return T.any, keyErr
     end
@@ -931,7 +939,7 @@ local function reduceMember(t: T.Neutral, memo: ReductionMemo, budget: Reduction
 end
 
 local function reduceMapped(t: T.Neutral, memo: ReductionMemo, budget: ReductionBudget): Type, string?
-    local keysType, err = normalizeWithBudget(t.keys as Type, memo, budget)
+    local keysType, err = normalize(t.keys as Type, memo, budget)
     if err then
         return T.any, err
     end
@@ -951,7 +959,7 @@ local function reduceMapped(t: T.Neutral, memo: ReductionMemo, budget: Reduction
         local dropped = false
         if t.remap then
             local remapped = substWith(t.remap, {[t.binder] = key}, PRESERVE)
-            local reducedRemap, remapError = normalizeWithBudget(remapped, memo, budget)
+            local reducedRemap, remapError = normalize(remapped, memo, budget)
             if remapError then
                 return T.any, remapError
             end
@@ -969,7 +977,7 @@ local function reduceMapped(t: T.Neutral, memo: ReductionMemo, budget: Reduction
             end
             seen[name] = true
             local value = substWith(t.value as Type, {[t.binder] = key}, PRESERVE)
-            local reduced, valueErr = normalizeWithBudget(value, memo, budget)
+            local reduced, valueErr = normalize(value, memo, budget)
             if valueErr then
                 return T.any, valueErr
             end
@@ -1012,7 +1020,7 @@ local function reduceTemplate(t: T.Neutral, memo: ReductionMemo, budget: Reducti
                 products[j] = products[j] .. (part as string)
             end
         else
-            local reduced, err = normalizeWithBudget(part as Type, memo, budget)
+            local reduced, err = normalize(part as Type, memo, budget)
             if err then
                 return T.any, err
             end
@@ -1049,11 +1057,11 @@ end
 --- Appends a computed tuple to a fixed prefix. `{never}` is the canonical empty
 --- sequence because an array whose element type is uninhabited can contain no values.
 local function reduceTupleConcat(t: T.Neutral, memo: ReductionMemo, budget: ReductionBudget): Type, string?
-    local prefix, prefixError = normalizeWithBudget(t.subject as Type, memo, budget)
+    local prefix, prefixError = normalize(t.subject as Type, memo, budget)
     if prefixError then
         return T.any, prefixError
     end
-    local tail, tailError = normalizeWithBudget(t.key as Type, memo, budget)
+    local tail, tailError = normalize(t.key as Type, memo, budget)
     if tailError then
         return T.any, tailError
     end
@@ -1096,20 +1104,20 @@ normalizeReductionPack = function(pack, memo, budget)
     local head = {}
     for j, member in ipairs(pack.head) do
         local err
-        head[j], err = normalizeWithBudget(member, memo, budget)
+        head[j], err = normalize(member, memo, budget)
         if err then
             return pack, err
         end
     end
     local tail = pack.tail
     if tail and tail.kind == "homogeneous" then
-        local reduced, err = normalizeWithBudget(tail.type, memo, budget)
+        local reduced, err = normalize(tail.type, memo, budget)
         if err then
             return pack, err
         end
         tail = {kind = "homogeneous", type = reduced, mode = tail.mode}
     elseif tail and tail.kind == "computed" then
-        local reduced, err = normalizeWithBudget(tail.type, memo, budget)
+        local reduced, err = normalize(tail.type, memo, budget)
         if err then
             return pack, err
         end
@@ -1119,7 +1127,7 @@ normalizeReductionPack = function(pack, memo, budget)
     return T.pack(head, tail, pack.modes, pack.names)
 end
 
-normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Type, string?
+normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Type, string?
     budget.visits = budget.visits + 1
     if budget.control and budget.control.cancelled and budget.visits % 32 == 0 and budget.control.cancelled() then
         return T.any, "type reduction cancelled"
@@ -1137,7 +1145,7 @@ normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBu
         -- Beside the neutral operations rather than in a traversal of its own: an
         -- answer may be a match or a mapped type, and `T.Item.["name"]` is a neutral
         -- member over a projection. One evaluator sees both.
-        local head, headErr = normalizeWithBudget(t.of, memo, budget)
+        local head, headErr = normalize(t.of, memo, budget)
         if headErr then
             out, err = T.any, headErr
         else
@@ -1145,7 +1153,7 @@ normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBu
         end
     elseif t.tag == "typeHandle" then
         local bound
-        bound, err = normalizeWithBudget(t.bound, memo, budget)
+        bound, err = normalize(t.bound, memo, budget)
         if not err then
             out = T.typeHandle(bound)
         end
@@ -1162,7 +1170,7 @@ normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBu
             for position, argument in ipairs(t.comptimeArguments or {}) do
                 if argument.kind == "type" then
                     local reduced
-                    reduced, err = normalizeWithBudget(argument.value, memo, budget)
+                    reduced, err = normalize(argument.value, memo, budget)
                     if err then
                         break
                     end
@@ -1236,7 +1244,7 @@ normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBu
             end
         elseif t.op == "threadOf" then
             local body
-            body, err = normalizeWithBudget(t.subject as Type, memo, budget)
+            body, err = normalize(t.subject as Type, memo, budget)
             if not err then
                 if body.tag == "func" then
                     out = T.threadOf(body)
@@ -1268,7 +1276,7 @@ normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBu
     elseif t.tag == "union" or t.tag == "intersection" then
         local parts = {}
         for j, member in ipairs(t.members) do
-            parts[j], err = normalizeWithBudget(member, memo, budget)
+            parts[j], err = normalize(member, memo, budget)
             if err then
                 break
             end
@@ -1278,23 +1286,23 @@ normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBu
         end
     elseif t.tag == "array" then
         local elem
-        elem, err = normalizeWithBudget(t.elem, memo, budget)
+        elem, err = normalize(t.elem, memo, budget)
         if not err then
             out = T.array(elem)
         end
     elseif t.tag == "map" then
         local readKey, readValue, writeKey, writeValue = nil, nil, nil, nil
         if t.readable then
-            readKey, err = normalizeWithBudget(t.key, memo, budget)
+            readKey, err = normalize(t.key, memo, budget)
         end
         if not err and t.readable then
-            readValue, err = normalizeWithBudget(t.value, memo, budget)
+            readValue, err = normalize(t.value, memo, budget)
         end
         if not err and t.writeKey then
-            writeKey, err = normalizeWithBudget(t.writeKey, memo, budget)
+            writeKey, err = normalize(t.writeKey, memo, budget)
         end
         if not err and t.writeValue then
-            writeValue, err = normalizeWithBudget(t.writeValue, memo, budget)
+            writeValue, err = normalize(t.writeValue, memo, budget)
         end
         if not err then
             out = T.indexer(readKey, readValue, writeKey, writeValue)
@@ -1302,7 +1310,7 @@ normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBu
     elseif t.tag == "tuple" then
         local elems = {}
         for j, elem in ipairs(t.elems) do
-            elems[j], err = normalizeWithBudget(elem, memo, budget)
+            elems[j], err = normalize(elem, memo, budget)
             if err then
                 break
             end
@@ -1312,13 +1320,13 @@ normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBu
         end
     elseif t.tag == "ptr" then
         local elem
-        elem, err = normalizeWithBudget(t.elem, memo, budget)
+        elem, err = normalize(t.elem, memo, budget)
         if not err then
             out = T.ptr(elem)
         end
     elseif t.tag == "carray" then
         local elem
-        elem, err = normalizeWithBudget(t.elem, memo, budget)
+        elem, err = normalize(t.elem, memo, budget)
         local count, term = t.count, t.countTerm
         if not err and term then
             term, err = consteval.reduce(term)
@@ -1335,13 +1343,13 @@ normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBu
         end
     elseif t.tag == "const" then
         local inner
-        inner, err = normalizeWithBudget(t.inner, memo, budget)
+        inner, err = normalize(t.inner, memo, budget)
         if not err then
             out = T.constOf(inner)
         end
     elseif t.tag == "affine" or t.tag == "borrowed" or t.tag == "pinned" or t.tag == "selfcontained" then
         local inner
-        inner, err = normalizeWithBudget(t.inner, memo, budget)
+        inner, err = normalize(t.inner, memo, budget)
         if not err then
             if t.tag == "affine" then
                 out = T.affine(inner, t.cleanups, t.transferOnly)
@@ -1355,19 +1363,19 @@ normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBu
         end
     elseif t.tag == "ctype" then
         local inner
-        inner, err = normalizeWithBudget(t.of, memo, budget)
+        inner, err = normalize(t.of, memo, budget)
         if not err then
             out = T.ctype(inner)
         end
     elseif t.tag == "metatable" then
         local inner
-        inner, err = normalizeWithBudget(t.of, memo, budget)
+        inner, err = normalize(t.of, memo, budget)
         if not err then
             out = T.metatable(inner)
         end
     elseif t.tag == "typeobject" then
         local inner
-        inner, err = normalizeWithBudget(t.of, memo, budget)
+        inner, err = normalize(t.of, memo, budget)
         if not err then
             out = T.typeObject(inner)
         end
@@ -1382,7 +1390,7 @@ normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBu
         local changed = paramPack ~= t.paramPack or retPack ~= t.retPack
         local varargType = t.varargType
         if varargType then
-            local reduced, varargErr = normalizeWithBudget(varargType, memo, budget)
+            local reduced, varargErr = normalize(varargType, memo, budget)
             err = err or varargErr
             changed = changed or reduced ~= varargType
             varargType = reduced
@@ -1391,7 +1399,7 @@ normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBu
         if bounds then
             local reducedBounds: {Type} = {}
             for j, bound in ipairs(bounds) do
-                local reduced, boundErr = normalizeWithBudget(bound, memo, budget)
+                local reduced, boundErr = normalize(bound, memo, budget)
                 err = err or boundErr
                 reducedBounds[j] = reduced
                 changed = changed or reduced ~= bound
@@ -1428,10 +1436,10 @@ normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBu
         for j, field in ipairs(t.fields) do
             local read, write = nil, nil
             if field.read then
-                read, err = normalizeWithBudget(field.read, memo, budget)
+                read, err = normalize(field.read, memo, budget)
             end
             if not err and field.write then
-                write, err = normalizeWithBudget(field.write, memo, budget)
+                write, err = normalize(field.write, memo, budget)
             end
             fields[j] = {name = field.name, read = read, write = write}
             if err then
@@ -1440,16 +1448,16 @@ normalizeWithBudget = function(t: Type, memo: ReductionMemo, budget: ReductionBu
         end
         local readKey, readValue, writeKey, writeValue = t.indexReadKey, t.indexReadValue, t.indexWriteKey, t.indexWriteValue
         if not err and readKey then
-            readKey, err = normalizeWithBudget(readKey, memo, budget)
+            readKey, err = normalize(readKey, memo, budget)
         end
         if not err and readValue then
-            readValue, err = normalizeWithBudget(readValue, memo, budget)
+            readValue, err = normalize(readValue, memo, budget)
         end
         if not err and writeKey then
-            writeKey, err = normalizeWithBudget(writeKey, memo, budget)
+            writeKey, err = normalize(writeKey, memo, budget)
         end
         if not err and writeValue then
-            writeValue, err = normalizeWithBudget(writeValue, memo, budget)
+            writeValue, err = normalize(writeValue, memo, budget)
         end
         if not err then
             out = T.shape(
@@ -1481,7 +1489,7 @@ end
 --- The observations have to come from the same evaluation as the type. A projection
 --- erased to `any` and then consumed by a neutral operation is still an erasure, and a
 --- caller handed only the reduced type could not know it happened.
-export type Evaluated = {
+type generics.Evaluated = {
     type: Type,
     error: string?,
     gradual: {string},
@@ -1494,14 +1502,14 @@ export type Evaluated = {
 --- A pack is the authoritative sequence at a call, so it is evaluated once, as a pack,
 --- and its observations come back with it. Evaluating the scalar views instead and
 --- then taking the pack's heads would discard whatever the tail said.
-export type EvaluatedPack = {
+type generics.EvaluatedPack = {
     pack: T.Pack,
     error: string?,
     gradual: {string},
     cycle: {string}?
 }
 
-export function evaluatePack(pack: T.Pack, control: ReductionControl?): EvaluatedPack
+function generics.evaluatePack(pack: T.Pack, control: generics.ReductionControl?): generics.EvaluatedPack
     local budget = newBudget(control)
     local reduced, err = normalizeReductionPack(pack, {}, budget)
 
@@ -1513,31 +1521,23 @@ end
 --- @param t the type to reduce
 --- @param map what each binder stands for, when rebinding first
 --- @param control cancellation for the neutral half
-export function evaluate(t: Type, map: Bindings?, control: ReductionControl?): Evaluated
+function generics.evaluate(t: Type, map: Bindings?, control: generics.ReductionControl?): generics.Evaluated
     local budget = newBudget(control)
-    local rebound = map and rebindType(t, map) or t
-    local reduced, err = normalizeWithBudget(rebound, {}, budget)
+    local rebound = map and generics.rebind(t, map) or t
+    local reduced, err = normalize(rebound, {}, budget)
 
     return {type = reduced, error = err, gradual = budget.gradual, cycle = budget.cycle, cycleKeys = budget.cycleKeys,}
 end
 
---- Reduces every projection in `t` to a fixed point.
----
---- Separate from substitution on purpose. Substituting a head is what makes a
---- projection reducible, and a constructor that reduced one hop would look like this
---- and quietly not be it. Normalizing an already normalized type returns it unchanged.
----
---- @param t the type to reduce
-export function normalize(t: Type): Normalized
-    local found = evaluate(t)
+function generics.reduce(
+    t: Type,
+    map: Bindings?,
+    memo: ReductionMemo?,
+    control: generics.ReductionControl?
+): Type, string?
+    local rebound = generics.rebind(t, map or {})
 
-    return {type = found.type, gradual = found.gradual, cycle = found.cycle, cycleKeys = found.cycleKeys}
-end
-
-export function reduce(t: Type, map: Bindings?, memo: ReductionMemo?, control: ReductionControl?): Type, string?
-    local rebound = rebindType(t, map or {})
-
-    return normalizeWithBudget(rebound, memo or {}, newBudget(control))
+    return normalize(rebound, memo or {}, newBudget(control))
 end
 
 ----------------------------------------------------------------------------
@@ -1545,7 +1545,7 @@ end
 ----------------------------------------------------------------------------
 
 --- `generics.materialize` for a value sequence.
-export function materializePack(pack: T.Pack, map: Bindings): T.Pack
+function generics.materializePack(pack: T.Pack, map: Bindings): T.Pack
     return substitutionWalk(substPackWith, pack, map, MATERIALIZE)
 end
 
@@ -1585,7 +1585,7 @@ local function packHasComputed(pack: T.Pack): boolean
     return false
 end
 
-export function expandComputedPack(pack: T.Pack, control: ReductionControl?): T.Pack, string?
+function generics.expandComputedPack(pack: T.Pack, control: generics.ReductionControl?): T.Pack, string?
     -- A pack answering one of several arms expands each arm: an iterator declared to
     -- yield a pattern's captures or nothing keeps its computed captures in one arm,
     -- and a reader asking what slot one holds needs the arm expanded before the
@@ -1593,7 +1593,7 @@ export function expandComputedPack(pack: T.Pack, control: ReductionControl?): T.
     if pack.alternatives then
         local arms, changed = {}, false
         for j, arm in ipairs(pack.alternatives) do
-            local expanded, armError = expandComputedPack(arm, control)
+            local expanded, armError = generics.expandComputedPack(arm, control)
             if armError then
                 return pack, armError
             end
@@ -1607,7 +1607,7 @@ export function expandComputedPack(pack: T.Pack, control: ReductionControl?): T.
     if not tail or tail.kind ~= "computed" then
         return pack
     end
-    local computed, reductionError = reduce(tail.type, nil, nil, control)
+    local computed, reductionError = generics.reduce(tail.type, nil, nil, control)
     if reductionError then
         return pack, "unpackof could not reduce its type: " .. reductionError
     end
@@ -1654,8 +1654,8 @@ end
 --- from here, and `...: unpackof F(T)` names one as much as a written type does. A
 --- tail that cannot reduce yet leaves the fixed head alone, which is what a
 --- signature still holding a binder already meant.
-export function expectedParameters(t: T.Func, control: ReductionControl?): {Type}
-    local expanded, problem = expandComputedPack(t.paramPack, control)
+function generics.expectedParameters(t: T.Func, control: generics.ReductionControl?): {Type}
+    local expanded, problem = generics.expandComputedPack(t.paramPack, control)
     if problem then
         return t.params
     end
@@ -1668,8 +1668,8 @@ end
 --- mode adopts the one here, which is how a slot typed `function(borrows event: E)`
 --- reaches a `|event| -> ...` that has nowhere to write the mode itself. A pack
 --- spells the borrowed mode differently from a parameter list, so it is mapped.
-export function expectedParameterModes(t: T.Func, control: ReductionControl?): {string}
-    local expanded, problem = expandComputedPack(t.paramPack, control)
+function generics.expectedParameterModes(t: T.Func, control: generics.ReductionControl?): {string}
+    local expanded, problem = generics.expandComputedPack(t.paramPack, control)
     local modes = problem and t.paramModes or expanded.modes
     local out = {}
     for index, mode in ipairs(modes or {}) do
@@ -1683,16 +1683,16 @@ end
 --- call will actually be made with. A signature without a computed tail comes back
 --- unchanged, and a tail that cannot reduce yet leaves the signature as it stands: the
 --- gradual fallback is the answer while a binder is still open, not a failure.
-export function expandFunctionPacks(t: T.Func, control: ReductionControl?): T.Func, string?
+function generics.expandFunctionPacks(t: T.Func, control: generics.ReductionControl?): T.Func, string?
     if not packHasComputed(t.paramPack) and not packHasComputed(t.retPack) then
         return t
     end
-    local paramPack, packError = expandComputedPack(t.paramPack, control)
+    local paramPack, packError = generics.expandComputedPack(t.paramPack, control)
     if packError then
         return t, packError
     end
     local retPack
-    retPack, packError = expandComputedPack(t.retPack, control)
+    retPack, packError = generics.expandComputedPack(t.retPack, control)
     if packError then
         return t, packError
     end
@@ -1718,8 +1718,8 @@ end
 --- Instantiates a generic function as a monomorphic callable. This is used when a
 --- universally generic function value is assigned to a concrete function type; the
 --- target signature supplies the arguments that an ordinary call would have supplied.
-export function instantiateFunction(t: T.Func, map: Bindings, control: ReductionControl?): T.Func, string?
-    local evaluated = evaluate(materialize(t, map), nil, control)
+function generics.instantiateFunction(t: T.Func, map: Bindings, control: generics.ReductionControl?): T.Func, string?
+    local evaluated = generics.evaluate(generics.materialize(t, map), nil, control)
     local concrete = evaluated.type
     if evaluated.error then
         return t, evaluated.error
@@ -1728,12 +1728,12 @@ export function instantiateFunction(t: T.Func, map: Bindings, control: Reduction
         return t
     end
 
-    local paramPack, packError = expandComputedPack(concrete.paramPack, control)
+    local paramPack, packError = generics.expandComputedPack(concrete.paramPack, control)
     if packError then
         return concrete, packError
     end
     local retPack
-    retPack, packError = expandComputedPack(concrete.retPack, control)
+    retPack, packError = generics.expandComputedPack(concrete.retPack, control)
     if packError then
         return concrete, packError
     end
@@ -1758,10 +1758,10 @@ export function instantiateFunction(t: T.Func, map: Bindings, control: Reduction
 end
 
 --- Structurally matches an actual value sequence against a declared pack.
-export function unifyPack(param: T.Pack, arg: T.Pack, map: Bindings, preserveOwnership: boolean?): nil
+function generics.unifyPack(param: T.Pack, arg: T.Pack, map: Bindings, preserveOwnership: boolean?): nil
     if param.alternatives then
         for _, arm in ipairs(param.alternatives) do
-            unifyPack(arm, arg, map, preserveOwnership)
+            generics.unifyPack(arm, arg, map, preserveOwnership)
         end
         return
     end
@@ -1771,7 +1771,7 @@ export function unifyPack(param: T.Pack, arg: T.Pack, map: Bindings, preserveOwn
             -- An explicit nil is evidence for a binder; an omitted optional argument
             -- is not. The latter must leave result-only defaults free to choose their
             -- declared gradual fallback.
-            unifyType(expected, actual, map, preserveOwnership)
+            generics.unify(expected, actual, map, preserveOwnership)
         end
     end
     local tail = param.tail
@@ -1788,17 +1788,17 @@ export function unifyPack(param: T.Pack, arg: T.Pack, map: Bindings, preserveOwn
         local prior = map[tail.var]
         if prior then
             for j, value in ipairs(remaining.head) do
-                unifyType(T.packAt(prior, j) or T.nil_, value, map, preserveOwnership)
+                generics.unify(T.packAt(prior, j) or T.nil_, value, map, preserveOwnership)
             end
         else
             map[tail.var] = remaining
         end
     elseif tail.kind == "homogeneous" then
         for j = #param.head + 1, #arg.head do
-            unifyType(tail.type, arg.head[j], map, preserveOwnership)
+            generics.unify(tail.type, arg.head[j], map, preserveOwnership)
         end
         if arg.tail and arg.tail.kind == "homogeneous" then
-            unifyType(tail.type, arg.tail.type, map, preserveOwnership)
+            generics.unify(tail.type, arg.tail.type, map, preserveOwnership)
         end
     end
 end
@@ -2122,7 +2122,7 @@ end
 ---
 --- @param n the generic declaration, whose parameters are already set
 --- @param map what each binder stands for
-export function reserveInstantiation(n: T.Nominal, map: Bindings): T.Nominal
+function generics.reserveInstantiation(n: T.Nominal, map: Bindings): T.Nominal
     local key = instantiationKey(n, map)
     local cached = instantiations[key]
     if cached then
@@ -2141,7 +2141,7 @@ local instantiateNominal: function(n: T.Nominal, map: Bindings): T.Nominal
 ---
 --- @param n the generic declaration
 --- @param map what each binder stands for
-instantiateApplication = function(n: T.Nominal, map: Bindings): T.Nominal
+function generics.instantiate(n: T.Nominal, map: Bindings): T.Nominal
     local inst
     if refreshingInstantiations == nil then
         inst = substitutionWalk(instantiateNominal, n, map, PRESERVE)
@@ -2155,8 +2155,6 @@ instantiateApplication = function(n: T.Nominal, map: Bindings): T.Nominal
 
     return inst
 end
-
-export const instantiate = instantiateApplication
 
 instantiateNominal = function(n: T.Nominal, map: Bindings): T.Nominal
     local key = instantiationKey(n, map)
@@ -2257,7 +2255,7 @@ instantiateNominal = function(n: T.Nominal, map: Bindings): T.Nominal
                 j
             ] = T.AssociatedRequirement(
                 name = requirement.name,
-                bound = requirement.bound and rebindType(requirement.bound, complete) or nil,
+                bound = requirement.bound and generics.rebind(requirement.bound, complete) or nil,
                 selfBinder = requirement.selfBinder,
                 definition = requirement.definition
             )
@@ -2272,7 +2270,7 @@ instantiateNominal = function(n: T.Nominal, map: Bindings): T.Nominal
             inst.associatedAnswers[
                 name
             ] = T.AssociatedAnswer(
-                type = rebindType(entry.type, complete),
+                type = generics.rebind(entry.type, complete),
                 selfBinder = entry.selfBinder,
                 kind = entry.kind,
                 definition = entry.definition
@@ -2373,7 +2371,7 @@ end
 --- declared when it was made, so what it offered depended on whether anything
 --- applied the declaration again, and a declaration restored from its
 --- interface, whose applications are all made whole, differed from one checked.
-export function completeDeclaration(n: T.Nominal): nil
+function generics.completeDeclaration(n: T.Nominal): nil
     local made = applicationsOf[n]
     if made == nil then
         return
@@ -2382,7 +2380,7 @@ export function completeDeclaration(n: T.Nominal): nil
         function(): nil
             for _, application in ipairs(made) do
                 pendingInstantiations[application.instance] = true
-                instantiateApplication(n, application.map)
+                generics.instantiate(n, application.map)
             end
         end,
         nil,
@@ -2396,14 +2394,14 @@ end
 ---
 --- @raises string when instantiating an application raises, after restoring the
 --- refresh walk it was part of
-export function completeInstantiations(applications: {{
+function generics.completeInstantiations(applications: {{
     origin: T.Nominal,
     map: Bindings
 }}): nil
     substitutionWalk(
         function(): nil
             for _, application in ipairs(applications) do
-                instantiateApplication(application.origin, application.map)
+                generics.instantiate(application.origin, application.map)
             end
         end,
         nil,
@@ -2532,14 +2530,14 @@ function collectPackBinders(pack: T.Pack, out: {[any]: boolean}): nil
 end
 
 --- Every binder a pack reaches, head and tail.
-export function bindersInPack(pack: T.Pack): {[any]: boolean}
+function generics.bindersInPack(pack: T.Pack): {[any]: boolean}
     local out: {[any]: boolean} = {}
     collectPackBinders(pack, out)
 
     return out
 end
 
-export function wasGradual(map: Bindings, binder: any): boolean
+function generics.wasGradual(map: Bindings, binder: any): boolean
     local gradual = gradualBindings[map]
 
     return gradual ~= nil and gradual[binder] == true
@@ -2552,7 +2550,7 @@ end
 --- not already answer. Without this the result unification widens an argument-bound
 --- binder into a union with whatever the destination wanted, which is a different
 --- specialization than the arguments asked for.
-export function fixBound(map: Bindings, also: {[any]: boolean}?): {[any]: boolean}
+function generics.fixBound(map: Bindings, also: {[any]: boolean}?): {[any]: boolean}
     local fixed = fixedFor(map)
     local added: {[any]: boolean} = {}
     for binder in pairs(map) do
@@ -2575,7 +2573,7 @@ end
 --- it was for. A binder a parameter mentions is bound by its argument, and a callable
 --- argument binds it from its body -- after the destination has been consulted, so the
 --- freeze must not still be in force by then.
-export function unfix(map: Bindings, added: {[any]: boolean}): nil
+function generics.unfix(map: Bindings, added: {[any]: boolean}): nil
     local fixed = fixedFor(map)
     for binder in pairs(added) do
         fixed[binder] = nil
@@ -2584,11 +2582,11 @@ end
 
 local function unifyInvariant(param: Type, arg: Type, map: Bindings)
     if constDepth > 0 then
-        unifyType(param, arg, map)
+        generics.unify(param, arg, map)
         return
     end
     invariantDepth = invariantDepth + 1
-    unifyType(param, arg, map)
+    generics.unify(param, arg, map)
     invariantDepth = invariantDepth - 1
 end
 
@@ -2654,7 +2652,7 @@ local function tableGradualToward(param: Type): boolean
         or tag == "nominal"
 end
 
-unifyType = function(param: Type, arg: Type, map: Bindings, typeArgument: boolean?): nil
+function generics.unify(param: Type, arg: Type, map: Bindings, typeArgument: boolean?): nil
     local originalArg = arg
     param, arg = T.unwrapOwnership(param), T.unwrapOwnership(arg)
     if typeArgument and param.tag == "typevar" then
@@ -2727,13 +2725,13 @@ unifyType = function(param: Type, arg: Type, map: Bindings, typeArgument: boolea
         -- receiver it describes is what binds T -- and what the bound is then checked
         -- against.
         if arg.tag == "metatable" then
-            unifyType(param.of, arg.of, map)
+            generics.unify(param.of, arg.of, map)
         elseif arg.tag == "typeobject" then
-            unifyType(param.of, arg.of, map)
+            generics.unify(param.of, arg.of, map)
         end
     elseif tag == "typeobject" then
         if arg.tag == "typeobject" then
-            unifyType(param.of, arg.of, map)
+            generics.unify(param.of, arg.of, map)
         end
     elseif tag == "map" then
         if arg.tag == "map" then
@@ -2767,8 +2765,8 @@ unifyType = function(param: Type, arg: Type, map: Bindings, typeArgument: boolea
                 end
             end
             if key and value then
-                unifyType(param.key, key, map)
-                unifyType(param.value, value, map)
+                generics.unify(param.key, key, map)
+                generics.unify(param.value, value, map)
             end
         end
     elseif tag == "union" then
@@ -2791,16 +2789,16 @@ unifyType = function(param: Type, arg: Type, map: Bindings, typeArgument: boolea
             for _, r in ipairs(rest) do
                 residue = narrowing.subtract(residue, r)
             end
-            unifyType(tv, residue, map, typeArgument)
+            generics.unify(tv, residue, map, typeArgument)
         end
         for _, r in ipairs(rest) do
-            unifyType(r, typeArgument and originalArg or arg, map, typeArgument)
+            generics.unify(r, typeArgument and originalArg or arg, map, typeArgument)
         end
     elseif tag == "intersection" then
         -- Every conjunct constrains the same runtime argument. In particular this lets
         -- `T & Bound` infer T while compatibility proves the other contracts.
         for _, member in ipairs(param.members) do
-            unifyType(member, typeArgument and originalArg or arg, map, typeArgument)
+            generics.unify(member, typeArgument and originalArg or arg, map, typeArgument)
         end
     elseif tag == "shape" then
         local staticOwner = arg.tag == "metatable" and arg.of and arg.of.tag == "nominal" and arg.of or nil
@@ -2815,19 +2813,19 @@ unifyType = function(param: Type, arg: Type, map: Bindings, typeArgument: boolea
                 local read = reads and reads[f.name]
                 local write = writes and writes[f.name]
                 if f.read and read then
-                    unifyType(f.read, read, map)
+                    generics.unify(f.read, read, map)
                 end
                 if f.write and write then
-                    unifyType(f.write, write, map)
+                    generics.unify(f.write, write, map)
                 end
             end
         end
     elseif tag == "func" then
         if arg.tag == "func" then
             contravariantDepth = contravariantDepth + 1
-            unifyPack(param.paramPack, arg.paramPack, map)
+            generics.unifyPack(param.paramPack, arg.paramPack, map)
             contravariantDepth = contravariantDepth - 1
-            unifyPack(param.retPack, arg.retPack, map, true)
+            generics.unifyPack(param.retPack, arg.retPack, map, true)
         end
     elseif tag == "nominal" then
         if arg.tag == "nominal" then
@@ -2864,13 +2862,13 @@ unifyType = function(param: Type, arg: Type, map: Bindings, typeArgument: boolea
                 for j, p in ipairs(param.typeArgs or {}) do
                     local a = nominalArg and nominalArg.typeArgs and nominalArg.typeArgs[j]
                     if a then
-                        unifyType(p, a, map, true)
+                        generics.unify(p, a, map, true)
                     end
                 end
                 for j, p in ipairs(param.packArgs or {}) do
                     local a = nominalArg and nominalArg.packArgs and nominalArg.packArgs[j]
                     if a then
-                        unifyPack(p, a, map)
+                        generics.unifyPack(p, a, map)
                     end
                 end
                 for j, p in ipairs(param.constArgs or {}) do
@@ -2883,28 +2881,26 @@ unifyType = function(param: Type, arg: Type, map: Bindings, typeArgument: boolea
         end
     elseif tag == "ptr" then
         if arg.tag == "ptr" then
-            unifyType(param.elem, arg.elem, map)
+            generics.unify(param.elem, arg.elem, map)
         end
     elseif tag == "carray" then
         if arg.tag == "carray" then
-            unifyType(param.elem, arg.elem, map)
+            generics.unify(param.elem, arg.elem, map)
         end
     elseif tag == "ctype" then
         if arg.tag == "ctype" then
-            unifyType(param.of, arg.of, map)
+            generics.unify(param.of, arg.of, map)
         end
     elseif tag == "const" then
         constDepth = constDepth + 1
         if arg.tag == "const" then
-            unifyType(param.inner, arg.inner, map)
+            generics.unify(param.inner, arg.inner, map)
         else
-            unifyType(param.inner, arg, map)
+            generics.unify(param.inner, arg, map)
         end
         constDepth = constDepth - 1
     end
 end
-
-export const unify = unifyType
 
 ----------------------------------------------------------------------------
 -- Self and receivers
@@ -2947,7 +2943,7 @@ end
 ---
 --- @param n the declaration
 --- @return what one of its own values is typed as
-export function ownInstance(n: T.Nominal): T.Nominal
+function generics.ownInstance(n: T.Nominal): T.Nominal
     if n.typeArgs or not (n.typeParams and #n.typeParams > 0) then
         return n
     end
@@ -2956,7 +2952,7 @@ export function ownInstance(n: T.Nominal): T.Nominal
         map[binder] = binder
     end
 
-    return instantiateApplication(n, map)
+    return generics.instantiate(n, map)
 end
 
 --- A member's type as the receiver reaching it sees it: `self` inside a declaration
@@ -2966,7 +2962,7 @@ end
 --- @param owner the declaration the member belongs to
 --- @param ft the member's type
 --- @param receiver what `self` stands for here, `owner` by default
-export function specializeSelf(owner: Type?, ft: Type, receiver: Type?): Type
+function generics.specializeSelf(owner: Type?, ft: Type, receiver: Type?): Type
     local binder = owner and owner.tag == "nominal" and (owner as T.Nominal).selfType or nil
     if not binder then
         -- No binder, nothing to rebind. An intersection took the long way here: it
@@ -2985,7 +2981,7 @@ export function specializeSelf(owner: Type?, ft: Type, receiver: Type?): Type
     if ft.tag == "intersection" then
         local members = {}
         for j, member in ipairs((ft as T.Intersection).members) do
-            members[j] = specializeSelf(owner, member, receiver)
+            members[j] = generics.specializeSelf(owner, member, receiver)
         end
         out = T.intersection(members)
     else
@@ -2993,7 +2989,7 @@ export function specializeSelf(owner: Type?, ft: Type, receiver: Type?): Type
         -- method's own parameters have to survive it. The materializing form replaced
         -- each with `any`, so a generic method stopped inferring and its result fit
         -- wherever it was put.
-        out = rebindType(ft, {[binder as Type] = target})
+        out = generics.rebind(ft, {[binder as Type] = target})
     end
     selfMemo(binder as Type, target)[ft] = out
 
@@ -3002,19 +2998,19 @@ end
 
 --- Binds generic parameters reached through a method's receiver while preserving all
 --- binders that later explicit arguments still need to infer.
-export function specializeReceiver(ft: Type, receiver: Type): Type
+function generics.specializeReceiver(ft: Type, receiver: Type): Type
     if ft.tag == "intersection" then
         local members = {}
         for j, member in ipairs(ft.members) do
-            members[j] = specializeReceiver(member, receiver)
+            members[j] = generics.specializeReceiver(member, receiver)
         end
         return T.intersection(members)
     end
     if ft.tag == "func" and #ft.params >= 1 and T.hasTypevar(ft) then
         local receiverBindings = {}
-        unifyType(ft.params[1], receiver, receiverBindings)
+        generics.unify(ft.params[1], receiver, receiverBindings)
         if next(receiverBindings) then
-            return rebindType(ft, receiverBindings)
+            return generics.rebind(ft, receiverBindings)
         end
     end
 
@@ -3026,11 +3022,11 @@ end
 --- parameter.
 ---
 --- @param ft the method's type
-export function dropSelf(ft: Type): Type
+function generics.dropSelf(ft: Type): Type
     if ft.tag == "intersection" then
         local members = {}
         for j, member in ipairs(ft.members) do
-            members[j] = dropSelf(member)
+            members[j] = generics.dropSelf(member)
         end
         return T.intersection(members)
     end
@@ -3089,11 +3085,11 @@ end
 --- @param ft the function's type
 --- @param selfType what the receiver is
 --- @param selfMode the receiver's ownership mode, "plain" by default
-export function addSelf(ft: Type, selfType: Type, selfMode: string?): Type
+function generics.addSelf(ft: Type, selfType: Type, selfMode: string?): Type
     if ft.tag == "intersection" then
         local members = {}
         for j, member in ipairs(ft.members) do
-            members[j] = addSelf(member, selfType, selfMode)
+            members[j] = generics.addSelf(member, selfType, selfMode)
         end
         return T.intersection(members)
     end
@@ -3136,3 +3132,5 @@ export function addSelf(ft: Type, selfType: Type, selfMode: string?): Type
         preservesResults = next(shifted) and shifted or false,
     })
 end
+
+export = generics
