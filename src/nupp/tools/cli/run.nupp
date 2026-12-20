@@ -282,4 +282,5 @@ local record Run
     end
 end
 
-export = {commandType = Run}
+@allow("private-export-type")
+export const commandType = Run

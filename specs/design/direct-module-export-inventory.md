@@ -137,8 +137,6 @@ converting a module.
 - `src/nupp/tools/build/project.nupp` — remaining.
 - `src/nupp/tools/build/tasks.nupp` — remaining.
 - `src/nupp/tools/build/testbuild.nupp` — remaining.
-- `src/nupp/tools/cli/run.nupp` — remaining.
-- `src/nupp/tools/cli/test.nupp` — remaining.
 - `src/nupp/tools/doc/annotationapi.nupp` — remaining.
 - `src/nupp/tools/doc/annotationprose.nupp` — remaining.
 - `src/nupp/tools/doc/assets.nupp` — remaining.
