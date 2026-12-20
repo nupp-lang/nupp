@@ -29,6 +29,10 @@ block-kind corpus above stays as its own generator made it.
   full flush after 3,000.
 - `FORMAT-zeros.bin`: 1 MiB of zero bytes at level 9, about 1 KiB compressed,
   for output and expansion limits.
+- `FORMAT-limits.bin`: `input.bin` followed by zero bytes to 64 KiB. Its
+  encoded size exceeds the facade's 1 KiB ratio allowance, with fewer
+  output bytes for the differential matrix. These files were generated with
+  Node 26.7.0 and zlib 1.2.12.
 - `gzip-members.bin`: three members, the middle one empty, that decode to
   `input.bin`.
 - `gzip-header-fields.bin`: one member with every optional header field

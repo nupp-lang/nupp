@@ -464,6 +464,12 @@ function arm64.ldr_q_reg(rt: integer, rn: integer, rm: integer): integer
     return r3(0x3ce06800, rt, rn, rm)
 end
 
+-- LDP Qt, Qt2, [Xn, #offset]: adjacent vectors at a signed offset.
+function arm64.ldp_q(rt: integer, rt2: integer, rn: integer, offset: integer): integer
+    assert(rt ~= rt2, "ARM64: pair load registers overlap")
+    return pair(0xad400000, 16, rt, rt2, rn, offset, 0)
+end
+
 -- MOVI Vd.2D, #0: every bit clear.
 function arm64.movi_zero(rd: integer): integer
     return 0x6f00e400 | reg(rd)

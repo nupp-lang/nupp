@@ -284,6 +284,14 @@
           ]
         },
         {
+          "name": "Run the Linux checked guest tier suite",
+          "platforms": ["linux"],
+          "groups": ["tier-up"],
+          "guarantees": [
+            "checked guests publish hot loops and recover interpreter state at their exit boundaries"
+          ]
+        },
+        {
           "name": "Run the Windows x64 checked guest tier",
           "platforms": ["windows"],
           "guarantees": [
@@ -308,7 +316,7 @@
           "name": "Run the compiler suite",
           "lanes": ["shared", "isolated", "shell"],
           "excludes": {
-            "groups": ["external-corpus", "windows-preflight", "measurement", "native-runtime", "awaits-core", "tree-format"]
+            "groups": ["external-corpus", "windows-preflight", "measurement", "tier-up", "native-runtime", "awaits-core", "tree-format"]
           },
           "guarantees": [
             "every suite no group-named step of this job runs, each lane dealt across shards that partition it"

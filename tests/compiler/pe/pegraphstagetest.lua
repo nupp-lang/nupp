@@ -177,6 +177,7 @@ local function composed(s, program, options, timed, entry)
         exitAt = program.exitAt,
         effects = s.effects,
         context = {[TEMPLATES] = 0},
+        machine = harness.target(s, "whole").machine,
     }
     for k, v in pairs(options or {}) do
         with[k] = v
@@ -251,6 +252,9 @@ function M.test_generated_programs_agree_with_the_interpreter()
     local generated = harness.generate(GRAPH_STAGE.seed, FULL and GRAPH_STAGE.fullCount or GRAPH_STAGE.count)
     for _, set in ipairs(GRAPH_STAGE.sets) do
         agree(s, cases.programsOf(set, generated), set.options, set.label)
+    end
+    if harness.arm64() then
+        agree(s, generated, {disabled = {vectorize = true}}, "generated programs with vectorization disabled")
     end
     local exits = {}
     for _, p in ipairs(generated) do
@@ -992,8 +996,20 @@ function M.test_sums_of_an_array_are_vectorized()
     local without = (os.getenv("NUPP_PE_WITHOUT") or ""):find("vectorize", 1, true)
     local g = composed(s, programs[#programs], {speculate = true})
     test((operations(g, "NativeVLoad") > 0) == not without, "the pass takes the loop unless it is left out")
+    if not without then
+        local arm = require("nupp.compiler.s0.arm64")
+        local pair = arm.ldp_q(1, 2, 0, 0) & 0xffc00000
+        local pairs = 0
+        for _, word in ipairs(emit(s, g).words) do
+            pairs = pairs + (word & 0xffc00000 == pair and 1 or 0)
+        end
+        test(pairs >= 2, "the native loop loads adjacent vectors in pairs")
+    end
     g = composed(s, programs[#programs], {speculate = true, disabled = {vectorize = true}})
     test(operations(g, "NativeVLoad") == 0, "left out, the pass leaves the loop scalar")
+    local scalar, report = composed(s, programs[#programs], {speculate = true, machine = graphstage.X86_64})
+    test.eq(report.passes.vectorize, nil, "the pass is skipped for x86-64")
+    test.eq(operations(scalar, "NativeVLoad"), 0, "x86-64 receives the scalar loop")
 end
 
 -- `NUPP_PE_DISASSEMBLE=1` writes the `sum` loop (or `NUPP_PE_LOOP`), speculating, as
@@ -1404,12 +1420,13 @@ function M.test_measure()
         for k in ipairs(kinds) do
             ns[k] = least(samples[k][i]) / ((w.iterations or ITERATIONS) * (w.elements or 1)) * 1e9
             -- A word summed takes a small part of a nanosecond.
-            row[#row + 1] = (w.elements and "%.3f" or "%.2f"):format(ns[k])
+            row[#row + 1] = (w.elements and "%.5f" or "%.2f"):format(ns[k])
         end
         row[#row + 1] = ("%.2f"):format(ns[1] / ns[4])
         row[#row + 1] = ("%.2f"):format(ns[1] / ns[7])
-        row[#row + 1] = ("%.2f"):format(ns[4] / ns[6])
-        row[#row + 1] = ("%.2f"):format(ns[7] / ns[8])
+        local ratioFormat = w.elements and "%.4f" or "%.2f"
+        row[#row + 1] = ratioFormat:format(ns[4] / ns[6])
+        row[#row + 1] = ratioFormat:format(ns[7] / ns[8])
         out[#out + 1] = "| " .. table.concat(row, " | ") .. " |"
     end
     local _, machine = harness.shellRun("sysctl -n machdep.cpu.brand_string; uname -sm")

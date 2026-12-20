@@ -1,0 +1,170 @@
+@!internal
+module math.geometry.internal.quaternion64
+
+const vectors = require("math.geometry.internal.vector64")
+const norm = require("math.geometry.internal.norm")
+
+--- A quaternion in (x, y, z, w) order, with w the scalar component.
+export struct Quat
+    x: float64
+    y: float64
+    z: float64
+    w: float64
+end
+
+function Quat.identityInto(exclusive out: Quat): nil
+    out.x, out.y, out.z, out.w = 0.0, 0.0, 0.0, 1.0
+end
+
+function Quat.identity(): Quat
+    return Quat(0.0, 0.0, 0.0, 1.0)
+end
+
+function Quat.tryNormalizeInto(exclusive out: Quat, borrows q: Quat): boolean
+    const ok, x, y, z, w = norm.normalize64(q.x, q.y, q.z, q.w)
+    if not ok then
+        return false
+    end
+    out.x, out.y, out.z, out.w = x, y, z, w
+
+    return true
+end
+
+--- Keeps the input sign. Zero and non-finite quaternions return nil.
+function Quat.tryNormalize(borrows q: Quat): Quat?
+    local out = Quat()
+    if not Quat.tryNormalizeInto(out, q) then
+        return nil
+    end
+
+    return out
+end
+
+--- Applies b first. Each component combines its four products left to right.
+function Quat.mulInto(exclusive out: Quat, borrows a: Quat, borrows b: Quat): nil
+
+    out.x, out.y, out.z, out.w = math.quat.mul(a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w)
+
+end
+
+function Quat.mul(borrows a: Quat, borrows b: Quat): Quat
+    local out = Quat()
+    Quat.mulInto(out, a, b)
+    return out
+end
+
+function Quat.conjugateInto(exclusive out: Quat, borrows q: Quat): nil
+    out.x, out.y, out.z, out.w = -q.x, -q.y, -q.z, q.w
+end
+
+function Quat.conjugate(borrows q: Quat): Quat
+    local out = Quat()
+    Quat.conjugateInto(out, q)
+    return out
+end
+
+--- Inverts a finite nonzero quaternion if its inverse has finite components.
+--- A failed inversion leaves the destination unchanged.
+function Quat.tryInverseInto(exclusive out: Quat, borrows q: Quat): boolean
+    const scale = norm.largest(q.x, q.y, q.z, q.w)
+    if not (scale > 0.0 and scale < math.huge) then
+        return false
+    end
+    const x = q.x / scale
+    const y = q.y / scale
+    const z = q.z / scale
+    const w = q.w / scale
+    const square = x * x + y * y + z * z + w * w
+    const ix = -x / square / scale
+    const iy = -y / square / scale
+    const iz = -z / square / scale
+    const iw = w / square / scale
+    if not (
+        math.abs(ix) < math.huge and math.abs(iy) < math.huge and math.abs(iz) < math.huge and math.abs(iw) < math.huge
+    ) then
+        return false
+    end
+    out.x, out.y, out.z, out.w = ix, iy, iz, iw
+
+    return true
+end
+
+function Quat.tryInverse(borrows q: Quat): Quat?
+    local out = Quat()
+    if not Quat.tryInverseInto(out, q) then
+        return nil
+    end
+
+    return out
+end
+
+--- Builds the rotation of angle radians about a unit axis.
+function Quat.axisAngleInto(exclusive out: Quat, borrows axis: vectors.Vec3, angle: number): nil
+    const half = angle * 0.5
+    const sine = math.sin(half)
+    out.x, out.y, out.z, out.w = axis.x * sine, axis.y * sine, axis.z * sine, math.cos(half)
+end
+
+function Quat.axisAngle(borrows axis: vectors.Vec3, angle: number): Quat
+    local out = Quat()
+    Quat.axisAngleInto(out, axis, angle)
+    return out
+end
+
+--- Writes the axis of a unit quaternion and returns the angle in radians.
+--- If the axis is undetermined, returns the positive x axis.
+function Quat.toAxisAngleInto(exclusive axis: vectors.Vec3, borrows q: Quat): number
+    const length = norm.length64(q.x, q.y, q.z, 0.0)
+    const angle = 2.0 * math.vec2.angle(q.w, length)
+    const ok, x, y, z = norm.normalize64(q.x, q.y, q.z, 0.0)
+    if ok then
+        axis.x, axis.y, axis.z = x, y, z
+    else
+        axis.x, axis.y, axis.z = 1.0, 0.0, 0.0
+    end
+
+    return angle
+end
+
+function Quat.toAxisAngle(borrows q: Quat): (vectors.Vec3, number)
+    local axis = vectors.Vec3()
+    const angle = Quat.toAxisAngleInto(axis, q)
+    return axis, angle
+end
+
+--- Rotates a vector by a unit quaternion.
+function Quat.rotateInto(exclusive out: vectors.Vec3, borrows q: Quat, borrows v: vectors.Vec3): nil
+
+    out.x, out.y, out.z = math.quat.rotate(q.x, q.y, q.z, q.w, v.x, v.y, v.z)
+
+end
+
+function Quat.rotate(borrows q: Quat, borrows v: vectors.Vec3): vectors.Vec3
+    local out = vectors.Vec3()
+    Quat.rotateInto(out, q, v)
+    return out
+end
+
+--- Uses a normalized component blend along the short arc between unit rotations.
+--- The fraction is in [0, 1].
+function Quat.nlerpInto(exclusive out: Quat, borrows a: Quat, borrows b: Quat, t: number): nil
+    out.x, out.y, out.z, out.w = math.quat.nlerp(a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, t)
+end
+
+function Quat.nlerp(borrows a: Quat, borrows b: Quat, t: number): Quat
+    local out = Quat()
+    Quat.nlerpInto(out, a, b, t)
+    return out
+end
+
+--- Uses a constant-speed spherical interpolation along the short arc between unit
+--- rotations. The fraction is in [0, 1].
+function Quat.slerpInto(exclusive out: Quat, borrows a: Quat, borrows b: Quat, t: number): nil
+    out.x, out.y, out.z, out.w = math.quat.slerp(a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, t)
+end
+
+function Quat.slerp(borrows a: Quat, borrows b: Quat, t: number): Quat
+    local out = Quat()
+    Quat.slerpInto(out, a, b, t)
+    return out
+end

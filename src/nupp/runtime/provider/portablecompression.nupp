@@ -1,0 +1,155 @@
+@!internal
+
+-- Portable decoding for the repository's compression provider contract.
+-- A catalog takes its encoders separately so the decoder depends on no target
+-- library and the existing encoder can drive the same facade for comparison.
+module nupp.runtime.provider.portablecompression
+
+const contract = require("nupp.compression.contracts")
+const inflate = require("nupp.compression.deflate.inflate")
+const wrapper = require("nupp.compression.deflate.wrapper")
+local {fromstring, type Span, type ByteWriteSpan} = require("bytes.span")
+
+const CORRUPT = "compression decode failed: invalid or corrupt compressed data"
+const TRAILING = "compression decode failed: compressed stream has trailing bytes that are not a complete member"
+const EMPTY = ""
+
+local record Decoder is contract.Decoder
+    @private format: string
+    @private concatenated: boolean
+    @private frame: wrapper.Frame
+    @private stream: inflate.Stream
+    @private bodyDone: boolean = false
+    @private memberEnded: boolean = false
+    @private completedMember: boolean = false
+    @private ended: boolean = false
+    @private closed: boolean = false
+    @private failure: string? = nil
+
+    function close(takes self): nil
+        self.closed = true
+        self.stream = inflate.create()
+    end
+
+    function read(
+        exclusive self,
+        borrows input: Span<uint8>,
+        exclusive output: ByteWriteSpan
+    ): (integer?, integer?, integer?, string?)
+        if self.closed then
+            error("compression decoder is closed", 2)
+        end
+        local failure = self.failure
+        if failure ~= nil then
+            return nil, nil, nil, failure
+        elseif self.ended then
+            return 0, 0, contract.finished
+        end
+        local at: integer = 1
+        local out: integer = 1
+        while out <= #output do
+            if self.memberEnded then
+                if at > #input then
+                    break
+                end
+                self.frame = wrapper.create(self.format)
+                self.stream = inflate.create()
+                self.memberEnded, self.bodyDone = false, false
+            end
+            local frame = self.frame
+            while not frame.headerDone and at <= #input do
+                if not frame:header(input[at] as integer) then
+                    self.failure = CORRUPT
+                    return nil, nil, nil, CORRUPT
+                end
+                at = at + 1
+            end
+            if not frame.headerDone then
+                break
+            end
+            if not self.bodyDone then
+                self.stream.window = frame.window
+                local nextInput, nextOutput, status, reason = self.stream:read(input, at, output, out)
+                if reason ~= nil then
+                    self.failure = reason
+                    return nil, nil, nil, reason
+                end
+                for index = out, nextOutput - 1 do
+                    frame:output(output[index] as integer)
+                end
+                at, out = nextInput, nextOutput
+                self.bodyDone = status == contract.finished
+                if not self.bodyDone then
+                    break
+                end
+            end
+            while not frame.trailerDone and at <= #input do
+                if not frame:trailer(input[at] as integer) then
+                    self.failure = CORRUPT
+                    return nil, nil, nil, CORRUPT
+                end
+                at = at + 1
+            end
+            if not frame.trailerDone then
+                break
+            end
+            self.completedMember = true
+            if not self.concatenated then
+                self.ended = true
+                return at - 1, out - 1, contract.finished
+            end
+            self.memberEnded = true
+        end
+
+        return at - 1, out - 1, out > #output and contract.needoutput or contract.needinput
+    end
+
+    function finishinput(exclusive self, exclusive output: ByteWriteSpan): (integer?, integer?, string?)
+        if self.memberEnded then
+            self.ended = true
+        end
+        const empty = EMPTY
+        local _, written, status, why = self:read(fromstring(empty), output)
+        if status == contract.needinput and self.completedMember and written == 0 then
+            self.failure = TRAILING
+            return nil, nil, TRAILING
+        end
+
+        return written, status, why
+    end
+end
+
+--- Creates portable decoder state for a known compression format.
+export function decoder(name: string, options: contract.FormatOptions?): contract.Decoder
+    if contract.formatids[name] == nil then
+        error("unknown compression format " .. name, 2)
+    end
+    local concatenated = name == "gzip" and (options == nil or options.concatenatedmembers ~= false)
+
+    return Decoder(format = name, concatenated = concatenated, frame = wrapper.create(name), stream = inflate.create())
+end
+
+local record Format is contract.Format
+    @readonly name: string
+    @private encoding: contract.Format
+
+    function createencoder(self, options: contract.FormatOptions?): contract.Encoder
+        return self.encoding:createencoder(options)
+    end
+
+    function createdecoder(self, options: contract.FormatOptions?): contract.Decoder
+        return decoder(self.name, options)
+    end
+end
+
+--- Pairs the portable decoder with the supplied catalog's encoders.
+export function withEncoders(encoding: contract.Provider): contract.Provider
+    local formats: {[string]: contract.Format} = {}
+    for name, format in pairs(encoding.formats) do
+        if contract.formatids[name] ~= nil then
+            formats[name] = Format(name = name, encoding = format)
+        end
+    end
+
+    return {formats = formats}
+end

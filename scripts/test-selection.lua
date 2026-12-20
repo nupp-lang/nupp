@@ -3,8 +3,10 @@ local classifier = dofile(".github/scripts/classify-changes.lua")
 local M = {}
 
 local function suiteName(path)
-    return path:match("^tests/.*/([%w_]+test)%.lua$") or path:match("^tests/([%w_]+test)%.lua$")
-        or path:match("^tests/.*/([%w_]+test)%.nupp$") or path:match("^tests/([%w_]+test)%.nupp$")
+    return path:match("^tests/.*/([%w_]+test)%.lua$")
+        or path:match("^tests/([%w_]+test)%.lua$")
+        or path:match("^tests/.*/([%w_]+test)%.nupp$")
+        or path:match("^tests/([%w_]+test)%.nupp$")
 end
 
 -- The suite files of the checkout, by path, with their text.
@@ -67,8 +69,11 @@ function M.suitesReached(paths, suites)
         local module = relative:gsub("/", ".")
         for other, text in pairs(suites) do
             if not reached[other]
-                and (text:find('"' .. module .. '"', 1, true) or text:find(relative .. ".lua", 1, true)
-                    or text:find(relative .. ".nupp", 1, true))
+                and (
+                    text:find('"' .. module .. '"', 1, true)
+                    or text:find(relative .. ".lua", 1, true)
+                    or text:find(relative .. ".nupp", 1, true)
+                )
             then
                 reached[other] = true
                 pending[#pending + 1] = other
@@ -115,7 +120,15 @@ function M.select(paths, suites)
         "packaging"
     }) do
         if surfaces[surface] then
-            return {all = true, groups = {}, fixpoint = selection.jobs.fixpoint == true}
+            local excludeGroups = {}
+            if not surfaces.everything and not surfaces.unclassified then
+                for _, group in ipairs({"measurement", "tier-up"}) do
+                    if not surfaces[group] then
+                        excludeGroups[#excludeGroups + 1] = group
+                    end
+                end
+            end
+            return {all = true, groups = {}, excludeGroups = excludeGroups, fixpoint = selection.jobs.fixpoint == true,}
         end
     end
     local groups, suites = {}, {}
@@ -125,6 +138,9 @@ function M.select(paths, suites)
     if surfaces.measurement then
         groups[#groups + 1] = "measurement"
         suites = {"benchtest", "benchprojectstest"}
+    end
+    if surfaces["tier-up"] then
+        groups[#groups + 1] = "tier-up"
     end
     -- An unhandled classifier surface must never turn into an empty green run.
     if surfaces.evals or #groups == 0 then
@@ -147,6 +163,9 @@ if arg and arg[0] and arg[0]:match("test%-selection%.lua$") then
     end
     for _, group in ipairs(result.groups) do
         print("group=" .. group)
+    end
+    for _, group in ipairs(result.excludeGroups or {}) do
+        print("exclude-group=" .. group)
     end
     for _, suite in ipairs(result.suites or {}) do
         print("suite=" .. suite)

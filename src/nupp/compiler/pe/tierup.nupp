@@ -139,6 +139,7 @@ local function compileSpan(
     options.entry = first
     options.exitAt = exitAt
     options.requireLoop = requireLoop
+    options.machine = kit.machine or graphstage.MACHINE
     -- The span holds whatever calls its opcodes' handlers make: no value
     -- is carried past one that could write its slot.
     options.reread = true
@@ -163,12 +164,7 @@ local function compileSpan(
     -- Save at the definition so the slot is current on every path to the call.
     local emitted = graphstage.emit(
         g,
-        {
-            machine = kit.machine or graphstage.MACHINE,
-            windows = kit.windows,
-            dispatch = kit.dispatch,
-            eagerCallSaves = true
-        },
+        {machine = options.machine, windows = kit.windows, dispatch = kit.dispatch, eagerCallSaves = true},
         phases
     )
     local deepest = 0

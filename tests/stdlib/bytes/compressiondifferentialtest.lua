@@ -15,6 +15,12 @@ local FIXTURES = "tests/fixtures/compression-codec/"
 local FORMATS = {"gzip", "zlib", "deflate-raw"}
 local MIB = 1048576
 
+local function portableProvider()
+    local portable = require("nupp.runtime.provider.portablecompression")
+    local native = require("nupp.runtime.provider.nativecompression")
+    return portable.withEncoders(native)
+end
+
 -- Providers held to this suite. A candidate, such as a portable or browser
 -- provider, is added here and must pass every check before it is selected.
 local PROVIDERS = {
@@ -24,6 +30,7 @@ local PROVIDERS = {
             return require("nupp.runtime.provider.nativecompression")
         end,
     },
+    {name = "portable decoder", load = portableProvider, decodesOnly = true,},
 }
 
 -- Input and output step sizes: single bytes, primes that land inside every
@@ -284,7 +291,9 @@ local function facades()
         bound = {{name = "facade", api = byteapi}}
         for _, provider in ipairs(PROVIDERS) do
             local load = state.family("compression", {provider.load})
-            bound[#bound + 1] = {name = "facade over " .. provider.name, api = load("bytes")}
+            bound[
+                #bound + 1
+            ] = {name = "facade over " .. provider.name, api = load("bytes"), decodesOnly = provider.decodesOnly}
         end
     end
 
@@ -358,28 +367,29 @@ function M.gzipMembersAreOptional()
     end
 end
 
--- One MiB of zeros compresses to about a kilobyte, so each limit is reached
--- partway through a step and must hold at every workspace size.
+-- The mixed input and zeros exceed the facade's initial ratio allowance
+-- while reaching each limit partway through a step.
 function M.outputLimitsHoldAtEveryChunking()
-    local zeros = string.rep("\0", MIB)
+    local expected = original .. string.rep("\0", 65536 - #original)
     for _, format in ipairs(FORMATS) do
-        local bytes = read(format .. "-zeros.bin")
+        local bytes = read(format .. "-limits.bin")
         -- The ratio allowance is 1 KiB of input, and each vector is larger,
         -- so the whole stream's ratio sits between the two bounds checked.
-        local ratio = MIB / #bytes
+        assert(#bytes > 1024, "the fixture does not exceed the ratio allowance")
+        local ratio = #expected / #bytes
         for _, facade in ipairs(facades()) do
             for _, sizes in ipairs({{7, 61}, {61, 4093}, {4093, 65536}, {65536, 65536}}) do
-                local label = ("%s zeros at %d/%d"):format(format, sizes[1], sizes[2])
+                local label = ("%s expansion limits at %d/%d"):format(format, sizes[1], sizes[2])
 
                 local function decode(options)
                     return facadeDecode(facade.api, format, bytes, sizes[1], sizes[2], 65536, options)
                 end
 
-                same(facade.name, label, zeros, nil, decode({maxoutputbytes = MIB}))
-                same(facade.name, label, nil, "limit", decode({maxoutputbytes = MIB - 1}))
-                same(facade.name, label, zeros, nil, decode({maxexpansionratio = ratio * 2}))
+                same(facade.name, label, expected, nil, decode({maxoutputbytes = #expected}))
+                same(facade.name, label, nil, "limit", decode({maxoutputbytes = #expected - 1}))
+                same(facade.name, label, expected, nil, decode({maxexpansionratio = ratio * 2}))
                 same(facade.name, label, nil, "limit", decode({maxexpansionratio = ratio / 2}))
-                same(facade.name, label, zeros, nil, decode({unbounded = true}))
+                same(facade.name, label, expected, nil, decode({unbounded = true}))
             end
         end
     end
@@ -479,23 +489,57 @@ function M.encodedStreamsMatchIndependentChecksAtEveryChunking()
                     local flushAt = #input > 0 and 1000 or nil
                     local encoded = {}
                     for _, facade in ipairs(facades()) do
-                        local bytes = facadeEncode(facade.api, format, input, sizes[1], sizes[2], level, flushAt)
-                        encoded[#encoded + 1] = {facade.name, bytes}
+                        if not facade.decodesOnly then
+                            local bytes = facadeEncode(facade.api, format, input, sizes[1], sizes[2], level, flushAt)
+                            encoded[#encoded + 1] = {facade.name, bytes}
+                        end
                     end
                     for _, provider in ipairs(PROVIDERS) do
-                        local bytes = providerEncode(provider.load(), format, input, sizes[1], sizes[2], level, flushAt)
-                        encoded[#encoded + 1] = {provider.name, bytes}
+                        if not provider.decodesOnly then
+                            local bytes = providerEncode(
+                                provider.load(),
+                                format,
+                                input,
+                                sizes[1],
+                                sizes[2],
+                                level,
+                                flushAt
+                            )
+                            encoded[#encoded + 1] = {provider.name, bytes}
+                        end
                     end
                     for _, result in ipairs(encoded) do
                         local bytes = result[2]
                         assert(format ~= "gzip" or bytes:sub(1, 3) == "\31\139\8", result[1] .. " " .. label)
                         assert(trailer(format, bytes) == trailer(format, reference), result[1] .. " " .. label)
                         same(result[1], label, input, nil, facadeWhole(byteapi, format, bytes))
+                        for _, facade in ipairs(facades()) do
+                            if facade.decodesOnly then
+                                same(facade.name, label, input, nil, facadeWhole(facade.api, format, bytes))
+                            end
+                        end
                     end
                 end
             end
         end
     end
+end
+
+function M.portableMatchesSurviveTheHistoryWindowWrap()
+    local parts, bits = {}, 0x9e3779b9
+    for i = 1, 20480 do
+        bits = (bits ~ (bits << 13)) & 0xffffffff
+        bits = (bits ~ (bits >> 17)) & 0xffffffff
+        bits = (bits ~ (bits << 5)) & 0xffffffff
+        parts[i] = string.char(bits & 255)
+    end
+    local block = table.concat(parts)
+    local plain = block:rep(3)
+    local format = "deflate-raw"
+    local encoded = facadeEncode(byteapi, format, plain, #plain, 65536, 6, nil)
+    assert(#encoded < #block + 2048, "the encoder did not find the distant matches")
+    local decoded, outcome = providerDecode(portableProvider(), format, encoded, 997, 1223)
+    same("portable decoder", "repeating blocks across the history wrap", plain, nil, decoded, outcome)
 end
 
 -- Closing an unfinished stream releases it without a trailer. The facade's

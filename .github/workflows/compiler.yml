@@ -482,11 +482,11 @@ jobs:
       # check, which runs before anything expensive is provisioned.
       - name: Validate selected-job aggregation
         run: |
-          python3 .github/scripts/test-required-ci.py
-          python3 .github/scripts/test-merge-suite-timings.py
-          python3 .github/scripts/test-trunk-compiler-keys.py
+          bash .github/scripts/test-required-ci.sh
+          bash .github/scripts/test-merge-suite-timings.sh
+          bash .github/scripts/test-trunk-compiler-keys.sh
           python3 .github/scripts/test-restore-pr-compiler.py
-          python3 .github/scripts/test-restore-queue-artifact.py
+          bash .github/scripts/test-restore-queue-artifact.sh
 
       - name: Validate the workflow against the classifier
         run: luajit .github/scripts/validate-ci-coverage.lua
@@ -494,7 +494,7 @@ jobs:
       # Its check runs stand in for lens statuses, so on a PR head they would
       # pass lenses that never ran.
       - name: Check the lens gate runs only in the merge queue
-        run: python3 .github/scripts/test-lens-gate.py
+        run: luajit .github/scripts/test-lens-gate.lua
 
       # Each platform's legs as data, and which platforms need a compiler built.
       - name: Compose the integration matrices
@@ -851,9 +851,12 @@ jobs:
         shell: bash
         run: |
           mkdir -p .nupp-cache/leg-key
-          python3 -c 'import os, sys; sys.stdout.buffer.write(os.urandom(32))' > .nupp-cache/leg-key/compile-cache.key \
-            || python -c 'import os, sys; sys.stdout.buffer.write(os.urandom(32))' > .nupp-cache/leg-key/compile-cache.key
-          test "$(wc -c < .nupp-cache/leg-key/compile-cache.key)" -eq 32
+          key=.nupp-cache/leg-key/compile-cache.key
+          staged=$(mktemp "$key.XXXXXX")
+          trap 'rm -f "$staged"' EXIT
+          node -e 'process.stdout.write(require("node:crypto").randomBytes(32))' > "$staged"
+          test "$(wc -c < "$staged")" -eq 32
+          mv "$staged" "$key"
 
       - &save-leg-key
         name: Save the legs' sealing key
@@ -1430,9 +1433,6 @@ jobs:
       # lowering, the allocation account, the statistics and the fork merge rules
       # live in `benchtest`, which the lanes run on every change, because a
       # compiler change can break those without touching anything named above.
-      #
-      # The group also holds `petieruptest`, twenty minutes here, which the
-      # classifier selects through the files only tier-up reads.
       - name: Run the benchmark runner suite
         if: >-
           matrix.kind == 'gates' && runner.os == 'Linux'
@@ -1440,10 +1440,17 @@ jobs:
         shell: bash
         run: ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=measurement
 
+      - name: Run the Linux checked guest tier suite
+        if: >-
+          matrix.kind == 'gates' && runner.os == 'Linux'
+          && contains(needs.classify.outputs.selection, '"tier-up"')
+        shell: bash
+        run: ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=tier-up
+
       - name: Run the Windows x64 checked guest tier
         if: >-
           matrix.kind == 'gates' && runner.os == 'Windows'
-          && contains(needs.classify.outputs.selection, '"measurement"')
+          && contains(needs.classify.outputs.selection, '"tier-up"')
         shell: bash
         run: |
           bridge=$(sh scripts/core-bridge)
@@ -1605,7 +1612,7 @@ jobs:
         env:
           RESTORED_PIECES: ${{ steps.project-pieces.outputs.cache-matched-key }}
         run: |
-          python .github/scripts/summarize-build-trace.py "$RUNNER_TEMP/nupp-build-trace" \
+          bash .github/scripts/summarize-build-trace.sh "$RUNNER_TEMP/nupp-build-trace" \
             "$RUNNER_TEMP/build-report.json" --summary "$GITHUB_STEP_SUMMARY" \
             --restored-cache "$RESTORED_PIECES" --before "$RUNNER_TEMP/pieces-before" --after "$RUNNER_TEMP/pieces-after"
 
@@ -1746,7 +1753,7 @@ jobs:
         if: ${{ !cancelled() && matrix.kind != 'core' }}
         shell: bash
         run: |
-          python .github/scripts/merge-suite-timings.py delta \
+          bash .github/scripts/merge-suite-timings.sh delta \
             "build/ci-timings/$RUNNER_OS-$RUNNER_ARCH.json" \
             build/test-runner/.nupp-test-times.json "build/timing-delta/$RUNNER_OS-$RUNNER_ARCH.json"
 
@@ -2203,7 +2210,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           SELECTION: ${{ needs.classify.outputs.selection }}
-        run: .github/scripts/require-selected-jobs.py
+        run: bash .github/scripts/require-selected-jobs.sh
 
       - name: Restore the latest suite history for this ref
         id: latest-suite-history
@@ -2252,7 +2259,7 @@ jobs:
           if [ "${{ steps.latest-suite-history.outputs.cache-matched-key }}" = "" ] && [ -d "$baseline" ]; then
             cp "$baseline/"*.json build/ci-timings/
           fi
-          python3 .github/scripts/merge-suite-timings.py merge build/ci-timings build/timing-artifacts
+          bash .github/scripts/merge-suite-timings.sh merge build/ci-timings build/timing-artifacts
           echo "merged=true" >> "$GITHUB_OUTPUT"
 
       # The bar is every job at ten minutes or less, and a job's time is its
@@ -2266,59 +2273,7 @@ jobs:
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
             --jq '.jobs[] | @json' > "$RUNNER_TEMP/jobs.json"
-          python3 - build/timing-artifacts "$RUNNER_TEMP/jobs.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
-          import json
-          import sys
-          from datetime import datetime
-          from pathlib import Path
-
-          JOB_MINUTES = 10
-          CASE_SECONDS = 60
-
-
-          def instant(value):
-              return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
-          def slow_jobs(jobs):
-              found = []
-              for job in jobs:
-                  if not job.get("started_at") or not job.get("completed_at") or job.get("conclusion") == "skipped":
-                      continue
-                  minutes = (instant(job["completed_at"]) - instant(job["started_at"])).total_seconds() / 60
-                  if minutes > JOB_MINUTES:
-                      found.append((minutes, job["name"]))
-              return sorted(found, reverse=True)
-
-
-          def slow_cases(directory):
-              found = {}
-              for path in Path(directory).glob("suite-timings-*/*.json"):
-                  platform = path.stem
-                  for suite, cases in json.loads(path.read_text()).get("cases", {}).items():
-                      for case, milliseconds in cases.items():
-                          seconds = milliseconds / 1000
-                          if seconds > CASE_SECONDS:
-                              key = (platform, f"{suite}/{case}")
-                              found[key] = max(found.get(key, 0), seconds)
-              return sorted(((seconds, platform, case) for (platform, case), seconds in found.items()), reverse=True)
-
-
-          def main():
-              directory, jobs_file = sys.argv[1], sys.argv[2]
-              jobs = [json.loads(line) for line in Path(jobs_file).read_text().splitlines() if line.strip()]
-              lines = [f"### Jobs over {JOB_MINUTES} minutes", ""]
-              rows = slow_jobs(jobs)
-              lines += [f"- {minutes:.1f} min: {name}" for minutes, name in rows] or ["None."]
-              lines += ["", f"### Test cases over {CASE_SECONDS} seconds", ""]
-              cases = slow_cases(directory)
-              lines += [f"- {seconds:.0f} s: {case} ({platform})" for seconds, platform, case in cases] or ["None."]
-              print("\n".join(lines))
-
-
-          if __name__ == "__main__":
-              main()
-          PY
+          bash .github/scripts/merge-suite-timings.sh summary build/timing-artifacts "$RUNNER_TEMP/jobs.json" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save the merged suite history
         if: ${{ !cancelled() && steps.merge-timings.outputs.merged == 'true' }}
