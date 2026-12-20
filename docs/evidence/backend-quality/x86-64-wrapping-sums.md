@@ -57,3 +57,23 @@ used Clang 23.1.1 at `-O2`. Every result agreed.
 
 The median remains 3.1% above Clang in both modes. The phase's parity
 requirement remains open.
+
+## Linux comparison reusing the subtract flags
+
+Source `962ee533cedc8d35db555410fa0272e329d6f641` branches on the preceding
+64-bit subtract when the graph compares its result with zero. The hot
+loop fell from 36 to 35 instructions. The pinned macOS fixpoint reproduced
+bundle `58d80fa6b7e7b20470725fa88ca67f20010b747908b62d511131df24402c9899`.
+
+The [fourth hosted run](https://github.com/nupp-lang/nupp/actions/runs/50560176059)
+passed all four correctness checks on each native x86-64 platform.
+The same checked wrapping-sum graph ran under both renderers on Linux
+using Clang 23.1.1 at `-O2`. All ten paired results agreed.
+
+| Mode | Median owned / Clang ticks | Pair range |
+| --- | ---: | ---: |
+| Plain | 1.028 | 1.016–1.042 |
+| Speculative | 1.042 | 1.014–1.047 |
+
+The parity requirement remains open. The shorter loop did not consistently
+close the remaining gap across the two modes.
