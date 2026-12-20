@@ -358,8 +358,9 @@ runs:
         NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
       run: |
         mkdir -p .nupp-cache/compiler-build
-        # Windows shards use the run's verified second stage exclusively.
-        if [ "$RUNNER_OS-$RUNNER_ARCH" = Windows-ARM64 ] && [ -n "${NUPP_CI_HANDOFF_NAME:-}" ]; then
+        # Only the platform builder may rebuild a required handoff.
+        if [ -n "${NUPP_CI_HANDOFF_NAME:-}" ] &&
+           { [ "$RUNNER_OS-$RUNNER_ARCH" = Windows-ARM64 ] || [ "$RUNNER_OS-$RUNNER_ARCH" = Linux-X64 ]; }; then
           rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
           generation=$(cat .nupp/core-cli/current)
           test -s ".nupp/core-cli/$generation/source"
@@ -391,7 +392,7 @@ runs:
         printf '%s\n' "$COMPILER_RECEIPT" > "$temp/compiler-key"
 
     - name: Publish the prepared compiler
-      continue-on-error: ${{ inputs.windows-arm64-bootstrap != 'true' }}
+      continue-on-error: ${{ inputs.windows-arm64-bootstrap != 'true' && github.job != 'build-linux-x64' }}
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.runtime == 'core'
       uses: actions/upload-artifact@v4
       with:
