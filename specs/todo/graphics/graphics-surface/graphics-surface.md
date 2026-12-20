@@ -66,13 +66,13 @@ The Tecs migration needs the device track before GG-7.
     - A test shows a malformed record fails with a decode error that names it, and a test shows a stale handle is refused.
     - A byte-comparison test encodes each fixture's command stream and compares it with the stored packet bytes, and it runs with no GPU.
 - [ ] `graphics-transport-viability` Measure viability of native graphics command transport (**PHASE**)
-  - [ ] `graphics-transport-prototypes` Build the direct candidate and the browser decoder (**PARALLEL**)
-    - [ ] `graphics-native-measurement` Build the direct candidate and measure both
+  - [x] `graphics-transport-prototypes` Build the direct candidate and the browser decoder (**PARALLEL**)
+    - [x] `graphics-native-measurement` Build the direct candidate and measure both
       - [x] `graphics-direct-prototype` Build the checked direct-call prototype
         - Each encoder and pass method of the prototype is a checked `cdef` call to wgpu-native with its generation check written in Nupp, and the prototype adds no C shim.
         - It replays both fixtures on the same offscreen target, and its readback hash equals the packet replayer's for each fixture.
         - A test shows it refuses a stale handle.
-      - [ ] `graphics-transport-harness` Measure both candidates against the recorded control in one harness
+      - [x] `graphics-transport-harness` Measure both candidates against the recorded control in one harness
         - One harness under `bench/graphics-transport/` runs the packet replay and the direct calls over each fixture's command stream and records, per frame, C crossings, packet bytes, allocations and queue submissions.
         - It records raw timing samples, and each sample names the execution tier of the Nupp side and the call mechanism of its C calls.
         - Its README names where the Tecs control run lives (the Tecs repository, commit and command) and the record format the control writes, and the harness reads a control record in that format.
