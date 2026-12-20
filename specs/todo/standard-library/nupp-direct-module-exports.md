@@ -87,11 +87,11 @@ graph TD
       - [ ] `direct-export-compiler-rest` Reconcile the other compiler namespaces
         - No file under `src/nupp/compiler/` has a line beginning with `export =` unless the inventory marks it retained.
         - Binder, type and retained interface identity are preserved, and the checker and compiler build and pass their tests.
-    - [ ] `direct-export-tools` Reconcile CLI and tool namespaces
+    - [x] `direct-export-tools` Reconcile CLI and tool namespaces
       - [x] `direct-export-cli` Reconcile CLI command namespaces
         - No file under `src/nupp/tools/cli/` has a line beginning with `export =` unless the inventory marks it retained.
         - Command descriptors and discovery are preserved, and `tests/tools/cli/clitest.lua` passes.
-      - [ ] `direct-export-tools-rest` Reconcile the other tool namespaces
+      - [x] `direct-export-tools-rest` Reconcile the other tool namespaces
         - No file under `src/nupp/tools/` outside `src/nupp/tools/cli/` has a line beginning with `export =` unless the inventory marks it retained.
         - LSP, doc, build and tool initialization are preserved, and the tests under `tests/tools/` pass.
     - [ ] `direct-export-runtime` Reconcile library, runtime and provider namespaces
