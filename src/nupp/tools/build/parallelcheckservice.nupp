@@ -941,35 +941,45 @@ local function describeColdCore(context: any, request: any): (any, any)
     }, {catalog = catalog, assigned = assigned, version = context.coreProgram.version}
 end
 
--- Prepares the lane's modules in `lowered`. The coordinator kept pieces for
--- the lane's other modules, so none of those is lowered here.
-local function prepareColdCore(preparation: any, dynamic: boolean, lowered: {string}): (any, any)
+-- The coordinator sends the lane's unkept modules in catalog order.
+-- Resume at the next catalog index without rebuilding the program or
+-- rescanning entries from earlier batches. Keep dependencies until the
+-- last reply so the coordinator still sees one result for the lane.
+local function prepareColdCore(context: any, request: any): any
     local corepiece = require("nupp.compiler.vm.corepiece")
-    local catalog = preparation.catalog
-    catalog.dynamicRequires = dynamic
-    local state = corepiece.program(catalog)
-    local lowering: {[string]: boolean} = {}
-    for _, name in ipairs(lowered) do
-        assert(preparation.assigned[name], "cold lane was not assigned " .. name)
-        lowering[name] = true
+    local catalog = context.catalog
+    if context.state == nil then
+        catalog.dynamicRequires = request.dynamic
+        context.state = corepiece.program(catalog)
+        context.indices, context.dependencies = {}, {}
+        context.nextIndex, context.remaining = 1, 0
     end
-    local assigned: {[string]: integer} = {}
-    local dependencies: {[string]: {string}} = {}
-    local remaining: integer = 0
-    for index, module in ipairs(catalog.modules) do
-        if lowering[module.name] then
-            corepiece.prepare(state, index)
-            assigned[module.name] = index
-            dependencies[module.name] = corepiece.initializerDependencies(state, index)
-            remaining += 1
+    local state = context.state
+    local index: integer = context.nextIndex
+    for _, name in ipairs(request.names) do
+        assert(context.assigned[name], "cold lane was not assigned " .. name)
+        while index <= #catalog.modules and catalog.modules[index].name ~= name do
+            index += 1
         end
+        assert(index <= #catalog.modules, "out of order cold module " .. name)
+        corepiece.prepare(state, index)
+        context.indices[name] = index
+        context.dependencies[name] = corepiece.initializerDependencies(state, index)
+        context.remaining += 1
+        index += 1
     end
+    context.nextIndex = index
+    if not request.last then
+        return {ok = true}
+    end
+    local answer = {ok = true, dependencies = context.dependencies, heap = coldHeap()}
+    workerContext = {
+        coldState = corepiece.emissionState(state),
+        coldIndices = context.indices,
+        coldRemaining = context.remaining
+    }
 
-    return {
-        ok = true,
-        dependencies = dependencies,
-        heap = coldHeap(),
-    }, {coldState = corepiece.emissionState(state), coldIndices = assigned, coldRemaining = remaining,}
+    return answer
 end
 
 local function settleColdCore(context: any, request: any): any
@@ -1057,9 +1067,10 @@ local function serve(request: any): any
 
         return answer
     elseif request.kind == "prepare-core" then
-        local answer, emission = prepareColdCore(assert(workerContext), request.dynamic, request.lowered)
-        workerContext = emission
-        answer.emissionHeap = coldHeap()
+        local answer = prepareColdCore(assert(workerContext), request)
+        if request.last then
+            answer.emissionHeap = coldHeap()
+        end
 
         return answer
     elseif request.kind == "settle-core" then

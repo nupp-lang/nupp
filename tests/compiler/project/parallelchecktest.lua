@@ -353,6 +353,31 @@ function M.authoredSourcesAreNotClaimedAsCompilerRuntime()
     end
 end
 
+function M.coldPassesBoundEachRequestAndKeepCatalogOrder()
+    local names, records, sources = {}, {}, {}
+    for i = 1, 18 do
+        local name = "module" .. i
+        names[i] = name
+        records[name] = {path = name .. ".nupp"}
+        sources[records[name].path] = {bytes = i == 9 and 300000 or 100}
+    end
+    local at, sizes = 1, {}
+    repeat
+        local batch, after = parallelcheck.coreBatch(names, at, records, sources)
+        testAssert.eq(after, at + #batch)
+        assert(after > at)
+        for index, name in ipairs(batch) do
+            testAssert.eq(name, names[at + index - 1])
+        end
+        sizes[#sizes + 1] = #batch
+        at = after
+    until at > #names
+    testAssert.deepeq(sizes, {8, 1, 8, 1})
+    local empty, nextAt = parallelcheck.coreBatch({}, 1, {}, {})
+    testAssert.eq(#empty, 0)
+    testAssert.eq(nextAt, 1)
+end
+
 function M.workerPolicyKeepsSmallChecksSerialAndCapsAutomaticParallelism()
     testAssert.eq(parallelcheck.plan(63, 1048576, 8, nil).workers, 1, "module floor")
     testAssert.eq(parallelcheck.plan(64, 262143, 8, nil).workers, 1, "byte floor")
