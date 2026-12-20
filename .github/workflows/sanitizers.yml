@@ -1,5 +1,5 @@
-name: Scoped macOS compiler workload validation
-run-name: Scoped macOS compiler workloads at ${{ inputs.source }}
+name: Scoped macOS catalog recovery
+run-name: Scoped macOS catalog recovery at ${{ inputs.source }}
 
 on:
   workflow_dispatch:
@@ -23,48 +23,14 @@ env:
   SOURCE_SHA: ${{ inputs.source }}
 
 jobs:
-  compiler-artifact:
-    name: Wait for the catalog run’s exact macOS compiler
-    runs-on: ubuntu-24.04
-    timeout-minutes: 185
-    outputs:
-      artifact: ${{ steps.compiler.outputs.artifact }}
-    steps:
-      - name: Verify the source and find its prepared compiler
-        id: compiler
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          CATALOG_RUN: ${{ inputs.catalog_run }}
-        run: |
-          set -euo pipefail
-          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$CATALOG_RUN" =~ ^[0-9]+$ ]]
-          name=$(gh api "repos/$REPO/actions/runs/$CATALOG_RUN" --jq .display_title)
-          test "$name" = "Scoped macOS core guests at $SOURCE_SHA"
-          while true; do
-            jobs=$(gh api "repos/$REPO/actions/runs/$CATALOG_RUN/jobs?per_page=100")
-            state=$(jq -er '.jobs[] | select(.name=="Build the exact macOS compiler") | .status' <<< "$jobs")
-            if [ "$state" = completed ]; then
-              jq -e '.jobs[] | select(.name=="Build the exact macOS compiler") | .conclusion=="success"' <<< "$jobs"
-              artifact=$(gh api "repos/$REPO/actions/runs/$CATALOG_RUN/artifacts?per_page=100" \
-                --jq '.artifacts[] | select((.name|startswith("nupp-compiler-v1-")) and (.expired|not)) | .name')
-              test -n "$artifact"
-              echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
-              break
-            fi
-            sleep 30
-          done
-
-  workloads:
-    name: macOS arm64 / core compiler ${{ matrix.shard }}/4
-    needs: compiler-artifact
+  missing-rows:
+    name: macOS arm64 / recover ${{ matrix.case_name }}
     runs-on: macos-15
     timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        case_name: [loaddataarrays, compilerfront, compilerwarmcheck]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -79,7 +45,7 @@ jobs:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
           run-id: ${{ inputs.catalog_run }}
-          name: ${{ needs.compiler-artifact.outputs.artifact }}
+          name: nupp-compiler-v1-nupp-corecli-v3-macOS-ARM64-e957609b7a48b98ddc626c6758f2e6ff9839cbf9115b7aac4ef2950b83e5b473-aarch64-apple-darwin-macos15-
           path: ${{ runner.temp }}/catalog-compiler
       - name: Verify and install the same-source compiler
         shell: bash
@@ -118,38 +84,27 @@ jobs:
         with:
           path: ~/.cache/nupp/kernels
           key: ${{ steps.catalog-key.outputs.key }}
-      - name: Restore compiled workload selections
-        id: workload-selections
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/nupp/programs
-          key: >-
-            nupp-guest-selections-v1-macos-core-compiler-${{ matrix.shard }}-${{
-            hashFiles('.nupp/core-cli/current', 'src/**', 'native/**', 'vm/**', 'nupp.lua',
-            'tests/core/**', 'tests/fixtures/nativeheap/**') }}
       - name: Record the selected caches
         shell: bash
         env:
           KERNEL_CACHE: ${{ steps.catalog-kernels.outputs.cache-hit }}
-          WORKLOAD_CACHE: ${{ steps.workload-selections.outputs.cache-hit }}
         run: |
           generation=$(cat .nupp/core-cli/current)
-          reused=false
-          if [ "$generation" = "$CATALOG_COMPILER_GENERATION" ]; then reused=true; fi
-          printf 'Catalog compiler reused: %s\nCatalog kernels cache hit: %s\nWorkload selections cache hit: %s\n' \
-            "$reused" "${KERNEL_CACHE:-false}" "${WORKLOAD_CACHE:-false}" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Run the compiler workload in both modes
+          test "$generation" = "$CATALOG_COMPILER_GENERATION"
+          printf 'Catalog compiler reused: %s\nCatalog kernels cache hit: %s\n' \
+            true "${KERNEL_CACHE:-false}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Run the missing catalog case in both modes
         shell: bash
         env:
-          SHARD: ${{ matrix.shard }}
+          CASE: ${{ matrix.case_name }}
         run: >-
           ./bin/nupp run tests/core/guests/acceptance.nupp --ci --target aarch64-apple-darwin
-          --part "$SHARD/4" --jobs 1 --group compiler
-      - name: Upload the workload timing and diagnostics
+          --jobs 1 "$CASE"
+      - name: Upload the catalog row evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: scoped-compiler-workload-${{ matrix.shard }}
+          name: scoped-catalog-recovery-${{ matrix.case_name }}
           path: |
             build/core-acceptance/costs.json
             build/core-acceptance/*.log
