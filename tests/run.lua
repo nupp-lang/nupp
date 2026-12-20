@@ -3053,6 +3053,14 @@ local PROCESS_ISOLATED = {
     -- operation is built as a source fixture rather than called by the Lua test.
     bundletest = true,
     comptimetest = true,
+    -- The background compiler starts a worker with the code admitted by
+    -- this process. Earlier suites can push that request past the limit.
+    pegraphstagetest = true,
+    -- Host replacement fixtures can leave coroutine.host without its
+    -- polling provider when a later suite loads it for the first time.
+    hostfacadestest = true,
+    -- The eviction test measures the process-wide intern table.
+    pathtest = true,
     publicclitest = true,
     -- Their compiler fixtures reach build commands through shared helpers, so the
     -- process call is not text in the suite for the source scan below to find.
