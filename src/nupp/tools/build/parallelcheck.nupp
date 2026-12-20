@@ -40,7 +40,7 @@ const CORE_BATCH_BYTES = 262144
 
 -- Both passes over a lane keep module order and count a large module as
 -- one request. Give each bounded amount of work its own worker deadline.
-function parallelcheck.coreBatch(names: {string}, at: integer, records: any, sources: any): ({string}, integer)
+export function coreBatch(names: {string}, at: integer, records: any, sources: any): ({string}, integer)
     local batch: {string} = {}
     local bytes: integer = 0
     while at <= #names and #batch < CORE_BATCH_FILES and bytes < CORE_BATCH_BYTES do
@@ -1720,7 +1720,7 @@ export function run(input: any): (any?, string?)
         local names = request.lowered
         local at: integer = 1
         repeat
-            local batch, nextAt = parallelcheck.coreBatch(names, at, coreRecords, sources)
+            local batch, nextAt = coreBatch(names, at, coreRecords, sources)
             local last = nextAt > #names
             local answer = requestWorker(lane, {
                 kind = "prepare-core",
@@ -1768,7 +1768,7 @@ export function run(input: any): (any?, string?)
             local at: integer = 1
             while at <= #names do
                 local first = at == 1
-                local batch, nextAt = parallelcheck.coreBatch(names, at, coreRecords, sources)
+                local batch, nextAt = coreBatch(names, at, coreRecords, sources)
                 at = nextAt
                 local answer = requestWorker(lane, {kind = "emit-core", names = batch, kinds = first and kinds or nil,})
                 assert(answer.ok, "cold catalog emit-core failed: " .. tostring(answer.problem))
