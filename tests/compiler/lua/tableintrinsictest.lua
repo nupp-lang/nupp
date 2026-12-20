@@ -73,6 +73,7 @@ return destination, result == destination, empty == destination and destination[
     testAssert.matches(tostring(problem), "number expected")
 end
 
+-- base-passes: Dense moves must preserve identity and clear copied holes.
 function M.tableMoveKeepsHolesDuringSelfCopyAndOverwrite()
     local same, cleared = run(
         [[
@@ -88,6 +89,7 @@ return same, rawget(destination, 2) == nil and destination[3] == "three"
     testAssert.eq(cleared, true)
 end
 
+-- base-passes: The fast path must defer to the existing index and newindex hooks.
 function M.tableMoveCallsIndexMetamethods()
     local wrote, read, written = run(
         [[
@@ -110,6 +112,7 @@ return rawget(captured, 2) as string?, read, written
     testAssert.eq(written, 3)
 end
 
+-- base-passes: Bulk moves must keep young values reachable from an older table.
 function M.tableMoveKeepsReferencesAcrossCollection()
     local first, last = run(
         [[
@@ -407,6 +410,7 @@ function M.cloneCarriesTheMetatableAcross()
     testAssert.eq(shared, true, "the copy shares the metatable it was cloned from")
 end
 
+-- base-passes: The unchanged clone path must retain weak-value semantics.
 function M.cloneLetsWeakValuesBeCollected()
     local held, collected = run(
         [[
