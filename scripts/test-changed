@@ -36,6 +36,7 @@ while IFS= read -r obligation; do
     case "$obligation" in
         all) set -- "$@" --scope=all ;;
         group=*) set -- "$@" "--group=${obligation#group=}" ;;
+        exclude-group=*) set -- "$@" "--exclude-group=${obligation#exclude-group=}" ;;
         suite=*) set -- "$@" "${obligation#suite=}" ;;
         fixpoint) fixpoint=yes ;;
         inspect) echo "Documentation-only change: inspect the affected content or styling directly." ;;
