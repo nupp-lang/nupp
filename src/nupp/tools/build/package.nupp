@@ -17,6 +17,7 @@ local deps = require("nupp.tools.build.deps")
 local modulesMod = require("nupp.tools.build.modules")
 local coreSchema = require("nupp.compiler.vm.coregraphschema")
 local coverage = require("nupp.compiler.coverage")
+local workspaceinterfaces = require("nupp.tools.build.workspaceinterfaces")
 
 local normalize, join = fs.normalize, fs.join
 local dirname, basename = fs.dirname, fs.basename
@@ -432,7 +433,8 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
 ): string, options: {
     without: {string}?,
     targetName: string?,
-    modules: {[string]: any}?
+    modules: {[string]: any}?,
+    workspace: workspaceinterfaces.Context?
 }?): ({[string]: boolean}, string, string, {string}, {string}, {any})
     local host = assert(os.getenv("NUPP_CORE_RUNTIME"), "the core runtime path is unavailable")
     local entry = (target.entries or {})[1] or "nupp.tools.main"
@@ -513,6 +515,11 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
         typeRoots = inc.env.typeRoots,
         ambientTypeRoots = inc.env.ambientTypeRoots,
     })
+    local workspace = options and options.workspace
+    if workspace ~= nil then
+        local failure = workspaceinterfaces.attach(guestInc, workspace, nil)
+        assert(failure == nil, failure)
+    end
     if embedded ~= nil and embeddedSource ~= nil then
         guestInc.stageCarriedDocument("nupp.embedded", embedded, embeddedSource)
     end
@@ -563,7 +570,8 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
         guestInc,
         embedded,
         inspect,
-        rocks
+        rocks,
+        workspace and workspace.producers
     )
     if covered ~= nil then
         coverage.finish()
@@ -575,6 +583,9 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
         error(bytes, 0)
     end
     local bindings = (config as any)._nativeLibraryBindings or {}
+    if workspace ~= nil and workspace.producers ~= nil then
+        bindings = workspaceinterfaces.bindings(bindings, workspace.producers, bytes)
+    end
     local libraries, notices = require("nupp.core.guestbuild").packagedLibraryFiles(bytes, bindings)
     local staged: {[string]: string} = {}
     for relative, source in pairs(libraries) do
@@ -584,11 +595,14 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
         libraries[relative] = source
     end
     local used: {string} = {}
+    local seen: {[string]: boolean} = {}
     for name, binding in pairs(bindings) do
+        local logical = binding.name or name
         local reference = binding.reference
         local relative = reference and reference:match("^@(lib/.+)$")
-        if relative ~= nil and libraries[relative] ~= nil then
-            used[#used + 1] = name
+        if relative ~= nil and libraries[relative] ~= nil and not seen[logical] then
+            used[#used + 1] = logical
+            seen[logical] = true
         end
     end
     table.sort(used)

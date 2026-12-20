@@ -93,7 +93,11 @@ local function run(options: any): integer
     end
 
     local compile = require("nupp.tools.cli.compile")
-    local projectEnv = require("nupp.compiler.project.env").new(".")
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, false)
+    if directory == nil then
+        return usageError(tostring(rootProblem))
+    end
+    local projectEnv = require("nupp.compiler.project.env").new(directory)
     local nativeCompiler = coreCompiler(projectEnv)
     local chunk, err
     local coreWatch: any = nil
@@ -262,6 +266,10 @@ end
 @cli(name = "run", stopatfirstargument = true)
 @derive(cliModule.command)
 local record Run
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
     --- Keep named function identities patchable at poll points.
     watch: boolean = false
 

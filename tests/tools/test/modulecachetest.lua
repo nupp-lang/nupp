@@ -116,6 +116,18 @@ local function keptFixture(body, facts, fixture)
     os.execute("rm -rf '" .. directory .. "'")
 end
 
+function M.aChunkCanRecordAnAbsentInterfaceButNotAnImportedOne()
+    local incremental = require("nupp.compiler.project.incremental")
+    local edges = require("nupp.compiler.project.edges")
+    local session = incremental.new(".", {memoryOnly = true, cache = false})
+    local reads = {{name = "importedModule", key = "producer"}}
+    local record, problem = edges.recordOf(session, "consumer.nupp", "source", reads)
+    assert(record, problem)
+    test.eq(#record.reads, 1)
+    session.importModules({producer = {workspacePath = "producer.nupp"}})
+    test.eq(edges.recordOf(session, "consumer.nupp", "source", reads), nil)
+end
+
 function M.aKeptChunkAnswersWhileItsRecordHolds()
     keptFixture(function(corechunk, directory, path, key, text, chunk)
         local answered = corechunk.keptModule(directory, path, key, text)

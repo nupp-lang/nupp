@@ -63,13 +63,18 @@ end
 local function run(options: any): integer
     local lints = require("nupp.compiler.lints")
     local project = require("nupp.tools.build.project")
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(options.root, options.format == "json")
+    if directory == nil then
+        return require("nupp.tools.cli.error").forCommand("lints")(tostring(rootProblem))
+    end
+    local fs = require("nupp.compiler.fs")
     -- The project's own configuration, so what prints is what would be enforced here
     -- rather than what the defaults would have said. A directory with no `nupp.lua`
     -- is a supported configuration, answered with the default levels; only a
     -- manifest that exists and cannot be loaded is an error.
     local config: any = nil
-    if require("nupp.compiler.fs").exists("nupp.lua") then
-        local loaded, err = project.loadManifest(".")
+    if fs.exists(fs.join(directory, "nupp.lua")) then
+        local loaded, err = project.loadManifest(directory)
         if not loaded then
             if options.format == "json" then
                 return report.failure(REPORT_SCHEMA, {
@@ -140,6 +145,10 @@ end
 @cli("lints")
 @derive(terminal.command)
 local record Lints
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
     --- Select the report representation.
     @cli(value = "FORMAT", constantaliases = {json = "json", text = "text"})
     format: "text" | "json" = "text"
