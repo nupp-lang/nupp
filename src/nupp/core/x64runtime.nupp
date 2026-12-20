@@ -84,9 +84,12 @@ local function selectRuntime(root: string, target: string): (any, {string}, {x64
     local built, names, resolved, entries = checkedGraphs(root, target)
     local context = built.session.module("nupp.runtime.core.context")
     local systemV = target ~= WINDOWS
+    local save = os.getenv("NUPP_VERIFY_X64_SAVE_POLICY") ~= "baseline"
     local functions: {x64select.Result} = {}
     for index, name in ipairs(names) do
-        functions[index] = x64select.run(lower(resolved[name], resolved, context, target).machine, systemV)
+        local code = lower(resolved[name], resolved, context, target).machine
+        local allocation = x64select.allocateRegisters(code, systemV, save)
+        functions[index] = x64select.run(code, systemV, allocation)
     end
 
     return built, names, functions, entries
