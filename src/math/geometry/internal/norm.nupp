@@ -1,0 +1,73 @@
+@!internal
+module math.geometry.internal.norm
+
+-- Scaling before squaring keeps normalization defined at both ends of the
+-- finite range. A shorter vector supplies zero for its missing components.
+export function largest(x: number, y: number, z: number, w: number): number
+    if x ~= x or y ~= y or z ~= z or w ~= w then
+        return 0.0 / 0.0
+    end
+    return math.max(math.abs(x), math.abs(y), math.abs(z), math.abs(w))
+end
+
+local function valid(scale: number): boolean
+    return scale > 0.0 and scale < math.huge
+end
+
+local function squares64(x: number, y: number, z: number, w: number): number
+    return math.vec2.dot(x, y, x, y) + z * z + w * w
+end
+
+local function squares32(x: float32, y: float32, z: float32, w: float32): float32
+    const xy = math.f32.add(math.f32.mul(x, x), math.f32.mul(y, y))
+    const xyz = math.f32.add(xy, math.f32.mul(z, z))
+    return math.f32.add(xyz, math.f32.mul(w, w))
+end
+
+export function length64(x: number, y: number, z: number, w: number): number
+    const scale = largest(x, y, z, w)
+    if not valid(scale) then
+        return scale
+    end
+
+    return scale * math.sqrt(squares64(x / scale, y / scale, z / scale, w / scale))
+end
+
+export function length32(x: float32, y: float32, z: float32, w: float32): float32
+    const scale = math.f32.narrow(largest(x, y, z, w))
+    if not valid(scale) then
+        return math.f32.round(scale)
+    end
+    const a, b = math.f32.div(x, scale), math.f32.div(y, scale)
+    const c, d = math.f32.div(z, scale), math.f32.div(w, scale)
+
+    return math.f32.mul(scale, math.f32.sqrt(squares32(a, b, c, d)))
+end
+
+export function normalize64(x: number, y: number, z: number, w: number): (boolean, number, number, number, number)
+    const scale = largest(x, y, z, w)
+    if not valid(scale) then
+        return false, 0.0, 0.0, 0.0, 0.0
+    end
+    const a, b, c, d = x / scale, y / scale, z / scale, w / scale
+    const length = math.sqrt(squares64(a, b, c, d))
+
+    return true, a / length, b / length, c / length, d / length
+end
+
+export function normalize32(
+    x: float32,
+    y: float32,
+    z: float32,
+    w: float32
+): (boolean, float32, float32, float32, float32)
+    const scale = math.f32.narrow(largest(x, y, z, w))
+    if not valid(scale) then
+        return false, 0.0, 0.0, 0.0, 0.0
+    end
+    const a, b = math.f32.div(x, scale), math.f32.div(y, scale)
+    const c, d = math.f32.div(z, scale), math.f32.div(w, scale)
+    const length = math.f32.sqrt(squares32(a, b, c, d))
+
+    return true, math.f32.div(a, length), math.f32.div(b, length), math.f32.div(c, length), math.f32.div(d, length)
+end

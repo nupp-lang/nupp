@@ -5,8 +5,8 @@ module conventions
 -- result. The geometry-api test runs every one of them. Exact results use
 -- `==`; a result through sin, cos, tan or acos is held to 1e-15 absolute.
 
-const f32 = require("math.geometry.f32")
-const f64 = require("math.geometry.f64")
+const f32 = require("example.geometry.f32")
+const f64 = require("example.geometry.f64")
 
 local Vec3, Quat, Mat4, Aabb3 = f64.Vec3, f64.Quat, f64.Mat4, f64.Aabb3
 

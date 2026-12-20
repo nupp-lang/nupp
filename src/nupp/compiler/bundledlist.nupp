@@ -4,7 +4,6 @@ module nupp.compiler.bundledlist
 -- in-memory compiler can read embedded declarations without importing host I/O.
 
 local bundled = require("nupp.compiler.bundled")
-const files = require("io.internal.files")
 local resource: any = {source = bundled.source,}
 
 -- Where a build keeps its caches. A checkout's `src` gains one when the library
@@ -16,8 +15,8 @@ local function walk(directory: string, prefix: string): {string}
     local found, pending = {}, {""}
     while #pending > 0 do
         local below = table.remove(pending) as string
-        local entries = files.list(directory .. below)
-        if entries then
+        local opened, entries = pcall(os.list, directory .. below)
+        if opened then
             for name, kind in entries do
                 local child = below .. "/" .. name
                 if kind == "directory" and name ~= BUILD_STATE then
