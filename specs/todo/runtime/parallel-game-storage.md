@@ -91,37 +91,6 @@ submission requires its complete reachable graph to be admitted as VM-free
 native code. Check/build report the offending call if that is impossible; no
 Lua worker copying or interpreted callback is silently substituted.
 
-#### Scoped loan checker checkpoint
-
-The checker examples use `parallel.each` for synchronous work on one writable
-span, an explicit partition count, read input, scalar uniform, and native
-kernel. It returns one status per partition in partition order after joining.
-Preflight validates the count and every resulting region before starting work.
-
-`parallel.batch` calls a `scoped` body with a borrowed batch and returns the
-body's result and statuses in submission order. `Batch:submit` borrows the
-batch and input for shared access and the output for exclusive access. Its
-affine ticket carries each loan. `Batch:cancel` requests cancellation through
-the shared batch. The consuming `Ticket:join` and its automatic terminal wait
-for completion before releasing those loans. The terminal discards the
-individual status, which remains available in the batch result.
-
-The checker already accepts two live tickets borrowing only separate
-`splitat` children. It refuses an overlapping submission and refuses a write
-to a cancelled ticket's output until the ticket is joined (`NUPP2607`). It
-also refuses returning a borrowed batch or a batch-rooted ticket from the
-scoped callback (`NUPP2608`).
-
-The full `borrows (batch, output, input)` signature needs a flow fact for each
-source. Keep the batch and input shared while retaining the exact exclusive
-output path. Exercise a second submission with the same input and another
-sibling, and keep both input and output loans through cancellation.
-
-The submission eligibility check must resolve the exact native target and its
-reachable effects before these signatures can accept production calls. The
-checker examples use typed declaration fixtures to check the ownership
-contract independently of dispatch.
-
 ### Memory and effect contracts
 
 #### Region authority
