@@ -67,7 +67,7 @@ graph TD
   - The graph stage has native-only vector operations (load, splat, lane-wise binary and reduction) that `graph.verify` checks, and the owned backend selects them with NEON on ARM64. The pass runs only for a target whose backend selects them.
   - A `vectorize` pass after `rotate` rewrites an innermost counted loop that reduces a contiguous integer array with a wrapping sum into a vector loop and a scalar remainder, and leaves every other loop as it was.
   - The scalar corpus and generated programs agree with the interpreter with the pass on and off, and a `wsum` workload in `pegraphstagetest` is no slower than `clang -O2` on the same graph.
-- [ ] `vector-x86-64` Select the vector operations on x86-64 (**PHASE**)
+- [x] `vector-x86-64` Select the vector operations on x86-64 (**PHASE**)
   - Depends on spec: `owned-backend-x86-64`
   - The owned backend's x86-64 target selects the graph stage's vector operations (load, splat, lane-wise binary and reduction) with SSE2, each form has golden encoding data, and the Win64 C boundary saves the vector registers its convention names.
   - The `vectorize` pass runs on x86-64, and the scalar corpus and generated programs agree with the interpreter with the pass on and off on Linux x64 and Windows x64.

@@ -55,8 +55,7 @@ used Clang 23.1.1 at `-O2`. Every result agreed.
 | Plain | 1.031 | 1.019–1.040 |
 | Speculative | 1.031 | 1.024–1.066 |
 
-The median remains 3.1% above Clang in both modes. The phase's parity
-requirement remains open.
+Both medians exceeded Clang's by 3.1% in that run.
 
 ## Linux comparison reusing the subtract flags
 
@@ -75,5 +74,28 @@ using Clang 23.1.1 at `-O2`. All ten paired results agreed.
 | Plain | 1.028 | 1.016–1.042 |
 | Speculative | 1.042 | 1.014–1.047 |
 
-The parity requirement remains open. The shorter loop did not consistently
-close the remaining gap across the two modes.
+## Signed byte displacements
+
+Source `c6e5447eeaf7338f7e7a50785406d08f322e5334` points to the middle
+of each 256-byte block. All 16 vector loads then fit a signed byte
+displacement, from −128 through 112. The loop shrank from 216 to 192 bytes
+and kept the same 35 instructions.
+
+The [Linux run](https://github.com/nupp-lang/nupp/actions/runs/50583397832/job/156081315927)
+compared the same checked graph with Clang 23.1.1 at `-O2`. Each execution
+completed 39,062 iterations. The pairs alternated which renderer ran first.
+Both renderers returned the same results in all ten pairs.
+
+| Mode | Median owned / Clang ticks | Pair range |
+| --- | ---: | ---: |
+| Plain | 0.896 | 0.894–0.910 |
+| Speculative | 0.902 | 0.876–0.996 |
+
+The owned loop used fewer ticks in every pair. The medians were 10.4% lower
+in plain mode and 9.8% lower in speculative mode. These measurements cover
+the `wsum` loop on this Linux x86-64 runner.
+
+The Linux and [Windows checks](https://github.com/nupp-lang/nupp/actions/runs/50583397832/job/156081316190)
+each passed all four native cases. The pinned macOS fixpoint reproduced
+compiler bundle
+`a8b1fa6169093d205ae0a3d9cd6486c0160d92996b8dd31e5c4963fa07235f7f`.
