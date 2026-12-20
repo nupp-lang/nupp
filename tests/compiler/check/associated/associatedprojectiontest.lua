@@ -741,4 +741,31 @@ return use
     )
 end
 
+function M.yieldingConstrainedBodiesBindTheirStartArguments()
+    local body = [[
+local function yielding<S is Source>(source: S) yields (S.Item) resumes () where S.Item == string
+    coroutine.yield("hello")
+end
+]]
+    clean(
+        SOURCES
+        .. body
+        .. [[
+local function use(source: Lines): thread
+    return coroutine.create(yielding, source)
+end
+return use
+]]
+    )
+    reports(
+        SOURCES .. body .. [[
+local function use(): nil
+    local wrapped = coroutine.wrap(yielding)
+end
+return use
+]],
+        "NUPP2151"
+    )
+end
+
 return M
