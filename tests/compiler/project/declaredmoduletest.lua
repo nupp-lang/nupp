@@ -464,6 +464,23 @@ function M.registryRejectsReservedAndChildExportCollisions()
     )
 end
 
+-- base-passes: header extraction still reads Lua's decoded string values.
+function M.headerDependenciesKeepQuotedEscapedAndLongModuleNames()
+    local parsed = parser.parse(
+        [=[
+module sample
+const a = require("app.a")
+const b = require('app.b')
+const c = require("app\046c")
+const d = require([[app.d]])
+]=],
+        "sample.nupp"
+    )
+    testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    local found = header.of("sample.nupp", "sample", parsed)
+    testAssert.eq(table.concat(found.dependencies, ","), "app.a,app.b,app.c,app.d")
+end
+
 function M.exportedFunctionHeadersIgnorePrivateBodies()
     local before = parser.parse(
         [[
@@ -750,9 +767,9 @@ function M.nestedManifestsBoundTheSourceWalk()
     )
 end
 
--- An include root is an explicit root: one inside another project is walked
--- as before, though that project's directory holds a manifest.
--- base-passes: a guard that the nested-manifest stop still walks an explicit include root, as the base does
+-- An include root is an explicit root: one inside another project is walked as before,
+-- though that project's directory holds a manifest. base-passes: a guard that the
+-- nested-manifest stop still walks an explicit include root, as the base does
 function M.anIncludeRootInsideAnotherProjectIsStillWalked()
     withProject(
         {

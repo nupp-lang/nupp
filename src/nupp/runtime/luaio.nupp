@@ -55,8 +55,7 @@ local ACCESS: {
 
 -- Opens `filename` in Lua `mode`: the handle, or Lua's failure results.
 local function openfile(filename: string, mode: string): (any, string?, integer?)
-    local normalized = (string.gsub(mode, "b", ""))
-    local descriptor, code, checkpointed = streams.openFile(filename, normalized, ACCESS[normalized] as integer)
+    local descriptor, code, checkpointed = streams.openFile(filename, mode, ACCESS[mode] as integer)
     if descriptor == nil then
         return failure(assert(code), filename)
     end
@@ -78,7 +77,16 @@ end
 local function open(filename: any, mode: any): (any, string?, integer?)
     local name = stringarg(filename, nil, 1, "io.open", 2)
     local how = stringarg(mode, "r", 2, "io.open", 2)
-    if string.match(how, "^[rwa]%+?b*$") == nil then
+    -- Lua permits trailing b flags after the optional plus. The six
+    -- remaining modes are exactly the keys of ACCESS.
+    local last = #how
+    while last > 0 and string.byte(how, last) == string.byte("b") do
+        last -= 1
+    end
+    if last < #how then
+        how = string.sub(how, 1, last)
+    end
+    if ACCESS[how] == nil then
         argerror(2, "io.open", "invalid mode", 2)
     end
 

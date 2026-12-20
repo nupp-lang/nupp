@@ -69,6 +69,15 @@ local function annotationString(expr): string?
         return nil
     end
     local text = expr.token.text
+    -- The lexer can answer a short quoted dependency or annotation
+    -- without compiling a separate chunk. Keep long brackets on Lua's path.
+    local quote = text:sub(1, 1)
+    if quote == '"' or quote == "'" then
+        local value = lexer.stringValue(text)
+        if value ~= nil then
+            return value
+        end
+    end
     local chunk = loadstring("return " .. text)
     if chunk then
         local ok, value = pcall(chunk)

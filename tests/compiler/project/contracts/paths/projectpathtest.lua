@@ -63,4 +63,22 @@ function M.aPathThatClimbsOutOfItsRootIsNotAModuleBeneathIt()
     assert(compilerEnv.isProjectPath({roots = {"."}, config = {}, rootDir = "."}, "tests/../src/a.nupp"))
 end
 
+-- base-passes: plain and nested module paths keep the same identities.
+function M.moduleSuffixesDistinguishSourcesFromDeclarations()
+    local roots = {"src"}
+    for path, expected in pairs({
+        ["src/a.nupp"] = "a",
+        ["src/init.nupp"] = "init",
+        ["src/pkg/init.nupp"] = "pkg",
+        ["src/a/b/init.nupp"] = "a.b",
+        ["src/a.b.nupp"] = "a.b",
+        ["src/a..b.nupp"] = "a..b",
+    }) do
+        testAssert.eq(compilerEnv.moduleNameInRoots(roots, path), expected, path)
+    end
+    for _, path in ipairs({"src/.nupp", "src/a.d.nupp", "src/a.lua", "src/pkg/../../a.nupp"}) do
+        testAssert.eq(compilerEnv.moduleNameInRoots(roots, path), nil, path)
+    end
+end
+
 return M

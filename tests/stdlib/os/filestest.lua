@@ -552,6 +552,22 @@ function M.anOpenFileReadsAndWritesThroughTheSharedContracts()
     assert(not accepted or invalidFile == nil and type(invalidMode) == "string", "invalid modes are refused")
 end
 
+-- base-passes: mode validation must remain identical without pattern matching.
+function M.luaFileModesOnlyAllowBinaryFlagsAfterTheOptionalPlus()
+    ready()
+    local path = inRoot("binary-flags")
+    assert(writeFile(path, "ok"))
+    for _, mode in ipairs({"r", "rb", "rbb", "r+", "r+b", "r+bb"}) do
+        local file = assert(io.open(path, mode))
+        test.eq(file:read(2), "ok")
+        assert(file:close())
+    end
+    for _, mode in ipairs({"", "rw", "rb+", "br", "b", "r++", "r+b+"}) do
+        local ok, reason = pcall(io.open, path, mode)
+        assert(not ok and tostring(reason):find("invalid mode", 1, true), mode)
+    end
+end
+
 function M.privateFileProviderRejectsInexactSeekPositions()
     local files = ready()
     assert(writeFile(inRoot("seek-integer-boundary"), "x"))
