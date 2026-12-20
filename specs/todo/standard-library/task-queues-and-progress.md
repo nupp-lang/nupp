@@ -317,7 +317,7 @@ finished queue.
 - [ ] `fair-queue-design` Gather the queue proposal inputs and build the FIFO queue (**PHASE**)
   - [ ] `task-queue-proposal-inputs` Prepare queue design inputs
     - [ ] `task-queue-baseline` Build measurements and set performance tolerances
-      - [ ] `task-queue-workloads` Measure representative task queue workloads
+      - [x] `task-queue-workloads` Measure representative task queue workloads
         - A benchmark runs short jobs competing with long CPU jobs, uneven tenant backlogs, many request scopes, and cancellation while queued and running.
         - The benchmark reports dispatch wakeups and lane idle gaps under the existing lane assignment when the parent polls, parks and computes without polling.
       - [ ] `task-queue-metrics` Record throughput, queue-delay percentiles, runnable-task delay, worker utilization, cancellation latency, retained memory and transport volume
