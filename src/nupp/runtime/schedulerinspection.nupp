@@ -1,0 +1,91 @@
+@!internal
+module nupp.runtime.schedulerinspection
+
+-- Read owner-side task snapshots without retaining the scheduler's records.
+local {type Waiting} = require("nupp.suspension.host")
+local inspection = require("nupp.workers.inspection")
+local progress = require("nupp.workers.progress")
+
+local function status(record: any): inspection.Status
+    const state = record.status
+    if record.started and (state == "queued" or state == "parked") then
+        return "running"
+    end
+
+    return state as inspection.Status
+end
+
+export function task(record: any, captured: number?): inspection.TaskSnapshot
+    const cancelled = record.cancelled
+    const view = inspection.snapshot(
+        record,
+        record.name,
+        status(record),
+        record.requested,
+        cancelled and cancelled.reason,
+        record.times,
+        captured
+    )
+    view.scope = inspection.identify(record.scope)
+    view.observed = captured
+    view.report = progress.copy(record.report)
+
+    const waiting = record.inspectionWait as Waiting?
+    const waiter = record.inspectionWaiter
+    if waiting ~= nil and not waiting:ready() then
+        view.wait = {operation = waiting.operation}
+    elseif waiter ~= nil and waiter.ticket == record.ticket and waiter.operation ~= nil then
+        view.wait = {operation = waiter.operation, task = waiter.task and inspection.identify(waiter.task) or nil,}
+    end
+
+    return view
+end
+
+local function inspectFamily(scope: any, snapshot: inspection.ScopeSnapshot): nil
+    local parent: integer? = nil
+    if scope.admission ~= nil then
+        parent = inspection.identify(scope)
+        for _, entry in ipairs(scope.admission) do
+            snapshot.admission[
+                #snapshot.admission + 1
+            ] = {
+                scope = parent as integer,
+                operation = entry.operation,
+                task = entry.task and inspection.identify(entry.task) or nil,
+            }
+        end
+    end
+    for _, child in ipairs(scope.children) do
+        snapshot.active[#snapshot.active + 1] = task(child, snapshot.captured)
+        for _, opened in ipairs(child.opened) do
+            inspectFamily(opened, snapshot)
+        end
+    end
+    const workers = scope.workerScope
+    if workers ~= nil and workers._inspect ~= nil then
+        workers:_inspect(snapshot, parent or inspection.identify(scope))
+    end
+end
+
+export function scope(scope: any): inspection.ScopeSnapshot
+    const snapshot: inspection.ScopeSnapshot = {
+        id = inspection.identify(scope),
+        captured = inspection.now(),
+        active = {},
+        admission = {},
+    }
+    inspectFamily(scope, snapshot)
+    if scope.openStack ~= nil then
+        local nested = false
+        for _, descendant in ipairs(scope.openStack) do
+            if nested then
+                inspectFamily(descendant, snapshot)
+            end
+            if descendant == scope then
+                nested = true
+            end
+        end
+    end
+
+    return snapshot
+end
