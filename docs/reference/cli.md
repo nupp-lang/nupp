@@ -506,6 +506,7 @@ Arguments:
   FILE  Source files to check.
 
 Options:
+  --root DIR       Project directory, overriding manifest discovery.
   --target NAME    Check a named manifest target.
   --platform NAME  Check one configured binary platform, or all.
   --progress[=WHEN], -q, --quiet
@@ -784,6 +785,7 @@ Arguments:
   FILE  Source files to format.
 
 Options:
+  --root DIR          Project directory, overriding manifest discovery.
   --write, -w         Rewrite files in place instead of writing to stdout.
   --check             Report files which are not formatted and write nothing.
   --no-method-parens  Preserve method-call sugar without parentheses.
@@ -854,6 +856,7 @@ Usage:
   nupp build [options]
 
 Options:
+  --root DIR            Project directory, overriding manifest discovery.
   --target NAME         Build a named manifest target.
   --platform NAME       Build one configured binary platform, or all.
   --output DIR, -o DIR  Output directory, overriding the target's.
@@ -977,6 +980,7 @@ Usage:
   nupp clean [options]
 
 Options:
+  --root DIR       Project directory, overriding manifest discovery.
   --target NAME    Clean only the named build target.
   --platform NAME  Clean one configured binary platform, or all.
   --dry-run        Print output paths without removing them.
@@ -1085,6 +1089,7 @@ Usage:
   nupp lints [options]
 
 Options:
+  --root DIR      Project directory, overriding manifest discovery.
   --format FORMAT, --json, --text
                   Select the report representation.
   --schema        Print the JSON Schema of JSON output and exit.
@@ -1467,6 +1472,7 @@ Arguments:
   ARG  Arguments owned by the selected test command.
 
 Options:
+  --root DIR          Project directory, overriding manifest discovery.
   --coverage          Run against a separately instrumented build.
   --coverage-out DIR  Directory for coverage HTML, JSON, and LCOV files.
   --report-json       Print an existing coverage report without running tests.
@@ -1580,6 +1586,7 @@ Arguments:
   ARG   Arguments appended to the configured command.
 
 Options:
+  --root DIR      Project directory, overriding manifest discovery.
   --list, -l      List project tasks, or inspect NAME.
   --format FORMAT, --json, --text
                   Select the list representation.
@@ -1647,6 +1654,7 @@ Arguments:
   PATH  Source paths to document.
 
 Options:
+  --root DIR         Project directory, overriding manifest discovery.
   --kind KIND        What to produce: site, markdown, json, or both.
   --output PATH, -o PATH
                      Output file or directory.
@@ -1749,6 +1757,7 @@ Arguments:
   ARG   Arguments passed to the program.
 
 Options:
+  --root DIR        Project directory, overriding manifest discovery.
   --watch           Keep named function identities patchable at poll points.
   --gpu-costs PATH  Write GPU operation costs and device timestamps to this
                     JSONL file.
@@ -1793,6 +1802,7 @@ Arguments:
   HEADER  C header to import.
 
 Options:
+  --root DIR           Project directory, overriding manifest discovery.
   --output FILE, -o FILE
                        Write the generated module to this file.
   --lib NAME, -l NAME  Name the native library loaded by the bindings.
@@ -1966,6 +1976,7 @@ Arguments:
   INPUT  Source files and declarations to export.
 
 Options:
+  --root DIR      Project directory, overriding manifest discovery.
   --output FILE, -o FILE
                   Write the generated header to this file.
   --target NAME   Use a named manifest build target.

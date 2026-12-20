@@ -1817,6 +1817,13 @@ export function new(rootDir: string, opts: table?): Inc
             local text = q:get("fileText", key)
 
             return text and "file:" .. digest(text) or "absent"
+        elseif name == "importedModule" then
+            -- A standalone chunk can remember an absent import. An imported
+            -- interface belongs to its project, so leave that check uncached.
+            if q:get(name, key) == nil then
+                return "absent"
+            end
+            return nil
         elseif name == "generatedSource" then
             return tostring(q:get(name, key))
         elseif name == "bundledModule" then
