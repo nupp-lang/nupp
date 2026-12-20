@@ -1748,6 +1748,9 @@ function parallelcheck.run(input: any): (any?, string?)
                 return
             end
             local answer = requestWorker(lane, request)
+            while answer.ok and answer.moreSupport do
+                answer = requestWorker(lane, {kind = "continue-core"})
+            end
             assert(answer.ok, "cold catalog " .. request.kind .. " failed: " .. tostring(answer.problem))
             answers[lane] = answer
         end
