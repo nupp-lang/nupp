@@ -59,13 +59,13 @@ graph TD
 - [x] `byte-path-baseline` Measure current native byte paths (**PHASE**)
   - Use independent processes and interleaved benchmarks for file, process, network, HTTP, compression and scalar I/O. Record wall time, copies, temporary bytes, no-progress behavior and retained memory.
   - `docs/evidence/byte-paths/README.md` records, for each path, wall time, copies, temporary bytes, no-progress behavior and retained memory, with the benchmark command.
-- [ ] `byte-path-improvements` Improve the byte paths and audit retention (**PHASE**)
-  - [ ] `byte-path-providers` Improve independent byte paths (**PARALLEL**)
-    - [ ] `byte-path-read-leases` Improve read polling and destination storage
+- [x] `byte-path-improvements` Improve the byte paths and audit retention (**PHASE**)
+  - [x] `byte-path-providers` Improve independent byte paths (**PARALLEL**)
+    - [x] `byte-path-read-leases` Improve read polling and destination storage
       - [x] `byte-path-no-progress-allocations` Remove measured no-progress allocations
         - Start from reproduced pending and partial operations. Keep cancellation, readiness, EOF and stall deadlines correct.
         - The baseline's pending and partial-read benchmarks allocate nothing per no-progress poll, and the cancellation, EOF and stall-deadline tests still pass.
-      - [ ] `byte-path-destination-leases` Use direct destination leases on supported read paths
+      - [x] `byte-path-destination-leases` Use direct destination leases on supported read paths
         - Prove bounds and lifetime for the file (`src/nupp/runtime/provider/nativefiles.nupp`), process (`src/nupp/runtime/provider/nativeprocess.nupp`) and network (`src/nupp/runtime/provider/nativenet.nupp`) providers where they accept caller-owned storage. Cover partial progress and failure before commit.
         - Tests for each of those three providers cover partial progress and a failed read that publishes no destination bytes, and `docs/evidence/byte-paths/README.md` names any of them that keeps a copy and why.
     - [x] `byte-path-http-bodies` Verify direct HTTP body transfer paths
@@ -76,6 +76,6 @@ graph TD
     - [x] `byte-path-digest-copies` Remove measured copies in digest updates
       - Compare string and span inputs, preserve output width and avoid retaining caller storage.
       - Record the comparison in [digest input copies](../../../docs/evidence/byte-paths/digest-input.md).
-  - [ ] `byte-path-retention-audit` Audit transfer and view retention across concrete endpoints
+  - [x] `byte-path-retention-audit` Audit transfer and view retention across concrete endpoints
     - Optimize only measured hot paths. Preserve public snapshot semantics for retained buffer views and readers.
     - `docs/evidence/byte-paths/README.md` lists, for the file, process, network, HTTP and codec readers, each retained buffer view and any fix made.
