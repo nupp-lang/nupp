@@ -1,0 +1,66 @@
+name: Compiler check budget trial
+on:
+  push:
+    branches:
+      - codex/compiler-check-budget-trial-*
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  programs:
+    name: Generated programs / Linux ARM64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    env:
+      NUPP_CORE_AUTO_REBUILD: "0"
+      NUPP_VM_AUTO_LINK: "0"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Restore the tested compiler package
+        uses: actions/download-artifact@v4
+        with:
+          name: nupp-compiler-v1-nupp-corecli-v3-Linux-ARM64-4bff55270d462fbdf6fc6f37f347caa63c8dab5904d3260feddd74c678dca93d-aarch64-unknown-linux-gnu-ubuntu24-arm64-
+          github-token: ${{ github.token }}
+          run-id: 50654278656
+          path: restored-compiler
+      - name: Select the pinned compiler and reference interpreter
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = 48e630d252f6625e3ef8a4443c64106edef2eae7
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/compiler-check-budget-trial.yml
+          sha256sum --check <<'RECEIPT'
+          187935a8e28d15bc1a51915e4450e2fb62320f5a9d3b9d6032e75bbc442a3f5d  restored-compiler/core-cli.tar
+          RECEIPT
+          mkdir -p .nupp
+          tar -C .nupp -xf restored-compiler/core-cli.tar
+          generation=$(cat .nupp/core-cli/current)
+          sha256sum ".nupp/core-cli/$generation/runtime" ".nupp/core-cli/$generation/compiler.bundle"
+          sh scripts/core-cli current
+          NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp version
+          reference=$(sh .github/scripts/prepare-lua-reference.sh "$RUNNER_TEMP/nupp-lua-reference")
+          printf 'NUPP_LUA_REFERENCE=%s\n' "$reference" >> "$GITHUB_ENV"
+          case "${GITHUB_REF_NAME##*-}" in
+            1) printf 'NUPP_PE_SEED=1\n' >> "$GITHUB_ENV" ;;
+            2) printf 'NUPP_PE_COMMIT=dc34abace914f03985a6d039ddddbb732941d76a\n' >> "$GITHUB_ENV" ;;
+            3) printf 'NUPP_PE_COMMIT=%s\n' "$(git rev-parse HEAD^)" >> "$GITHUB_ENV" ;;
+            *) exit 2 ;;
+          esac
+      - name: Run exactly the bounded compiler check
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'Product source: %s\n' "$(git rev-parse HEAD^)"
+          TIMEFORMAT='Whole command wall time: %3R s'
+          { time sh .github/scripts/run-compiler-check.sh programs; } 2>&1 | tee trial.txt
+          grep -Eq '^300 comparisons completed' trial.txt
+          cat trial.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compiler-check-budget-trial
+          path: trial.txt
+          if-no-files-found: ignore
