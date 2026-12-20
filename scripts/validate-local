@@ -1,0 +1,286 @@
+#!/usr/bin/env bash
+# Run from the candidate's root. Avoozl copies this file from the base.
+# scripts/validate-local [--plan] BASE CANDIDATE
+# --plan prints the merge-group selection without starting any workers.
+#
+# The machine supplies nupp-validation-host TARGET BASE CANDIDATE on PATH.
+# It reads a Bash program from standard input, runs it in a clean checkout
+# containing both Git objects and returns its exit status and output. The
+# host provides jq, the target toolchain and the workflow's pinned Node,
+# Teal corpus and GPU driver where required. NUPP_LOCAL_HISTORY can name
+# the platform's suite timings. Keep caches outside the checkout and use
+# a stable checkout path so retained compiler pieces can match.
+#
+# This pilot covers ordinary merge groups. Keep GitHub responsible for
+# landing until every required platform has matching validation evidence.
+set -euo pipefail
+
+unavailable() { echo "validate-local: $*" >&2; exit 2; }
+plan=false
+if [[ ${1:-} == --plan ]]; then plan=true; shift; fi
+[[ $# == 2 ]] || unavailable "expected [--plan] BASE CANDIDATE"
+base=$1
+candidate=$2
+for rev in "$base" "$candidate"; do
+    [[ "$rev" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$rev^{commit}" || unavailable "invalid commit"
+done
+git merge-base --is-ancestor "$base" "$candidate" || unavailable "base is not an ancestor"
+[[ "$base" != "$candidate" ]] || unavailable "empty candidate"
+for tool in luajit jq; do command -v "$tool" >/dev/null || unavailable "missing $tool"; done
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+git diff --no-renames --name-only -z "$base" "$candidate" > "$work/paths"
+[[ -s "$work/paths" ]] || unavailable "no paths changed"
+git show "$base:.github/scripts/classify-changes.lua" > "$work/classifier.lua"
+git show "$base:.github/scripts/compose-integration-matrix.lua" > "$work/composer.lua"
+# The composer reads SELECTED_FAST_CHECKS when it loads. Keep classification
+# and composition separate so tree-format is omitted only when covered.
+luajit - "$work" <<'LUA' > "$work/selection"
+local dir = arg[1]
+local classifier = dofile(dir .. "/classifier.lua")
+local paths = {}
+local file = assert(io.open(dir .. "/paths", "rb"))
+for name in file:read("*a"):gmatch("([^%z]+)%z") do
+    paths[#paths + 1] = name
+end
+file:close()
+assert(#paths > 0)
+local selected = classifier.withMacosSmoke(classifier.classify(paths), false)
+print(classifier.encode(selected))
+print(table.concat(selected.proofs, " "))
+LUA
+selection=$(head -1 "$work/selection")
+proofs=$(sed -n '2p' "$work/selection")
+fast=$(jq -er '."fast-checks"|tostring' <<< "$selection")
+SELECTED_FAST_CHECKS="$fast" luajit - "$work" "$selection" <<'LUA' > "$work/legs"
+local composer = dofile(arg[1] .. "/composer.lua")
+local function has(word)
+    return arg[2]:find('"' .. word .. '"', 1, true) ~= nil
+end
+local core = has("core") or has("everything") or has("unclassified")
+for _, platform in ipairs(composer.platforms) do
+    if platform.key ~= "macos" then
+        local legs = composer.compose(platform, false, core, false)
+        print(('{"%s":%s}'):format(platform.key, composer.encode(legs)))
+    end
+end
+LUA
+jq -es --argjson jobs "$selection" --arg proofs "$proofs" '
+    add |
+    if (.linux|length) == 0 or (.windows|length) == 0 or $jobs["macos-integration"] or
+       any($jobs|del(.surfaces)[]; type != "boolean") or
+       any(.linux[],.windows[]; (.kind != "lane" and .kind != "native-core" and .kind != "gates")) or
+       ($jobs|del(.surfaces)|keys) != ["docs-site","fast-checks","fixpoint","gpu-linux","gpu-windows",
+                                     "linux-integration","macos-integration","macos-smoke","proofs","windows-integration"]
+    then error("unsupported validation matrix") else . end |
+    {jobs:$jobs, proofs:$proofs, linux:(if $jobs["linux-integration"] then .linux else [] end),
+     windows:(if $jobs["windows-integration"] then .windows else [] end)}' "$work/legs" > "$work/plan"
+if $plan; then cat "$work/plan"; exit; fi
+[[ $(git rev-parse HEAD) == "$candidate" && -z $(git status --porcelain) ]] || unavailable "expected a clean candidate"
+git diff --check "$base" "$candidate"
+for check in required-ci merge-suite-timings trunk-compiler-keys restore-pr-compiler restore-queue-artifact lens-gate; do
+    python3 ".github/scripts/test-$check.py"
+done
+if [[ -f .github/scripts/test-validate-local.py ]]; then
+    python3 -B .github/scripts/test-validate-local.py
+fi
+luajit .github/scripts/validate-ci-coverage.lua
+scripts/author-checks "$base"
+scripts/author-checks "$base" --only "Test strength,Diff coverage" --list-cases "$work/cases"
+if [[ -s "$work/cases" ]]; then
+    git worktree add --quiet --detach "$work/base" "$base"
+    trap 'git worktree remove --force "$work/base"; rm -rf "$work"' EXIT
+    # A failed bootstrap must never count as a failing regression case.
+    (cd "$work/base"; ./bin/nupp --version && sh scripts/core-cli current) ||
+        unavailable "could not prepare the base compiler for test strength"
+    git diff --name-only -z --diff-filter=ACMR "$base" "$candidate" -- tests |
+        tar -cf - --null -T - | tar -xf - -C "$work/base"
+    here=$PWD
+    (cd "$work/base"; NUPP_CORE_AUTO_REBUILD=0 "$here/scripts/test-strength" "$work/cases" 900)
+fi
+
+selected() { jq -e --arg name "$1" '.jobs[$name] == true' "$planfile" >/dev/null; }
+surface() { jq -e --arg name "$1" '.jobs.surfaces | index($name) != null' "$planfile" >/dev/null; }
+
+# A single checkout uses the same immutable timing history for every shard.
+# Without one, the sharder uses its deterministic no-history deal throughout.
+matrix() {
+    local platform=$1 kind shards batch workers args
+    export TIMINGS="$tmp/history.json"
+    if [[ -s ${NUPP_LOCAL_HISTORY:-} ]]; then cp "$NUPP_LOCAL_HISTORY" "$TIMINGS"; fi
+    # Collapse complete shard sets only. Keep the order of the first shard
+    # and fail closed if the composer ever emits a partial or mixed set.
+    jq -er --arg os "$platform" '
+        .[$os] as $legs |
+        ($legs | group_by(.kind,.select,.shards,.batch,.jobs)) as $sets |
+        if any($sets[]; (map(.shard)|sort) != [range(1; .[0].shards + 1)])
+        then error("incomplete shard set") else $legs[] end |
+        select(.shard == 1) | [.kind,.shards,.batch,.jobs,.select]|@tsv' "$planfile" |
+        tr -d '\r' > "$tmp/legs"
+    [[ -s "$tmp/legs" ]] || exit 2
+    while IFS=$'\t' read -r kind shards batch workers args <&3; do
+        case "$kind" in
+            gates)
+                if [[ $platform == windows ]]; then ./bin/nupp check; fi
+                scripts/core-bridge --test
+                if [[ $platform == linux ]] && surface core; then
+                    export NUPP_GUEST_BRIDGE="$PWD/build/c-core-bridge/nupp-core"
+                    export NUPP_GUEST_GUARD="$PWD/build/c-core-bridge/nupp-core-guard"
+                    (cd tests/core/guests
+                     NUPP_GUEST_JOBS=1 NUPP_GUEST_MODES=normal NUPP_GUEST_QUICK=1 NUPP_GUEST_JOB_TIMEOUT=180 \
+                        ../../../bin/nupp run run.lua fresh)
+                fi
+                [[ -s .ci-corpus/teal/tl.lua ]] || exit 2
+                root=$PWD
+                xml=$(sh scripts/toolchain xmlts) || exit 2
+                if [[ $platform == windows ]]; then
+                    root=$(cygpath -m "$root")
+                    xml=$(cygpath -m "$xml")
+                fi
+                NUPP_XMLTS="$xml" NUPP_LUA_CORPUS="$root/.ci-corpus/teal/tl.lua" NUPP_COMPILER_ROOT="$root" \
+                    ./bin/nupp test --fresh --scope=all --jobs=1 --group=external-corpus
+                if surface measurement; then
+                    if [[ $platform == linux ]]; then
+                        ./bin/nupp test --fresh --scope=all --jobs=1 --group=measurement
+                    else
+                        bridge=$(sh scripts/core-bridge)
+                        NUPP_CORE_BRIDGE="$(cygpath -m "$bridge/nupp-core.exe")" ./bin/nupp test --jobs=1 --fresh \
+                            --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
+                            --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
+                    fi
+                fi
+                ;;
+            lane|native-core)
+                read -r -a filters <<< "$args"
+                .github/scripts/run-suite-shard.sh all "$shards" "$batch" "$workers" "${filters[@]}"
+                ;;
+            *) echo "unknown local leg $kind" >&2; exit 2 ;;
+        esac
+    done 3< "$tmp/legs"
+}
+
+backend() {
+    ./bin/nupp test pegraphemittest --fresh
+    ./bin/nupp test --jobs=1 --fresh \
+        --case=pegraphstagetest/test_x64_encoding \
+        --case=pegraphstagetest/test_x64_scalar_abi \
+        --case=pegraphstagetest/test_x64_relocation \
+        --case=pegraphstagetest/test_x64_arena_return \
+        --case=pegraphstagetest/test_the_emitted_interpreter_agrees_with_the_shipped_handlers \
+        --case=pegraphstagetest/aFunctionCanExitAtEveryInstructionBoundary \
+        --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice
+    ./bin/nupp test --jobs=1 --fresh \
+        --case=pepublishtest/anX64GuestRunsACheckedProgram \
+        --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
+        --case=pepublishtest/anX64TierUpRequestPublishesItsCode
+    ./bin/nupp test --jobs=1 --fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
+}
+
+worker() {
+    set -euo pipefail
+    local target=$1 base=$2 candidate=$3
+    command -v jq >/dev/null || exit 2
+    [[ $(git rev-parse HEAD) == "$candidate" && $(sh scripts/stage0-runtime --host) == "$target" ]] || exit 2
+    git merge-base --is-ancestor "$base" "$candidate" || exit 2
+    git diff --exit-code HEAD
+    # A fixed checkout can use the selected LuaRocks for all CLI calls.
+    if [[ "$target" == x86_64-pc-windows-msvc ]]; then
+        prefix=$(scripts/toolchain --prefix)
+        if [[ -f "$prefix/luarocks/.complete" && -s "$prefix/luarocks/.executable" ]]; then
+            NUPP_LUAROCKS=$(cat "$prefix/luarocks/.executable")
+            export NUPP_LUAROCKS
+        fi
+    fi
+    export CI=true NUPP_CORE_SECOND_STAGE=1 NUPP_CI_PR_PROFILE=false
+    unset NUPP_CORE_AUTO_REBUILD
+    if [[ "$target" != aarch64-apple-darwin ]] || surface packaging || surface bootstrap; then
+        ./bin/nupp --version
+        sh scripts/core-cli current
+        export NUPP_CORE_AUTO_REBUILD=0
+    fi
+    case "$target" in
+        x86_64-unknown-linux-gnu) backend ;;
+        x86_64-pc-windows-msvc)
+            if selected gpu-windows; then .github/scripts/test-gpu-conformance-windows.sh; fi
+            if selected windows-integration; then matrix windows; fi
+            ;;
+        aarch64-apple-darwin)
+            scripts/core-bridge --test
+            if surface packaging || surface bootstrap; then
+                ./bin/nupp test --jobs=1 --case=builtinpackagetest/aBundleThatBindsNothingStagesNoneOfIt
+            fi
+            ;;
+        aarch64-unknown-linux-gnu)
+            if selected fast-checks; then
+                ./bin/nupp fmt --write
+                git diff --exit-code HEAD
+                ./bin/nupp check --deny inline-module-path
+                scripts/author-checks "$base" --only Duplicates
+            fi
+            git diff --name-only "$base" HEAD > "$tmp/changed"
+            NUPP_DIFFERENTIAL_SEED="$candidate" NUPP_DIFFERENTIAL_BUDGET=60 NUPP_DIFFERENTIAL_CHANGED="$tmp/changed" \
+                ./bin/nupp test pecappeddifferentialtest
+            if selected docs-site; then
+                node --test tests/tools/packaging/pages-current.test.mjs
+                ./bin/nupp build --target docs
+                scripts/author-checks "$base" --only "Doc examples"
+                if ! selected linux-integration; then
+                    ./bin/nupp test --internal-runner --fresh --scope=all --group=docs
+                fi
+            fi
+            if selected fixpoint; then ./bin/nupp fixpoint; fi
+            if selected gpu-linux; then .github/scripts/test-gpu-conformance.sh; fi
+            if selected proofs; then
+                read -r -a names <<< "$(jq -r .proofs "$planfile")"
+                (( ${#names[@]} )) || exit 2
+                ./bin/nupp task proofs "${names[@]}"
+            fi
+            if selected linux-integration; then matrix linux; fi
+            ;;
+        *) exit 2 ;;
+    esac
+    git diff --exit-code HEAD
+    [[ $(git rev-parse HEAD) == "$candidate" ]]
+    echo "validated $target $candidate"
+}
+
+planfile=$work/plan
+targets=()
+if selected linux-integration || selected fast-checks || selected docs-site || selected fixpoint || selected gpu-linux || selected proofs; then
+    targets+=(aarch64-unknown-linux-gnu)
+fi
+if selected linux-integration; then targets+=(x86_64-unknown-linux-gnu); fi
+if selected windows-integration || selected gpu-windows; then targets+=(x86_64-pc-windows-msvc); fi
+if selected macos-smoke; then targets+=(aarch64-apple-darwin); fi
+# With Bash 3, expanding an empty array under nounset fails.
+if (( ${#targets[@]} == 0 )); then exit 0; fi
+command -v nupp-validation-host >/dev/null || unavailable "no local host adapter"
+pids=()
+for target in "${targets[@]}"; do
+    {
+        echo 'set -eu; tmp=$(mktemp -d); planfile=$tmp/plan'
+        echo "trap 'rm -rf \"\$tmp\"' EXIT"
+        declare -f selected surface matrix backend worker
+        printf "cat > \"\$planfile\" <<'PLAN'\n"
+        cat "$planfile"
+        echo PLAN
+        printf 'worker %q %q %q </dev/null\n' "$target" "$base" "$candidate"
+    } > "$work/$target.sh"
+    nupp-validation-host "$target" "$base" "$candidate" < "$work/$target.sh" > "$work/$target.log" 2>&1 &
+    pids+=("$!")
+done
+result=0
+for i in "${!pids[@]}"; do
+    target=${targets[i]}
+    rc=0
+    wait "${pids[i]}" || rc=$?
+    cat "$work/$target.log"
+    if [[ $rc == 0 ]] && grep -Fxq "validated $target $candidate" "$work/$target.log"; then continue; fi
+    echo "Validation incomplete on $target (host exit $rc)" >&2
+    if [[ $rc == 0 || $rc == 2 || $rc == 127 ]]; then
+        result=2
+    elif [[ $result == 0 ]]; then
+        result=1
+    fi
+done
+exit "$result"

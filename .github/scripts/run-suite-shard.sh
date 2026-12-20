@@ -4,6 +4,9 @@
 #
 #   run-suite-shard.sh SHARD SHARDS BATCH JOBS SELECTION...
 #
+# A local runner can use "all" for SHARD to run the same shards in order
+# with a single discovery pass and a single snapshot of the timings.
+#
 # SELECTION is what names the suites (`--lane=shared --exclude-group=...`, or
 # `--group=native-runtime`). Every shard of one selection lists it and deals the
 # suites out the same way, so the shards partition the selection without any of
@@ -69,6 +72,9 @@ unit=suite
 if [ -n "$case_selection" ]; then
     unit=case
 fi
+
+# Isolate each shard's batch size, filters, exit status and resource sampler.
+run_shard() (
 mine=$({
     printf '%s\n' "$recorded" | sed 's/^/time /'
     printf '%s\n' "$listed" | sed 's/^/name /'
@@ -169,3 +175,13 @@ while [ "$start" -le "$count" ]; do
     start=$((start + batch))
 done
 exit "$status"
+)
+
+if [[ $shard == all ]]; then
+    [[ $shards =~ ^[1-9][0-9]*$ ]] || exit 2
+    for ((shard=1; shard<=shards; shard++)); do
+        run_shard "$@"
+    done
+else
+    run_shard "$@"
+fi
