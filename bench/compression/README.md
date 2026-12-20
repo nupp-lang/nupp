@@ -5,7 +5,7 @@ Throughput, guest allocation and retained memory of the public
 
 ## Throughput
 
-    nupp run bench/compression/throughput.nupp [gzip|zlib|deflate-raw] [TRIALS]
+    nupp run bench/compression/throughput.nupp [gzip|zlib|deflate-raw|zstd] [TRIALS]
 
 Each row is one workload: direction, value size (256 B or 4 MiB), data
 (compressible text or incompressible random bytes) and either the whole-value
@@ -52,6 +52,25 @@ Findings:
   case to optimize first.
 - Retained memory is 0 after every workload.
 
+### Zstandard on macOS ARM64
+
+A single level 6 trial per format with other builds running gave the
+following rates in MiB/s. Both commands checked every decoded value.
+These numbers describe the whole-value API on this machine. They do
+not establish a performance threshold.
+
+| Input | gzip encode | zstd encode | gzip decode | zstd decode |
+|---|---:|---:|---:|---:|
+| 256 B text | 2.5 | 1.9 | 2.4 | 2.0 |
+| 256 B random | 2.2 | 2.2 | 2.6 | 2.6 |
+| 4 MiB text | 228.0 | 2087.1 | 1072.8 | 1052.3 |
+| 4 MiB random | 44.9 | 724.6 | 571.5 | 601.1 |
+
+With 16 KiB chunks, Zstandard encoded the large text at 1141.2 MiB/s
+and decoded it at 548.7 MiB/s. Its frame occupied 1,392 bytes compared
+with gzip's 31,558. Both formats expanded the random data slightly.
+Zstandard writes a checksum and enforces an 8 MiB decoder window limit.
+
 ### Portable decoder comparison
 
     nupp run bench/compression/throughput.nupp gzip 1 compare
@@ -78,9 +97,27 @@ implements these formats for target evaluation. [DEFLATE](https://www.rfc-editor
 
     bench/compression/closure.sh [OUTPUT_DIRECTORY]
 
-Builds three fixtures as core binaries in fresh copies (hello, compression,
-http) and lists every file of the package with its size, the compression
-modules the bundle names, and the notices staged beside it.
+Builds three fixtures in fresh directories. The first prints hello. The second
+round-trips gzip and zstd. The third round-trips gzip and creates an HTTP
+client. The command lists every file and size, the compression modules the
+bundle names and the notices staged beside it.
+
+### Native format catalog on macOS ARM64
+
+| Fixture | Bundle bytes | Total bytes | Zstandard library and notice |
+|---|---:|---:|---|
+| hello | 26,032 | 15,306,766 | absent |
+| compression | 3,691,136 | 19,880,535 | present |
+| http | 5,093,672 | 21,283,071 | present |
+
+The compression package added 4,573,769 bytes over hello. Adding HTTP
+cost another 1,402,536 bytes. Both compression programs carry the native
+format catalog because callers can select formats by name at runtime.
+That includes the 647,216-byte `lib/libzstd.dylib` and the 1,549-byte
+`notices/zstd-LICENSE.txt` even in the HTTP fixture that only calls gzip.
+The host runtime itself does not link Zstandard.
+
+### Linux x64 baseline before Zstandard
 
 | fixture | binary.bundle | package total | compression modules in bundle |
 |---|---|---|---|

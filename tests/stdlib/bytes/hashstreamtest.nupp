@@ -141,6 +141,24 @@ function M.chunkingAndBinaryInput(): nil
     end
 end
 
+-- base-passes: pins stream equivalence when the string route stops copying.
+function M.largeStringAndSpanUpdatesShareStateAndReleaseInput(): nil
+    local text = ("a\0b\255c"):rep(1301)
+    for _, name in ipairs(byteapi.formats("digest")) do
+        local algorithm = digest(name)
+        local running = algorithm:create()
+        assert(running:write("prefix"))
+        local input = byteapi.Buffer.create(text)
+        do
+            const part = input:span()
+            test(running:writespan(part) == #text)
+        end
+        input:close()
+        assert(running:write(text))
+        test(running:digest() == algorithm:compute("prefix" .. text .. text))
+    end
+end
+
 function M.hmacRfc4231AndBinaryInput(): nil
     test(
         mac("hmac-sha256")

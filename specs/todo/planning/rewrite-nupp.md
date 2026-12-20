@@ -57,7 +57,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [gpu-kernels](../../done/compiler/gpu-kernels.md#design) | done | GPU map kernels from the evaluator's graph. |
 | [shared-incremental-compiler](../compiler/shared-incremental-compiler.md#design) | 1 | Self-build baseline, faster cold and incremental builds, and the shared compiler pilots. |
 | [edge-keyed-compile-cache](../../done/compiler/edge-keyed-compile-cache.md#design) | done | Check records and core module chunks kept by what each check read. |
-| [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
+| [ci-reliability-and-speed](../../done/testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
 | [cheap-to-change](../../done/testing/cheap-to-change.md#design) | done | Test cost budgets and shared test infrastructure. |
 | [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. |
 | [core-design-values](../../done/runtime/core-design-values.md#design) | done | Value representation. |
@@ -246,7 +246,7 @@ graph TD
 - [x] `core-main-port-compiler` Port main's remaining compiler and library changes to core-dev (**PHASE**)
   - Each change main made to the rest of `src/` and `tests/compiler/` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
   - Required core-dev CI passes on the phase PR's head.
-- [ ] `core-main-port-tools` Port main's tooling and test runner changes to core-dev (**PHASE**)
+- [x] `core-main-port-tools` Port main's tooling and test runner changes to core-dev (**PHASE**)
   - Each change main made to `src/nupp/tools/`, `tests/tools/`, `tests/run.lua`, `tests/cache.lua`, `tests/groups.lua`, `tests/helpers/`, `tests/fixtures/`, `bin/` and `scripts/` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
   - Required core-dev CI passes on the phase PR's head.
 - [ ] `core-main-port-platform-ci` Port main's platform, CI and docs changes to core-dev (**PHASE**)
@@ -257,7 +257,7 @@ graph TD
   - [ ] `core-main-readiness` Collect promotion evidence (**PARALLEL**)
     - [ ] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
       - Run every configured catalog and compiler-workload shard on one exact source revision, including normal and spill coverage. Resolve failures and timeouts and retain the expected-case inventory.
-      - The [Native core CI follow-up](../testing/ci-reliability-and-speed.md#native-core-ci-follow-up) section records the workflow run, covered revision, shard durations and cache reuse.
+      - The [Native core CI follow-up](../../done/testing/ci-reliability-and-speed.md#native-core-ci-follow-up) section records the workflow run, covered revision, shard durations and cache reuse.
     - [ ] `core-main-candidate` Record the native core promotion candidate
       - Merge current main into core-dev in a candidate revision, resolving each conflict to the ported core-dev side. A main commit that the port phases did not cover is ported in this merge or listed in `specs/done/runtime/native-core-landing.md` the same way.
       - `specs/done/runtime/native-core-landing.md` records the candidate SHA, its required CI run and its native bootstrap evidence.

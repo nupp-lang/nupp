@@ -259,18 +259,18 @@ graph TD
 
 ## Tasks
 
-- [ ] `table-operations` Inventory table capacities and implement the operations (**PHASE**)
-  - [ ] `table-capacity-inventory` Inventory table capacities across the supported runtimes
+- [x] `table-operations` Inventory table capacities and implement the operations (**PHASE**)
+  - [x] `table-capacity-inventory` Inventory table capacities across the supported runtimes
     - T0: Refresh the source inventory and settle the capacity-unit mapping for each target, existing API ownership and receiver admission.
     - This spec's `## Design` records the capacity units for each target, the owner of each operation and the receiver admission rule.
-  - [ ] `table-operation-implementations` Implement independent table operations
-    - [ ] `table-fill` T1: Add fill declarations, shared implementation, documentation, and focused behavior checks
+  - [x] `table-operation-implementations` Implement independent table operations
+    - [x] `table-fill` T1: Add fill declarations, shared implementation, documentation, and focused behavior checks
       - Door: one-way: adds `table.fill(t, value, first?, last?)`, a standard library function user code calls.
       - T1: Add fill declarations, shared implementation, documentation, and focused behavior checks. Cover default and explicit ranges, nil clearing, empty ranges, invalid bounds, sparse keys, shared reference values, and raw-entry behavior.
-    - [ ] `table-reserve-capacity` T2: Implement reserve/capacity in supporting runtimes
+    - [x] `table-reserve-capacity` T2: Implement reserve/capacity in supporting runtimes
       - Door: one-way: adds `table.reserve(t, nseq?, nrec?)` and `table.capacity(t)`, standard library functions user code calls.
       - T2: Implement reserve/capacity in supporting runtimes. Cover independent region requests, rounded growth, already-satisfied requests, clear/refill cycles, overflow/refusal, unchanged entries, and allocation-failure ownership.
-    - [ ] `table-move-clone` T3: Optimize move/clone only where measurements show useful improvements
+    - [x] `table-move-clone` T3: Optimize move/clone only where measurements show useful improvements
       - T3: Optimize move/clone only where measurements show useful improvements. Cover both overlap directions, self-copy, distinct destinations, holes, metatables, weak entries, and collection stress where supported.
       - `bench/table-memory/README.md` records a before and after measurement of `table.move` and `table.clone` for each listed case, and each kept move or clone change shows a measured improvement there.
       - Every listed move and clone case has a behavior test that passes.

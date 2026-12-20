@@ -500,6 +500,9 @@ end
 function M.processStreamsMoveCheckedSpansAndReportEof()
     ready()
     local child = assert(startProcess({args = shell("cat"), stderr = "null"}))
+    local pending, ended = child.stdout:poll(16384, 0)
+    test.eq(pending, nil)
+    test.eq(ended, false)
     local source = buffers.Buffer.create("span")
     local wrote, reason = child.stdin:writespan(source:span())
     assert(wrote, reason)
@@ -527,6 +530,28 @@ function M.processStreamsMoveCheckedSpansAndReportEof()
     assert(exit.exitcode == 0)
     child:_drop();
     result:close()
+end
+
+-- base-passes: pins the lease contract across the direct pipe read.
+function M.pipeReadLeasesCommitPartialProgressAndPreserveBytesOnFailure()
+    ready()
+    local child = assert(startProcess({args = shell("printf abc"), stdin = "null", stderr = "null"}))
+    local output = buffers.Buffer.create("prefix")
+    local total = 0
+    while total < 3 do
+        local count, reason = child.stdout:readinto(output:reserve(12))
+        assert(count and count > 0, reason)
+        total = total + count
+    end
+    test.eq(child.stdout:readinto(output:reserve(12)), 0)
+    test.eq(output:tostring(), "prefixabc")
+    child.stdout:close()
+    local count, failure = child.stdout:readinto(output:reserve(12))
+    test.eq(count, nil)
+    assert(type(failure) == "string" and #failure > 0, tostring(failure))
+    test.eq(output:tostring(), "prefixabc")
+    output:close()
+    assertExit(child, 0)
 end
 
 return M

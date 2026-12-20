@@ -10,7 +10,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 OUT=${1:-$ROOT/build/bench/compression-closure}
 FIXTURES="$ROOT/bench/compression/closure"
-MODULES='nupp.compression nupp.compression.contracts nupp.runtime.provider.nativecompression nupp.runtime.core.compressioncodec io.http nupp.io.http'
+MODULES='nupp.compression nupp.compression.contracts nupp.runtime.provider.nativecompression nupp.runtime.provider.zstd nupp.runtime.core.compressioncodec io.http nupp.io.http'
 
 mkdir -p "$OUT"
 for fixture in hello compression http; do

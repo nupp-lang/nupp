@@ -7,8 +7,8 @@
  * own code, data and scratch regions, and so has its own heap, collector,
  * interned strings, module registry and reactor: the bridge keeps the rest of
  * an instance's state thread-local. Nothing crosses between instances but
- * bytes, the request a worker starts with and the reply it leaves, each
- * copied in and out here.
+ * bytes: the request a worker starts with, its latest progress report,
+ * and the reply it leaves, each copied in and out here.
  *
  * Worker lanes on the core, in the order they are built:
  *
@@ -108,6 +108,36 @@ int64_t nupp_worker_request_copy (void *buffer, uint64_t room);
 /** In a worker: leaves a copy of `bytes` bytes at `reply` for its parent,
  * replacing any reply left before: 0 or a negated error number. */
 int64_t nupp_worker_set_reply (const void *reply, uint64_t bytes);
+
+/** The most bytes in a worker's latest progress report. */
+enum { NUPP_WORKER_PROGRESS_LIMIT = 4096 };
+
+/** Sets the minimum interval in milliseconds between reports from worker
+ * `id`. Zero admits every report. Returns 0 or -ESRCH. */
+int64_t nupp_worker_progress_configure (uint64_t id, uint64_t milliseconds);
+
+/** In a worker: whether its next report is due, or 0 outside a worker. The
+ * first report is always due. */
+int64_t nupp_worker_progress_due (void);
+
+/** In a worker: replaces the latest report with a copy of `bytes` bytes.
+ * This also admits a final report before completion. Returns its positive
+ * sequence, or a negated error number. */
+int64_t nupp_worker_progress_publish (const void *report, uint64_t bytes);
+
+/** The positive sequence of worker `id`'s latest report, 0 if none has
+ * been published, or -ESRCH. */
+int64_t nupp_worker_progress_sequence (uint64_t id);
+
+/** The size of worker `id`'s report at sequence `sequence`, or a negated
+ * error number. Returns -EAGAIN if that report has been replaced. */
+int64_t nupp_worker_progress_bytes (uint64_t id, uint64_t sequence);
+
+/** Copies worker `id`'s report at sequence `sequence` into `buffer`, which
+ * has `room` bytes. Returns the bytes copied, -EAGAIN if it has been
+ * replaced, or another negated error number. */
+int64_t nupp_worker_progress_copy (uint64_t id, uint64_t sequence, void *buffer,
+                                   uint64_t room);
 
 /** In a worker: 1 once its parent has asked it to stop, else 0. */
 int64_t nupp_worker_cancelled (void);

@@ -35,6 +35,7 @@ local progress = require("nupp.tools.build.progress")
 local constspecialize = require("nupp.compiler.constspecialize")
 local native = require("nupp.compiler.native")
 local moduleTargets = require("nupp.compiler.standardsurface")
+local workspaceinterfaces = require("nupp.tools.build.workspaceinterfaces")
 
 local normalize, join = fs.normalize, fs.join
 local readFile, writeFile = fs.readFile, fs.writeFile
@@ -195,7 +196,8 @@ type modules.Result = {
     derives: {any},
 
     --- Every native feature the built modules asked for, merged.
-    effects: {[string]: any}?
+    effects: {[string]: any}?,
+    workspace: workspaceinterfaces.Snapshot?
 
 }
 
@@ -784,11 +786,17 @@ local function buildModules(root: string, outDir: string, config: Config, target
     --- Lints reported as errors for this run, by name, code or category. Raised where
     --- the diagnostics are reported, not where they are recorded, so the next run
     --- replays what the checker said.
-    deny: {string}?): modules.Result?, string?
+    deny: {string}?, workspace: workspaceinterfaces.Context?): modules.Result?, string?
     local report = reporter or progress.new("never")
     local opened = session or openSession(root, outDir, config, target, newState.dependencies, reporter)
     local inc = opened.inc
     local checkMs = opened.checkMs
+    local foreign = workspace and workspace.visible or {}
+
+    local importProblem = workspace and workspaceinterfaces.attach(inc, workspace, diagnostics) or nil
+    if importProblem ~= nil then
+        return nil, importProblem
+    end
 
     -- One digest for every cache key this build writes. A native host has a compiled
     -- XXH64 that answers exactly what the portable implementation answers, so which one
@@ -922,7 +930,11 @@ local function buildModules(root: string, outDir: string, config: Config, target
 
     local linkRuntimeSource: function(name: string): nil
     linkRuntimeSource = function(name: string): nil
-        if linkedRuntimeSource[name] or linkingRuntimeSource[name] or not compatibleModule(name) then
+        if foreign[name] ~= nil
+            or linkedRuntimeSource[name]
+            or linkingRuntimeSource[name]
+            or not compatibleModule(name)
+        then
             return
         end
         linkingRuntimeSource[name] = true
@@ -1045,7 +1057,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
 
     local function seed(name, path)
         path = normalize(path)
-        if queuedPaths[path] then
+        if queuedPaths[path] or foreign[name] ~= nil then
             return
         end
         queuedPaths[path] = true
@@ -1129,7 +1141,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
     -- the cache candidate the validator below consumes, as an earlier run's would. It
     -- runs before runtime linking, which then reads the dependencies those records
     -- carry instead of checking each runtime module here to discover them.
-    if narrow == nil and next(oldState.modules or {}) == nil and next(overlays or {}) == nil then
+    if workspace == nil and narrow == nil and next(oldState.modules or {}) == nil and next(overlays or {}) == nil then
         local parallelcheck = require("nupp.tools.build.parallelcheck")
         local linked: {string} = {}
         for name in pairs(linkedModules) do
@@ -1320,7 +1332,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
     end
 
     local function enqueue(name, path)
-        if queued[name] or records[name] or not compatibleModule(name) then
+        if foreign[name] ~= nil or queued[name] or records[name] or not compatibleModule(name) then
             return
         end
         path = path or inc.modulePath(name)
@@ -1637,6 +1649,15 @@ local function buildModules(root: string, outDir: string, config: Config, target
                 local dependencyChanged = false
                 for _, depName in ipairs(record.dependencies or {}) do
                     local depPath = inc.modulePath(depName)
+                    local workspaceInput = workspaceinterfaces.key(foreign[depName])
+                    local priorInput = (record.checkInterfaces or {})[depName]
+                    if workspaceInput ~= nil or (priorInput and priorInput:match("^workspace%z")) then
+                        dependencyChanged = workspaceInput ~= priorInput
+                        if dependencyChanged then
+                            break
+                        end
+                        continue
+                    end
                     -- A worker checked a dependency it was not handed -- a carried
                     -- runtime module, a bundled declaration -- from the same source
                     -- this run reads, so it cannot have moved under the record.
@@ -1704,7 +1725,11 @@ local function buildModules(root: string, outDir: string, config: Config, target
         if not reused[name] and not carriedRuntime[name] then
             local record = records[name]
             for _, depName in ipairs(record.dependencies or {}) do
-                if not records[depName] and packagedCheckSources[depName] then
+                local workspaceInput = workspaceinterfaces.key(foreign[depName])
+                if workspaceInput ~= nil then
+                    record.checkInterfaces = record.checkInterfaces or {}
+                    record.checkInterfaces[depName] = workspaceInput
+                elseif not records[depName] and packagedCheckSources[depName] then
                     local path = inc.modulePath(depName)
                     if path ~= nil then
                         record.checkInterfaces = record.checkInterfaces or {}
@@ -1878,7 +1903,28 @@ local function buildModules(root: string, outDir: string, config: Config, target
         end
     end
 
-    return {outputs = {}, effects = effects, materializations = materializations, derives = derives,}
+    local published: workspaceinterfaces.Snapshot? = nil
+    if workspace ~= nil and workspace.publish then
+        local store = workspaceinterfaces.open(
+            root,
+            outDir,
+            assert(newState.moduleCompilerHash),
+            assert(newState.configHash)
+        )
+        local problem: string? = nil
+        published, problem = workspaceinterfaces.publish(store, inc, records, order, paths)
+        if published == nil then
+            return nil, problem
+        end
+    end
+
+    return {
+        outputs = {},
+        effects = effects,
+        materializations = materializations,
+        derives = derives,
+        workspace = published
+    }
 end
 
 --- The source files a target reaches, or nothing when it reaches the project.

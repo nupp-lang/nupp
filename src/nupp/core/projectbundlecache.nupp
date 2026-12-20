@@ -16,7 +16,8 @@ local type ProgramInputs = {
     project: string,
     library: string,
     rocks: string,
-    files: string
+    files: string,
+    workspace: string?
 }
 
 -- Restore rechecks the observations and admission limit before returning
@@ -41,7 +42,8 @@ export function open(
     library: any,
     embedded: string?,
     rocks: any,
-    target: coretarget.Snapshot
+    target: coretarget.Snapshot,
+    producers: {[string]: any}?
 ): any
     if target.facts == nil or os.getenv("NUPP_GUEST_PIECES") == "compare" then
         return nil
@@ -104,8 +106,30 @@ export function open(
         end
     end
 
-    sources(inc)
-    sources(library)
+    local projects = {inc, library}
+    local producerPaths: {[string]: string}? = nil
+    local dependencyConfig: {[string]: any} = {}
+    if producers ~= nil then
+        producerPaths = {}
+        local owners: {[string]: any} = {}
+        for name, producer in pairs(producers) do
+            local directory = portable(fs.absolute(producer.env.rootDir))
+            producerPaths[name] = directory
+            owners[directory] = producer
+            dependencyConfig[directory] = producer.env.config
+        end
+        local directories: {string} = {}
+        for directory in pairs(owners) do
+            directories[#directories + 1] = directory
+        end
+        table.sort(directories)
+        for _, directory in ipairs(directories) do
+            projects[#projects + 1] = owners[directory]
+        end
+    end
+    for _, project in ipairs(projects) do
+        sources(project)
+    end
     add(path, inc.fileText(path))
     if embedded ~= nil then
         add(embedded, inc.fileText(embedded))
@@ -156,6 +180,7 @@ export function open(
         library = digest(stable(library.env.config)),
         rocks = digest(stable(rockPaths)),
         files = digest(stable(files)),
+        workspace = producerPaths and digest(stable({producerPaths, dependencyConfig})) or nil,
     }
     local key = digest(stable(inputs)) .. ".bin"
 
@@ -183,7 +208,7 @@ export function open(
     -- the indexed trees. Validate those exact observations on every hit.
     local function observations(): any
         local observed = {}
-        for _, project in ipairs({inc, library}) do
+        for _, project in ipairs(projects) do
             for _, query in ipairs({"externalFile", "fileText"}) do
                 for file in pairs(project.q.memo[query] or {}) do
                     local named = portable(fs.absolute(file))
@@ -221,7 +246,10 @@ export function open(
         if #base > record.maxRootBytes then
             return "checkout exceeds admitted path length"
         end
-        for index, project in ipairs({inc, library}) do
+        for index, project in ipairs(projects) do
+            if type(record.bindings[index]) ~= "table" then
+                return "project bindings changed"
+            end
             for name, value in pairs(record.bindings[index]) do
                 if stable(bindings(project)[name]) ~= value then
                     return "native binding changed: " .. name
@@ -256,7 +284,7 @@ export function open(
             local observed = observations()
             if observed ~= nil and actualEntry == entry and not bytes:find(base, 1, true) then
                 local resolved = {}
-                for index, project in ipairs({inc, library}) do
+                for index, project in ipairs(projects) do
                     resolved[index] = {}
                     for name, binding in pairs(bindings(project)) do
                         resolved[index][name] = stable(binding)

@@ -7,6 +7,7 @@ const ints = require("nupp.runtime.core.coreintegers")
 const guest = require("nupp.runtime.core.guestvalues")
 const context = require("nupp.runtime.core.context")
 const layouts = require("nupp.runtime.core.librarylayouts")
+const storage = require("nupp.runtime.core.corestorage")
 
 cdef function nuppnetcall(
     scope: voidptr,
@@ -81,6 +82,12 @@ export function call(ctx: voidptr, method: uint64, a: uint64, b: uint64, payload
             return ints.make(h, native.word(nuppnetcall(scope, op, key, pointer, count, 0ULL)))
         end
 
+        if op == READ and not ints.isInteger(payload) then
+            local target = storage.writableByteStorage(payload)
+            local out = native.pointer(storage.storagebase(target))
+            local room = storage.bytelength(target)
+            return ints.make(h, native.word(nuppnetcall(scope, op, key, out, room, room)))
+        end
         local option = word(payload)
         local room: uint64 = TEXT_ROOM
         if op == READ or op == TLS_READ then

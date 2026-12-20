@@ -175,6 +175,8 @@ return {
         -- new and zero cost the median of slow, mid and quick: 3000.
         local first, summary = deal.shard(lines, 1, 2, "suite")
         local second = deal.shard(lines, 2, 2, "suite")
+        local all = deal.shard(lines, "all", 2, "suite")
+        assert(table.concat(all, ",") == "1 quick,1 slow,2 mid,2 zero,2 new", table.concat(all, ","))
         assert(table.concat(first, ",") == "quick,slow", table.concat(first, ","))
         assert(table.concat(second, ",") == "mid,zero,new", table.concat(second, ","))
         assert(summary == "shard 1 of 2: about 10 of 19 suite-seconds (3/5 suites measured)", summary)

@@ -91,7 +91,7 @@ if [ "$SYSTEM" = windows ] && [ "${NUPP_NATIVE_TARGET:-}" = x86_64-pc-windows-gn
 fi
 if [ "$TARGET" = x86_64-pc-windows-msvc ] && "$CC" -dumpmachine 2>/dev/null | grep -q mingw; then
     TARGET=x86_64-pc-windows-gnu
-    case "$*" in isal|cmark|zlib|libyaml|sqlite) ;; *) die 'GNU Windows is supported here only for ISA-L, zlib, Markdown, libyaml and SQLite' ;; esac
+    case "$*" in isal|cmark|zlib|zstd|libyaml|sqlite) ;; *) die 'GNU Windows is supported here only for ISA-L, zlib, zstd, Markdown, libyaml and SQLite' ;; esac
 fi
 [ "${NUPP_NATIVE_TARGET:-$TARGET}" = "$TARGET" ] || die 'cross compilation needs an explicit target toolchain; refusing host output for another target'
 if [ "$TARGET" = x86_64-pc-windows-msvc ]; then
@@ -174,6 +174,7 @@ build() (
     component=$1
     dependencies=''
     case "$component" in
+        zstd) version=$ZSTD_VERSION; sourceHash=$ZSTD_SHA256; url=$ZSTD_URL; asset="zstd-$version.tar.gz"; sourceName="zstd-$version"; notice=zstd-LICENSE.txt ;;
         zlib) version=$ZLIB_VERSION; sourceHash=$ZLIB_SHA256; url=$ZLIB_URL; asset="zlib-$version.tar.gz"; sourceName="zlib-$version"; notice=zlib-LICENSE.txt ;;
         libffi)
             version=$LIBFFI_VERSION; sourceHash=$LIBFFI_SHA256; url=$LIBFFI_URL; asset="libffi-$version.tar.gz"; sourceName="libffi-$version"; notice=libffi-core-LICENSE.txt
@@ -251,6 +252,11 @@ build() (
         # The Windows tar has an XZ decoder; Git Bash's tar needs xz on PATH.
         windows_root=$(cygpath -u "${SystemRoot:-${SYSTEMROOT:-C:/Windows}}")
         "$windows_root/System32/tar.exe" -xf "$(cygpath -m "$package")" -C "$(cygpath -m "$staged")"
+    elif [ "$component" = zstd ]; then
+        # The CLI test fixtures have symlinks to an unbuilt program that
+        # Git Bash tar cannot create. Only extract the library inputs.
+        tar -xf "$package" -C "$staged" "$sourceName/lib" "$sourceName/build/cmake" \
+            "$sourceName/build/VS2010/libzstd-dll/libzstd-dll.rc" "$sourceName/LICENSE"
     else
         tar -xf "$package" -C "$staged"
     fi
@@ -289,5 +295,5 @@ build() (
     valid "$destination" "$key" || die 'installed artifact verification failed'
     printf '%s\n' "$destination"
 )
-[ "$#" -gt 0 ] || die 'usage: scripts/native-libraries zlib|openssl|libcurl|libffi|libuv|isal|cmark|libyaml|sqlite ...'
+[ "$#" -gt 0 ] || die 'usage: scripts/native-libraries zlib|zstd|openssl|libcurl|libffi|libuv|isal|cmark|libyaml|sqlite ...'
 for component in "$@"; do build "$component"; done

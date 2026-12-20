@@ -6,6 +6,9 @@ const files = require("nupp.runtime.files")
 const filecalls = require("nupp.runtime.filecalls")
 const processcalls = require("nupp.runtime.processcalls")
 const pollcalls = require("nupp.runtime.pollcalls")
+const span = require("bytes.span")
+const byteio = require("nupp.io.internal.bytes")
+const storage = require("nupp.runtime.provider.heapstorage")
 
 const AGAIN_LINUX = 11
 const AGAIN_BSD = 35
@@ -125,6 +128,34 @@ export function read(input: any, count: integer): string?
         return ""
     end
     error(files.reason(-(result as integer)), 0)
+end
+
+export function readSpan(input: any, exclusive destination: span.ByteWriteSpan): integer?
+    if input.closed then
+        return nil
+    end
+    local count = math.min(READ_SIZE, #destination) as integer
+    local result: integer?
+    do
+        local pointer = destination:ref()
+        local target, managed = storage.hostReadTarget(pointer, count)
+        if managed then
+            result = filecalls.read(input.descriptor, target) as integer
+        end
+    end
+    if result == nil then
+        local chunk = read(input, count)
+        if chunk == nil then
+            return nil
+        end
+        byteio.copyStringToSpan(destination, chunk)
+        return #chunk
+    elseif result >= 0 then
+        return result > 0 and result or nil
+    elseif pending(result) then
+        return 0
+    end
+    error(files.reason(-result), 0)
 end
 
 export function write(output: any, bytes: string): (integer, boolean)

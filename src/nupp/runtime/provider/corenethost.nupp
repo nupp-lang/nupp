@@ -3,6 +3,9 @@ module nupp.runtime.provider.corenethost
 
 const netcalls = require("nupp.runtime.netcalls")
 const pollcalls = require("nupp.runtime.pollcalls")
+const span = require("bytes.span")
+const byteio = require("nupp.io.internal.bytes")
+const storage = require("nupp.runtime.provider.heapstorage")
 
 const LISTEN = 1
 const CONNECT = 2
@@ -44,6 +47,7 @@ const AGAIN = -2147483648
 const TLS_FAILED = -2147483647
 const MAX_WAIT_MS = 2147483647
 const NANOS_PER_MS = 1000000
+const READ_WINDOW = 16384
 
 local function reason(code: integer): string
     const result = netcalls.receive(ERROR, code, 0)
@@ -111,6 +115,32 @@ export function read(stream: integer, wanted: integer): (string?, string?)
     end
 
     return nil, reason(result as integer)
+end
+
+export function readSpan(stream: integer, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    local count = math.min(READ_WINDOW, #destination) as integer
+    local result: integer?
+    do
+        local pointer = destination:ref()
+        local target, managed = storage.hostReadTarget(pointer, count)
+        if managed then
+            result = netcalls.receive(READ, stream, target) as integer
+        end
+    end
+    if result == nil then
+        local chunk, problem = read(stream, count)
+        if chunk == nil then
+            return nil, problem
+        end
+        byteio.copyStringToSpan(destination, chunk)
+        return #chunk
+    elseif result >= 0 then
+        return result
+    elseif result == AGAIN then
+        return 0
+    end
+
+    return nil, reason(result)
 end
 
 export function write(stream: integer, bytes: string): (integer?, string?)

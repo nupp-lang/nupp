@@ -14,30 +14,18 @@ local progress = require("nupp.tools.build.progress")
 local HERE = require("helpers.paths").absoluteTests
 local NUPP = HERE .. "/../bin/nupp"
 
-local function tempDir()
-    local dir = os.tmpname()
-    os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
-    return dir
-end
+local temporary = require("helpers.tempproject")
+local tempDir = temporary.directory
 
 local function tempProject()
-    local dir = tempDir()
-    local files = {
+    return temporary.create({
         [
             "nupp.lua"
         ] = 'return {include = {"."}, build = {targets = {app = {'
         .. 'entries = {"main"}, outDir = "out"}}, default = "app"}}\n',
         ["lib.nupp"] = "local m = {}\nfunction m.double(n: number): number\n" .. "    return n * 2\nend\nreturn m\n",
         ["main.nupp"] = "local lib = require('lib')\nprint(lib.double(21))\n",
-    }
-    for name, text in pairs(files) do
-        local file = assert(io.open(dir .. "/" .. name, "wb"))
-        file:write(text)
-        file:close()
-    end
-
-    return dir
+    })
 end
 
 -- Standard output and standard error kept apart, because which one a thing is

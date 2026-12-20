@@ -125,6 +125,60 @@ function M.aLargeReadUpperBoundKeepsItsScratchBufferBounded()
     client:close()
 end
 
+function M.aLargeReadIntoUpperBoundDoesNotGrowTheDestinationBeforeProgress()
+    local client = ready()
+    local response, reason = client:send({url = endpoint("/small")})
+    assert(response, reason)
+    local destination = require("bytes").Buffer.create("|")
+    local limit = 1024 * 1024
+    while true do
+        local offset = destination:len()
+        local count, why = response.body:readinto(destination, offset, limit)
+        assert(count, why)
+        if count == 0 then
+            break
+        end
+    end
+    test.eq(destination:tostring(), "|small response\n")
+    assert(destination:capacity() < limit, "the maximum requested count is not a destination size")
+    destination:close()
+    response:close()
+    client:close()
+end
+
+-- base-passes: The shared cursor must survive the readinto change.
+function M.bodySpanBufferAndTransferReadsShareOneCursor()
+    local client = ready()
+    local response, reason = client:send({url = endpoint("/small")})
+    assert(response, reason)
+    local bytes = require("bytes")
+    local prefix = bytes.Buffer.create()
+    local lease = prefix:reserve(1)
+    local output = lease:span()
+    test.eq(response.body:readspan(output), 1)
+    output:drop()
+    lease:commit(1)
+    test.eq(prefix:tostring(), "s")
+
+    local surrounded = bytes.Buffer.create("---")
+    test.eq(response.body:readinto(surrounded, 1, 1), 1)
+    test.eq(surrounded:tostring(), "-m-")
+    local suffix = bytes.Buffer.create()
+    local writer = suffix:writer()
+    test.eq(response.body:transferto(writer), #"all response\n")
+    writer:close()
+    test.eq(suffix:tostring(), "all response\n")
+    test.eq(response.body:readinto(surrounded, 1, 1), 0)
+    test.eq(surrounded:tostring(), "-m-")
+
+    suffix:close()
+    surrounded:close()
+    prefix:close()
+    response:close()
+    test.eq(client:pending(), 0)
+    client:close()
+end
+
 function M.buffersViewsAndFilesKeepTheirConcreteUploadPaths()
     local client = ready()
     local payload = string.rep("concrete-", 8192)
@@ -417,14 +471,23 @@ function M.shortReaderChunksUseTheWholeByteBoundedUploadWindow()
         end,
     }
     local started = os.monotonic()
+
     -- A timeout, in the send or in reading the echo, reports where the time
     -- went: the wall time and how many reader calls the upload made (#737).
     local function failed(reason)
-        error(string.format(
-            "%s after %.0f ms, %d reader calls, %d of %d bytes read",
-            tostring(reason), os.monotonic() - started, calls, at - 1, #payload
-        ), 2)
+        error(
+            string.format(
+                "%s after %.0f ms, %d reader calls, %d of %d bytes read",
+                tostring(reason),
+                os.monotonic() - started,
+                calls,
+                at - 1,
+                #payload
+            ),
+            2
+        )
     end
+
     local response, reason = client:send({
         url = endpoint("/echo"),
         method = "POST",

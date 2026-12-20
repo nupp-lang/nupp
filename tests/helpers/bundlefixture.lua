@@ -11,22 +11,7 @@ local test = require("assert")
 local EXECUTABLE = package.config:sub(1, 1) == "\\" and "build/app.exe" or "./build/app"
 local BUILT = package.config:sub(1, 1) == "\\" and "/build/app.exe" or "/build/app"
 
-local function tempProject(files)
-    local dir = os.tmpname()
-    os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
-    for name, text in pairs(files) do
-        local sub = name:match("^(.*)/[^/]+$")
-        if sub then
-            assert(os.execute("mkdir -p '" .. dir .. "/" .. sub .. "'") == 0)
-        end
-        local f = assert(io.open(dir .. "/" .. name, "wb"))
-        f:write(text)
-        f:close()
-    end
-
-    return dir
-end
+local tempProject = require("helpers.tempproject").create
 
 local function readFile(path)
     local f = io.open(path, "rb")

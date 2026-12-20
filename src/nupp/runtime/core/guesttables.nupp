@@ -19,6 +19,10 @@ const guestvalues = require("nupp.runtime.core.guestvalues")
 const guestmeta = require("nupp.runtime.core.guestmeta")
 const guestreplay = require("nupp.runtime.core.guestreplay")
 
+cdef function memmove(borrows target: voidptr, borrows source: voidptr, size: uint64): voidptr
+
+const WORD_BYTES: uint64 = 8ULL
+
 -- The table library calls that run in replay (guestreplay.replaybegin).
 export function replays(id: uint64): boolean
     return id == librarycalls.TABLE_CONCAT
@@ -262,6 +266,90 @@ export function tableClear(ctx: voidptr, list: uint64, all: boolean): uint64
     end
 end
 
+local function generalTable(ctx: voidptr, list: uint64): uint64
+    local t = guestvalues.tablearg(ctx, list, 1ULL)
+    if tables.isSet(t)
+        or tables.packedkind(t) ~= 0ULL
+        or guestmeta.metaField(ctx, t, guestmeta.META_FIELDS) ~= values.NIL
+    then
+        error("expected a general table")
+    end
+
+    return t
+end
+
+-- table.fill checks the full range and receiver before the first raw write.
+export function tableFill(ctx: voidptr, list: uint64, value: uint64, first: uint64, last: uint64): uint64
+    local t = generalTable(ctx, list)
+    writable(ctx, t)
+    if guestmeta.snapshotGuarded(ctx, list) then
+        error("snapshot: cannot fill the target during restore")
+    end
+    local start = guestvalues.intarg(ctx, first, 1, 3ULL)
+    local finish = guestvalues.intarg(ctx, last, native.index(tables.length(t)), 4ULL)
+    if start < 1 then
+        texts.argumentError(ctx, 3ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, first)
+    end
+    if finish < 1 and last ~= values.NIL then
+        texts.argumentError(ctx, 4ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, last)
+    end
+    if start > finish then
+        return values.NIL
+    end
+    local count = native.word(finish - start) + 1ULL
+    if count > MAX_NEW_CAPACITY then
+        error("table.fill range is too large")
+    end
+    local h = guestvalues.guestheap(ctx)
+    local bits = native.word(start)
+    local offset: uint64 = 0ULL
+    while offset < count do
+        local key: uint64 = 0ULL
+        if value == values.NIL then
+            key = ints.find(h, bits + offset)
+        else
+            key = ints.make(h, bits + offset)
+        end
+        if key ~= 0ULL and tables.set(h, t, key, value) ~= tables.OK then
+            error("not enough memory")
+        end
+        offset = offset + 1ULL
+    end
+    tables.drain(h)
+
+    return values.NIL
+end
+
+export function tableReserve(ctx: voidptr, list: uint64, sequence: uint64, entries: uint64): uint64
+    local t = generalTable(ctx, list)
+    writable(ctx, t)
+    if guestmeta.snapshotGuarded(ctx, list) then
+        error("snapshot: cannot reserve the target during restore")
+    end
+    local nseq = guestvalues.intarg(ctx, sequence, 0, 2ULL)
+    local nrec = guestvalues.intarg(ctx, entries, 0, 3ULL)
+    if nseq < 0 then
+        texts.argumentError(ctx, 2ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, sequence)
+    end
+    if nrec < 0 then
+        texts.argumentError(ctx, 3ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, entries)
+    end
+    local h = guestvalues.guestheap(ctx)
+    local status = tables.reserve(h, t, native.word(nseq), native.word(nrec))
+    if status == tables.INVALID_CAPACITY then
+        error("table.reserve capacity is too large")
+    elseif status ~= tables.OK then
+        error("not enough memory")
+    end
+    tables.drain(h)
+
+    return values.NIL
+end
+
+export function tableCapacity(ctx: voidptr, list: uint64, hashed: uint64): uint64
+    return values.TAG_INTEGER | tables.capacityOf(generalTable(ctx, list), hashed == values.TRUE)
+end
+
 export function tableClone(ctx: voidptr, list: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)
@@ -366,9 +454,65 @@ export function tableRemove(ctx: voidptr, count: uint64, list: uint64, a: uint64
     end
 end
 
+local function plainArray(t: uint64): boolean
+    return tables.meta(t) == values.NIL and tables.packedkind(t) == 0ULL and not tables.isSet(t)
+end
+
+-- Overwrite an existing range of a plain array from a dense source range.
+-- The per-key path handles holes, growth, replay and representations with
+-- other storage or observable access hooks.
+local function moveDense(
+    ctx: voidptr,
+    h: heap.Heap*,
+    source: uint64,
+    target: uint64,
+    from: int64,
+    to: int64,
+    count: uint64
+): boolean
+    if from < 1 or to < 1 or guestreplay.active(ctx) or not plainArray(source) or not plainArray(target) then
+        return false
+    end
+    @unsafe do
+        local src = native.pointer(source + heap.HEADER_BYTES) as heap.TableBody*
+        local dst = native.pointer(target + heap.HEADER_BYTES) as heap.TableBody*
+        local first, start = native.word(from - 1), native.word(to - 1)
+        if first >= src.arrayLen
+            or count > src.arrayLen - first
+            or start >= dst.arrayLen
+            or count > dst.arrayLen - start
+        then
+            return false
+        end
+        if source == target and first == start then
+            return true
+        end
+        local input = native.pointer(src.arrayPtr + first * WORD_BYTES)
+        local bytes = count * WORD_BYTES
+        local at: uint64 = 0ULL
+        while at < bytes do
+            if native.load64(input, native.index(at)) == values.NIL then
+                return false
+            end
+            at = at + WORD_BYTES
+        end
+        local owner = native.pointer(target) as heap.Header*
+        if h.marking as uint64 ~= 0ULL and owner.color as uint64 == heap.COLOR_BLACK then
+            at = 0ULL
+            while at < bytes do
+                collector.insertion(h, owner, native.load64(input, native.index(at)))
+                at = at + WORD_BYTES
+            end
+        end
+        local _ = memmove(native.pointer(dst.arrayPtr + start * WORD_BYTES), input, bytes)
+        collector.arrayrange(h, owner, start, start + count)
+
+        return true
+    end
+end
+
 -- table.move(a1, f, e, t [, a2]): a1[f..e] to a2[t..], a2 being a1 when
 -- absent, copying backwards when the ranges overlap that way; answers a2.
--- Raw, as the tables' metatables are not consulted.
 export function tableMove(ctx: voidptr, source: uint64, fv: uint64, ev: uint64, tv: uint64, target: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)
@@ -390,6 +534,10 @@ export function tableMove(ctx: voidptr, source: uint64, fv: uint64, ev: uint64, 
                 texts.argumentError(ctx, 4ULL, 0ULL, librarytexts.TEXT_WRAP, tv)
             end
             writable(ctx, a2)
+            if moveDense(ctx, h, a1, a2, f, t, native.word(n)) then
+                tables.drain(h)
+                return destination
+            end
             if t > e or t <= f or a1 ~= a2 then
                 local i: int64 = 0
                 while i < n and not guestreplay.suspended(ctx) do
