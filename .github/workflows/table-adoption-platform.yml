@@ -1,0 +1,77 @@
+name: Native table adoption acceptance
+
+on:
+  push:
+    branches: [codex/table-adoption-platform-proof]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  NUPP_CORE_BUILD_JOBS: '2'
+  NUPP_CORE_AUTO_REBUILD: '0'
+
+jobs:
+  table-cases:
+    name: Table operations / ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 145
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - platform: windows-x64
+            runner: windows-2022
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 50
+      - name: Verify the product source
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/table-adoption-platform.yml'
+          printf 'source=%s\n' "$(git rev-parse HEAD^)" >> "$GITHUB_OUTPUT"
+          printf 'ancestors=%s\n' "$(git log -30 --format=%H HEAD^^^ | paste -sd' ' -)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/prepare
+        with:
+          save: 'true'
+          trunk-commits: ${{ steps.source.outputs.ancestors }}
+      - name: Run the table and terminal cases
+        shell: bash
+        env:
+          SOURCE: ${{ steps.source.outputs.source }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          test "$(sh scripts/stage0-runtime --host)" = "$TARGET"
+          mkdir -p table-acceptance
+          package=$(sh scripts/core-cli current)
+          runtime="$package/runtime"
+          if test "$RUNNER_OS" = Windows; then runtime="$runtime.exe"; fi
+          file "$runtime" | tee table-acceptance/runtime-arch.txt
+          case "$TARGET" in
+            *linux*) grep -Eq 'ELF 64-bit .*x86-64' table-acceptance/runtime-arch.txt ;;
+            *windows*) grep -Eq 'PE32\+ executable .*x86-64' table-acceptance/runtime-arch.txt ;;
+          esac
+          printf '%s\n' "$SOURCE" > table-acceptance/source.txt
+          printf '%s\n' "$TARGET" > table-acceptance/target.txt
+          sha256sum "$runtime" "$package/compiler.bundle" > table-acceptance/compiler.sha256
+          ./bin/nupp test --jobs=1 --fresh --json tableintrinsictest > table-acceptance/tableintrinsictest.json
+          jq -e '.ok and .passed == 19 and .failed == 0 and .skipped == 0 and .cached == 0' table-acceptance/tableintrinsictest.json
+          ./bin/nupp test --jobs=1 --fresh --json \
+            --case=clitest/tableBuilderRejectsIncompleteRowsBeforeWritingAndCanBeReused \
+            --case=clitest/tableBuilderReusesCellStorageAfterWarmup > table-acceptance/clitest.json
+          jq -e '.ok and .passed == 2 and .failed == 0 and .skipped == 0 and .cached == 0' table-acceptance/clitest.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: table-acceptance-${{ matrix.platform }}
+          path: table-acceptance
+          if-no-files-found: error
