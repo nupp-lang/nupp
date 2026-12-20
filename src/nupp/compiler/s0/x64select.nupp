@@ -102,6 +102,8 @@ local floatBin: {
     [integer]: string
 } = {[ir.OP_FADD] = "\x58", [ir.OP_FSUB] = "\x5c", [ir.OP_FMUL] = "\x59", [ir.OP_FDIV] = "\x5e"}
 local integerCondition = {4, 5, 12, 14, 15, 13, 2, 6, 7, 3}
+const EQUAL = ir.condition("eq")
+const NOT_EQUAL = ir.condition("ne")
 -- UCOMIS sets ZF, CF and PF together for unordered operands.
 local floatCondition: {
     [integer]: {integer}
@@ -743,6 +745,24 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
             and f.op[compareAt] == OP_ICMP
             and f.result[compareAt] == f.args[f.firstArg[branchAt]]
             and uses[f.result[compareAt]] == 1
+        -- A preceding 64-bit subtract already sets ZF for its result.
+        -- Memory and register copies of that result leave the flags alone.
+        local previous = compareAt - 1
+        local condition = fused and f.aux[compareAt] or 0
+        local compareWithZero = fused and (condition == EQUAL or condition == NOT_EQUAL) and immediates[compareAt] == 0
+        if compareWithZero then
+            while previous >= f.blockStart[block] do
+                local op = f.op[previous]
+                if (op ~= OP_ICONST and op ~= OP_FCONST) or (uses[f.result[previous]] or 0) > 0 then
+                    break
+                end
+                previous = previous - 1
+            end
+        end
+        local useArithmeticFlags = compareWithZero
+            and previous >= f.blockStart[block]
+            and f.op[previous] == OP_ISUB
+            and f.result[previous] == f.args[f.firstArg[compareAt]]
         for at = f.blockStart[block], branchAt do
             local op, first = f.op[at], f.firstArg[at]
             local _ = switch op do
@@ -790,15 +810,17 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
                     if fused and at == compareAt then
                         local left, right = f.args[first], f.args[first + 1]
                         local immediate = immediates[at]
-                        compareInteger(
-                            read(left, TMP, FPTMP),
-                            immediate == nil and read(right, TMP2, FPTMP2) or 0,
-                            scalar.width(f.valueKinds[left]),
-                            immediate
-                        )
-                        local condition = assert(integerCondition[f.aux[at]], "x64: invalid branch condition")
-                        taken = string.char(0x0f, 0x80 + condition)
-                        missed = string.char(0x0f, 0x80 + (condition ~ 1))
+                        if not useArithmeticFlags then
+                            compareInteger(
+                                read(left, TMP, FPTMP),
+                                immediate == nil and read(right, TMP2, FPTMP2) or 0,
+                                scalar.width(f.valueKinds[left]),
+                                immediate
+                            )
+                        end
+                        local nativeCondition = assert(integerCondition[condition], "x64: invalid branch condition")
+                        taken = string.char(0x0f, 0x80 + nativeCondition)
+                        missed = string.char(0x0f, 0x80 + (nativeCondition ~ 1))
                     else
                         operation(at)
                     end

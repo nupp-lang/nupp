@@ -37,3 +37,23 @@ The median gap fell from about 51% to 4%. The parity gate remains open.
 The hosted artifact includes the ten raw pairs and compiler digests. The
 pinned macOS fixpoint reproduced bundle
 `bc93073a986256336ed6c2698edd50cfc366a6055a4529f64ac0b68c2c530ac3`.
+
+## Linux comparison with signed immediates
+
+Source `ccc3626a5bab64ad95747013301c827a909874a5` uses sign-extended immediates
+for the vector loop's pointer step, counter, and comparison. The hot loop
+has 36 instructions, down from 42, and the normalized checked graph is
+unchanged. The pinned macOS fixpoint reproduced bundle
+`0c468356f7e1e0e988c57bdf18890a891c64cbc36bb2dbeb1bce9394f5092aeb`.
+
+The [third hosted run](https://github.com/nupp-lang/nupp/actions/runs/50552140661)
+passed all four Linux correctness checks. Five alternating pairs per mode
+used Clang 23.1.1 at `-O2`. Every result agreed.
+
+| Mode | Median owned / Clang ticks | Pair range |
+| --- | ---: | ---: |
+| Plain | 1.031 | 1.019–1.040 |
+| Speculative | 1.031 | 1.024–1.066 |
+
+The median remains 3.1% above Clang in both modes. The phase's parity
+requirement remains open.

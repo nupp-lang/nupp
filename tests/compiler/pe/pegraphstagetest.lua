@@ -111,6 +111,35 @@ block1(v5:v128):
     end
 end
 
+function M.test_x64_zero_comparison_uses_arithmetic_flags()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local x64 = require("nupp.compiler.s0.x64")
+    local source = [[
+function %%count(i64) -> i64 tail {
+block0(v0:i64):
+    v2 = iconst.i64 1
+    v3 = isub v0, v2
+    v1 = iconst.i64 0
+    v4 = icmp %s v3, v1
+    brif v4, block1(), block2()
+block1:
+    return v3
+block2:
+    return v0
+}
+]]
+    for _, predicate in ipairs({"eq", "ne", "slt"}) do
+        local f = reader.read(source:format(predicate))[1]
+        local emitted = selector.run(f, true)
+        local hasCompare = false
+        for reg = 0, 15 do
+            hasCompare = hasCompare or emitted.bytes:find(x64.integerImmediate(reg, 7, 0), 1, true) ~= nil
+        end
+        test.eq(hasCompare, predicate == "slt", "signed comparison needs more than ZF")
+    end
+end
+
 function M.test_x64_scalar_abi()
     local abi = require("nupp.compiler.s0.x64abi")
     local ir = require("nupp.compiler.s0.ir")
