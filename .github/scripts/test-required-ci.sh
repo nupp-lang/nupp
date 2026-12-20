@@ -55,3 +55,7 @@ NEEDS=$complete SELECTION=$linux bash "$driver" > "$fixture/stdout"
 for job in build-linux-x64 owned-backend-linux-x64; do
   reject "$(jq -c --arg job "$job" '.[$job].result = "skipped"' <<< "$complete")" "$linux" "$job concluded"
 done
+
+# Both hosted and local validation run this file. Exercise the handoff
+# whose ready output decides whether the hosted build has to run.
+bash "$scripts/test-route-mini-compiler.sh"

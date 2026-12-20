@@ -29,7 +29,13 @@ if [ ! -s "$paths" ]; then
     echo "No changed paths; no checks selected."
     exit 0
 fi
-./bin/nupp run scripts/test-selection.lua "$paths" > "$selection"
+# The selector is plain Lua. Avoid starting a compiler solely to discover
+# that this change only needs the local validation driver.
+if command -v luajit >/dev/null 2>&1; then
+    luajit scripts/test-selection.lua "$paths" > "$selection"
+else
+    ./bin/nupp run scripts/test-selection.lua "$paths" > "$selection"
+fi
 set --
 fixpoint=no
 while IFS= read -r obligation; do
@@ -38,6 +44,13 @@ while IFS= read -r obligation; do
         group=*) set -- "$@" "--group=${obligation#group=}" ;;
         exclude-group=*) set -- "$@" "--exclude-group=${obligation#exclude-group=}" ;;
         suite=*) set -- "$@" "${obligation#suite=}" ;;
+        local-validation)
+            if [ -n "$listing" ]; then
+                echo ".github/scripts/test-validate-local.mjs"
+            else
+                node --test .github/scripts/test-validate-local.mjs
+            fi
+            ;;
         fixpoint) fixpoint=yes ;;
         inspect) echo "Documentation-only change: inspect the affected content or styling directly." ;;
     esac
