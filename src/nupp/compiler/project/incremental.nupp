@@ -176,7 +176,7 @@ export record Inc
     moduleSemantic: function(name: string, path: string?): any
 
     --- Installs checked dependencies as a query revision.
-    importModules: function(semantics: {[string]: any}, headers: {Header}?)
+    importModules: function(semantics: {[string]: any}, headers: {Header}?, workspaceImports: {[string]: any}?)
 
     --- Keyed project-index reads made while checking this module. Persisted by the
     --- build so a later process can reuse the module when unrelated declarations move.
@@ -305,6 +305,9 @@ export function new(rootDir: string, opts: table?): Inc
         return nil
     end)
     q:define("workspaceHeaders", function(_, _)
+        return {}
+    end)
+    q:define("workspaceImports", function(_, _)
         return {}
     end)
 
@@ -579,6 +582,14 @@ export function new(rootDir: string, opts: table?): Inc
     q:define("projectModulePath", function(self, name)
         return self:get("projectIndex", "root").modules[name]
     end)
+
+    q:define(
+        "workspaceImport",
+        function(self, name)
+            return self:get("workspaceImports", "root")[name]
+        end,
+        sameStable
+    )
 
     q:define(
         "projectModuleBasenames",
@@ -1594,9 +1605,19 @@ export function new(rootDir: string, opts: table?): Inc
         }
     end
 
-    local function apiImportModules(semantics: {[string]: any}, headers: {Header}?): nil
+    local function apiImportModules(
+        semantics: {[string]: any},
+        headers: {Header}?,
+        workspaceImports: {[string]: any}?
+    ): nil
         if headers ~= nil then
             q:setInput("workspaceHeaders", "root", headers)
+        end
+        if workspaceImports ~= nil then
+            q:setInput("workspaceImports", "root", workspaceImports)
+            env.workspaceImport = function(name: string): any
+                return q:get("workspaceImport", name)
+            end
         end
         for name, semantic in pairs(semantics) do
             for _, definition in ipairs(semantic.annotations or {}) do
@@ -1610,6 +1631,7 @@ export function new(rootDir: string, opts: table?): Inc
         projectEntries = true,
         projectPathEntries = true,
         projectModulePath = true,
+        workspaceImport = true,
         projectModuleBasenames = true,
         projectAnnotations = true,
         moduleCallGuarantees = true,

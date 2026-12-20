@@ -5,6 +5,9 @@ const {type Header, type Inc} = require("nupp.compiler.project.incremental")
 const {type Value, openValue} = require("nupp.compiler.project.store")
 const interfaceimage = require("nupp.compiler.project.interfaceimage")
 const fs = require("nupp.compiler.fs")
+const projectgraph = require("nupp.tools.build.projectgraph")
+const pathMod = require("io.internal.path")
+const parser = require("nupp.compiler.syntax.parser")
 
 export type Module = {
     path: string,
@@ -14,10 +17,158 @@ export type Module = {
     image: any
 }
 export type Snapshot = {[string]: Module}
+export type Owner = {
+    module: Module,
+    root: string,
+    label: string
+}
+export type Owners = {[string]: Owner}
 export type Context = {
+    root: string,
+    label: string,
     visible: Snapshot,
+    owners: Owners,
+    denied: {[string]: any},
     publish: boolean
 }
+
+local function relative(root: string, target: string): string
+    local rel = pathMod.newpath(target):relativeto(root)
+    return rel and fs.normalize(rel:tostring()) or target
+end
+
+local function manifestInsertion(filename: string): (integer?, string?)
+    local source = fs.readFile(filename)
+    if source == nil then
+        return nil, nil
+    end
+    local parsed = parser.parse(source, filename)
+    if #parsed.errors ~= 0 or #parsed.root.blocks ~= 1 then
+        return nil, nil
+    end
+    local statements = assert(parsed.root.blocks[1]).stats
+    local last = statements[#statements]
+    if last == nil or last.kind ~= "returnStmt" or #last.exprs ~= 1 then
+        return nil, nil
+    end
+    local manifest = assert(last.exprs[1])
+    if manifest.kind ~= "tableExpr" then
+        return nil, nil
+    end
+    for _, field in ipairs(manifest.fields) do
+        if field.kind == "fieldNamed" and field.name and field.name.text == "dependencies" then
+            local value = field.value
+            if value ~= nil and value.kind == "tableExpr" then
+                local open: any = value[1]
+                return math.tointeger(open.offset + #open.text), #value.fields == 0 and " " or ", "
+            end
+        end
+    end
+
+    return nil, nil
+end
+
+local function duplicate(
+    root: string,
+    label: string,
+    name: string,
+    left: string,
+    leftOwner: string,
+    right: string,
+    rightOwner: string
+): projectgraph.Failure
+    return {
+        code = "NUPP1002",
+        filename = fs.join(root, "nupp.lua"),
+        msg = ("module %q is defined twice in %s's project closure"):format(name, label),
+        notes = {left .. " (" .. leftOwner .. ")", right .. " (" .. rightOwner .. ")"},
+        help = "rename one module so each module name has one source in this project closure",
+    }
+end
+
+--- Names the direct interfaces a project may use and the indirect owners
+--- whose modules need a direct dependency before they can be imported.
+export function plan(
+    root: string,
+    label: string,
+    dependencies: {[string]: string},
+    exported: {[string]: Snapshot},
+    reached: {[string]: Owners},
+    publish: boolean
+): (Context?, projectgraph.Failure?)
+    local visible: Snapshot = {}
+    local owners: Owners = {}
+    local via: {[string]: string} = {}
+    local directories: {string} = {}
+    for _, directory in pairs(dependencies) do
+        directories[#directories + 1] = directory
+    end
+    table.sort(directories)
+    for _, directory in ipairs(directories) do
+        for name, entry in pairs(assert(reached[directory])) do
+            local previous = owners[name]
+            if previous ~= nil and previous.root ~= entry.root then
+                return nil, duplicate(
+                    root,
+                    label,
+                    name,
+                    previous.module.path,
+                    previous.label,
+                    entry.module.path,
+                    entry.label
+                )
+            end
+            owners[name] = entry
+            via[name] = via[name] or fs.basename(directory)
+        end
+        for name, entry in pairs(assert(exported[directory])) do
+            visible[name] = entry
+        end
+    end
+
+    local denied: {[string]: any} = {}
+    local manifest = fs.join(root, "nupp.lua")
+    local insertion: integer?, separator: string? = nil, nil
+    local searched = false
+    for name, owner in pairs(owners) do
+        if visible[name] == nil then
+            local key = fs.basename(owner.root)
+            local suffix = 1
+            while dependencies[key] ~= nil do
+                suffix = suffix + 1
+                key = fs.basename(owner.root) .. tostring(suffix)
+            end
+            local entry = ("[%q] = { kind = \"project\", path = %q }"):format(key, relative(root, owner.root))
+            if not searched then
+                insertion, separator = manifestInsertion(manifest)
+                searched = true
+            end
+            local fixes: {any}? = nil
+            if insertion ~= nil and separator ~= nil then
+                fixes = {
+                    {
+                        title = "Declare project dependency " .. owner.label,
+                        edits = {
+                            {filename = manifest, offset = insertion, length = 0, newText = " " .. entry .. separator,}
+                        }
+                    }
+                }
+            end
+            denied[
+                name
+            ] = {
+                message = (
+                    "module %q belongs to project %q, which %s does not depend on directly"
+                ):format(name, owner.label, label),
+                notes = {("%s reaches %s through %s"):format(label, owner.label, via[name])},
+                help = "add " .. entry .. " to dependencies in " .. manifest,
+                fixes = fixes,
+            }
+        end
+    end
+
+    return {root = root, label = label, visible = visible, owners = owners, denied = denied, publish = publish}
+end
 
 export function key(entry: Module?): string?
     if entry ~= nil then
@@ -99,8 +250,30 @@ end
 
 --- Unpacks interfaces into the importing project's nominal arena and hooks
 --- them into the existing imported-module queries.
-export function attach(inc: Inc, entries: Snapshot): string?
-    if next(entries) == nil then
+export function attach(inc: Inc, context: Context, diagnostics: {any}?): string?
+    local entries = context.visible
+    local localModules = inc.projectIndex().modules or {}
+    for name, owner in pairs(context.owners) do
+        local localPath = localModules[name]
+        if localPath ~= nil and localPath ~= owner.module.path then
+            local problem = duplicate(
+                context.root,
+                context.label,
+                name,
+                localPath,
+                context.label,
+                owner.module.path,
+                owner.label
+            )
+            if diagnostics ~= nil then
+                diagnostics[#diagnostics + 1] = problem
+            else
+                io.stderr:write(projectgraph.format(problem) .. "\n")
+            end
+            return "project has errors"
+        end
+    end
+    if next(entries) == nil and next(context.denied) == nil then
         return nil
     end
     local names: {string} = {}
@@ -110,13 +283,8 @@ export function attach(inc: Inc, entries: Snapshot): string?
     table.sort(names)
     local semantic: {[string]: any} = {}
     local headers: {Header} = {}
-    local localModules = inc.projectIndex().modules or {}
     for _, name in ipairs(names) do
         local entry = assert(entries[name])
-        local localPath = localModules[name]
-        if localPath ~= nil and localPath ~= entry.path then
-            return ("module %q is defined in %s and %s"):format(name, localPath, entry.path)
-        end
         local decoded, problem = interfaceimage.decode(entry.image, {
             nominals = inc.env.projectNominals,
             carried = inc.env.carriedDeclaration,
@@ -128,7 +296,7 @@ export function attach(inc: Inc, entries: Snapshot): string?
         semantic[name] = decoded[name]
         headers[#headers + 1] = entry.header
     end
-    inc.importModules(semantic, headers)
+    inc.importModules(semantic, headers, context.denied)
 
     return nil
 end

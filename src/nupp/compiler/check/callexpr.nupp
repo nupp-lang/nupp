@@ -12,6 +12,8 @@ argument, which is all `:` means.
 ]]
 module nupp.compiler.check.callexpr
 
+const moduleaccess = require("nupp.compiler.check.moduleaccess")
+
 local apiidentity = require("nupp.compiler.apiidentity")
 local LAYOUT_INTRINSICS: {
     [string]: string
@@ -1031,9 +1033,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             if tok then
                 local modname = node.requiredModule
                 if modname then
-                    local access = c.env.moduleAccess and c.env.moduleAccess(c.env, c.result.moduleName, modname)
-                    if access and not c.opts.generatedSource then
-                        c.diag("NUPP2144", tok, access)
+                    if moduleaccess.refuse(c, modname, tok) then
                         return T.any
                     end
 

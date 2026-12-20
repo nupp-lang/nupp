@@ -176,6 +176,63 @@ end
     )
 end
 
+function M.workspaceImportsRequireADirectProjectDependency()
+    withProjects(
+        {
+            a = [[return {name = "app", include = {"src"}, dependencies = {b = {kind = "project", path = "../b"}}}]],
+            b = [[return {name = "bridge", include = {"src"}, dependencies = {c = {kind = "project", path = "../c"}}}]],
+            c = [[return {name = "model", include = {"src"}}]],
+        },
+        function(root)
+            local a, b, c = fs.join(root, "a"), fs.join(root, "b"), fs.join(root, "c")
+            for _, directory in ipairs({a, b, c}) do
+                assert(os.mkdir(fs.join(directory, "src")))
+            end
+            writeWorkspaceFile(
+                fs.join(a, "src/a.nupp"),
+                [[
+module a
+local model = require("c")
+export const value = model.value
+]]
+            )
+            writeWorkspaceFile(
+                fs.join(b, "src/b.nupp"),
+                [[
+module b
+local model = require("c")
+export const value = model.value
+]]
+            )
+            writeWorkspaceFile(fs.join(c, "src/c.nupp"), "module c\nexport const value = 1\n")
+
+            local diagnostics = {}
+            testAssert.eq(project.check(a, {diagnostics = diagnostics}), 1)
+            local refusal = assert(diagnostics[1])
+            testAssert.eq(refusal.code, "NUPP2103")
+            assert(refusal.msg:find('project "model"', 1, true), refusal.msg)
+            assert(refusal.notes[1]:find("app reaches model", 1, true), refusal.notes[1])
+            local presented = require("nupp.tools.cli.report").diagnosticValues(diagnostics)
+            local edit = presented[1].fixes[1].edits[1]
+            local manifest = fs.join(a, "nupp.lua")
+            testAssert.eq(fs.canonical(edit.file), fs.canonical(manifest))
+            local before = assert(fs.readFile(manifest))
+            local offset = edit.range.start.offset
+            testAssert.eq(offset, edit.range["end"].offset)
+            writeWorkspaceFile(manifest, before:sub(1, offset - 1) .. edit.newText .. before:sub(offset))
+            testAssert.eq(project.check(a, {diagnostics = {}}), 0)
+
+            writeWorkspaceFile(manifest, before)
+            writeWorkspaceFile(fs.join(a, "src/c.nupp"), "module c\nexport const value = 2\n")
+            local duplicate = {}
+            testAssert.eq(project.check(a, {diagnostics = duplicate}), 1)
+            testAssert.eq(duplicate[1].code, "NUPP1002")
+            assert(duplicate[1].notes[1]:find("a/src/c.nupp (app)", 1, true), duplicate[1].notes[1])
+            assert(duplicate[1].notes[2]:find("c/src/c.nupp (model)", 1, true), duplicate[1].notes[2])
+        end
+    )
+end
+
 -- base-passes: checks the repository manifest against the native core seed if it adopts
 -- workspace features.
 function M.pinnedCoreCanReadTheBootstrapManifest()

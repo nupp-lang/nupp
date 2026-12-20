@@ -16,6 +16,7 @@ local cache = require("nupp.tools.build.cache")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local manifest = require("nupp.tools.build.manifest")
 const {type Failure as ProjectFailure, type Graph as ProjectGraph} = require("nupp.tools.build.projectgraph")
+const projectgraph = require("nupp.tools.build.projectgraph")
 local tasks = require("nupp.tools.build.tasks")
 local deps = require("nupp.tools.build.deps")
 local generators = require("nupp.tools.build.generators")
@@ -819,29 +820,23 @@ end
 
 checkWorkspace = function(root: string, opts: project.BuildOptions, graph: ProjectGraph<manifest.Config>): integer
     local exported: {[string]: workspaceinterfaces.Snapshot} = {}
+    local reached: {[string]: workspaceinterfaces.Owners} = {}
     local compiled, reused = 0, 0
     for _, member in ipairs(graph.order) do
-        local visible: workspaceinterfaces.Snapshot = {}
-        local dependencyRoots: {string} = {}
-        for _, directory in pairs(member.dependencies) do
-            dependencyRoots[#dependencyRoots + 1] = directory
+        local label = member.config.name or fs.basename(member.root)
+        local context, conflict = workspaceinterfaces.plan(
+            member.root,
+            label,
+            member.dependencies,
+            exported,
+            reached,
+            member.root ~= graph.root
+        )
+        if context == nil then
+            local problem = assert(conflict)
+            sayManifest(opts, projectgraph.format(problem), problem)
+            return 1
         end
-        table.sort(dependencyRoots)
-        for _, directory in ipairs(dependencyRoots) do
-            for name, entry in pairs(assert(exported[directory])) do
-                local previous = visible[name]
-                if previous ~= nil and previous.path ~= entry.path then
-                    say(
-                        opts,
-                        "NUPP1002",
-                        ("module %q is defined in %s and %s\n"):format(name, previous.path, entry.path)
-                    )
-                    return 1
-                end
-                visible[name] = entry
-            end
-        end
-        local context: workspaceinterfaces.Context = {visible = visible, publish = member.root ~= graph.root}
         local request: project.BuildOptions = opts
         if context.publish then
             request = {
@@ -858,6 +853,11 @@ checkWorkspace = function(root: string, opts: project.BuildOptions, graph: Proje
         end
         if snapshot ~= nil then
             exported[member.root] = snapshot
+            local owners = context.owners
+            for name, entry in pairs(snapshot) do
+                owners[name] = {module = entry, root = member.root, label = label}
+            end
+            reached[member.root] = owners
         end
         local timing = request.produced and request.produced.timing or nil
         if timing ~= nil then

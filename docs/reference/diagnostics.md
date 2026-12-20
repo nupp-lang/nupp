@@ -144,7 +144,7 @@ that page:
 | Logging | [](debug.log) | `NUPP2006` |
 | Math | [](math) | `NUPP2011`, `NUPP2012` |
 | Metamethods | [metamethods.md](../learn/language/metamethods.md) | `NUPP2003`, `NUPP2005`, `NUPP2006`, `NUPP2007`, `NUPP2116`, `NUPP2117`, `NUPP2118` |
-| Modules | [modules.md](../learn/language/modules.md) | `NUPP1002`, `NUPP2004`, `NUPP2101`, `NUPP2105`, `NUPP2119` |
+| Modules | [modules.md](../learn/language/modules.md) | `NUPP1002`, `NUPP2004`, `NUPP2101`, `NUPP2103`, `NUPP2105`, `NUPP2119` |
 | Named and plucked arguments | [calls.md](../learn/language/named-arguments.md) | `NUPP2004`, `NUPP2006`, `NUPP2125` |
 | Narrowing | [narrowing.md](../learn/language/types/narrowing.md) | `NUPP2002`, `NUPP2109`, `NUPP2110` |
 | Overloads and overrides | [overloads.md](../learn/language/types/overloads.md) | `NUPP2118`, `NUPP2125`, `NUPP2126`, `NUPP2208` |
@@ -170,6 +170,13 @@ one code for "that field is not there", and which page explains it depends on
 what was being reached for.
 
 ## Repairs
+
+<a id="nupp2103"></a>
+
+`NUPP2103` identifies a module owned by a project reached through an indirect
+dependency. Declare the owning project under `dependencies` in the importing
+project's `nupp.lua`. When that table is written directly in the manifest, the
+diagnostic includes an edit to the manifest.
 
 A fix is a title and a set of byte-ranged edits into one file, and applying it
 is all-or-nothing. Only unambiguous rewrites qualify: where a message lists
