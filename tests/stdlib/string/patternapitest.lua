@@ -84,6 +84,35 @@ function M.defaultCacheEvictsWithoutChangingLivePatterns()
     assert(api.match("cache0", live) == "cache0")
 end
 
+function M.reclaimsOnlyUnreachablePatternsUnderRetentionPressure()
+    local literal = string.rep("a", 1536)
+    collectgarbage("collect")
+    local running = collectgarbage("isrunning")
+    collectgarbage("stop")
+    local ok, problem = pcall(function()
+        for index = 1, 64 do
+            local source = literal .. "discarded" .. tostring(index)
+            assert(api.pattern(source).source == source)
+        end
+        local retained = {}
+        local refused
+        for index = 1, 40 do
+            local admitted, pattern = pcall(api.pattern, literal .. "retained" .. tostring(index))
+            if not admitted then
+                refused = pattern
+                break
+            end
+            retained[#retained + 1] = pattern.ast
+        end
+        assert(#retained > 1 and refused == "pattern exceeds its retention limit")
+    end)
+    if running then
+        collectgarbage("restart")
+    end
+    collectgarbage("collect")
+    assert(ok, problem)
+end
+
 function M.unicodeModeUsesScalarsAndReportsBytePositions()
     local words = api.pattern("%a+", true, true)
     assert(words.ast.unicode and words.ast.unicodeVersion == "18.0.0")

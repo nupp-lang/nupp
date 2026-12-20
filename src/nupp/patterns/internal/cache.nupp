@@ -16,6 +16,8 @@ const live = setmetatable({}, {__mode = "k"}) as {[table]: integer}
 local first: integer = 1
 local count: integer = 0
 local cachedBytes: integer = 0
+local retainedBytes: integer = 0
+local bytesSinceCollection: integer = 0
 
 export function get(key: string): table?
     local entry = index[key]
@@ -33,22 +35,39 @@ local function evict()
     end
 end
 
--- A cached Pattern and an evicted Pattern held by a caller both count while
--- their source AST is reachable. The caller reserves before parsing.
-export function permits(bytes: integer): boolean
+local function recount(): nil
     local occupied: integer = 0
     for _, weight in pairs(live) do
-        occupied = occupied + weight
-        if occupied > MAX_LIVE_BYTES - bytes then
-            return false
+        occupied += weight
+    end
+    retainedBytes = occupied
+end
+
+-- The running charge includes every AST admitted since the last recount.
+-- Weak entries that are already gone are reclaimed before asking the
+-- collector to run. Admit a cache budget of new ASTs between such requests
+-- so repeated refusals cannot repeatedly start collection.
+export function permits(bytes: integer): boolean
+    const available = MAX_LIVE_BYTES - bytes
+    if available < 0 then
+        return false
+    end
+    if retainedBytes > available then
+        recount()
+        if retainedBytes > available and bytesSinceCollection >= MAX_CACHED_BYTES then
+            bytesSinceCollection = 0
+            collectgarbage("collect")
+            recount()
         end
     end
 
-    return bytes <= MAX_LIVE_BYTES
+    return retainedBytes <= available
 end
 
 export function retain(ast: table, bytes: integer): nil
     live[ast] = bytes
+    retainedBytes += bytes
+    bytesSinceCollection = math.min(MAX_CACHED_BYTES, bytesSinceCollection + bytes) as integer
 end
 
 export function put(key: string, value: table, bytes: integer): nil
