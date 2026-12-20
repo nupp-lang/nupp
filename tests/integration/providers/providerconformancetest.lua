@@ -2,6 +2,7 @@ local parser = require("nupp.compiler.syntax.parser")
 local check = require("helpers.fragment")
 local program = require("program")
 local env = require("nupp.compiler.project.env")
+local providerState = require("helpers.providerstate")
 local HERE = require("helpers.paths").tests
 local M = {}
 
@@ -59,6 +60,46 @@ end
 
 function M.systemFactsMatchTheContract()
     verify("system", "nupp.runtime.system")
+end
+
+-- base-passes: protects the retained target provider aliases.
+function M.targetBindingsReturnTheSelectedProviderByIdentity()
+    local targets = {
+        {"nupp.runtime.bindings.entropy", "nupp.vm.cryptobinding", "nupp.runtime.browser.crypto"},
+        {"nupp.runtime.bindings.files", "nupp.runtime.provider.nativefiles", "nupp.runtime.browser.files"},
+        {"nupp.runtime.bindings.gpu", "nupp.runtime.provider.nativegpu", "nupp.runtime.browser.webgpu.internal"},
+        {"nupp.runtime.bindings.host", "nupp.runtime.provider.nativehost", "nupp.runtime.browser.host"},
+        {"nupp.runtime.bindings.http", "nupp.runtime.provider.nativehttp", "nupp.runtime.browser.http"},
+        {"nupp.runtime.bindings.suspension", "nupp.runtime.provider.suspension", "nupp.runtime.browser.suspension"},
+        {"nupp.runtime.bindings.system", "nupp.vm.systembinding", "nupp.runtime.browser.system"},
+        {"nupp.io.path.provider", "nupp.runtime.provider.nativepath", "nupp.runtime.browser.path"},
+        {"nupp.io.uri.provider", "nupp.runtime.provider.nativeuri", "nupp.runtime.browser.uri"},
+    }
+    for _, target in ipairs(targets) do
+        local name, nativeName, browserName = target[1], target[2], target[3]
+        local native, browser = {}, {}
+        for host, expected in pairs({native = native, browser = browser}) do
+            local load = providerState.instance({[name] = true}, {
+                ["nupp.runtime.target"] = {host = host},
+                [nativeName] = native,
+                [browserName] = browser,
+            })
+            assert(rawequal(load(name), expected), name .. " " .. host)
+        end
+    end
+end
+
+-- base-passes: protects the retained provider and symbol namespace aliases.
+function M.directAliasesKeepTheProviderObject()
+    assert(rawequal(require("nupp.codec.json.provider"), require("nupp.runtime.provider.lunajson")))
+    assert(rawequal(require("nupp.runtime.bitops"), require("bit")))
+    assert(rawequal(require("nupp.runtime.provider.suspension"), require("nupp.suspension.internal.provider")))
+    assert(rawequal(require("nupp.runtime.structvalue"), require("bytes._representation").structs))
+
+    local name = "nupp.runtime.provider.nativecrc"
+    local symbols = {}
+    local load = providerState.instance({[name] = true}, {["nupp.runtime.native"] = {C = symbols}})
+    assert(rawequal(load(name), symbols))
 end
 
 return M
