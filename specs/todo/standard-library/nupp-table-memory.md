@@ -275,7 +275,7 @@ graph TD
       - `bench/table-memory/README.md` records a before and after measurement of `table.move` and `table.clone` for each listed case, and each kept move or clone change shows a measured improvement there.
       - Every listed move and clone case has a behavior test that passes.
 - [ ] `table-adoption` Measure and integrate the table operations (**PHASE**)
-  - [ ] `table-workload-measurements` T4: Measure table workloads before and after the new operations
+  - [x] `table-workload-measurements` T4: Measure table workloads before and after the new operations
     - T4: Measure equivalent workloads before and after: repeated fill, range clearing, clear/refill, growing versus reserved construction, overlapping move, copying into a reusable destination, and dense/hash/mixed clones.
     - `bench/table-memory/README.md` records elapsed time, allocations and copied bytes for each listed workload, before and after, on the core.
   - [ ] `table-integration` Integrate the table operations with docs and tests
