@@ -22,7 +22,6 @@ module nupp.compiler.syntax.lexer
 
 const {type Arena} = require("nupp.compiler.syntax.triviaarena")
 
-local lexer = {}
 local triviaarena = require("nupp.compiler.syntax.triviaarena")
 local tokenarena = require("nupp.compiler.syntax.tokenarena")
 
@@ -51,10 +50,10 @@ const TRIVIA_KIND_NAMES = {"whitespace", "comment", "hashbang", "bom"}
 --- index outliving its arena would need a generation beside it to be caught, and one
 --- cannot, because there is no way to hold the index without holding a token that holds
 --- the arena.
-type lexer.TriviaArena = Arena
+export type TriviaArena = Arena
 
 --- A file's trivia block, empty.
-function lexer.arena(source: string): lexer.TriviaArena
+export function arena(source: string): TriviaArena
     return triviaarena.new(source)
 end
 
@@ -64,7 +63,7 @@ end
 --- The lexer stores these in a `TriviaArena` rather than building them; this is the
 --- shape they take when a caller that has to hand one on as plain data asks for it
 --- through `lexer.triviaRecord`.
-type lexer.Trivia = {
+export type Trivia = {
     --- One of "whitespace", "comment", "hashbang", "bom".
     kind: string,
 
@@ -91,7 +90,7 @@ type lexer.Trivia = {
 
 --- A token, carrying the trivia that preceded it. The final "eof" token carries the
 --- file's trailing trivia, so every byte of the input belongs to exactly one token.
-type lexer.Token = {
+export type Token = {
     --- "name", "number", "string", "error", "eof", a keyword, or an operator.
     kind: string,
 
@@ -109,7 +108,7 @@ type lexer.Token = {
 
     --- The block holding everything skipped to reach this token. Shared by every token
     --- of the file, and never nil, which is how `cst` tells a token from a node.
-    trivia: lexer.TriviaArena,
+    trivia: TriviaArena,
 
     --- Index of the first of this token's trivia records, counting from 1.
     triviaFirst: integer,
@@ -250,7 +249,7 @@ type lexer.Token = {
 
 --- A lexical error. The lexer never throws: it reports and carries on, so the token
 --- stream still round-trips.
-type lexer.LexError = {
+export type LexError = {
     code: string,
     offset: integer,
     length: integer,
@@ -265,14 +264,13 @@ type lexer.LexError = {
     severity: nil
 }
 
-local KEYWORDS: {[string]: boolean} = {}
+export const KEYWORDS: {[string]: boolean} = {}
 for word in (
     "and break do else elseif end false for function goto if in local "
     .. "nil not or repeat return then true until while"
 ):gmatch("%S+") do
     KEYWORDS[word] = true
 end
-lexer.KEYWORDS = KEYWORDS
 
 -- Longest-match operator table, grouped by length.
 local OPS4: {[string]: boolean} = {["~>>="] = true}
@@ -324,12 +322,11 @@ end
 -- a distinct token: at the start of an operand `||` can only be `|| -> e`, and in
 -- binary-operator position it can only be `or`. The parser decides, so the lexer hands
 -- it the one token either way.
-local CUSTOMARY: {[string]: string} = {["!"] = "not", ["&&"] = "and", ["||"] = "or", ["!="] = "~=",}
 
 --- The classic form of each customary operator, keyed by the customary one. Reading
 --- a token's text through this is how anything downstream tells which form was written,
 --- since the kind no longer says.
-lexer.CUSTOMARY = CUSTOMARY
+export const CUSTOMARY: {[string]: string} = {["!"] = "not", ["&&"] = "and", ["||"] = "or", ["!="] = "~=",}
 
 local byte, sub, find = string.byte, string.sub, string.find
 
@@ -520,11 +517,11 @@ end
 -- Lexing
 ----------------------------------------------------------------------------
 
-function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.LexError}
-    local tokens: {lexer.Token} = {}
-    local errors: {lexer.LexError} = {}
-    local arena = lexer.arena(source)
-    local packed = tokenarena.new(source, arena)
+export function lex(source: string, filename: string?): {Token}, {LexError}
+    local tokens: {Token} = {}
+    local errors: {LexError} = {}
+    local trivia = arena(source)
+    local packed = tokenarena.new(source, trivia)
     local appendToken, lineStarts = packed.append, packed.starts
     local pos: integer = 1
     local line: integer = 1
@@ -572,7 +569,7 @@ function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.Lex
     -- Collect leading trivia starting at `pos` into the arena; returns the index of the
     -- first record taken and how many there were.
     local function scanTrivia(): integer, integer
-        local first = arena.count + 1
+        local first = trivia.count + 1
         local taken: integer = 0
         while pos <= len do
             local start = pos
@@ -606,7 +603,7 @@ function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.Lex
             else
                 break
             end
-            arena:append(kind, start, pos - start, l, c)
+            trivia:append(kind, start, pos - start, l, c)
             taken = taken + 1
             advanceLines(pos)
         end
@@ -939,39 +936,39 @@ end
 ----------------------------------------------------------------------------
 
 -- Materializes a plain token where a caller needs to copy or override fields.
-lexer.copyToken = tokenarena.copy
+export const copyToken = tokenarena.copy
 
-local function triviaIndex(tok: lexer.Token, index: integer): integer
+local function triviaIndex(tok: Token, index: integer): integer
     return tok.triviaFirst + index - 1
 end
 
 --- The kind of `tok`'s `index`-th trivia: "whitespace", "comment", "hashbang" or "bom".
-function lexer.triviaKind(tok: lexer.Token, index: integer): string
+export function triviaKind(tok: Token, index: integer): string
     local code = tok.trivia:record(triviaIndex(tok, index))
 
     return TRIVIA_KIND_NAMES[code] as string
 end
 
 --- The bytes of `tok`'s `index`-th trivia, cut from the source when asked for.
-function lexer.triviaText(tok: lexer.Token, index: integer): string
-    local arena = tok.trivia
-    local _, offset, length = arena:record(triviaIndex(tok, index))
+export function triviaText(tok: Token, index: integer): string
+    local trivia = tok.trivia
+    local _, offset, length = trivia:record(triviaIndex(tok, index))
 
-    return sub(arena.source, offset, offset + length - 1)
+    return sub(trivia.source, offset, offset + length - 1)
 end
 
 --- A trivia item as scalar fields, without constructing a record.
-function lexer.triviaFields(tok: lexer.Token, index: integer): string, string, integer, integer, integer
-    local arena = tok.trivia
-    local kind, offset, length, line, col = arena:record(triviaIndex(tok, index))
+export function triviaFields(tok: Token, index: integer): string, string, integer, integer, integer
+    local trivia = tok.trivia
+    local kind, offset, length, line, col = trivia:record(triviaIndex(tok, index))
 
-    return TRIVIA_KIND_NAMES[kind] as string, sub(arena.source, offset, offset + length - 1), offset, line, col
+    return TRIVIA_KIND_NAMES[kind] as string, sub(trivia.source, offset, offset + length - 1), offset, line, col
 end
 
 --- A trivia item as an ordinary record, for a caller that has to hand it on as plain
 --- data rather than read it where it lies.
-function lexer.triviaRecord(tok: lexer.Token, index: integer): lexer.Trivia
-    local kind, text, offset, line, col = lexer.triviaFields(tok, index)
+export function triviaRecord(tok: Token, index: integer): Trivia
+    local kind, text, offset, line, col = triviaFields(tok, index)
 
     return {kind = kind, text = text, offset = offset, line = line, col = col}
 end
@@ -981,11 +978,11 @@ end
 ----------------------------------------------------------------------------
 
 -- Reconstructs the exact source from a token stream (the round-trip identity).
-function lexer.textOf(tokens: {lexer.Token}): string
+export function textOf(tokens: {Token}): string
     local parts: {string} = {}
     for _, tok in ipairs(tokens) do
         for index = 1, tok.triviaCount do
-            parts[#parts + 1] = lexer.triviaText(tok, index)
+            parts[#parts + 1] = triviaText(tok, index)
         end
         parts[#parts + 1] = tok.text
     end
@@ -999,7 +996,7 @@ end
 --- backslash, which Lua does not know; a bare `"` gains one, and a raw newline
 --- becomes `\n`. Every escape is stepped over as a pair, so a `\"` in the body is
 --- already the one escape it needs and a `\\` before a quote does not hide it.
-function lexer.quoteBacktickBody(body: string): string
+export function quoteBacktickBody(body: string): string
     local quoted = body:gsub("(\\?)(.)", function(backslash: string, char: string): string
         if backslash ~= "" then
             if char == "`" or char == "$" then
@@ -1027,13 +1024,13 @@ end
 --- answer the same. A long-bracket string is not answered here: its runtime
 --- bytes are whatever the dedent rule that owns it leaves, not an escape
 --- question. Text that is not one well-formed short literal answers nil.
-function lexer.stringValue(text: string): string?
+export function stringValue(text: string): string?
     local first = text:sub(1, 1)
     local quoted: string?
     if first == "\"" or first == "'" then
         quoted = text
     elseif first == "`" and #text >= 2 and text:sub(-1) == "`" then
-        quoted = lexer.quoteBacktickBody(text:sub(2, -2))
+        quoted = quoteBacktickBody(text:sub(2, -2))
     end
     if quoted == nil then
         return nil
@@ -1079,7 +1076,7 @@ end
 --- otherwise the longest common content indentation is used. Lua already ignores the
 --- first newline after a long-string opener; this mirrors that rule before stripping
 --- the margin and renders the result as a normal quoted Lua literal.
-function lexer.dedentLongString(text: string): string
+export function dedentLongString(text: string): string
     local equals = text:match("^%[(=*)%[")
     if equals == nil then
         return text
@@ -1132,8 +1129,8 @@ end
 
 -- The value of one complete literal, using the existing escape and dedent
 -- decoders. A forged token cannot hide a second expression after its delimiter.
-function lexer.literalstring(text: string, dedent: boolean?): string?
-    local decoded = not dedent and lexer.stringValue(text) or nil
+export function literalstring(text: string, dedent: boolean?): string?
+    local decoded = not dedent and stringValue(text) or nil
     if decoded ~= nil then
         return decoded
     end
@@ -1147,11 +1144,9 @@ function lexer.literalstring(text: string, dedent: boolean?): string?
         return nil
     end
     if dedent then
-        return lexer.dedentLongString(text)
+        return dedentLongString(text)
     end
     local body = text:sub(#equals + 3, -#equals - 3):gsub("\r\n", "\n"):gsub("\n\r", "\n"):gsub("\r", "\n")
 
     return (body:gsub("^\n", ""))
 end
-
-export = lexer

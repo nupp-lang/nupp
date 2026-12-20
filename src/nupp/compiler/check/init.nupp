@@ -29,7 +29,7 @@ local T = require("nupp.compiler.types")
 local moduleSurface = require("nupp.compiler.check.modulesurface")
 local relations = require("nupp.compiler.types.relations")
 local consteval = require("nupp.compiler.types.consteval")
-local lints = require("nupp.compiler.lints")
+local lintRegistry = require("nupp.compiler.lints")
 local fixits = require("nupp.compiler.check.fixits")
 local annotate = require("nupp.compiler.check.annotate")
 local ownership = require("nupp.compiler.check.ownership")
@@ -75,8 +75,6 @@ local reflection = require("nupp.compiler.reflection")
 local hash = require("nupp.compiler.hash")
 local stable = require("nupp.compiler.stable")
 
-local checkMod = {}
-
 --- A type, as nupp.compiler.types builds them.
 local type Type = T.Type
 
@@ -96,13 +94,13 @@ local type Child = cst.Child
 ----------------------------------------------------------------------------
 
 --- A thing to report about a file.
-type checkMod.Diagnostic = state.Diagnostic
+export type Diagnostic = state.Diagnostic
 
 --- What a condition proves, on each side of it.
-type checkMod.Facts = state.Facts
+export type Facts = state.Facts
 
 --- Everything a
-type checkMod.Checker = state.Checker
+export type Checker = state.Checker
 
 -- The type algebra and the generic machinery moved out of this file; the names the
 -- checker calls them by are kept, since they read as vocabulary here.
@@ -110,12 +108,12 @@ type checkMod.Checker = state.Checker
 -- The lint registry lives in nupp.compiler.lints, which `nupp lints` reads too. The
 -- checker
 -- keeps the re-exports so a caller that already had them still works.
-checkMod.lints = lints.all
-checkMod.lintCategories = lints.categories
-checkMod.lintLevels = lints.levels
-checkMod.lintOptIn = lints.optIn
-checkMod.lintLevel = lints.level
-checkMod.lintFor = lints.get
+export const lints = lintRegistry.all
+export const lintCategories = lintRegistry.categories
+export const lintLevels = lintRegistry.levels
+export const lintOptIn = lintRegistry.optIn
+export const lintLevel = lintRegistry.level
+export const lintFor = lintRegistry.get
 
 ----------------------------------------------------------------------------
 -- Reifiable fields
@@ -252,7 +250,7 @@ end
 --- describes an interface somebody else implements, and `any` is frequently the type
 --- it really has -- a foreign `encode(v: any): string` really does take any
 --- Lua value, and no annotation this project writes changes what LuaJIT accepts.
-function checkMod.strictByDefault(filename: string?): boolean
+export function strictByDefault(filename: string?): boolean
     if not filename then
         return true
     end
@@ -1033,12 +1031,12 @@ end
 
 -- Returns diags, moduleType (top-level return plus runtime declaration exports), and
 -- the module's exported type/value interface.
-function checkMod.check(
+export function check(
     result: state.Parse,
     filename: string?,
     env: state.Env?,
     opts: state.Options?
-): {checkMod.Diagnostic}, Type?, state.ModuleExports
+): {Diagnostic}, Type?, state.ModuleExports
     local checkedState: any = result
     checkpoint.restore(checkedState)
     checkpoint.withdrawSpecialized(checkedState)
@@ -1050,7 +1048,7 @@ function checkMod.check(
     if opts.strict == nil then
         -- A bundled declaration is checked under its module name rather than a path, so
         -- the flag rather than the extension is what identifies one here.
-        opts.strict = not opts.declarationFile and checkMod.strictByDefault(filename)
+        opts.strict = not opts.declarationFile and strictByDefault(filename)
     end
     result.symbols = {}
     result.implicitSideEffects = {}
@@ -1367,7 +1365,7 @@ function checkMod.check(
         -- `isAllowed` matches the lint's name and whichever spelling it is handed, so
         -- asking with the registry's own code is what makes an `@allow` written either
         -- way reach a lint raised by either.
-        local lint = lints.get(code)
+        local lint = lintRegistry.get(code)
         return isAllowed(lint, lint and lint.code or code)
     end
 
@@ -1395,10 +1393,10 @@ function checkMod.check(
     end
 
     c.diag = function(code, nodeOrTok, msg, fixes, details)
-        local lint = lints.get(code)
+        local lint = lintRegistry.get(code)
         local severity = "error"
         if lint then
-            severity = lints.level(lint, c.lintConfig)
+            severity = lintRegistry.level(lint, c.lintConfig)
             if severity == "off" then
                 return
             end
@@ -3688,5 +3686,3 @@ function checkMod.check(
 
     return c.diags, c.moduleType, c.moduleExports
 end
-
-export = checkMod

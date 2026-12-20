@@ -22,15 +22,9 @@ converting a module.
 - `src/nupp/compiler/builtinextensions.nupp` — remaining.
 - `src/nupp/compiler/bundled.nupp` — remaining.
 - `src/nupp/compiler/bundledlist.nupp` — remaining.
-- `src/nupp/compiler/check/callexpr.nupp` — remaining.
-- `src/nupp/compiler/check/derive.nupp` — remaining.
-- `src/nupp/compiler/check/expr.nupp` — remaining.
-- `src/nupp/compiler/check/init.nupp` — remaining.
-- `src/nupp/compiler/check/receiverintrinsics.nupp` — remaining.
-- `src/nupp/compiler/check/surfaces.nupp` — remaining.
+- `src/nupp/compiler/check/receiverintrinsics.nupp` — retained, dynamic keys. The call checker indexes the receiver method map by the callee name. Protected by `benchtest.bundledBenchmarkChecksWithItsFinalNamesWithoutCheckoutModuleRoots`.
 - `src/nupp/compiler/cinterop/cdecl.nupp` — retained, true alias. C header importers use the same model table extended with declaration operations. Protected by `cdecltest.declarationFunctionsExtendTheModelTableInPlace`.
 - `src/nupp/compiler/cinterop/model.nupp` — retained, mutable value. `nupp.compiler.cinterop.cdecl` installs its declaration operations into this exact table. Protected by `cdecltest.declarationFunctionsExtendTheModelTableInPlace`.
-- `src/nupp/compiler/comptime/materialize/codec.nupp` — remaining.
 - `src/nupp/compiler/constructors.nupp` — remaining.
 - `src/nupp/compiler/hash.nupp` — remaining.
 - `src/nupp/compiler/hostservices.nupp` — remaining.
@@ -56,17 +50,9 @@ converting a module.
 - `src/nupp/compiler/s0/select.nupp` — remaining.
 - `src/nupp/compiler/shellsyntax.nupp` — remaining.
 - `src/nupp/compiler/stable.nupp` — retained, callable value. Checker and build caches invoke the memoization formatter directly. Protected by `cachestamptest.stableTextDoesNotDependOnCollidingKeyInsertionOrder`.
-- `src/nupp/compiler/syntax/cst.nupp` — remaining.
-- `src/nupp/compiler/syntax/docsyntax.nupp` — remaining.
-- `src/nupp/compiler/syntax/filedirectives.nupp` — remaining.
-- `src/nupp/compiler/syntax/lexer.nupp` — remaining.
+- `src/nupp/compiler/syntax/filedirectives.nupp` — retained, dynamic keys. The parser looks up an arbitrary source directive by name, including unknown names. Protected by `parsertest` and `fmtwidthtest.internalInnerAnnotationStaysTightAndAtFileScope`.
 - `src/nupp/compiler/targetprofile.nupp` — remaining.
-- `src/nupp/compiler/types/associated.nupp` — remaining.
-- `src/nupp/compiler/types/generics.nupp` — remaining.
 - `src/nupp/compiler/types/init.nupp` — remaining.
-- `src/nupp/compiler/types/members.nupp` — remaining.
-- `src/nupp/compiler/types/predicate.nupp` — remaining.
-- `src/nupp/compiler/types/relations.nupp` — remaining.
 - `src/nupp/compiler/workerchannel.nupp` — remaining.
 - `src/nupp/derive.nupp` — remaining.
 - `src/nupp/digest/internal/streaming.nupp` — remaining.

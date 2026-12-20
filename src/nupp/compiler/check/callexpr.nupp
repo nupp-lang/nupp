@@ -103,8 +103,6 @@ local dropSelf = generics.dropSelf
 local specializeSelf = generics.specializeSelf
 local specializeReceiver = generics.specializeReceiver
 
-local callexpr: {install: function(state.Checker): state.ExprHandlers} = {}
-
 local COMPILER_SURFACES = require("nupp.compiler.check.surfaces").COMPILER_SURFACES
 local RECEIVER_INTRINSICS = require("nupp.compiler.check.receiverintrinsics")
 
@@ -301,7 +299,7 @@ end
 ---
 --- @param c the run's state
 --- @return the expression kinds this family answers
-function callexpr.install(c: state.Checker): state.ExprHandlers
+export function install(c: state.Checker): state.ExprHandlers
     local inferFfiIntrinsic = ffiMod.install(c)
 
     local handlers = {}
@@ -2575,5 +2573,3 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
 
     return handlers
 end
-
-export = callexpr

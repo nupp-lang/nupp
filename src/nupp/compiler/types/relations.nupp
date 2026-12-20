@@ -16,7 +16,6 @@ local T = require("nupp.compiler.types")
 local members = require("nupp.compiler.types.members")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 
-local relations = {}
 local rigidBinders: {[T.Type]: boolean} = setmetatable({}, {__mode = "k"}) as {[T.Type]: boolean}
 
 --- A type, as nupp.compiler.types builds them.
@@ -119,11 +118,9 @@ local function runtimeCategory(t: Type): string?
     return nil
 end
 
-local disjoint: function(a: Type, b: Type): string?
-
 --- A finite proof that no value can inhabit both types. No answer means unknown, not
 --- overlap: this deliberately does not use gradual compatibility.
-disjoint = function(a: Type, b: Type): string?
+export function disjoint(a: Type, b: Type): string?
     if a == T.never or b == T.never then
         return "one member is never"
     end
@@ -215,8 +212,6 @@ disjoint = function(a: Type, b: Type): string?
     return nil
 end
 
-relations.disjoint = disjoint
-
 --- Results already computed, keyed on the identity of both types. Weak keys, so
 --- an interned type that goes away takes its results with it.
 local cache: {[Type]: {[Type]: boolean | string}} = setmetatable({}, {__mode = "k"})
@@ -235,7 +230,7 @@ local cache: {[Type]: {[Type]: boolean | string}} = setmetatable({}, {__mode = "
 local generation = 0
 local cachedAt = 0
 
-local isA: function(a: Type, b: Type): (boolean, string?)
+local isAssignable: function(a: Type, b: Type): (boolean, string?)
 
 -- The subtype pairs a comparison already has under way, so a recursive type does not
 -- unroll forever. Weakly keyed like the answer cache beside it, and emptied by the
@@ -381,7 +376,7 @@ local function associatedAnswersFit(a: Type, b: Type): boolean, string?
                     "%s is not a %s (%s is %s)"
                 ):format(T.tostring(a), T.tostring(b), name, found.reason or "unanswered")
             end
-            if found.bound and not isA(found.resolved, found.bound) then
+            if found.bound and not isAssignable(found.resolved, found.bound) then
                 return false, (
                     "%s is not a %s (%s = %s does not fit %s)"
                 ):format(T.tostring(a), T.tostring(b), name, T.tostring(found.resolved), T.tostring(found.bound))
@@ -433,7 +428,7 @@ local surfaceOwner: {[Type]: Type} = setmetatable({}, {__mode = "k"}) as {[Type]
 --- typed as the declaration that owns the member (which is what a bare `self` in a
 --- field type resolves to), as an application of the same generic, or, for the
 --- composed surface of an intersection, as one of its members.
-function relations.hasReceiver(ft: T.Func, owner: Type?): boolean
+export function hasReceiver(ft: T.Func, owner: Type?): boolean
     if #ft.params < 1 then
         return false
     end
@@ -469,14 +464,14 @@ end
 
 --- Whether a function or every arm of a callable intersection is an instance
 --- method of the owner.
-function relations.isMethod(value: Type, owner: Type?): boolean
+export function isMethod(value: Type, owner: Type?): boolean
     if value.tag == "func" then
-        return relations.hasReceiver(value, owner)
+        return hasReceiver(value, owner)
     elseif value.tag ~= "intersection" or #value.members == 0 then
         return false
     end
     for _, member in ipairs(value.members) do
-        if member.tag ~= "func" or not relations.hasReceiver(member, owner) then
+        if member.tag ~= "func" or not hasReceiver(member, owner) then
             return false
         end
     end
@@ -516,12 +511,8 @@ end
 --- compared as one, receiver or not on the other side: a plain function behind a
 --- method slot receives the table as its first argument, and a method behind a
 --- plain slot is called with whatever that slot's first parameter admits.
-local function memberIsA(have: Type, want: Type, haveOwner: Type?, wantOwner: Type?): boolean
-    if have.tag == "func"
-        and want.tag == "func"
-        and relations.hasReceiver(have, haveOwner)
-        and relations.hasReceiver(want, wantOwner)
-    then
+export function memberIsA(have: Type, want: Type, haveOwner: Type?, wantOwner: Type?): boolean
+    if have.tag == "func" and want.tag == "func" and hasReceiver(have, haveOwner) and hasReceiver(want, wantOwner) then
         local haveReceiverMode = have.paramModes and have.paramModes[1] or "plain"
         local wantReceiverMode = want.paramModes and want.paramModes[1] or "plain"
         if (haveReceiverMode == "takes") ~= (wantReceiverMode == "takes") then
@@ -594,10 +585,10 @@ local function memberIsA(have: Type, want: Type, haveOwner: Type?, wantOwner: Ty
             })
         end
 
-        return (isA(withoutReceiver(have, hp, hm, hn), withoutReceiver(want, wp, wm, wn)))
+        return (isAssignable(withoutReceiver(have, hp, hm, hn), withoutReceiver(want, wp, wm, wn)))
     end
 
-    return (isA(have, want))
+    return (isAssignable(have, want))
 end
 
 local function metamethodsFit(source: Type, target: T.Nominal): (boolean, string?)
@@ -609,7 +600,7 @@ local function metamethodsFit(source: Type, target: T.Nominal): (boolean, string
             if methods.__contains then
                 matches = memberIsA(have, want, source, target)
             else
-                matches = isA(have, want)
+                matches = isAssignable(have, want)
             end
         end
         if not matches then
@@ -630,7 +621,7 @@ local function tupleReadsAs(elems: {Type}, b: Type): boolean, string?
             return false, ("%d positions are not a %s"):format(#elems, T.tostring(b))
         end
         for j, e in ipairs(elems) do
-            if not isA(e, b.elems[j]) then
+            if not isAssignable(e, b.elems[j]) then
                 return false, ("position %d: %s is not a %s"):format(j, T.tostring(e), T.tostring(b.elems[j]))
             end
         end
@@ -638,7 +629,7 @@ local function tupleReadsAs(elems: {Type}, b: Type): boolean, string?
     end
     local elem = (b as T.Array).elem
     for j, e in ipairs(elems) do
-        if not isA(e, elem) then
+        if not isAssignable(e, elem) then
             return false, ("position %d: %s is not a %s"):format(j, T.tostring(e), T.tostring(elem))
         end
     end
@@ -650,7 +641,7 @@ local function optionalIsA(a: Type?, b: Type?): boolean
     if not a or not b then
         return false
     end
-    return (isA(a, b))
+    return (isAssignable(a, b))
 end
 
 local function affine(t)
@@ -672,7 +663,7 @@ local function affine(t)
 end
 
 --- Covariant compatibility between complete result packs.
-function relations.packIsA(have: T.Pack, want: T.Pack): boolean, string?
+export function packIsA(have: T.Pack, want: T.Pack): boolean, string?
     if have == want then
         return true
     end
@@ -684,12 +675,12 @@ function relations.packIsA(have: T.Pack, want: T.Pack): boolean, string?
             return false, haveError or wantError
         end
         if expandedHave ~= have or expandedWant ~= want then
-            return relations.packIsA(expandedHave, expandedWant)
+            return packIsA(expandedHave, expandedWant)
         end
     end
     if have.alternatives then
         for _, arm in ipairs(have.alternatives) do
-            local ok, why = relations.packIsA(arm, want)
+            local ok, why = packIsA(arm, want)
             if not ok then
                 return false, why
             end
@@ -698,7 +689,7 @@ function relations.packIsA(have: T.Pack, want: T.Pack): boolean, string?
     end
     if want.alternatives then
         for _, arm in ipairs(want.alternatives) do
-            if relations.packIsA(have, arm) then
+            if packIsA(have, arm) then
                 return true
             end
         end
@@ -714,7 +705,7 @@ function relations.packIsA(have: T.Pack, want: T.Pack): boolean, string?
         if affine(actual) and not affine(expected) then
             return false, ("pack slot %d would erase an ownership obligation"):format(j)
         end
-        if not isA(actual, expected) then
+        if not isAssignable(actual, expected) then
             return false, ("pack slot %d: %s is not a %s"):format(j, T.tostring(actual), T.tostring(expected))
         end
     end
@@ -723,13 +714,16 @@ function relations.packIsA(have: T.Pack, want: T.Pack): boolean, string?
             if affine(have.head[j]) and not affine(want.tail.type) then
                 return false, ("pack tail slot %d would erase an ownership obligation"):format(j)
             end
-            if not isA(have.head[j], want.tail.type) then
+            if not isAssignable(have.head[j], want.tail.type) then
                 return false, ("pack tail slot %d is not a %s"):format(j, T.tostring(want.tail.type))
             end
         end
         if have.tail
             and have.tail.kind == "homogeneous"
-            and (affine(have.tail.type) and not affine(want.tail.type) or not isA(have.tail.type, want.tail.type))
+            and (
+                affine(have.tail.type) and not affine(want.tail.type)
+                or not isAssignable(have.tail.type, want.tail.type)
+            )
         then
             return false, "homogeneous pack tails are incompatible"
         end
@@ -1004,7 +998,7 @@ local function copyable(t: Type, seen: {[Type]: boolean}): boolean
 end
 
 --- Whether a value carries no ownership obligation or scoped borrow.
-function relations.isCopyable(t: Type): boolean
+export function isCopyable(t: Type): boolean
     return copyable(t, {})
 end
 
@@ -1047,12 +1041,12 @@ local function check(a: Type, b: Type): boolean, string?
         local reducedA = atag == "neutral" and generic.normalize(a).type or a
         local reducedB = btag == "neutral" and generic.normalize(b).type or b
         if reducedA ~= a or reducedB ~= b then
-            return isA(reducedA, reducedB)
+            return isAssignable(reducedA, reducedB)
         end
         reducedA = symbolicMappedView(a) or a
         reducedB = symbolicMappedView(b) or b
         if reducedA ~= a or reducedB ~= b then
-            return isA(reducedA, reducedB)
+            return isAssignable(reducedA, reducedB)
         end
         return false, ("blocked type term %s is not identical to %s"):format(T.tostring(a), T.tostring(b))
     end
@@ -1070,13 +1064,13 @@ local function check(a: Type, b: Type): boolean, string?
     -- them before real checking).
     if btag == "typevar" and rigidBinders[b] then
         if atag == "typevar" and a.bound then
-            return isA(a.bound, b)
+            return isAssignable(a.bound, b)
         end
         return fail(a, b)
     end
     if atag == "typevar" then
         if a.bound then
-            return isA(a.bound, b)
+            return isAssignable(a.bound, b)
         end
         return not rigidBinders[a]
     end
@@ -1087,9 +1081,9 @@ local function check(a: Type, b: Type): boolean, string?
     -- A self-contained input is a stricter caller requirement. In particular,
     -- callable contravariance cannot erase that requirement through an alias.
     if btag == "selfcontained" then
-        return atag == "selfcontained" and isA(a.inner, b.inner) or fail(a, b)
+        return atag == "selfcontained" and isAssignable(a.inner, b.inner) or fail(a, b)
     elseif atag == "selfcontained" then
-        return isA(a.inner, b)
+        return isAssignable(a.inner, b)
     end
 
     -- Resolving an inherently owned interface normally adds its ownership
@@ -1098,7 +1092,7 @@ local function check(a: Type, b: Type): boolean, string?
     if btag == "affine" and b.inner.tag == "nominal" then
         local target = b.inner as T.Nominal
         if ((target.origin or target) as T.Nominal).intrinsicAffine then
-            return isA(a, target)
+            return isAssignable(a, target)
         end
     end
 
@@ -1149,25 +1143,25 @@ local function check(a: Type, b: Type): boolean, string?
             if #(b.cleanups or {}) > 0 and not takingSource and not sameCleanups(a.cleanups, b.cleanups) then
                 return fail(a, b)
             end
-            return isA(a.inner, b.inner)
+            return isAssignable(a.inner, b.inner)
 
         elseif btag == "borrowed" then
-            return isA(a.inner, b.inner)
+            return isAssignable(a.inner, b.inner)
         end
-        return isA(a.inner, b)
+        return isAssignable(a.inner, b)
 
     elseif atag == "borrowed" then
         if btag == "borrowed" then
-            return isA(a.inner, b.inner)
+            return isAssignable(a.inner, b.inner)
 
         elseif btag == "affine" then
             return fail(a, b)
         end
-        return isA(a.inner, b)
+        return isAssignable(a.inner, b)
 
     elseif atag == "pinned" then
         if btag == "pinned" then
-            return isA(a.inner, b.inner)
+            return isAssignable(a.inner, b.inner)
         end
         return fail(a, b)
     end
@@ -1184,7 +1178,7 @@ local function check(a: Type, b: Type): boolean, string?
     -- unions: every member of a must fit b; a non-union fits b if it fits any member.
     if atag == "union" then
         for _, m in ipairs(a.members) do
-            local ok = isA(m, b)
+            local ok = isAssignable(m, b)
             if not ok then
                 return false, (
                     "%s is not a %s (member %s does not fit)"
@@ -1199,15 +1193,15 @@ local function check(a: Type, b: Type): boolean, string?
         if atag == "number" then
             local integer, floating = false, false
             for _, member in ipairs(b.members) do
-                integer = integer or isA(T.integer, member)
-                floating = floating or isA(T.float64, member)
+                integer = integer or isAssignable(T.integer, member)
+                floating = floating or isAssignable(T.float64, member)
             end
             if integer and floating then
                 return true
             end
         end
         for _, m in ipairs(b.members) do
-            if isA(a, m) then
+            if isAssignable(a, m) then
                 return true
             end
         end
@@ -1218,7 +1212,7 @@ local function check(a: Type, b: Type): boolean, string?
         -- structural surface when several members jointly provide it.
     elseif btag == "intersection" then
         for _, m in ipairs(b.members) do
-            local ok, why = isA(a, m)
+            local ok, why = isAssignable(a, m)
             if not ok then
                 return false, (
                     "%s is not a %s (intersection member %s: %s)"
@@ -1240,7 +1234,7 @@ local function check(a: Type, b: Type): boolean, string?
     if atag == "constrained" or btag == "constrained" then
         local predicate = require("nupp.compiler.types.predicate")
         if atag == "constrained" and btag == "constrained" then
-            local fits, why = isA((a as T.Constrained).base, (b as T.Constrained).base)
+            local fits, why = isAssignable((a as T.Constrained).base, (b as T.Constrained).base)
             if not fits then
                 return false, why
             end
@@ -1250,7 +1244,7 @@ local function check(a: Type, b: Type): boolean, string?
             return false, ("%s is not established as %s"):format(T.tostring(a), T.tostring(b))
         end
         if atag == "constrained" then
-            return isA((a as T.Constrained).base, b)
+            return isAssignable((a as T.Constrained).base, b)
         end
 
         -- A value the compiler holds is decided rather than admitted: the constraint
@@ -1264,7 +1258,7 @@ local function check(a: Type, b: Type): boolean, string?
             -- base's own domain `wrap` is the identity, so a bound the value already
             -- satisfies is strictly the stronger claim. Without this a constrained
             -- `int32` would need a `wrap` before every bound it already passes.
-            if isA(a.base or T.string, into) then
+            if isAssignable(a.base or T.string, into) then
                 return true
             end
             if type((a as T.Literal).constant) == "number"
@@ -1278,12 +1272,12 @@ local function check(a: Type, b: Type): boolean, string?
     end
     if atag == "intersection" then
         for _, m in ipairs(a.members) do
-            if isA(m, b) then
+            if isAssignable(m, b) then
                 return true
             end
         end
         if btag == "shape" or (btag == "nominal" and b.declKind == "interface") then
-            return isA(intersectionSurface(a), b)
+            return isAssignable(intersectionSurface(a), b)
         end
         return fail(a, b)
 
@@ -1292,7 +1286,7 @@ local function check(a: Type, b: Type): boolean, string?
         -- type tables), so it is not re-proved structurally.
     elseif atag == "nominal" then
         for _, parent in ipairs(a.supertypes or {}) do
-            if parent == b or isA(parent, b) then
+            if parent == b or isAssignable(parent, b) then
                 -- Trusted for the members; the answers are still proved, because
                 -- nothing registers a type later.
                 return associatedAnswersFit(a, b)
@@ -1323,7 +1317,7 @@ local function check(a: Type, b: Type): boolean, string?
                     write = owner.staticWriteByname and owner.staticWriteByname[name] or nil,
                 }
             end
-            return isA(T.shape(fields), b)
+            return isAssignable(T.shape(fields), b)
         end
     end
 
@@ -1437,7 +1431,7 @@ local function check(a: Type, b: Type): boolean, string?
             end
             for j, have in ipairs(aArgs) do
                 local want = bArgs[j]
-                if want == nil or not isA(have, want) or not isA(want, have) then
+                if want == nil or not isAssignable(have, want) or not isAssignable(want, have) then
                     return false, ("%s is not a %s (invariant argument %d)"):format(T.tostring(a), T.tostring(b), j)
                 end
             end
@@ -1464,7 +1458,7 @@ local function check(a: Type, b: Type): boolean, string?
         local bArgs = b.typeArgs or {}
         for j, at in ipairs(aArgs) do
             local bt = bArgs[j]
-            if bt and not isA(at, bt) then
+            if bt and not isAssignable(at, bt) then
                 return false, ("%s is not a %s (argument %d)"):format(T.tostring(a), T.tostring(b), j)
             end
         end
@@ -1472,7 +1466,7 @@ local function check(a: Type, b: Type): boolean, string?
         for j, have in ipairs(aPacks) do
             local want = bPacks[j]
             if want then
-                local ok, why = relations.packIsA(have, want)
+                local ok, why = packIsA(have, want)
                 if not ok then
                     return false, (
                         "%s is not a %s (pack argument %d: %s)"
@@ -1494,9 +1488,9 @@ local function check(a: Type, b: Type): boolean, string?
             return tupleReadsAs(source.elems, inner)
         end
         if source.tag == "array" and inner.tag == "array" then
-            return isA(source.elem, inner.elem)
+            return isAssignable(source.elem, inner.elem)
         end
-        return isA(source, inner)
+        return isAssignable(source, inner)
     end
     if atag == "const" then
         return false, ("%s is read-only; %s is not"):format(T.tostring(a), T.tostring(b))
@@ -1520,7 +1514,7 @@ local function check(a: Type, b: Type): boolean, string?
         if b == (a.base or T.string) then
             return true
         end
-        return isA(a.base or T.string, b)
+        return isAssignable(a.base or T.string, b)
     end
 
     -- An opaque projection stands for a concrete type nobody here knows. It fits what
@@ -1537,13 +1531,13 @@ local function check(a: Type, b: Type): boolean, string?
         local reducedA = atag == "projection" and generic.normalize(a).type or a
         local reducedB = btag == "projection" and generic.normalize(b).type or b
         if reducedA ~= a or reducedB ~= b then
-            return isA(reducedA, reducedB)
+            return isAssignable(reducedA, reducedB)
         end
     end
     if atag == "projection" then
         local associated = require("nupp.compiler.types.associated")
         local found = associated.lookup((a as T.Projection).of, (a as T.Projection).name)
-        if found.bound and isA(found.bound, b) then
+        if found.bound and isAssignable(found.bound, b) then
             return true
         end
 
@@ -1583,7 +1577,7 @@ local function check(a: Type, b: Type): boolean, string?
             end
             for index, wanted in ipairs(bTypes) do
                 local have = aTypes[index]
-                if not isA(have, wanted) or not isA(wanted, have) then
+                if not isAssignable(have, wanted) or not isAssignable(wanted, have) then
                     return fail(a, b)
                 end
             end
@@ -1663,7 +1657,7 @@ local function check(a: Type, b: Type): boolean, string?
         -- Interface witnesses expose an abstract capability, not construction.
         if b.of.tag == "nominal" and b.of.declKind == "interface" then
             if atag == "typeobject" then
-                return isA(a.of, b.of)
+                return isAssignable(a.of, b.of)
             end
         end
         return fail(a, b)
@@ -1673,9 +1667,9 @@ local function check(a: Type, b: Type): boolean, string?
         -- A mutable alias may write every value its element type admits. A fresh
         -- literal takes its context's type; an existing array must keep both its
         -- read and write contract. Const views above need only the read contract.
-        local ok = isA(a.elem, b.elem)
+        local ok = isAssignable(a.elem, b.elem)
         if ok and not a.fresh then
-            ok = isA(b.elem, a.elem)
+            ok = isAssignable(b.elem, a.elem)
         end
         if ok then
             return true
@@ -1698,7 +1692,7 @@ local function check(a: Type, b: Type): boolean, string?
             return fail(a, b)
         end
         for j, e in ipairs(a.elems) do
-            if not isA(e, b.elems[j]) or not isA(b.elems[j], e) then
+            if not isAssignable(e, b.elems[j]) or not isAssignable(b.elems[j], e) then
                 return fail(a, b)
             end
         end
@@ -1709,7 +1703,7 @@ local function check(a: Type, b: Type): boolean, string?
     -- accept the array's writes as well as satisfy its reads.
     if atag == "tuple" and btag == "array" then
         for _, e in ipairs(a.elems) do
-            if not isA(e, b.elem) or not isA(b.elem, e) then
+            if not isAssignable(e, b.elem) or not isAssignable(b.elem, e) then
                 return fail(a, b)
             end
         end
@@ -1722,7 +1716,7 @@ local function check(a: Type, b: Type): boolean, string?
     -- the map writes; a literal being checked in place takes the map's type instead.
     if b.tag == "map" and a.tag == "shape" then
         if b.readable then
-            if not isA(T.string, b.key) then
+            if not isAssignable(T.string, b.key) then
                 return fail(a, b)
             end
             if a.indexReadValue then
@@ -1731,7 +1725,7 @@ local function check(a: Type, b: Type): boolean, string?
                 end
             else
                 for _, f in ipairs(a.fields) do
-                    if f.read and not isA(f.read, b.value) then
+                    if f.read and not isAssignable(f.read, b.value) then
                         return false, (
                             "%s is not a %s (field %q: %s is not a %s)"
                         ):format(T.tostring(a), T.tostring(b), f.name, T.tostring(f.read), T.tostring(b.value))
@@ -1750,7 +1744,7 @@ local function check(a: Type, b: Type): boolean, string?
             end
             if not a.fresh then
                 for _, f in ipairs(a.fields) do
-                    if not f.write or not isA(b.writeValue, f.write) then
+                    if not f.write or not isAssignable(b.writeValue, f.write) then
                         return false, (
                             "%s is not a %s (field %q is not writable as %s)"
                         ):format(T.tostring(a), T.tostring(b), f.name, T.tostring(b.writeValue))
@@ -1767,11 +1761,11 @@ local function check(a: Type, b: Type): boolean, string?
     -- any of its positions, and written through no map, since its positions differ.
     if (atag == "array" or atag == "tuple") and btag == "map" then
         local element = atag == "array" and (a as T.Array).elem or T.union((a as T.Tuple).elems)
-        if b.readable and (not isA(T.integer, b.key) or not isA(element, b.value)) then
+        if b.readable and (not isAssignable(T.integer, b.key) or not isAssignable(element, b.value)) then
             return fail(a, b)
         end
         if b.writeValue
-            and (atag == "tuple" or not optionalIsA(b.writeKey, T.integer) or not isA(b.writeValue, element))
+            and (atag == "tuple" or not optionalIsA(b.writeKey, T.integer) or not isAssignable(b.writeValue, element))
         then
             return fail(a, b)
         end
@@ -1784,12 +1778,12 @@ local function check(a: Type, b: Type): boolean, string?
             and origin.runtimePath == "table.Set"
             and (origin.declarationKey or ""):match("^nupp:lua%.d%.nupp%z")
         then
-            return isA(T.indexer(a.indexReadKey, a.indexReadValue, a.indexWriteKey, a.indexWriteValue), b)
+            return isAssignable(T.indexer(a.indexReadKey, a.indexReadValue, a.indexWriteKey, a.indexWriteValue), b)
         end
     end
 
     if atag == "map" and btag == "map" then
-        if b.readable and (not a.readable or not isA(b.key, a.key) or not isA(a.value, b.value)) then
+        if b.readable and (not a.readable or not isAssignable(b.key, a.key) or not isAssignable(a.value, b.value)) then
             return fail(a, b)
         end
         if b.writeValue
@@ -1808,7 +1802,7 @@ local function check(a: Type, b: Type): boolean, string?
     -- {T} is wanted (ipairs, #, and the rest of the array world)
     local arrayPart = a.tag == "nominal" and a.arrayOf or nil
     if b.tag == "array" and arrayPart then
-        if isA(arrayPart, b.elem) and isA(b.elem, arrayPart) then
+        if isAssignable(arrayPart, b.elem) and isAssignable(b.elem, arrayPart) then
             return true
         end
         return fail(a, b)
@@ -1857,19 +1851,19 @@ local function check(a: Type, b: Type): boolean, string?
     if atag == "func" and btag == "ptr" then
         local pointee = b.elem.tag == "const" and (b.elem as T.Const).inner or b.elem
         if pointee.tag == "func" then
-            return isA(a, pointee)
+            return isAssignable(a, pointee)
         end
         return fail(a, b)
     end
 
     if atag == "ptr" and btag == "ptr" then
         -- invariant pointee
-        if isA(a.elem, b.elem) and isA(b.elem, a.elem) then
+        if isAssignable(a.elem, b.elem) and isAssignable(b.elem, a.elem) then
             return true
         end
         -- C's one implicit pointer conversion: to a pointer that only reads.
         local readOnly = b.elem.tag == "const" and (b.elem as T.Const).inner or nil
-        if readOnly and a.elem.tag ~= "const" and isA(a.elem, readOnly) and isA(readOnly, a.elem) then
+        if readOnly and a.elem.tag ~= "const" and isAssignable(a.elem, readOnly) and isAssignable(readOnly, a.elem) then
             return true
         end
         return fail(a, b)
@@ -1898,7 +1892,7 @@ local function check(a: Type, b: Type): boolean, string?
             end
             for index, bound in ipairs(a.typeBounds or {}) do
                 local expected = b.typeBounds and b.typeBounds[index]
-                if bound and (expected == nil or not isA(expected, generic.rebind(bound, map))) then
+                if bound and (expected == nil or not isAssignable(expected, generic.rebind(bound, map))) then
                     return false, ("%s is not a %s (generic bound)"):format(T.tostring(a), T.tostring(b))
                 end
             end
@@ -1927,7 +1921,7 @@ local function check(a: Type, b: Type): boolean, string?
                 constParams = false,
                 paramKinds = false
             }
-            return isA(
+            return isAssignable(
                 T.funcWith(generic.rebind(aligned, witnesses) as T.Func, closed),
                 T.funcWith(generic.rebind(b, witnesses) as T.Func, closed)
             )
@@ -1946,12 +1940,12 @@ local function check(a: Type, b: Type): boolean, string?
             for j, tv in ipairs(a.typeParams or {}) do
                 local bound = a.typeBounds and a.typeBounds[j]
                 local actual = map[tv]
-                if bound and actual and not isA(actual, generic.materialize(bound, map)) then
+                if bound and actual and not isAssignable(actual, generic.materialize(bound, map)) then
                     return false, ("type argument %s does not satisfy %s"):format(T.tostring(actual), T.tostring(bound))
                 end
             end
             local concrete = generic.instantiateFunction(a, map)
-            return isA(concrete, b)
+            return isAssignable(concrete, b)
         end
         -- A computed parameter tail is a parameter list as soon as its type reduces,
         -- so both sides expand before anything is counted or compared. Left as a tail
@@ -1964,7 +1958,7 @@ local function check(a: Type, b: Type): boolean, string?
             local expandedA, aWhy = generic.expandFunctionPacks(a)
             local expandedB, bWhy = generic.expandFunctionPacks(b)
             if not aWhy and not bWhy and (expandedA ~= a or expandedB ~= b) then
-                return isA(expandedA, expandedB)
+                return isAssignable(expandedA, expandedB)
             end
         end
         -- A guarantee only has to hold where one was asked for. A function that cannot
@@ -2006,7 +2000,7 @@ local function check(a: Type, b: Type): boolean, string?
                 return false, ("%s is not a %s (parameter %d ownership mode)"):format(T.tostring(a), T.tostring(b), j)
             end
             -- contravariant parameters
-            if not isA(b.params[j], a.params[j]) then
+            if not isAssignable(b.params[j], a.params[j]) then
                 return false, ("%s is not a %s (parameter %d)"):format(T.tostring(a), T.tostring(b), j)
             end
         end
@@ -2028,7 +2022,7 @@ local function check(a: Type, b: Type): boolean, string?
                         "%s is not a %s (parameter %d ownership mode)"
                     ):format(T.tostring(a), T.tostring(b), j)
                 end
-                if not isA(element, a.params[j]) then
+                if not isAssignable(element, a.params[j]) then
                     return false, ("%s is not a %s (parameter %d)"):format(T.tostring(a), T.tostring(b), j)
                 end
             elseif not admitsNil(a.params[j]) then
@@ -2045,7 +2039,7 @@ local function check(a: Type, b: Type): boolean, string?
         -- The extra arguments are a parameter position too, so what a declared element
         -- accepts is compared contravariantly. An untyped `...` on either side accepts
         -- anything and says nothing.
-        if a.varargType and b.varargType and not isA(b.varargType, a.varargType) then
+        if a.varargType and b.varargType and not isAssignable(b.varargType, a.varargType) then
             return false, ("%s is not a %s (extra arguments)"):format(T.tostring(a), T.tostring(b))
         end
         -- A pack tail's mode is part of the contract, except where the slot's extra
@@ -2075,11 +2069,11 @@ local function check(a: Type, b: Type): boolean, string?
         end
         for j = 1, rn do
             -- covariant returns
-            if not isA(a.rets[j], b.rets[j]) then
+            if not isAssignable(a.rets[j], b.rets[j]) then
                 return false, ("%s is not a %s (return %d)"):format(T.tostring(a), T.tostring(b), j)
             end
         end
-        local packsOk, packsWhy = relations.packIsA(a.retPack, b.retPack)
+        local packsOk, packsWhy = packIsA(a.retPack, b.retPack)
         if not packsOk then
             return false, ("%s is not a %s (%s)"):format(T.tostring(a), T.tostring(b), packsWhy)
         end
@@ -2087,8 +2081,8 @@ local function check(a: Type, b: Type): boolean, string?
             if not a.yieldPack then
                 return false, ("%s is not a %s (missing yield protocol)"):format(T.tostring(a), T.tostring(b))
             end
-            local yieldOk = relations.packIsA(a.yieldPack, b.yieldPack)
-            local resumeOk = a.resumePack and b.resumePack and relations.packIsA(b.resumePack, a.resumePack)
+            local yieldOk = packIsA(a.yieldPack, b.yieldPack)
+            local resumeOk = a.resumePack and b.resumePack and packIsA(b.resumePack, a.resumePack)
             if not yieldOk or not resumeOk then
                 return false, ("%s is not a %s (coroutine protocol)"):format(T.tostring(a), T.tostring(b))
             end
@@ -2136,7 +2130,7 @@ end
 ---
 --- @param a the type a value has
 --- @param b the type the position wants
-isA = function(a: Type, b: Type): boolean, string?
+isAssignable = function(a: Type, b: Type): boolean, string?
     -- Incremental/module-summary loading can materialize the same interned type in
     -- two Lua tables. Type ids are the stable identity across that boundary.
     if a == b or a.id == b.id then
@@ -2202,8 +2196,7 @@ isA = function(a: Type, b: Type): boolean, string?
     return ok, why
 end
 
-relations.isA = isA
-relations.memberIsA = memberIsA
+export const isA = isAssignable
 
 local function containsBinder(t: Type, binder: T.TypeVar): boolean
     if t == binder or t.id == binder.id then
@@ -2228,19 +2221,19 @@ end
 --- what a T can do, not what may stand in for one: a `T is Named` result answered with
 --- some record that is Named would hand a caller who passed a different record the
 --- wrong type. `never` fits, having no values, and a binder declared `U is T` fits T.
-function relations.typevarMismatch(actual: Type, expected: Type): boolean
+export function typevarMismatch(actual: Type, expected: Type): boolean
     actual, expected = T.unwrapOwnership(actual), T.unwrapOwnership(expected)
     if actual.tag == "typevar" then
         if containsBinder(expected, actual) then
             return false
         end
         if expected.tag == "typevar" then
-            return not (actual.bound and not relations.typevarMismatch(actual.bound, expected))
+            return not (actual.bound and not typevarMismatch(actual.bound, expected))
         end
         if expected == T.any or expected == T.unknown then
             return false
         end
-        return not (actual.bound and isA(actual.bound, expected))
+        return not (actual.bound and isAssignable(actual.bound, expected))
     end
     -- Matching structure is compared part by part, so a `{B, A}` returned where a
     -- `{A, B}` is declared is caught the way a bare B returned as an A is. A
@@ -2254,14 +2247,14 @@ function relations.typevarMismatch(actual: Type, expected: Type): boolean
         or nil
     if positions and expected.tag == "tuple" and #positions == #expected.elems then
         for j, member in ipairs(positions) do
-            if relations.typevarMismatch(member, expected.elems[j]) then
+            if typevarMismatch(member, expected.elems[j]) then
                 return true
             end
         end
         return false
     end
     if actual.tag == "array" and expected.tag == "array" then
-        return relations.typevarMismatch(actual.elem, expected.elem)
+        return typevarMismatch(actual.elem, expected.elem)
     end
     if expected.tag == "typevar" then
         if actual == expected or actual.id == expected.id or actual == T.never then
@@ -2272,14 +2265,14 @@ function relations.typevarMismatch(actual: Type, expected: Type): boolean
             -- `T?` still fits: a binder admits nil, so a T narrowed against nil rejoins
             -- as `T?` and is the same value it was.
             for _, member in ipairs(actual.members) do
-                if member ~= T.nil_ and relations.typevarMismatch(member, expected) then
+                if member ~= T.nil_ and typevarMismatch(member, expected) then
                     return true
                 end
             end
             return false
         elseif tag == "intersection" then
             for _, member in ipairs(actual.members) do
-                if not relations.typevarMismatch(member, expected) then
+                if not typevarMismatch(member, expected) then
                     return false
                 end
             end
@@ -2316,7 +2309,7 @@ end
 --- Declaration checking calls this when a nominal finishes being populated. Until it
 --- does, that declaration's surface is incomplete, and an answer about it describes a
 --- type nobody declared.
-function relations.invalidate(): nil
+export function invalidate(): nil
     generation = generation + 1
 end
 
@@ -2328,14 +2321,12 @@ end
 ---
 --- @param head what the projection is reached through
 --- @param name the associated member
-function relations.associatedLookup(head: T.Type, name: string): T.AssociatedLookup
+export function associatedLookup(head: T.Type, name: string): T.AssociatedLookup
     local associated = require("nupp.compiler.types.associated")
     local found = associated.lookup(head, name)
-    if found.reason == nil and found.resolved and found.bound and not isA(found.resolved, found.bound) then
+    if found.reason == nil and found.resolved and found.bound and not isAssignable(found.resolved, found.bound) then
         found.reason = "unfit"
     end
 
     return found
 end
-
-export = relations

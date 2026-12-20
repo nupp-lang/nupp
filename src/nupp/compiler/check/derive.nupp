@@ -28,16 +28,11 @@ local clock = hostOs and hostOs.clock or function(): number
     return 0
 end
 
-local derive = {}
+export const MAX_FIELDS = 2048
+export const MAX_RECIPE_NODES = 16384
+export const MAX_GENERATED_MEMBERS = 6
 
-local MAX_FIELDS, MAX_RECIPE_NODES = 2048, 16384
-local MAX_GENERATED_MEMBERS = 6
-
-derive.MAX_FIELDS = MAX_FIELDS
-derive.MAX_RECIPE_NODES = MAX_RECIPE_NODES
-derive.MAX_GENERATED_MEMBERS = MAX_GENERATED_MEMBERS
-
-record derive.Ops
+export record Ops
     claim: function(stat: any, nominal: any): nil
     merge: function(stat: any, nominal: any): nil
     finalize: function(): nil
@@ -134,7 +129,7 @@ local function providerFilePaths(program)
 end
 
 --- Installs a run's derive merger and finalizer.
-function derive.install(c: state.Checker): derive.Ops
+export function install(c: state.Checker): Ops
     c.result.cancelled = nil
     c.result.deriveAborted = nil
     c.result.deriveObservations = nil
@@ -1745,7 +1740,5 @@ function derive.install(c: state.Checker): derive.Ops
         c.result.deriveObservations = observations
     end
 
-    return derive.Ops(claim = claim, merge = merge, finalize = finalize)
+    return Ops(claim = claim, merge = merge, finalize = finalize)
 end
-
-export = derive
