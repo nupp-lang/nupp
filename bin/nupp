@@ -12,6 +12,10 @@ case "$launch_os" in
         if command -v cygpath >/dev/null 2>&1; then
             NUPP_CORE_SHELL=$(cygpath -m -s /usr/bin/sh.exe 2>/dev/null || true)
             export NUPP_CORE_SHELL
+            if [ -z "${NUPP_BASH:-}" ] && [ -x /usr/bin/bash.exe ]; then
+                NUPP_BASH=$(cygpath -m /usr/bin/bash.exe)
+                export NUPP_BASH
+            fi
             if [ -z "${CONFIG_SHELL:-}" ] && [ -n "$NUPP_CORE_SHELL" ]; then
                 CONFIG_SHELL=$NUPP_CORE_SHELL
                 export CONFIG_SHELL
