@@ -584,6 +584,23 @@ function M.nonemptyShapeCatalogUsesExplicitProfileRefusal()
     test.eq(input.header.shapes[1], shape)
 end
 
+-- base-passes: repeated checks must reject the same invalid keys.
+function M.repeatedGraphChecksAcceptOnlyWholeNamesFromTheirOwnFieldList()
+    local input = fixture()
+    local g = input.graphs[1]
+    for _, key in ipairs({"moduleName", "param", "name module", "path\0", 1, false}) do
+        g[key] = true
+        refuses(
+            function()
+                semantic.copyGraph(g)
+            end,
+            "unknown semantic field " .. tostring(key)
+        )
+        g[key] = nil
+        semantic.copyGraph(g)
+    end
+end
+
 function M.metatableAndUnknownNestedFieldsRefuseBeforeHooks()
     local input = fixture()
     local calls = 0
