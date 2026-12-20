@@ -3,13 +3,6 @@ module nupp.core.x64publication
 -- Queue a checked guest's back edge through the bridge. Enter the sealed
 -- code from the same packet harness the interpreter uses, then resume a
 -- parked run with the register window the compiled code left.
-local guestbuild = require("nupp.core.guestbuild")
-
-local graphstage = require("nupp.compiler.pe.graphstage")
-local x64 = require("nupp.compiler.s0.x64")
-local tierup = require("nupp.compiler.pe.tierup")
-local layout = require("nupp.compiler.targetlayout")
-
 cdef function ffi_get_default_abi(): uint32 from"@/lib/libnuppffi"
 cdef function ffi_prep_cif(
     cif: uint64,
@@ -64,6 +57,7 @@ end
 local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
 package.path = root .. "/tests/?.lua;" .. package.path
 local harness = dofile(root .. "/tests/compiler/pe/codeharness.lua")
+local guestbuild, graphstage, x64, tierup, layout = harness.publicationModules()
 local state = harness.built()
 local fixture = guestbuild.declareProgram("tests/compiler/pe/publish/nupp/core/x64publicationloop")
 local functions = guestbuild.program(fixture).functions

@@ -1186,6 +1186,13 @@ function H.comparisonClang(run)
     return path, banner
 end
 
+-- The publication probe needs the same compiler as this harness.
+-- Loading its modules here lets the checked guest use the ones the CLI
+-- already carries without checking the compiler sources on every run.
+function H.publicationModules()
+    return guestbuild, graphstage, require("nupp.compiler.s0.x64"), require("nupp.compiler.pe.tierup"), targetlayout
+end
+
 H.EXTRA = EXTRA
 H.renderGraph = graphc.emit
 H.DERIVED, H.CALLEES, H.FIELDS, H.HALT, H.QUANTUM_STATUS = DERIVED, CALLEES, FIELDS, HALT, QUANTUM_STATUS
