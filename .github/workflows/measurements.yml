@@ -1,6 +1,12 @@
-name: Test the integrated owned x86-64 runtime
+name: Check the slow owned x64 shard in separate processes
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        type: choice
+        required: true
+        options: [ubuntu-24.04, windows-2022]
 
 permissions:
   contents: read
@@ -16,40 +22,15 @@ env:
 
 jobs:
   suites:
-    name: Owned ${{ matrix.runner }} / ${{ matrix.lane }} ${{ matrix.shard }}/${{ matrix.shards }}
+    name: Owned ${{ matrix.runner }} / shell 4/6 / ${{ matrix.part }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        include:
-          - {runner: ubuntu-24.04, lane: shell, shard: 1, shards: 6, batch: 8}
-          - {runner: windows-2022, lane: shell, shard: 1, shards: 6, batch: 8}
-          - {runner: ubuntu-24.04, lane: shell, shard: 2, shards: 6, batch: 8}
-          - {runner: windows-2022, lane: shell, shard: 2, shards: 6, batch: 8}
-          - {runner: ubuntu-24.04, lane: shell, shard: 3, shards: 6, batch: 8}
-          - {runner: windows-2022, lane: shell, shard: 3, shards: 6, batch: 8}
-          - {runner: ubuntu-24.04, lane: shell, shard: 4, shards: 6, batch: 8}
-          - {runner: windows-2022, lane: shell, shard: 4, shards: 6, batch: 8}
-          - {runner: ubuntu-24.04, lane: shell, shard: 5, shards: 6, batch: 8}
-          - {runner: windows-2022, lane: shell, shard: 5, shards: 6, batch: 8}
-          - {runner: ubuntu-24.04, lane: shell, shard: 6, shards: 6, batch: 8}
-          - {runner: windows-2022, lane: shell, shard: 6, shards: 6, batch: 8}
-          - {runner: ubuntu-24.04, lane: shared, shard: 1, shards: 4, batch: 30}
-          - {runner: windows-2022, lane: shared, shard: 1, shards: 4, batch: 30}
-          - {runner: ubuntu-24.04, lane: shared, shard: 2, shards: 4, batch: 30}
-          - {runner: windows-2022, lane: shared, shard: 2, shards: 4, batch: 30}
-          - {runner: ubuntu-24.04, lane: shared, shard: 3, shards: 4, batch: 30}
-          - {runner: windows-2022, lane: shared, shard: 3, shards: 4, batch: 30}
-          - {runner: ubuntu-24.04, lane: shared, shard: 4, shards: 4, batch: 30}
-          - {runner: windows-2022, lane: shared, shard: 4, shards: 4, batch: 30}
-          - {runner: ubuntu-24.04, lane: isolated, shard: 1, shards: 3, batch: 0}
-          - {runner: windows-2022, lane: isolated, shard: 1, shards: 3, batch: 0}
-          - {runner: ubuntu-24.04, lane: isolated, shard: 2, shards: 3, batch: 0}
-          - {runner: windows-2022, lane: isolated, shard: 2, shards: 3, batch: 0}
-          - {runner: ubuntu-24.04, lane: isolated, shard: 3, shards: 3, batch: 0}
-          - {runner: windows-2022, lane: isolated, shard: 3, shards: 3, batch: 0}
+        runner: ["${{ inputs.runner }}"]
+        part: [other, hot, scalar, remaining]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -119,10 +100,8 @@ jobs:
       - name: Run this suite shard
         shell: bash
         env:
-          LANE: ${{ matrix.lane }}
-          SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ matrix.shards }}
-          BATCH: ${{ matrix.batch }}
+          LANE: shell
+          PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
           if [ "$RUNNER_OS" = Windows ]; then
@@ -149,16 +128,41 @@ jobs:
           fi
           ./bin/nupp test --internal-runner --scope=all --lane="$LANE" --exclude-group=device --list-suites \
             > build/owned-receipts/expected.txt
-          .github/scripts/run-suite-shard.sh "$SHARD" "$SHARDS" "$BATCH" 2 --lane="$LANE" --exclude-group=device \
-            2>&1 | tee build/owned-receipts/test.log
-          if [ "$LANE:$SHARD" = isolated:1 ]; then
-            ./bin/nupp test --internal-runner --scope=all --fresh --jobs=1 --json gamepadtest \
-              | tee build/owned-receipts/fake-gamepad.json
+          cd build/owned-receipts
+          tr -d '\r' < expected.txt | grep -E '^[A-Za-z0-9_./-]+$' | LC_ALL=C sort > suites.txt
+          cd ../..
+          out=build/owned-receipts
+          sed 's/^/name /' "$out/suites.txt" | ./bin/nupp run tests/deal.lua 4 6 suite \
+            | tr -d '\r' | LC_ALL=C sort > "$out/shard.txt"
+          test "$(wc -l < "$out/suites.txt")" -eq 104
+          test "$(wc -l < "$out/shard.txt")" -eq 17
+          grep -Fxq petieruptest "$out/shard.txt"
+          grep -Fxq lsptest "$out/shard.txt"
+          runner=(./bin/nupp test --internal-runner --scope=all)
+          if [[ "$PART" == other ]]; then
+            grep -vx petieruptest "$out/shard.txt" > "$out/other.txt"
+            mapfile -t others < "$out/other.txt"
+            test "${#others[@]}" -eq 16
+            for start in 0 8; do
+              "${runner[@]}" --jobs=2 --fresh --lane=shell --exclude-group=device "${others[@]:start:8}" \
+                2>&1 | tee -a "$out/test.log"
+            done
+          else
+            "${runner[@]}" petieruptest --list-cases | tr -d '\r' | LC_ALL=C sort > "$out/cases.txt"
+            test "$(wc -l < "$out/cases.txt")" -eq 8
+            grep -Fx petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter "$out/cases.txt" > "$out/hot.txt"
+            grep -Fx petieruptest/theScalarCorpusResumesAtEachBoundary "$out/cases.txt" > "$out/scalar.txt"
+            grep -Fvx -f "$out/hot.txt" -f "$out/scalar.txt" "$out/cases.txt" > "$out/remaining.txt"
+            cat "$out/hot.txt" "$out/scalar.txt" "$out/remaining.txt" | LC_ALL=C sort | cmp - "$out/cases.txt"
+            while IFS= read -r id; do
+              echo "Running $id"
+              time "${runner[@]}" --fresh --jobs=1 --case="$id" </dev/null 2>&1 | tee -a "$out/test.log"
+            done < "$out/$PART.txt"
           fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: x64-${{ matrix.runner }}-${{ matrix.lane }}-${{ matrix.shard }}
+          name: x64-${{ matrix.runner }}-shell4-${{ matrix.part }}
           path: |
             build/owned-receipts/*.json
             build/owned-receipts/*.txt
