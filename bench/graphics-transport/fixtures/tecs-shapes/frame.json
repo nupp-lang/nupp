@@ -1,0 +1,7257 @@
+{
+  "schema": 1,
+  "scene": "Tecs offscreen static rectangle grid",
+  "source": {
+    "tecs": "282df34a181e18b45eef17aadd3c3c2e6b9a1f90",
+    "nupp": "e9b4f25d144a1dc717a7b29b16f94890e3c6963c",
+    "runtime": "Rust libnupp embedding host with LuaJIT and a .nuppc component",
+    "renderer": "wgpu 30.0.1, Metal"
+  },
+  "target": {
+    "width": 160,
+    "height": 90,
+    "format": "bgra8unorm-srgb"
+  },
+  "frameIndex": 2,
+  "counts": {
+    "setupResourceCreations": 147,
+    "frameResourceCreations": 1,
+    "encoderCommands": 47,
+    "queueSubmissions": 1
+  },
+  "setup": [
+    {
+      "Init": {
+        "desc": {
+          "label": "tecs benchmark device",
+          "required_features": "TEXTURE_BINDING_ARRAY | SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING | TEXTURE_COMPRESSION_BC | INDIRECT_FIRST_INSTANCE",
+          "required_limits": {
+            "maxTextureDimension1D": 8192,
+            "maxTextureDimension2D": 8192,
+            "maxTextureDimension3D": 2048,
+            "maxTextureArrayLayers": 256,
+            "maxBindGroups": 4,
+            "maxBindGroupsPlusVertexBuffers": 24,
+            "maxBindingsPerBindGroup": 1000,
+            "maxDynamicUniformBuffersPerPipelineLayout": 8,
+            "maxDynamicStorageBuffersPerPipelineLayout": 4,
+            "maxSampledTexturesPerShaderStage": 16,
+            "maxSamplersPerShaderStage": 16,
+            "maxStorageBuffersPerShaderStage": 9,
+            "maxStorageTexturesPerShaderStage": 4,
+            "maxUniformBuffersPerShaderStage": 12,
+            "maxBindingArrayElementsPerShaderStage": 1000000,
+            "maxBindingArrayAccelerationStructureElementsPerShaderStage": 0,
+            "maxBindingArraySamplerElementsPerShaderStage": 0,
+            "maxUniformBufferBindingSize": 65536,
+            "maxStorageBufferBindingSize": 4294967292,
+            "maxVertexBuffers": 8,
+            "maxBufferSize": 4294967295,
+            "maxVertexAttributes": 16,
+            "maxVertexBufferArrayStride": 2048,
+            "maxInterStageShaderVariables": 16,
+            "minUniformBufferOffsetAlignment": 256,
+            "minStorageBufferOffsetAlignment": 256,
+            "maxColorAttachments": 8,
+            "maxColorAttachmentBytesPerSample": 32,
+            "maxComputeWorkgroupStorageSize": 16384,
+            "maxComputeInvocationsPerWorkgroup": 256,
+            "maxComputeWorkgroupSizeX": 256,
+            "maxComputeWorkgroupSizeY": 256,
+            "maxComputeWorkgroupSizeZ": 64,
+            "maxComputeWorkgroupsPerDimension": 65535,
+            "maxImmediateSize": 0,
+            "maxNonSamplerBindings": 1000000,
+            "maxTaskWorkgroupTotalCount": 0,
+            "maxTaskWorkgroupsPerDimension": 0,
+            "maxMeshWorkgroupTotalCount": 0,
+            "maxMeshWorkgroupsPerDimension": 0,
+            "maxTaskInvocationsPerWorkgroup": 0,
+            "maxTaskInvocationsPerDimension": 0,
+            "maxMeshInvocationsPerWorkgroup": 0,
+            "maxMeshInvocationsPerDimension": 0,
+            "maxTaskPayloadSize": 0,
+            "maxMeshOutputVertices": 0,
+            "maxMeshOutputPrimitives": 0,
+            "maxMeshOutputLayers": 0,
+            "maxMeshMultiviewViewCount": 0,
+            "maxBlasPrimitiveCount": 0,
+            "maxBlasGeometryCount": 0,
+            "maxTlasInstanceCount": 0,
+            "maxAccelerationStructuresPerShaderStage": 0,
+            "maxBuffersAndAccelerationStructuresPerShaderStage": 28,
+            "maxMultiviewViewCount": 0,
+            "maxRayDispatchCount": 0,
+            "maxRayRecursionDepth": 0
+          },
+          "memory_hints": "Performance",
+          "trace": "Off"
+        },
+        "backend": "Metal"
+      }
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            1
+          ]
+        },
+        {
+          "label": "tecs scene",
+          "size": 128,
+          "usage": "COPY_DST | UNIFORM",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "WriteBuffer": {
+        "id": {
+          "PointerId": [
+            1
+          ]
+        },
+        "data": {
+          "File": "data1.bin"
+        },
+        "offset": 0,
+        "size": 128,
+        "queued": true
+      }
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            2
+          ]
+        },
+        {
+          "label": "tecs scene layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "VERTEX | FRAGMENT",
+              "ty": {
+                "Buffer": {
+                  "ty": "Uniform",
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            3
+          ]
+        },
+        {
+          "label": "tecs image layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": true
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Sampler": "filtering"
+              },
+              "count": null
+            },
+            {
+              "binding": 2,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": true
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 3,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": true
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 4,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": true
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 6,
+              "visibility": "VERTEX",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 5,
+              "visibility": "VERTEX",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            4
+          ]
+        },
+        {
+          "label": "tecs cull layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "COMPUTE",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "COMPUTE",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 2,
+              "visibility": "COMPUTE",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": false
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 3,
+              "visibility": "COMPUTE",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": false
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 4,
+              "visibility": "COMPUTE",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": false
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 5,
+              "visibility": "COMPUTE",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": false
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 6,
+              "visibility": "COMPUTE",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": false
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 7,
+              "visibility": "COMPUTE",
+              "ty": {
+                "Buffer": {
+                  "ty": "Uniform",
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 8,
+              "visibility": "COMPUTE",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 9,
+              "visibility": "COMPUTE",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            5
+          ]
+        },
+        {
+          "label": "tecs draw layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "VERTEX",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "VERTEX",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 2,
+              "visibility": "VERTEX",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 3,
+              "visibility": "VERTEX",
+              "ty": {
+                "Buffer": {
+                  "ty": "Uniform",
+                  "has_dynamic_offset": true,
+                  "min_binding_size": 4
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            6
+          ]
+        },
+        {
+          "label": "tecs cast layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "VERTEX",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "VERTEX",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 2,
+              "visibility": "VERTEX",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 3,
+              "visibility": "VERTEX",
+              "ty": {
+                "Buffer": {
+                  "ty": "Uniform",
+                  "has_dynamic_offset": true,
+                  "min_binding_size": 4
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 4,
+              "visibility": "VERTEX",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 5,
+              "visibility": "VERTEX",
+              "ty": {
+                "Buffer": {
+                  "ty": "Uniform",
+                  "has_dynamic_offset": true,
+                  "min_binding_size": 4
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            7
+          ]
+        },
+        {
+          "label": "tecs lighting layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 2,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            8
+          ]
+        },
+        {
+          "label": "tecs light bin layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "COMPUTE",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": true
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "COMPUTE",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": false
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 2,
+              "visibility": "COMPUTE",
+              "ty": {
+                "Buffer": {
+                  "ty": {
+                    "Storage": {
+                      "read_only": false
+                    }
+                  },
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 3,
+              "visibility": "COMPUTE",
+              "ty": {
+                "Buffer": {
+                  "ty": "Uniform",
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            9
+          ]
+        },
+        {
+          "label": "tecs pass input layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Sampler": "non-filtering"
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            10
+          ]
+        },
+        {
+          "label": "tecs scene bind group",
+          "layout": {
+            "PointerId": [
+              2
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      1
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateShaderModule": {
+        "id": {
+          "PointerId": [
+            11
+          ]
+        },
+        "desc": {
+          "label": "tecs cull",
+          "runtime_checks": {
+            "bounds_checks": true,
+            "force_loop_bounding": true,
+            "ray_query_initialization_tracking": true,
+            "task_shader_dispatch_tracking": true,
+            "mesh_shader_primitive_indices_clamp": true,
+            "int_div_checks": true
+          }
+        },
+        "data": {
+          "File": "data2.wgsl"
+        }
+      }
+    },
+    {
+      "CreatePipelineLayout": [
+        {
+          "PointerId": [
+            12
+          ]
+        },
+        {
+          "label": "tecs cull pipeline layout",
+          "bind_group_layouts": [
+            {
+              "PointerId": [
+                4
+              ]
+            }
+          ],
+          "immediate_size": 0
+        }
+      ]
+    },
+    {
+      "CreateComputePipeline": {
+        "id": {
+          "PointerId": [
+            13
+          ]
+        },
+        "desc": {
+          "label": "markMain",
+          "layout": {
+            "PointerId": [
+              12
+            ]
+          },
+          "stage": {
+            "module": {
+              "PointerId": [
+                11
+              ]
+            },
+            "entry_point": "markMain",
+            "constants": {},
+            "zero_initialize_workgroup_memory": true
+          },
+          "cache": null
+        }
+      }
+    },
+    {
+      "CreateComputePipeline": {
+        "id": {
+          "PointerId": [
+            14
+          ]
+        },
+        "desc": {
+          "label": "scanMain",
+          "layout": {
+            "PointerId": [
+              12
+            ]
+          },
+          "stage": {
+            "module": {
+              "PointerId": [
+                11
+              ]
+            },
+            "entry_point": "scanMain",
+            "constants": {},
+            "zero_initialize_workgroup_memory": true
+          },
+          "cache": null
+        }
+      }
+    },
+    {
+      "CreateComputePipeline": {
+        "id": {
+          "PointerId": [
+            15
+          ]
+        },
+        "desc": {
+          "label": "compactMain",
+          "layout": {
+            "PointerId": [
+              12
+            ]
+          },
+          "stage": {
+            "module": {
+              "PointerId": [
+                11
+              ]
+            },
+            "entry_point": "compactMain",
+            "constants": {},
+            "zero_initialize_workgroup_memory": true
+          },
+          "cache": null
+        }
+      }
+    },
+    {
+      "CreateComputePipeline": {
+        "id": {
+          "PointerId": [
+            16
+          ]
+        },
+        "desc": {
+          "label": "argsMain",
+          "layout": {
+            "PointerId": [
+              12
+            ]
+          },
+          "stage": {
+            "module": {
+              "PointerId": [
+                11
+              ]
+            },
+            "entry_point": "argsMain",
+            "constants": {},
+            "zero_initialize_workgroup_memory": true
+          },
+          "cache": null
+        }
+      }
+    },
+    {
+      "CreateComputePipeline": {
+        "id": {
+          "PointerId": [
+            17
+          ]
+        },
+        "desc": {
+          "label": "castMain",
+          "layout": {
+            "PointerId": [
+              12
+            ]
+          },
+          "stage": {
+            "module": {
+              "PointerId": [
+                11
+              ]
+            },
+            "entry_point": "castMain",
+            "constants": {},
+            "zero_initialize_workgroup_memory": true
+          },
+          "cache": null
+        }
+      }
+    },
+    {
+      "CreateShaderModule": {
+        "id": {
+          "PointerId": [
+            18
+          ]
+        },
+        "desc": {
+          "label": "tecs instance",
+          "runtime_checks": {
+            "bounds_checks": true,
+            "force_loop_bounding": true,
+            "ray_query_initialization_tracking": true,
+            "task_shader_dispatch_tracking": true,
+            "mesh_shader_primitive_indices_clamp": true,
+            "int_div_checks": true
+          }
+        },
+        "data": {
+          "File": "data3.wgsl"
+        }
+      }
+    },
+    {
+      "CreateShaderModule": {
+        "id": {
+          "PointerId": [
+            19
+          ]
+        },
+        "desc": {
+          "label": "tecs cast",
+          "runtime_checks": {
+            "bounds_checks": true,
+            "force_loop_bounding": true,
+            "ray_query_initialization_tracking": true,
+            "task_shader_dispatch_tracking": true,
+            "mesh_shader_primitive_indices_clamp": true,
+            "int_div_checks": true
+          }
+        },
+        "data": {
+          "File": "data4.wgsl"
+        }
+      }
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            20
+          ]
+        },
+        {
+          "label": "tecs lights",
+          "size": 8192,
+          "usage": "COPY_DST | STORAGE",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            21
+          ]
+        },
+        {
+          "label": "tecs light tile counts",
+          "size": 4096,
+          "usage": "COPY_SRC | STORAGE",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            22
+          ]
+        },
+        {
+          "label": "tecs light tile lists",
+          "size": 262144,
+          "usage": "COPY_SRC | STORAGE",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            23
+          ]
+        },
+        {
+          "label": "tecs light bin uniform",
+          "size": 32,
+          "usage": "COPY_DST | UNIFORM",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "CreateShaderModule": {
+        "id": {
+          "PointerId": [
+            24
+          ]
+        },
+        "desc": {
+          "label": "tecs light bin",
+          "runtime_checks": {
+            "bounds_checks": true,
+            "force_loop_bounding": true,
+            "ray_query_initialization_tracking": true,
+            "task_shader_dispatch_tracking": true,
+            "mesh_shader_primitive_indices_clamp": true,
+            "int_div_checks": true
+          }
+        },
+        "data": {
+          "File": "data5.wgsl"
+        }
+      }
+    },
+    {
+      "CreatePipelineLayout": [
+        {
+          "PointerId": [
+            25
+          ]
+        },
+        {
+          "label": "tecs light bin pipeline layout",
+          "bind_group_layouts": [
+            {
+              "PointerId": [
+                8
+              ]
+            }
+          ],
+          "immediate_size": 0
+        }
+      ]
+    },
+    {
+      "CreateComputePipeline": {
+        "id": {
+          "PointerId": [
+            26
+          ]
+        },
+        "desc": {
+          "label": "tecs light bin",
+          "layout": {
+            "PointerId": [
+              25
+            ]
+          },
+          "stage": {
+            "module": {
+              "PointerId": [
+                24
+              ]
+            },
+            "entry_point": "binMain",
+            "constants": {},
+            "zero_initialize_workgroup_memory": true
+          },
+          "cache": null
+        }
+      }
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            27
+          ]
+        },
+        {
+          "label": "tecs light bin bind group",
+          "layout": {
+            "PointerId": [
+              8
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      20
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      21
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 2,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      22
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 3,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      23
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            28
+          ]
+        },
+        {
+          "label": "tecs lighting bind group",
+          "layout": {
+            "PointerId": [
+              7
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      20
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      21
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 2,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      22
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            29
+          ]
+        },
+        {
+          "label": "tecs cast modes",
+          "size": 768,
+          "usage": "COPY_DST | UNIFORM",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "WriteBuffer": {
+        "id": {
+          "PointerId": [
+            29
+          ]
+        },
+        "data": {
+          "File": "data6.bin"
+        },
+        "offset": 0,
+        "size": 768,
+        "queued": true
+      }
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            30
+          ]
+        },
+        {
+          "label": "sprite frame table",
+          "size": 4,
+          "usage": "COPY_DST | STORAGE",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "WriteBuffer": {
+        "id": {
+          "PointerId": [
+            30
+          ]
+        },
+        "data": {
+          "File": "data7.bin"
+        },
+        "offset": 0,
+        "size": 4,
+        "queued": true
+      }
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            31
+          ]
+        },
+        {
+          "label": "tecs tile grids",
+          "size": 1072,
+          "usage": "COPY_DST | STORAGE",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "CreateSampler": [
+        {
+          "PointerId": [
+            32
+          ]
+        },
+        {
+          "label": "tecs sampler",
+          "address_modes": [
+            "clamp-to-edge",
+            "clamp-to-edge",
+            "clamp-to-edge"
+          ],
+          "mag_filter": "nearest",
+          "min_filter": "nearest",
+          "mipmap_filter": "nearest",
+          "lod_min_clamp": 0.0,
+          "lod_max_clamp": 32.0,
+          "compare": null,
+          "anisotropy_clamp": 1,
+          "border_color": null
+        }
+      ]
+    },
+    {
+      "CreateSampler": [
+        {
+          "PointerId": [
+            33
+          ]
+        },
+        {
+          "label": "tecs sampler",
+          "address_modes": [
+            "clamp-to-edge",
+            "clamp-to-edge",
+            "clamp-to-edge"
+          ],
+          "mag_filter": "linear",
+          "min_filter": "linear",
+          "mipmap_filter": "nearest",
+          "lod_min_clamp": 0.0,
+          "lod_max_clamp": 32.0,
+          "compare": null,
+          "anisotropy_clamp": 1,
+          "border_color": null
+        }
+      ]
+    },
+    {
+      "CreateSampler": [
+        {
+          "PointerId": [
+            34
+          ]
+        },
+        {
+          "label": "tecs sampler",
+          "address_modes": [
+            "repeat",
+            "repeat",
+            "repeat"
+          ],
+          "mag_filter": "nearest",
+          "min_filter": "nearest",
+          "mipmap_filter": "nearest",
+          "lod_min_clamp": 0.0,
+          "lod_max_clamp": 32.0,
+          "compare": null,
+          "anisotropy_clamp": 1,
+          "border_color": null
+        }
+      ]
+    },
+    {
+      "CreateSampler": [
+        {
+          "PointerId": [
+            35
+          ]
+        },
+        {
+          "label": "tecs sampler",
+          "address_modes": [
+            "repeat",
+            "repeat",
+            "repeat"
+          ],
+          "mag_filter": "linear",
+          "min_filter": "linear",
+          "mipmap_filter": "nearest",
+          "lod_min_clamp": 0.0,
+          "lod_max_clamp": 32.0,
+          "compare": null,
+          "anisotropy_clamp": 1,
+          "border_color": null
+        }
+      ]
+    },
+    {
+      "CreateSampler": [
+        {
+          "PointerId": [
+            36
+          ]
+        },
+        {
+          "label": "tecs sampler",
+          "address_modes": [
+            "mirror-repeat",
+            "mirror-repeat",
+            "mirror-repeat"
+          ],
+          "mag_filter": "nearest",
+          "min_filter": "nearest",
+          "mipmap_filter": "nearest",
+          "lod_min_clamp": 0.0,
+          "lod_max_clamp": 32.0,
+          "compare": null,
+          "anisotropy_clamp": 1,
+          "border_color": null
+        }
+      ]
+    },
+    {
+      "CreateSampler": [
+        {
+          "PointerId": [
+            37
+          ]
+        },
+        {
+          "label": "tecs sampler",
+          "address_modes": [
+            "mirror-repeat",
+            "mirror-repeat",
+            "mirror-repeat"
+          ],
+          "mag_filter": "linear",
+          "min_filter": "linear",
+          "mipmap_filter": "nearest",
+          "lod_min_clamp": 0.0,
+          "lod_max_clamp": 32.0,
+          "compare": null,
+          "anisotropy_clamp": 1,
+          "border_color": null
+        }
+      ]
+    },
+    {
+      "CreateSampler": [
+        {
+          "PointerId": [
+            38
+          ]
+        },
+        {
+          "label": "tecs pass sampler",
+          "address_modes": [
+            "clamp-to-edge",
+            "clamp-to-edge",
+            "clamp-to-edge"
+          ],
+          "mag_filter": "nearest",
+          "min_filter": "nearest",
+          "mipmap_filter": "nearest",
+          "lod_min_clamp": 0.0,
+          "lod_max_clamp": 32.0,
+          "compare": null,
+          "anisotropy_clamp": 1,
+          "border_color": null
+        }
+      ]
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            39
+          ]
+        },
+        {
+          "label": "tecs image",
+          "size": {
+            "width": 1,
+            "height": 1,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba8unorm-srgb",
+          "usage": "COPY_DST | TEXTURE_BINDING",
+          "view_formats": [
+            "rgba8unorm"
+          ]
+        }
+      ]
+    },
+    {
+      "WriteTexture": {
+        "to": {
+          "texture": {
+            "PointerId": [
+              39
+            ]
+          },
+          "mip_level": 0,
+          "origin": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "aspect": "all"
+        },
+        "data": {
+          "File": "data8.bin"
+        },
+        "layout": {
+          "offset": 0,
+          "bytes_per_row": 4,
+          "rows_per_image": 1
+        },
+        "size": {
+          "width": 1,
+          "height": 1,
+          "depthOrArrayLayers": 1
+        }
+      }
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            40
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            39
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            41
+          ]
+        },
+        {
+          "label": "tecs image",
+          "size": {
+            "width": 1,
+            "height": 1,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba8unorm-srgb",
+          "usage": "COPY_DST | TEXTURE_BINDING",
+          "view_formats": [
+            "rgba8unorm"
+          ]
+        }
+      ]
+    },
+    {
+      "WriteTexture": {
+        "to": {
+          "texture": {
+            "PointerId": [
+              41
+            ]
+          },
+          "mip_level": 0,
+          "origin": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "aspect": "all"
+        },
+        "data": {
+          "File": "data9.bin"
+        },
+        "layout": {
+          "offset": 0,
+          "bytes_per_row": 4,
+          "rows_per_image": 1
+        },
+        "size": {
+          "width": 1,
+          "height": 1,
+          "depthOrArrayLayers": 1
+        }
+      }
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            42
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            41
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            43
+          ]
+        },
+        {
+          "label": "tecs image",
+          "size": {
+            "width": 1,
+            "height": 1,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba8unorm-srgb",
+          "usage": "COPY_DST | TEXTURE_BINDING",
+          "view_formats": [
+            "rgba8unorm"
+          ]
+        }
+      ]
+    },
+    {
+      "WriteTexture": {
+        "to": {
+          "texture": {
+            "PointerId": [
+              43
+            ]
+          },
+          "mip_level": 0,
+          "origin": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "aspect": "all"
+        },
+        "data": {
+          "File": "data10.bin"
+        },
+        "layout": {
+          "offset": 0,
+          "bytes_per_row": 4,
+          "rows_per_image": 1
+        },
+        "size": {
+          "width": 1,
+          "height": 1,
+          "depthOrArrayLayers": 1
+        }
+      }
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            44
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            43
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            45
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            39
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": "rgba8unorm",
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "DropTextureView": {
+        "PointerId": [
+          40
+        ]
+      }
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            46
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            43
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": "rgba8unorm",
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "DropTextureView": {
+        "PointerId": [
+          44
+        ]
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            47
+          ]
+        },
+        {
+          "label": "tecs image",
+          "size": {
+            "width": 1,
+            "height": 1,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba8unorm-srgb",
+          "usage": "COPY_DST | TEXTURE_BINDING",
+          "view_formats": [
+            "rgba8unorm"
+          ]
+        }
+      ]
+    },
+    {
+      "WriteTexture": {
+        "to": {
+          "texture": {
+            "PointerId": [
+              47
+            ]
+          },
+          "mip_level": 0,
+          "origin": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "aspect": "all"
+        },
+        "data": {
+          "File": "data11.bin"
+        },
+        "layout": {
+          "offset": 0,
+          "bytes_per_row": 4,
+          "rows_per_image": 1
+        },
+        "size": {
+          "width": 1,
+          "height": 1,
+          "depthOrArrayLayers": 1
+        }
+      }
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            48
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            47
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            49
+          ]
+        },
+        {
+          "label": "tecs benchmark output",
+          "size": {
+            "width": 160,
+            "height": 90,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "bgra8unorm-srgb",
+          "usage": "COPY_SRC | RENDER_ATTACHMENT",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            50
+          ]
+        },
+        {
+          "label": "empty mesh view",
+          "size": {
+            "width": 1,
+            "height": 1,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba16float",
+          "usage": "TEXTURE_BINDING",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            51
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            50
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            52
+          ]
+        },
+        {
+          "label": "empty mesh view",
+          "layout": {
+            "PointerId": [
+              9
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Sampler": {
+                  "PointerId": [
+                    38
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    51
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "DropTextureView": {
+        "PointerId": [
+          51
+        ]
+      }
+    },
+    {
+      "DropShaderModule": {
+        "PointerId": [
+          24
+        ]
+      }
+    },
+    {
+      "DropShaderModule": {
+        "PointerId": [
+          11
+        ]
+      }
+    },
+    {
+      "WriteBuffer": {
+        "id": {
+          "PointerId": [
+            30
+          ]
+        },
+        "data": {
+          "File": "data12.bin"
+        },
+        "offset": 0,
+        "size": 4,
+        "queued": true
+      }
+    },
+    {
+      "CreatePipelineLayout": [
+        {
+          "PointerId": [
+            53
+          ]
+        },
+        {
+          "label": "tecs instanced pipeline layout",
+          "bind_group_layouts": [
+            {
+              "PointerId": [
+                2
+              ]
+            },
+            {
+              "PointerId": [
+                3
+              ]
+            },
+            {
+              "PointerId": [
+                5
+              ]
+            }
+          ],
+          "immediate_size": 0
+        }
+      ]
+    },
+    {
+      "CreateGeneralRenderPipeline": {
+        "id": {
+          "PointerId": [
+            54
+          ]
+        },
+        "desc": {
+          "label": "geometry",
+          "layout": {
+            "PointerId": [
+              53
+            ]
+          },
+          "vertex": {
+            "Vertex": {
+              "stage": {
+                "module": {
+                  "PointerId": [
+                    18
+                  ]
+                },
+                "entry_point": "vertexMain",
+                "constants": {},
+                "zero_initialize_workgroup_memory": true
+              },
+              "buffers": []
+            }
+          },
+          "primitive": {
+            "topology": "triangle-list",
+            "stripIndexFormat": null,
+            "frontFace": "ccw",
+            "cullMode": null,
+            "unclippedDepth": false,
+            "polygonMode": "fill",
+            "conservative": false
+          },
+          "depth_stencil": {
+            "format": "depth32float",
+            "depth_write_enabled": true,
+            "depth_compare": "less-equal",
+            "stencil": {
+              "front": {
+                "compare": "always",
+                "failOp": "keep",
+                "depthFailOp": "keep",
+                "passOp": "keep"
+              },
+              "back": {
+                "compare": "always",
+                "failOp": "keep",
+                "depthFailOp": "keep",
+                "passOp": "keep"
+              },
+              "read_mask": 0,
+              "write_mask": 0
+            },
+            "bias": {
+              "constant": 0,
+              "slope_scale": 0.0,
+              "clamp": 0.0
+            }
+          },
+          "multisample": {
+            "count": 1,
+            "mask": 18446744073709551615,
+            "alphaToCoverageEnabled": false
+          },
+          "fragment": {
+            "stage": {
+              "module": {
+                "PointerId": [
+                  18
+                ]
+              },
+              "entry_point": "geometryMain",
+              "constants": {},
+              "zero_initialize_workgroup_memory": true
+            },
+            "targets": [
+              {
+                "format": "rgba8unorm-srgb",
+                "blend": null,
+                "writeMask": 15
+              },
+              {
+                "format": "rgba8unorm-srgb",
+                "blend": null,
+                "writeMask": 15
+              },
+              {
+                "format": "rgba8unorm-srgb",
+                "blend": null,
+                "writeMask": 15
+              },
+              {
+                "format": "rgba8unorm-srgb",
+                "blend": null,
+                "writeMask": 15
+              }
+            ]
+          },
+          "multiview_mask": null,
+          "cache": null
+        }
+      }
+    },
+    {
+      "CreatePipelineLayout": [
+        {
+          "PointerId": [
+            55
+          ]
+        },
+        {
+          "label": "tecs cast pipeline layout",
+          "bind_group_layouts": [
+            {
+              "PointerId": [
+                2
+              ]
+            },
+            {
+              "PointerId": [
+                3
+              ]
+            },
+            {
+              "PointerId": [
+                6
+              ]
+            }
+          ],
+          "immediate_size": 0
+        }
+      ]
+    },
+    {
+      "CreateGeneralRenderPipeline": {
+        "id": {
+          "PointerId": [
+            56
+          ]
+        },
+        "desc": {
+          "label": "occluders",
+          "layout": {
+            "PointerId": [
+              55
+            ]
+          },
+          "vertex": {
+            "Vertex": {
+              "stage": {
+                "module": {
+                  "PointerId": [
+                    19
+                  ]
+                },
+                "entry_point": "castVertexMain",
+                "constants": {},
+                "zero_initialize_workgroup_memory": true
+              },
+              "buffers": []
+            }
+          },
+          "primitive": {
+            "topology": "triangle-list",
+            "stripIndexFormat": null,
+            "frontFace": "ccw",
+            "cullMode": null,
+            "unclippedDepth": false,
+            "polygonMode": "fill",
+            "conservative": false
+          },
+          "depth_stencil": null,
+          "multisample": {
+            "count": 1,
+            "mask": 18446744073709551615,
+            "alphaToCoverageEnabled": false
+          },
+          "fragment": {
+            "stage": {
+              "module": {
+                "PointerId": [
+                  19
+                ]
+              },
+              "entry_point": "castFragmentMain",
+              "constants": {},
+              "zero_initialize_workgroup_memory": true
+            },
+            "targets": [
+              {
+                "format": "rgba8unorm-srgb",
+                "blend": {
+                  "color": {
+                    "srcFactor": "one",
+                    "dstFactor": "one",
+                    "operation": "max"
+                  },
+                  "alpha": {
+                    "srcFactor": "one",
+                    "dstFactor": "one",
+                    "operation": "max"
+                  }
+                },
+                "writeMask": 15
+              }
+            ]
+          },
+          "multiview_mask": null,
+          "cache": null
+        }
+      }
+    },
+    {
+      "CreateShaderModule": {
+        "id": {
+          "PointerId": [
+            57
+          ]
+        },
+        "desc": {
+          "label": "occluderBlurH",
+          "runtime_checks": {
+            "bounds_checks": true,
+            "force_loop_bounding": true,
+            "ray_query_initialization_tracking": true,
+            "task_shader_dispatch_tracking": true,
+            "mesh_shader_primitive_indices_clamp": true,
+            "int_div_checks": true
+          }
+        },
+        "data": {
+          "File": "data13.wgsl"
+        }
+      }
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            9
+          ]
+        },
+        {
+          "label": "tecs pass input layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Sampler": "non-filtering"
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            58
+          ]
+        },
+        {
+          "label": "post-process parameters",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Buffer": {
+                  "ty": "Uniform",
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreatePipelineLayout": [
+        {
+          "PointerId": [
+            59
+          ]
+        },
+        {
+          "label": "tecs fullscreen pipeline layout",
+          "bind_group_layouts": [
+            {
+              "PointerId": [
+                2
+              ]
+            },
+            {
+              "PointerId": [
+                9
+              ]
+            }
+          ],
+          "immediate_size": 0
+        }
+      ]
+    },
+    {
+      "CreateGeneralRenderPipeline": {
+        "id": {
+          "PointerId": [
+            60
+          ]
+        },
+        "desc": {
+          "label": "occluderBlurH",
+          "layout": {
+            "PointerId": [
+              59
+            ]
+          },
+          "vertex": {
+            "Vertex": {
+              "stage": {
+                "module": {
+                  "PointerId": [
+                    57
+                  ]
+                },
+                "entry_point": "fullscreenMain",
+                "constants": {},
+                "zero_initialize_workgroup_memory": true
+              },
+              "buffers": []
+            }
+          },
+          "primitive": {
+            "topology": "triangle-list",
+            "stripIndexFormat": null,
+            "frontFace": "ccw",
+            "cullMode": null,
+            "unclippedDepth": false,
+            "polygonMode": "fill",
+            "conservative": false
+          },
+          "depth_stencil": null,
+          "multisample": {
+            "count": 1,
+            "mask": 18446744073709551615,
+            "alphaToCoverageEnabled": false
+          },
+          "fragment": {
+            "stage": {
+              "module": {
+                "PointerId": [
+                  57
+                ]
+              },
+              "entry_point": "occluderBlurXMain",
+              "constants": {},
+              "zero_initialize_workgroup_memory": true
+            },
+            "targets": [
+              {
+                "format": "rgba8unorm-srgb",
+                "blend": null,
+                "writeMask": 15
+              }
+            ]
+          },
+          "multiview_mask": null,
+          "cache": null
+        }
+      }
+    },
+    {
+      "DropBindGroupLayout": {
+        "PointerId": [
+          58
+        ]
+      }
+    },
+    {
+      "DropShaderModule": {
+        "PointerId": [
+          57
+        ]
+      }
+    },
+    {
+      "CreateShaderModule": {
+        "id": {
+          "PointerId": [
+            61
+          ]
+        },
+        "desc": {
+          "label": "occluderBlurV",
+          "runtime_checks": {
+            "bounds_checks": true,
+            "force_loop_bounding": true,
+            "ray_query_initialization_tracking": true,
+            "task_shader_dispatch_tracking": true,
+            "mesh_shader_primitive_indices_clamp": true,
+            "int_div_checks": true
+          }
+        },
+        "data": {
+          "File": "data14.wgsl"
+        }
+      }
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            9
+          ]
+        },
+        {
+          "label": "tecs pass input layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Sampler": "non-filtering"
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            62
+          ]
+        },
+        {
+          "label": "post-process parameters",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Buffer": {
+                  "ty": "Uniform",
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreatePipelineLayout": [
+        {
+          "PointerId": [
+            63
+          ]
+        },
+        {
+          "label": "tecs fullscreen pipeline layout",
+          "bind_group_layouts": [
+            {
+              "PointerId": [
+                2
+              ]
+            },
+            {
+              "PointerId": [
+                9
+              ]
+            }
+          ],
+          "immediate_size": 0
+        }
+      ]
+    },
+    {
+      "CreateGeneralRenderPipeline": {
+        "id": {
+          "PointerId": [
+            64
+          ]
+        },
+        "desc": {
+          "label": "occluderBlurV",
+          "layout": {
+            "PointerId": [
+              63
+            ]
+          },
+          "vertex": {
+            "Vertex": {
+              "stage": {
+                "module": {
+                  "PointerId": [
+                    61
+                  ]
+                },
+                "entry_point": "fullscreenMain",
+                "constants": {},
+                "zero_initialize_workgroup_memory": true
+              },
+              "buffers": []
+            }
+          },
+          "primitive": {
+            "topology": "triangle-list",
+            "stripIndexFormat": null,
+            "frontFace": "ccw",
+            "cullMode": null,
+            "unclippedDepth": false,
+            "polygonMode": "fill",
+            "conservative": false
+          },
+          "depth_stencil": null,
+          "multisample": {
+            "count": 1,
+            "mask": 18446744073709551615,
+            "alphaToCoverageEnabled": false
+          },
+          "fragment": {
+            "stage": {
+              "module": {
+                "PointerId": [
+                  61
+                ]
+              },
+              "entry_point": "occluderBlurYMain",
+              "constants": {},
+              "zero_initialize_workgroup_memory": true
+            },
+            "targets": [
+              {
+                "format": "rgba8unorm-srgb",
+                "blend": null,
+                "writeMask": 15
+              }
+            ]
+          },
+          "multiview_mask": null,
+          "cache": null
+        }
+      }
+    },
+    {
+      "DropBindGroupLayout": {
+        "PointerId": [
+          62
+        ]
+      }
+    },
+    {
+      "DropShaderModule": {
+        "PointerId": [
+          61
+        ]
+      }
+    },
+    {
+      "CreatePipelineLayout": [
+        {
+          "PointerId": [
+            65
+          ]
+        },
+        {
+          "label": "tecs cast pipeline layout",
+          "bind_group_layouts": [
+            {
+              "PointerId": [
+                2
+              ]
+            },
+            {
+              "PointerId": [
+                3
+              ]
+            },
+            {
+              "PointerId": [
+                6
+              ]
+            }
+          ],
+          "immediate_size": 0
+        }
+      ]
+    },
+    {
+      "CreateGeneralRenderPipeline": {
+        "id": {
+          "PointerId": [
+            66
+          ]
+        },
+        "desc": {
+          "label": "dropShadowAO",
+          "layout": {
+            "PointerId": [
+              65
+            ]
+          },
+          "vertex": {
+            "Vertex": {
+              "stage": {
+                "module": {
+                  "PointerId": [
+                    19
+                  ]
+                },
+                "entry_point": "castVertexMain",
+                "constants": {},
+                "zero_initialize_workgroup_memory": true
+              },
+              "buffers": []
+            }
+          },
+          "primitive": {
+            "topology": "triangle-list",
+            "stripIndexFormat": null,
+            "frontFace": "ccw",
+            "cullMode": null,
+            "unclippedDepth": false,
+            "polygonMode": "fill",
+            "conservative": false
+          },
+          "depth_stencil": null,
+          "multisample": {
+            "count": 1,
+            "mask": 18446744073709551615,
+            "alphaToCoverageEnabled": false
+          },
+          "fragment": {
+            "stage": {
+              "module": {
+                "PointerId": [
+                  19
+                ]
+              },
+              "entry_point": "castFragmentMain",
+              "constants": {},
+              "zero_initialize_workgroup_memory": true
+            },
+            "targets": [
+              {
+                "format": "r8unorm",
+                "blend": {
+                  "color": {
+                    "srcFactor": "one",
+                    "dstFactor": "one",
+                    "operation": "min"
+                  },
+                  "alpha": {
+                    "srcFactor": "one",
+                    "dstFactor": "one",
+                    "operation": "min"
+                  }
+                },
+                "writeMask": 15
+              }
+            ]
+          },
+          "multiview_mask": null,
+          "cache": null
+        }
+      }
+    },
+    {
+      "CreateGeneralRenderPipeline": {
+        "id": {
+          "PointerId": [
+            67
+          ]
+        },
+        "desc": {
+          "label": "dropShadowStamp",
+          "layout": {
+            "PointerId": [
+              65
+            ]
+          },
+          "vertex": {
+            "Vertex": {
+              "stage": {
+                "module": {
+                  "PointerId": [
+                    19
+                  ]
+                },
+                "entry_point": "castVertexMain",
+                "constants": {},
+                "zero_initialize_workgroup_memory": true
+              },
+              "buffers": []
+            }
+          },
+          "primitive": {
+            "topology": "triangle-list",
+            "stripIndexFormat": null,
+            "frontFace": "ccw",
+            "cullMode": null,
+            "unclippedDepth": false,
+            "polygonMode": "fill",
+            "conservative": false
+          },
+          "depth_stencil": null,
+          "multisample": {
+            "count": 1,
+            "mask": 18446744073709551615,
+            "alphaToCoverageEnabled": false
+          },
+          "fragment": {
+            "stage": {
+              "module": {
+                "PointerId": [
+                  19
+                ]
+              },
+              "entry_point": "castFragmentMain",
+              "constants": {},
+              "zero_initialize_workgroup_memory": true
+            },
+            "targets": [
+              {
+                "format": "r8unorm",
+                "blend": {
+                  "color": {
+                    "srcFactor": "one",
+                    "dstFactor": "one",
+                    "operation": "max"
+                  },
+                  "alpha": {
+                    "srcFactor": "one",
+                    "dstFactor": "one",
+                    "operation": "max"
+                  }
+                },
+                "writeMask": 15
+              }
+            ]
+          },
+          "multiview_mask": null,
+          "cache": null
+        }
+      }
+    },
+    {
+      "CreateShaderModule": {
+        "id": {
+          "PointerId": [
+            68
+          ]
+        },
+        "desc": {
+          "label": "lighting",
+          "runtime_checks": {
+            "bounds_checks": true,
+            "force_loop_bounding": true,
+            "ray_query_initialization_tracking": true,
+            "task_shader_dispatch_tracking": true,
+            "mesh_shader_primitive_indices_clamp": true,
+            "int_div_checks": true
+          }
+        },
+        "data": {
+          "File": "data15.wgsl"
+        }
+      }
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            69
+          ]
+        },
+        {
+          "label": "tecs pass input layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Sampler": "non-filtering"
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 2,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 3,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 4,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 5,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 6,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            70
+          ]
+        },
+        {
+          "label": "post-process parameters",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Buffer": {
+                  "ty": "Uniform",
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreatePipelineLayout": [
+        {
+          "PointerId": [
+            71
+          ]
+        },
+        {
+          "label": "tecs fullscreen pipeline layout",
+          "bind_group_layouts": [
+            {
+              "PointerId": [
+                2
+              ]
+            },
+            {
+              "PointerId": [
+                69
+              ]
+            },
+            {
+              "PointerId": [
+                7
+              ]
+            }
+          ],
+          "immediate_size": 0
+        }
+      ]
+    },
+    {
+      "CreateGeneralRenderPipeline": {
+        "id": {
+          "PointerId": [
+            72
+          ]
+        },
+        "desc": {
+          "label": "lighting",
+          "layout": {
+            "PointerId": [
+              71
+            ]
+          },
+          "vertex": {
+            "Vertex": {
+              "stage": {
+                "module": {
+                  "PointerId": [
+                    68
+                  ]
+                },
+                "entry_point": "fullscreenMain",
+                "constants": {},
+                "zero_initialize_workgroup_memory": true
+              },
+              "buffers": []
+            }
+          },
+          "primitive": {
+            "topology": "triangle-list",
+            "stripIndexFormat": null,
+            "frontFace": "ccw",
+            "cullMode": null,
+            "unclippedDepth": false,
+            "polygonMode": "fill",
+            "conservative": false
+          },
+          "depth_stencil": null,
+          "multisample": {
+            "count": 1,
+            "mask": 18446744073709551615,
+            "alphaToCoverageEnabled": false
+          },
+          "fragment": {
+            "stage": {
+              "module": {
+                "PointerId": [
+                  68
+                ]
+              },
+              "entry_point": "lightingMain",
+              "constants": {},
+              "zero_initialize_workgroup_memory": true
+            },
+            "targets": [
+              {
+                "format": "rgba16float",
+                "blend": null,
+                "writeMask": 15
+              }
+            ]
+          },
+          "multiview_mask": null,
+          "cache": null
+        }
+      }
+    },
+    {
+      "DropBindGroupLayout": {
+        "PointerId": [
+          70
+        ]
+      }
+    },
+    {
+      "DropShaderModule": {
+        "PointerId": [
+          68
+        ]
+      }
+    },
+    {
+      "CreateShaderModule": {
+        "id": {
+          "PointerId": [
+            73
+          ]
+        },
+        "desc": {
+          "label": "bloomExtract",
+          "runtime_checks": {
+            "bounds_checks": true,
+            "force_loop_bounding": true,
+            "ray_query_initialization_tracking": true,
+            "task_shader_dispatch_tracking": true,
+            "mesh_shader_primitive_indices_clamp": true,
+            "int_div_checks": true
+          }
+        },
+        "data": {
+          "File": "data16.wgsl"
+        }
+      }
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            9
+          ]
+        },
+        {
+          "label": "tecs pass input layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Sampler": "non-filtering"
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            74
+          ]
+        },
+        {
+          "label": "post-process parameters",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Buffer": {
+                  "ty": "Uniform",
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreatePipelineLayout": [
+        {
+          "PointerId": [
+            75
+          ]
+        },
+        {
+          "label": "tecs fullscreen pipeline layout",
+          "bind_group_layouts": [
+            {
+              "PointerId": [
+                2
+              ]
+            },
+            {
+              "PointerId": [
+                9
+              ]
+            },
+            {
+              "PointerId": [
+                9
+              ]
+            }
+          ],
+          "immediate_size": 0
+        }
+      ]
+    },
+    {
+      "CreateGeneralRenderPipeline": {
+        "id": {
+          "PointerId": [
+            76
+          ]
+        },
+        "desc": {
+          "label": "bloomExtract",
+          "layout": {
+            "PointerId": [
+              75
+            ]
+          },
+          "vertex": {
+            "Vertex": {
+              "stage": {
+                "module": {
+                  "PointerId": [
+                    73
+                  ]
+                },
+                "entry_point": "fullscreenMain",
+                "constants": {},
+                "zero_initialize_workgroup_memory": true
+              },
+              "buffers": []
+            }
+          },
+          "primitive": {
+            "topology": "triangle-list",
+            "stripIndexFormat": null,
+            "frontFace": "ccw",
+            "cullMode": null,
+            "unclippedDepth": false,
+            "polygonMode": "fill",
+            "conservative": false
+          },
+          "depth_stencil": null,
+          "multisample": {
+            "count": 1,
+            "mask": 18446744073709551615,
+            "alphaToCoverageEnabled": false
+          },
+          "fragment": {
+            "stage": {
+              "module": {
+                "PointerId": [
+                  73
+                ]
+              },
+              "entry_point": "bloomExtractMain",
+              "constants": {},
+              "zero_initialize_workgroup_memory": true
+            },
+            "targets": [
+              {
+                "format": "rgba16float",
+                "blend": null,
+                "writeMask": 15
+              }
+            ]
+          },
+          "multiview_mask": null,
+          "cache": null
+        }
+      }
+    },
+    {
+      "DropBindGroupLayout": {
+        "PointerId": [
+          74
+        ]
+      }
+    },
+    {
+      "DropShaderModule": {
+        "PointerId": [
+          73
+        ]
+      }
+    },
+    {
+      "CreateShaderModule": {
+        "id": {
+          "PointerId": [
+            77
+          ]
+        },
+        "desc": {
+          "label": "bloomBlurX",
+          "runtime_checks": {
+            "bounds_checks": true,
+            "force_loop_bounding": true,
+            "ray_query_initialization_tracking": true,
+            "task_shader_dispatch_tracking": true,
+            "mesh_shader_primitive_indices_clamp": true,
+            "int_div_checks": true
+          }
+        },
+        "data": {
+          "File": "data17.wgsl"
+        }
+      }
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            9
+          ]
+        },
+        {
+          "label": "tecs pass input layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Sampler": "non-filtering"
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            78
+          ]
+        },
+        {
+          "label": "post-process parameters",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Buffer": {
+                  "ty": "Uniform",
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreatePipelineLayout": [
+        {
+          "PointerId": [
+            79
+          ]
+        },
+        {
+          "label": "tecs fullscreen pipeline layout",
+          "bind_group_layouts": [
+            {
+              "PointerId": [
+                2
+              ]
+            },
+            {
+              "PointerId": [
+                9
+              ]
+            }
+          ],
+          "immediate_size": 0
+        }
+      ]
+    },
+    {
+      "CreateGeneralRenderPipeline": {
+        "id": {
+          "PointerId": [
+            80
+          ]
+        },
+        "desc": {
+          "label": "bloomBlurX",
+          "layout": {
+            "PointerId": [
+              79
+            ]
+          },
+          "vertex": {
+            "Vertex": {
+              "stage": {
+                "module": {
+                  "PointerId": [
+                    77
+                  ]
+                },
+                "entry_point": "fullscreenMain",
+                "constants": {},
+                "zero_initialize_workgroup_memory": true
+              },
+              "buffers": []
+            }
+          },
+          "primitive": {
+            "topology": "triangle-list",
+            "stripIndexFormat": null,
+            "frontFace": "ccw",
+            "cullMode": null,
+            "unclippedDepth": false,
+            "polygonMode": "fill",
+            "conservative": false
+          },
+          "depth_stencil": null,
+          "multisample": {
+            "count": 1,
+            "mask": 18446744073709551615,
+            "alphaToCoverageEnabled": false
+          },
+          "fragment": {
+            "stage": {
+              "module": {
+                "PointerId": [
+                  77
+                ]
+              },
+              "entry_point": "bloomBlurXMain",
+              "constants": {},
+              "zero_initialize_workgroup_memory": true
+            },
+            "targets": [
+              {
+                "format": "rgba16float",
+                "blend": null,
+                "writeMask": 15
+              }
+            ]
+          },
+          "multiview_mask": null,
+          "cache": null
+        }
+      }
+    },
+    {
+      "DropBindGroupLayout": {
+        "PointerId": [
+          78
+        ]
+      }
+    },
+    {
+      "DropShaderModule": {
+        "PointerId": [
+          77
+        ]
+      }
+    },
+    {
+      "CreateShaderModule": {
+        "id": {
+          "PointerId": [
+            81
+          ]
+        },
+        "desc": {
+          "label": "bloomBlurY",
+          "runtime_checks": {
+            "bounds_checks": true,
+            "force_loop_bounding": true,
+            "ray_query_initialization_tracking": true,
+            "task_shader_dispatch_tracking": true,
+            "mesh_shader_primitive_indices_clamp": true,
+            "int_div_checks": true
+          }
+        },
+        "data": {
+          "File": "data18.wgsl"
+        }
+      }
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            9
+          ]
+        },
+        {
+          "label": "tecs pass input layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Sampler": "non-filtering"
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            82
+          ]
+        },
+        {
+          "label": "post-process parameters",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Buffer": {
+                  "ty": "Uniform",
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreatePipelineLayout": [
+        {
+          "PointerId": [
+            83
+          ]
+        },
+        {
+          "label": "tecs fullscreen pipeline layout",
+          "bind_group_layouts": [
+            {
+              "PointerId": [
+                2
+              ]
+            },
+            {
+              "PointerId": [
+                9
+              ]
+            }
+          ],
+          "immediate_size": 0
+        }
+      ]
+    },
+    {
+      "CreateGeneralRenderPipeline": {
+        "id": {
+          "PointerId": [
+            84
+          ]
+        },
+        "desc": {
+          "label": "bloomBlurY",
+          "layout": {
+            "PointerId": [
+              83
+            ]
+          },
+          "vertex": {
+            "Vertex": {
+              "stage": {
+                "module": {
+                  "PointerId": [
+                    81
+                  ]
+                },
+                "entry_point": "fullscreenMain",
+                "constants": {},
+                "zero_initialize_workgroup_memory": true
+              },
+              "buffers": []
+            }
+          },
+          "primitive": {
+            "topology": "triangle-list",
+            "stripIndexFormat": null,
+            "frontFace": "ccw",
+            "cullMode": null,
+            "unclippedDepth": false,
+            "polygonMode": "fill",
+            "conservative": false
+          },
+          "depth_stencil": null,
+          "multisample": {
+            "count": 1,
+            "mask": 18446744073709551615,
+            "alphaToCoverageEnabled": false
+          },
+          "fragment": {
+            "stage": {
+              "module": {
+                "PointerId": [
+                  81
+                ]
+              },
+              "entry_point": "bloomBlurYMain",
+              "constants": {},
+              "zero_initialize_workgroup_memory": true
+            },
+            "targets": [
+              {
+                "format": "rgba16float",
+                "blend": null,
+                "writeMask": 15
+              }
+            ]
+          },
+          "multiview_mask": null,
+          "cache": null
+        }
+      }
+    },
+    {
+      "DropBindGroupLayout": {
+        "PointerId": [
+          82
+        ]
+      }
+    },
+    {
+      "DropShaderModule": {
+        "PointerId": [
+          81
+        ]
+      }
+    },
+    {
+      "CreateShaderModule": {
+        "id": {
+          "PointerId": [
+            85
+          ]
+        },
+        "desc": {
+          "label": "composite",
+          "runtime_checks": {
+            "bounds_checks": true,
+            "force_loop_bounding": true,
+            "ray_query_initialization_tracking": true,
+            "task_shader_dispatch_tracking": true,
+            "mesh_shader_primitive_indices_clamp": true,
+            "int_div_checks": true
+          }
+        },
+        "data": {
+          "File": "data19.wgsl"
+        }
+      }
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            86
+          ]
+        },
+        {
+          "label": "tecs pass input layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Sampler": "non-filtering"
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            },
+            {
+              "binding": 2,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            87
+          ]
+        },
+        {
+          "label": "post-process parameters",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Buffer": {
+                  "ty": "Uniform",
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreatePipelineLayout": [
+        {
+          "PointerId": [
+            88
+          ]
+        },
+        {
+          "label": "tecs fullscreen pipeline layout",
+          "bind_group_layouts": [
+            {
+              "PointerId": [
+                2
+              ]
+            },
+            {
+              "PointerId": [
+                86
+              ]
+            },
+            {
+              "PointerId": [
+                9
+              ]
+            }
+          ],
+          "immediate_size": 0
+        }
+      ]
+    },
+    {
+      "CreateGeneralRenderPipeline": {
+        "id": {
+          "PointerId": [
+            89
+          ]
+        },
+        "desc": {
+          "label": "composite",
+          "layout": {
+            "PointerId": [
+              88
+            ]
+          },
+          "vertex": {
+            "Vertex": {
+              "stage": {
+                "module": {
+                  "PointerId": [
+                    85
+                  ]
+                },
+                "entry_point": "fullscreenMain",
+                "constants": {},
+                "zero_initialize_workgroup_memory": true
+              },
+              "buffers": []
+            }
+          },
+          "primitive": {
+            "topology": "triangle-list",
+            "stripIndexFormat": null,
+            "frontFace": "ccw",
+            "cullMode": null,
+            "unclippedDepth": false,
+            "polygonMode": "fill",
+            "conservative": false
+          },
+          "depth_stencil": null,
+          "multisample": {
+            "count": 1,
+            "mask": 18446744073709551615,
+            "alphaToCoverageEnabled": false
+          },
+          "fragment": {
+            "stage": {
+              "module": {
+                "PointerId": [
+                  85
+                ]
+              },
+              "entry_point": "compositeMain",
+              "constants": {},
+              "zero_initialize_workgroup_memory": true
+            },
+            "targets": [
+              {
+                "format": "rgba8unorm-srgb",
+                "blend": null,
+                "writeMask": 15
+              }
+            ]
+          },
+          "multiview_mask": null,
+          "cache": null
+        }
+      }
+    },
+    {
+      "DropBindGroupLayout": {
+        "PointerId": [
+          87
+        ]
+      }
+    },
+    {
+      "DropShaderModule": {
+        "PointerId": [
+          85
+        ]
+      }
+    },
+    {
+      "CreatePipelineLayout": [
+        {
+          "PointerId": [
+            90
+          ]
+        },
+        {
+          "label": "tecs instanced pipeline layout",
+          "bind_group_layouts": [
+            {
+              "PointerId": [
+                2
+              ]
+            },
+            {
+              "PointerId": [
+                3
+              ]
+            },
+            {
+              "PointerId": [
+                5
+              ]
+            }
+          ],
+          "immediate_size": 0
+        }
+      ]
+    },
+    {
+      "CreateGeneralRenderPipeline": {
+        "id": {
+          "PointerId": [
+            91
+          ]
+        },
+        "desc": {
+          "label": "forward",
+          "layout": {
+            "PointerId": [
+              90
+            ]
+          },
+          "vertex": {
+            "Vertex": {
+              "stage": {
+                "module": {
+                  "PointerId": [
+                    18
+                  ]
+                },
+                "entry_point": "vertexMain",
+                "constants": {},
+                "zero_initialize_workgroup_memory": true
+              },
+              "buffers": []
+            }
+          },
+          "primitive": {
+            "topology": "triangle-list",
+            "stripIndexFormat": null,
+            "frontFace": "ccw",
+            "cullMode": null,
+            "unclippedDepth": false,
+            "polygonMode": "fill",
+            "conservative": false
+          },
+          "depth_stencil": {
+            "format": "depth32float",
+            "depth_write_enabled": false,
+            "depth_compare": "less-equal",
+            "stencil": {
+              "front": {
+                "compare": "always",
+                "failOp": "keep",
+                "depthFailOp": "keep",
+                "passOp": "keep"
+              },
+              "back": {
+                "compare": "always",
+                "failOp": "keep",
+                "depthFailOp": "keep",
+                "passOp": "keep"
+              },
+              "read_mask": 0,
+              "write_mask": 0
+            },
+            "bias": {
+              "constant": 0,
+              "slope_scale": 0.0,
+              "clamp": 0.0
+            }
+          },
+          "multisample": {
+            "count": 1,
+            "mask": 18446744073709551615,
+            "alphaToCoverageEnabled": false
+          },
+          "fragment": {
+            "stage": {
+              "module": {
+                "PointerId": [
+                  18
+                ]
+              },
+              "entry_point": "forwardMain",
+              "constants": {},
+              "zero_initialize_workgroup_memory": true
+            },
+            "targets": [
+              {
+                "format": "rgba8unorm-srgb",
+                "blend": {
+                  "color": {
+                    "srcFactor": "one",
+                    "dstFactor": "one-minus-src-alpha",
+                    "operation": "add"
+                  },
+                  "alpha": {
+                    "srcFactor": "one",
+                    "dstFactor": "one-minus-src-alpha",
+                    "operation": "add"
+                  }
+                },
+                "writeMask": 15
+              }
+            ]
+          },
+          "multiview_mask": null,
+          "cache": null
+        }
+      }
+    },
+    {
+      "CreateShaderModule": {
+        "id": {
+          "PointerId": [
+            92
+          ]
+        },
+        "desc": {
+          "label": "present",
+          "runtime_checks": {
+            "bounds_checks": true,
+            "force_loop_bounding": true,
+            "ray_query_initialization_tracking": true,
+            "task_shader_dispatch_tracking": true,
+            "mesh_shader_primitive_indices_clamp": true,
+            "int_div_checks": true
+          }
+        },
+        "data": {
+          "File": "data20.wgsl"
+        }
+      }
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            9
+          ]
+        },
+        {
+          "label": "tecs pass input layout",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Sampler": "non-filtering"
+              },
+              "count": null
+            },
+            {
+              "binding": 1,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Texture": {
+                  "sample_type": {
+                    "Float": {
+                      "filterable": false
+                    }
+                  },
+                  "view_dimension": "2d",
+                  "multisampled": false
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroupLayout": [
+        {
+          "PointerId": [
+            93
+          ]
+        },
+        {
+          "label": "post-process parameters",
+          "entries": [
+            {
+              "binding": 0,
+              "visibility": "FRAGMENT",
+              "ty": {
+                "Buffer": {
+                  "ty": "Uniform",
+                  "has_dynamic_offset": false,
+                  "min_binding_size": null
+                }
+              },
+              "count": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreatePipelineLayout": [
+        {
+          "PointerId": [
+            94
+          ]
+        },
+        {
+          "label": "tecs fullscreen pipeline layout",
+          "bind_group_layouts": [
+            {
+              "PointerId": [
+                2
+              ]
+            },
+            {
+              "PointerId": [
+                9
+              ]
+            }
+          ],
+          "immediate_size": 0
+        }
+      ]
+    },
+    {
+      "CreateGeneralRenderPipeline": {
+        "id": {
+          "PointerId": [
+            95
+          ]
+        },
+        "desc": {
+          "label": "present",
+          "layout": {
+            "PointerId": [
+              94
+            ]
+          },
+          "vertex": {
+            "Vertex": {
+              "stage": {
+                "module": {
+                  "PointerId": [
+                    92
+                  ]
+                },
+                "entry_point": "fullscreenMain",
+                "constants": {},
+                "zero_initialize_workgroup_memory": true
+              },
+              "buffers": []
+            }
+          },
+          "primitive": {
+            "topology": "triangle-list",
+            "stripIndexFormat": null,
+            "frontFace": "ccw",
+            "cullMode": null,
+            "unclippedDepth": false,
+            "polygonMode": "fill",
+            "conservative": false
+          },
+          "depth_stencil": null,
+          "multisample": {
+            "count": 1,
+            "mask": 18446744073709551615,
+            "alphaToCoverageEnabled": false
+          },
+          "fragment": {
+            "stage": {
+              "module": {
+                "PointerId": [
+                  92
+                ]
+              },
+              "entry_point": "presentMain",
+              "constants": {},
+              "zero_initialize_workgroup_memory": true
+            },
+            "targets": [
+              {
+                "format": "bgra8unorm-srgb",
+                "blend": {
+                  "color": {
+                    "srcFactor": "one",
+                    "dstFactor": "one-minus-src-alpha",
+                    "operation": "add"
+                  },
+                  "alpha": {
+                    "srcFactor": "one",
+                    "dstFactor": "one-minus-src-alpha",
+                    "operation": "add"
+                  }
+                },
+                "writeMask": 15
+              }
+            ]
+          },
+          "multiview_mask": null,
+          "cache": null
+        }
+      }
+    },
+    {
+      "DropBindGroupLayout": {
+        "PointerId": [
+          93
+        ]
+      }
+    },
+    {
+      "DropShaderModule": {
+        "PointerId": [
+          92
+        ]
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            96
+          ]
+        },
+        {
+          "label": "albedo",
+          "size": {
+            "width": 160,
+            "height": 90,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba8unorm-srgb",
+          "usage": "TEXTURE_BINDING | RENDER_ATTACHMENT",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            97
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            96
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            98
+          ]
+        },
+        {
+          "label": "normal",
+          "size": {
+            "width": 160,
+            "height": 90,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba8unorm-srgb",
+          "usage": "TEXTURE_BINDING | RENDER_ATTACHMENT",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            99
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            98
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            100
+          ]
+        },
+        {
+          "label": "orm",
+          "size": {
+            "width": 160,
+            "height": 90,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba8unorm-srgb",
+          "usage": "TEXTURE_BINDING | RENDER_ATTACHMENT",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            101
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            100
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            102
+          ]
+        },
+        {
+          "label": "emission",
+          "size": {
+            "width": 160,
+            "height": 90,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba8unorm-srgb",
+          "usage": "TEXTURE_BINDING | RENDER_ATTACHMENT",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            103
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            102
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            104
+          ]
+        },
+        {
+          "label": "lit",
+          "size": {
+            "width": 160,
+            "height": 90,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba16float",
+          "usage": "TEXTURE_BINDING | RENDER_ATTACHMENT",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            105
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            104
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            106
+          ]
+        },
+        {
+          "label": "scene",
+          "size": {
+            "width": 160,
+            "height": 90,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba8unorm-srgb",
+          "usage": "TEXTURE_BINDING | RENDER_ATTACHMENT",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            107
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            106
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            108
+          ]
+        },
+        {
+          "label": "occluders",
+          "size": {
+            "width": 80,
+            "height": 45,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba8unorm-srgb",
+          "usage": "TEXTURE_BINDING | RENDER_ATTACHMENT",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            109
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            108
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            110
+          ]
+        },
+        {
+          "label": "occludersTemp",
+          "size": {
+            "width": 80,
+            "height": 45,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba8unorm-srgb",
+          "usage": "TEXTURE_BINDING | RENDER_ATTACHMENT",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            111
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            110
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            112
+          ]
+        },
+        {
+          "label": "dropShadowAO",
+          "size": {
+            "width": 80,
+            "height": 45,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "r8unorm",
+          "usage": "TEXTURE_BINDING | RENDER_ATTACHMENT",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            113
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            112
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            114
+          ]
+        },
+        {
+          "label": "bloomA",
+          "size": {
+            "width": 80,
+            "height": 45,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba16float",
+          "usage": "TEXTURE_BINDING | RENDER_ATTACHMENT",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            115
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            114
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            116
+          ]
+        },
+        {
+          "label": "bloomB",
+          "size": {
+            "width": 80,
+            "height": 45,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "rgba16float",
+          "usage": "TEXTURE_BINDING | RENDER_ATTACHMENT",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            117
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            116
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            118
+          ]
+        },
+        {
+          "label": "tecs depth",
+          "size": {
+            "width": 160,
+            "height": 90,
+            "depthOrArrayLayers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "depth32float",
+          "usage": "TEXTURE_BINDING | RENDER_ATTACHMENT",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            119
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            118
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            120
+          ]
+        },
+        {
+          "label": "occluderBlurH",
+          "layout": {
+            "PointerId": [
+              9
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Sampler": {
+                  "PointerId": [
+                    38
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    109
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            121
+          ]
+        },
+        {
+          "label": "occluderBlurV",
+          "layout": {
+            "PointerId": [
+              9
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Sampler": {
+                  "PointerId": [
+                    38
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    111
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            122
+          ]
+        },
+        {
+          "label": "lighting",
+          "layout": {
+            "PointerId": [
+              69
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Sampler": {
+                  "PointerId": [
+                    38
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    97
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 2,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    99
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 3,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    101
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 4,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    103
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 5,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    109
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 6,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    113
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            123
+          ]
+        },
+        {
+          "label": "bloomExtract",
+          "layout": {
+            "PointerId": [
+              9
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Sampler": {
+                  "PointerId": [
+                    38
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    105
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            124
+          ]
+        },
+        {
+          "label": "bloomBlurX",
+          "layout": {
+            "PointerId": [
+              9
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Sampler": {
+                  "PointerId": [
+                    38
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    115
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            125
+          ]
+        },
+        {
+          "label": "bloomBlurY",
+          "layout": {
+            "PointerId": [
+              9
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Sampler": {
+                  "PointerId": [
+                    38
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    117
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            126
+          ]
+        },
+        {
+          "label": "composite",
+          "layout": {
+            "PointerId": [
+              86
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Sampler": {
+                  "PointerId": [
+                    38
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    105
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 2,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    115
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            127
+          ]
+        },
+        {
+          "label": "present",
+          "layout": {
+            "PointerId": [
+              9
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Sampler": {
+                  "PointerId": [
+                    38
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    107
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "WriteBuffer": {
+        "id": {
+          "PointerId": [
+            1
+          ]
+        },
+        "data": {
+          "File": "data21.bin"
+        },
+        "offset": 0,
+        "size": 128,
+        "queued": true
+      }
+    },
+    {
+      "WriteBuffer": {
+        "id": {
+          "PointerId": [
+            23
+          ]
+        },
+        "data": {
+          "File": "data22.bin"
+        },
+        "offset": 0,
+        "size": 32,
+        "queued": true
+      }
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            128
+          ]
+        },
+        {
+          "label": "tecs instances",
+          "size": 5120,
+          "usage": "COPY_DST | STORAGE",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            129
+          ]
+        },
+        {
+          "label": "tecs batches",
+          "size": 20,
+          "usage": "COPY_DST | STORAGE",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            130
+          ]
+        },
+        {
+          "label": "tecs cull slots",
+          "size": 256,
+          "usage": "STORAGE",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            131
+          ]
+        },
+        {
+          "label": "tecs cull block counts",
+          "size": 24,
+          "usage": "STORAGE",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            132
+          ]
+        },
+        {
+          "label": "tecs visible lists",
+          "size": 784,
+          "usage": "COPY_SRC | STORAGE",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            133
+          ]
+        },
+        {
+          "label": "tecs draw arguments",
+          "size": 32,
+          "usage": "COPY_SRC | STORAGE | INDIRECT",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            134
+          ]
+        },
+        {
+          "label": "tecs batch bases",
+          "size": 260,
+          "usage": "COPY_SRC | STORAGE",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            135
+          ]
+        },
+        {
+          "label": "tecs cull uniform",
+          "size": 64,
+          "usage": "COPY_DST | UNIFORM",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            136
+          ]
+        },
+        {
+          "label": "tecs batch index",
+          "size": 256,
+          "usage": "COPY_DST | UNIFORM",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "WriteBuffer": {
+        "id": {
+          "PointerId": [
+            136
+          ]
+        },
+        "data": {
+          "File": "data23.bin"
+        },
+        "offset": 0,
+        "size": 256,
+        "queued": true
+      }
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            137
+          ]
+        },
+        {
+          "label": "tecs cull bind group",
+          "layout": {
+            "PointerId": [
+              4
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      128
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      129
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 2,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      130
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 3,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      131
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 4,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      132
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 5,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      133
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 6,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      134
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 7,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      135
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 8,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      20
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 9,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      30
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            138
+          ]
+        },
+        {
+          "label": "tecs draw bind group",
+          "layout": {
+            "PointerId": [
+              5
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      128
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      132
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 2,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      134
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 3,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      136
+                    ]
+                  },
+                  "offset": 0,
+                  "size": 4
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            139
+          ]
+        },
+        {
+          "label": "tecs cast bind group",
+          "layout": {
+            "PointerId": [
+              6
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      128
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      132
+                    ]
+                  },
+                  "offset": 768,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 2,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      134
+                    ]
+                  },
+                  "offset": 256,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 3,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      136
+                    ]
+                  },
+                  "offset": 0,
+                  "size": 4
+                }
+              }
+            },
+            {
+              "binding": 4,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      20
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 5,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      29
+                    ]
+                  },
+                  "offset": 0,
+                  "size": 4
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "WriteBuffer": {
+        "id": {
+          "PointerId": [
+            128
+          ]
+        },
+        "data": {
+          "File": "data24.bin"
+        },
+        "offset": 0,
+        "size": 5120,
+        "queued": true
+      }
+    },
+    {
+      "WriteBuffer": {
+        "id": {
+          "PointerId": [
+            129
+          ]
+        },
+        "data": {
+          "File": "data25.bin"
+        },
+        "offset": 0,
+        "size": 20,
+        "queued": true
+      }
+    },
+    {
+      "WriteBuffer": {
+        "id": {
+          "PointerId": [
+            135
+          ]
+        },
+        "data": {
+          "File": "data26.bin"
+        },
+        "offset": 0,
+        "size": 64,
+        "queued": true
+      }
+    },
+    {
+      "CreateBindGroup": [
+        {
+          "PointerId": [
+            140
+          ]
+        },
+        {
+          "label": "tecs image bind group",
+          "layout": {
+            "PointerId": [
+              3
+            ]
+          },
+          "entries": [
+            {
+              "binding": 0,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    48
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 1,
+              "resource": {
+                "Sampler": {
+                  "PointerId": [
+                    32
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 2,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    45
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 3,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    42
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 4,
+              "resource": {
+                "TextureView": {
+                  "PointerId": [
+                    46
+                  ]
+                }
+              }
+            },
+            {
+              "binding": 6,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      30
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            },
+            {
+              "binding": 5,
+              "resource": {
+                "Buffer": {
+                  "buffer": {
+                    "PointerId": [
+                      31
+                    ]
+                  },
+                  "offset": 0,
+                  "size": null
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            141
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            49
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "Submit": [
+        1,
+        [
+          {
+            "RunComputePass": {
+              "pass": {
+                "label": "tecs light bin",
+                "commands": [
+                  {
+                    "SetBindGroup": {
+                      "index": 0,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          27
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        26
+                      ]
+                    }
+                  },
+                  {
+                    "DispatchWorkgroups": [
+                      16,
+                      1,
+                      1
+                    ]
+                  }
+                ],
+                "dynamic_offsets": [],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "timestamp_writes": null
+            }
+          },
+          {
+            "RunComputePass": {
+              "pass": {
+                "label": "tecs cull",
+                "commands": [
+                  {
+                    "SetBindGroup": {
+                      "index": 0,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          137
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        13
+                      ]
+                    }
+                  },
+                  {
+                    "DispatchWorkgroups": [
+                      1,
+                      1,
+                      1
+                    ]
+                  },
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        14
+                      ]
+                    }
+                  },
+                  {
+                    "DispatchWorkgroups": [
+                      1,
+                      1,
+                      1
+                    ]
+                  },
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        15
+                      ]
+                    }
+                  },
+                  {
+                    "DispatchWorkgroups": [
+                      1,
+                      1,
+                      1
+                    ]
+                  },
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        16
+                      ]
+                    }
+                  },
+                  {
+                    "DispatchWorkgroups": [
+                      1,
+                      1,
+                      1
+                    ]
+                  }
+                ],
+                "dynamic_offsets": [],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "timestamp_writes": null
+            }
+          },
+          {
+            "RunRenderPass": {
+              "pass": {
+                "label": "geometry",
+                "commands": [
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        54
+                      ]
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 0,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          10
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 1,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          140
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 2,
+                      "num_dynamic_offsets": 1,
+                      "bind_group": {
+                        "PointerId": [
+                          138
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "DrawIndirect": {
+                      "buffer": {
+                        "PointerId": [
+                          133
+                        ]
+                      },
+                      "offset": 0,
+                      "count": 1,
+                      "family": "Draw",
+                      "vertex_or_index_limit": null,
+                      "instance_limit": null
+                    }
+                  }
+                ],
+                "dynamic_offsets": [
+                  0
+                ],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "color_attachments": [
+                {
+                  "view": {
+                    "PointerId": [
+                      97
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": {
+                    "clear": {
+                      "r": 0.0,
+                      "g": 0.0,
+                      "b": 0.0,
+                      "a": 0.0
+                    }
+                  },
+                  "store_op": "store"
+                },
+                {
+                  "view": {
+                    "PointerId": [
+                      99
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": {
+                    "clear": {
+                      "r": 0.5,
+                      "g": 0.5,
+                      "b": 1.0,
+                      "a": 0.0
+                    }
+                  },
+                  "store_op": "store"
+                },
+                {
+                  "view": {
+                    "PointerId": [
+                      101
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": {
+                    "clear": {
+                      "r": 1.0,
+                      "g": 0.5,
+                      "b": 0.0,
+                      "a": 1.0
+                    }
+                  },
+                  "store_op": "store"
+                },
+                {
+                  "view": {
+                    "PointerId": [
+                      103
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": {
+                    "clear": {
+                      "r": 0.0,
+                      "g": 0.0,
+                      "b": 0.0,
+                      "a": 0.0
+                    }
+                  },
+                  "store_op": "store"
+                }
+              ],
+              "depth_stencil_attachment": {
+                "view": {
+                  "PointerId": [
+                    119
+                  ]
+                },
+                "depth": {
+                  "Operational": {
+                    "load": {
+                      "clear": 1.0
+                    },
+                    "store": "store"
+                  }
+                },
+                "stencil": "ReadOnly"
+              },
+              "timestamp_writes": null,
+              "occlusion_query_set": null,
+              "multiview_mask": null
+            }
+          },
+          {
+            "RunRenderPass": {
+              "pass": {
+                "label": "lighting",
+                "commands": [
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        72
+                      ]
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 0,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          10
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 1,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          122
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 2,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          28
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "Draw": {
+                      "vertex_count": 3,
+                      "instance_count": 1,
+                      "first_vertex": 0,
+                      "first_instance": 0
+                    }
+                  }
+                ],
+                "dynamic_offsets": [],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "color_attachments": [
+                {
+                  "view": {
+                    "PointerId": [
+                      105
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": {
+                    "clear": {
+                      "r": 0.0,
+                      "g": 0.0,
+                      "b": 0.0,
+                      "a": 1.0
+                    }
+                  },
+                  "store_op": "store"
+                }
+              ],
+              "depth_stencil_attachment": null,
+              "timestamp_writes": null,
+              "occlusion_query_set": null,
+              "multiview_mask": null
+            }
+          },
+          {
+            "RunRenderPass": {
+              "pass": {
+                "label": "composite",
+                "commands": [
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        89
+                      ]
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 0,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          10
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 1,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          126
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 2,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          52
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "Draw": {
+                      "vertex_count": 3,
+                      "instance_count": 1,
+                      "first_vertex": 0,
+                      "first_instance": 0
+                    }
+                  }
+                ],
+                "dynamic_offsets": [],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "color_attachments": [
+                {
+                  "view": {
+                    "PointerId": [
+                      107
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": "load",
+                  "store_op": "store"
+                }
+              ],
+              "depth_stencil_attachment": null,
+              "timestamp_writes": null,
+              "occlusion_query_set": null,
+              "multiview_mask": null
+            }
+          },
+          {
+            "RunRenderPass": {
+              "pass": {
+                "label": "forward",
+                "commands": [
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        91
+                      ]
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 0,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          10
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "dynamic_offsets": [],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "color_attachments": [
+                {
+                  "view": {
+                    "PointerId": [
+                      107
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": "load",
+                  "store_op": "store"
+                }
+              ],
+              "depth_stencil_attachment": {
+                "view": {
+                  "PointerId": [
+                    119
+                  ]
+                },
+                "depth": {
+                  "Operational": {
+                    "load": "load",
+                    "store": "discard"
+                  }
+                },
+                "stencil": "ReadOnly"
+              },
+              "timestamp_writes": null,
+              "occlusion_query_set": null,
+              "multiview_mask": null
+            }
+          },
+          {
+            "RunRenderPass": {
+              "pass": {
+                "label": "present",
+                "commands": [
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        95
+                      ]
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 0,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          10
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 1,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          127
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "Draw": {
+                      "vertex_count": 3,
+                      "instance_count": 1,
+                      "first_vertex": 0,
+                      "first_instance": 0
+                    }
+                  }
+                ],
+                "dynamic_offsets": [],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "color_attachments": [
+                {
+                  "view": {
+                    "PointerId": [
+                      141
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": {
+                    "clear": {
+                      "r": 0.02500000037252903,
+                      "g": 0.029999999329447746,
+                      "b": 0.03999999910593033,
+                      "a": 1.0
+                    }
+                  },
+                  "store_op": "store"
+                }
+              ],
+              "depth_stencil_attachment": null,
+              "timestamp_writes": null,
+              "occlusion_query_set": null,
+              "multiview_mask": null
+            }
+          }
+        ]
+      ]
+    }
+  ],
+  "frame": [
+    {
+      "DropTextureView": {
+        "PointerId": [
+          141
+        ]
+      }
+    },
+    {
+      "WriteBuffer": {
+        "id": {
+          "PointerId": [
+            1
+          ]
+        },
+        "data": {
+          "File": "data27.bin"
+        },
+        "offset": 0,
+        "size": 128,
+        "queued": true
+      }
+    },
+    {
+      "WriteBuffer": {
+        "id": {
+          "PointerId": [
+            23
+          ]
+        },
+        "data": {
+          "File": "data28.bin"
+        },
+        "offset": 0,
+        "size": 32,
+        "queued": true
+      }
+    },
+    {
+      "WriteBuffer": {
+        "id": {
+          "PointerId": [
+            135
+          ]
+        },
+        "data": {
+          "File": "data29.bin"
+        },
+        "offset": 0,
+        "size": 64,
+        "queued": true
+      }
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            142
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            49
+          ]
+        },
+        "desc": {
+          "label": null,
+          "format": null,
+          "dimension": null,
+          "usage": null,
+          "range": {
+            "aspect": "all",
+            "baseMipLevel": 0,
+            "mipLevelCount": null,
+            "baseArrayLayer": 0,
+            "arrayLayerCount": null
+          }
+        }
+      }
+    },
+    {
+      "Submit": [
+        2,
+        [
+          {
+            "RunComputePass": {
+              "pass": {
+                "label": "tecs light bin",
+                "commands": [
+                  {
+                    "SetBindGroup": {
+                      "index": 0,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          27
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        26
+                      ]
+                    }
+                  },
+                  {
+                    "DispatchWorkgroups": [
+                      16,
+                      1,
+                      1
+                    ]
+                  }
+                ],
+                "dynamic_offsets": [],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "timestamp_writes": null
+            }
+          },
+          {
+            "RunComputePass": {
+              "pass": {
+                "label": "tecs cull",
+                "commands": [
+                  {
+                    "SetBindGroup": {
+                      "index": 0,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          137
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        13
+                      ]
+                    }
+                  },
+                  {
+                    "DispatchWorkgroups": [
+                      1,
+                      1,
+                      1
+                    ]
+                  },
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        14
+                      ]
+                    }
+                  },
+                  {
+                    "DispatchWorkgroups": [
+                      1,
+                      1,
+                      1
+                    ]
+                  },
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        15
+                      ]
+                    }
+                  },
+                  {
+                    "DispatchWorkgroups": [
+                      1,
+                      1,
+                      1
+                    ]
+                  },
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        16
+                      ]
+                    }
+                  },
+                  {
+                    "DispatchWorkgroups": [
+                      1,
+                      1,
+                      1
+                    ]
+                  }
+                ],
+                "dynamic_offsets": [],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "timestamp_writes": null
+            }
+          },
+          {
+            "RunRenderPass": {
+              "pass": {
+                "label": "geometry",
+                "commands": [
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        54
+                      ]
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 0,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          10
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 1,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          140
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 2,
+                      "num_dynamic_offsets": 1,
+                      "bind_group": {
+                        "PointerId": [
+                          138
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "DrawIndirect": {
+                      "buffer": {
+                        "PointerId": [
+                          133
+                        ]
+                      },
+                      "offset": 0,
+                      "count": 1,
+                      "family": "Draw",
+                      "vertex_or_index_limit": null,
+                      "instance_limit": null
+                    }
+                  }
+                ],
+                "dynamic_offsets": [
+                  0
+                ],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "color_attachments": [
+                {
+                  "view": {
+                    "PointerId": [
+                      97
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": {
+                    "clear": {
+                      "r": 0.0,
+                      "g": 0.0,
+                      "b": 0.0,
+                      "a": 0.0
+                    }
+                  },
+                  "store_op": "store"
+                },
+                {
+                  "view": {
+                    "PointerId": [
+                      99
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": {
+                    "clear": {
+                      "r": 0.5,
+                      "g": 0.5,
+                      "b": 1.0,
+                      "a": 0.0
+                    }
+                  },
+                  "store_op": "store"
+                },
+                {
+                  "view": {
+                    "PointerId": [
+                      101
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": {
+                    "clear": {
+                      "r": 1.0,
+                      "g": 0.5,
+                      "b": 0.0,
+                      "a": 1.0
+                    }
+                  },
+                  "store_op": "store"
+                },
+                {
+                  "view": {
+                    "PointerId": [
+                      103
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": {
+                    "clear": {
+                      "r": 0.0,
+                      "g": 0.0,
+                      "b": 0.0,
+                      "a": 0.0
+                    }
+                  },
+                  "store_op": "store"
+                }
+              ],
+              "depth_stencil_attachment": {
+                "view": {
+                  "PointerId": [
+                    119
+                  ]
+                },
+                "depth": {
+                  "Operational": {
+                    "load": {
+                      "clear": 1.0
+                    },
+                    "store": "store"
+                  }
+                },
+                "stencil": "ReadOnly"
+              },
+              "timestamp_writes": null,
+              "occlusion_query_set": null,
+              "multiview_mask": null
+            }
+          },
+          {
+            "RunRenderPass": {
+              "pass": {
+                "label": "lighting",
+                "commands": [
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        72
+                      ]
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 0,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          10
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 1,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          122
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 2,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          28
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "Draw": {
+                      "vertex_count": 3,
+                      "instance_count": 1,
+                      "first_vertex": 0,
+                      "first_instance": 0
+                    }
+                  }
+                ],
+                "dynamic_offsets": [],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "color_attachments": [
+                {
+                  "view": {
+                    "PointerId": [
+                      105
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": {
+                    "clear": {
+                      "r": 0.0,
+                      "g": 0.0,
+                      "b": 0.0,
+                      "a": 1.0
+                    }
+                  },
+                  "store_op": "store"
+                }
+              ],
+              "depth_stencil_attachment": null,
+              "timestamp_writes": null,
+              "occlusion_query_set": null,
+              "multiview_mask": null
+            }
+          },
+          {
+            "RunRenderPass": {
+              "pass": {
+                "label": "composite",
+                "commands": [
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        89
+                      ]
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 0,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          10
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 1,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          126
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 2,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          52
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "Draw": {
+                      "vertex_count": 3,
+                      "instance_count": 1,
+                      "first_vertex": 0,
+                      "first_instance": 0
+                    }
+                  }
+                ],
+                "dynamic_offsets": [],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "color_attachments": [
+                {
+                  "view": {
+                    "PointerId": [
+                      107
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": "load",
+                  "store_op": "store"
+                }
+              ],
+              "depth_stencil_attachment": null,
+              "timestamp_writes": null,
+              "occlusion_query_set": null,
+              "multiview_mask": null
+            }
+          },
+          {
+            "RunRenderPass": {
+              "pass": {
+                "label": "forward",
+                "commands": [
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        91
+                      ]
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 0,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          10
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "dynamic_offsets": [],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "color_attachments": [
+                {
+                  "view": {
+                    "PointerId": [
+                      107
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": "load",
+                  "store_op": "store"
+                }
+              ],
+              "depth_stencil_attachment": {
+                "view": {
+                  "PointerId": [
+                    119
+                  ]
+                },
+                "depth": {
+                  "Operational": {
+                    "load": "load",
+                    "store": "discard"
+                  }
+                },
+                "stencil": "ReadOnly"
+              },
+              "timestamp_writes": null,
+              "occlusion_query_set": null,
+              "multiview_mask": null
+            }
+          },
+          {
+            "RunRenderPass": {
+              "pass": {
+                "label": "present",
+                "commands": [
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        95
+                      ]
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 0,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          10
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "SetBindGroup": {
+                      "index": 1,
+                      "num_dynamic_offsets": 0,
+                      "bind_group": {
+                        "PointerId": [
+                          127
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "Draw": {
+                      "vertex_count": 3,
+                      "instance_count": 1,
+                      "first_vertex": 0,
+                      "first_instance": 0
+                    }
+                  }
+                ],
+                "dynamic_offsets": [],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "color_attachments": [
+                {
+                  "view": {
+                    "PointerId": [
+                      142
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": {
+                    "clear": {
+                      "r": 0.02500000037252903,
+                      "g": 0.029999999329447746,
+                      "b": 0.03999999910593033,
+                      "a": 1.0
+                    }
+                  },
+                  "store_op": "store"
+                }
+              ],
+              "depth_stencil_attachment": null,
+              "timestamp_writes": null,
+              "occlusion_query_set": null,
+              "multiview_mask": null
+            }
+          }
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+const f32 = require("math.geometry.f32")
+const f64 = require("math.geometry.f64")
+
+local function vectorNormalization(): nil
+    const tiny32, tiny64 = 2.0 ^ -149, 2.0 ^ -1074
+    const small32 = f32.Vec3(tiny32, -0.0, 0.0)
+    const small64 = f64.Vec3(tiny64, -0.0, 0.0)
+    assert(tiny32 > 0.0 and tiny64 > 0.0)
+    assert(f32.Vec3.length(small32) == tiny32 and f64.Vec3.length(small64) == tiny64)
+    const unit32 = assert(f32.Vec3.tryNormalize(small32))
+    const unit64 = assert(f64.Vec3.tryNormalize(small64))
+    assert(unit32.x == 1 and 1.0 / unit32.y == -math.huge and 1.0 / unit32.z == math.huge)
+    assert(unit64.x == 1 and 1.0 / unit64.y == -math.huge and 1.0 / unit64.z == math.huge)
+
+    const expected = math.sqrt(0.5)
+    const large32 = assert(f32.Vec3.tryNormalize(f32.Vec3(3e38, -3e38, 0)))
+    const large64 = assert(f64.Vec3.tryNormalize(f64.Vec3(1e308, -1e308, 0)))
+    assert(math.abs(large32.x - expected) < 1e-7 and large32.y == -large32.x)
+    assert(math.abs(large64.x - expected) < 1e-15 and large64.y == -large64.x)
+    local out32 = f32.Vec3(5, -0.0, 7)
+    local out64 = f64.Vec3(5, -0.0, 7)
+    const nan = 0.0 / 0.0
+    assert(not f32.Vec3.tryNormalizeInto(out32, f32.Vec3(1, 2, nan)))
+    assert(not f64.Vec3.tryNormalizeInto(out64, f64.Vec3(1, 2, nan)))
+    assert(not f32.Vec3.tryNormalizeInto(out32, f32.Vec3(1, -math.huge, 2)))
+    assert(not f64.Vec3.tryNormalizeInto(out64, f64.Vec3(1, -math.huge, 2)))
+    assert(not f32.Vec3.tryNormalizeInto(out32, f32.Vec3(-0.0, 0.0, -0.0)))
+    assert(not f64.Vec3.tryNormalizeInto(out64, f64.Vec3(-0.0, 0.0, -0.0)))
+    assert(out32.x == 5 and 1.0 / out32.y == -math.huge and out32.z == 7)
+    assert(out64.x == 5 and 1.0 / out64.y == -math.huge and out64.z == 7)
+end
+
+local function quaternionAntipodes(): nil
+    const from32, to32 = f32.Quat(0, 0.6, 0, 0.8), f32.Quat(0, -0.6, 0, -0.8)
+    const from64, to64 = f64.Quat(0, 0.6, 0, 0.8), f64.Quat(0, -0.6, 0, -0.8)
+    const normalized32 = assert(f32.Quat.tryNormalize(to32))
+    const normalized64 = assert(f64.Quat.tryNormalize(to64))
+    assert(normalized32.y < 0 and normalized32.w < 0)
+    assert(normalized64.y < 0 and normalized64.w < 0)
+    const spherical32 = f32.Quat.slerp(from32, to32, 0.5)
+    const spherical64 = f64.Quat.slerp(from64, to64, 0.5)
+    const linear32 = f32.Quat.nlerp(from32, to32, 0.5)
+    const linear64 = f64.Quat.nlerp(from64, to64, 0.5)
+    assert(math.abs(spherical32.y - 0.6) < 1e-7 and math.abs(spherical32.w - 0.8) < 1e-7)
+    assert(math.abs(spherical64.y - 0.6) < 1e-15 and math.abs(spherical64.w - 0.8) < 1e-15)
+    assert(math.abs(linear32.y - 0.6) < 1e-7 and math.abs(linear32.w - 0.8) < 1e-7)
+    assert(math.abs(linear64.y - 0.6) < 1e-15 and math.abs(linear64.w - 0.8) < 1e-15)
+    local out = f64.Quat(0.25, 0.5, 0.75, 1)
+    assert(not f64.Quat.tryNormalizeInto(out, f64.Quat(0, 0, 0, 0)))
+    assert(not f64.Quat.tryInverseInto(out, f64.Quat(0, 0, math.huge, 1)))
+    assert(out.x == 0.25 and out.y == 0.5 and out.z == 0.75 and out.w == 1)
+end
+
+local function failedMatricesKeepEveryEntry(): nil
+    local out32, out64 = f32.Mat4(), f64.Mat4()
+    for index = 0, 15 do
+        out32.m[index] = math.f32.narrow(index + 1)
+        out64.m[index] = index + 1
+    end
+    const thin32 = f32.Mat4.scale(1, 1, 1e-7)
+    const thin64 = f64.Mat4.scale(1, 1, 1e-16)
+    assert(f32.Mat4.tryInverse(thin32, 1e-8) ~= nil)
+    assert(f64.Mat4.tryInverse(thin64, 1e-17) ~= nil)
+    assert(not f32.Mat4.tryInverseInto(out32, thin32, 1e-6))
+    assert(not f64.Mat4.tryInverseInto(out64, thin64, 1e-15))
+    assert(not f32.Mat4.tryInverseInto(out32, f32.Mat4.scale(1, 1, 0), 0))
+    assert(not f64.Mat4.tryInverseInto(out64, f64.Mat4.scale(1, 1, 0), 0))
+    assert(not f32.Mat4.tryPerspectiveInto(out32, math.pi / 2, 1, 1, math.huge))
+    assert(not f64.Mat4.tryPerspectiveInto(out64, math.pi / 2, 1, 1, math.huge))
+    for index = 0, 15 do
+        assert(out32.m[index] == index + 1 and out64.m[index] == index + 1)
+    end
+
+    const projection = assert(f64.Mat4.tryPerspective(math.pi / 2, 1, 1, 10))
+    local point = f64.Vec3(8, -0.0, 9)
+    assert(not f64.Mat4.tryProjectInto(point, projection, f64.Vec3(2, 3, 0)))
+    assert(point.x == 8 and 1.0 / point.y == -math.huge and point.z == 9)
+    local box = f64.Aabb3(f64.Vec3(1, 2, 3), f64.Vec3(4, 5, 6))
+    const input = f64.Aabb3(f64.Vec3(-2, -4, -6), f64.Vec3(2, 4, 6))
+    assert(not f64.Aabb3.tryTransformInto(box, input, projection))
+    assert(box.min.x == 1 and box.min.y == 2 and box.min.z == 3)
+    assert(box.max.x == 4 and box.max.y == 5 and box.max.z == 6)
+end
+
+vectorNormalization()
+quaternionAntipodes()
+failedMatricesKeepEveryEntry()

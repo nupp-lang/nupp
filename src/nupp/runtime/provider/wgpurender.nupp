@@ -1,0 +1,166 @@
+@!internal
+module nupp.runtime.provider.wgpurender
+
+--[[
+The render-side ABI for the pinned wgpu-native library. The compute provider
+opens the library and checks its version. The render calls take the handles
+and descriptor memory prepared by their caller.
+]]
+
+local wgpu = require("nupp.runtime.provider.wgpu")
+
+cdef function wgpuDeviceCreateTexture(borrows device: voidptr, borrows descriptor: voidptr): voidptr?
+cdef function wgpuTextureCreateView(borrows texture: voidptr, borrows descriptor: voidptr?): voidptr?
+cdef function wgpuDeviceCreateSampler(borrows device: voidptr, borrows descriptor: voidptr?): voidptr?
+cdef function wgpuDeviceCreateRenderPipeline(borrows device: voidptr, borrows descriptor: voidptr): voidptr?
+cdef function wgpuQueueWriteTexture(
+    borrows queue: voidptr,
+    borrows destination: voidptr,
+    borrows data: voidptr,
+    size: uint64,
+    borrows layout: voidptr,
+    borrows extent: voidptr
+)
+cdef function wgpuCommandEncoderBeginRenderPass(borrows encoder: voidptr, borrows descriptor: voidptr): voidptr?
+cdef function wgpuRenderPassEncoderSetPipeline(borrows pass: voidptr, borrows pipeline: voidptr)
+cdef function wgpuRenderPassEncoderSetBindGroup(
+    borrows pass: voidptr,
+    index: uint32,
+    borrows group: voidptr?,
+    offsetCount: uint64,
+    borrows offsets: voidptr?
+)
+cdef function wgpuRenderPassEncoderSetVertexBuffer(
+    borrows pass: voidptr,
+    slot: uint32,
+    borrows buffer: voidptr?,
+    offset: uint64,
+    size: uint64
+)
+cdef function wgpuRenderPassEncoderDraw(
+    borrows pass: voidptr,
+    vertexCount: uint32,
+    instanceCount: uint32,
+    firstVertex: uint32,
+    firstInstance: uint32
+)
+cdef function wgpuRenderPassEncoderDrawIndirect(borrows pass: voidptr, borrows buffer: voidptr, offset: uint64)
+cdef function wgpuRenderPassEncoderEnd(borrows pass: voidptr)
+cdef function wgpuRenderPassEncoderRelease(borrows pass: voidptr)
+cdef function wgpuCommandEncoderCopyTextureToBuffer(
+    borrows encoder: voidptr,
+    borrows source: voidptr,
+    borrows destination: voidptr,
+    borrows extent: voidptr
+)
+cdef function wgpuRenderPipelineRelease(borrows pipeline: voidptr)
+cdef function wgpuSamplerRelease(borrows sampler: voidptr)
+cdef function wgpuTextureViewRelease(borrows view: voidptr)
+cdef function wgpuTextureRelease(borrows texture: voidptr)
+
+--- Opens the pinned library before the first render-side call.
+export function open(): nil
+    wgpu.library()
+end
+
+export function createtexture(borrows device: voidptr, borrows descriptor: voidptr): voidptr?
+    return wgpuDeviceCreateTexture(device, descriptor)
+end
+
+export function createtextureview(borrows texture: voidptr, borrows descriptor: voidptr?): voidptr?
+    return wgpuTextureCreateView(texture, descriptor)
+end
+
+export function createsampler(borrows device: voidptr, borrows descriptor: voidptr?): voidptr?
+    return wgpuDeviceCreateSampler(device, descriptor)
+end
+
+export function createpipeline(borrows device: voidptr, borrows descriptor: voidptr): voidptr?
+    return wgpuDeviceCreateRenderPipeline(device, descriptor)
+end
+
+export function writetexture(
+    borrows queue: voidptr,
+    borrows destination: voidptr,
+    borrows data: voidptr,
+    size: uint64,
+    borrows layout: voidptr,
+    borrows extent: voidptr
+): nil
+    wgpuQueueWriteTexture(queue, destination, data, size, layout, extent)
+end
+
+export function beginpass(borrows encoder: voidptr, borrows descriptor: voidptr): voidptr?
+    return wgpuCommandEncoderBeginRenderPass(encoder, descriptor)
+end
+
+export function setpipeline(borrows pass: voidptr, borrows pipeline: voidptr): nil
+    wgpuRenderPassEncoderSetPipeline(pass, pipeline)
+end
+
+export function setbindgroup(
+    borrows pass: voidptr,
+    index: uint32,
+    borrows group: voidptr?,
+    offsetCount: uint64,
+    borrows offsets: voidptr?
+): nil
+    wgpuRenderPassEncoderSetBindGroup(pass, index, group, offsetCount, offsets)
+end
+
+export function setvertexbuffer(
+    borrows pass: voidptr,
+    slot: uint32,
+    borrows buffer: voidptr?,
+    offset: uint64,
+    size: uint64
+): nil
+    wgpuRenderPassEncoderSetVertexBuffer(pass, slot, buffer, offset, size)
+end
+
+export function draw(
+    borrows pass: voidptr,
+    vertexCount: uint32,
+    instanceCount: uint32,
+    firstVertex: uint32,
+    firstInstance: uint32
+): nil
+    wgpuRenderPassEncoderDraw(pass, vertexCount, instanceCount, firstVertex, firstInstance)
+end
+
+export function drawindirect(borrows pass: voidptr, borrows buffer: voidptr, offset: uint64): nil
+    wgpuRenderPassEncoderDrawIndirect(pass, buffer, offset)
+end
+
+export function endpass(borrows pass: voidptr): nil
+    wgpuRenderPassEncoderEnd(pass)
+end
+
+export function releasepass(borrows pass: voidptr): nil
+    wgpuRenderPassEncoderRelease(pass)
+end
+
+export function copytexturetobuffer(
+    borrows encoder: voidptr,
+    borrows source: voidptr,
+    borrows destination: voidptr,
+    borrows extent: voidptr
+): nil
+    wgpuCommandEncoderCopyTextureToBuffer(encoder, source, destination, extent)
+end
+
+export function releasepipeline(borrows pipeline: voidptr): nil
+    wgpuRenderPipelineRelease(pipeline)
+end
+
+export function releasesampler(borrows sampler: voidptr): nil
+    wgpuSamplerRelease(sampler)
+end
+
+export function releasetextureview(borrows view: voidptr): nil
+    wgpuTextureViewRelease(view)
+end
+
+export function releasetexture(borrows texture: voidptr): nil
+    wgpuTextureRelease(texture)
+end

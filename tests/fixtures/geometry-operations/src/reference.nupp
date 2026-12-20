@@ -1,0 +1,124 @@
+const f32 = require("math.geometry.f32")
+const f64 = require("math.geometry.f64")
+
+const F32_ERROR = 0.000002
+const F64_ERROR = 0.0000000000001
+
+local function near(actual: number, expected: number, maxError: number): nil
+    assert(
+        math.abs(actual - expected) <= maxError,
+        string.format("expected %.17g, got %.17g, tolerance %.17g", expected, actual, maxError)
+    )
+end
+
+-- An independent dot product over row-major arrays checks the library's
+-- column-major product and makes a transposition or reversed operand visible.
+local function denseProduct(): nil
+    const left: {number} = {1, -2, 3, 4, 7, 0, -1, 2, 3, 5, 1, -4, 2, -3, 6, 1}
+    const right: {number} = {4, 3, -2, 1, 5, 2, 3, -6, 7, 1, 0, 4, -4, 6, 2, 3}
+    local lhs64, rhs64 = f64.Mat4(), f64.Mat4()
+    local lhs32, rhs32 = f32.Mat4(), f32.Mat4()
+    for row = 0, 3 do
+        for column = 0, 3 do
+            const input = row * 4 + column + 1
+            const output = column * 4 + row
+            lhs64.m[output], rhs64.m[output] = left[input], right[input]
+            lhs32.m[output] = math.f32.narrow(left[input])
+            rhs32.m[output] = math.f32.narrow(right[input])
+        end
+    end
+    const product64 = f64.Mat4.mul(lhs64, rhs64)
+    const product32 = f32.Mat4.mul(lhs32, rhs32)
+    for row = 0, 3 do
+        for column = 0, 3 do
+            local expected = 0
+            for term = 0, 3 do
+                expected = expected + left[row * 4 + term + 1] * right[term * 4 + column + 1]
+            end
+            const output = column * 4 + row
+            assert(product64.m[output] == expected and product32.m[output] == expected)
+        end
+    end
+end
+
+-- Back substitution in the triangular system gives the inverse's four
+-- columns directly, independent of the library's pivoting and elimination.
+local function triangularInverse(): nil
+    const entries: {number} = {2, 0, 0, 0, 4, 2, 0, 0, 2, 2, 4, 0, 2, 4, 8, 1}
+    const expected: {number} = {0.5, 0, 0, 0, -1, 0.5, 0, 0, 0.25, -0.25, 0.25, 0, 1, 0, -2, 1}
+    local matrix64, matrix32 = f64.Mat4(), f32.Mat4()
+    for index = 0, 15 do
+        matrix64.m[index] = entries[index + 1]
+        matrix32.m[index] = math.f32.narrow(entries[index + 1])
+    end
+    const inverse64 = assert(f64.Mat4.tryInverse(matrix64, 0))
+    const inverse32 = assert(f32.Mat4.tryInverse(matrix32, 0))
+    for index = 0, 15 do
+        near(inverse64.m[index], expected[index + 1], F64_ERROR)
+        near(inverse32.m[index], expected[index + 1], F32_ERROR)
+    end
+end
+
+local function rotationAndComposition(): nil
+    -- A right-handed turn about Z maps (x, y, z) to (-y, x, z).
+    const turn64 = f64.Quat.axisAngle(f64.Vec3(0, 0, 1), math.pi / 2)
+    const turn32 = f32.Quat.axisAngle(f32.Vec3(0, 0, 1), math.pi / 2)
+    const vector64 = f64.Quat.rotate(turn64, f64.Vec3(2, -1, 3))
+    const vector32 = f32.Quat.rotate(turn32, f32.Vec3(2, -1, 3))
+    near(vector64.x, 1, F64_ERROR)
+    near(vector64.y, 2, F64_ERROR)
+    near(vector64.z, 3, F64_ERROR)
+    near(vector32.x, 1, F32_ERROR)
+    near(vector32.y, 2, F32_ERROR)
+    near(vector32.z, 3, F32_ERROR)
+
+    -- With the inner scale and translation the point becomes (-6, 0, 4).
+    -- The outer map applied to (x, y, z) is (3 - 3y, -1 + 2x, 2 + z).
+    const outer = f64.Transform3(f64.Vec3(3, -1, 2), turn64, f64.Vec3(2, 3, 1))
+    const inner = f64.Transform3(f64.Vec3(-4, 2, -2), f64.Quat.identity(), f64.Vec3(-1, 2, 2))
+    const composed = f64.Transform3.compose(outer, inner)
+    const point = f64.Mat4.transformPoint(composed, f64.Vec3(2, -1, 3))
+    near(point.x, 3, F64_ERROR)
+    near(point.y, -13, F64_ERROR)
+    near(point.z, 6, F64_ERROR)
+end
+
+local function offAxisProjection(): nil
+    -- FOV 90 degrees, aspect 2 and near/far 1 and 5 give focal lengths
+    -- 1/2 and 1. At z = -2 the clip depth is 5/4 divided by w = 2.
+    const matrix64 = assert(f64.Mat4.tryPerspective(math.pi / 2, 2, 1, 5))
+    const matrix32 = assert(f32.Mat4.tryPerspective(math.pi / 2, 2, 1, 5))
+    const point64 = assert(f64.Mat4.tryProject(matrix64, f64.Vec3(2, -1, -2)))
+    const point32 = assert(f32.Mat4.tryProject(matrix32, f32.Vec3(2, -1, -2)))
+    near(point64.x, 0.5, F64_ERROR)
+    near(point64.y, -0.5, F64_ERROR)
+    near(point64.z, 0.625, F64_ERROR)
+    near(point32.x, 0.5, F32_ERROR)
+    near(point32.y, -0.5, F32_ERROR)
+    near(point32.z, 0.625, F32_ERROR)
+end
+
+local function shearedBounds(): nil
+    const values: {number} = {2, -3, 1, 0, -1, 2, 4, 0, 3, 1, -2, 0, 5, -4, 1, 1}
+    local map64, map32 = f64.Mat4(), f32.Mat4()
+    for index = 0, 15 do
+        map64.m[index] = values[index + 1]
+        map32.m[index] = math.f32.narrow(values[index + 1])
+    end
+    const box64 = f64.Aabb3(f64.Vec3(-2, 1, -3), f64.Vec3(4, 5, 2))
+    const box32 = f32.Aabb3(f32.Vec3(-2, 1, -3), f32.Vec3(4, 5, 2))
+    const result64 = assert(f64.Aabb3.tryTransform(box64, map64))
+    const result32 = assert(f32.Aabb3.tryTransform(box32, map32))
+    -- The minimum of each row chooses the smaller endpoint for a positive
+    -- coefficient and the larger one for a negative coefficient.
+    assert(result64.min.x == -13 and result64.min.y == -17 and result64.min.z == -1)
+    assert(result64.max.x == 18 and result64.max.y == 14 and result64.max.z == 31)
+    assert(result32.min.x == -13 and result32.min.y == -17 and result32.min.z == -1)
+    assert(result32.max.x == 18 and result32.max.y == 14 and result32.max.z == 31)
+end
+
+denseProduct()
+triangularInverse()
+rotationAndComposition()
+offAxisProjection()
+shearedBounds()
