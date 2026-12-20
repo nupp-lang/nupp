@@ -33,6 +33,10 @@ local function run(options: any): integer
     end
     local values = options
     local asJson = values.format == "json"
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
+    if directory == nil then
+        return usageError(tostring(rootProblem))
+    end
     local dryRun = values.dryRun and true or false
     if values.platform and not values.target then
         return usageError("--platform requires --target")
@@ -40,7 +44,7 @@ local function run(options: any): integer
     local project = require("nupp.tools.build.project")
     local removed: {string} = {}
     local diagnostics: {any} = {}
-    local code = project.clean(".", {
+    local code = project.clean(directory, {
         target = values.target,
         platform = values.platform,
         dryRun = values.dryRun,
@@ -73,6 +77,10 @@ end
 @cli("clean")
 @derive(cliModule.command)
 local record Clean
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
     --- Clean only the named build target.
     @cli(value = "NAME")
     target: string?

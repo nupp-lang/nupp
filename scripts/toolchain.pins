@@ -95,6 +95,10 @@ ISAL_VERSION=2.32.1
 ISAL_SHA256=d9f7179ab0e14a3db9b610fac22793854a1435e8423ec9ce07f4cbedc5f92f5e
 ISAL_URL=https://codeload.github.com/intel/isa-l/tar.gz/refs/tags/v2.32.1
 
+ZSTD_VERSION=1.5.7
+ZSTD_SHA256=eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
+ZSTD_URL=https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+
 ZLIB_VERSION=1.4
 ZLIB_SHA256=02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
 ZLIB_URL=https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz

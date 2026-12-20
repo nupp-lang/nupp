@@ -29,11 +29,14 @@ local trials = assert(math.tointeger(tonumber(arguments[2] or "5")))
 assert(trials >= 1, "trials must be positive")
 local compare = arguments[3] == "compare"
 assert(arguments[3] == nil or compare, "expected compare as the third argument")
+assert(not compare or formatName ~= "zstd", "the portable decoder supports only DEFLATE formats")
 local format = byteapi.compress(formatName)
 
 local function writerOptions(workspace: integer?): CompressionWriterOptions
     if formatName == "gzip" then
         return {workspacebytes = workspace, gzip = {level = LEVEL}}
+    elseif formatName == "zstd" then
+        return {workspacebytes = workspace, zstd = {level = LEVEL}}
     elseif formatName == "zlib" then
         return {workspacebytes = workspace, zlib = {level = LEVEL}}
     end

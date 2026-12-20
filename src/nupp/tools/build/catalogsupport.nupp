@@ -1,0 +1,60 @@
+@!internal
+
+--[[
+A cold worker keeps its checked trees while it discovers and loads foreign
+call targets. Pause between groups of trees so checking support for a large
+program does not have to finish in one worker request.
+]]
+module nupp.tools.build.catalogsupport
+
+const TREES_PER_REQUEST = 16
+
+--- Return a step that answers true when the partition can be described.
+--- First move trees into the partition, then visit their call sites, then
+--- include the requested support in catalog order. Never scan support as
+--- if it were an assigned tree.
+export function steps(
+    modules: {any},
+    moved: {string},
+    checked: {[string]: any},
+    support: {[string]: any},
+    wanted: {[string]: boolean},
+    include: function(string): boolean,
+    scan: function(any): nil
+): function(): boolean
+    local move: integer = 1
+    local visit: integer = 1
+    local load: integer = 1
+
+    return function(): boolean
+        local left: integer = TREES_PER_REQUEST
+        while move <= #moved and left > 0 do
+            local name = moved[move]
+            assert(include(name), "cold lane cannot check moved module " .. name)
+            local module = support[name]
+            support[name] = nil
+            module.definitionsOnly = nil
+            checked[name] = module
+            move += 1
+            left -= 1
+        end
+        while visit <= #modules and left > 0 do
+            local module = checked[modules[visit].name]
+            if module ~= nil then
+                scan(module)
+                left -= 1
+            end
+            visit += 1
+        end
+        while load <= #modules and left > 0 do
+            local name = modules[load].name
+            if wanted[name] and checked[name] == nil then
+                include(name)
+                left -= 1
+            end
+            load += 1
+        end
+
+        return load > #modules and move > #moved
+    end
+end

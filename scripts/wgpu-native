@@ -21,17 +21,19 @@ WINNER_WAIT_SECONDS = 0.25
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Windows on ARM runs x64 programs under emulation, and the runtime that loads
-# this library is x64 there, so an ARM64 Windows host takes the x64 build. Python
-# 3.12 and later report the native CPU even from an x64 interpreter.
-EMULATED_HOSTS = {("Windows", "arm64"): "x86_64"}
+# Python can run under emulation on Windows ARM64 and report either its own
+# architecture or the host's. The selected native runtime controls the ABI.
 
 def host_target():
     system = platform.system()
+    if system == "Windows":
+        target = os.getenv("NUPP_NATIVE_TARGET")
+        arch = "aarch64" if target == "aarch64-pc-windows-gnullvm" else "x86_64"
+        return f"{arch}-pc-windows-msvc"
     machine = platform.machine().lower()
-    arch = EMULATED_HOSTS.get((system, machine)) or {
+    arch = {
         "arm64": "aarch64", "aarch64": "aarch64", "amd64": "x86_64", "x86_64": "x86_64"}.get(machine)
-    suffix = {"Darwin": "apple-darwin", "Linux": "unknown-linux-gnu", "Windows": "pc-windows-msvc"}.get(system)
+    suffix = {"Darwin": "apple-darwin", "Linux": "unknown-linux-gnu"}.get(system)
     if not arch or not suffix:
         raise ValueError(f"wgpu-native has no pinned binary for {system}/{machine}")
     return f"{arch}-{suffix}"

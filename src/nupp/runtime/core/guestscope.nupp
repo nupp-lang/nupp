@@ -429,10 +429,15 @@ local function initializeHeap(
         if constants ~= 0ULL then
             collector.register(h, constants + CONSTANT_SLOTS * 8ULL, CONSTANT_SLOTS)
         end
-        -- The string builder owner kept between builders (corestrings).
+        -- The two string-builder owners kept between operations (corestrings).
         collector.register(
             h,
             native.address(h as voidptr) + native.word(native.fieldOffset<heap.Heap>("builderSpare")),
+            1ULL
+        )
+        collector.register(
+            h,
+            native.address(h as voidptr) + native.word(native.fieldOffset<heap.Heap>("readBuilderSpare")),
             1ULL
         )
         -- Errors survive positioning, cleanup calls and recovery until their

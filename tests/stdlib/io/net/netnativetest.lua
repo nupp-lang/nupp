@@ -795,4 +795,28 @@ function M.streamSpansPreservePayloadAndEndOfStream()
     result:close()
 end
 
+-- base-passes: pins the lease contract across the direct TCP read.
+function M.streamReadLeasesCommitPartialProgressAndPreserveBytesOnFailure()
+    local listener, client, server = pair()
+    assert(client:write("abc"))
+    assert(client:shutdownwrite())
+    local output = require("bytes").Buffer.create("prefix")
+    local total = 0
+    while total < 3 do
+        local count, reason = server:readinto(output:reserve(12))
+        assert(count and count > 0, reason)
+        total = total + count
+    end
+    test.eq(server:readinto(output:reserve(12)), 0)
+    test.eq(output:tostring(), "prefixabc")
+    server:close()
+    local count, failure = server:readinto(output:reserve(12))
+    test.eq(count, nil)
+    assert(type(failure) == "string" and #failure > 0, tostring(failure))
+    test.eq(output:tostring(), "prefixabc")
+    output:close()
+    client:close()
+    listener:close()
+end
+
 return M

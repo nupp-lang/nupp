@@ -2,7 +2,8 @@ module nupp.runtime.provider.nativeprocess
 
 local host = require("nupp.vm.process")
 local shared = require("io.internal.process.types")
-
+const byteio = require("nupp.io.internal.bytes")
+const span = require("bytes.span")
 const SIGNAL_BASE = 128
 const INT32_MIN = -2147483648
 const INT32_MAX = 2147483647
@@ -58,6 +59,20 @@ end
 
 export function read(_: any, stream: any, count: integer): string?
     return host.read(stream, count)
+end
+
+export function readspan(_: any, stream: any, exclusive destination: span.ByteWriteSpan): integer?
+    local direct = host.readSpan
+    if direct ~= nil then
+        return direct(stream, destination)
+    end
+    local bytes = host.read(stream, #destination)
+    if bytes == nil then
+        return nil
+    end
+    byteio.copyStringToSpan(destination, bytes)
+
+    return #bytes
 end
 
 export function write(_: any, stream: any, bytes: string): (integer, boolean)

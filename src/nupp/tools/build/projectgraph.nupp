@@ -1,0 +1,149 @@
+-- Resolves project dependencies without adding their files to the caller's
+-- source set. A manifest is read once for each canonical project directory.
+module nupp.tools.build.projectgraph
+
+const fs = require("nupp.compiler.fs")
+const paths = require("io.internal.path")
+
+export type Failure = {
+    code: string,
+    filename: string,
+    msg: string,
+    help: string,
+    notes: {string}
+}
+export type Project<Config> = {
+    root: string,
+    label: string,
+    config: Config,
+    dependencies: {[string]: string}
+}
+export type Graph<Config> = {
+    root: string,
+    order: {Project<Config>}
+}
+
+local function display(root: string, directory: string): string
+    local relative = paths.newpath(directory):relativeto(root)
+    return relative and relative:tostring() or directory
+end
+
+local function missing<Config>(
+    root: string,
+    project: Project<Config>,
+    key: string,
+    target: string,
+    reason: string?
+): Failure
+    local detail = reason and ", whose manifest cannot be used" or ", which has no nupp.lua"
+    local notes: {string} = {}
+    if reason ~= nil then
+        notes[1] = fs.join(display(root, target), "nupp.lua") .. ": NUPP0002: " .. reason:gsub("^nupp: ", "")
+    end
+
+    return {
+        code = "NUPP0007",
+        filename = fs.join(display(root, project.root), "nupp.lua"),
+        msg = ("dependency %q names %s%s"):format(key, display(root, target), detail),
+        help = "point dependencies." .. key .. ".path at a directory that holds a usable nupp.lua",
+        notes = notes,
+    }
+end
+
+local function cycle<Config>(root: string, stack: {Project<Config>}, active: integer, key: string): Failure
+    local owner = stack[#stack]
+    local message, help: string
+    if active == #stack then
+        message = ("project %q depends on itself through dependencies.%s"):format(owner.label, key)
+        help = "remove dependencies." .. key
+    else
+        local labels: {string} = {}
+        for index = active, #stack do
+            labels[#labels + 1] = stack[index].label
+        end
+        labels[#labels + 1] = labels[1]
+        message = "project dependency cycle: " .. table.concat(labels, " -> ")
+        help = "remove one of the dependencies in the cycle"
+    end
+
+    return {
+        code = "NUPP0008",
+        filename = fs.join(display(root, owner.root), "nupp.lua"),
+        msg = message,
+        help = help,
+        notes = {},
+    }
+end
+
+export function resolve<Config>(
+    root: string,
+    config: Config,
+    read: function(directory: string): (Config?, string?),
+    describe: function(config: Config): (string?, {[string]: string})
+): (Graph<Config>?, Failure?)
+    local canonical = fs.canonical(root)
+    local stack: {Project<Config>} = {}
+    local active: {[string]: integer} = {}
+    local projects: {[string]: Project<Config>} = {}
+    local order: {Project<Config>} = {}
+
+    local function visit(directory: string, manifest: Config): Failure?
+        local label, dependencies = describe(manifest)
+        local project: Project<Config> = {
+            root = directory,
+            label = label or display(canonical, directory),
+            config = manifest,
+            dependencies = {}
+        }
+        local depth = #stack + 1
+        stack[depth], active[project.root] = project, depth
+        local keys: {string} = {}
+        for key in pairs(dependencies) do
+            keys[#keys + 1] = key
+        end
+        table.sort(keys)
+
+        for _, key in ipairs(keys) do
+            const target = fs.canonical(fs.join(project.root, assert(dependencies[key])))
+            const repeated = active[target]
+            if repeated ~= nil then
+                return cycle(canonical, stack, repeated, key)
+            end
+            if projects[target] == nil then
+                if not fs.exists(fs.join(target, "nupp.lua")) then
+                    return missing(canonical, project, key, target)
+                end
+                local loaded, reason = read(target)
+                if loaded == nil then
+                    return missing(canonical, project, key, target, reason or "manifest could not be read")
+                end
+                local problem = visit(target, loaded)
+                if problem ~= nil then
+                    return problem
+                end
+            end
+            project.dependencies[key] = target
+        end
+
+        stack[depth], active[project.root] = nil, nil
+        projects[project.root] = project
+        order[#order + 1] = project
+    end
+
+    local problem = visit(canonical, config)
+    if problem ~= nil then
+        return nil, problem
+    end
+
+    return {root = canonical, order = order}
+end
+
+export function format(problem: Failure): string
+    local text = {("%s: error: %s: %s"):format(problem.filename, problem.code, problem.msg)}
+    for _, note in ipairs(problem.notes) do
+        text[#text + 1] = "note: " .. note
+    end
+    text[#text + 1] = "help: " .. problem.help
+
+    return table.concat(text, "\n")
+end

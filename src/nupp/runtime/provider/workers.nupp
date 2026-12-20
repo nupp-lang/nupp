@@ -12,7 +12,7 @@ local coroutines = require("nupp.suspension.internal.coroutines")
 local channels = require("nupp.runtime.provider.channels") as any
 local native = require("nupp.workers.native")
 local arrays = require("nupp.array") as any
-
+local inspection = require("nupp.workers.inspection")
 local workerState = coroutines.localState("workers", function(): any
     return {live = {}}
 end) as {
@@ -32,6 +32,9 @@ local function finish(task: any): boolean
     if task.state == "cancelled" then
         local problem = task.problem
         task.problem = cancellation.create(problem.operation or "worker task", problem.reason)
+    end
+    if task.times ~= nil then
+        inspection.settle(task.times)
     end
     task.owner.registered = task.owner.registered - 1
     for index, child in ipairs(task.owner.tasks) do
@@ -102,8 +105,34 @@ function Task.status(self: any): string
     return self.done and self.state or self.raw:status()
 end
 
+local function describe(task: any, captured: number?): inspection.TaskSnapshot
+    const status = (task.done and task.state or task.raw:status()) as inspection.Status
+    const reason = task.cancelReason or (status == "cancelled" and task.problem and task.problem.reason)
+    return inspection.snapshot(
+        task,
+        "worker task",
+        status,
+        task.requested == true or status == "cancelled",
+        reason,
+        task.times,
+        captured
+    )
+end
+
+function Task.inspect(self: any): inspection.TaskSnapshot
+    return describe(self, inspection.now())
+end
+
 function Task.cancel(self: any, reason: string?): boolean
-    return self.raw:cancel(reason)
+    const accepted = self.raw:cancel(reason)
+    if accepted then
+        self.requested, self.cancelReason = true, reason
+        if self.times ~= nil then
+            inspection.cancel(self.times)
+        end
+    end
+
+    return accepted
 end
 
 export function settle(task: any): (string, {any}?, integer, any)
@@ -190,6 +219,16 @@ export function openscope(deadline: number?, observer: any): any
         end,
     }
     local scope: any = {raw = core.workerOpen(), registered = 0, observer = observer, closed = false, tasks = {}}
+    function scope._inspect(self: any, snapshot: inspection.ScopeSnapshot, parent: integer): nil
+        for _, task in ipairs(self.tasks) do
+            const view = describe(task, snapshot.captured)
+            if view.status == "queued" or view.status == "running" then
+                view.scope = parent
+                snapshot.active[#snapshot.active + 1] = view
+            end
+        end
+    end
+
     function scope._submit(self: any, _: boolean, body: any, ...: any): any
         if self.closed then
             error("nupp: the worker scope is closed", 2)
@@ -205,7 +244,16 @@ export function openscope(deadline: number?, observer: any): any
                 end
             end
         end
-        local task = setmetatable({raw = self.raw:fork(body, ...), owner = self, done = false, waiters = {}}, Task)
+        local task = setmetatable(
+            {
+                raw = self.raw:fork(body, ...),
+                owner = self,
+                done = false,
+                waiters = {},
+                times = self._inspectTimes and inspection.begin(true) or nil,
+            },
+            Task
+        )
         self.tasks[#self.tasks + 1] = task
         workerState.live[#workerState.live + 1] = task
         self.registered = self.registered + 1

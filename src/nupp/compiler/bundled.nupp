@@ -19,6 +19,11 @@ importing the first.
 ]]
 module nupp.compiler.bundled
 
+-- The directory depends only on the source name. A host can replace its
+-- debug hook between calls, so check the name before reusing the last path.
+local lastSource: string? = nil
+local lastDirectory = "."
+
 -- Guarded the way `os` is below. An embedded compiler host may omit `debug`; a
 -- build carrying declarations inside itself has no checkout path to discover.
 local function moduleDir(): string
@@ -28,7 +33,12 @@ local function moduleDir(): string
     end
     local source = hostDebug.getinfo(1, "S").source
 
-    return source:match("^@(.*)[/\\]") or "."
+    if source ~= lastSource then
+        lastDirectory = source:match("^@(.*)[/\\]") or "."
+        lastSource = source
+    end
+
+    return lastDirectory
 end
 
 -- Guarded like the reads around it. An embedded host may have no `io` or

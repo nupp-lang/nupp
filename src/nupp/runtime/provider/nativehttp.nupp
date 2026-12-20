@@ -409,10 +409,7 @@ record http.Body is io.Reader
         if chunk == nil then
             return nil, reason
         end
-        local input = span.fromstring(chunk)
-        for index = 1, #chunk do
-            destination[index] = input[index]
-        end
+        byteapi.copyStringToSpan(destination, chunk)
 
         return #chunk
     end
@@ -445,13 +442,10 @@ record http.Body is io.Reader
         if #chunk == 0 then
             return 0
         end
-        local input = span.fromstring(chunk)
-        local lease = require("nupp.io.internal.bytes").reserveAt(destination, at, wanted)
+        local lease = require("nupp.io.internal.bytes").reserveAt(destination, at, #chunk)
         do
             local output = lease:span()
-            for index = 1, #chunk do
-                output[index] = input[index]
-            end
+            byteapi.copyStringToSpan(output, chunk)
             own.drop(output)
         end
         lease:commit(#chunk)

@@ -52,6 +52,87 @@ local function put(h: heap.Heap*, t: uint64, key: uint64, value: uint64): uint64
     return 0ULL
 end
 
+local function failure(condition: boolean): uint64
+    if condition then
+        return 0ULL
+    end
+
+    return 1ULL
+end
+
+export function reserveKeepsEntries(): uint64
+    local a = arena.open(16777216ULL)
+    local failures: uint64 = 0ULL
+    @unsafe do
+        local h = heap.create(a)
+        local t = fresh(a, h)
+        local seq, entries = tables.capacityOf(t, false), tables.capacityOf(t, true)
+        failures = failures + failure(seq == 0ULL and entries == 0ULL)
+        failures = failures + failure(tables.reserve(h, t, 16ULL, 0ULL) == tables.OK)
+        seq, entries = tables.capacityOf(t, false), tables.capacityOf(t, true)
+        failures = failures + failure(seq == 16ULL and entries == 0ULL)
+        failures = failures + failure(tables.reserve(h, t, 0ULL, 4ULL) == tables.OK)
+        seq, entries = tables.capacityOf(t, false), tables.capacityOf(t, true)
+        failures = failures + failure(seq == 16ULL and entries == 4ULL)
+        failures = failures + failure(put(h, t, int(1ULL), int(31ULL)) == 0ULL)
+        failures = failures + failure(put(h, t, int(0ULL), int(40ULL)) == 0ULL)
+        failures = failures + failure(put(h, t, int(20000ULL), int(19ULL)) == 0ULL)
+        failures = failures + failure(put(h, t, int(0ULL), values.NIL) == 0ULL)
+        failures = failures + failure(put(h, t, int(22222ULL), int(55ULL)) == 0ULL)
+        failures = failures + failure(tables.reserve(h, t, 32ULL, 15ULL) == tables.OK)
+        seq, entries = tables.capacityOf(t, false), tables.capacityOf(t, true)
+        failures = failures + failure(seq == 32ULL and entries == 24ULL)
+        failures = failures + failure(tables.length(t) == 1ULL)
+        failures = failures + failure(tables.get(t, int(1ULL)) == int(31ULL))
+        failures = failures + failure(tables.get(t, int(0ULL)) == values.NIL)
+        failures = failures + failure(tables.get(t, int(20000ULL)) == int(19ULL))
+        failures = failures + failure(tables.get(t, int(22222ULL)) == int(55ULL))
+        failures = failures + failure(tables.nextKey(t, int(1ULL)) == int(20000ULL))
+        failures = failures + failure(tables.nextKey(t, int(20000ULL)) == int(22222ULL))
+        local body = native.pointer(t + heap.HEADER_BYTES) as heap.TableBody*
+        local priorArray, priorHash = body.arrayPtr, body.hashPtr
+        local priorDebt = h.debt
+        failures = failures + failure(tables.reserve(h, t, 8ULL, 12ULL) == tables.OK)
+        failures = failures + failure(body.arrayPtr == priorArray and body.hashPtr == priorHash)
+        failures = failures + failure(h.debt == priorDebt)
+        heap.destroy(h)
+    end
+
+    return failures
+end
+
+export function reserveRollsBack(): uint64
+    local a = arena.open(16777216ULL)
+    local failures: uint64 = 0ULL
+    @unsafe do
+        local h = heap.create(a)
+        local t = fresh(a, h)
+        failures = failures + failure(tables.reserve(h, t, 8ULL, 2ULL) == tables.OK)
+        failures = failures + failure(put(h, t, int(1ULL), int(31ULL)) == 0ULL)
+        failures = failures + failure(put(h, t, int(0ULL), int(40ULL)) == 0ULL)
+        local body = native.pointer(t + heap.HEADER_BYTES) as heap.TableBody*
+        local priorArray, priorHash = body.arrayPtr, body.hashPtr
+        local oversized: uint64 = 0xffffffffffffffffULL
+        failures = failures + failure(tables.reserve(h, t, 32ULL, oversized) == tables.INVALID_CAPACITY)
+        failures = failures + failure(body.arrayPtr == priorArray and body.hashPtr == priorHash)
+
+        -- The new array gets a separate mapping. The listed hash needs a
+        -- fresh pool in the fixed arena, where no bytes remain.
+        failures = failures + failure(arena.alloc(a, a.limit - a.cursor, 1ULL) ~= nil)
+        local priorBytes, priorDebt = h.liveBytes, h.debt
+        failures = failures + failure(tables.reserve(h, t, heap.POOLED_WORDS + 1ULL, 6ULL) == tables.NO_MEMORY)
+        failures = failures + failure(body.arrayPtr == priorArray and body.hashPtr == priorHash)
+        failures = failures + failure(h.liveBytes == priorBytes and h.debt > priorDebt)
+        local seq, entries = tables.capacityOf(t, false), tables.capacityOf(t, true)
+        failures = failures + failure(seq == 8ULL and entries == 2ULL)
+        failures = failures + failure(tables.get(t, int(1ULL)) == int(31ULL))
+        failures = failures + failure(tables.get(t, int(0ULL)) == int(40ULL))
+        heap.destroy(h)
+    end
+
+    return failures
+end
+
 -- Appends 1..count with value 2i, then reads them back. Answers the sum of
 -- the values plus a billion times the length; each refusal adds one.
 export function sequence(count: uint64): uint64

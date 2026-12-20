@@ -59,7 +59,8 @@ end
 -- none is recorded.
 
 --- The names shard `shard` of `shards` holds, in input order, from those
---- lines, and the summary line for stderr.
+--- lines, and the summary line for stderr. With "all", prefix each name
+--- with its shard number so one local worker can run the entire deal.
 function M.shard(lines, shard, shards, unit)
     local known, names = {}, {}
     for _, line in ipairs(lines) do
@@ -91,9 +92,14 @@ function M.shard(lines, shard, shards, unit)
     local where, loads = M.deal(items, shards)
     local mine = {}
     for _, name in ipairs(names) do
-        if where[name] == shard then
+        if shard == "all" then
+            mine[#mine + 1] = ("%d %s"):format(where[name], name)
+        elseif where[name] == shard then
             mine[#mine + 1] = name
         end
+    end
+    if shard == "all" then
+        return mine, ("dealt %d %ss into %d shards"):format(#names, unit, shards)
     end
     local summary = (
         "shard %d of %d: about %.0f of %.0f %s-seconds (%d/%d %ss measured)"
@@ -104,7 +110,10 @@ end
 
 if arg and arg[0] and arg[0]:match("deal%.lua$") then
     local shard, shards = tonumber(arg[1]), tonumber(arg[2])
-    if not shard or not shards or shards < 1 or shard < 1 or shard > shards then
+    if arg[1] == "all" then
+        shard = "all"
+    end
+    if not shards or shards < 1 or (shard ~= "all" and (not shard or shard < 1 or shard > shards)) then
         io.stderr:write("usage: nupp run tests/deal.lua SHARD SHARDS UNIT < LINES\n")
         os.exit(2)
     end

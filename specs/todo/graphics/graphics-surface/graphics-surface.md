@@ -68,7 +68,7 @@ The Tecs migration needs the device track before GG-7.
 - [ ] `graphics-transport-viability` Measure viability of native graphics command transport (**PHASE**)
   - [ ] `graphics-transport-prototypes` Build the direct candidate and the browser decoder (**PARALLEL**)
     - [ ] `graphics-native-measurement` Build the direct candidate and measure both
-      - [ ] `graphics-direct-prototype` Build the checked direct-call prototype
+      - [x] `graphics-direct-prototype` Build the checked direct-call prototype
         - Each encoder and pass method of the prototype is a checked `cdef` call to wgpu-native with its generation check written in Nupp, and the prototype adds no C shim.
         - It replays both fixtures on the same offscreen target, and its readback hash equals the packet replayer's for each fixture.
         - A test shows it refuses a stale handle.
@@ -77,7 +77,7 @@ The Tecs migration needs the device track before GG-7.
         - It records raw timing samples, and each sample names the execution tier of the Nupp side and the call mechanism of its C calls.
         - Its README names where the Tecs control run lives (the Tecs repository, commit and command) and the record format the control writes, and the harness reads a control record in that format.
         - A control record captured from the Tecs run at the fixture commit is stored under `bench/graphics-transport/` with its per-frame C crossings, allocations and queue submissions, and the harness output reports it beside both candidates.
-    - [ ] `graphics-browser-packet` Decode the captured packet in JavaScript
+    - [x] `graphics-browser-packet` Decode the captured packet in JavaScript
       - A JavaScript decoder is fed the packet file that `graphics-packet-prototype` captured, and a test shows it decodes every record of the fixture frame.
       - A test shows it rejects a malformed record and an unknown format version with a decode error that names the record.
       - The decoder's test file states in its header comment that it checks format conformance and not browser viability, and it runs under Node with no browser and no GPU.

@@ -217,6 +217,23 @@ local ENTRIES: {any} = {
         docs = "docs/learn/projects/builtins.md#stripping-a-builtin",
     },
     {
+        code = "NUPP0007",
+        summary = "A dependency names no usable project",
+        rule = "A dependency with kind \"project\" names a directory relative to its manifest. "
+        .. "That directory must hold a usable `nupp.lua`. When the dependency manifest is present but invalid, "
+        .. "the diagnostic also gives its validation error.",
+        related = {"NUPP0002", "NUPP0008"},
+        docs = "docs/reference/diagnostics.md#failures-outside-source",
+    },
+    {
+        code = "NUPP0008",
+        summary = "Project dependencies form a cycle",
+        rule = "A project must finish before the projects that depend on it. "
+        .. "A dependency cycle leaves no project that can start first. Remove one of the edges in the named cycle.",
+        related = {"NUPP0007"},
+        docs = "docs/reference/diagnostics.md#failures-outside-source",
+    },
+    {
         code = "NUPP1002",
         summary = "A required token is missing",
         rule = "A construct was opened and not closed. The position reported is "
@@ -401,6 +418,17 @@ local ENTRIES: {any} = {
         right = "local type Count = integer\nlocal count: Count = 1\nreturn count\n",
         related = {"NUPP2105", "NUPP2120"},
         docs = "docs/reference/diagnostics.md#nupp2101",
+    },
+    {
+        code = "NUPP2103",
+        summary = "A module belongs to an undeclared project dependency",
+        rule = "A project can import modules it owns and modules from its direct project dependencies. "
+        .. "A project reached through another dependency must be declared directly before its modules can be imported. "
+        .. "Add it to the importing project's dependencies with a path relative to its nupp.lua.",
+        wrong = "-- The client declares schema, and schema declares model.\nlocal shape = require(\"model.shape\")\n",
+        right = "-- Add model = {kind = \"project\", path = \"../model\"} to the client's dependencies.\nlocal shape = require(\"model.shape\")\n",
+        related = {"NUPP0007", "NUPP0008", "NUPP2144"},
+        docs = "docs/reference/diagnostics.md#nupp2103",
     },
     {
         code = "NUPP2106",

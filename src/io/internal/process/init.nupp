@@ -28,7 +28,7 @@ local target = require("nupp.runtime.target")
 
 const byteio = require("nupp.io")
 const {type Reader as Reader2} = require("nupp.io")
-const {type Buffer} = require("nupp.io.internal.bytes")
+const {type Buffer, copyStringToSpan} = require("nupp.io.internal.bytes")
 const {type Writer as Writer2} = require("nupp.io")
 
 local suspension = require("nupp.suspension")
@@ -154,6 +154,8 @@ export record Reader is byteio.Reader
     --- @raises string when the provider returns an invalid result
     @private takeNow: function(self: Reader, wanted: integer): (string?, boolean)
 
+    @private pollUntil: function(borrows self: Reader, wanted: integer, timeoutms: integer): (string?, boolean)
+
     --- Whether the far end has finished and every byte it sent has been taken,
     --- or this end has been closed. A read returns empty exactly when this is
     --- true.
@@ -199,28 +201,7 @@ export record Reader is byteio.Reader
             error("nupp: process poll timeout must be 0 through 2147483647 milliseconds", 2)
         end
 
-        local chunk: string? = nil
-        local ended = false
-        await(
-            self.owner,
-            "process stream read",
-            function(): boolean
-                local got, over = self:takeNow(wanted)
-                chunk = got
-                ended = over
-
-                return got ~= nil or over
-            end,
-            function(): shared.Interest
-                -- This stream, and the child: end of stream is something the child's
-                -- ending produces, so a reader that only asked about the pipe could
-                -- sleep through the very event that answers it.
-                return shared.Interest(child = self.owner.handle, read = {self.handle}, write = {})
-            end,
-            self.owner.backend:now() + timeoutms
-        )
-
-        return chunk, ended
+        return self:pollUntil(wanted, timeoutms)
     end
 
     --- Reads up to `count` bytes, suspending until some arrive. Returns empty
@@ -262,10 +243,7 @@ export record Reader is byteio.Reader
             if chunk == nil then
                 return nil, reason
             end
-            local input = span.fromstring(chunk)
-            for index = 1, #chunk do
-                destination[index] = input[index]
-            end
+            copyStringToSpan(destination, chunk)
             return #chunk
         end
         if self.eof then
@@ -571,6 +549,30 @@ require("nupp.io.internal.bytes").readercompat(Reader as table)
 function Reader.unread(self: Reader, bytes: string): nil
     self.pending = bytes .. self.pending
     self.eof = false
+end
+
+-- Only a timed poll creates the two cells captured by the readiness callback.
+function Reader.pollUntil(borrows self: Reader, wanted: integer, timeoutms: integer): (string?, boolean)
+    local chunk: string? = nil
+    local ended = false
+    await(
+        self.owner,
+        "process stream read",
+        function(): boolean
+            local got, over = self:takeNow(wanted)
+            chunk = got
+            ended = over
+
+            return got ~= nil or over
+        end,
+        function(): shared.Interest
+            -- The child ending can wake a read even if the pipe has no data.
+            return shared.Interest(child = self.owner.handle, read = {self.handle}, write = {})
+        end,
+        self.owner.backend:now() + timeoutms
+    )
+
+    return chunk, ended
 end
 
 function Reader.takeNow(self: Reader, wanted: integer): (string?, boolean)

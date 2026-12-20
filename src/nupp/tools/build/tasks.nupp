@@ -242,9 +242,9 @@ export function describe(
     requested: string?,
     opts: {buildOnly: boolean?}?
 ): (Description?, string?, string?)
-    local config, err = manifest.load(root or ".")
+    local config, err, problem = manifest.load(root or ".")
     if not config then
-        return nil, err, "NUPP0002"
+        return nil, err, problem and problem.code or "NUPP0002"
     end
     local build = config.build
     if not build then
