@@ -1,0 +1,131 @@
+-- Checked interfaces published by projects for the members that depend on them.
+module nupp.tools.build.workspaceinterfaces
+
+const {type Header, type Inc} = require("nupp.compiler.project.incremental")
+const {type Value, openValue} = require("nupp.compiler.project.store")
+const interfaceimage = require("nupp.compiler.project.interfaceimage")
+const fs = require("nupp.compiler.fs")
+
+export type Module = {
+    path: string,
+    source: string,
+    fingerprint: string,
+    header: Header,
+    image: any
+}
+export type Snapshot = {[string]: Module}
+export type Context = {
+    visible: Snapshot,
+    publish: boolean
+}
+
+export function key(entry: Module?): string?
+    if entry ~= nil then
+        return "workspace\0" .. entry.path .. "\0" .. entry.fingerprint
+    end
+
+    return nil
+end
+
+export function open(root: string, outDir: string, compiler: string, configuration: string): Value
+    local stamp = table.concat(
+        {"workspace-interface/1", tostring(interfaceimage.SCHEMA), compiler, configuration},
+        "\0"
+    )
+
+    return openValue(fs.join(root, fs.join(outDir, "cache/interfaces.buf")), stamp)
+end
+
+--- Publishes only modules in this project's checked source set. The existing
+--- checked-state records establish freshness before the saved images are offered.
+export function publish(
+    store: Value,
+    inc: Inc,
+    records: {[string]: any},
+    order: {string},
+    paths: {[string]: string}
+): (Snapshot?, string?)
+    local previous: Snapshot = type(store.value) == "table" and store.value or {}
+    local snapshot: Snapshot = {}
+    local changed = false
+    for _, name in ipairs(order) do
+        local record = records[name]
+        local path = paths[name]
+        if path ~= nil and not record.external and not record.compilerRuntime then
+            local old = previous[name]
+            if old ~= nil
+                and old.path == path
+                and old.source == record.sourceHash
+                and old.fingerprint == record.interfaceHash
+            then
+                snapshot[name] = old
+            else
+                local header = inc.projectHeader(path)
+                if header == nil then
+                    return nil, "cannot read the checked header for " .. path
+                end
+                local semantic = inc.moduleSemantic(name, path)
+                semantic.path, semantic.source, semantic.diags = path, nil, {}
+                local image, problem = interfaceimage.encode({[name] = semantic})
+                if image == nil then
+                    return nil, "cannot publish the checked interface for " .. name .. ": " .. tostring(problem)
+                end
+                snapshot[
+                    name
+                ] = {
+                    path = path,
+                    source = record.sourceHash,
+                    fingerprint = record.interfaceHash,
+                    header = header,
+                    image = image,
+                }
+                changed = true
+            end
+        end
+    end
+    for name in pairs(previous) do
+        if snapshot[name] == nil then
+            changed = true
+            break
+        end
+    end
+    if changed or store.value == nil then
+        store.set(snapshot)
+        store.save()
+    end
+
+    return snapshot
+end
+
+--- Unpacks interfaces into the importing project's nominal arena and hooks
+--- them into the existing imported-module queries.
+export function attach(inc: Inc, entries: Snapshot): (boolean?, string?)
+    local names: {string} = {}
+    for name in pairs(entries) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    local semantic: {[string]: any} = {}
+    local headers: {Header} = {}
+    local localModules = inc.projectIndex().modules or {}
+    for _, name in ipairs(names) do
+        local entry = assert(entries[name])
+        local localPath = localModules[name]
+        if localPath ~= nil and localPath ~= entry.path then
+            return nil, ("module %q is defined in %s and %s"):format(name, localPath, entry.path)
+        end
+        local decoded, problem = interfaceimage.decode(entry.image, {
+            nominals = inc.env.projectNominals,
+            carried = inc.env.carriedDeclaration,
+        })
+        if decoded == nil or decoded[name] == nil then
+            return nil, "cannot import the checked interface for " .. name .. ": " .. tostring(problem)
+        end
+        decoded[name].path, decoded[name].workspacePath = entry.path, entry.path
+        semantic[name] = decoded[name]
+        headers[#headers + 1] = entry.header
+    end
+    inc.importModules(semantic, headers)
+
+    return true
+end

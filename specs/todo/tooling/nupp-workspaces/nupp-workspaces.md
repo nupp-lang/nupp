@@ -449,7 +449,7 @@ graph TD
           support for them. Its message directs the reader to the native seed
           pin and preserves the seed compiler's diagnostic.
       - [ ] `workspaces-interface-check` Check dependents against the interface
-        - [ ] `workspaces-interface-store` Store dependency interfaces
+        - [x] `workspaces-interface-store` Store dependency interfaces
           - Checking `a` checks `b` and `c` once each. The `b` and `c`
             sources are not compiled as `a`'s modules, and a second run with
             no edits rechecks nothing.

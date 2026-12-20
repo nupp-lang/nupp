@@ -15,6 +15,12 @@ local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntime
 
 local M = {}
 
+local function writeWorkspaceFile(path, content)
+    local file = assert(io.open(path, "wb"))
+    assert(file:write(content))
+    assert(file:close())
+end
+
 local function withProjects(manifests, body)
     local directory = assert(os.mktempdir("nupp-project-graph-"))
     local root = directory:tostring()
@@ -22,9 +28,7 @@ local function withProjects(manifests, body)
         for name, content in pairs(manifests) do
             local path = fs.join(root, name)
             assert(os.mkdir(path))
-            local file = assert(io.open(fs.join(path, "nupp.lua"), "wb"))
-            assert(file:write(content))
-            assert(file:close())
+            writeWorkspaceFile(fs.join(path, "nupp.lua"), content)
         end
         body(root)
     end)
@@ -97,6 +101,79 @@ function M.projectDependencyErrorsNameTheDeclaringManifest()
             testAssert.eq(diagnostics[1].filename, problem.filename)
         end)
     end
+end
+
+function M.workspaceChecksReuseDependencyInterfaces()
+    withProjects(
+        {
+            a = [[return {name = "a", include = {"src"}, dependencies = {b = {kind = "project", path = "../b"}}}]],
+            b = [[return {name = "b", include = {"src"}, dependencies = {c = {kind = "project", path = "../c"}}}]],
+            c = [[return {name = "c", include = {"src"}}]],
+        },
+        function(root)
+            local a, b, c = fs.join(root, "a"), fs.join(root, "b"), fs.join(root, "c")
+            for _, directory in ipairs({a, b, c}) do
+                assert(os.mkdir(fs.join(directory, "src")))
+            end
+            writeWorkspaceFile(
+                fs.join(a, "src/a.nupp"),
+                [[
+module a
+local b = require("b")
+export function value(): integer
+    return b.value()
+end
+]]
+            )
+            writeWorkspaceFile(
+                fs.join(b, "src/b.nupp"),
+                [[
+module b
+local c = require("c")
+export function value(): integer
+    return c.value()
+end
+]]
+            )
+            local source = fs.join(c, "src/c.nupp")
+
+            local function revise(value, other)
+                writeWorkspaceFile(
+                    source,
+                    (
+                        [[
+module c
+local function private(): integer
+    return %d
+end
+export function value(): integer
+    return private()
+end
+%s
+]]
+                    ):format(value, other or "")
+                )
+            end
+
+            local function checked(compiled, reused)
+                local diagnostics, produced = {}, {}
+                local status = project.check(a, {diagnostics = diagnostics, produced = produced})
+                testAssert.eq(status, 0, diagnostics[1] and diagnostics[1].msg)
+                testAssert.eq(produced.timing.compiledModules, compiled)
+                testAssert.eq(produced.timing.reusedModules, reused)
+            end
+
+            revise(21)
+            checked(3, 0)
+            assert(fs.exists(fs.join(b, "build/cache/interfaces.buf")))
+            assert(fs.exists(fs.join(c, "build/cache/interfaces.buf")))
+            checked(0, 3)
+            revise(42)
+            checked(1, 2)
+            revise(42, "export function other(): integer return 1 end")
+            checked(2, 1)
+        end
+    )
 end
 
 -- base-passes: checks the repository manifest against the native core seed if it adopts
