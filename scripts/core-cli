@@ -99,13 +99,24 @@ lowering_fingerprint() {
         | tr '\n' '\0' | digest_files 2>&1) | digest_stdin
 }
 
+# Read a selection or format without starting a process. As with command
+# substitution, allow trailing newlines, but never ignore a second value.
+read_marker() {
+    marker=
+    IFS= read -r marker || [ -n "$marker" ] || return 1
+    while IFS= read -r extra || [ -n "$extra" ]; do
+        [ -z "$extra" ] || return 1
+    done
+}
+
 # The generation `current` selects; fails when there is none.
 selected() {
     [ -f "$CLI/current" ] || return 1
-    generation=$(cat "$CLI/current")
+    read_marker < "$CLI/current" || die "invalid core compiler selection in $CLI/current"
+    generation=$marker
     case "$generation" in "" | *[!0-9a-f]*) die "invalid core compiler selection in $CLI/current" ;; esac
     [ "${#generation}" -eq 64 ] || die "invalid core compiler selection in $CLI/current"
-    [ "$(cat "$CLI/$generation/format" 2>/dev/null)" = "$FORMAT" ] \
+    read_marker 2>/dev/null < "$CLI/$generation/format" && [ "$marker" = "$FORMAT" ] \
         || die "incomplete core compiler generation $CLI/$generation"
     printf '%s\n' "$CLI/$generation"
 }
@@ -730,8 +741,10 @@ case "${1:-}" in
         # command it runs (`nupp.runtime.chunkfiles`): one directory per
         # generation, since a chunk is the compiler's that compiled it, and
         # so never one a parent command on another generation named.
-        NUPP_CORE_CHUNK_CACHE="$CLI/chunks/$(basename "$package")"
-        mkdir -p "$NUPP_CORE_CHUNK_CACHE" 2>/dev/null || NUPP_CORE_CHUNK_CACHE=
+        NUPP_CORE_CHUNK_CACHE="$CLI/chunks/${package##*/}"
+        if [ ! -d "$NUPP_CORE_CHUNK_CACHE" ]; then
+            mkdir -p "$NUPP_CORE_CHUNK_CACHE" 2>/dev/null || NUPP_CORE_CHUNK_CACHE=
+        fi
         export NUPP_COMPILER_ROOT NUPP_CORE_RUNTIME NUPP_CORE_COMPILER NUPP_RUNTIME NUPP_CORE_CHUNK_CACHE
         exec "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null "$@"
         ;;
