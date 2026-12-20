@@ -1,0 +1,380 @@
+@!internal
+
+-- RFC 1951 block decoder. Input and output spans belong to one call; only
+-- partial codes and the 32 KiB history are kept between calls.
+module nupp.compression.deflate.inflate
+
+const contract = require("nupp.compression.contracts")
+const huffman = require("nupp.compression.deflate.huffman")
+const span = require("nupp.mem.span")
+
+const WINDOW = 32768
+const LENGTH_BASE: {
+    integer
+} = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258}
+const DISTANCE_BASE: {
+    integer
+} = {
+    1,
+    2,
+    3,
+    4,
+    5,
+    7,
+    9,
+    13,
+    17,
+    25,
+    33,
+    49,
+    65,
+    97,
+    129,
+    193,
+    257,
+    385,
+    513,
+    769,
+    1025,
+    1537,
+    2049,
+    3073,
+    4097,
+    6145,
+    8193,
+    12289,
+    16385,
+    24577
+}
+const LENGTH_ORDER: {integer} = {17, 18, 19, 1, 9, 8, 10, 7, 11, 6, 12, 5, 13, 4, 14, 3, 15, 2, 16}
+const NEED_INPUT = -1
+const INVALID_CODE = -2
+const CORRUPT = "compression decode failed: invalid or corrupt compressed data"
+
+export record Stream
+    window: integer = 32768
+    @private history: {integer}
+    @private position: integer = 0
+    @private available: integer = 0
+    @private buffer: integer = 0
+    @private bits: integer = 0
+    @private code: integer = 1
+    @private depth: integer = 0
+    @private final: boolean = false
+    @private phase: string = "block"
+    @private inputAt: integer = 1
+    @private outputAt: integer = 1
+    @private literals: huffman.Tree
+    @private distances: huffman.Tree
+    @private lengthTree: huffman.Tree? = nil
+    @private codeLengths: {integer} = {}
+    @private lengths: {integer} = {}
+    @private literalCount: integer = 0
+    @private distanceCount: integer = 0
+    @private lengthCount: integer = 0
+    @private lengthAt: integer = 0
+    @private repeatCode: integer = 0
+    @private remaining: integer = 0
+    @private distance: integer = 0
+    @private extra: integer = 0
+
+    @private take: function(self: Stream, borrows input: span.Span<uint8>, count: integer): integer
+    @private symbol: function(self: Stream, borrows input: span.Span<uint8>, tree: huffman.Tree): integer
+    @private setup: function(self: Stream, borrows input: span.Span<uint8>): integer
+    @private payload: function(
+        self: Stream,
+        borrows input: span.Span<uint8>,
+        exclusive output: span.ByteWriteSpan
+    ): integer
+    @private endBlock: function(self: Stream): nil
+    @private emit: function(self: Stream, exclusive output: span.ByteWriteSpan, byte: integer): nil
+
+    function read(
+        self,
+        borrows input: span.Span<uint8>,
+        first: integer,
+        exclusive output: span.ByteWriteSpan,
+        target: integer
+    ): (integer, integer, integer, string?)
+        self.inputAt, self.outputAt = first, target
+        while self.phase ~= "done" and self.outputAt <= #output do
+            local status = switch self.phase do
+                case "block", "storedHeader", "dynamicHeader", "codeLengths", "lengths", "repeat" -> self:setup(input)
+                else -> self:payload(input, output)
+            end
+            if status == INVALID_CODE then
+                return self.inputAt, self.outputAt, 0, CORRUPT
+            elseif status == NEED_INPUT then
+                break
+            end
+        end
+        local status: integer = contract.needinput
+        if self.phase == "done" then
+            status = contract.finished
+        elseif self.outputAt > #output then
+            status = contract.needoutput
+        end
+
+        return self.inputAt, self.outputAt, status
+    end
+end
+
+function Stream.take(self: Stream, borrows input: span.Span<uint8>, count: integer): integer
+    while self.bits < count do
+        if self.inputAt > #input then
+            return NEED_INPUT
+        end
+        self.buffer = self.buffer | ((input[self.inputAt] as integer) << self.bits)
+        self.bits = self.bits + 8
+        self.inputAt = self.inputAt + 1
+    end
+    local value = self.buffer & ((1 << count) - 1)
+    self.buffer = self.buffer >> count
+    self.bits = self.bits - count
+
+    return value
+end
+
+function Stream.symbol(self: Stream, borrows input: span.Span<uint8>, tree: huffman.Tree): integer
+    while self.depth < tree.width do
+        local bit = self:take(input, 1)
+        if bit == NEED_INPUT then
+            return bit
+        end
+        self.code = (self.code << 1) | bit
+        self.depth = self.depth + 1
+        local symbol = tree.codes[self.code]
+        if symbol ~= nil then
+            self.code, self.depth = 1, 0
+            return symbol
+        end
+    end
+
+    return INVALID_CODE
+end
+
+function Stream.endBlock(self: Stream): nil
+    self.phase = self.final and "done" or "block"
+end
+
+function Stream.emit(self: Stream, exclusive output: span.ByteWriteSpan, byte: integer): nil
+    output[self.outputAt] = byte
+    self.outputAt = self.outputAt + 1
+    self.history[self.position + 1] = byte
+    self.position = (self.position + 1) & (WINDOW - 1)
+    if self.available < self.window then
+        self.available = self.available + 1
+    end
+end
+
+function Stream.setup(self: Stream, borrows input: span.Span<uint8>): integer
+    return switch self.phase do
+        case "block" -> do
+            local header = self:take(input, 3)
+            if header < 0 then
+                return header
+            end
+            self.final = (header & 1) ~= 0
+            local kind = header >> 1
+            if kind == 0 then
+                self.bits, self.buffer = 0, 0
+                self.phase = "storedHeader"
+            elseif kind == 1 then
+                self.literals, self.distances = huffman.fixedliterals, huffman.fixeddistances
+                self.phase = "literal"
+            elseif kind == 2 then
+                self.phase = "dynamicHeader"
+            else
+                return INVALID_CODE
+            end
+            return 0
+        end
+        case "storedHeader" -> do
+            local header = self:take(input, 32)
+            if header < 0 then
+                return header
+            end
+            self.remaining = header & 65535
+            if (self.remaining ~ 65535) ~= (header >> 16) then
+                return INVALID_CODE
+            end
+            self.phase = "stored"
+            return 0
+        end
+        case "dynamicHeader" -> do
+            local header = self:take(input, 14)
+            if header < 0 then
+                return header
+            end
+            self.literalCount = (header & 31) + 257
+            self.distanceCount = ((header >> 5) & 31) + 1
+            self.lengthCount = (header >> 10) + 4
+            if self.literalCount > 286 or self.distanceCount > 30 then
+                return INVALID_CODE
+            end
+            self.codeLengths = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+            self.lengths, self.lengthAt = {}, 1
+            self.phase = "codeLengths"
+            return 0
+        end
+        case "codeLengths" -> do
+            while self.lengthAt <= self.lengthCount do
+                local length = self:take(input, 3)
+                if length < 0 then
+                    return length
+                end
+                self.codeLengths[LENGTH_ORDER[self.lengthAt]] = length
+                self.lengthAt = self.lengthAt + 1
+            end
+            local tree = huffman.build(self.codeLengths, false, false)
+            if tree == nil then
+                return INVALID_CODE
+            end
+            self.lengthTree = tree
+            self.phase = "lengths"
+            return 0
+        end
+        case "lengths" -> do
+            if #self.lengths == self.literalCount + self.distanceCount then
+                local lengths = self.lengths
+                local literalLengths: {integer} = {}
+                local distanceLengths: {integer} = {}
+                for i = 1, self.literalCount do
+                    literalLengths[i] = lengths[i]
+                end
+                for i = 1, self.distanceCount do
+                    distanceLengths[i] = lengths[self.literalCount + i]
+                end
+                if literalLengths[257] == 0 then
+                    return INVALID_CODE
+                end
+                local literals = huffman.build(literalLengths, true, false)
+                local distances = huffman.build(distanceLengths, true, true)
+                if literals == nil or distances == nil then
+                    return INVALID_CODE
+                end
+                self.literals, self.distances = literals, distances
+                self.phase = "literal"
+                return 0
+            end
+            local length = self:symbol(input, assert(self.lengthTree))
+            if length < 0 then
+                return length
+            elseif length <= 15 then
+                self.lengths[#self.lengths + 1] = length
+            else
+                self.repeatCode, self.phase = length, "repeat"
+            end
+            return 0
+        end
+        else -> do
+            local code = self.repeatCode
+            local at = #self.lengths
+            if code == 16 and at == 0 then
+                return INVALID_CODE
+            end
+            local bits = switch code do
+                case 16 -> 2
+                case 17 -> 3
+                else -> 7
+            end
+            local count = self:take(input, bits)
+            if count < 0 then
+                return count
+            end
+            count = count + (code == 18 and 11 or 3)
+            if at + count > self.literalCount + self.distanceCount then
+                return INVALID_CODE
+            end
+            local value = code == 16 and self.lengths[at] or 0
+            for i = at + 1, at + count do
+                self.lengths[i] = value
+            end
+            self.phase = "lengths"
+            return 0
+        end
+    end
+end
+
+function Stream.payload(self: Stream, borrows input: span.Span<uint8>, exclusive output: span.ByteWriteSpan): integer
+    return switch self.phase do
+        case "stored" -> do
+            while self.remaining > 0 and self.outputAt <= #output do
+                if self.inputAt > #input then
+                    return NEED_INPUT
+                end
+                self:emit(output, input[self.inputAt] as integer)
+                self.inputAt, self.remaining = self.inputAt + 1, self.remaining - 1
+            end
+            if self.remaining == 0 then
+                self:endBlock()
+            end
+            return 0
+        end
+        case "literal" -> do
+            local symbol = self:symbol(input, self.literals)
+            if symbol < 0 then
+                return symbol
+            elseif symbol < 256 then
+                self:emit(output, symbol)
+            elseif symbol == 256 then
+                self:endBlock()
+            elseif symbol > 285 then
+                return INVALID_CODE
+            else
+                self.remaining = LENGTH_BASE[symbol - 256]
+                self.extra = symbol >= 265 and symbol < 285 and ((symbol - 261) >> 2) or 0
+                self.phase = "lengthExtra"
+            end
+            return 0
+        end
+        case "lengthExtra" -> do
+            local offset = self:take(input, self.extra)
+            if offset < 0 then
+                return offset
+            end
+            self.remaining = self.remaining + offset
+            self.phase = "distance"
+            return 0
+        end
+        case "distance" -> do
+            local symbol = self:symbol(input, self.distances)
+            if symbol < 0 then
+                return symbol
+            elseif symbol > 29 then
+                return INVALID_CODE
+            end
+            self.distance = DISTANCE_BASE[symbol + 1]
+            self.extra = symbol >= 4 and ((symbol >> 1) - 1) or 0
+            self.phase = "distanceExtra"
+            return 0
+        end
+        case "distanceExtra" -> do
+            local offset = self:take(input, self.extra)
+            if offset < 0 then
+                return offset
+            end
+            self.distance = self.distance + offset
+            if self.distance > self.available then
+                return INVALID_CODE
+            end
+            self.phase = "match"
+            return 0
+        end
+        else -> do
+            while self.remaining > 0 and self.outputAt <= #output do
+                local from = (self.position - self.distance) & (WINDOW - 1)
+                self:emit(output, self.history[from + 1])
+                self.remaining = self.remaining - 1
+            end
+            if self.remaining == 0 then
+                self.phase = "literal"
+            end
+            return 0
+        end
+    end
+end
+
+export function create(): Stream
+    return Stream(history = {}, literals = huffman.fixedliterals, distances = huffman.fixeddistances)
+end
