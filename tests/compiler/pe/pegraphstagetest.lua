@@ -1059,6 +1059,39 @@ local function operations(g, name)
     return found
 end
 
+local function wrappingSum()
+    for _, w in ipairs(workloads()) do
+        if w.name == "wsum" then
+            return w
+        end
+    end
+    error("missing wrapping sum workload")
+end
+
+function M.test_x64_wrapping_sum_uses_byte_displacements()
+    local s = extended()
+    local g = composed(s, program(wrappingSum()), {machine = graphstage.X86_64, speculate = true})
+    local offsets = {}
+    for _, b in ipairs(g.blocks) do
+        local literals = {}
+        for at, op in ipairs(b.op) do
+            if op == "NativeConstant" then
+                literals[b.dst[at]] = tonumber(b.args[at][1])
+            elseif op == "NativeVLoad" then
+                local offset = assert(literals[b.args[at][2]])
+                test(offset >= -128 and offset <= 127, "each load uses a signed byte displacement")
+                offsets[offset] = true
+            end
+        end
+    end
+    for offset = -128, 112, 16 do
+        test(offsets[offset], "the round loads the vector at byte offset " .. offset)
+    end
+    local target = harness.target(s, "whole")
+    target.machine = graphstage.X86_64
+    test(#graphstage.emit(g, target).bytes > 0, "the selector accepts negative offsets")
+end
+
 --- A loop that sums an array of integers is compiled to a vector loop and
 --- the scalar loop for what is left (the `vectorize` pass), and sums as
 --- the interpreter does whatever the count: none, fewer words than one
@@ -1068,10 +1101,7 @@ function M.test_sums_of_an_array_are_vectorized()
         return
     end
     local s = extended()
-    local wsum
-    for _, w in ipairs(workloads()) do
-        wsum = w.name == "wsum" and w or wsum
-    end
+    local wsum = wrappingSum()
     local programs, counts = {}, {0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 100, harness.DATA_WORDS}
     for i, count in ipairs(counts) do
         local p = program(wsum)
