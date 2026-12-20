@@ -48,8 +48,11 @@ esac
                 for shard in shards:
                     subprocess.run(
                         ["bash", SCRIPTS / "run-suite-shard.sh", shard, "4", "1", "1", selection],
-                        cwd=root, env=dict(os.environ, TIMINGS="absent", FAIL=fail, INVALID_DEAL=invalid),
-                        check=True, capture_output=True,
+                        # Also exercise the Linux sampler on short and failing
+                        # shards. An orphan would keep the capture pipes open.
+                        cwd=root, env=dict(os.environ, GITHUB_ACTIONS="true", TIMINGS="absent",
+                                           FAIL=fail, INVALID_DEAL=invalid),
+                        check=True, capture_output=True, timeout=60,
                     )
                 self.assertEqual(len((root / "count").read_text().splitlines()), len(shards))
                 self.assertEqual(len((root / "deals").read_text().splitlines()), len(shards))

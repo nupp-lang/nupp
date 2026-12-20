@@ -105,7 +105,6 @@ sample_resources() {
     # A sample that cannot be taken is skipped; it never stops the shard.
     set +e +o pipefail
     local start=$SECONDS lowest=""
-    trap 'kill "$!" 2> /dev/null; exit 0' TERM
     while true; do
         local available total swaptotal swapfree disk largest
         available=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
@@ -121,16 +120,15 @@ sample_resources() {
         echo "resources +$((SECONDS - start))s: memory $available of $total MB available" \
             "(lowest $lowest), swap $((swaptotal - swapfree)) of $swaptotal MB used," \
             "disk $disk MB free; largest: $largest" >&2
-        # Waited on, so the kill on exit reaches the trap at once and ends
-        # the sleep too, rather than leaving it for the runner's cleanup.
-        sleep 30 &
-        wait $!
+        # The shard owns the only writer. A timeout takes another sample.
+        # EOF ends the sampler even if the shard exited during a sample.
+        read -r -t 30 || { [ "$?" -gt 128 ] || return 0; }
     done
 }
 if [ -n "${GITHUB_ACTIONS:-}" ] && [ "$(uname -s)" = Linux ]; then
-    sample_resources &
+    exec 9> >(sample_resources)
     sampler=$!
-    trap 'kill "$sampler" 2> /dev/null || true' EXIT
+    trap 'exec 9>&-; wait "$sampler" || true' EXIT
 fi
 workers=()
 if [ "$jobs" -gt 0 ]; then
