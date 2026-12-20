@@ -111,17 +111,22 @@ fi
 luajit .github/scripts/validate-ci-coverage.lua
 scripts/author-checks "$base"
 scripts/author-checks "$base" --only "Test strength,Diff coverage" --list-cases "$work/cases"
-if [[ -s "$work/cases" ]]; then
-    git worktree add --quiet --detach "$work/base" "$base"
-    trap 'git worktree remove --force "$work/base"; rm -rf "$work"' EXIT
+# Test new cases against the base on the same host as the hosted job.
+# Keep the candidate and the base compiler separate. The host can reuse
+# its toolchain and compiler caches while the other platforms run.
+strength() (
+    local base=$1 here=$PWD
+    [[ -s "$tmp/cases" ]] || exit 0
+    git worktree add --quiet --detach "$tmp/base" "$base"
+    trap 'git -C "$here" worktree remove --force "$tmp/base"' EXIT
     # A failed bootstrap must never count as a failing regression case.
-    (cd "$work/base"; ./bin/nupp --version && sh scripts/core-cli current) ||
-        unavailable "could not prepare the base compiler for test strength"
+    (cd "$tmp/base"; unset NUPP_CORE_AUTO_REBUILD; ./bin/nupp --version && sh scripts/core-cli current) ||
+        { echo "could not prepare the base compiler for test strength" >&2; exit 2; }
     git diff --name-only -z --diff-filter=ACMR "$base" "$candidate" -- tests |
-        tar -cf - --null -T - | tar -xf - -C "$work/base"
-    here=$PWD
-    (cd "$work/base"; NUPP_CORE_AUTO_REBUILD=0 "$here/scripts/test-strength" "$work/cases" 900)
-fi
+        tar -cf - --null -T - | tar -xf - -C "$tmp/base"
+    cd "$tmp/base"
+    NUPP_CORE_AUTO_REBUILD=0 "$here/scripts/test-strength" "$tmp/cases" 900
+)
 
 selected() { jq -e --arg name "$1" '.jobs[$name] == true' "$planfile" >/dev/null; }
 surface() { jq -e --arg name "$1" '.jobs.surfaces | index($name) != null' "$planfile" >/dev/null; }
@@ -244,6 +249,7 @@ worker() {
         fi
     fi
     export CI=true NUPP_CORE_SECOND_STAGE=1 NUPP_CI_PR_PROFILE=false
+    if [[ $target == aarch64-unknown-linux-gnu ]]; then strength "$base"; fi
     unset NUPP_CORE_AUTO_REBUILD
     if [[ "$target" != aarch64-apple-darwin ]] || surface packaging || surface bootstrap; then
         ./bin/nupp --version
@@ -298,7 +304,7 @@ worker() {
 
 planfile=$work/plan
 targets=()
-if selected linux-integration || selected fast-checks || selected docs-site || selected fixpoint || selected gpu-linux || selected proofs; then
+if [[ -s "$work/cases" ]] || selected linux-integration || selected fast-checks || selected docs-site || selected fixpoint || selected gpu-linux || selected proofs; then
     targets+=(aarch64-unknown-linux-gnu)
 fi
 if selected linux-integration; then targets+=(x86_64-unknown-linux-gnu); fi
@@ -312,7 +318,10 @@ for target in "${targets[@]}"; do
     {
         echo 'set -eu; tmp=$(mktemp -d); planfile=$tmp/plan'
         echo "trap 'rm -rf \"\$tmp\"' EXIT"
-        declare -f selected surface win64_tier matrix backend worker
+        declare -f selected surface strength win64_tier matrix backend worker
+        if [[ "$target" == aarch64-unknown-linux-gnu && -s "$work/cases" ]]; then
+            printf 'printf "%%s\\n" %q > "$tmp/cases"\n' "$(cat "$work/cases")"
+        fi
         printf "cat > \"\$planfile\" <<'PLAN'\n"
         cat "$planfile"
         echo PLAN

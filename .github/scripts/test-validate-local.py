@@ -162,29 +162,29 @@ class LocalValidation(unittest.TestCase):
         self.env["PATH"] = str(tools) + os.pathsep + self.env["PATH"]
         return tools / "nupp-validation-host"
 
+    def install(self, name, command):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\nset -eu\n" + command + "\n")
+        path.chmod(0o755)
+
     def test_windows_worker_runs_the_win64_cases(self):
         host = self.prepare_host()
         # Record child arguments outside the tracked files. The worker verifies
         # both commits and the clean Git tree even in this fixture.
-        def install(name, command):
-            path = self.root / name
-            path.parent.mkdir(exist_ok=True, parents=True)
-            path.write_text("#!/bin/sh\n" + command + "\n")
-            path.chmod(0o755)
-
-        install("scripts/nupp-validation-host", r'''case "$1" in
+        self.install("scripts/nupp-validation-host", r'''case "$1" in
     *-pc-windows-*) export MOCK_TARGET="$1"; bash ;;
     *) cat >/dev/null; echo "validated $1 $3" ;;
 esac''')
-        install("scripts/stage0-runtime", 'echo "$MOCK_TARGET"')
-        install("scripts/cygpath", 'echo "$2"')
-        install("scripts/toolchain", 'echo "/unused"')
-        install("scripts/core-bridge", 'echo "bridge $*" >> "$CALLS"; echo "/bridge"')
-        install("scripts/native-libraries", 'echo "/ffi"')
-        install("bin/nupp", 'echo "$* bridge=${NUPP_CORE_BRIDGE:-}" >> "$CALLS"')
+        self.install("scripts/stage0-runtime", 'echo "$MOCK_TARGET"')
+        self.install("scripts/cygpath", 'echo "$2"')
+        self.install("scripts/toolchain", 'echo "/unused"')
+        self.install("scripts/core-bridge", 'echo "bridge $*" >> "$CALLS"; echo "/bridge"')
+        self.install("scripts/native-libraries", 'echo "/ffi"')
+        self.install("bin/nupp", 'echo "$* bridge=${NUPP_CORE_BRIDGE:-}" >> "$CALLS"')
         for name in ("scripts/core-cli", ".github/scripts/run-suite-shard.sh",
                      ".github/scripts/test-gpu-conformance-windows.sh", "scripts/setup-win64"):
-            install(name, ":")
+            self.install(name, ":")
         candidate = self.commit(".ci-corpus/teal/tl.lua", "tests/compiler/pe/petieruptest.lua")
         calls = self.root / ".git" / "calls"
         self.env.update(CALLS=str(calls), NUPP_LOCAL_WIN64_SETUP=str(host.parent / "setup-win64"))
@@ -199,6 +199,51 @@ esac''')
         self.assertEqual(sum(line.startswith("bridge ") for line in commands.splitlines()), 2 if arm else 1)
         tier = next(line for line in commands.splitlines() if "--case=petieruptest/" in line)
         self.assertIn("bridge=/bridge/nupp-core.exe", tier)
+
+    def test_linux_checks_new_cases_on_the_base_and_rejects_a_failed_bootstrap(self):
+        self.prepare_host()
+        self.install("bin/nupp", '''
+if [ "$1" = --version ] && [ "$(git rev-parse HEAD)" = "$EXPECTED" ]; then
+    test "$BROKEN" = no
+fi''')
+        self.install("scripts/core-cli", 'test "$1" = current')
+        self.install("scripts/nupp-validation-host", '''
+if [ "$1" != aarch64-unknown-linux-gnu ]; then
+    cat >/dev/null
+    echo "validated $1 $3"
+    exit 0
+fi
+export EXPECTED="$2"
+bash''')
+        self.install("scripts/stage0-runtime", 'echo aarch64-unknown-linux-gnu')
+        self.install("scripts/author-checks", '''
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = --list-cases ]; then
+        printf '%s\\n' example/first example/second > "$2"
+        exit 0
+    fi
+    shift
+done''')
+        self.install("scripts/test-strength", '''
+test "$(git rev-parse HEAD)" = "$EXPECTED"
+test "$(cat 'tests/new case.lua')" = fixture
+test "$NUPP_CORE_AUTO_REBUILD" = 0
+cat "$1" > "$CALLS"''')
+        self.install("scripts/core-bridge", ":")
+        self.install("scripts/toolchain", "echo /unused")
+        self.install(".github/scripts/run-suite-shard.sh", ":")
+        self.base = self.commit(".ci-corpus/teal/tl.lua")
+        candidate = self.commit("tests/new case.lua")
+        calls = self.root / ".git" / "calls"
+        self.env.update(CALLS=str(calls))
+        for broken, code in (("yes", 2), ("no", 0)):
+            result = subprocess.run([VALIDATE, self.base, candidate], cwd=self.root,
+                                    env=dict(self.env, BROKEN=broken), text=True, capture_output=True)
+            self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+            self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree "), 1)
+            if code:
+                self.assertFalse(calls.exists())
+        self.assertEqual(calls.read_text(), "example/first\nexample/second\n")
 
     def test_host_must_finish_the_worker(self):
         host = self.prepare_host()
