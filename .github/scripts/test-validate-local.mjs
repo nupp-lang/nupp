@@ -314,14 +314,18 @@ test('a successful host must finish its worker', t => {
 });
 
 test('only a cold Linux compiler can satisfy a selected fixpoint during bootstrap', t => {
-    const {env, install, commit, run, read, write} = host(t);
+    const {env, install, commit, run, read, write, file, git} = host(t);
     install('scripts/nupp-validation-host', `case "$1" in
     aarch64-unknown-linux-gnu) bash ;;
     *) cat >/dev/null; echo "validated $1 $3" ;;
 esac`);
     install('scripts/stage0-runtime', 'echo aarch64-unknown-linux-gnu');
     install('scripts/core-cli', 'test "$1" = current && test "$WARM" = yes');
-    install('scripts/local-bootstrap-fixpoint', 'echo combined >> "$CALLS"; exit "$RESULT"');
+    write('.git/info/exclude', '.nupp/\n');
+    install('scripts/local-bootstrap-fixpoint', `echo combined >> "$CALLS"
+mkdir -p .nupp/core-cli
+echo selected > .nupp/core-cli/current
+exit "$RESULT"`);
     install('bin/nupp', 'case "$1" in --version|fmt|fixpoint) echo "$1" >> "$CALLS" ;; esac');
     write('tests/tools/packaging/pages-current.test.mjs');
     write('.ci-corpus/teal/tl.lua', 'corpus');
@@ -338,6 +342,7 @@ esac`);
         write('.git/calls');
         run(validator, [base, candidate], status, {RESULT: String(result)});
         assert.equal(read('.git/calls'), expected);
+        assert.equal(existsSync(file('.nupp/core-cli/current')), false);
     }
     check(head, 2, 2, 'combined\n');
     check(head, 1, 1, 'combined\n');
@@ -345,6 +350,20 @@ esac`);
     env.WARM = 'yes';
     check(head, 0, 0, '--version\nfmt\nfixpoint\n');
     env.WARM = 'no';
+    const key = 'a'.repeat(64);
+    write('.nupp/core-cli/current', key);
+    write('.nupp/core-cli/' + key + '/source', '\n');
+    const interrupted = run(validator, [base, head], 2);
+    assert.match(interrupted.stdout, /Unverified Linux compiler selection/);
+    assert.equal(read('.nupp/core-cli/current'), key);
+    rmSync(file('.nupp/core-cli/current'));
+    write('.nupp/core-cli/stamp', 'older');
+    check(head, 0, 2, '--version\n');
+    assert.equal(read('.nupp/core-cli/stamp'), 'older');
+    rmSync(file('.nupp/core-cli/stamp'));
+    const bridge = commit('scripts/core-bridge');
+    check(bridge, 0, 2, '--version\n');
+    git('checkout', head, '--', 'scripts/core-bridge');
     const changed = commit('scripts/local-bootstrap-fixpoint');
     check(changed, 0, 2, '--version\n');
 });

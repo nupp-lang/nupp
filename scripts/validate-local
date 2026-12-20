@@ -269,6 +269,12 @@ backend() {
 cold_fixpoint() {
     [[ ${NUPP_LOCAL_BOOTSTRAP_FIXPOINT:-0} == 1 && $target == aarch64-unknown-linux-gnu ]] || return 1
     selected fixpoint || return 1
+    surface bootstrap && return 1
+    # An install without a fingerprint must never replace a prior selection.
+    local path
+    for path in .nupp/core-cli/{current,stamp,builder}; do
+        [[ ! -e $path && ! -L $path ]] || return 1
+    done
     git diff --quiet "$base" "$candidate" -- nupp.lua scripts/core-cli scripts/core-self-build \
         scripts/toolchain scripts/toolchain.pins scripts/local-bootstrap-fixpoint \
         src/nupp/tools/{cli,vm}/fixpoint.nupp || return 1
@@ -292,10 +298,27 @@ worker() {
         fi
     fi
     export CI=true NUPP_CORE_SECOND_STAGE=1 NUPP_CI_PR_PROFILE=false
-    if [[ $target == aarch64-unknown-linux-gnu ]]; then strength "$base"; fi
+    if [[ $target == aarch64-unknown-linux-gnu ]]; then
+        # A killed worker may have left a manually installed pair. It
+        # cannot prove what sources it came from, even in a clean checkout.
+        if [[ -f .nupp/core-cli/current ]]; then
+            local key
+            key=$(cat .nupp/core-cli/current)
+            [[ $key =~ ^[0-9a-f]{64}$ && -s .nupp/core-cli/$key/source ]] &&
+                grep -q '[^[:space:]]' ".nupp/core-cli/$key/source" || {
+                echo 'Unverified Linux compiler selection. Use a fresh checkout.' >&2
+                exit 2
+            }
+        fi
+        strength "$base"
+    fi
     unset NUPP_CORE_AUTO_REBUILD
     local verified=false
     if cold_fixpoint; then
+        # Only this worker owns the newly selected pair. Clear its pointer
+        # on every exit, including a failure after the driver installs it.
+        selector=$PWD/.nupp/core-cli/current
+        trap 'rm -f "$selector"; rm -rf "$tmp"' EXIT
         compiler_slot bash "$tmp/bootstrap"
         verified=true
         export NUPP_CORE_AUTO_REBUILD=0
