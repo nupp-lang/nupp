@@ -1,0 +1,255 @@
+module nupp.core.x64publication
+
+-- Queue a checked guest's back edge through the bridge. Enter the sealed
+-- code from the same packet harness the interpreter uses, then resume a
+-- parked run with the register window the compiled code left.
+local guestbuild = require("nupp.core.guestbuild")
+
+local graphstage = require("nupp.compiler.pe.graphstage")
+local x64 = require("nupp.compiler.s0.x64")
+local tierup = require("nupp.compiler.pe.tierup")
+local layout = require("nupp.compiler.targetlayout")
+
+cdef function ffi_get_default_abi(): uint32 from"@/lib/libnuppffi"
+cdef function ffi_prep_cif(
+    cif: uint64,
+    abi: uint32,
+    count: uint32,
+    result: uint64,
+    arguments: uint64
+): int32 from"@/lib/libnuppffi"
+cdef function ffi_call(cif: uint64, entry: uint64, result: uint64, arguments: uint64) from"@/lib/libnuppffi"
+
+cdef function nupp_core_code(operation: uint64, code: uint64, bytes: uint64): uint64
+
+const MAP: uint64 = 0ULL
+const PROTECT: uint64 = 1ULL
+const FLUSH: uint64 = 2ULL
+const FREE: uint64 = 3ULL
+const REQUEST: uint64 = 4ULL
+const FORGET: uint64 = 6ULL
+const LOAD: uint64 = 7ULL
+const STORE32: uint64 = 8ULL
+const STORE64: uint64 = 9ULL
+
+const WORKSPACE_BYTES: uint64 = 4096ULL
+const RECORD_BYTES: uint64 = 64ULL
+const BYTECODE_AT: uint64 = 128ULL
+const CONTEXT_AT: uint64 = 256ULL
+const DISPATCH_AT: uint64 = 512ULL
+const PACKET_AT: uint64 = 1024ULL
+const ARGS_AT: uint64 = 1200ULL
+const OUTPUT_AT: uint64 = 1400ULL
+const BASELINE_AT: uint64 = 1600ULL
+const PACKET_SCRATCH: uint64 = 40ULL
+const PACKET_INPUT: uint64 = 72ULL
+const CALL_AT: uint64 = 2000ULL
+const TYPE_AT: uint64 = 2064ULL
+const TYPES_AT: uint64 = 2096ULL
+const PARAMETERS_AT: uint64 = 2112ULL
+const VALUES_AT: uint64 = 2128ULL
+const RETURN_AT: uint64 = 2144ULL
+const FFI_TYPE_UINT64: uint64 = 11ULL
+-- The packet adapter keeps the harness output in R14. Its last ordinary
+-- output word is the parked instruction, so the entry jump uses the next.
+const ENTERED: uint64 = 136ULL
+const OUTPUT_REGISTER = 14
+const JUMP_REGISTER = 11
+const TRUE: integer = 0x7ffb000000000000
+
+local function store(address: uint64, value: uint64): nil
+    assert(nupp_core_code(STORE64, address, value) == 1ULL, "could not write the probe")
+end
+
+local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
+package.path = root .. "/tests/?.lua;" .. package.path
+local harness = dofile(root .. "/tests/compiler/pe/codeharness.lua")
+local state = harness.built()
+local fixture = guestbuild.declareProgram("tests/compiler/pe/publish/nupp/core/x64publicationloop")
+local functions = guestbuild.program(fixture).functions
+assert(#functions == 2, "the fixture must have exactly one loop body")
+local input: string = functions[2].code
+local instructions = #input // graphstage.INSTRUCTION_BYTES
+local branches: {[integer]: boolean} = {}
+for _, branch in ipairs({"Jmp", "JmpIf", "JmpIfNot"}) do
+    branches[harness.opcode(branch)] = true
+end
+local header: integer? = nil
+for at = 0, instructions - 1 do
+    if tierup.lastBackEdge(input, instructions, at, branches) ~= nil then
+        header = at
+        break
+    end
+end
+local start = assert(header, "the checked guest must have a back edge")
+local headByte = start * graphstage.INSTRUCTION_BYTES + 1
+assert(input:byte(headByte) == harness.opcode("Not"), "the loop header must toggle a slot")
+local loopRegister = input:byte(headByte + 1) as integer
+assert(loopRegister < 8 and loopRegister == input:byte(headByte + 2), "the loop must toggle a harness register")
+local mark = x64.moveImmediate(
+    JUMP_REGISTER,
+    1
+) .. x64.memory(64, "\x89", JUMP_REGISTER, OUTPUT_REGISTER, ENTERED as integer)
+-- Reserve the full width of movabs here. The bridge chooses the address only
+-- after it takes the request, so the entry is filled before sealing it.
+local link = mark .. "\x49\xbb" .. string.rep("\0", 8) .. x64.registers(32, "\xff", 4, JUMP_REGISTER)
+local wrapper: string, offsets: any = harness.imageX64(state, {entry = start, code = {bytes = link, calls = {}}}, input)
+local baseline: string = harness.imageX64(state, nil, input)
+local symbols: {[string]: integer} = offsets.symbols
+local heights: {[string]: integer} = {}
+for name in pairs(symbols) do
+    heights[name] = 0
+end
+local fields = state.constants["nupp.runtime.core.tiering"]
+local record = {
+    pc = fields.RECORD_PC.value,
+    code = fields.RECORD_CODE.value,
+    count = fields.RECORD_COUNT.value,
+    context = fields.RECORD_CONTEXT.value,
+    answer = fields.RECORD_ANSWER.value,
+    answerBytes = fields.RECORD_ANSWER_BYTES.value
+}
+local kit: any = {
+    graphs = state.graphs,
+    options = {},
+    branches = branches,
+    dispatch = state.dispatch,
+    templates = state.templates,
+    record = record,
+    anchor = {opcode = 0, offset = offsets.halt},
+    symbols = symbols,
+    heights = heights,
+    extent = 4096,
+    refused = 1,
+    machine = graphstage.X86_64,
+    windows = layout.hostKey() == "x86_64-pc-windows-msvc"
+}
+local made, reason = tierup.compile(kit, input, instructions, start)
+assert(made ~= nil, reason)
+assert(#made.code.calls > 0, "the checked loop must retain a runtime call")
+local arena = nupp_core_code(MAP, 0ULL, WORKSPACE_BYTES)
+assert(arena ~= 0ULL, "probe mapping refused")
+local codeAt = arena + BYTECODE_AT
+local context = arena + CONTEXT_AT
+local dispatch = arena + DISPATCH_AT
+local runtime = nupp_core_code(MAP, 0ULL, #wrapper as uint64)
+local reference = nupp_core_code(MAP, 0ULL, #baseline as uint64)
+assert(runtime ~= 0ULL and reference ~= 0ULL)
+
+local function codeWords(bytes: string): {integer}
+    return harness.unwords(bytes .. string.rep("\0", -#bytes % 8))
+end
+
+local function writeCode(address: uint64, bytes: string): nil
+    for index, word in ipairs(codeWords(bytes)) do
+        store(address + (((index - 1) * 8) as uint64), word as uint64)
+    end
+end
+
+local function seal(address: uint64, bytes: uint64): nil
+    assert(nupp_core_code(PROTECT, address, bytes) == 1ULL, "could not seal the code")
+    assert(nupp_core_code(FLUSH, address, bytes) == 1ULL, "could not flush the code")
+end
+
+store(arena + (record.pc as uint64), codeAt + ((start * graphstage.INSTRUCTION_BYTES) as uint64))
+store(arena + (record.code as uint64), codeAt)
+store(arena + (record.count as uint64), instructions as uint64)
+store(arena + (record.context as uint64), context)
+store(context + (state.dispatch as uint64), dispatch)
+store(dispatch, runtime + (offsets.halt as uint64))
+for index, word in ipairs(harness.unwords(input)) do
+    store(codeAt + (((index - 1) * 8) as uint64), word as uint64)
+end
+assert(nupp_core_code(REQUEST, arena, RECORD_BYTES) == 1ULL)
+local compiler = tierup.open(kit)
+assert(tierup.poll(compiler) == 1)
+assert(compiler.compiled == 1, compiler.refusals[1])
+local address = nupp_core_code(LOAD, arena + (record.answer as uint64), 0ULL)
+local capacity = nupp_core_code(LOAD, arena + (record.answerBytes as uint64), 0ULL)
+assert(address > 1ULL and capacity >= #made.code.bytes as uint64)
+local bound: {[string]: integer} = {}
+for name, offset in pairs(symbols) do
+    bound[name] = (runtime as integer) + offset
+end
+local expected = graphstage.placeX64(made.code, address as integer, bound)
+for index, word in ipairs(codeWords(expected)) do
+    local offset = ((index - 1) * 8) as uint64
+    assert(nupp_core_code(LOAD, address + offset, 0ULL) == word as uint64, "published bytes differ")
+end
+seal(address, capacity)
+assert(nupp_core_code(STORE32, address, 0ULL) == 0ULL, "code remained writable")
+local immediateAt = (offsets.entry as integer) + #mark + 2
+local immediate = x64.littleEndian(address as integer, 8)
+wrapper = wrapper:sub(1, immediateAt) .. immediate .. wrapper:sub(immediateAt + #immediate + 1)
+writeCode(runtime, wrapper)
+writeCode(reference, baseline)
+seal(runtime, #wrapper as uint64)
+seal(reference, #baseline as uint64)
+
+local packet = arena + PACKET_AT
+local arguments = arena + ARGS_AT
+local cif, typeWord, types = arena + CALL_AT, arena + TYPE_AT, arena + TYPES_AT
+local parameters, values, result = arena + PARAMETERS_AT, arena + VALUES_AT, arena + RETURN_AT
+-- libffi's uint64 type records its byte size, then uint16 alignment and kind.
+store(typeWord, 8ULL)
+store(typeWord + 8ULL, (FFI_TYPE_UINT64 << 16ULL) | 8ULL)
+store(types, typeWord)
+store(types + 8ULL, typeWord)
+store(parameters, values)
+store(parameters + 8ULL, values + 8ULL)
+store(values, packet)
+assert(ffi_prep_cif(cif, ffi_get_default_abi(), 2, typeWord, types) == 0)
+store(packet + PACKET_INPUT, arguments)
+
+local function invoke(image: uint64, outputAt: uint64, entered: uint64): nil
+    local scratch = nupp_core_code(MAP, 0ULL, harness.SCRATCH as uint64)
+    assert(scratch ~= 0ULL, "run scratch mapping refused")
+    local output = arena + outputAt
+    store(packet + PACKET_SCRATCH, scratch)
+    store(output + ENTERED, 0ULL)
+    store(values + 8ULL, output)
+    ffi_call(cif, image, result, parameters)
+    assert(nupp_core_code(LOAD, result, 0ULL) == 0ULL, "packet failed")
+    assert(nupp_core_code(FREE, scratch, harness.SCRATCH as uint64) == 1ULL)
+    assert(nupp_core_code(LOAD, output + ENTERED, 0ULL) == entered, "unexpected entry route")
+end
+
+local function compare(budget: integer, at: integer, regs: {integer}, entered: uint64): {[string]: uint64}
+    local data = harness.inputOf({remaining = budget, cancelled = 0, status = 0, regs = regs}, at)
+    for index, word in ipairs(data) do
+        store(arguments + (((index - 1) * 8) as uint64), word as uint64)
+    end
+    invoke(runtime, OUTPUT_AT, entered)
+    invoke(reference, BASELINE_AT, 0ULL)
+    local output: {[string]: uint64} = {}
+    for index, field in ipairs(harness.FIELDS) do
+        local offset = ((index - 1) * 8) as uint64
+        local actual = nupp_core_code(LOAD, arena + OUTPUT_AT + offset, 0ULL)
+        local expected = nupp_core_code(LOAD, arena + BASELINE_AT + offset, 0ULL)
+        assert(actual == expected, "compiled loop differs at " .. field)
+        output[field] = actual
+    end
+
+    return output
+end
+
+local registers = {0, 0, 0, 0, 0, 0, 0, 0}
+local toggled = "r" .. loopRegister
+registers[loopRegister + 1] = TRUE
+local completed = compare(20, start, registers, 1ULL)
+assert(completed[toggled] == TRUE as uint64, "the loop did not finish true")
+assert(completed.remaining == 19ULL, "the loop did not take its back edge")
+local parked = compare(0, start, registers, 1ULL)
+assert(parked.status == harness.QUANTUM_STATUS as uint64 and parked.quantum > 0ULL, "the loop did not park")
+local saved: {integer} = {}
+for index = 1, 8 do
+    saved[index] = parked["r" .. (index - 1)] as integer
+end
+local resumed = compare(20, (parked.quantum as integer) - 1, saved, 0ULL)
+assert(resumed[toggled] == TRUE as uint64, "the recovered loop did not finish true")
+assert(nupp_core_code(FREE, address, capacity) == 1ULL)
+assert(nupp_core_code(FREE, runtime, #wrapper as uint64) == 1ULL)
+assert(nupp_core_code(FREE, reference, #baseline as uint64) == 1ULL)
+assert(nupp_core_code(FORGET, arena, WORKSPACE_BYTES) == 1ULL)
+assert(nupp_core_code(FREE, arena, WORKSPACE_BYTES) == 1ULL)
+print("published x86-64 graph bytes", #expected)

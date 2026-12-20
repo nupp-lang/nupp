@@ -1,0 +1,11 @@
+ee143235d6ace88c7b0c2cc0c6dc8de27360b585
+Linux runnervm0bzw9 7.0.0-1020-azure #21~24.04.2-Ubuntu SMP PREEMPT Tue Nov 10 01:19:17 UTC 2026 aarch64 aarch64 aarch64 GNU/Linux
+Architecture:                            aarch64
+CPU(s):                                  4
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+Core(s) per socket:                      4
+1b05a48380b929c1df920c6ca2932586e3ac477739ac1dc9245c0daa0467e1f4  .nupp/core-cli/ea582b4a09667ee2cd4c34b3fa799f041657aae6acc92146605a0396e6c7acfd/runtime
+e4fe3648eda1df3b2bb66e144a20e53c8913be7c79c06e0c17008ad781fe6695  .nupp/core-cli/ea582b4a09667ee2cd4c34b3fa799f041657aae6acc92146605a0396e6c7acfd/compiler.bundle
+1423e21a1e30d6d2ceefd474c9b384aa88ffa513752e2796a05c4bedb67388dc  .nupp/core-cli/ea582b4a09667ee2cd4c34b3fa799f041657aae6acc92146605a0396e6c7acfd/catalog-facts
+nupp 0.0.14-dev

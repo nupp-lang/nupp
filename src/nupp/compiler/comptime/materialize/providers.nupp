@@ -34,35 +34,13 @@ local deriveprovider = require("nupp.compiler.comptime.materialize.derive") as {
     finalize: function(any, any): (any, any)
 }
 
-type providers.Failure = {
+export type Failure = {
     @readonly code: string,
     @readonly message: string,
     @readonly help: string?
 }
 
-local record providers
-    ABI: integer
-    installEvaluator: function(any, any)
-    reflect: function(any, any, any): any
-    isOpaque: function(any, any): boolean
-    opaqueKind: function(any, any): string?
-    index: function(any, any, any, any): (any, providers.Failure?)
-    iterator: function(any, any, boolean): (any, providers.Failure?)
-    method: function(any, any, string, any, any): (any, providers.Failure?)
-    operator: function(any, string, any, any, any): (any, providers.Failure?)
-    finalize: function(any, any): (any, providers.Failure?)
-    lower: function(any, any, any): (any, providers.Failure?, any)
-    importTypeDescriptor: function(any, any, any?, string?): (any, providers.Failure?)
-    importFunctionConst: function(any, string): any
-    materializeDeriveInfo: function(any, any): any
-end
-
-function providers.importTypeDescriptor(
-    state: any,
-    descriptor: any,
-    source: any?,
-    referencePrefix: string?
-): any, providers.Failure?
+export function importTypeDescriptor(state: any, descriptor: any, source: any?, referencePrefix: string?): any, Failure?
     -- The tracked bootstrap can hold the preceding three-argument module interface
     -- while it rebuilds this provider pair. Lua accepts the added optional argument;
     -- the rebuilt interface publishes the four-argument contract above.
@@ -70,11 +48,11 @@ function providers.importTypeDescriptor(
     return importDescriptor(state, descriptor, source, referencePrefix)
 end
 
-function providers.importFunctionConst(state: any, key: string): any
+export function importFunctionConst(state: any, key: string): any
     return typeprovider.importFunctionConst(state, key)
 end
 
-providers.ABI = 1
+export const ABI: integer = 1
 
 local function provenance(node, operation)
     local token = cst.firstToken(node)
@@ -111,7 +89,7 @@ local function installTest(state, env)
     env.nupp.__materializationTest = library
 end
 
-function providers.installEvaluator(state: any, env: any)
+export function installEvaluator(state: any, env: any): nil
     state.opaque = {}
     state.reflectionViews = {}
     state.reflectionPublic = {}
@@ -129,7 +107,7 @@ function providers.installEvaluator(state: any, env: any)
     end)
 end
 
-function providers.materializeDeriveInfo(state: any, input: any): any
+export function materializeDeriveInfo(state: any, input: any): any
     return deriveprovider.materializeInfo(
         state,
         input,
@@ -154,7 +132,7 @@ local function reflectionValue(state, value, at)
     return handle
 end
 
-function providers.reflect(state: any, descriptor: any, at: any): any
+export function reflect(state: any, descriptor: any, at: any): any
     local public = state.reflectionPublic[descriptor]
     if public == nil then
         public = reflectionshape.accept(descriptor)
@@ -167,11 +145,11 @@ function providers.reflect(state: any, descriptor: any, at: any): any
     return handle
 end
 
-function providers.isOpaque(state: any, value: any): boolean
+export function isOpaque(state: any, value: any): boolean
     return type(value) == "table" and state.opaque[value] ~= nil
 end
 
-function providers.opaqueKind(state: any, value: any): string?
+export function opaqueKind(state: any, value: any): string?
     local entry = state.opaque[value]
     if entry and entry.provider == "reflection" then
         return "table"
@@ -183,7 +161,7 @@ function providers.opaqueKind(state: any, value: any): string?
     return typeprovider.opaqueKind(state, value)
 end
 
-function providers.index(state: any, handle: any, key: any, at: any): any, providers.Failure?
+export function index(state: any, handle: any, key: any, at: any): any, Failure?
     local entry = state.opaque[handle]
     if entry and entry.provider == "derive" then
         return deriveprovider.index(state, entry, key)
@@ -198,7 +176,7 @@ function providers.index(state: any, handle: any, key: any, at: any): any, provi
     return reflectionValue(state, entry.payload[key], at), nil
 end
 
-function providers.iterator(state: any, handle: any, array: boolean): any, providers.Failure?
+export function iterator(state: any, handle: any, array: boolean): any, Failure?
     local entry = state.opaque[handle]
     if entry and entry.provider == "derive" then
         return deriveprovider.iterator(state, entry, array)
@@ -212,7 +190,7 @@ function providers.iterator(state: any, handle: any, array: boolean): any, provi
     end), nil
 end
 
-function providers.method(state: any, handle: any, name: string, args: any, at: any): any, providers.Failure?
+export function method(state: any, handle: any, name: string, args: any, at: any): any, Failure?
     local entry = state.opaque[handle]
     if not entry then
         return nil, {code = "NUPP2412", message = "the comptime value is not an opaque handle"}
@@ -235,7 +213,7 @@ function providers.method(state: any, handle: any, name: string, args: any, at: 
     }
 end
 
-function providers.operator(state: any, op: string, left: any, right: any, at: any): any, providers.Failure?
+export function operator(state: any, op: string, left: any, right: any, at: any): any, Failure?
     local entry = state.opaque[left]
     if (op == "==" or op == "~=") and not entry then
         local rightEntry = state.opaque[right]
@@ -297,14 +275,14 @@ local function finalizeTest(state, root)
     end
 
     local values, nexts, origins = {}, {}, {}
-    for index, entry in ipairs(entries) do
-        values[index] = entry.payload.value
-        nexts[index] = entry.payload.next and indices[entry.payload.next] or 0
-        origins[index] = entry.provenance
+    for position, entry in ipairs(entries) do
+        values[position] = entry.payload.value
+        nexts[position] = entry.payload.next and indices[entry.payload.next] or 0
+        origins[position] = entry.provenance
     end
     local canonicalParts = {}
-    for index = 1, #values do
-        canonicalParts[#canonicalParts + 1] = tostring(values[index]) .. ":" .. tostring(nexts[index])
+    for position = 1, #values do
+        canonicalParts[#canonicalParts + 1] = tostring(values[position]) .. ":" .. tostring(nexts[position])
     end
     local canonical = table.concat(canonicalParts, ",")
 
@@ -320,7 +298,7 @@ local function finalizeTest(state, root)
     }, nil
 end
 
-function providers.finalize(state: any, value: any): any, providers.Failure?
+export function finalize(state: any, value: any): any, Failure?
     local entry = state.opaque[value]
     if not entry then
         return nil, {code = "NUPP2414", message = "the value is not compiler-owned opaque data"}
@@ -360,8 +338,8 @@ local function validateTest(envelope)
         return nil, "compiler-test blueprint has invalid graph arrays"
     end
     local canonicalParts = {}
-    for index = 1, #values do
-        local value, nextIndex = values[index], nexts[index]
+    for position = 1, #values do
+        local value, nextIndex = values[position], nexts[position]
         if type(value) ~= "number" or value ~= math.floor(value) then
             return nil, "compiler-test blueprint has a non-integer value"
         end
@@ -398,7 +376,7 @@ end
 --- returns structured runtime-expression IR. A provider whose output type is fully
 --- determined by its blueprint may return that inferred target in the fourth slot;
 --- providers needing application types still require an explicit boundary.
-function providers.lower(envelope: any, expected: any, env: any): any, providers.Failure?, any, any
+export function lower(envelope: any, expected: any, env: any): any, Failure?, any, any
     if type(envelope) ~= "table"
         or envelope.kind ~= "materialized"
         or type(envelope.provider) ~= "string"
@@ -492,5 +470,3 @@ function providers.lower(envelope: any, expected: any, env: any): any, providers
         },
     }, nil, {backend = "direct", emitterAbi = 1, helperAbi = 0, runtimeFeatures = {},}
 end
-
-export = providers

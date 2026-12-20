@@ -51,7 +51,7 @@ native stack storage. Guest call depth is represented by logical arena
 reservations. Handler tail transfers restore their arena base before the
 next handler, so dispatch count does not grow the native stack. The x86-64
 backend (`owned-x86-64` in
-[owned-backend-x86-64](../../todo/compiler/owned-backend-x86-64.md#tasks))
+[owned-backend-x86-64](../compiler/owned-backend-x86-64.md#tasks))
 assigns the same roles to its own registers.
 
 A handler receives six arguments: PC, tagged window, integer window, float

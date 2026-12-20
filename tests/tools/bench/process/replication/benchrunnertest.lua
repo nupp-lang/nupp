@@ -67,7 +67,11 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
     local working = workspace()
     local stdout = working .. "/stdout.json"
     local program = working .. "/stamped.bench.nupp"
-    local other = working .. "/other-nupp"
+    local otherRoot = working .. "/other"
+    local fs = require("nupp.compiler.fs")
+    assert(fs.mkdir(otherRoot))
+    assert(fs.mkdir(otherRoot .. "/bin"))
+    local other = otherRoot .. "/bin/nupp"
     -- The checksum is the executable the child was told about, so the two sides agree
     -- exactly when they were told the same thing.
     local source = assert(io.open(program, "wb"))
@@ -92,7 +96,8 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
         )
     )
     source:close()
-    -- The same compiler under another name.
+    -- The same compiler under another path, using the launcher shape Windows can
+    -- shell-run.
     local wrapper = assert(io.open(other, "wb"))
     wrapper:write(('#!/bin/sh\nexec %q "$@"\n'):format(NUPP))
     wrapper:close()
@@ -150,8 +155,7 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
 
     -- The runner names its own executable through the launcher's root, so the same
     -- path has to be spelled the same way for the two sides to agree.
-    local root = assert(io.popen(("cd %q && pwd"):format(HERE .. "/.."))):read("*l")
-    status, report = run(root .. "/bin/nupp")
+    status, report = run(candidate.summary.checksum)
     testAssert.eq(status, 0, "the same executable on both sides agrees: " .. read(stdout))
     testAssert.eq(report.ok, true, "and the run succeeds")
     comparison = report.comparisons[1]

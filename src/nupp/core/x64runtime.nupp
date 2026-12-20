@@ -1,7 +1,7 @@
 module nupp.core.x64runtime
 
--- Emits the checked guest runtime for the platform assembler. The platform
--- link supplies the C bridge imports and the entry wrapper.
+-- Selects the checked guest runtime. The link supplies the C bridge imports
+-- and the entry wrapper.
 local guestbuild = require("nupp.core.guestbuild")
 local cleanup = require("nupp.compiler.vm.nativecleanup")
 local units = require("nupp.compiler.pe.units")
@@ -11,10 +11,12 @@ local service = require("nupp.compiler.vm.nativeservice")
 local unit = require("nupp.compiler.vm.nativeunit")
 local machine = require("nupp.compiler.s0.nativegraph")
 local selector = require("nupp.compiler.s0.win64stack")
+local x64select = require("nupp.compiler.s0.x64select")
 local stepHandlers = require("nupp.compiler.pe.handlers")
 
 const LINUX = "x86_64-unknown-linux-gnu"
 const WINDOWS = "x86_64-pc-windows-msvc"
+const DARWIN = "x86_64-apple-darwin"
 
 export type Import = {
     name: string,
@@ -27,12 +29,16 @@ export type Runtime = {
     slots: {integer}
 }
 
-export function emit(root: string, target: string, write: function(string): nil): Runtime
-    assert(target == LINUX or target == WINDOWS, "unsupported x64 runtime target")
-    local systemV = target == LINUX
+export type Selected = {
+    names: {string},
+    functions: {x64select.Result},
+    artifact: any
+}
+
+local function checkedGraphs(root: string, target: string): (any, {string}, {[string]: any}, {{string}})
+    assert(target == LINUX or target == WINDOWS or target == DARWIN, "unsupported x64 runtime target")
     local fixtures, roots, handlers = guestbuild.runtimeUnits(root, false)
     local built = service.buildUnits(fixtures, roots, handlers, target)
-    local context = built.session.module("nupp.runtime.core.context")
     local scoped = cleanup.profile(nativegraph)
     local names: {string} = {}
     local resolved: {[string]: any} = {}
@@ -58,6 +64,38 @@ export function emit(root: string, target: string, write: function(string): nil)
         entries[#entries + 1] = {stepHandlers.STEP_MODULE, handler}
     end
     table.sort(names)
+
+    return built, names, resolved, entries
+end
+
+local function lower(item: any, resolved: {[string]: any}, context: any, target: string): machine.Result
+    return machine.compilerGraph(
+        item.graph,
+        item.name or item.owner.name,
+        item.owner,
+        resolved,
+        item.owner.nativeABI == "handler" and context or nil,
+        target
+    )
+end
+
+export function select(root: string, target: string): Selected
+    local built, names, resolved = checkedGraphs(root, target)
+    local context = built.session.module("nupp.runtime.core.context")
+    local systemV = target ~= WINDOWS
+    local functions: {x64select.Result} = {}
+    for index, name in ipairs(names) do
+        functions[index] = x64select.run(lower(resolved[name], resolved, context, target).machine, systemV)
+    end
+
+    return {names = names, functions = functions, artifact = guestbuild.catalogInputs(built)}
+end
+
+export function emit(root: string, target: string, write: function(string): nil): Runtime
+    assert(target == LINUX or target == WINDOWS, "unsupported x64 assembler target")
+    local built, names, resolved, entries = checkedGraphs(root, target)
+    local context = built.session.module("nupp.runtime.core.context")
+    local systemV = target == LINUX
     local symbols: {[string]: string} = {}
     for index, name in ipairs(names) do
         symbols[name] = "nupp_x64_guest_" .. index
@@ -74,14 +112,7 @@ export function emit(root: string, target: string, write: function(string): nil)
     write(".intel_syntax noprefix\n.text\n")
     for _, name in ipairs(names) do
         local item = resolved[name]
-        local result = machine.compilerGraph(
-            item.graph,
-            item.name or item.owner.name,
-            item.owner,
-            resolved,
-            item.owner.nativeABI == "handler" and context or nil,
-            target
-        )
+        local result = lower(item, resolved, context, target)
         local links: {string} = {}
         for index, symbol in ipairs(result.machine.importNames) do
             if result.callees[symbol] then

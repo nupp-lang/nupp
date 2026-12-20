@@ -8,6 +8,7 @@
 -- instruction has no handler graph.
 local test = require("assert")
 local paths = require("helpers.paths")
+local scratch = require("helpers.scratchdir")
 local M = {}
 
 -- Loaded at the first case, not with the suite: the harness requires compiler
@@ -35,22 +36,7 @@ local function encode(...)
     return harness.encode(...)
 end
 
-local function quote(...)
-    return harness.quote(...)
-end
-
 local TRUE, FALSE = 0x7ffb000000000000, 0x7ffa000000000000
-
-local function supported()
-    return harness.arm64() and package.config:sub(1, 1) ~= "\\"
-end
-
-local function scratch()
-    local dir = os.tmpname()
-    os.remove(dir)
-    assert(os.execute("mkdir -p " .. quote(dir)))
-    return dir
-end
 
 -- Every run of every program agrees, field by field, slice by slice.
 local function agree(compiled, interpreted, label)
@@ -75,7 +61,7 @@ end
 -- compiled code.
 local function both(programs, label, options)
     local s = harness.built()
-    local dir = scratch()
+    local dir = scratch.make()
     local interpreted = harness.runInterpreted(s, programs, dir)
     local started = 0
     local compiled = harness.runCompiled(s, programs, dir, function(program, entry)
@@ -84,7 +70,7 @@ local function both(programs, label, options)
         return code
     end)
     agree(compiled, interpreted, label)
-    os.execute("rm -rf " .. quote(dir))
+    scratch.remove(dir)
 
     return compiled, started
 end
@@ -92,9 +78,7 @@ end
 -- Entered at each of its instructions in turn, a program runs as the
 -- interpreter dispatched there runs it.
 function M.compiledCodeIsEnteredAtAnyInstruction()
-    -- Compiled code is ARM64. On Windows this built the runtime's units for
-    -- 414 s to check entries the ARM64 legs already check.
-    if not supported() then
+    if not harness.supported() then
         return
     end
     local programs = {}
@@ -119,7 +103,7 @@ end
 -- A loop that never ends on its own, run one charge at a time: every slice
 -- parks at its back edge with the window the iteration left.
 function M.aLoopParksAtItsBackEdgeEverySlice()
-    if not supported() then
+    if not harness.supported() then
         return
     end
     local regs = {TRUE, FALSE, 0, 0, 0, 0, 0, 0}
@@ -151,7 +135,7 @@ end
 
 -- Generated programs whose loops run in short slices of one to three charges.
 function M.generatedProgramsParkAsTheInterpreterDoes()
-    if not supported() then
+    if not harness.supported() then
         return
     end
     local programs = harness.generate(23, 60)

@@ -53,6 +53,8 @@ local graphshape = require("nupp.compiler.pe.graphshape")
 local graphsimplify = require("nupp.compiler.pe.graphsimplify")
 local policy = require("nupp.compiler.pe.policy")
 local selector = require("nupp.compiler.s0.select")
+local x64 = require("nupp.compiler.s0.x64code")
+local x64selector = require("nupp.compiler.s0.x64select")
 local sink = require("nupp.compiler.s0.nativegraph")
 local vectorize = require("nupp.compiler.pe.vectorize")
 
@@ -363,6 +365,11 @@ const SIMPLIFY: any = {
     rounds = 4
 }
 
+--- The machine names `emit` accepts.
+export const MACHINE = "aarch64"
+
+export const X86_64 = "x86_64"
+
 --- The pipelines a caller chooses between. `quick` is for code that must be
 --- ready soon: the window promoted and nothing else looked for. `full`
 --- repeats the passes that feed each other.
@@ -396,7 +403,7 @@ export const PIPELINES: any = {
 --- `full` when absent) over `g`, and answers the manager's report.
 --- `options.disabled`, `options.budget` and `options.check` are the
 --- manager's; `options.check = true` asks that every pass leave a closed
---- graph.
+--- graph. Vectorization requires an `options.machine` with vector selection.
 export function optimize(g: any, options: any?): any
     local opts: any = options or {}
     local pipeline = opts.pipeline or "full"
@@ -404,8 +411,14 @@ export function optimize(g: any, options: any?): any
         pipeline = assert(PIPELINES[pipeline], "graph stage: no pipeline " .. pipeline)
     end
 
+    local disabled = opts.disabled
+    if opts.machine ~= MACHINE then
+        disabled = shallow(disabled or {})
+        disabled.vectorize = true
+    end
+
     return graphpasses.run(g, PASSES, pipeline, {
-        disabled = opts.disabled,
+        disabled = disabled,
         budget = opts.budget,
         check = opts.check and malformed or nil,
         makers = ANALYSES
@@ -558,7 +571,7 @@ end
 --- `options.inline` is `inline`'s resolver for the handlers' calls, and
 --- `options.speculate` leaves by the edges `coldEdges` finds. The graph is
 --- then optimized (`optimize`, which takes `options.pipeline`, `disabled`,
---- `budget` and `check`), and the second result is its report.
+--- `budget`, `check` and `machine`), and the second result is its report.
 export function compose(
     graphs: {[integer]: any},
     code: string,
@@ -786,22 +799,21 @@ export function compose(
     if opts.requireLoop == true and not graphloops.hasCycle(g) then
         return nil, nil
     end
-    local disabled = shallow(opts.disabled or {})
+    local disabled = opts.disabled
     if opts.promote == false then
+        disabled = shallow(disabled or {})
         disabled.promote = true
     end
     local report = optimize(g, {
         pipeline = opts.pipeline,
         disabled = disabled,
         budget = opts.budget,
-        check = opts.check
+        check = opts.check,
+        machine = opts.machine
     })
 
     return compact(g), report
 end
-
---- The machine `emit` has code for.
-export const MACHINE = "aarch64"
 
 -- The scratch register a far call's veneer branches through, and `br x16`.
 const VENEER = 16
@@ -825,9 +837,9 @@ end
 --- Handler-ABI graph `g`, one `compose` answered or a derived handler's
 --- own, as machine code through the owned backend, with no step between
 --- the graph and the backend. `target` is `{machine, dispatch, name}`:
---- the machine, which is `MACHINE`, the byte of the context that holds the
---- dispatch table, and optionally the displacement between that table and
---- the interpreter's table and the name the lowering goes by.
+--- the machine, the byte of the context that holds the dispatch table, and
+--- optionally the name the lowering goes by. x86-64 uses System V unless
+--- `target.windows` asks for the Windows C ABI.
 --- `target.eagerCallSaves` keeps call saves at their definitions. Returns
 --- `{words, calls, frameBytes, instructions}`:
 ---
@@ -842,13 +854,14 @@ end
 --- - `instructions`, how many machine IR instructions the allocator was
 ---   given.
 ---
---- The code reads nothing relative to its own address, so it runs wherever
---- `place` puts it. `g` is not changed. When `phases` is given, the
---- processor seconds each pass took are added to it by name: `lower` (to
---- machine IR, which verifies the graph first), `allocate` (liveness and
+--- x86-64 answers `bytes` in place of `words`, and its calls name byte displacements.
+--- `placeX64` binds them. The code runs where it is placed. `g` is not changed. When
+--- `phases` is given, the processor seconds each pass took are added to it by name:
+--- `lower` (to machine IR, which verifies the graph first), `allocate` (liveness and
 --- linear scan) and `select` (selection and encoding).
 export function emit(g: any, target: any, phases: {[string]: number}?): any
-    assert(target.machine == MACHINE, "graphstage: no code for machine " .. tostring(target.machine))
+    local forX64 = target.machine == X86_64
+    assert(target.machine == MACHINE or forX64, "graphstage: no code for machine " .. tostring(target.machine))
     local recorded: {[string]: number} = phases or {}
     local started: number = os.clock()
 
@@ -870,9 +883,25 @@ export function emit(g: any, target: any, phases: {[string]: number}?): any
             end
         end
     end
-    local result = sink.derivedHandler(derived, target.name or "compiled", target.dispatch as integer)
+    local physical: string? = nil
+    if forX64 then
+        physical = target.windows == true and "x86_64-pc-windows-msvc" or "x86_64-unknown-linux-gnu"
+    end
+    local result = sink.derivedHandler(derived, target.name or "compiled", target.dispatch as integer, physical)
     lap("lower")
     local instructions = #result.machine.op
+    if forX64 then
+        local allocation = x64selector.allocateRegisters(result.machine, target.windows ~= true)
+        lap("allocate")
+        local emitted = x64selector.run(result.machine, target.windows ~= true, allocation)
+        lap("select")
+        return {
+            bytes = emitted.bytes,
+            calls = emitted.calls,
+            frameBytes = emitted.frameBytes,
+            instructions = instructions
+        }
+    end
     local allocation = allocate.run(result.machine, selector.target())
     lap("allocate")
     local code = selector.run(result.machine, allocation, target.eagerCallSaves == true)
@@ -952,4 +981,21 @@ export function place(code: any, codeAt: integer, symbols: {[string]: integer}):
     end
 
     return words
+end
+
+--- Upper bound for placing emitted code, including any far veneers and
+--- padding for the bridge's word stores.
+export function extent(code: any, symbolCount: integer): integer
+    if code.bytes ~= nil then
+        return (x64.extent(code) + 3) & -4
+    end
+
+    return (#code.words + symbolCount * 5) * 4
+end
+
+--- Places x86-64 code, padding to the bridge's word store width.
+export function placeX64(code: any, address: integer, symbols: {[string]: integer}): string
+    local placed = x64.place(code, address, symbols)
+
+    return placed .. string.rep("\0", (-#placed) & 3)
 end

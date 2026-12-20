@@ -10,7 +10,7 @@ projected: true
 The runtime's native graphs go through the graph stage and the
 [owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design), and generated C is then deleted. ARM64 waits
 on the [graph stage](../../done/compiler/graph-stage.md#design) and x86-64 on the
-[x86-64 backend](owned-backend-x86-64.md#design).
+[x86-64 backend](../../done/compiler/owned-backend-x86-64.md#design).
 
 Generated C stays the default build of the runtime until the owner ticks
 `owned-runtime-accept`. Until then each target's owned build is opt-in, so
@@ -47,7 +47,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `owned-runtime-arm64` Build the ARM64 runtime through the owned backend (**PHASE**)
+- [x] `owned-runtime-arm64` Build the ARM64 runtime through the owned backend (**PHASE**)
   - Depends on spec: `graph-stage`
   - The runtime's native graphs go through the graph stage and the owned backend, linked as assembler data by the platform linker, and the full suite passes on macOS, Linux and Windows ARM64.
   - `docs/evidence/backend-quality/` records the VM workloads and self-build time against the generated-C runtime, and names the cause of each one that is slower.

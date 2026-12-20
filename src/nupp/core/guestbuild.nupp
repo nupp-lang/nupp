@@ -811,7 +811,7 @@ local function checkedRuntime(audited: boolean, aot: boolean?): (any, any)
     return sessions[kind], handlers
 end
 
-local function catalogInputs(units: any): any
+export function catalogInputs(units: any): any
     local raises = runner.raiseRows(service.owners(units.catalog))
 
     return {scopes = runtimeScopes(units, false), raises = raises}

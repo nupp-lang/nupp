@@ -1,0 +1,125 @@
+module bounds
+
+const f32 = require("math.geometry.f32")
+const f64 = require("math.geometry.f64")
+
+local function binary32PlanarBounds(): nil
+    const Box, Vec, Mat = f32.Aabb2, f32.Vec2, f32.Mat3
+    local a = Box.empty()
+    assert(not Box.isValid(a) and not Box.contains(a, Vec()))
+    Box.expand(a, Vec(-1, 2))
+    Box.expand(a, Vec(3, 5))
+    assert(Box.isValid(a) and Box.contains(a, Vec(0, 2)) and not Box.contains(a, Vec(0, 6)))
+    const b = Box(Vec(3, 5), Vec(5, 6))
+    assert(Box.overlaps(a, b) and not Box.overlaps(a, Box.empty()))
+    const merged = Box.merge(a, b)
+    assert(merged.min.x == -1 and merged.max.y == 6)
+    local out = Box()
+    Box.mergeInto(out, a, Box.empty())
+    assert(out.min.x == -1 and out.max.y == 5)
+    Box.expandInto(out, b, Vec(2, 4))
+    assert(out.min.x == 2 and out.min.y == 4 and out.max.x == 5)
+
+    const map = Mat.mul(Mat.translation(2, -1), Mat.scale(-2, 4, 1))
+    const transformed = assert(Box.tryTransform(a, map))
+    assert(transformed.min.x == -4 and transformed.min.y == 7)
+    assert(transformed.max.x == 4 and transformed.max.y == 19)
+    assert(Box.tryTransformInto(out, a, map))
+    assert(out.min.x == transformed.min.x and out.max.y == transformed.max.y)
+    assert(not Box.tryTransformInto(out, Box.empty(), map))
+    assert(not Box.tryTransformInto(out, a, Mat()))
+    assert(out.min.x == -4 and out.max.y == 19)
+end
+
+local function binary32SpatialBounds(): nil
+    const Box, Vec, Mat = f32.Aabb3, f32.Vec3, f32.Mat4
+    local a = Box.empty()
+    assert(not Box.isValid(a) and not Box.contains(a, Vec()))
+    Box.expand(a, Vec(-1, 2, -3))
+    Box.expand(a, Vec(3, 5, 7))
+    assert(Box.isValid(a) and Box.contains(a, Vec(0, 2, 7)) and not Box.contains(a, Vec(0, 6, 7)))
+    const b = Box(Vec(3, 5, 7), Vec(5, 6, 8))
+    assert(Box.overlaps(a, b) and not Box.overlaps(a, Box.empty()))
+    const merged = Box.merge(a, b)
+    assert(merged.min.x == -1 and merged.max.z == 8)
+    local out = Box()
+    Box.mergeInto(out, a, Box.empty())
+    assert(out.min.x == -1 and out.max.z == 7)
+    Box.expandInto(out, b, Vec(2, 4, 6))
+    assert(out.min.x == 2 and out.min.y == 4 and out.max.z == 8)
+
+    const rotated = Mat.basis(Vec(0, 1, 0), Vec(-1, 0, 0), Vec(0, 0, 1))
+    const transformed = assert(Box.tryTransform(a, rotated))
+    assert(transformed.min.x == -5 and transformed.min.y == -1 and transformed.min.z == -3)
+    assert(transformed.max.x == -2 and transformed.max.y == 3 and transformed.max.z == 7)
+    assert(Box.tryTransformInto(out, a, rotated))
+    assert(out.min.x == transformed.min.x and out.max.y == transformed.max.y)
+    const perspective = assert(Mat.tryPerspective(math.pi / 2, 1, 1, 16))
+    assert(not Box.tryTransformInto(out, a, perspective))
+    assert(Box.tryTransform(Box.empty(), rotated) == nil)
+    assert(out.min.x == -5 and out.max.y == 3)
+end
+
+local function binary64PlanarBounds(): nil
+    const Box, Vec, Mat = f64.Aabb2, f64.Vec2, f64.Mat3
+    local a = Box.empty()
+    assert(not Box.isValid(a) and not Box.contains(a, Vec()))
+    Box.expand(a, Vec(-1, 2))
+    Box.expand(a, Vec(3, 5))
+    assert(Box.isValid(a) and Box.contains(a, Vec(0, 2)) and not Box.contains(a, Vec(0, 6)))
+    const b = Box(Vec(3, 5), Vec(5, 6))
+    assert(Box.overlaps(a, b) and not Box.overlaps(a, Box.empty()))
+    const merged = Box.merge(a, b)
+    assert(merged.min.x == -1 and merged.max.y == 6)
+    local out = Box()
+    Box.mergeInto(out, a, Box.empty())
+    assert(out.min.x == -1 and out.max.y == 5)
+    Box.expandInto(out, b, Vec(2, 4))
+    assert(out.min.x == 2 and out.min.y == 4 and out.max.x == 5)
+
+    const map = Mat.mul(Mat.translation(2, -1), Mat.scale(-2, 4, 1))
+    const transformed = assert(Box.tryTransform(a, map))
+    assert(transformed.min.x == -4 and transformed.min.y == 7)
+    assert(transformed.max.x == 4 and transformed.max.y == 19)
+    assert(Box.tryTransformInto(out, a, map))
+    assert(out.min.x == transformed.min.x and out.max.y == transformed.max.y)
+    assert(not Box.tryTransformInto(out, Box.empty(), map))
+    assert(not Box.tryTransformInto(out, a, Mat()))
+    assert(out.min.x == -4 and out.max.y == 19)
+end
+
+local function binary64SpatialBounds(): nil
+    const Box, Vec, Mat = f64.Aabb3, f64.Vec3, f64.Mat4
+    local a = Box.empty()
+    assert(not Box.isValid(a) and not Box.contains(a, Vec()))
+    Box.expand(a, Vec(-1, 2, -3))
+    Box.expand(a, Vec(3, 5, 7))
+    assert(Box.isValid(a) and Box.contains(a, Vec(0, 2, 7)) and not Box.contains(a, Vec(0, 6, 7)))
+    const b = Box(Vec(3, 5, 7), Vec(5, 6, 8))
+    assert(Box.overlaps(a, b) and not Box.overlaps(a, Box.empty()))
+    const merged = Box.merge(a, b)
+    assert(merged.min.x == -1 and merged.max.z == 8)
+    local out = Box()
+    Box.mergeInto(out, a, Box.empty())
+    assert(out.min.x == -1 and out.max.z == 7)
+    Box.expandInto(out, b, Vec(2, 4, 6))
+    assert(out.min.x == 2 and out.min.y == 4 and out.max.z == 8)
+
+    const rotated = Mat.basis(Vec(0, 1, 0), Vec(-1, 0, 0), Vec(0, 0, 1))
+    const transformed = assert(Box.tryTransform(a, rotated))
+    assert(transformed.min.x == -5 and transformed.min.y == -1 and transformed.min.z == -3)
+    assert(transformed.max.x == -2 and transformed.max.y == 3 and transformed.max.z == 7)
+    assert(Box.tryTransformInto(out, a, rotated))
+    assert(out.min.x == transformed.min.x and out.max.y == transformed.max.y)
+    const perspective = assert(Mat.tryPerspective(math.pi / 2, 1, 1, 16))
+    assert(not Box.tryTransformInto(out, a, perspective))
+    assert(Box.tryTransform(Box.empty(), rotated) == nil)
+    assert(out.min.x == -5 and out.max.y == 3)
+end
+
+export function verify(): nil
+    binary32PlanarBounds()
+    binary32SpatialBounds()
+    binary64PlanarBounds()
+    binary64SpatialBounds()
+end

@@ -14,6 +14,7 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("helpers.fragment")
 local environment = require("nupp.compiler.project.env")
 local paths = require("helpers.paths")
+local bridge = require("helpers.corebridge")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
 local transport = require("nupp.core.transportbundle")
@@ -29,6 +30,13 @@ local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
 local graphc = dofile(paths.tests .. "/compiler/pe/graphc.lua")
 local SHIPPED = dofile(paths.tests .. "/compiler/pe/shippedhandlers.lua")
 local SOURCE = paths.root .. "/src/"
+local LINUX_X64, WINDOWS_X64 = "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"
+
+local function x64Host()
+    local host = targetlayout.hostKey()
+    return (host == LINUX_X64 or host == WINDOWS_X64) and host or nil
+end
+
 local env = environment.new(paths.root, {cache = false, config = {include = {"src"}}})
 local CELL = 0xfffc000000004000
 local CELL_BODY = 0x1234
@@ -118,6 +126,7 @@ local function built(handler)
     local context = constants["nupp.runtime.core.context"]
     state = {
         handler = handler,
+        x64 = x64Host(),
         build = build,
         step = m,
         constants = constants,
@@ -302,7 +311,12 @@ end
 
 -- What `graphstage.emit` is asked for here.
 local function target(s, name)
-    return {machine = graphstage.MACHINE, dispatch = s.dispatch, name = name}
+    return {
+        machine = s.x64 and graphstage.X86_64 or graphstage.MACHINE,
+        windows = s.x64 == WINDOWS_X64,
+        dispatch = s.dispatch,
+        name = name
+    }
 end
 
 -- The interpreter of a bundle: the code of each handler graph of `s`, by
@@ -333,7 +347,8 @@ local function compiled(s, program, options, phases)
         return nil
     end
     -- Compiled code counts no back edges: its function is compiled already.
-    local with = {check = true, entry = entry, context = {[s.templates] = 0}}
+    local destination = target(s, "compiled")
+    local with = {check = true, entry = entry, context = {[s.templates] = 0}, machine = destination.machine}
     for k, v in pairs(options or {}) do
         with[k] = v
     end
@@ -342,7 +357,7 @@ local function compiled(s, program, options, phases)
     if phases then
         phases.compose = (phases.compose or 0) + os.clock() - started
     end
-    local code = graphstage.emit(g, target(s, "compiled"), phases)
+    local code = graphstage.emit(g, destination, phases)
     code.graph, code.report = g, report
 
     return code
@@ -644,10 +659,62 @@ local function image(s, entered, code, enter, stopOpcode)
     return table.concat(bytes) .. code .. table.concat(entries)
 end
 
+local x64Image
+
+local function imageX64(s, entered, instructions, stopOpcode, measure)
+    x64Image = x64Image or dofile(paths.tests .. "/compiler/pe/x64codeharness.lua")
+    local ops, codes = interpreter(s)
+    local layout = {
+        ctx = CTX,
+        dispatch = TABLE,
+        scope = SCOPE,
+        frame = FRAME,
+        header = HEADER,
+        body = BODY,
+        spill = SPILL,
+        returned = VARS + 72,
+        exit = EXIT,
+        charges = CHARGES,
+        fails = FAILS,
+        quantum = QUANTUM,
+        cellValue = CELLVALUE,
+        ticks = TICKS,
+        cell = CELL,
+        cellBody = CELL_BODY,
+        tagObject = TAG_OBJ,
+        data = DATA,
+        dataWord = DATA_WORD,
+        dataWords = DATA_WORDS,
+        dataPointer = DATA_POINTER,
+        quantumStatus = QUANTUM_STATUS,
+        cancelledStatus = CANCELLED_STATUS,
+        extraCallees = EXTRA.callees
+    }
+
+    return x64Image(
+        s,
+        layout,
+        ops,
+        codes,
+        instructions,
+        entered and entered.code,
+        entered and entered.entry,
+        stopOpcode,
+        s.x64 == LINUX_X64,
+        measure
+    )
+end
+
 -- That code as a bundle the bridge's loader runs.
-local function bundle(s, entered, code, enter, stopOpcode)
+local function bundle(s, entered, code, enter, stopOpcode, measure)
     local outputs = #FIELDS + (enter and 3 or 2)
+    if s.x64 then
+        assert(enter == nil, "x64 graph harness entry uses its own convention")
+        local made = imageX64(s, entered, code, stopOpcode, measure)
+        return transport.encode(s.x64, 0, made, string.rep("\0", 8), SCRATCH, outputs)
+    end
     local made = image(s, entered, code, enter, stopOpcode)
+
     return transport.encode("aarch64", 0, made, string.rep("\0", 8), SCRATCH, outputs)
 end
 
@@ -677,24 +744,6 @@ local function unwords(bytes)
     return out
 end
 
--- The bridge's runner, built once per process: `scripts/core-bridge` takes
--- about 20 s even when the bridge is current, and every run asks for it.
-local builtBridge
-
-local function bridge()
-    local given = os.getenv("NUPP_CORE_BRIDGE")
-    if given then
-        return given
-    end
-    if not builtBridge then
-        local status, output = shellRun("sh " .. quote(paths.root .. "/scripts/core-bridge"))
-        assert(status == 0, "bridge build failed: " .. output)
-        builtBridge = assert(output:match("([^\r\n]+)\r?\n?$")) .. "/nupp-core"
-    end
-
-    return builtBridge
-end
-
 -- A run's input: budget, cancellation, status, the instruction it enters at,
 -- the cell, the window.
 local function inputOf(program, entry, regs)
@@ -715,7 +764,7 @@ end
 -- interpreter. A program with a `slice` runs again, from where the charge
 -- parked it with the window it left, on a fresh slice, until it does not
 -- park: the answer is one row per run.
-local function runCompiled(s, programs, dir, make)
+local function runCompiled(s, programs, dir, make, measure)
     local tool = bridge()
     local results = {}
     for p, program in ipairs(programs) do
@@ -728,7 +777,7 @@ local function runCompiled(s, programs, dir, make)
                 bundles[entry] = path .. "." .. entry .. ".bundle"
                 write(
                     bundles[entry],
-                    bundle(s, code and {code = code, entry = entry}, program.code, nil, program.stopOpcode)
+                    bundle(s, code and {code = code, entry = entry}, program.code, nil, program.stopOpcode, measure)
                 )
             end
             write(path .. ".in", words(inputOf(run, entry, regs)))
@@ -801,6 +850,7 @@ uint64_t tiering_backEdge (void *ctx, void *frame, void *pc, void *s) {
   return 0;
 }
 
+#if defined(__aarch64__) || defined(_M_ARM64)
 static inline uint64_t ticks (void) {
   uint64_t t;
   __asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(t));
@@ -812,6 +862,25 @@ static inline uint64_t frequency (void) {
   __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
   return f;
 }
+#elif defined(__x86_64__) || defined(_M_X64)
+static inline uint64_t ticks (void) {
+  uint32_t low, high;
+  __asm__ volatile("lfence\n\trdtsc\n\tlfence" : "=a"(low), "=d"(high) : : "memory");
+  return ((uint64_t)high << 32) | low;
+}
+
+static inline uint64_t frequency (void) {
+  return 1; /* Report reference ticks directly. */
+}
+#else
+static inline uint64_t ticks (void) {
+  return 0;
+}
+
+static inline uint64_t frequency (void) {
+  return 1;
+}
+#endif
 
 static NUPP_HANDLER uint64_t recorder (void *pc, void *regs, void *ints, void *floats, void *ctx, void *frame) {
   (void)regs; (void)ints; (void)floats; (void)ctx; (void)frame;
@@ -1065,22 +1134,26 @@ local function runInterpreted(s, programs, dir, perInstruction, compiler)
         return table.concat(rows, "\n")
     end)
     write(dir .. "/main.c", main)
+    local host = targetlayout.hostKey() or ""
+    local executable = dir .. (host:find("-windows-", 1, true) and "/oracle.exe" or "/oracle")
+    local mathLibrary = host:find("-linux-", 1, true) and " -lm" or ""
     local status, text = shellRun(
         (
-            "%s -std=c11 -O2 -w -I%s %s %s -o %s"
+            "%s -std=c11 -O2 -w -I%s %s %s%s -o %s"
         ):format(
             quote(compiler or "clang"),
             quote(paths.root .. "/native/corec"),
             quote(dir .. "/handlers.c"),
             quote(dir .. "/main.c"),
-            quote(dir .. "/oracle")
+            mathLibrary,
+            quote(executable)
         )
     )
     test(status == 0, "the interpreter's handlers build: " .. text)
-    local status2, output = shellRun(quote(dir .. "/oracle"))
+    local status2, output = shellRun(quote(executable))
     test(status2 == 0, output)
     local results, rows = {}, {}
-    for line in output:gmatch("[^\n]+") do
+    for line in output:gmatch("[^\r\n]+") do
         if line == "end" then
             results[#results + 1], rows = rows, {}
         else
@@ -1118,8 +1191,13 @@ H.EXTRA = EXTRA
 H.renderGraph = graphc.emit
 H.DERIVED, H.CALLEES, H.FIELDS, H.HALT, H.QUANTUM_STATUS = DERIVED, CALLEES, FIELDS, HALT, QUANTUM_STATUS
 H.built, H.opcode, H.encode, H.generate, H.quote = built, opcode, encode, generate, quote
-H.runCompiled, H.runInterpreted, H.arm64 = runCompiled, runInterpreted, arm64
-H.compiled, H.target = compiled, target
+H.runCompiled, H.runInterpreted = runCompiled, runInterpreted
+H.arm64, H.x64Host = arm64, x64Host
+function H.supported()
+    return x64Host() ~= nil or arm64()
+end
+
+H.compiled, H.target, H.imageX64 = compiled, target, imageX64
 H.image, H.bundle, H.inputOf, H.words, H.unwords, H.bridge = image, bundle, inputOf, words, unwords, bridge
 H.shellRun, H.write, H.source, H.SCRATCH = shellRun, write, source, SCRATCH
 H.DATA_WORDS, H.DATA_WORD, H.DATA_POINTER = DATA_WORDS, DATA_WORD, DATA_POINTER

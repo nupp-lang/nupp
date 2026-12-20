@@ -6,8 +6,8 @@
 --
 -- `NUPP_PE_MEASURE=1 ./bin/nupp test pegraphstagetest` also measures four
 -- loops of moves and branches, two of integer arithmetic and one that sums
--- an array, eight ways, and writes build/pe-graphstage-measure.md. Run it
--- alone on a quiet machine.
+-- an array. ARM64 reports eight variants. Linux and Windows x86-64 pair the
+-- owned backend with Clang. The report is build/pe-graphstage-measure.md.
 -- `NUPP_PE_SURVEY=1` writes what the arithmetic handlers hold to
 -- build/pe-graphstage-survey.txt.
 local test = require("assert")
@@ -19,6 +19,123 @@ local harness = dofile(paths.tests .. "/compiler/pe/codeharness.lua")
 local cases = dofile(paths.tests .. "/compiler/pe/differentialcases.lua")
 local GRAPH_STAGE = cases.GRAPH_STAGE
 local M = {}
+
+function M.test_x64_encoding()
+    local x64 = require("nupp.compiler.s0.x64")
+    test.eq(x64.registers(64, "\x89", 10, 13), "\x4d\x89\xd5", "mov r13, r10")
+    test.eq(x64.registers(8, "\x88", 4, 0), "\x40\x88\xe0", "mov al, spl")
+    test.eq(x64.registers(16, "\x89", 9, 8), "\x66\x45\x89\xc8", "mov r8w, r9w")
+    test.eq(x64.memory(64, "\x8b", 0, 4, 0), "\x48\x8b\x04\x24", "mov rax, [rsp]")
+    test.eq(x64.memory(64, "\x8b", 9, 12, 0), "\x4d\x8b\x0c\x24", "mov r9, [r12]")
+    test.eq(x64.memory(64, "\x8b", 0, 5, 0), "\x48\x8b\x45\x00", "mov rax, [rbp]")
+    test.eq(x64.memory(64, "\x8b", 10, 13, -8), "\x4d\x8b\x55\xf8", "mov r10, [r13 - 8]")
+    test.eq(x64.memory(64, "\x8b", 10, 13, 128), "\x4d\x8b\x95\x80\x00\x00\x00", "mov r10, [r13 + 128]")
+    test.eq(x64.indexed(64, "\x8b", 9, 10, 12, 3, 127), "\x4f\x8b\x4c\xe2\x7f", "mov r9, [r10 + r12*8 + 127]")
+    test.eq(x64.registers(32, "\x0f\x58", 9, 10, "\xf2"), "\xf2\x45\x0f\x58\xca", "addsd xmm9, xmm10")
+    test.eq(x64.moveImmediate(9, 0x1122334455667788), "\x49\xb9\x88\x77\x66\x55\x44\x33\x22\x11", "movabs r9")
+    test.eq(x64.relative32("\xe8", -4), "\xe8\xfc\xff\xff\xff", "call rel32")
+    test.eq((pcall(x64.indexed, 64, "\x8b", 9, 10, 4, 0, 0)), false, "RSP is invalid as a SIB index")
+    test.eq((pcall(x64.relative32, "\xe8", 0x80000000)), false, "rel32 displacement overflow")
+end
+
+function M.test_x64_scalar_abi()
+    local abi = require("nupp.compiler.s0.x64abi")
+    local ir = require("nupp.compiler.s0.ir")
+    local kinds = {
+        ir.I64,
+        ir.F64,
+        ir.I64,
+        ir.F32,
+        ir.I64,
+        ir.I64,
+        ir.I64,
+        ir.I64,
+        ir.I64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+        ir.F64,
+    }
+    local win = abi.arguments(kinds, false)
+    test.eq(abi.homeBytes(false), 32)
+    test.eq(abi.name(win.registers[1]), "rcx")
+    test.eq(abi.name(win.registers[2]), "xmm1")
+    test.eq(abi.name(win.registers[3]), "r8")
+    test.eq(abi.name(win.registers[4]), "xmm3")
+    test.eq(abi.name(abi.win64IntegerArgument(2)), "rdx")
+    test.eq(win.offsets[5], 0)
+    test.eq(win.offsets[16], 88)
+    test.eq(win.stackBytes, 96)
+
+    local sys = abi.arguments(kinds, true)
+    test.eq(abi.homeBytes(true), 0)
+    test.eq(abi.name(sys.registers[1]), "rdi")
+    test.eq(abi.name(sys.registers[2]), "xmm0")
+    test.eq(abi.name(sys.registers[3]), "rsi")
+    test.eq(abi.name(sys.registers[4]), "xmm1")
+    test.eq(abi.name(sys.registers[8]), "r9")
+    test.eq(abi.name(sys.registers[15]), "xmm7")
+    test.eq(sys.offsets[9], 0)
+    test.eq(sys.offsets[16], 8)
+    test.eq(sys.stackBytes, 16)
+    test.eq(sys.floatRegisters, 8)
+end
+
+function M.test_x64_relocation()
+    local code = require("nupp.compiler.s0.x64code")
+    local builder = code.new()
+    code.label(builder, 1)
+    code.branch(builder, "\x0f\x85", 2)
+    code.link(builder, "\xe8", "callee")
+    code.link(builder, "\xe9", "alias")
+    code.label(builder, 2)
+    code.branch(builder, "\xe9", 1)
+    local emitted = code.finish(builder)
+    local prefix = "\x0f\x85\x0a\0\0\0"
+    local suffix = "\xe9\xeb\xff\xff\xff"
+    test.eq(emitted.bytes, prefix .. "\xe8\0\0\0\0\xe9\0\0\0\0" .. suffix)
+    test.eq(code.extent(emitted), #emitted.bytes + 2 * 13)
+    test.eq(
+        code.place(emitted, 0x1000, {
+            callee = 0x1020,
+            alias = 0x1000
+        }),
+        prefix .. "\xe8\x15\0\0\0\xe9\xf0\xff\xff\xff" .. suffix,
+        "call forward and jump backward"
+    )
+    local far = 0x554433221100
+    test.eq(
+        code.place(emitted, 0x1000, {
+            callee = far,
+            alias = far
+        }),
+        prefix .. "\xe8\x0a\0\0\0\xe9\x05\0\0\0" .. suffix .. "\x49\xbb\x00\x11\x22\x33\x44\x55\0\0\x41\xff\xe3",
+        "a far call and a tail jump share one veneer by address"
+    )
+    test.eq((pcall(code.place, emitted, 0x1000, {callee = far})), false, "unbound alias")
+end
+
+function M.test_x64_arena_return()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local f = reader.read(
+        [[
+function %sum(i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64):
+    v2 = iadd.i64 v0, v1
+    return v2
+}
+]]
+    )[1]
+    local sys, win = selector.run(f, true), selector.run(f, false)
+    test.eq(sys.frameBytes, 16)
+    test.eq(sys.bytes, win.bytes, "internal convention is the same on both targets")
+    test.eq(#sys.calls, 0)
+    test.eq(sys.bytes:sub(-3), "\x41\xff\x27", "jump to the return address in the arena")
+end
 
 local FIELDS, HALT = harness.FIELDS, harness.HALT
 local opcode, encode = harness.opcode, harness.encode
@@ -60,6 +177,7 @@ local function composed(s, program, options, timed, entry)
         exitAt = program.exitAt,
         effects = s.effects,
         context = {[TEMPLATES] = 0},
+        machine = harness.target(s, "whole").machine,
     }
     for k, v in pairs(options or {}) do
         with[k] = v
@@ -127,13 +245,16 @@ end
 -- out change how good the code is, never what it does; and a function is
 -- entered at more than its first instruction.
 function M.test_generated_programs_agree_with_the_interpreter()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local s = harness.built()
     local generated = harness.generate(GRAPH_STAGE.seed, FULL and GRAPH_STAGE.fullCount or GRAPH_STAGE.count)
     for _, set in ipairs(GRAPH_STAGE.sets) do
         agree(s, cases.programsOf(set, generated), set.options, set.label)
+    end
+    if harness.arm64() then
+        agree(s, generated, {disabled = {vectorize = true}}, "generated programs with vectorization disabled")
     end
     local exits = {}
     for _, p in ipairs(generated) do
@@ -153,7 +274,7 @@ end
 -- owned backend lowered it, dispatched through the table. Compiled code
 -- leaves to these handlers, so they are checked by themselves too.
 function M.test_the_emitted_interpreter_agrees_with_the_shipped_handlers()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local s = harness.built()
@@ -257,7 +378,7 @@ local function program(w)
 end
 
 function M.aFunctionCanExitAtEveryInstructionBoundary()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local instructions = {
@@ -600,7 +721,7 @@ end
 
 -- base-passes: Checks the existing charge and resumption ABI across slices.
 function M.graphResumesAcrossBudgetCharges()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local s = extended()
@@ -643,7 +764,7 @@ end
 
 -- base-passes: Exercises scalar branches through the existing graph emitter.
 function M.scalarBranchesResumeAtEveryInstructionBoundary()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local chunk = require("nupp.compiler.vm.corechunk")
@@ -714,7 +835,9 @@ function M.test_survey()
     local graphs = s.graphs
     for _, name in ipairs(ARITHMETIC) do
         out[#out + 1] = name .. " inlined: " .. summary(graphs[opcode(name)])
-        out[#out + 1] = "  handler: " .. #graphstage.emit(graphs[opcode(name)], harness.target(s)).words .. " words"
+        local code = graphstage.emit(graphs[opcode(name)], harness.target(s))
+        local size = code.bytes and #code.bytes .. " bytes" or #code.words .. " words"
+        out[#out + 1] = "  handler: " .. size
     end
     -- Which of the core interpreter's opcodes (nupp.runtime.core.gueststep)
     -- have a handler the step function yields.
@@ -873,8 +996,20 @@ function M.test_sums_of_an_array_are_vectorized()
     local without = (os.getenv("NUPP_PE_WITHOUT") or ""):find("vectorize", 1, true)
     local g = composed(s, programs[#programs], {speculate = true})
     test((operations(g, "NativeVLoad") > 0) == not without, "the pass takes the loop unless it is left out")
+    if not without then
+        local arm = require("nupp.compiler.s0.arm64")
+        local pair = arm.ldp_q(1, 2, 0, 0) & 0xffc00000
+        local pairs = 0
+        for _, word in ipairs(emit(s, g).words) do
+            pairs = pairs + (word & 0xffc00000 == pair and 1 or 0)
+        end
+        test(pairs >= 2, "the native loop loads adjacent vectors in pairs")
+    end
     g = composed(s, programs[#programs], {speculate = true, disabled = {vectorize = true}})
     test(operations(g, "NativeVLoad") == 0, "left out, the pass leaves the loop scalar")
+    local scalar, report = composed(s, programs[#programs], {speculate = true, machine = graphstage.X86_64})
+    test.eq(report.passes.vectorize, nil, "the pass is skipped for x86-64")
+    test.eq(operations(scalar, "NativeVLoad"), 0, "x86-64 receives the scalar loop")
 end
 
 -- `NUPP_PE_DISASSEMBLE=1` writes the `sum` loop (or `NUPP_PE_LOOP`), speculating, as
@@ -890,8 +1025,14 @@ function M.test_disassemble()
             local g = composed(s, p, os.getenv("NUPP_PE_PLAIN") and {promote = true} or {speculate = true})
             local code = graphstage.emit(g, harness.target(s, "whole"))
             local lines = {".text", ".globl _whole", "_whole:"}
-            for _, word in ipairs(code.words) do
-                lines[#lines + 1] = ("  .long 0x%08x"):format(word)
+            if code.bytes then
+                for at = 1, #code.bytes do
+                    lines[#lines + 1] = ("  .byte 0x%02x"):format(code.bytes:byte(at))
+                end
+            else
+                for _, word in ipairs(code.words) do
+                    lines[#lines + 1] = ("  .long 0x%08x"):format(word)
+                end
             end
             harness.write(paths.root .. "/build/pe-" .. w.name .. "-owned.s", table.concat(lines, "\n") .. "\n")
             harness.write(
@@ -916,6 +1057,88 @@ local function same(a, b, label)
     for i, field in ipairs(FIELDS) do
         test(a[i] == b[i], label .. " " .. field .. ": " .. tostring(a[i]) .. " and " .. tostring(b[i]))
     end
+end
+
+local function measureX64(host)
+    local clang, clangVersion = harness.comparisonClang()
+    local s, ws = extended(), workloads()
+    local programs = {}
+    for i, w in ipairs(ws) do
+        programs[i] = program(w)
+    end
+    test(ROUNDS >= 1 and ROUNDS == math.floor(ROUNDS), "NUPP_PE_ROUNDS must be a positive integer")
+    local out = {
+        "# x86-64 graph stage measurements\n",
+        host .. ", " .. clangVersion .. " with `-O2`.\n",
+        "Each pair counts reference ticks around the native entry and exit.",
+        "Pairs alternate execution order. All graph outputs agree.",
+        "Both renderers use the same checked graph, with the x86-64 input kept scalar.\n",
+        "| loop | iterations | mode | pair | first | owned ticks | Clang ticks | owned / Clang |",
+        "| --- | ---: | --- | ---: | --- | ---: | ---: | ---: |",
+    }
+    for _, mode in ipairs({"plain", "speculative"}) do
+        local graphs, emitted = {}, {}
+        for _, p in ipairs(programs) do
+            local g = assert(composed(s, p, {speculate = mode == "speculative", disabled = {vectorize = true}}))
+            graphs[p], emitted[p] = g, emit(s, g)
+        end
+
+        local function owned()
+            return harness.runCompiled(
+                s,
+                programs,
+                scratch(),
+                function(p)
+                    return emitted[p]
+                end,
+                true
+            )
+        end
+
+        local function oracle()
+            return harness.runInterpreted(
+                s,
+                programs,
+                scratch(),
+                function(p)
+                    return graphs[p]
+                end,
+                clang
+            )
+        end
+
+        for round = 1, ROUNDS do
+            local ownedRuns, clangRuns
+            local ownedFirst = round % 2 == 1
+            if ownedFirst then
+                ownedRuns, clangRuns = owned(), oracle()
+            else
+                clangRuns, ownedRuns = oracle(), owned()
+            end
+            for i, w in ipairs(ws) do
+                local a, b = ownedRuns[i][1], clangRuns[i][1]
+                local label = w.name .. " " .. mode
+                same(a, b, label)
+                local ownedTicks, clangTicks = a[#FIELDS + 1], b[#FIELDS + 1]
+                test(ownedTicks > 0 and clangTicks > 0, label .. ": both counters advance")
+                out[
+                    #out + 1
+                ] = (
+                    "| %s | %d | %s | %d | %s | %d | %d | %.3f |"
+                ):format(
+                    w.name,
+                    w.iterations or ITERATIONS,
+                    mode,
+                    round,
+                    ownedFirst and "owned" or "Clang",
+                    ownedTicks,
+                    clangTicks,
+                    ownedTicks / clangTicks
+                )
+            end
+        end
+    end
+    harness.write(REPORT, table.concat(out, "\n") .. "\n")
 end
 
 function M.rejectsSuffixedClangVersions()
@@ -943,6 +1166,13 @@ function M.rejectsSuffixedClangVersions()
 end
 
 function M.test_measure()
+    local x64 = harness.x64Host()
+    if x64 then
+        if FULL then
+            measureX64(x64)
+        end
+        return
+    end
     if not harness.arm64() then
         return
     end
@@ -1190,12 +1420,13 @@ function M.test_measure()
         for k in ipairs(kinds) do
             ns[k] = least(samples[k][i]) / ((w.iterations or ITERATIONS) * (w.elements or 1)) * 1e9
             -- A word summed takes a small part of a nanosecond.
-            row[#row + 1] = (w.elements and "%.3f" or "%.2f"):format(ns[k])
+            row[#row + 1] = (w.elements and "%.5f" or "%.2f"):format(ns[k])
         end
         row[#row + 1] = ("%.2f"):format(ns[1] / ns[4])
         row[#row + 1] = ("%.2f"):format(ns[1] / ns[7])
-        row[#row + 1] = ("%.2f"):format(ns[4] / ns[6])
-        row[#row + 1] = ("%.2f"):format(ns[7] / ns[8])
+        local ratioFormat = w.elements and "%.4f" or "%.2f"
+        row[#row + 1] = ratioFormat:format(ns[4] / ns[6])
+        row[#row + 1] = ratioFormat:format(ns[7] / ns[8])
         out[#out + 1] = "| " .. table.concat(row, " | ") .. " |"
     end
     local _, machine = harness.shellRun("sysctl -n machdep.cpu.brand_string; uname -sm")

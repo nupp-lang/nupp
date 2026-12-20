@@ -1,0 +1,113 @@
+-- Encodes scalar x86-64 instructions. Register operands are hardware numbers.
+module nupp.compiler.s0.x64
+
+const REGISTER_MODE = 0xc0
+const DISP8_MODE = 0x40
+const DISP32_MODE = 0x80
+const SIB = 4
+const BASE_REQUIRES_DISPLACEMENT = 5
+
+local function registerNumber(value: integer): integer
+    assert(value >= 0 and value < 16, "x64: register outside 0..15")
+    return value
+end
+
+export function littleEndian(value: integer, count: integer): string
+    assert(count == 1 or count == 2 or count == 4 or count == 8, "x64: unsupported immediate size")
+    local bytes: {string} = {}
+    for byte = 0, count - 1 do
+        bytes[byte + 1] = string.char((value >> (byte * 8)) & 255)
+    end
+
+    return table.concat(bytes)
+end
+
+local function signed32(value: integer): string
+    assert(value >= -0x80000000 and value < 0x80000000, "x64: displacement outside signed 32-bit range")
+    return littleEndian(value, 4)
+end
+
+local function header(bits: integer, legacy: string?, r: integer, x: integer, b: integer, lowByte: boolean): string
+    assert(bits == 8 or bits == 16 or bits == 32 or bits == 64, "x64: unsupported operand width")
+    local rex = 0x40 | (bits == 64 and 8 or 0) | ((r >> 3) << 2) | ((x >> 3) << 1) | (b >> 3)
+    local prefix = legacy or (bits == 16 and "\x66" or "")
+    if rex ~= 0x40 or lowByte then
+        return prefix .. string.char(rex)
+    end
+
+    return prefix
+end
+
+local function byteRegister(value: integer): boolean
+    return value >= 4 and value < 8
+end
+
+-- The raw ModR/M form. A caller that supplies an address appends its SIB
+-- and displacement, or uses `memory` and `indexed` to encode them together.
+export function modrm(bits: integer, opcode: string, mode: integer, reg: integer, rm: integer, legacy: string?): string
+    assert(mode == 0 or mode == DISP8_MODE or mode == DISP32_MODE or mode == REGISTER_MODE, "x64: invalid ModR/M mode")
+    local r, b = registerNumber(reg), registerNumber(rm)
+    local lowByte = bits == 8 and (byteRegister(r) or mode == REGISTER_MODE and byteRegister(b))
+    return header(bits, legacy, r, 0, b, lowByte) .. opcode .. string.char(mode | ((r & 7) << 3) | (b & 7))
+end
+
+export function registers(bits: integer, opcode: string, reg: integer, rm: integer, legacy: string?): string
+    return modrm(bits, opcode, REGISTER_MODE, reg, rm, legacy)
+end
+
+local function displacement(base: integer, offset: integer): (integer, string)
+    if offset == 0 and (base & 7) ~= BASE_REQUIRES_DISPLACEMENT then
+        return 0, ""
+    elseif offset >= -128 and offset < 128 then
+        return DISP8_MODE, littleEndian(offset, 1)
+    end
+
+    return DISP32_MODE, signed32(offset)
+end
+
+export function memory(
+    bits: integer,
+    opcode: string,
+    reg: integer,
+    base: integer,
+    offset: integer,
+    legacy: string?
+): string
+    local mode, suffix = displacement(registerNumber(base), offset)
+    if (base & 7) == SIB then
+        -- SIB with no index, needed for RSP and R12 even without scaling.
+        suffix = "\x24" .. suffix
+    end
+
+    return modrm(bits, opcode, mode, reg, base, legacy) .. suffix
+end
+
+-- `shift` scales the index by 1, 2, 4 or 8. R12 can be an index; RSP cannot.
+export function indexed(
+    bits: integer,
+    opcode: string,
+    reg: integer,
+    base: integer,
+    index: integer,
+    shift: integer,
+    offset: integer,
+    legacy: string?
+): string
+    local r, b, x = registerNumber(reg), registerNumber(base), registerNumber(index)
+    assert(x ~= SIB and shift >= 0 and shift < 4, "x64: invalid SIB index or scale")
+    local mode, suffix = displacement(b, offset)
+    local mod = mode | ((r & 7) << 3) | SIB
+    local sib = (shift << 6) | ((x & 7) << 3) | (b & 7)
+
+    return header(bits, legacy, r, x, b, bits == 8 and byteRegister(r)) .. opcode .. string.char(mod, sib) .. suffix
+end
+
+export function moveImmediate(reg: integer, value: integer): string
+    local b = registerNumber(reg)
+    return header(64, nil, 0, 0, b, false) .. string.char(0xb8 | (b & 7)) .. littleEndian(value, 8)
+end
+
+-- Displacements of near branches and calls are relative to the next byte.
+export function relative32(opcode: string, offset: integer): string
+    return opcode .. signed32(offset)
+end

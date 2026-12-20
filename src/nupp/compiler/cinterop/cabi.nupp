@@ -13,17 +13,7 @@ local targetLayout = require("nupp.compiler.targetlayout")
 local reflection = require("nupp.compiler.reflection")
 local hash = require("nupp.compiler.hash")
 
-local record cabi
-    ABI: integer
-    identity: function(any): string
-    aggregate: function(any, string): (any?, string?)
-    functionRecord: function(string, {any}, any?, boolean?, string?): any
-    declaration: function(any, string, string?): (string?, string?)
-    prototype: function(any, boolean?): (string?, string?)
-    header: function({any}, {any}, string?): (string?, string?)
-end
-
-cabi.ABI = 1
+export const ABI: integer = 1
 
 local SCALARS: {
     [string]: string
@@ -79,15 +69,15 @@ local function encodeNameByte(byte: string): string
     return ("_%02X"):format(byte:byte())
 end
 
-function cabi.identity(t: any): string
+export function identity(t: any): string
     return identityOf(t)
 end
 
 -- Length-prefixed components make the map injective without relying on a
 -- punctuation convention (`a.b_c` and `a_b.c` cannot collide).
-local function cName(identity: string): string
+local function cName(qualifiedName: string): string
     local out = {"nupp"}
-    for component in identity:gmatch("[^%.]+") do
+    for component in qualifiedName:gmatch("[^%.]+") do
         local encoded = component:gsub("[^%w]", encodeNameByte)
         out[#out + 1] = tostring(#component)
         out[#out + 1] = encoded
@@ -188,7 +178,7 @@ local function renderDeclaration(t: any, name: string, eraseOrdinaryPointer: boo
     return base .. (#name > 0 and " " .. name or "")
 end
 
-function cabi.declaration(t: any, name: string, view: string?): string?, string?
+export function declaration(t: any, name: string, view: string?): string?, string?
     return renderDeclaration(t, name, view == "ffi")
 end
 
@@ -220,7 +210,7 @@ local function collectDependencies(
     end
 end
 
-function cabi.aggregate(t: any, target: string): any?, string?
+export function aggregate(t: any, target: string): any?, string?
     t = withoutContract(t)
     if not ordinaryStruct(t) then
         return nil, "only ordinary Nupp structs have canonical exported C identities"
@@ -229,8 +219,8 @@ function cabi.aggregate(t: any, target: string): any?, string?
     if not layout then
         return nil, why
     end
-    local identity = identityOf(t)
-    local semantic = reflection.describe(t, identity).fingerprint
+    local qualifiedName = identityOf(t)
+    local semantic = reflection.describe(t, qualifiedName).fingerprint
     local dependencies, pointerDependencies, seen, pointerSeen = {}, {}, {}, {}
     local fields = {}
     for index, name in ipairs(t.fieldOrder or {}) do
@@ -249,8 +239,8 @@ function cabi.aggregate(t: any, target: string): any?, string?
         if unqualified and unqualified.tag == "carray" and element and element.tag == "carray" then
             return nil, ("field %q is a nested array, which a struct cannot hold yet"):format(name)
         end
-        local declaration, fieldWhy = renderDeclaration(fieldType, name)
-        if not declaration then
+        local fieldDeclaration, fieldWhy = renderDeclaration(fieldType, name)
+        if not fieldDeclaration then
             return nil, ("field %q %s"):format(name, fieldWhy or "has no C spelling")
         end
         collectDependencies(fieldType, dependencies, pointerDependencies, seen, pointerSeen)
@@ -260,20 +250,20 @@ function cabi.aggregate(t: any, target: string): any?, string?
         ] = {
             name = name,
             type = fieldType,
-            cType = declaration,
+            cType = fieldDeclaration,
             offset = measured.offset,
             size = measured.size,
             alignment = measured.alignment,
         }
     end
-    local typedef = cName(identity)
+    local typedef = cName(qualifiedName)
     local layoutFingerprint = hash.sha256(
-        "nupp.cabi\0v" .. tostring(cabi.ABI) .. "\0" .. semantic .. "\0" .. layout.fingerprint
+        "nupp.cabi\0v" .. tostring(ABI) .. "\0" .. semantic .. "\0" .. layout.fingerprint
     )
 
     return {
-        schema = cabi.ABI,
-        identity = identity,
+        schema = ABI,
+        identity = qualifiedName,
         semanticFingerprint = semantic,
         target = target,
         layoutSchema = targetLayout.ABI,
@@ -289,9 +279,9 @@ function cabi.aggregate(t: any, target: string): any?, string?
     }
 end
 
-function cabi.functionRecord(symbol: string, params: {any}, result: any?, varargs: boolean?, convention: string?): any
+export function functionRecord(symbol: string, params: {any}, result: any?, varargs: boolean?, convention: string?): any
     return {
-        schema = cabi.ABI,
+        schema = ABI,
         symbol = symbol,
         params = params,
         result = result,
@@ -300,8 +290,8 @@ function cabi.functionRecord(symbol: string, params: {any}, result: any?, vararg
     }
 end
 
-function cabi.prototype(signature: any, erased: boolean?): string?, string?
-    if not signature or signature.schema ~= cabi.ABI then
+export function prototype(signature: any, erased: boolean?): string?, string?
+    if not signature or signature.schema ~= ABI then
         return nil, "the C function signature has an unsupported schema"
     end
     if signature.convention ~= "c" then
@@ -309,15 +299,15 @@ function cabi.prototype(signature: any, erased: boolean?): string?, string?
     end
     local params = {}
     for index, parameter in ipairs(signature.params or {}) do
-        local declaration, why = renderDeclaration(
+        local parameterDeclaration, why = renderDeclaration(
             parameter.type,
             erased and "" or (parameter.name or ("arg" .. tostring(index))),
             erased
         )
-        if not declaration then
+        if not parameterDeclaration then
             return nil, ("parameter %d %s"):format(index, why or "has no C spelling")
         end
-        params[#params + 1] = declaration
+        params[#params + 1] = parameterDeclaration
     end
     if signature.varargs then
         params[#params + 1] = "..."
@@ -349,7 +339,7 @@ local function macroName(name: string): string
     return rendered
 end
 
-function cabi.header(aggregates: {any}, functions: {any}, guard: string?): string?, string?
+export function header(aggregates: {any}, functions: {any}, guard: string?): string?, string?
     local descriptions: {any} = {}
     local byType = {}
     local visiting, visited = {}, {}
@@ -441,11 +431,11 @@ function cabi.header(aggregates: {any}, functions: {any}, guard: string?): strin
         out[#out + 1] = ""
     end
     for _, signature in ipairs(functions or {}) do
-        local prototype, why = cabi.prototype(signature, false)
-        if not prototype then
+        local renderedPrototype, why = prototype(signature, false)
+        if not renderedPrototype then
             return nil, why
         end
-        out[#out + 1] = prototype
+        out[#out + 1] = renderedPrototype
     end
     if #(functions or {}) > 0 then
         out[#out + 1] = ""
@@ -461,5 +451,3 @@ function cabi.header(aggregates: {any}, functions: {any}, guard: string?): strin
 
     return table.concat(out, "\n")
 end
-
-export = cabi

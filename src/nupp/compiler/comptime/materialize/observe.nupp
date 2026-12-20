@@ -4,11 +4,6 @@ module nupp.compiler.comptime.materialize.observe
 
 local cst = require("nupp.compiler.syntax.cst")
 
-local record observe
-    collect: function(any, string?): {any}
-    public: function({any}?): {any}
-end
-
 local function copyPublic(entry)
     return {
         source = entry.source,
@@ -36,7 +31,7 @@ end
 
 --- Collects materialized expressions in source order. The full records deliberately
 --- retain canonical blueprints and rendered backend outputs for the manifest cache.
-function observe.collect(root: any, filename: string?): {any}
+export function collect(root: any, filename: string?): {any}
     local found = {}
 
     local function walk(node)
@@ -65,7 +60,7 @@ function observe.collect(root: any, filename: string?): {any}
 end
 
 --- Removes the cache payloads before records cross the command-line JSON boundary.
-function observe.public(entries: {any}?): {any}
+export function public(entries: {any}?): {any}
     local out = {}
     for index, entry in ipairs(entries or {}) do
         out[index] = copyPublic(entry)
@@ -73,5 +68,3 @@ function observe.public(entries: {any}?): {any}
 
     return out
 end
-
-export = observe

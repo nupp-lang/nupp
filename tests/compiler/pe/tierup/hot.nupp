@@ -302,7 +302,9 @@ local function programs(
             io.stderr:write(("tierup schedule %.6f\n"):format(held))
         end
         for _, made in ipairs(state.compiles) do
-            io.stderr:write(("tierup code words %d\n"):format(#made.code.words))
+            local emitted = made.code
+            local words = emitted.bytes ~= nil and ((#emitted.bytes + 3) // 4) or #emitted.words
+            io.stderr:write(("tierup code words %d\n"):format(words))
         end
         for _, why in ipairs(state.refusals) do
             io.stderr:write("tierup refused: ", why as string, "\n")
