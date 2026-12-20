@@ -37,8 +37,23 @@ const WORKER_TIMEOUT_MS = 120000
 const COLD_LOWERING_TIMEOUT_MS = 600000
 const SCAN_BATCH_FILES = 32
 const SCAN_BATCH_BYTES = 262144
-const EMIT_BATCH_FILES = 8
-const EMIT_BATCH_BYTES = 262144
+const CORE_BATCH_FILES = 8
+const CORE_BATCH_BYTES = 262144
+
+-- Both passes over a lane keep module order and count a large module as
+-- one request. Give each bounded amount of work its own worker deadline.
+function parallelcheck.coreBatch(names: {string}, at: integer, records: any, sources: any): ({string}, integer)
+    local batch: {string} = {}
+    local bytes: integer = 0
+    while at <= #names and #batch < CORE_BATCH_FILES and bytes < CORE_BATCH_BYTES do
+        local name = names[at]
+        batch[#batch + 1] = name
+        bytes += sources[records[name].path].bytes as integer
+        at += 1
+    end
+
+    return batch, at
+end
 
 --- Selects the semantic worker count for a cold project check.
 ---
@@ -1701,11 +1716,37 @@ function parallelcheck.run(input: any): (any?, string?)
         end
     end
 
+    -- A worker holds its catalog until the final batch. Even a lane
+    -- with only kept pieces receives that last request to release it.
+    local function prepareLane(lane: integer, request: any): any
+        local names = request.lowered
+        local at: integer = 1
+        repeat
+            local batch, nextAt = parallelcheck.coreBatch(names, at, coreRecords, sources)
+            local last = nextAt > #names
+            local answer = requestWorker(lane, {
+                kind = "prepare-core",
+                names = batch,
+                dynamic = request.dynamic,
+                last = last
+            })
+            assert(answer.ok, "cold catalog prepare-core failed: " .. tostring(answer.problem))
+            if last then
+                return answer
+            end
+            at = nextAt
+        until false
+    end
+
     local function requestLanes(requests: {[integer]: any}): {[integer]: any}
         local answers: {[integer]: any} = {}
 
         local function send(lane: integer): nil
             local request = requests[lane]
+            if request.kind == "prepare-core" then
+                answers[lane] = prepareLane(lane, request)
+                return
+            end
             local answer = requestWorker(lane, request)
             assert(answer.ok, "cold catalog " .. request.kind .. " failed: " .. tostring(answer.problem))
             answers[lane] = answer
@@ -1725,16 +1766,9 @@ function parallelcheck.run(input: any): (any?, string?)
             local names = assert(assigned[lane])
             local at: integer = 1
             while at <= #names do
-                local batch: {string} = {}
-                local bytes: integer = 0
                 local first = at == 1
-                repeat
-                    local name = names[at]
-                    local path = coreRecords[name].path
-                    batch[#batch + 1] = name
-                    at += 1
-                    bytes += sources[path].bytes as integer
-                until at > #names or #batch >= EMIT_BATCH_FILES or bytes >= EMIT_BATCH_BYTES
+                local batch, nextAt = parallelcheck.coreBatch(names, at, coreRecords, sources)
+                at = nextAt
                 local answer = requestWorker(lane, {kind = "emit-core", names = batch, kinds = first and kinds or nil,})
                 assert(answer.ok, "cold catalog emit-core failed: " .. tostring(answer.problem))
                 for _, name in ipairs(batch) do
