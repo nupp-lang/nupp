@@ -157,6 +157,7 @@ export const implementations: {
     ["math.geometry"] = "/math/geometry/init.nupp",
     ["math.geometry.f32"] = "/math/geometry/f32.nupp",
     ["math.geometry.f64"] = "/math/geometry/f64.nupp",
+    ["math.geometry.camera"] = "/math/geometry/camera.nupp",
     ["math.geometry.internal.norm"] = "/math/geometry/internal/norm.nupp",
     ["math.geometry.internal.vector32"] = "/math/geometry/internal/vector32.nupp",
     ["math.geometry.internal.vector64"] = "/math/geometry/internal/vector64.nupp",
