@@ -1033,6 +1033,36 @@ function M.aLongCalleeChainReachesItsFinalWrite()
     testAssert.eq(summaries.byKey.f1.captured.x, true, "the first callee reaches the final write")
 end
 
+-- base-passes: the existing mutation summary subsumes writes beneath a dynamic key.
+function M.aWildcardWriteCoversOnlyItsOwnFieldAndDescendants()
+    local parsed = parser.parse(
+        [[
+local function write(row, key)
+    row.left[key] = 1
+    row.left.child.value = 2
+    row.left.child[key] = 3
+    row.leftover.value = 4
+    row.right[key] = 5
+end
+local function clear(row, key)
+    row[key] = nil
+    row.right.value = nil
+end
+]],
+        "test.nupp"
+    )
+    testAssert.eq(#parsed.errors, 0)
+    local byKey = mutation.prescan(parsed.root).byKey
+    local paths = byKey.write.params[1]
+    testAssert.eq(paths[".left*"], true)
+    testAssert.eq(paths[".left.child.value"], nil)
+    testAssert.eq(paths[".left.child*"], nil)
+    testAssert.eq(paths[".leftover.value"], true)
+    testAssert.eq(paths[".right*"], true)
+    testAssert.eq(byKey.clear.params[1]["*"], true)
+    testAssert.eq(byKey.clear.params[1][".right.value"], nil)
+end
+
 -- A pair of functions that walk a recursive record through each other write
 -- a path for every way down it, far more than a call site spells out
 -- (`mutation.INDEXED_FROM`). What a call forgets is the same either way:
