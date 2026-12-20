@@ -341,12 +341,11 @@ runs:
         mkdir -p "$stage"
         tar -xf build/windows-stage.tar -C "$stage"
         (cd "$stage" && sha256sum -c stage.sha256)
-        sh scripts/core-cli install "$stage/runtime.exe" "$stage/compiler.bundle"
-
-        # An installed pair without source metadata can run straight away.
-        # Request the build explicitly and require its actual producer.
+        # The seed may have lowered the compiler with an older runtime
+        # contract. Never select the intermediate pair for tests.
         producer=$(cat "$stage/runtime.exe" "$stage/compiler.bundle" | sha256sum | cut -d ' ' -f 1)
-        NUPP_CORE_SECOND_STAGE=0 bash .github/scripts/with-windows-arm64-rust-tripwires.sh sh scripts/core-cli build
+        bash .github/scripts/with-windows-arm64-rust-tripwires.sh \
+          sh scripts/core-cli build-from "$stage/runtime.exe" "$stage/compiler.bundle"
         built=".nupp/core-cli/$(cat .nupp/core-cli/current)"
         test -s "$built/source"
         test "$(cat "$built/builder")" = "core $producer"
@@ -359,8 +358,9 @@ runs:
         NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
       run: |
         mkdir -p .nupp-cache/compiler-build
-        # Windows shards use the run's verified second stage exclusively.
-        if [ "$RUNNER_OS-$RUNNER_ARCH" = Windows-ARM64 ] && [ -n "${NUPP_CI_HANDOFF_NAME:-}" ]; then
+        # Only the platform builder may rebuild a required handoff.
+        if [ -n "${NUPP_CI_HANDOFF_NAME:-}" ] &&
+           { [ "$RUNNER_OS-$RUNNER_ARCH" = Windows-ARM64 ] || [ "$RUNNER_OS-$RUNNER_ARCH" = Linux-X64 ]; }; then
           rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
           generation=$(cat .nupp/core-cli/current)
           test -s ".nupp/core-cli/$generation/source"
@@ -392,7 +392,7 @@ runs:
         printf '%s\n' "$COMPILER_RECEIPT" > "$temp/compiler-key"
 
     - name: Publish the prepared compiler
-      continue-on-error: ${{ inputs.windows-arm64-bootstrap != 'true' }}
+      continue-on-error: ${{ inputs.windows-arm64-bootstrap != 'true' && github.job != 'build-linux-x64' }}
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.runtime == 'core'
       uses: actions/upload-artifact@v4
       with:

@@ -36,8 +36,10 @@ on:
 permissions:
   contents: read
 
+# A draft push can arrive after ready_for_review for the same ref.
+# Keep its skipped run from canceling the checks that just started.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.event.pull_request.draft && 'draft-' || '' }}${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
