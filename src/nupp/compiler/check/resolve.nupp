@@ -119,12 +119,20 @@ local function setField(
     end
 end
 
+local function simpleRecordName(name: string?): string?
+    if name and name:find(".", 1, true) then
+        return name:match("[^.]+$") or name
+    end
+
+    return name
+end
+
 --- The runtime name of a record declaration as seen from the module being
 --- checked: its own path here, or a `require` of its module elsewhere. A test
 --- against an alias asks the declaration the alias names, not the alias.
 local function recordRuntimeName(t: any, currentModule: string?): string
     local origin = t.origin or t
-    local simple = (origin.name or ""):match("[^.]+$") or origin.name
+    local simple = simpleRecordName(origin.name)
     if origin.moduleName and origin.moduleName ~= currentModule then
         return ("require(%q).%s"):format(origin.moduleName, simple)
     end
@@ -1590,7 +1598,7 @@ export function install(c: state.Checker): nil
                     -- provenance, so it stays uncompilable. The name written may be
                     -- an alias; the declaration it names is what is tested.
                     local origin = (namedType.origin or namedType) as any
-                    local simple = ((origin.name or "") as string):match("[^.]+$") or origin.name
+                    local simple = simpleRecordName(origin.name)
                     if simple ~= name or (moduleName and visibility ~= "global") then
                         node.recordName = recordRuntimeName(namedType, c.result.moduleName)
                     else

@@ -614,12 +614,19 @@ function M.formattedLuaDeclarationHelpersCloseImportedNamespaces()
     local cst = require("nupp.compiler.syntax.cst")
     local source = assert(bundled.source("/decls/lua.d.nupp"))
     local parsed = parser.parse(source, "lua.d.nupp")
-    local wanted = {__NuppPatternClassEnd = true, __NuppPatternCaptures = true, __NuppFindResults = true}
+    local wanted = {
+        __NuppSeedPatternClassEnd = true,
+        __NuppSeedPatternCaptures = true,
+        __NuppPatternCaptures = true,
+        __NuppCaptureType = true,
+        __NuppDynamicPattern = true,
+        __NuppFindResults = true,
+    }
     local pieces = {'const types2 = require("types")'}
 
     local function collect(node)
         if node.kind == "localFuncStmt" and node.name and wanted[node.name.text] then
-            local text = cst.textOf(node):gsub("nupp%.types", "types2"):gsub("([^%w_])types%.", "%1types2.")
+            local text = cst.textOf(node):gsub("nupp%.types", "types2"):gsub("%f[%w_]types%f[^%w_]", "types2")
             pieces[#pieces + 1] = "@comptime\n" .. text
         end
         for _, child in ipairs(node) do
@@ -630,7 +637,7 @@ function M.formattedLuaDeclarationHelpersCloseImportedNamespaces()
     end
 
     collect(parsed.root)
-    test.eq(#pieces, 4)
+    test.eq(#pieces, 7)
     pieces[
         #pieces + 1
     ] = [[

@@ -564,18 +564,29 @@ local function inferFunction(info, byDefinition)
         return token and rooted[find(token.definition)] or nil
     end
 
+    local function parameterIndex(callee, root)
+        for j, name in ipairs(callee.paramNames or {}) do
+            if name == root then
+                return j
+            end
+        end
+
+        return nil
+    end
+
     local function substitute(into, path, callee, args)
         if path:sub(1, 1) == "$" then
             into[path] = true
             return
         end
-        local root, rest = path:match("^([%a_][%w_]*)(.*)$")
-        local index
-        for j, name in ipairs(callee.paramNames or {}) do
-            if name == root then
-                index = j
-                break
-            end
+        -- A bare parameter already names its root. Only a derived path
+        -- needs splitting into a parameter and its remaining components.
+        local index = parameterIndex(callee, path)
+        local rest = ""
+        if not index then
+            local root, suffix = path:match("^([%a_][%w_]*)(.*)$")
+            index = parameterIndex(callee, root)
+            rest = suffix
         end
         if not index then
             into["$capture"] = true

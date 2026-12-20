@@ -27,6 +27,10 @@ local PRIVATE_MODULES = {
 }
 
 function apiidentity.canonical(path: string): string
+    -- Every compatibility mapping starts in the old nupp namespace.
+    if path:sub(1, 5) ~= "nupp." then
+        return path
+    end
     for _, private in ipairs(PRIVATE_MODULES) do
         if path == private or path:sub(1, #private + 1) == private .. "." then
             return path
@@ -81,10 +85,11 @@ end
 
 -- A written path has intrinsic meaning only through the binding that owns its root.
 function apiidentity.sourcePath(c: any, written: string): string?
-    local root = written:match("^[^.]+")
-    if not root then
+    local dot = written:find(".", 1, true)
+    if dot == 1 or written == "" then
         return nil
     end
+    local root = dot and written:sub(1, dot - 1) or written
     local entry = c.lookupEntry(root)
     local definition = entry and entry.definition
     local exact = entry and entry.exactCallExport or definition and definition.exactCallExport

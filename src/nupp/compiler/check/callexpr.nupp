@@ -130,7 +130,7 @@ end
 -- globals hold is what says no local has taken that name either.
 local function ownershipIntrinsic(c, callee)
     local identity = apiidentity.expression(c, callee)
-    local member = identity and identity:match("^own%.([%w_]+)$")
+    local member = identity and identity:sub(1, 4) == "own." and identity:match("^own%.([%w_]+)$")
     local intrinsic = member and cst.ownershipIntrinsicName(member)
     if intrinsic then
         return intrinsic
@@ -160,9 +160,11 @@ local function logIntrinsic(c, callee): integer?
         return nil
     end
     local identity = apiidentity.expression(c, callee)
-    local member = identity and identity:match("^debug%.log%.([%w_]+)$")
+    if identity and identity:sub(1, 10) == "debug.log." then
+        return LOG_SEVERITY[identity:sub(11)]
+    end
 
-    return member and LOG_SEVERITY[member] or nil
+    return nil
 end
 
 -- Whether this is the prelude's `string.format`, rather than a field on a local table

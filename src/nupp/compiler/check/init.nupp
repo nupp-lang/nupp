@@ -256,7 +256,7 @@ function checkMod.strictByDefault(filename: string?): boolean
     if not filename then
         return true
     end
-    return not (filename:match("%.d%.nupp$") or filename:match("%.lua$"))
+    return filename:sub(-7) ~= ".d.nupp" and filename:sub(-4) ~= ".lua"
 end
 
 --- Every node the typed layer is written with: the type productions themselves, the
@@ -1044,7 +1044,7 @@ function checkMod.check(
     checkpoint.withdrawSpecialized(checkedState)
     checkedState.optimizationSyntax = nil
     opts = opts or {} as state.Options
-    if filename and filename:match("%.lua$") then
+    if filename and filename:sub(-4) == ".lua" then
         require("nupp.compiler.annotatedlua").decorate(result, filename)
     end
     if opts.strict == nil then
@@ -1090,7 +1090,7 @@ function checkMod.check(
         -- attach to. Bundled declarations are checked under their module name
         -- rather than a path, so they say so directly.
         declarationFile = (opts and (opts.declarationFile or opts.declareGlobals)) and true
-        or (filename and filename:match("%.d%.nupp$")) and true
+        or (filename and filename:sub(-7) == ".d.nupp") and true
         or false,
         -- The table qualified declarations attach to, so `record M.Point` in a file
         -- that returns M exports Point while `record Other.Point` does not.
@@ -1449,7 +1449,7 @@ function checkMod.check(
         if declarations > 1 then
             c.diag("NUPP1002", declaredModuleNode, "a source file declares exactly one module")
         end
-        if filename and filename:match("%.d%.nupp$") then
+        if filename and filename:sub(-7) == ".d.nupp" then
             c.diag("NUPP1002", declaredModuleNode, "declaration files cannot declare source modules")
         end
         for segment in declaredModuleName:gmatch("[^.]+") do
@@ -1598,7 +1598,8 @@ function checkMod.check(
     --- The type a name denotes and the declaration that introduced it, resolving a
     --- hoisted alias that is still pending on the way.
     c.lookupType = function(name)
-        local root = name:match("^([^.]+)%.")
+        local dot = name:find(".", 1, true)
+        local root = dot and dot > 1 and name:sub(1, dot - 1) or nil
         local extensionRoot = root and builtinExtensions.has(root)
         local shadowed = false
         local s = c.scope
@@ -2849,7 +2850,13 @@ function checkMod.check(
             return nil
         end
 
-        return tok.text:match('^"(.*)"$') or tok.text:match("^'(.*)'$")
+        local text = tok.text
+        local first = text:sub(1, 1)
+        if #text >= 2 and (first == '"' or first == "'") and text:sub(-1) == first then
+            return text:sub(2, -2)
+        end
+
+        return nil
     end
 
     -- A nominal can outlive the check that declared it: a project-index skeleton keeps
@@ -3406,7 +3413,7 @@ function checkMod.check(
 
     -- Said once, before anything is checked, so the answer does not depend on how far
     -- checking got.
-    if filename and filename:match("%.lua$") then
+    if filename and filename:sub(-4) == ".lua" then
         for _, block in ipairs(result.root.blocks) do
             reportTypedLayer(c, block)
         end

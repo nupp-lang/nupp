@@ -400,16 +400,15 @@ export function install(c: state.Checker): state.ExprHandlers
             return T.any
         end
         local namespace, intrinsicMember = nil, nil
-        if identity then
+        if identity and identity:sub(1, 6) == "types." then
             namespace, intrinsicMember = identity:match("^(types%.derive)%.([%w_]+)$")
-        end
-        if not namespace and identity then
-            namespace, intrinsicMember = identity:match("^(types%.reflect)%.([%w_]+)$")
-        end
-        if not namespace and identity then
-            namespace, intrinsicMember = identity:match("^(types)%.([%w_]+)$")
-        end
-        if not namespace and identity == "own.manage" then
+            if not namespace then
+                namespace, intrinsicMember = identity:match("^(types%.reflect)%.([%w_]+)$")
+            end
+            if not namespace then
+                namespace, intrinsicMember = identity:match("^(types)%.([%w_]+)$")
+            end
+        elseif identity == "own.manage" then
             namespace, intrinsicMember = "own", "manage"
         end
         local runtimeModule = (target as any).requiredModule

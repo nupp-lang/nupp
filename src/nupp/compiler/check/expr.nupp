@@ -303,7 +303,10 @@ function expr.install(c: state.Checker): nil
 
     --- The type a numeric literal has, suffixes and radix included.
     local function numberLiteralType(text: string): Type
-        local lower = text:gsub("_", ""):lower()
+        local lower = text:lower()
+        if lower:find("_", 1, true) then
+            lower = lower:gsub("_", "")
+        end
         if lower:find("ull", 1, true) then
             return T.uint64
         end
@@ -314,10 +317,14 @@ function expr.install(c: state.Checker): nil
             return T.number
         end
         if lower:sub(1, 2) == "0x" then
-            return (lower:find("%.") or lower:find("p")) and T.float or T.integer
+            return (lower:find(".", 1, true) or lower:find("p", 1, true)) and T.float or T.integer
         end
-        if lower:find("%.") or lower:find("e") then
+        if lower:find(".", 1, true) or lower:find("e", 1, true) then
             return T.float
+        end
+        -- Every decimal integer shorter than the signed limit fits.
+        if #lower < 19 then
+            return T.integer
         end
         local digits = lower:gsub("^0+", "")
         if #digits > 19 or (#digits == 19 and digits > "9223372036854775807") then
