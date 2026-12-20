@@ -2,7 +2,7 @@ module nupp.patterns.internal.matcher
 
 const {type Ast, type Capture, type CharacterClass, type Node} = require("nupp.patterns.internal.syntax")
 const {contains} = require("nupp.patterns.internal.characterclass")
-const {type Account, spend} = require("nupp.patterns.internal.work")
+const {type Account, POLL_INTERVAL, spend} = require("nupp.patterns.internal.work")
 
 export type Span = {
     first: integer,
@@ -577,6 +577,22 @@ local function scanByteRun(source: string, first: integer, class: CharacterClass
     return nil, nil
 end
 
+local function scanLiteralByte(source: string, first: integer, byte: string, account: Account): (Match?, string?)
+    if not spend(account, 1) then
+        return nil, account.problem
+    end
+    local matched = string.find(source, byte, first, true)
+    local scanned = (matched or #source) - first + 1
+    if not spend(account, scanned) then
+        return nil, account.problem
+    end
+    if matched then
+        return {first = matched, following = matched + 1, spans = {}}, nil
+    end
+
+    return nil, nil
+end
+
 -- The first visit to a regular (point, byte position) has the highest priority.
 -- Capture writes do not change regular transitions, so a later visit cannot
 -- make that state succeed. The search shares visits across starting offsets.
@@ -607,6 +623,20 @@ export function find(
             return nil, "pattern start splits a UTF-8 scalar"
         end
     else
+        local sole = children and #children == 1 and children[1] or nil
+        local byte = sole and sole.kind == "literal" and sole.bytes or nil
+        local available = endByte - first
+        -- Keep the native scan within one cancellation interval and the remaining
+        -- work. Longer or tighter searches still use the incremental matcher.
+        if byte
+            and #byte == 1
+            and available <= POLL_INTERVAL
+            and available < account.limit - account.used
+            and account.scratchBytes >= TABLE_SLOT
+            and account.stateLimit >= 1
+        then
+            return scanLiteralByte(source, first, byte, account)
+        end
         -- A lone greedy class has no suffix, captures, or retry positions.
         local class = greedyByteClass(children)
         if class then

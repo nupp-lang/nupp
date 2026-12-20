@@ -10,7 +10,7 @@ export type Account = {
     problem: string?
 }
 
-const POLL_INTERVAL: integer = 4096
+export const POLL_INTERVAL: integer = 4096
 
 export function newAccount(
     limit: integer,

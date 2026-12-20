@@ -133,4 +133,24 @@ function M.theByteClassScanPollsCancellationWithinItsWorkInterval()
     assert(polls == 1 and account.used == 4096)
 end
 
+function M.aLiteralByteSearchPreservesOffsetsAndPollsCancellation()
+    local ast = assert(parser.parse("%.", false, false))
+    local account = work.newAccount(100, 256, 1)
+    local matched, problem = matcher.find(ast, "a.b.c", 3, account)
+    assert(problem == nil and matched.first == 4 and matched.following == 5)
+    assert(account.used == 3)
+
+    matched, problem = matcher.find(ast, "abcd", 1, work.newAccount(3, 65536, 100))
+    assert(matched == nil and problem == "pattern exceeds its match work limit")
+
+    local polls = 0
+    account = work.newAccount(5000, 256, 1, function()
+        polls = polls + 1
+        return true
+    end)
+    matched, problem = matcher.find(ast, string.rep("a", 4095) .. ".", 1, account)
+    assert(matched == nil and problem == "pattern matching was cancelled")
+    assert(polls == 1 and account.used == 4096)
+end
+
 return M
