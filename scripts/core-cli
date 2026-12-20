@@ -444,17 +444,26 @@ remember_builder() {
     printf '%s\n' "${2##*/}" > "$STORE/builders/$1.$$" && mv -f "$STORE/builders/$1.$$" "$STORE/builders/$1" || return 0
 }
 
-# A checkout whose exact generation is missing can still have a builder for
-# this host and seed. Stage it without changing current until the build works.
-build_from_store() (
-    pin=$(seed_pin) || return 1
-    key=$(cat "$STORE/builders/$pin" 2>/dev/null) || return 1
+# Stage the shared builder without changing the selected generation.
+stored_builder() (
+    key=$(cat "$STORE/builders/$1" 2>/dev/null) || return 1
     case "$key" in "" | *[!0-9a-f]*) return 1 ;; esac
     [ "${#key}" -eq 64 ] && [ "$(cat "$STORE/$key/format" 2>/dev/null)" = "$FORMAT" ] || return 1
     [ -d "$CLI/$key" ] || copy_generation "$STORE/$key" "$CLI/$key"
     anchor="$CLI/$key"
     [ -f "$anchor/compiler.bundle" ] && [ -s "$anchor/source" ] || return 1
+    # An exact selection has a known producer. A different checkout may
+    # have published a different builder for the same seed since then.
+    if [ -n "${2:-}" ]; then
+        second_stage_of "$2" "$anchor" || return 1
+    fi
     "$anchor/runtime" 2>&1 | grep -q '^nupp-core: usage: nupp-core BUNDLE INPUT OUTPUT' || return 1
+    printf '%s\n' "$anchor"
+)
+
+build_from_store() (
+    pin=$(seed_pin) || return 1
+    anchor=$(stored_builder "$pin") || return 1
     remember_builder "$pin" "$anchor"
     note "building changed compiler sources with the stored builder"
     anchored_build "$anchor" "$pin"
@@ -581,7 +590,9 @@ rebuild() {
     if [ "${#anchor_generation}" -ne 64 ] \
         || [ "$(cat "$anchor_package/format" 2>/dev/null)" != "$FORMAT" ] \
         || [ ! -x "$anchor_package/runtime" ] || [ ! -f "$anchor_package/compiler.bundle" ]; then
-        anchor_package=$1
+        # Reuse selects only the finished compiler. Recover its builder
+        # lazily on the first edit so a warm start copies nothing extra.
+        anchor_package=$(stored_builder "$anchor_pin" "$1") || anchor_package=$1
     fi
     remember_builder "$anchor_pin" "$anchor_package"
     anchored_build "$anchor_package" "$anchor_pin" "$1" && return 0

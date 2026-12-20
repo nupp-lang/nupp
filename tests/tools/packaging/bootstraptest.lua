@@ -682,6 +682,38 @@ local function buildASecondStage(pinned)
             assert(count == 3, "a new checkout with an edit builds once, then runs without rebuilding")
             assert(readFile(fromShell(assert(calls:match("([^\n]+)\n$")))) == readFile(builders[2]))
 
+            -- An exact hit selects the second stage alone. On the next edit,
+            -- recover its original producer to reuse the checked pieces.
+            assert(os.rename(other .. "/.nupp", dir .. "/previous"))
+            plant("other/src/a.nupp", "one\n")
+            local selectedAgain, reused = capture(command)
+            assert(reused, selectedAgain)
+            assert(readFile(other .. "/.nupp/core-cli/current") == selected .. "\n", "reuse the second stage")
+            assert(readFile(dir .. "/builders") == calls, "a warm selection builds nothing")
+            plant("other/src/a.nupp", "after warm selection\n")
+            local edited, rebuilt = capture(
+                ("%s NUPP_CORE_AUTO_REBUILD=1 sh '%s/scripts/core-cli' build 2>&1"):format(environment, other)
+            )
+            assert(rebuilt, edited)
+            local latest = assert(readFile(dir .. "/builders")):match("([^\n]+)\n$")
+            assert(readFile(fromShell(assert(latest))) == readFile(builders[2]), "reuse the first stage after an edit")
+
+            -- Even a valid builder for the same seed must match the
+            -- generation's recorded producer before the checkout uses it.
+            assert(os.rename(other .. "/.nupp", dir .. "/edited"))
+            plant("other/src/a.nupp", "one\n")
+            local warm, found = capture(command)
+            assert(found, warm)
+            plant("other/.nupp/core-cli/" .. selected .. "/builder", "core stale\n")
+            plant("other/src/a.nupp", "another edit\n")
+            local fallback, built = capture(("%s sh '%s/scripts/core-cli' build 2>&1"):format(environment, other))
+            assert(built, fallback)
+            local last = assert(readFile(dir .. "/builders")):match("([^\n]+)\n$")
+            assert(
+                fromShell(assert(last)) == other .. "/.nupp/core-cli/" .. selected .. "/compiler.bundle",
+                "use the selected generation if its producer does not match"
+            )
+
         else
             assert(readFile(cli .. "/builder") == nil, "an unpinned install has no pinned builder")
         end
