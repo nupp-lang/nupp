@@ -81,6 +81,11 @@ const OP_CALL_INDIRECT: 48 = ir.OP_CALL_INDIRECT as 48
 const OP_RETURN_CALL: 49 = ir.OP_RETURN_CALL as 49
 const OP_RETURN_CALL_INDIRECT: 50 = ir.OP_RETURN_CALL_INDIRECT as 50
 const OP_RETURN: 53 = ir.OP_RETURN as 53
+const OP_VLOAD: 55 = ir.OP_VLOAD as 55
+const OP_VSPLAT: 56 = ir.OP_VSPLAT as 56
+const OP_VBIN: 57 = ir.OP_VBIN as 57
+const OP_VREDUCE: 58 = ir.OP_VREDUCE as 58
+const SIGNED_DWORD_LIMIT = 1 << 31
 
 local bin: {
     [integer]: string
@@ -97,6 +102,8 @@ local floatBin: {
     [integer]: string
 } = {[ir.OP_FADD] = "\x58", [ir.OP_FSUB] = "\x5c", [ir.OP_FMUL] = "\x59", [ir.OP_FDIV] = "\x5e"}
 local integerCondition = {4, 5, 12, 14, 15, 13, 2, 6, 7, 3}
+const EQUAL = ir.condition("eq")
+const NOT_EQUAL = ir.condition("ne")
 -- UCOMIS sets ZF, CF and PF together for unordered operands.
 local floatCondition: {
     [integer]: {integer}
@@ -123,6 +130,10 @@ export type Result = {
 
 local function align(bytes: integer, boundary: integer): integer
     return (bytes + boundary - 1) & -boundary
+end
+
+local function bitsOf(kind: integer): integer
+    return kind == 0 and 64 or ir.isVector(kind) and 128 or scalar.width(kind)
 end
 
 local function resultRegister(kind: integer, index: integer): integer
@@ -183,6 +194,21 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
     for _, value in ipairs(f.edgeArgs) do
         uses[value] = (uses[value] or 0) + 1
     end
+    local immediates: {[integer]: integer} = {}
+    for at, op in ipairs(f.op) do
+        if op == OP_IADD or op == OP_ISUB or op == OP_ICMP then
+            local first = f.firstArg[at]
+            local left, right = f.args[first], f.args[first + 1]
+            local definition = f.definitions[right]
+            if f.valueKinds[left] == ir.I64 and f.op[definition] == OP_ICONST then
+                local value = f.imm[definition]
+                if value >= -SIGNED_DWORD_LIMIT and value < SIGNED_DWORD_LIMIT then
+                    immediates[at] = value
+                    uses[right] = (assert(uses[right])) - 1
+                end
+            end
+        end
+    end
 
     local function label(): integer
         nextLabel = nextLabel + 1
@@ -195,7 +221,7 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
 
     local function read(value: integer, integerTemp: integer, floatTemp: integer): integer
         local kind = f.valueKinds[value]
-        return scalar.read(b, a.location[value], kind, ir.isFloat(kind) and floatTemp or integerTemp, spill)
+        return scalar.read(b, a.location[value], kind, ir.floatBank(kind) and floatTemp or integerTemp, spill)
     end
 
     local function write(value: integer, src: integer): nil
@@ -376,8 +402,12 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         emit(encoding.registers(64, "\x85", reg, reg))
     end
 
-    local function compareInteger(x: integer, y: integer, bits: integer): nil
-        emit(encoding.registers(bits, bits == 8 and "\x3a" or "\x3b", x, y))
+    local function compareInteger(x: integer, y: integer, bits: integer, immediate: integer?): nil
+        if immediate ~= nil then
+            emit(encoding.integerImmediate(x, 7, immediate))
+        else
+            emit(encoding.registers(bits, bits == 8 and "\x3a" or "\x3b", x, y))
+        end
     end
 
     local function division(op: integer, bits: integer, x: integer, y: integer): nil
@@ -420,15 +450,35 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         scalar.narrow(b, RAX, bits)
     end
 
+    local function vectorDestination(result: integer): integer
+        local location = a.location[result]
+        return location > 0 and target.register(location) or FPTMP
+    end
+
+    local function vectorLoad(dst: integer, base: integer, offset: integer, index: integer?): nil
+        if offset < -SIGNED_DWORD_LIMIT or offset >= SIGNED_DWORD_LIMIT then
+            assert(index == nil and base ~= RDX, "x64: large vector address uses its displacement register")
+            emit(encoding.moveImmediate(RDX, offset))
+            emit(encoding.loadVector(dst, base, 0, RDX))
+        else
+            emit(encoding.loadVector(dst, base, offset, index))
+        end
+    end
+
     local function operation(at: integer): nil
         local op, aux, kind = f.op[at], f.aux[at], f.kind[at]
         local first, n = f.firstArg[at], f.nargs[at]
         local result, imm = f.result[at], f.imm[at]
-        local bits = kind == 0 and 64 or scalar.width(kind)
+        -- A folded displacement can leave its constant without a machine use.
+        if (op == OP_ICONST or op == OP_FCONST) and (uses[result] or 0) == 0 then
+            return
+        end
+        local bits = bitsOf(kind)
         local srcKind = n >= 1 and f.valueKinds[f.args[first]] or kind
-        local srcBits = srcKind == 0 and 64 or scalar.width(srcKind)
+        local srcBits = bitsOf(srcKind)
         local x = n >= 1 and read(f.args[first], TMP, FPTMP) or 0
-        local y = n >= 2 and read(f.args[first + 1], TMP2, FPTMP2) or 0
+        local immediate = immediates[at]
+        local y = n >= 2 and immediate == nil and read(f.args[first + 1], TMP2, FPTMP2) or 0
         local dst = ir.isFloat(kind) and FPTMP or RAX
         local mathWidth = bits < 32 and 32 or bits
         local _ = switch op do
@@ -445,6 +495,11 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
                 local selected = a.location[result]
                 if selected > 0 then
                     dst = target.register(selected)
+                end
+                if immediate ~= nil then
+                    scalar.moveInteger(b, dst, x, 64)
+                    emit(encoding.integerImmediate(dst, op == OP_IADD and 0 or 5, immediate))
+                    yield true
                 end
                 if dst == y and dst ~= x then
                     if op == OP_ISUB then
@@ -515,7 +570,7 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
                 yield true
             end
             case OP_ICMP -> do
-                compareInteger(x, y, srcBits)
+                compareInteger(x, y, srcBits, immediate)
                 set(assert(integerCondition[aux], "x64: invalid integer condition"), dst)
                 scalar.narrow(b, dst, 8)
                 yield true
@@ -553,6 +608,32 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
             end
             case OP_STORE -> do
                 scalar.store(b, x, y, imm, srcKind, aux)
+                yield true
+            end
+            case OP_VLOAD -> do
+                dst = vectorDestination(result)
+                vectorLoad(dst, x, imm, n == 2 and y or nil)
+                yield true
+            end
+            case OP_VSPLAT -> do
+                assert(imm == 0, "x64: vector splat needs a zero literal")
+                dst = vectorDestination(result)
+                emit(encoding.zeroVector(dst))
+                yield true
+            end
+            case OP_VBIN -> do
+                dst = vectorDestination(result)
+                if dst == y then
+                    x, y = y, x
+                end
+                if dst ~= x then
+                    emit(encoding.registers(32, "\x0f\x28", dst, x))
+                end
+                emit(encoding.addI64x2(dst, y))
+                yield true
+            end
+            case OP_VREDUCE -> do
+                emit(encoding.sumI64x2(dst, x, FPTMP2))
                 yield true
             end
             case OP_IREDUCE, OP_UEXTEND, OP_SEXTEND -> do
@@ -664,6 +745,24 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
             and f.op[compareAt] == OP_ICMP
             and f.result[compareAt] == f.args[f.firstArg[branchAt]]
             and uses[f.result[compareAt]] == 1
+        -- A preceding 64-bit subtract already sets ZF for its result.
+        -- Memory and register copies of that result leave the flags alone.
+        local previous = compareAt - 1
+        local condition = fused and f.aux[compareAt] or 0
+        local compareWithZero = fused and (condition == EQUAL or condition == NOT_EQUAL) and immediates[compareAt] == 0
+        if compareWithZero then
+            while previous >= f.blockStart[block] do
+                local op = f.op[previous]
+                if (op ~= OP_ICONST and op ~= OP_FCONST) or (uses[f.result[previous]] or 0) > 0 then
+                    break
+                end
+                previous = previous - 1
+            end
+        end
+        local useArithmeticFlags = compareWithZero
+            and previous >= f.blockStart[block]
+            and f.op[previous] == OP_ISUB
+            and f.result[previous] == f.args[f.firstArg[compareAt]]
         for at = f.blockStart[block], branchAt do
             local op, first = f.op[at], f.firstArg[at]
             local _ = switch op do
@@ -710,14 +809,18 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
                 else -> do
                     if fused and at == compareAt then
                         local left, right = f.args[first], f.args[first + 1]
-                        compareInteger(
-                            read(left, TMP, FPTMP),
-                            read(right, TMP2, FPTMP2),
-                            scalar.width(f.valueKinds[left])
-                        )
-                        local condition = assert(integerCondition[f.aux[at]], "x64: invalid branch condition")
-                        taken = string.char(0x0f, 0x80 + condition)
-                        missed = string.char(0x0f, 0x80 + (condition ~ 1))
+                        local immediate = immediates[at]
+                        if not useArithmeticFlags then
+                            compareInteger(
+                                read(left, TMP, FPTMP),
+                                immediate == nil and read(right, TMP2, FPTMP2) or 0,
+                                scalar.width(f.valueKinds[left]),
+                                immediate
+                            )
+                        end
+                        local nativeCondition = assert(integerCondition[condition], "x64: invalid branch condition")
+                        taken = string.char(0x0f, 0x80 + nativeCondition)
+                        missed = string.char(0x0f, 0x80 + (nativeCondition ~ 1))
                     else
                         operation(at)
                     end

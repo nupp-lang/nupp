@@ -6,12 +6,20 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # Git Bash that shell reaches a native process as C:/Program Files/..., which
 # the libtool command line then splits at the space. Name the shell by its
 # short form for builds of libffi.
-launch_os=$(uname -s 2>/dev/null)
-case "$launch_os" in
-    MINGW*|MSYS*|CYGWIN*)
-        if [ -z "${CONFIG_SHELL:-}" ] && command -v cygpath >/dev/null 2>&1; then
-            CONFIG_SHELL=$(cygpath -m -s /usr/bin/sh.exe 2>/dev/null || true)
-            [ -n "$CONFIG_SHELL" ] && export CONFIG_SHELL
+target=$(sh "$ROOT/scripts/stage0-runtime" --host) || exit 1
+case "$target" in
+    *-windows-*)
+        if command -v cygpath >/dev/null 2>&1; then
+            NUPP_CORE_SHELL=$(cygpath -m -s /usr/bin/sh.exe 2>/dev/null || true)
+            export NUPP_CORE_SHELL
+            if [ -z "${NUPP_BASH:-}" ] && [ -x /usr/bin/bash.exe ]; then
+                NUPP_BASH=$(cygpath -m /usr/bin/bash.exe)
+                export NUPP_BASH
+            fi
+            if [ -z "${CONFIG_SHELL:-}" ] && [ -n "$NUPP_CORE_SHELL" ]; then
+                CONFIG_SHELL=$NUPP_CORE_SHELL
+                export CONFIG_SHELL
+            fi
         fi
         ;;
 esac
@@ -20,8 +28,8 @@ esac
 # on first use. Windows starts tools natively, so use the installed batch
 # file when the toolchain has one and otherwise let the tool look on PATH.
 if [ -z "${NUPP_LUAROCKS:-}" ]; then
-    case "$launch_os" in
-        MINGW*|MSYS*|CYGWIN*)
+    case "$target" in
+        *-windows-*)
             prefix=$("$ROOT/scripts/toolchain" --prefix 2>/dev/null || true)
             if [ -n "$prefix" ] && [ -f "$prefix/luarocks/.complete" ] && [ -f "$prefix/luarocks/.executable" ]; then
                 NUPP_LUAROCKS=$(cat "$prefix/luarocks/.executable")
@@ -32,7 +40,7 @@ if [ -z "${NUPP_LUAROCKS:-}" ]; then
     esac
 fi
 
-if [ "$(sh "$ROOT/scripts/stage0-runtime" --host)" = unsupported ]; then
+if [ "$target" = unsupported ]; then
     echo "nupp: the native core does not support this host" >&2
     exit 1
 fi

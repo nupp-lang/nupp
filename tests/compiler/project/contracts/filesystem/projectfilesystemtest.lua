@@ -1,4 +1,5 @@
 local fixture = require("helpers.projectfixture")
+local providerState = require("helpers.providerstate")
 local testAssert = fixture.testAssert
 local process = fixture.process
 local fs = fixture.fs
@@ -11,6 +12,17 @@ local hostSystem = require("helpers.projectfixture").hostSystem
 local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
 
 local M = {}
+
+function M.projectFixturesWriteNestedPathsLiterally()
+    local name = "reader's files/nested/input.bin"
+    local dir = tempProject({[name] = "a\0b", ["reader's files/empty"] = ""})
+    testAssert.eq(read(dir .. "/" .. name), "a\0b")
+    testAssert.eq(read(dir .. "/reader's files/empty"), "")
+    write(dir .. "/" .. name, "new")
+    testAssert.eq(read(dir .. "/" .. name), "new")
+    remove(dir)
+    testAssert.eq(fs.exists(dir), false)
+end
 
 function M.canonicalPathsFollowLinksAndKeepMissingOnesObservable()
     local dir = tempProject({["real/file.txt"] = "x\n"})
@@ -45,6 +57,20 @@ function M.lexicalRootsRemainAbsolute()
     testAssert.eq(fs.dirname("C:/file"), "C:/", "a file directly under a drive root has that root as its parent")
 end
 
+-- base-passes: the allocation shortcut must keep the lexical path rules.
+function M.cleanPathsAndDotComponentsKeepTheirMeaning()
+    for _, path in ipairs({"/a/file.nupp", "D:/foo/a.b", "/a/.hidden/...", "c:/a/b.c/..extension"}) do
+        testAssert.eq(fs.normalize(path), path)
+        testAssert.eq(fs.absolute(path), path)
+    end
+    testAssert.eq(fs.normalize("a\\b//./c/"), "a/b/c")
+    testAssert.eq(fs.normalize("./a/../b"), "a/../b")
+    testAssert.eq(fs.absolute("/a/b/.."), "/a")
+    testAssert.eq(fs.absolute("D:/a/../b/."), "D:/b")
+    testAssert.eq(fs.absolute("/../a"), "/a")
+    testAssert.eq(fs.absolute("./a//b/../c"), fs.absolute("a/c"))
+end
+
 function M.fileWalksStopAtSymbolicLinkCycles()
     if hostSystem == "windows" then
         return
@@ -55,6 +81,27 @@ function M.fileWalksStopAtSymbolicLinkCycles()
     testAssert.eq(#listed, 1, "a link to an ancestor is not walked again")
     testAssert.eq(listed[1], dir .. "/root/value.txt", "the ordinary file remains visible")
     remove(dir)
+end
+
+function M.fileWalksTreatMissingDirectoriesAsEmpty()
+    local dir = tempProject({["present/value.txt"] = "value\n"})
+    local name = "nupp.compiler.fs"
+    local load = providerState.instance({[name] = true}, {
+        ["io.internal.files"] = {
+            list = function()
+                error("the caller must open directories through os.list")
+            end,
+        },
+    })
+    local ok, problem = pcall(function()
+        local publicFs = load(name)
+        local missing = dir .. "/absent"
+        testAssert.eq(publicFs.children(missing)(), nil)
+        testAssert.eq(#publicFs.listFiles(missing), 0)
+        testAssert.eq(#publicFs.listFiles(dir .. "/present"), 1)
+    end)
+    remove(dir)
+    assert(ok, problem)
 end
 
 function M.stagedWritesKeepTheDestinationAfterStreamFailures()

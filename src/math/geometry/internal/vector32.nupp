@@ -1,0 +1,437 @@
+@!internal
+-- Fixed-layout vectors with binary32 arithmetic.
+module math.geometry.internal.vector32
+
+const norm = require("math.geometry.internal.norm")
+const f64 = require("math.geometry.internal.vector64")
+
+--- A 2-component vector with contiguous binary32 fields.
+export struct Vec2
+    x: float32
+    y: float32
+end
+
+--- A 3-component vector with contiguous binary32 fields.
+export struct Vec3
+    x: float32
+    y: float32
+    z: float32
+end
+
+--- A 4-component vector with contiguous binary32 fields.
+export struct Vec4
+    x: float32
+    y: float32
+    z: float32
+    w: float32
+end
+
+local function interpolate(a: float32, b: float32, t: float32): float32
+    if t == 0.0 then
+        return a
+    elseif t == 1.0 then
+        return b
+    end
+
+    return math.f32.add(a, math.f32.mul(math.f32.sub(b, a), t))
+end
+
+--- Copies the components into independent storage.
+function Vec2.copy(borrows v: Vec2): Vec2
+    return Vec2(v.x, v.y)
+end
+
+function Vec2.copyInto(exclusive out: Vec2, borrows v: Vec2): nil
+    out.x, out.y = v.x, v.y
+end
+
+--- Adds corresponding components.
+function Vec2.add(borrows a: Vec2, borrows b: Vec2): Vec2
+    local out = Vec2()
+    Vec2.addInto(out, a, b)
+    return out
+end
+
+function Vec2.addInto(exclusive out: Vec2, borrows a: Vec2, borrows b: Vec2): nil
+    out.x, out.y = math.f32.add(a.x, b.x), math.f32.add(a.y, b.y)
+end
+
+--- Subtracts corresponding components.
+function Vec2.sub(borrows a: Vec2, borrows b: Vec2): Vec2
+    local out = Vec2()
+    Vec2.subInto(out, a, b)
+    return out
+end
+
+function Vec2.subInto(exclusive out: Vec2, borrows a: Vec2, borrows b: Vec2): nil
+    out.x, out.y = math.f32.sub(a.x, b.x), math.f32.sub(a.y, b.y)
+end
+
+--- Multiplies every component by a scalar.
+function Vec2.scale(borrows v: Vec2, factor: number): Vec2
+    local out = Vec2()
+    Vec2.scaleInto(out, v, factor)
+    return out
+end
+
+function Vec2.scaleInto(exclusive out: Vec2, borrows v: Vec2, factor: number): nil
+    const rounded = math.f32.narrow(factor)
+    out.x, out.y = math.f32.mul(v.x, rounded), math.f32.mul(v.y, rounded)
+end
+
+--- Multiplies corresponding components.
+function Vec2.mul(borrows a: Vec2, borrows b: Vec2): Vec2
+    local out = Vec2()
+    Vec2.mulInto(out, a, b)
+    return out
+end
+
+function Vec2.mulInto(exclusive out: Vec2, borrows a: Vec2, borrows b: Vec2): nil
+    out.x, out.y = math.f32.mul(a.x, b.x), math.f32.mul(a.y, b.y)
+end
+
+--- Interpolates every component, preserving both endpoints.
+function Vec2.lerp(borrows a: Vec2, borrows b: Vec2, t: number): Vec2
+    local out = Vec2()
+    Vec2.lerpInto(out, a, b, t)
+    return out
+end
+
+function Vec2.lerpInto(exclusive out: Vec2, borrows a: Vec2, borrows b: Vec2, t: number): nil
+    const fraction = math.f32.narrow(t)
+    out.x, out.y = interpolate(a.x, b.x, fraction), interpolate(a.y, b.y, fraction)
+end
+
+--- Adds another vector to an exclusive owner.
+function Vec2.addInPlace(exclusive v: Vec2, borrows b: Vec2): nil
+    v.x, v.y = math.f32.add(v.x, b.x), math.f32.add(v.y, b.y)
+end
+
+--- Sums component products from x through the last component, left to right.
+function Vec2.dot(borrows a: Vec2, borrows b: Vec2): number
+    return math.f32.add(math.f32.mul(a.x, b.x), math.f32.mul(a.y, b.y))
+end
+
+--- Returns the Euclidean length with scaled intermediate components.
+function Vec2.length(borrows v: Vec2): number
+    return norm.length32(v.x, v.y, 0.0, 0.0)
+end
+
+--- Returns a unit vector or nil when the input is zero or non-finite.
+function Vec2.tryNormalize(borrows v: Vec2): Vec2?
+    const ok, x, y = norm.normalize32(v.x, v.y, 0.0, 0.0)
+    if not ok then
+        return nil
+    end
+
+    return Vec2(x, y)
+end
+
+--- Writes a unit vector and leaves the destination unchanged on failure.
+function Vec2.tryNormalizeInto(exclusive out: Vec2, borrows v: Vec2): boolean
+    const ok, x, y = norm.normalize32(v.x, v.y, 0.0, 0.0)
+    if not ok then
+        return false
+    end
+    out.x, out.y = x, y
+
+    return true
+end
+
+--- Converts binary64 components to binary32 with one rounding per component.
+function Vec2.narrow(borrows v: f64.Vec2): Vec2
+    return Vec2(math.f32.narrow(v.x), math.f32.narrow(v.y))
+end
+
+function Vec2.narrowInto(exclusive out: Vec2, borrows v: f64.Vec2): nil
+    out.x, out.y = math.f32.narrow(v.x), math.f32.narrow(v.y)
+end
+
+--- Converts binary32 components to binary64 without rounding.
+function Vec2.widen(borrows v: Vec2): f64.Vec2
+    return f64.Vec2(v.x, v.y)
+end
+
+function Vec2.widenInto(exclusive out: f64.Vec2, borrows v: Vec2): nil
+    out.x, out.y = v.x, v.y
+end
+
+--- Copies the components into independent storage.
+function Vec3.copy(borrows v: Vec3): Vec3
+    return Vec3(v.x, v.y, v.z)
+end
+
+function Vec3.copyInto(exclusive out: Vec3, borrows v: Vec3): nil
+    out.x, out.y, out.z = v.x, v.y, v.z
+end
+
+--- Adds corresponding components.
+function Vec3.add(borrows a: Vec3, borrows b: Vec3): Vec3
+    local out = Vec3()
+    Vec3.addInto(out, a, b)
+    return out
+end
+
+function Vec3.addInto(exclusive out: Vec3, borrows a: Vec3, borrows b: Vec3): nil
+    out.x, out.y, out.z = math.f32.add(a.x, b.x), math.f32.add(a.y, b.y), math.f32.add(a.z, b.z)
+end
+
+--- Subtracts corresponding components.
+function Vec3.sub(borrows a: Vec3, borrows b: Vec3): Vec3
+    local out = Vec3()
+    Vec3.subInto(out, a, b)
+    return out
+end
+
+function Vec3.subInto(exclusive out: Vec3, borrows a: Vec3, borrows b: Vec3): nil
+    out.x, out.y, out.z = math.f32.sub(a.x, b.x), math.f32.sub(a.y, b.y), math.f32.sub(a.z, b.z)
+end
+
+--- Multiplies every component by a scalar.
+function Vec3.scale(borrows v: Vec3, factor: number): Vec3
+    local out = Vec3()
+    Vec3.scaleInto(out, v, factor)
+    return out
+end
+
+function Vec3.scaleInto(exclusive out: Vec3, borrows v: Vec3, factor: number): nil
+    const rounded = math.f32.narrow(factor)
+    out.x, out.y, out.z = math.f32.mul(v.x, rounded), math.f32.mul(v.y, rounded), math.f32.mul(v.z, rounded)
+end
+
+--- Multiplies corresponding components.
+function Vec3.mul(borrows a: Vec3, borrows b: Vec3): Vec3
+    local out = Vec3()
+    Vec3.mulInto(out, a, b)
+    return out
+end
+
+function Vec3.mulInto(exclusive out: Vec3, borrows a: Vec3, borrows b: Vec3): nil
+    out.x, out.y, out.z = math.f32.mul(a.x, b.x), math.f32.mul(a.y, b.y), math.f32.mul(a.z, b.z)
+end
+
+--- Returns the right-handed cross product.
+function Vec3.cross(borrows a: Vec3, borrows b: Vec3): Vec3
+    local out = Vec3()
+    Vec3.crossInto(out, a, b)
+    return out
+end
+
+function Vec3.crossInto(exclusive out: Vec3, borrows a: Vec3, borrows b: Vec3): nil
+    out.x, out.y, out.z = math.f32.sub(
+        math.f32.mul(a.y, b.z),
+        math.f32.mul(a.z, b.y)
+    ), math.f32.sub(
+        math.f32.mul(a.z, b.x),
+        math.f32.mul(a.x, b.z)
+    ), math.f32.sub(math.f32.mul(a.x, b.y), math.f32.mul(a.y, b.x))
+end
+
+--- Interpolates every component, preserving both endpoints.
+function Vec3.lerp(borrows a: Vec3, borrows b: Vec3, t: number): Vec3
+    local out = Vec3()
+    Vec3.lerpInto(out, a, b, t)
+    return out
+end
+
+function Vec3.lerpInto(exclusive out: Vec3, borrows a: Vec3, borrows b: Vec3, t: number): nil
+    const fraction = math.f32.narrow(t)
+    out.x, out.y, out.z = interpolate(
+        a.x,
+        b.x,
+        fraction
+    ), interpolate(a.y, b.y, fraction), interpolate(a.z, b.z, fraction)
+end
+
+--- Adds another vector to an exclusive owner.
+function Vec3.addInPlace(exclusive v: Vec3, borrows b: Vec3): nil
+    v.x, v.y, v.z = math.f32.add(v.x, b.x), math.f32.add(v.y, b.y), math.f32.add(v.z, b.z)
+end
+
+--- Sums component products from x through the last component, left to right.
+function Vec3.dot(borrows a: Vec3, borrows b: Vec3): number
+    const xy = math.f32.add(math.f32.mul(a.x, b.x), math.f32.mul(a.y, b.y))
+    return math.f32.add(xy, math.f32.mul(a.z, b.z))
+end
+
+--- Returns the Euclidean length with scaled intermediate components.
+function Vec3.length(borrows v: Vec3): number
+    return norm.length32(v.x, v.y, v.z, 0.0)
+end
+
+--- Returns a unit vector or nil when the input is zero or non-finite.
+function Vec3.tryNormalize(borrows v: Vec3): Vec3?
+    const ok, x, y, z = norm.normalize32(v.x, v.y, v.z, 0.0)
+    if not ok then
+        return nil
+    end
+
+    return Vec3(x, y, z)
+end
+
+--- Writes a unit vector and leaves the destination unchanged on failure.
+function Vec3.tryNormalizeInto(exclusive out: Vec3, borrows v: Vec3): boolean
+    const ok, x, y, z = norm.normalize32(v.x, v.y, v.z, 0.0)
+    if not ok then
+        return false
+    end
+    out.x, out.y, out.z = x, y, z
+
+    return true
+end
+
+--- Converts binary64 components to binary32 with one rounding per component.
+function Vec3.narrow(borrows v: f64.Vec3): Vec3
+    return Vec3(math.f32.narrow(v.x), math.f32.narrow(v.y), math.f32.narrow(v.z))
+end
+
+function Vec3.narrowInto(exclusive out: Vec3, borrows v: f64.Vec3): nil
+    out.x, out.y, out.z = math.f32.narrow(v.x), math.f32.narrow(v.y), math.f32.narrow(v.z)
+end
+
+--- Converts binary32 components to binary64 without rounding.
+function Vec3.widen(borrows v: Vec3): f64.Vec3
+    return f64.Vec3(v.x, v.y, v.z)
+end
+
+function Vec3.widenInto(exclusive out: f64.Vec3, borrows v: Vec3): nil
+    out.x, out.y, out.z = v.x, v.y, v.z
+end
+
+--- Copies the components into independent storage.
+function Vec4.copy(borrows v: Vec4): Vec4
+    return Vec4(v.x, v.y, v.z, v.w)
+end
+
+function Vec4.copyInto(exclusive out: Vec4, borrows v: Vec4): nil
+    out.x, out.y, out.z, out.w = v.x, v.y, v.z, v.w
+end
+
+--- Adds corresponding components.
+function Vec4.add(borrows a: Vec4, borrows b: Vec4): Vec4
+    local out = Vec4()
+    Vec4.addInto(out, a, b)
+    return out
+end
+
+function Vec4.addInto(exclusive out: Vec4, borrows a: Vec4, borrows b: Vec4): nil
+    out.x, out.y, out.z, out.w = math.f32.add(
+        a.x,
+        b.x
+    ), math.f32.add(a.y, b.y), math.f32.add(a.z, b.z), math.f32.add(a.w, b.w)
+end
+
+--- Subtracts corresponding components.
+function Vec4.sub(borrows a: Vec4, borrows b: Vec4): Vec4
+    local out = Vec4()
+    Vec4.subInto(out, a, b)
+    return out
+end
+
+function Vec4.subInto(exclusive out: Vec4, borrows a: Vec4, borrows b: Vec4): nil
+    out.x, out.y, out.z, out.w = math.f32.sub(
+        a.x,
+        b.x
+    ), math.f32.sub(a.y, b.y), math.f32.sub(a.z, b.z), math.f32.sub(a.w, b.w)
+end
+
+--- Multiplies every component by a scalar.
+function Vec4.scale(borrows v: Vec4, factor: number): Vec4
+    local out = Vec4()
+    Vec4.scaleInto(out, v, factor)
+    return out
+end
+
+function Vec4.scaleInto(exclusive out: Vec4, borrows v: Vec4, factor: number): nil
+    const rounded = math.f32.narrow(factor)
+    out.x, out.y, out.z, out.w = math.f32.mul(
+        v.x,
+        rounded
+    ), math.f32.mul(v.y, rounded), math.f32.mul(v.z, rounded), math.f32.mul(v.w, rounded)
+end
+
+--- Multiplies corresponding components.
+function Vec4.mul(borrows a: Vec4, borrows b: Vec4): Vec4
+    local out = Vec4()
+    Vec4.mulInto(out, a, b)
+    return out
+end
+
+function Vec4.mulInto(exclusive out: Vec4, borrows a: Vec4, borrows b: Vec4): nil
+    out.x, out.y, out.z, out.w = math.f32.mul(
+        a.x,
+        b.x
+    ), math.f32.mul(a.y, b.y), math.f32.mul(a.z, b.z), math.f32.mul(a.w, b.w)
+end
+
+--- Interpolates every component, preserving both endpoints.
+function Vec4.lerp(borrows a: Vec4, borrows b: Vec4, t: number): Vec4
+    local out = Vec4()
+    Vec4.lerpInto(out, a, b, t)
+    return out
+end
+
+function Vec4.lerpInto(exclusive out: Vec4, borrows a: Vec4, borrows b: Vec4, t: number): nil
+    const fraction = math.f32.narrow(t)
+    out.x, out.y, out.z, out.w = interpolate(
+        a.x,
+        b.x,
+        fraction
+    ), interpolate(a.y, b.y, fraction), interpolate(a.z, b.z, fraction), interpolate(a.w, b.w, fraction)
+end
+
+--- Adds another vector to an exclusive owner.
+function Vec4.addInPlace(exclusive v: Vec4, borrows b: Vec4): nil
+    v.x, v.y, v.z, v.w = math.f32.add(v.x, b.x), math.f32.add(v.y, b.y), math.f32.add(v.z, b.z), math.f32.add(v.w, b.w)
+end
+
+--- Sums component products from x through the last component, left to right.
+function Vec4.dot(borrows a: Vec4, borrows b: Vec4): number
+    const xy = math.f32.add(math.f32.mul(a.x, b.x), math.f32.mul(a.y, b.y))
+    const xyz = math.f32.add(xy, math.f32.mul(a.z, b.z))
+    return math.f32.add(xyz, math.f32.mul(a.w, b.w))
+end
+
+--- Returns the Euclidean length with scaled intermediate components.
+function Vec4.length(borrows v: Vec4): number
+    return norm.length32(v.x, v.y, v.z, v.w)
+end
+
+--- Returns a unit vector or nil when the input is zero or non-finite.
+function Vec4.tryNormalize(borrows v: Vec4): Vec4?
+    const ok, x, y, z, w = norm.normalize32(v.x, v.y, v.z, v.w)
+    if not ok then
+        return nil
+    end
+
+    return Vec4(x, y, z, w)
+end
+
+--- Writes a unit vector and leaves the destination unchanged on failure.
+function Vec4.tryNormalizeInto(exclusive out: Vec4, borrows v: Vec4): boolean
+    const ok, x, y, z, w = norm.normalize32(v.x, v.y, v.z, v.w)
+    if not ok then
+        return false
+    end
+    out.x, out.y, out.z, out.w = x, y, z, w
+
+    return true
+end
+
+--- Converts binary64 components to binary32 with one rounding per component.
+function Vec4.narrow(borrows v: f64.Vec4): Vec4
+    return Vec4(math.f32.narrow(v.x), math.f32.narrow(v.y), math.f32.narrow(v.z), math.f32.narrow(v.w))
+end
+
+function Vec4.narrowInto(exclusive out: Vec4, borrows v: f64.Vec4): nil
+    out.x, out.y, out.z, out.w = math.f32.narrow(v.x), math.f32.narrow(v.y), math.f32.narrow(v.z), math.f32.narrow(v.w)
+end
+
+--- Converts binary32 components to binary64 without rounding.
+function Vec4.widen(borrows v: Vec4): f64.Vec4
+    return f64.Vec4(v.x, v.y, v.z, v.w)
+end
+
+function Vec4.widenInto(exclusive out: f64.Vec4, borrows v: Vec4): nil
+    out.x, out.y, out.z, out.w = v.x, v.y, v.z, v.w
+end

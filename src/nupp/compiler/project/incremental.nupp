@@ -176,7 +176,7 @@ export record Inc
     moduleSemantic: function(name: string, path: string?): any
 
     --- Installs checked dependencies as a query revision.
-    importModules: function(semantics: {[string]: any})
+    importModules: function(semantics: {[string]: any}, headers: {Header}?, workspaceImports: {[string]: any}?)
 
     --- Keyed project-index reads made while checking this module. Persisted by the
     --- build so a later process can reuse the module when unrelated declarations move.
@@ -303,6 +303,12 @@ export function new(rootDir: string, opts: table?): Inc
     -- fails validation on this edge before it gets as far as `checkModule`.
     q:define("importedModule", function(_, _)
         return nil
+    end)
+    q:define("workspaceHeaders", function(_, _)
+        return {}
+    end)
+    q:define("workspaceImports", function(_, _)
+        return {}
     end)
 
     ---------------------------------------------------------------------
@@ -511,6 +517,9 @@ export function new(rootDir: string, opts: table?): Inc
         for _, path in ipairs(self:get("projectFiles", "root")) do
             headers[#headers + 1] = self:get("projectHeader", path)
         end
+        for _, header in ipairs(self:get("workspaceHeaders", "root")) do
+            headers[#headers + 1] = header
+        end
 
         return envMod.buildProjectIndex(headers, projectNominals)
     end)
@@ -573,6 +582,14 @@ export function new(rootDir: string, opts: table?): Inc
     q:define("projectModulePath", function(self, name)
         return self:get("projectIndex", "root").modules[name]
     end)
+
+    q:define(
+        "workspaceImport",
+        function(self, name)
+            return self:get("workspaceImports", "root")[name]
+        end,
+        sameStable
+    )
 
     q:define(
         "projectModuleBasenames",
@@ -702,7 +719,13 @@ export function new(rootDir: string, opts: table?): Inc
 
     --- Where a module name resolves to, preferring project files.
     local function modulePath(self: any, name: string): string?
-        return self:get("projectModulePath", name) or envMod.findModulePath(env, name)
+        local localPath = self:get("projectModulePath", name)
+        if localPath ~= nil then
+            return localPath
+        end
+        local imported = self:get("importedModule", name)
+
+        return imported and imported.workspacePath or envMod.findModulePath(env, name)
     end
 
     --- Whether `text` at `path` is a build's staged copy of exactly what `name`
@@ -726,6 +749,10 @@ export function new(rootDir: string, opts: table?): Inc
     --- checked again to meet them. A staged file a project root or a type root
     --- shadows is not the carried copy, and answers for itself.
     local function answeringPath(self: any, name: string): string?
+        local imported = self:get("importedModule", name)
+        if imported and imported.workspacePath then
+            return nil
+        end
         local path = modulePath(self, name)
         if path ~= nil and stagedCarriedText(name, path, self:get("fileText", path)) then
             return nil
@@ -816,7 +843,12 @@ export function new(rootDir: string, opts: table?): Inc
                 local target = not seen[owner] and self:get("projectModulePath", owner) or nil
                 seen[owner] = true
                 local checks = self.memo.checkModule
-                if target ~= nil and checks ~= nil and checks[target] ~= nil and checkedModuleName(target) == owner then
+                -- A worker can know this interface through another lane
+                -- without checking the declaring source itself.
+                if target ~= nil
+                    and ((checks ~= nil and checks[target] ~= nil) or self:get("importedModule", owner) ~= nil)
+                    and checkedModuleName(target) == owner
+                then
                     local reached = self:get("moduleInterface", owner)
                     for _, further in ipairs(reached and reached.reaches or {}) do
                         pending[#pending + 1] = further
@@ -981,12 +1013,30 @@ export function new(rootDir: string, opts: table?): Inc
         q:define("checkModule", checkModule)
     end
 
+    -- Restored interfaces carry the types and exports. Recompute their
+    -- nominal dependencies just as for a module checked on this lane.
+    local function checkedInterface(name: string, moduleType: any, exports: any): any
+        -- A nominal keeps its identity across a recheck, so the interned type
+        -- stays equal when a record's fields change. The digest lists the members
+        -- of the module's own nominals the type reaches, and `reaches` names the
+        -- modules declaring the rest, which a reader depends on as well.
+        local surface = interfacehash.typeMembers(moduleType, exports, name)
+
+        return {
+            type = moduleType,
+            nominalEffectFingerprint = exports and exports.nominalEffectFingerprint,
+            deriveInterfaceFingerprint = exports and exports.deriveInterfaceFingerprint,
+            hash = surface.hash,
+            reaches = surface.modules,
+        }
+    end
+
     q:define(
         "moduleInterface",
         function(self, name)
             local imported = self:get("importedModule", name)
             if imported then
-                return imported.interface
+                return checkedInterface(name, imported.interface.type, imported.exports)
             end
             local path = answeringPath(self, name)
             if not path then
@@ -1006,19 +1056,8 @@ export function new(rootDir: string, opts: table?): Inc
             if not r then
                 return nil
             end
-            -- A nominal keeps its identity across a recheck, so the interned type
-            -- stays equal when a record's fields change. The digest lists the members
-            -- of the module's own nominals the type reaches, and `reaches` names the
-            -- modules declaring the rest, which a reader depends on as well.
-            local surface = interfacehash.typeMembers(r.moduleType, r.exports, name)
 
-            return {
-                type = r.moduleType,
-                nominalEffectFingerprint = r.exports and r.exports.nominalEffectFingerprint,
-                deriveInterfaceFingerprint = r.exports and r.exports.deriveInterfaceFingerprint,
-                hash = surface.hash,
-                reaches = surface.modules,
-            }
+            return checkedInterface(name, r.moduleType, r.exports)
         end,
         function(left, right)
             if left == nil or right == nil then
@@ -1345,7 +1384,8 @@ export function new(rootDir: string, opts: table?): Inc
             local targets: {string} = {}
             local header = q:get("projectHeader", node)
             for _, name in ipairs(header and header.dependencies or {}) do
-                local target = modulePath(q, name)
+                local imported = q:get("importedModule", name)
+                local target = not (imported and imported.workspacePath) and modulePath(q, name) or nil
                 if target then
                     targets[#targets + 1] = target
                 end
@@ -1552,6 +1592,10 @@ export function new(rootDir: string, opts: table?): Inc
     end
 
     local function apiModuleSemantic(name: string, knownPath: string?): any
+        local imported = q:get("importedModule", name)
+        if imported and imported.workspacePath then
+            return imported
+        end
         local path = knownPath or modulePath(q, name)
         local checked = path and q:get("checkModule", path) or nil
 
@@ -1573,7 +1617,20 @@ export function new(rootDir: string, opts: table?): Inc
         }
     end
 
-    local function apiImportModules(semantics: {[string]: any}): nil
+    local function apiImportModules(
+        semantics: {[string]: any},
+        headers: {Header}?,
+        workspaceImports: {[string]: any}?
+    ): nil
+        if headers ~= nil then
+            q:setInput("workspaceHeaders", "root", headers)
+        end
+        if workspaceImports ~= nil then
+            q:setInput("workspaceImports", "root", workspaceImports)
+            env.workspaceImport = function(name: string): any
+                return q:get("workspaceImport", name)
+            end
+        end
         for name, semantic in pairs(semantics) do
             for _, definition in ipairs(semantic.annotations or {}) do
                 env.annotations:define(definition)
@@ -1586,6 +1643,7 @@ export function new(rootDir: string, opts: table?): Inc
         projectEntries = true,
         projectPathEntries = true,
         projectModulePath = true,
+        workspaceImport = true,
         projectModuleBasenames = true,
         projectAnnotations = true,
         moduleCallGuarantees = true,
@@ -1771,6 +1829,13 @@ export function new(rootDir: string, opts: table?): Inc
             local text = q:get("fileText", key)
 
             return text and "file:" .. digest(text) or "absent"
+        elseif name == "importedModule" then
+            -- A standalone chunk can remember an absent import. An imported
+            -- interface belongs to its project, so leave that check uncached.
+            if q:get(name, key) == nil then
+                return "absent"
+            end
+            return nil
         elseif name == "generatedSource" then
             return tostring(q:get(name, key))
         elseif name == "bundledModule" then

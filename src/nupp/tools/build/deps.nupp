@@ -1029,6 +1029,10 @@ local function buildDependencies(
         if type(dep) ~= "table" then
             return nil, "unknown dependency " .. tostring(name)
         end
+        -- Project dependencies are resolved by the manifest's project graph.
+        if dep.kind == "project" then
+            return nil, nil
+        end
         local provider = PROVIDERS[dep.kind]
         if not provider then
             return nil, "unsupported dependency kind " .. tostring(dep.kind)

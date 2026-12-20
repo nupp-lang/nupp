@@ -331,7 +331,7 @@ end
 -- loop; the vector loop; and a block that hands the header the index and
 -- the sum the vector loop leaves. Each carries the header's parameters: a
 -- block reads no other's values.
-local function enter(g: any, loop: any, r: any): nil
+local function enter(g: any, loop: any, r: any, bias: integer): nil
     local h = loop.header
     local kinds: {string} = {}
     for i, p in ipairs(h.params) do
@@ -424,6 +424,9 @@ local function enter(g: any, loop: any, r: any): nil
     params = carried(start, 0)
     local total: integer = start.params[count + 1]
     local offset = make(g, start, "IShl", {params[r.index], literal(g, start, WORD_SHIFT)}, "int64")
+    if bias ~= 0 then
+        offset = make(g, start, "IAdd", {offset, literal(g, start, bias)}, "int64")
+    end
     local pointer = make(g, start, "PointerOffset", {fixedIn(start, params, r.base, nil), offset}, "voidptr")
     local nothing = make(g, start, "NativeVSplat", {"0"}, "int64x2")
     local first: {integer} = {pointer, total}
@@ -442,7 +445,7 @@ local function enter(g: any, loop: any, r: any): nil
     local loaded: {integer} = {}
     for firstVector = 0, VECTORS - 1, LOAD_GROUP do
         for i = 1, LOAD_GROUP do
-            local byteOffset = (firstVector + i - 1) * VECTOR_BYTES
+            local byteOffset = (firstVector + i - 1) * VECTOR_BYTES - bias
             local access = {kind = "int64x2", source = r.contract.source, width = VECTOR_BYTES, write = false}
             loaded[i] = make(g, body, "NativeVLoad", {pointer, literal(g, body, byteOffset), access}, "int64x2")
         end
@@ -494,7 +497,7 @@ end
 
 --- Enters each loop of `g` that sums an array of integers through a vector
 --- loop, and answers how many.
-export function run(g: any, analyses: any): integer
+local function vectorize(g: any, analyses: any, bias: integer): integer
     local cfg = analyses.get("flow")
     local changes: integer = 0
     for _, loop in ipairs(loops(g, cfg)) do
@@ -508,10 +511,20 @@ export function run(g: any, analyses: any): integer
         end
         local r = not entered and reduction(g, loop) or nil
         if r ~= nil then
-            enter(g, loop, r)
+            enter(g, loop, r, bias)
             changes = changes + 1
         end
     end
 
     return changes
+end
+
+export function run(g: any, analyses: any): integer
+    return vectorize(g, analyses, 0)
+end
+
+--- Address the 256-byte round from its midpoint so every x86-64 load
+--- fits a signed byte displacement, from -128 through 112.
+export function x64(g: any, analyses: any): integer
+    return vectorize(g, analyses, VECTORS * VECTOR_BYTES // 2)
 end

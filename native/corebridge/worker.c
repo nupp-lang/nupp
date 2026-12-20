@@ -34,6 +34,8 @@ enum { SHUTDOWN_WAIT_MS = 5000, DRAIN_BYTES = 256 };
 
 enum { NANOSECONDS_PER_MILLISECOND = 1000000 };
 
+enum { PROGRESS_INTERVAL_MS = 50 };
+
 /* A graph's maximum payload plus its frame and the reply status byte. */
 enum { ISOLATED_MESSAGE_LIMIT = 256 * 1024 * 1024 + 22 };
 
@@ -61,6 +63,15 @@ typedef struct Worker {
   int result;
   atomic_int ended;
   atomic_int cancelled;
+
+  /* The parent can change the interval while this worker runs. Only the
+   * worker reads and writes its last publication time. The shared report
+   * bytes and sequence are read under the worker lock. */
+  atomic_uint_fast64_t progressinterval;
+  uint64_t progresspublished;
+  uint64_t progresssequence;
+  uint64_t progressbytes;
+  unsigned char *progress;
 
   /* The notifier of the instance that started it. */
   NuppNotifier *parent;
@@ -262,6 +273,7 @@ static void dispose (Worker *worker) {
   nupp_notifier_release(worker->parent);
   free(worker->request);
   free(worker->reply);
+  free(worker->progress);
   free(worker);
 }
 
@@ -368,6 +380,7 @@ static int64_t startworker (const void *request, uint64_t bytes, int isolated) {
 
   worker->requestbytes = bytes;
   worker->isolated = isolated;
+  atomic_init(&worker->progressinterval, PROGRESS_INTERVAL_MS);
   worker->parent = nupp_notifier_acquire();
   ensure();
   uv_mutex_lock(&lock);
@@ -594,6 +607,126 @@ int64_t nupp_worker_set_reply (const void *reply, uint64_t bytes) {
   current->replybytes = bytes;
 
   return 0;
+}
+
+int64_t nupp_worker_progress_configure (uint64_t id, uint64_t milliseconds) {
+  ensure();
+  uv_mutex_lock(&lock);
+  Worker *worker = find(id);
+  int64_t status = worker ? 0 : -ESRCH;
+
+  if (worker) {
+    atomic_store_explicit(&worker->progressinterval, milliseconds,
+                          memory_order_relaxed);
+  }
+
+  uv_mutex_unlock(&lock);
+
+  return status;
+}
+
+int64_t nupp_worker_progress_due (void) {
+  if (!current) {
+    return 0;
+  }
+
+  if (!current->progresssequence) {
+    return 1;
+  }
+
+  uint64_t elapsed = uv_hrtime() - current->progresspublished;
+  uint64_t interval =
+      atomic_load_explicit(&current->progressinterval, memory_order_relaxed);
+
+  return elapsed / NANOSECONDS_PER_MILLISECOND >= interval;
+}
+
+int64_t nupp_worker_progress_publish (const void *report, uint64_t bytes) {
+  if (!current) {
+    return -ESRCH;
+  }
+
+  if (!report || !bytes || bytes > NUPP_WORKER_PROGRESS_LIMIT) {
+    return -EINVAL;
+  }
+
+  uv_mutex_lock(&lock);
+
+  if (current->progresssequence == INT64_MAX) {
+    uv_mutex_unlock(&lock);
+
+    return -EOVERFLOW;
+  }
+
+  if (!current->progress) {
+    current->progress = malloc(NUPP_WORKER_PROGRESS_LIMIT);
+
+    if (!current->progress) {
+      uv_mutex_unlock(&lock);
+
+      return -ENOMEM;
+    }
+  }
+
+  memcpy(current->progress, report, (size_t)bytes);
+  current->progressbytes = bytes;
+  current->progresspublished = uv_hrtime();
+  int64_t sequence = (int64_t)++current->progresssequence;
+  uv_mutex_unlock(&lock);
+
+  return sequence;
+}
+
+int64_t nupp_worker_progress_sequence (uint64_t id) {
+  ensure();
+  uv_mutex_lock(&lock);
+  Worker *worker = find(id);
+  int64_t sequence = worker ? (int64_t)worker->progresssequence : -ESRCH;
+  uv_mutex_unlock(&lock);
+
+  return sequence;
+}
+
+int64_t nupp_worker_progress_bytes (uint64_t id, uint64_t sequence) {
+  ensure();
+  uv_mutex_lock(&lock);
+  Worker *worker = find(id);
+  int64_t bytes = -ESRCH;
+
+  if (worker) {
+    bytes = sequence && sequence == worker->progresssequence
+                ? (int64_t)worker->progressbytes
+                : -EAGAIN;
+  }
+
+  uv_mutex_unlock(&lock);
+
+  return bytes;
+}
+
+int64_t nupp_worker_progress_copy (uint64_t id, uint64_t sequence, void *buffer,
+                                   uint64_t room) {
+  ensure();
+  uv_mutex_lock(&lock);
+  Worker *worker = find(id);
+  int64_t bytes = -ESRCH;
+
+  if (worker) {
+    if (!sequence || sequence != worker->progresssequence) {
+      bytes = -EAGAIN;
+    }
+    else if (!buffer || room < worker->progressbytes) {
+      bytes = -ENOBUFS;
+    }
+    else {
+      memcpy(buffer, worker->progress, (size_t)worker->progressbytes);
+      bytes = (int64_t)worker->progressbytes;
+    }
+  }
+
+  uv_mutex_unlock(&lock);
+
+  return bytes;
 }
 
 int64_t nupp_worker_cancelled (void) {

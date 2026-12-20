@@ -1,0 +1,187 @@
+@!internal
+module nupp.runtime.provider.zstd
+
+const contract = require("nupp.compression.contracts")
+const span = require("nupp.mem.span")
+
+-- On the supported 64-bit targets size_t and each pointer occupy one word.
+-- The stream owns its history. These two descriptors borrow only for a step.
+cdef struct Input
+    src: const uint8*?
+    size: uint64
+    pos: uint64
+end
+
+cdef struct Output
+    dst: voidptr?
+    size: uint64
+    pos: uint64
+end
+
+cdef function ZSTD_createCCtx(): voidptr? from"nuppzstd"
+cdef function ZSTD_createDCtx(): voidptr? from"nuppzstd"
+cdef function ZSTD_freeCCtx(takes ctx: voidptr): uint64 from"nuppzstd"
+cdef function ZSTD_freeDCtx(takes ctx: voidptr): uint64 from"nuppzstd"
+cdef function ZSTD_CCtx_setParameter(exclusive ctx: voidptr, parameter: int32, value: int32): uint64 from"nuppzstd"
+cdef function ZSTD_DCtx_setParameter(exclusive ctx: voidptr, parameter: int32, value: int32): uint64 from"nuppzstd"
+cdef function ZSTD_compressStream2(
+    exclusive ctx: voidptr,
+    exclusive output: voidptr,
+    exclusive input: voidptr,
+    mode: int32
+): uint64 from"nuppzstd"
+cdef function ZSTD_decompressStream(
+    exclusive ctx: voidptr,
+    exclusive output: voidptr,
+    exclusive input: voidptr
+): uint64 from"nuppzstd"
+cdef function ZSTD_isError(code: uint64): uint32 from"nuppzstd"
+cdef function ZSTD_getErrorName(code: uint64): cstring from"nuppzstd"
+
+const LEVEL: int32 = 100
+const CHECKSUM: int32 = 201
+const WINDOW_LOG_MAX: int32 = 100
+const CONTINUE: int32 = 0
+const FLUSH: int32 = 1
+const END_FRAME: int32 = 2
+
+local function check(status: uint64): nil
+    if ZSTD_isError(status) ~= 0 then
+        error("zstd: " .. tostring(ZSTD_getErrorName(status)))
+    end
+end
+
+-- A decoder finishes at the first frame boundary. The facade rejects
+-- trailing data. A flush can drain over many one-byte output windows.
+local function step(
+    exclusive ctx: voidptr,
+    encoding: boolean,
+    borrows input: span.Span<uint8>,
+    exclusive output: span.ByteWriteSpan,
+    mode: int32
+): (integer?, integer?, integer?, string?)
+    local from, count = input:ref()
+    local into, room = output:ref()
+    local source = Input()
+    local target = Output()
+    @unsafe do
+        source.src = from
+        target.dst = into as voidptr
+        source.size, target.size = count as uint64, room as uint64
+    end
+    local status: uint64 = 0ULL
+    local progress: integer = contract.needoutput
+    while target.pos < target.size do
+        local before, prior = source.pos, target.pos
+        if encoding then
+            status = ZSTD_compressStream2(ctx, target, source, mode)
+        else
+            status = ZSTD_decompressStream(ctx, target, source)
+        end
+        if ZSTD_isError(status) ~= 0 then
+            return nil, nil, nil, "zstd: " .. tostring(ZSTD_getErrorName(status))
+        end
+        if status == 0ULL and (not encoding or mode == END_FRAME) then
+            progress = contract.finished
+            break
+        end
+        if source.pos == source.size
+            and (mode == CONTINUE or status == 0ULL)
+            and (encoding or target.pos < target.size)
+        then
+            progress = contract.needinput
+            break
+        end
+        if source.pos == before and target.pos == prior then
+            return nil, nil, nil, "zstd: stream made no progress"
+        end
+    end
+    @unsafe do
+        return source.pos as integer, target.pos as integer, progress
+    end
+end
+
+local record Encoder is contract.Encoder
+    @private handle: voidptr?
+    function close(takes self): nil
+        if self.handle ~= nil then
+            local _ = ZSTD_freeCCtx(self.handle)
+            self.handle = nil
+        end
+    end
+
+    function write(
+        exclusive self,
+        borrows input: span.Span<uint8>,
+        exclusive output: span.ByteWriteSpan
+    ): (integer?, integer?, integer?, string?)
+        assert(self.handle ~= nil, "zstd encoder is closed")
+        return step(self.handle, true, input, output, CONTINUE)
+    end
+
+    function flush(exclusive self, exclusive output: span.ByteWriteSpan): (integer?, integer?, string?)
+        assert(self.handle ~= nil, "zstd encoder is closed")
+        local empty = ""
+        local _, made, status, why = step(self.handle, true, span.fromString(empty), output, FLUSH)
+        return made, status, why
+    end
+
+    function finish(exclusive self, exclusive output: span.ByteWriteSpan): (integer?, integer?, string?)
+        assert(self.handle ~= nil, "zstd encoder is closed")
+        local empty = ""
+        local _, made, status, why = step(self.handle, true, span.fromString(empty), output, END_FRAME)
+        return made, status, why
+    end
+end
+
+local record Decoder is contract.Decoder
+    @private handle: voidptr?
+    function close(takes self): nil
+        if self.handle ~= nil then
+            local _ = ZSTD_freeDCtx(self.handle)
+            self.handle = nil
+        end
+    end
+
+    function read(
+        exclusive self,
+        borrows input: span.Span<uint8>,
+        exclusive output: span.ByteWriteSpan
+    ): (integer?, integer?, integer?, string?)
+        assert(self.handle ~= nil, "zstd decoder is closed")
+        return step(self.handle, false, input, output, CONTINUE)
+    end
+
+    function finishinput(exclusive self, exclusive output: span.ByteWriteSpan): (integer?, integer?, string?)
+        assert(self.handle ~= nil, "zstd decoder is closed")
+        local empty = ""
+        local _, made, status, why = step(self.handle, false, span.fromString(empty), output, CONTINUE)
+        return made, status, why
+    end
+end
+
+local record Format is contract.Format
+    @readonly name: string
+    function createencoder(self, options: contract.FormatOptions?): contract.Encoder
+        local level = options ~= nil and options.level or 3
+        local state = Encoder(handle = nil)
+        state.handle = ZSTD_createCCtx()
+        assert(state.handle ~= nil, "zstd encoder allocation failed")
+        check(ZSTD_CCtx_setParameter(state.handle, LEVEL, math.i32.wrap(level)))
+        check(ZSTD_CCtx_setParameter(state.handle, CHECKSUM, 1))
+
+        return state
+    end
+
+    function createdecoder(self, options: contract.FormatOptions?): contract.Decoder
+        local state = Decoder(handle = nil)
+        state.handle = ZSTD_createDCtx()
+        assert(state.handle ~= nil, "zstd decoder allocation failed")
+        -- Bound the decoder history separately from the facade's output cap.
+        check(ZSTD_DCtx_setParameter(state.handle, WINDOW_LOG_MAX, 23))
+
+        return state
+    end
+end
+
+export const format: contract.Format = Format(name = "zstd")

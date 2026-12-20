@@ -17,8 +17,6 @@ local fs = require("nupp.compiler.fs")
 local explain = require("nupp.tools.explain")
 local diagnosticMod = require("nupp.compiler.diagnostics")
 
-local report = {}
-
 --- A source and where each of its lines starts, so that an offset is turned
 --- into a line by searching a list rather than by walking the text again for
 --- every range.
@@ -205,7 +203,7 @@ end
 --- field in this reporting model is a list, so the copy marks those lists
 --- explicitly without mutating the compiler data it was handed. Object keys
 --- are sorted so the same report has the same bytes in separate processes.
-function report.encode(value: unknown): string
+export function encode(value: unknown): string
     return stableEncode(withArrayEmpties(value))
 end
 
@@ -272,14 +270,14 @@ end
 --- The same value `report.encode` produces, laid out over lines for a person
 --- reading it. Commands offer this behind a flag of its own: the default stays
 --- one line, because the default reader is a program.
-function report.encodePretty(value: unknown): string
-    return indented(report.encode(value))
+export function encodePretty(value: unknown): string
+    return indented(encode(value))
 end
 
 --- Writes a line of JSON to stdout. Never colored: the reader is a program,
 --- and an escape code in a JSON string is a bug in whatever printed it.
-function report.write(value: unknown): nil
-    io.write(report.encode(value) .. "\n")
+export function write(value: unknown): nil
+    io.write(encode(value) .. "\n")
 end
 
 --- Where a diagnostic is, or nil for one about something with no place in source: a
@@ -307,7 +305,7 @@ end
 
 --- The diagnostics as `--json` promises them: every range resolved to line,
 --- column and offset, including the ranges inside fixes and related locations.
-function report.diagnosticValues(diagnostics: {any}): {any}
+export function diagnosticValues(diagnostics: {any}): {any}
     local read = sourceReader()
     local values: {any} = {}
     for _, e in ipairs(diagnostics) do
@@ -316,13 +314,15 @@ function report.diagnosticValues(diagnostics: {any}): {any}
         for _, fix in ipairs(e.fixes or {}) do
             local edits: {any} = {}
             for _, edit in ipairs(fix.edits or {}) do
+                local filename = edit.filename or e.filename
+                local editSource = filename == e.filename and source or read(filename)
                 edits[
                     #edits + 1
                 ] = {
-                    file = e.filename,
+                    file = filename,
                     range = {
-                        start = positionAtByte(source, edit.offset),
-                        ["end"] = positionAtByte(source, edit.offset + edit.length)
+                        start = positionAtByte(editSource, edit.offset),
+                        ["end"] = positionAtByte(editSource, edit.offset + edit.length)
                     },
                     newText = edit.newText,
                 }
@@ -363,26 +363,26 @@ function report.diagnosticValues(diagnostics: {any}): {any}
     return values
 end
 
+--- The codes for a failure outside source, which is everything a run can refuse before
+--- it has a file and a position to point at. Each has its own `nupp explain` entry.
+export const UNREADABLE = "NUPP0001"
+
+export const MANIFEST = "NUPP0002"
+export const UNKNOWN_NAME = "NUPP0003"
+export const TOOL_FAILED = "NUPP0004"
+
 --- A diagnostic about a file rather than a place in it: a path that could not be read
 --- or written has no position, so it carries none, and the code is the one every
 --- command reports for a file the run never got inside.
-function report.fileDiagnostic(path: string, msg: string?, help: string): {[string]: any}
-    return {filename = path, code = report.UNREADABLE, msg = msg or "cannot access " .. path, help = help,}
+export function fileDiagnostic(path: string, msg: string?, help: string): {[string]: any}
+    return {filename = path, code = UNREADABLE, msg = msg or "cannot access " .. path, help = help,}
 end
-
---- The codes for a failure outside source, which is everything a run can refuse before
---- it has a file and a position to point at. Each has its own `nupp explain` entry.
-report.UNREADABLE = "NUPP0001"
-
-report.MANIFEST = "NUPP0002"
-report.UNKNOWN_NAME = "NUPP0003"
-report.TOOL_FAILED = "NUPP0004"
 
 --- A diagnostic about the run rather than a place in source, carrying one of the codes
 --- above and, where there is one, the file it concerns. A message that arrives already
 --- spelled for the terminal loses its `nupp:`: in a document the code says who is
 --- speaking.
-function report.runDiagnostic(code: string, msg: string, help: string?, file: string?): {[string]: any}
+export function runDiagnostic(code: string, msg: string, help: string?, file: string?): {[string]: any}
     local text = tostring(msg):gsub("^nupp: ", "")
     return {filename = file, code = code, msg = text, help = help}
 end
@@ -390,8 +390,8 @@ end
 --- Says that a file could not be read or written, the way every command says it: as a
 --- diagnostic appended to `collected` when the run is gathering them for `--json`, and
 --- as one line on stderr when it is not. Returns the diagnostic either way.
-function report.fileFailure(path: string, err: string?, help: string, collected: {any}?): {[string]: any}
-    local diagnostic = report.fileDiagnostic(path, err, help)
+export function fileFailure(path: string, err: string?, help: string, collected: {any}?): {[string]: any}
+    local diagnostic = fileDiagnostic(path, err, help)
     if collected then
         collected[#collected + 1] = diagnostic
     else
@@ -412,14 +412,16 @@ local POSITION = {
     required = {"line", "column", "offset"},
 }
 
-local RANGE = {type = "object", properties = {start = POSITION, ["end"] = POSITION}, required = {"start", "end"},}
-
 --- A 1-based byte position, and a span of them. Shared so that everything which reports
 --- a source location reports it in the same shape.
-report.RANGE = RANGE
+export const RANGE = {
+    type = "object",
+    properties = {start = POSITION, ["end"] = POSITION},
+    required = {"start", "end"},
+}
 
 --- A range in a named file, which is what the semantic operations return.
-report.LOCATION = {
+export const LOCATION = {
     type = "object",
     properties = {file = {type = "string"}, range = RANGE},
     required = {"file", "range"},
@@ -432,7 +434,7 @@ local EDIT = {
 }
 
 --- A diagnostic, as `--json` reports it.
-report.DIAGNOSTIC = {
+export const DIAGNOSTIC = {
     type = "object",
     properties = {
         file = {type = "string"},
@@ -484,10 +486,10 @@ report.DIAGNOSTIC = {
 
 --- The array-of-diagnostics property every command that reports them carries, under
 --- that name, so one reader handles all of them.
-report.DIAGNOSTICS = {type = "array", items = report.DIAGNOSTIC}
+export const DIAGNOSTICS = {type = "array", items = DIAGNOSTIC}
 
 --- `timing.parallel` in `check --json` and `build --json`.
-report.PARALLEL = {
+export const PARALLEL = {
     type = "object",
     description = "How a cold whole-project check or build used its workers. Absent when "
     .. "they were not considered: a warm run, a run over named files.",
@@ -508,7 +510,7 @@ report.PARALLEL = {
 
 --- The field every `--json` document carries, and requires. It equals `status == 0`,
 --- and false always comes with at least one error diagnostic that has a code.
-report.OK = {
+export const OK = {
     type = "boolean",
     description = "Whether the command did what it was asked; the same answer as "
     .. "exit status 0. False always comes with at least one error in "
@@ -517,10 +519,10 @@ report.OK = {
 
 --- The document a command whose schema is a choice of shapes writes when it fails:
 --- one more branch of its `oneOf`, which no successful document matches.
-report.FAILURE = {
+export const FAILURE = {
     type = "object",
     description = "The command failed; `diagnostics` says why.",
-    properties = {ok = {type = "boolean", enum = {false}}, diagnostics = report.DIAGNOSTICS},
+    properties = {ok = {type = "boolean", enum = {false}}, diagnostics = DIAGNOSTICS},
     required = {"ok", "diagnostics"},
 }
 
@@ -565,19 +567,17 @@ end
 --- every other field the schema requires at its empty value, so the one document is
 --- valid against `--schema` whichever step failed. Nothing goes to stderr: the reason
 --- is in the document.
-function report.failure(schema: any, diagnostics: {any}, fields: {[string]: any}?): integer
+export function failure(schema: any, diagnostics: {any}, fields: {[string]: any}?): integer
     local document: {[string]: any} = fields or {}
     document.ok = false
-    document.diagnostics = report.diagnosticValues(diagnostics)
+    document.diagnostics = diagnosticValues(diagnostics)
     local shape = failureShape(schema)
     for _, name in ipairs(shape and shape.required or {}) do
         if document[name] == nil then
             document[name] = emptyValue(shape.properties and shape.properties[name])
         end
     end
-    report.write(document)
+    write(document)
 
     return 1
 end
-
-export = report

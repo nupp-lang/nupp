@@ -59,6 +59,82 @@ do
     end
 end
 
+-- base-passes: the shell setup is in tests/run.lua and moves with the test files.
+function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen()
+    local source = read(ROOT .. "/tests/run.lua")
+    local first = assert(source:find("-- The suites predate Windows support", 1, true))
+    local last = assert(source:find("local caseDefinitions", first, true))
+    local setup = assert(
+        loadstring(
+            "local _G, package, os, io, require = ...\n" .. source:sub(
+                first,
+                last - 1
+            ) .. "\nreturn runnerShell.popen, runnerShell.execute",
+            "@nupp:test-runner"
+        )
+    )
+
+    local temporary = os.tmpname()
+    os.remove(temporary)
+    local packageMock = {config = "\\", loaded = {}}
+    local processIo = {open = io.open}
+    local received
+    local closes = 0
+    local executed
+    local args = {
+        getenv = function(name)
+            return name == "NUPP_BASH" and "C:/Program Files/Git/bin/bash.exe" or nil
+        end,
+        tmpname = function()
+            return temporary
+        end,
+        remove = os.remove,
+        execute = function(command)
+            executed = command
+            return 0
+        end,
+    }
+
+    local function standardPopen(command, mode)
+        received = {command, mode}
+        return {
+            read = function()
+                return "piece report"
+            end,
+            close = function()
+                closes = closes + 1
+                return true
+            end,
+        }
+    end
+
+    local function standardIo(name)
+        test.eq(name, "nupp.runtime.standardio")
+        processIo.popen = standardPopen
+        return {popen = standardPopen}
+    end
+
+    local popen, execute = setup({}, packageMock, args, processIo, standardIo)
+    test(processIo.popen ~= standardPopen, "the test wrapper installs over the provider")
+    processIo.popen = function()
+        error("the suite's replacement is not the runner's shell")
+    end
+    args.execute = processIo.popen
+
+    local pipe = popen("printf 'piece report'", "r")
+    test.eq(read(temporary .. ".sh"), "printf 'piece report'\n")
+    test.eq(pipe:read("*a"), "piece report")
+    pipe:_drop()
+    test.eq(pipe:close(), true)
+    test.eq(closes, 1)
+    test.eq(received[1][1], "C:/Program Files/Git/bin/bash.exe")
+    test.eq(received[1][2], temporary .. ".sh")
+    test.eq(received[2], "r")
+    test.eq(io.open(temporary .. ".sh", "rb"), nil)
+    test.eq(execute("printf 'piece report'"), 0)
+    test(executed:find("C:/Program Files/Git/bin/bash.exe", 1, true))
+end
+
 -- The suite's records as data. Decoded here rather than through the runner's
 -- own codec, which only a running runner preloads.
 local function decode(text)
@@ -1079,6 +1155,97 @@ return M
     test.eq(invocation.status, 0, "every piece found its handles" .. evidence(invocation))
     test.eq(report.passed, 3)
     os.execute("rm -rf " .. string.format("%q", dir))
+end
+
+-- base-passes: the shared-lane code moves with tests/run.lua.
+function M.aSharedProcessKeepsModulesAndTheirPublishedGlobals()
+    local dir = copiedRunner()
+    local queue = dir .. "/queue"
+    assert(os.execute("mkdir -p " .. string.format("%q", queue)) == 0)
+    write(dir .. "/tests/lanekept.lua", [[
+local M = {loads = 0}
+M.output = function() end
+_G.print = M.output
+return M
+]])
+    write(
+        dir .. "/tests/afirstloadtest.lua",
+        [[
+return {loadModule = function()
+    _G.laneLeakedGlobal = "left behind"
+    require("lanekept").loads = 1
+end}
+]]
+    )
+    write(
+        dir .. "/tests/bsecondloadtest.lua",
+        [[
+return {checkModule = function()
+    local kept = require("lanekept")
+    assert(kept.loads == 1, "the module loaded again")
+    assert(print == kept.output, "a loaded module's global was reset")
+    assert(rawget(_G, "laneLeakedGlobal") == nil, "a suite's global escaped")
+end}
+]]
+    )
+    write(queue .. "/order", "afirstloadtest\nbsecondloadtest\n")
+    write(queue .. "/piece-1", "afirstloadtest\n")
+    write(queue .. "/piece-2", "bsecondloadtest\n")
+
+    local output, invocation = capturedRun(
+        (
+            "cd %q && NUPP_TEST_SHARED_LANE=1 NUPP_TEST_BUILD=build %q --json --queue=%q 2>/dev/null"
+        ):format(dir, RUNNER, queue)
+    )
+    os.execute("rm -rf " .. string.format("%q", dir))
+    test.eq(invocation.status, 0, evidence(invocation))
+    test.eq(decode(output).passed, 2, output)
+end
+
+function M.aNuppSuiteLoadsCarriedAndCheckedProjectModules()
+    local dir = copiedRunner()
+    assert(os.execute("mkdir -p " .. string.format("%q", dir .. "/src")) == 0)
+    write(dir .. "/nupp.lua", 'return {include = {"src"}}\n')
+    write(
+        dir .. "/src/createvalue.lua",
+        [[
+return function()
+    local source = assert(io.open("src/typedvalue.nupp", "wb"))
+    source:write("module typedvalue\nexport const value: integer = missingRuntimeProjectValue\n")
+    source:close()
+    local valid = assert(io.open("src/goodvalue.nupp", "wb"))
+    valid:write("module goodvalue\nexport const value: integer = 42\n")
+    valid:close()
+end
+]]
+    )
+    write(
+        dir .. "/tests/carriedtest.nupp",
+        [[
+local function loadsEvents(): nil
+    local name = "ev" .. "ents"
+    local loaded = require(name) as any
+    assert(loaded.MessageBus ~= nil)
+end
+local function refusesAnUncheckedProjectModule(): nil
+    local create = require("createvalue") as any
+    create()
+    local valid = "good" .. "value"
+    assert((require(valid) as any).value == 42)
+    local name = "typed" .. "value"
+    local ok, problem = pcall(function(): any
+        return require(name)
+    end)
+    assert(not ok, "require accepted an invalid project module")
+    assert(tostring(problem):find("missingRuntimeProjectValue", 1, true), tostring(problem))
+end
+return {loadsEvents = loadsEvents, refusesAnUncheckedProjectModule = refusesAnUncheckedProjectModule}
+]]
+    )
+    local output, invocation = capturedRun(("cd %q && %s test --json 2>/dev/null"):format(dir, NUPP))
+    os.execute("rm -rf " .. string.format("%q", dir))
+    test.eq(invocation.status, 0, evidence(invocation))
+    test.eq(decode(output).passed, 2, output)
 end
 
 function M.nestedRunnerTemporaryNamesStayProcessDistinct()

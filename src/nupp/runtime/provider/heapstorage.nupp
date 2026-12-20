@@ -199,6 +199,19 @@ export function boundedcount(borrows source: any, count: integer): integer
     return count
 end
 
+-- A raw C pointer has a caller-managed lifetime. Only a managed range can
+-- cross a guest host-call boundary with its bounds and lease still attached.
+export function hostReadTarget(exclusive source: uint8[?], count: integer): (uint8[?] borrows (source), boolean)
+    if type(source as any) == "number" then
+        return source, false
+    end
+    if calls.elements(source) == count then
+        return source, true
+    end
+
+    return calls.view(source, BYTE_KIND, 0, count), true
+end
+
 -- A value of `kind` from the first bytes of `bytes`.
 local function decode(kind: integer, bytes: string): any
     local holder: any = calls.allocate(kind, 1)

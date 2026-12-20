@@ -13,10 +13,13 @@ exists but is not visible here.
 ]]
 module nupp.compiler.check.resolve
 
+const moduleaccess = require("nupp.compiler.check.moduleaccess")
+
 local apiidentity = require("nupp.compiler.apiidentity")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local T = require("nupp.compiler.types")
 local borrowResults = require("nupp.compiler.check.borrowresults")
+local typeEqualities = require("nupp.compiler.check.typeequalities")
 local generics = require("nupp.compiler.types.generics")
 local consteval = require("nupp.compiler.types.consteval")
 local constrain = require("nupp.compiler.types.constrain")
@@ -999,9 +1002,7 @@ export function install(c: state.Checker): nil
                         end
                     end
                 end
-                local access = c.env.moduleAccess and c.env.moduleAccess(c.env, c.result.moduleName, moduleName)
-                if access and not c.opts.generatedSource then
-                    c.diag("NUPP2144", callee or node, access)
+                if moduleaccess.refuse(c, moduleName, callee or node) then
                     return T.any
                 end
                 local exports = c.env.resolveModuleExports(c.env, moduleName)
@@ -1409,11 +1410,7 @@ export function install(c: state.Checker): nil
                         explicitModuleBinding = true
                     end
                 end
-                local access = c.env
-                    and c.env.moduleAccess
-                    and c.env.moduleAccess(c.env, c.result.moduleName, moduleName)
-                if access and not c.opts.generatedSource then
-                    c.diag("NUPP2144", lastTok, access)
+                if moduleaccess.refuse(c, moduleName, lastTok) then
                     return T.any
                 end
                 local t, def, resolvedModule = nil, nil, nil
@@ -2088,6 +2085,7 @@ export function install(c: state.Checker): nil
                 end
                 retPack = T.pack(rets, retPack.tail, retPack.modes)
             end
+            const equalities = typeEqualities.resolve(c, node.equalities)
             if node.generics then
                 c.popScope()
             end
@@ -2131,7 +2129,8 @@ export function install(c: state.Checker): nil
                 -- `@sendable function(...)`: the way to require a reproducible callable
                 -- where its origin is not visible here, such as a parameter or field.
                 node.sendable,
-                borrowsResult
+                borrowsResult,
+                equalities
             )
             if node.comptimeOnly then
                 c.comptimeFunctionDepth = c.comptimeFunctionDepth - 1

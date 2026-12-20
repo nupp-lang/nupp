@@ -1,5 +1,7 @@
 -- The network and TLS primitives the VM's net and TLS providers are written
 -- over. Handles are numbers; every operation but `waitSince` returns at once.
+const span = require("bytes.span")
+
 local record Host
     -- Snapshots the readiness generation every native family advances, unless
     -- a snapshot is already waiting to be slept from.
@@ -20,6 +22,7 @@ local record Host
     closeConnect: function(request: integer): nil
 
     read: function(stream: integer, wanted: integer): (string?, string?)
+    readSpan: (function(stream: integer, exclusive destination: span.ByteWriteSpan): (integer?, string?))?
     write: function(stream: integer, bytes: string): (integer?, string?)
     pending: function(stream: integer): integer
     ended: function(stream: integer): boolean
