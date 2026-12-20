@@ -146,6 +146,7 @@ function M.aLargeReadIntoUpperBoundDoesNotGrowTheDestinationBeforeProgress()
     client:close()
 end
 
+-- base-passes: The shared cursor must survive the readinto change.
 function M.bodySpanBufferAndTransferReadsShareOneCursor()
     local client = ready()
     local response, reason = client:send({url = endpoint("/small")})

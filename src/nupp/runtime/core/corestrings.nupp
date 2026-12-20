@@ -28,6 +28,10 @@ const MAXIMUM: uint64 = 0xffffffffffffffffULL
 export const INLINE_LIMIT: uint64 = 4096ULL
 const READ_SPARE_LIMIT: uint64 = 65536ULL
 
+-- Before open, a descriptor with no handle can request the read pool.
+-- An open descriptor always has a nonzero handle and a real heap address.
+export const READ_BUFFER: uint64 = 1ULL
+
 local function spareOffset(read: boolean): integer
     if read then
         return native.fieldOffset<heap.Heap>("readBuilderSpare")
@@ -105,9 +109,10 @@ end
 
 -- The borrowed stack descriptor outlives this lexical guard. Initialize before
 -- deriving source pointers: creating the empty managed owner may collect.
-local function openFromSpare(h: heap.Heap*, b: Builder*, read: boolean): affine(Builder*, close)
+export function open(h: heap.Heap*, b: Builder*): affine(Builder*, close)
     @unsafe do
-        if b.heap ~= 0ULL or b.handle ~= 0ULL then
+        local read = b.heap == READ_BUFFER
+        if b.handle ~= 0ULL or (b.heap ~= 0ULL and not read) then
             error("core strings: builder is already open")
         end
         -- Counts here are handle slots, not bytes. A reused free slot does
@@ -132,14 +137,6 @@ local function openFromSpare(h: heap.Heap*, b: Builder*, read: boolean): affine(
         b.handle = index
         return b
     end
-end
-
-export function open(h: heap.Heap*, b: Builder*): affine(Builder*, close)
-    return openFromSpare(h, b, false)
-end
-
-export function openRead(h: heap.Heap*, b: Builder*): affine(Builder*, close)
-    return openFromSpare(h, b, true)
 end
 
 -- The owner stays rooted while this stable descriptor is borrowed. Growth can
