@@ -9,6 +9,7 @@ in the build cache, not by timestamps.
 module nupp.tools.build.project
 
 const {type Stats} = require("nupp.tools.build.modules")
+const {type Inc} = require("nupp.compiler.project.incremental")
 
 local process = require("nupp.compiler.process")
 local fs = require("nupp.compiler.fs")
@@ -229,14 +230,14 @@ local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem
     end
 end
 
-local checkWorkspace: function(root: string, opts: project.BuildOptions, graph: ProjectGraph<manifest.Config>): integer
+local buildWorkspace: function(root: string, opts: project.BuildOptions, graph: ProjectGraph<manifest.Config>): integer
 
 local function buildOne(
     root: string?,
     opts: project.BuildOptions?,
     knownConfig: manifest.Config?,
     workspace: workspaceinterfaces.Context?
-): (integer, workspaceinterfaces.Snapshot?)
+): (integer, workspaceinterfaces.Snapshot?, Inc?)
     root, opts = root or ".", (opts or {}) as project.BuildOptions
     -- Started before the manifest is read, because a build takes as long as it takes
     -- from where the caller asked for one, and a reader timing it with a wristwatch is
@@ -254,8 +255,8 @@ local function buildOne(
             sayManifest(opts, loadErr, problem)
             return 1
         end
-        if opts.checkOnly and graph ~= nil then
-            return checkWorkspace(root, opts, graph)
+        if graph ~= nil then
+            return buildWorkspace(root, opts, graph)
         end
         config = loaded
     end
@@ -521,7 +522,7 @@ local function buildOne(
         target = target.layoutTarget,
         outDir = outDir,
         dependencies = dependencies,
-        packaged = not opts.checkOnly,
+        packaged = not opts.checkOnly or workspace ~= nil and workspace.link == true,
         standalone = target.standalone,
     }).bindings
     newState.configHash = contentDigest(stable(config))
@@ -537,7 +538,7 @@ local function buildOne(
     newState.generators = generated
     local testBuild = require("nupp.tools.build.testbuild")
     local testInput: string? = nil
-    if opts.testBuild and not checkOnly and not selectedPlatform and opts.paths == nil then
+    if opts.testBuild and not checkOnly and workspace == nil and not selectedPlatform and opts.paths == nil then
         report:at("test-build:lookup")
         testInput = testBuild.input(root, outDir, config, target, newState, contentDigest)
         local previous = testBuild.located(oldState.testBuild, root)
@@ -641,7 +642,7 @@ local function buildOne(
             opts.produced.outputs = cache.jsonArray({})
             opts.produced.timing = report:timing()
         end
-        return 0, result.workspace
+        return 0, result.workspace, session.inc
     end
     for output in pairs(result.outputs) do
         newState.outputs[output] = true
@@ -667,7 +668,12 @@ local function buildOne(
             output,
             session.inc,
             contentDigest,
-            {without = without, targetName = target.name or opts.target or "default", modules = newState.modules}
+            {
+                without = without,
+                targetName = target.name or opts.target or "default",
+                modules = newState.modules,
+                workspace = workspace,
+            }
         )
         if not ok and type(outputs) == "table" and (outputs as any).builtinRefusals ~= nil then
             -- A builtin the target goes without, reached: one diagnostic for
@@ -818,9 +824,10 @@ local function buildOne(
     return 0
 end
 
-checkWorkspace = function(root: string, opts: project.BuildOptions, graph: ProjectGraph<manifest.Config>): integer
+buildWorkspace = function(root: string, opts: project.BuildOptions, graph: ProjectGraph<manifest.Config>): integer
     local exported: {[string]: workspaceinterfaces.Snapshot} = {}
     local reached: {[string]: workspaceinterfaces.Owners} = {}
+    local producers: {[string]: Inc} = {}
     local compiled, reused = 0, 0
     for _, member in ipairs(graph.order) do
         local label = member.config.name or fs.basename(member.root)
@@ -839,6 +846,7 @@ checkWorkspace = function(root: string, opts: project.BuildOptions, graph: Proje
         end
         local request: project.BuildOptions = opts
         if context.publish then
+            context.link = not opts.checkOnly
             request = {
                 checkOnly = true,
                 diagnostics = opts.diagnostics,
@@ -846,8 +854,10 @@ checkWorkspace = function(root: string, opts: project.BuildOptions, graph: Proje
                 deny = opts.deny,
                 produced = opts.produced and {} or nil,
             }
+        elseif not opts.checkOnly then
+            context.producers = producers
         end
-        local status, snapshot = buildOne(context.publish and member.root or root, request, member.config, context)
+        local status, snapshot, inc = buildOne(context.publish and member.root or root, request, member.config, context)
         if status ~= 0 then
             return status
         end
@@ -856,6 +866,7 @@ checkWorkspace = function(root: string, opts: project.BuildOptions, graph: Proje
             local owners = context.owners
             for name, entry in pairs(snapshot) do
                 owners[name] = {module = entry, root = member.root, label = label}
+                producers[name] = assert(inc)
             end
             reached[member.root] = owners
         end

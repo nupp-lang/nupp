@@ -29,6 +29,8 @@ export type Context = {
     visible: Snapshot,
     owners: Owners,
     denied: {[string]: any},
+    producers: {[string]: Inc}?,
+    link: boolean?,
     publish: boolean
 }
 
@@ -299,4 +301,50 @@ export function attach(inc: Inc, context: Context, diagnostics: {any}?): string?
     inc.importModules(semantic, headers, context.denied)
 
     return nil
+end
+
+--- Collects the native libraries the linked program can name in its own
+--- package. A used relative library reference has exactly one source.
+export function bindings(localBindings: {[string]: any}, producers: {[string]: Inc}, bytes: string): {[string]: any}
+    local result: {[string]: any} = {}
+    local paths: {[string]: string} = {}
+    local handled: {[string]: boolean} = {}
+    local windows = package.config:sub(1, 1) == "\\"
+
+    local function add(bindings: {[string]: any}, root: string?): nil
+        for name, binding in pairs(bindings) do
+            local reference = binding.reference
+            local path = binding.path
+            if root == nil then
+                result[name] = binding
+            end
+            if type(reference) == "string"
+                and type(path) == "string"
+                and reference:match("^@lib/")
+                and bytes:find(reference .. "\0", 1, true) ~= nil
+            then
+                local canonical = fs.canonical(path)
+                local key = windows and reference:lower() or reference
+                local previous = paths[key]
+                if previous ~= nil and previous ~= canonical then
+                    error(("workspace library %s has two sources: %s and %s"):format(reference, previous, canonical))
+                end
+                paths[key] = canonical
+                if root ~= nil then
+                    result[root .. "\0" .. name] = binding
+                end
+            end
+        end
+    end
+
+    add(localBindings, nil)
+    for _, producer in pairs(producers) do
+        local root = producer.env.rootDir
+        if not handled[root] then
+            handled[root] = true
+            add(producer.env.config._nativeLibraryBindings or {}, root)
+        end
+    end
+
+    return result
 end
