@@ -412,12 +412,16 @@ export function optimize(g: any, options: any?): any
     end
 
     local disabled = opts.disabled
-    if opts.machine ~= MACHINE then
+    local passes = PASSES
+    if opts.machine == X86_64 then
+        passes = shallow(PASSES)
+        passes.vectorize = {name = "vectorize", run = vectorize.x64}
+    elseif opts.machine ~= MACHINE then
         disabled = shallow(disabled or {})
         disabled.vectorize = true
     end
 
-    return graphpasses.run(g, PASSES, pipeline, {
+    return graphpasses.run(g, passes, pipeline, {
         disabled = disabled,
         budget = opts.budget,
         check = opts.check and malformed or nil,
