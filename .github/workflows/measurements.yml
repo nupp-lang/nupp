@@ -1,4 +1,4 @@
-name: Check native x86-64 publication in isolation
+name: Trace native x86-64 publication in isolation
 
 on:
   workflow_dispatch:
@@ -29,23 +29,82 @@ jobs:
       - name: Verify and install the native package
         run: |
           set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = a1434b27b4e2e535d020f8d97dfae0c22caa127b
           mkdir -p build/owned-x64
           tar -xf build/owned-receipts/package.tar -C build/owned-x64
           sha256sum -c build/owned-receipts/package-digests.txt
           stage="$PWD/build/owned-x64"
           generation=$(sh scripts/core-cli install "$stage/runtime" "$stage/compiler.bundle")
           cmp "$stage/catalog-facts" "$generation/catalog-facts"
-      - name: Recheck the publication case without other tests
+      - name: Trace the publication fixture within its original budget
+        env:
+          NUPP_CORE_JIT: "1"
+          NUPP_GUEST_PROGRESS: "1"
         run: |
           set -euo pipefail
-          ./bin/nupp test --internal-runner --scope=all --fresh --jobs=1 --json \
-            --case=pepublishtest/anX64TierUpRequestPublishesItsCode \
-            | tee build/owned-receipts/publication.json
+          fixture=tests/compiler/pe/publish/nupp/core/x64publication.nupp
+          receipts=build/owned-receipts
+          original="$receipts/x64publication.original"
+          export NUPP_COMPILER_ROOT="$PWD"
+          printf '%s  %s\n' c2ccd2b9a6c8a66349c00df4c71c448e0d6a50ff4bcd5c33710b9470672ebd54 "$fixture" | sha256sum -c
+          cp "$fixture" "$original"
+          trap 'cp "$original" "$fixture"' EXIT
+          python3 - "$fixture" <<'PY'
+          import pathlib
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          source = path.read_text()
+          checkpoints = [
+              ('local guestbuild = require', 'import modules'),
+              ('local state = harness.built()', 'prepare checked runtime'),
+              ('local fixture = guestbuild.declareProgram', 'prepare checked loop'),
+              ('local wrapper: string, offsets: any = harness.imageX64', 'emit packet adapter'),
+              ('local baseline: string = harness.imageX64', 'emit interpreter oracle'),
+              ('local made, reason = tierup.compile', 'compile reference bytes'),
+              ('assert(tierup.poll(compiler) == 1)', 'publish queued loop'),
+              ('local address = nupp_core_code(LOAD', 'verify published bytes'),
+              ('local completed = compare', 'run completed case'),
+              ('local parked = compare', 'run parked case'),
+              ('local resumed = compare', 'run resumed case'),
+              ('    ffi_call(cif, image, result, parameters)', 'enter packet'),
+              ('    assert(nupp_core_code(LOAD, result, 0ULL) == 0ULL', 'return from packet'),
+          ]
+          for anchor, message in checkpoints:
+              if source.count(anchor) != 1:
+                  raise ValueError(f'expected one fixture anchor: {anchor}')
+              indent = anchor[:len(anchor) - len(anchor.lstrip())]
+              source = source.replace(anchor, f'{indent}publicationProgress("{message}")\n{anchor}')
+          module = 'module nupp.core.x64publication\n'
+          assert source.startswith(module)
+          trace = '''
+          local function publicationProgress(message: string): nil
+              io.stderr:write("publication: ", message, "\\n")
+              io.stderr:flush()
+          end
+          '''
+          path.write_text(module + trace + source[len(module):])
+          PY
+          diff -u "$original" "$fixture" > "$receipts/publication-overlay.diff" || test "$?" -eq 1
+          date -u +%FT%TZ
+          set +e
+          timeout --kill-after=5s 600s ./bin/nupp run "$fixture" 2>&1 | tee "$receipts/publication.log"
+          result=${PIPESTATUS[0]}
+          set -e
+          date -u +%FT%TZ
+          printf 'publication exit status %s\n' "$result" | tee "$receipts/publication-status.txt"
+          if ((result)); then
+            exit "$result"
+          fi
+          grep -F 'published x86-64 graph bytes' "$receipts/publication.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: owned-x64-publication-isolated
+          name: owned-x64-publication-direct
           path: |
-            build/owned-receipts/publication.json
+            build/owned-receipts/publication.log
+            build/owned-receipts/publication-status.txt
+            build/owned-receipts/publication-overlay.diff
             build/owned-receipts/package-digests.txt
           retention-days: 7
