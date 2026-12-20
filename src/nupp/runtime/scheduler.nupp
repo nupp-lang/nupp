@@ -36,6 +36,7 @@ local readiness = require("nupp.suspension.internal.provider")
 local suspensionHost = require("nupp.suspension.host")
 local taskownership = require("nupp.runtime.taskownership")
 local inspection = require("nupp.workers.inspection")
+local schedulerInspection = require("nupp.runtime.schedulerinspection")
 local progress = require("nupp.workers.progress")
 
 -- The provider worker tasks run on, which a scope loads by name when it
@@ -1644,81 +1645,7 @@ local function closetask(thread: any): any
     return {[0] = 1, true}
 end
 
-local function inspectTask(record: any, captured: number?): inspection.TaskSnapshot
-    const state = record.started and not final(record.status) and "running" or record.status
-    const cancelled = record.cancelled
-    const view = inspection.snapshot(
-        record,
-        record.name,
-        state,
-        record.requested,
-        cancelled and cancelled.reason,
-        record.times,
-        captured
-    )
-    view.scope = inspection.identify(record.scope)
-    view.observed = captured
-    view.report = progress.copy(record.report)
-
-    const waiting = record.inspectionWait as suspensionHost.Waiting?
-    const waiter = record.inspectionWaiter
-    if waiting ~= nil and not waiting:ready() then
-        view.wait = {operation = waiting.operation}
-    elseif waiter ~= nil and waiter.ticket == record.ticket and waiter.operation ~= nil then
-        view.wait = {operation = waiter.operation, task = waiter.task and inspection.identify(waiter.task) or nil,}
-    end
-
-    return view
-end
-
-local function inspectFamily(scope: any, snapshot: inspection.ScopeSnapshot): nil
-    local parent: integer? = nil
-    if scope.admission ~= nil then
-        parent = inspection.identify(scope)
-        for _, entry in ipairs(scope.admission) do
-            snapshot.admission[
-                #snapshot.admission + 1
-            ] = {
-                scope = parent as integer,
-                operation = entry.operation,
-                task = entry.task and inspection.identify(entry.task) or nil,
-            }
-        end
-    end
-    for _, child in ipairs(scope.children) do
-        snapshot.active[#snapshot.active + 1] = inspectTask(child, snapshot.captured)
-        for _, opened in ipairs(child.opened) do
-            inspectFamily(opened, snapshot)
-        end
-    end
-    const workers = scope.workerScope
-    if workers ~= nil and workers._inspect ~= nil then
-        workers:_inspect(snapshot, parent or inspection.identify(scope))
-    end
-end
-
-ScopeMethods.inspect = function(scope: any): inspection.ScopeSnapshot
-    const snapshot: inspection.ScopeSnapshot = {
-        id = inspection.identify(scope),
-        captured = inspection.now(),
-        active = {},
-        admission = {},
-    }
-    inspectFamily(scope, snapshot)
-    if scope.openStack ~= nil then
-        local nested = false
-        for _, descendant in ipairs(scope.openStack) do
-            if nested then
-                inspectFamily(descendant, snapshot)
-            end
-            if descendant == scope then
-                nested = true
-            end
-        end
-    end
-
-    return snapshot
-end
+ScopeMethods.inspect = schedulerInspection.scope
 
 local methods: any = {
     status = function(thread: any): string
@@ -1726,6 +1653,7 @@ local methods: any = {
         if record == nil then
             return coroutine.status(thread)
         end
+
         if record.started and not final(record.status) then
             return "running"
         end
@@ -1740,7 +1668,7 @@ local methods: any = {
     end,
     await = await,
     inspect = function(thread: any): inspection.TaskSnapshot
-        return inspectTask(taskof(thread), inspection.now())
+        return schedulerInspection.task(taskof(thread), inspection.now())
     end,
     isdone = function(thread: any): boolean
         return final(taskof(thread).status)

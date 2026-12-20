@@ -5,7 +5,7 @@
 require("nupp.runtime.standardcoroutine")
 require("nupp.runtime.standardos")
 local tasks = require("coroutine")
-local iterations = tonumber(os.getenv("NUPP_TASK_PROGRESS_ITERATIONS")) or 20000
+local iterations = 20000
 local warmup = math.max(1, math.floor(iterations / 10))
 
 local function empty()

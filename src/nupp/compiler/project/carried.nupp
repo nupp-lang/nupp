@@ -55,6 +55,7 @@ export const implementations: {
     ["types.reflect"] = "/types/reflect.nupp",
     ["own"] = "/own.nupp",
     ["nupp.runtime.workersprovider"] = "/nupp/runtime/workersprovider.nupp",
+    ["nupp.runtime.schedulerinspection"] = "/nupp/runtime/schedulerinspection.nupp",
     ["nupp.runtime.workerlanes"] = "/nupp/runtime/workerlanes.nupp",
     ["nupp.runtime.workerentry"] = "/nupp/runtime/workerentry.nupp",
     ["nupp.runtime.timeprovider"] = "/nupp/runtime/timeprovider.nupp",
