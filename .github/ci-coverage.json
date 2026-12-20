@@ -205,6 +205,16 @@
         }
       ]
     },
+    "build-linux-x64": {
+      "platforms": ["linux"],
+      "selectedBy": "linux-integration",
+      "steps": [
+        {
+          "name": "Build the compiler",
+          "guarantees": ["the Linux x64 backend checks share one compiler built from these sources"]
+        }
+      ]
+    },
     "owned-backend-linux-x64": {
       "platforms": ["linux"],
       "selectedBy": "linux-integration",
