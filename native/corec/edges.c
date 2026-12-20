@@ -1,7 +1,9 @@
-/* edges.c: the native core's routines that are not Nupp: the foreign walk's
-   collector, called back through a libffi closure. */
-#include "servicescope.h"
-#include "nuppedges.h"
+/**
+ * @file
+ * @brief Native symbol resolution and the foreign walk's callback.
+ */
+#include "coreimports.h"
+#include "nuppcore.h"
 
 #ifndef _WIN32
 #include <dlfcn.h>
@@ -48,7 +50,8 @@ void nupp_collector (void *cif, void *ret, void **args, void *userdata) {
 /* The directory the bridge found the runtime's artifact in (main.c). */
 extern const char *nupp_core_artifact_directory;
 
-void *nupp_resolve (const char *library, const char *symbol) {
+static void *resolvesymbol (const uint64_t *imports, const char *library,
+                            const char *symbol) {
   const char *name = library[0] == '\0' ? NULL : library;
   char path[4096];
 
@@ -71,12 +74,14 @@ void *nupp_resolve (const char *library, const char *symbol) {
   }
 
 #ifdef _WIN32
-  void *handle = NUPP_OS(OS_DLOPEN, void *(*)(const char *, int))(name, 0);
-  void *found =
-      handle != NULL
-          ? NUPP_OS(OS_DLSYM, void *(*)(void *, const char *))(handle, symbol)
-          : NULL;
+  void *(*openlibrary)(const char *, int) =
+      (void *(*)(const char *, int))(uintptr_t)imports[OS_DLOPEN];
+  void *(*findsymbol)(void *, const char *) =
+      (void *(*)(void *, const char *))(uintptr_t)imports[OS_DLSYM];
+  void *handle = openlibrary(name, 0);
+  void *found = handle != NULL ? findsymbol(handle, symbol) : NULL;
 #else
+  (void)imports;
   void *handle =
       name != NULL ? dlopen(name, RTLD_NOW | RTLD_LOCAL) : RTLD_DEFAULT;
   void *found = name == NULL || handle != NULL ? dlsym(handle, symbol) : NULL;
@@ -89,3 +94,22 @@ void *nupp_resolve (const char *library, const char *symbol) {
 
   return found;
 }
+
+#ifdef NUPP_CORE_OWNED_RUNTIME
+
+void *nupp_owned_resolve (const uint64_t *imports, uint32_t slot,
+                          const char *library, const char *symbol) {
+  uint64_t *cells = (uint64_t *)(uintptr_t)imports[OS_FOREIGN_TABLE];
+  void *found = resolvesymbol(imports, library, symbol);
+  __atomic_store_n(&cells[slot], (uint64_t)(uintptr_t)found, __ATOMIC_RELEASE);
+
+  return found;
+}
+
+#else
+
+void *nupp_resolve (const char *library, const char *symbol) {
+  return resolvesymbol(nupp_os_imports, library, symbol);
+}
+
+#endif

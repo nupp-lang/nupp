@@ -1,0 +1,87 @@
+module nupp.core.ownedlayout
+
+local context = require("nupp.runtime.core.context")
+local nativeos = require("nupp.compiler.vm.nativeos")
+local targetlayout = require("nupp.compiler.targetlayout")
+
+export function header(built: any, target: string, reference: string, spillBytes: integer): string
+    local lines = {
+        "/* Owned catalog entry layout, from the checked runtime. */",
+        "#define NUPP_RUNTIME_OWNED_SPILL_BYTES " .. spillBytes,
+        "#define OS_IMPORT_COUNT " .. nativeos.importCount()
+    }
+    for _, name in ipairs({
+        "SIZE",
+        "DISPATCH_TABLE",
+        "CANCELLED",
+        "STATUS",
+        "ERROR_PC",
+        "REMAINING",
+        "UNLIMITED",
+        "SERVICE_SCOPE",
+        "ROOT_SERIAL",
+        "CODE_START",
+        "STATE",
+        "ROOT_CONTROL"
+    }) do
+        local value = assert((context as any)[name])
+        lines[#lines + 1] = ("#define CONTEXT_%s 0x%x"):format(name, value)
+    end
+    for _, request in ipairs({
+        {"frames", "Frame", "code", "values", "integers", "floats"},
+        {"frames", "State", "active"},
+        {"frames", "RootControl", "value"},
+        {
+            "guestcatalog",
+            "Descriptor",
+            "version",
+            "records",
+            "ownerCount",
+            "moduleCount",
+            "frameDepth",
+            "instanceBound"
+        },
+        {"guestcatalog", "Function", "valueCount"},
+        {
+            "guestentry",
+            "Binding",
+            "data",
+            "dataBytes",
+            "code",
+            "codeBytes",
+            "context",
+            "contextBytes",
+            "world",
+            "worldBytes",
+            "storage",
+            "storageBytes",
+            "pool",
+            "poolBytes",
+            "helper",
+            "helperBytes"
+        },
+        {"guestscope", "Services", "storage", "pool", "poolbytes", "allocationSites", "allocationDispatch"},
+        {"instances", "World"}
+    }) do
+        local scope = built.session.module("nupp.runtime.core." .. request[1])
+        local name = request[1] .. "_" .. request[2]
+        local definition = assert(scope.checkedExports.types[request[2]])
+        local layout = assert(targetlayout.of(definition, target))
+        local selected = assert(targetlayout.of(definition, reference))
+        assert(layout.size == selected.size, "Owned catalog layout size: " .. name)
+        lines[#lines + 1] = "#define SIZE_" .. name .. " " .. layout.size
+        local words: {[string]: boolean} = {}
+        for _, field in ipairs(layout.fields) do
+            words[field.name] = field.size == 8 and field.bitWidth == nil
+        end
+        for index = 3, #request do
+            local field = request[index]
+            local offset = assert(layout.offsets[field])
+            assert(words[field], "Owned catalog entry requires a word: " .. name .. "." .. field)
+            assert(offset == selected.offsets[field], "Owned catalog layout field: " .. name .. "." .. field)
+            lines[#lines + 1] = "#define FIELD_" .. name .. "_" .. field .. " " .. offset
+        end
+    end
+
+    return table.concat(lines, "\n") .. "\n"
+end

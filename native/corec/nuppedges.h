@@ -7,23 +7,7 @@
 #define NUPPEDGES_H
 
 #include "servicescope.h"
-
-/* The bridge's OS import table, borrowed for this thread's core entry. */
-extern _Thread_local const uint64_t *nupp_os_imports;
-
-enum {
-  OS_POOL_START,
-  OS_POOL_SUBMIT,
-  OS_POOL_TAKE,
-  OS_POOL_FINISH,
-  OS_POOL_CANCEL,
-  OS_POOL_SETTLE,
-  OS_DLOPEN,
-  OS_DLSYM,
-  OS_DLCLOSE,
-  OS_FOREIGN_TABLE,
-  OS_IMPORT_COUNT
-};
+#include "coreimports.h"
 
 #define NUPP_OS(slot, type) ((type)(uintptr_t)nupp_os_imports[slot])
 
@@ -69,9 +53,6 @@ uint64_t nupp_foreign_call (void *block);
 static inline uint64_t os_foreignCall (void *block) {
   return nupp_foreign_call(block);
 }
-
-/* The visitor a foreign walk calls back (a libffi closure), in edges.c. */
-void nupp_collector (void *cif, void *ret, void **args, void *userdata);
 
 static inline void *os_foreignCollector (void) {
   return (void *)nupp_collector;

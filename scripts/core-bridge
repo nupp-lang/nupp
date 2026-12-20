@@ -8,6 +8,7 @@ test=0
 # code a bundle carries.
 c_runtime=
 owned_runtime=
+owned_x64=0
 win64_mode=
 for argument in "$@"; do
     case "$argument" in
@@ -41,12 +42,21 @@ if [ -n "$owned_runtime" ]; then
     [ -z "$c_runtime" ] || die '--c-runtime and --owned-runtime are mutually exclusive'
     [ -r "$owned_runtime/runtime.s" ] && [ -r "$owned_runtime/runtime-layout.h" ] ||
         die 'the owned runtime directory lacks runtime.s or runtime-layout.h'
-    case "$platform" in
-        Darwin:arm64 | Linux:aarch64 | Linux:arm64 | MINGW*:aarch64 | MSYS*:aarch64) ;;
-        *) die 'the linked owned runtime requires ARM64' ;;
-    esac
-    [ "${NUPP_NATIVE_TARGET:-}" != x86_64-pc-windows-msvc ] ||
-        die 'the linked owned runtime requires an ARM64 target'
+    if grep -qx '#define NUPP_RUNTIME_OWNED_X64 1' "$owned_runtime/runtime-layout.h"; then
+        owned_x64=1
+        case "$platform:${NUPP_NATIVE_TARGET:-}" in
+            Linux:x86_64:* | MINGW*:x86_64:* | MSYS*:x86_64:* | \
+            MINGW*:aarch64:x86_64-pc-windows-msvc | MSYS*:aarch64:x86_64-pc-windows-msvc) ;;
+            *) die 'the linked x86-64 runtime requires Linux or Windows x64' ;;
+        esac
+    else
+        case "$platform" in
+            Darwin:arm64 | Linux:aarch64 | Linux:arm64 | MINGW*:aarch64 | MSYS*:aarch64) ;;
+            *) die 'the linked owned runtime requires ARM64' ;;
+        esac
+        [ "${NUPP_NATIVE_TARGET:-}" != x86_64-pc-windows-msvc ] ||
+            die 'the linked owned runtime requires an ARM64 target'
+    fi
 fi
 if [ "$sanitize" = thread ]; then
     case "$platform" in
@@ -165,7 +175,14 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
                 "$curl_lib" "$icu_lib" "$ssl_native/lib/libssl.lib" "$ssl_native/lib/libcrypto.lib" -lcrypt32 -lbcrypt \
                 -Xlinker "-DEF:$common/http-win64.def"
         }
-        if [ -n "$c_runtime" ]; then
+        if [ -n "$owned_runtime" ]; then
+            corec="$root_native/native/corec"
+            owned_native=$(cygpath -m "$owned_runtime")
+            link_http -g0 -Xlinker -Brepro -Xlinker -DEBUG:NONE \
+                -DNUPP_CORE_CATALOG_RUNTIME -DNUPP_CORE_OWNED_RUNTIME -I"$owned_native" \
+                "$common/main.c" "$corec/entry.c" "$corec/edges.c" "$corec/ownedcallx64.S" \
+                "$owned_native/runtime.s" -o "$stage_native/nupp-core.exe"
+        elif [ -n "$c_runtime" ]; then
             CC=clang
             compile_runtime "$stage/runtime" --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll
             # Clang still asks LINK for a PDB with -g0. Suppress it so the
@@ -322,8 +339,16 @@ else
 fi
 if [ -n "$owned_runtime" ]; then
     corec="$ROOT/native/corec"
+    if [ "$owned_x64" = 1 ]; then
+        # ELF records the catalog object's name in the linked symbol table.
+        # Give it a stable basename instead of using Clang's temporary object.
+        "$CC" -c "$owned_runtime/runtime.s" -o "$stage/runtime.o"
+        set -- "$corec/ownedcallx64.S" "$corec/edges.c" -Wl,--no-as-needed -lm -Wl,--as-needed "$stage/runtime.o"
+    else
+        set -- "$corec/ownedcall.S" "$owned_runtime/runtime.s"
+    fi
     link_bridge -g0 -DNUPP_CORE_CATALOG_RUNTIME -DNUPP_CORE_OWNED_RUNTIME -I"$owned_runtime" \
-        "$common/main.c" "$common/uv.c" "$corec/entry.c" "$corec/ownedcall.S" "$owned_runtime/runtime.s" \
+        "$common/main.c" "$common/uv.c" "$corec/entry.c" "$@" \
         -o "$stage/nupp-core"
     mv "$stage/nupp-core" "$OUT/nupp-core$pending"
 elif [ -n "$c_runtime" ]; then

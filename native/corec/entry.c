@@ -11,9 +11,9 @@
 
 #define SIZE(type) SIZE_##type
 #define FIELD(type, field) FIELD_##type##_##field
-#define CALL(name, ...) nupp_arm_call_##name(owned, __VA_ARGS__)
-#define RUNTIME_DISPATCH nupp_arm_dispatch
-#define TRACE_OPERATION nupp_arm_trace
+#define CALL(name, ...) NUPP_OWNED_SYMBOL(call_##name)(owned, __VA_ARGS__)
+#define RUNTIME_DISPATCH NUPP_OWNED_SYMBOL(dispatch)
+#define TRACE_OPERATION NUPP_OWNED_SYMBOL(trace)
 
 #else
 
@@ -116,7 +116,8 @@ static void run (const struct runtimecall *owned, void *ctx, void *frame,
 
 #ifdef NUPP_CORE_OWNED_RUNTIME
 
-  nupp_arm_run(owned, handler, code, values, integers, floats, ctx, frame);
+  NUPP_OWNED_SYMBOL(run)(owned, handler, code, values, integers, floats, ctx,
+                         frame);
 
 #else
 
