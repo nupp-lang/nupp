@@ -346,4 +346,5 @@ function Build.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Build}
+@allow("private-export-type")
+export const commandType = Build
