@@ -67,10 +67,10 @@ programs below replace the job.
   it does list, such as `guest:loaddataprobe`, went missing. Those legs
   are the only place CI runs the whole guest catalog, `loadhostile`
   included.
-- Before the seed check, `pedifferentialtest` started at seed 1 in every
-  run, so CI exercised the same 300 programs.
-- Before CI provisioned reference Lua 5.5, it skipped that independent
-  oracle.
+- `pedifferentialtest` starts at seed 1 in every run, so CI has only ever
+  run the same 300 programs.
+- Its independent oracle, reference Lua 5.5, is skipped in CI. No
+  workflow sets `NUPP_LUA_REFERENCE`.
 
 ### Random programs
 
