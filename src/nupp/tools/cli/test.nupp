@@ -394,9 +394,9 @@ local function applyTestColor(args: {string}): integer?
     return nil
 end
 
-local function runCoverage(options: any): integer
+local function runCoverage(directory: string, options: any): integer
     local fs = require("nupp.compiler.fs")
-    local outDir = options.coverageOut or "build/reports/coverage"
+    local outDir = options.coverageOut or fs.join(directory, "build/reports/coverage")
     if options.reportJson then
         local existing, _, err = require("nupp.tools.coverage").read(outDir .. "/coverage.json")
         if not existing then
@@ -411,18 +411,19 @@ local function runCoverage(options: any): integer
     end
     local buildDir = "build/coverage"
     local raw = outDir .. "/raw.json"
+    local rawForChild = directory == "." and raw or fs.absolute(raw)
     if not fs.mkdir(outDir) then
         io.stderr:write("nupp: cannot create coverage output " .. outDir .. "\n")
         return 1
     end
     local project = require("nupp.tools.build.project")
-    local testCode = project.test(".", options.arguments, {
+    local testCode = project.test(directory, options.arguments, {
         coverage = true,
         outDir = buildDir,
-        env = {NUPP_COVERAGE = "1", NUPP_COVERAGE_BUILD = buildDir, NUPP_COVERAGE_FILE = raw}
+        env = {NUPP_COVERAGE = "1", NUPP_COVERAGE_BUILD = buildDir, NUPP_COVERAGE_FILE = rawForChild}
     })
     local report = require("nupp.tools.coverage")
-    local model = report.collect(buildDir .. "/.nupp-state.json", raw)
+    local model = report.collect(fs.join(directory, buildDir .. "/.nupp-state.json"), raw)
     local summary = report.write(model, outDir)
     local output = asksForJson(options.arguments) and io.stderr or io.stdout
     output:write(
@@ -464,6 +465,10 @@ end
 @cli(name = "test", preserveunknown = true)
 @derive(cliModule.command)
 local record Test
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
     --- Run against a separately instrumented build.
     coverage: boolean = false
 
@@ -499,13 +504,21 @@ local record Test
         local colorCode = applyTestColor(self.arguments)
         if colorCode ~= nil then
             return colorCode
-        elseif self.coverage then
-            return runCoverage(self)
+        end
+        local asJson = asksForJson(self.arguments)
+        local directory, rootProblem = require(
+            "nupp.tools.cli.projectroot"
+        ).choose(self.root, asJson or self.reportJson)
+        if directory == nil then
+            return usageError(tostring(rootProblem))
+        end
+        if self.coverage then
+            return runCoverage(directory, self)
         end
 
-        if asksForJson(self.arguments) then
+        if asJson then
             local diagnostics: {any} = {}
-            local code, stopped = require("nupp.tools.build.project").test(".", self.arguments, {
+            local code, stopped = require("nupp.tools.build.project").test(directory, self.arguments, {
                 diagnostics = diagnostics
             })
             if stopped ~= nil then
@@ -515,7 +528,7 @@ local record Test
             return code
         end
 
-        return (require("nupp.tools.build.project").test(".", self.arguments))
+        return (require("nupp.tools.build.project").test(directory, self.arguments))
     end
 end
 

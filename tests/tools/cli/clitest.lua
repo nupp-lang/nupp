@@ -428,6 +428,44 @@ local function run(directory, argv)
     return incli.run(incli.words(argv), {cwd = directory, env = PLAIN})
 end
 
+function M.projectCommandsFindTheNearestManifestAndKeepFileArgumentsRelative()
+    local fs = require("nupp.compiler.fs")
+    local temp = scratchdir.make()
+    local repository = fs.join(temp, "repository")
+    local member = fs.join(repository, "member")
+    local source = fs.join(member, "src")
+
+    local function manifest(root, name)
+        assert(fs.mkdir(root))
+        assert(
+            fs.writeFile(
+                fs.join(root, "nupp.lua"),
+                (
+                    [=[return {
+    include = {"src"}, build = {outDir = "build"}, tasks = {["%s"] = {argv = {"unused"}}}
+}]=]
+                ):format(name)
+            )
+        )
+    end
+
+    local ok, problem = pcall(function()
+        manifest(repository, "outer")
+        manifest(member, "inner")
+        assert(fs.mkdir(source))
+        assert(fs.writeFile(fs.join(source, "sample.nupp"), "module sample\nexport const value = 1\n"))
+        local status, stdout, stderr = run(source, "task --list --json inner")
+        assert(status == 0 and json.decode(stdout).name == "inner", stdout .. stderr)
+        assert(stderr == "", stderr)
+        status, stdout, stderr = run(source, "task --root ../.. --list --json outer")
+        assert(status == 0 and json.decode(stdout).name == "outer", stdout .. stderr)
+        status, stdout, stderr = run(source, "check --json sample.nupp")
+        assert(status == 0 and json.decode(stdout).ok, stdout .. stderr)
+    end)
+    scratchdir.remove(temp)
+    assert(ok, problem)
+end
+
 local function capture(argv)
     local _, _, _, both = run(nil, argv)
     return both

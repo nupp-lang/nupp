@@ -158,9 +158,9 @@ local function writeTask(out: {string}, style: any, task: any)
     end
 end
 
-local function list(name: string?, format: string?): integer
+local function list(directory: string, name: string?, format: string?): integer
     local project = require("nupp.tools.build.project")
-    local info, err, code = project.describeTasks(".", name)
+    local info, err, code = project.describeTasks(directory, name)
     if not info then
         if format == "json" then
             return report.failure(REPORT_SCHEMA, {
@@ -228,6 +228,10 @@ end
 @cli(name = "task", stopatfirstargument = true)
 @derive(cliModule.command)
 local record Task
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
     --- List project tasks, or inspect NAME.
     @cli(short = "l")
     list: boolean = false
@@ -248,19 +252,23 @@ local record Task
     arguments: {string} = {}
 
     function run(self): integer
+        local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(self.root, self.format == "json")
+        if directory == nil then
+            return usageError(tostring(rootProblem))
+        end
         if self.list then
             if #self.arguments > 0 then
                 return usageError("only one task name may be queried")
             end
 
-            return list(self.name, self.format)
+            return list(directory, self.name, self.format)
         elseif self.format ~= nil then
             return usageError("--format, --json, and --text require --list")
         elseif self.name == nil then
             return usageError("a task name or --list is required")
         end
 
-        return require("nupp.tools.build.project").runTask(".", self.name, self.arguments)
+        return require("nupp.tools.build.project").runTask(directory, self.name, self.arguments)
     end
 end
 

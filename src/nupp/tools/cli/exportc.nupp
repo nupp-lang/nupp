@@ -79,7 +79,11 @@ local function run(options: any): integer
     end
 
     local manifest = require("nupp.tools.build.manifest")
-    local config, configErr = manifest.load(".")
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(options.root, options.format == "json")
+    if directory == nil then
+        return usageError(tostring(rootProblem))
+    end
+    local config, configErr = manifest.load(directory)
     if not config then
         return refuse(report.MANIFEST, tostring(configErr))
     end
@@ -95,7 +99,7 @@ local function run(options: any): integer
     end
 
     local envMod = require("nupp.compiler.project.env")
-    local env = envMod.new(".", {config = config})
+    local env = envMod.new(directory, {config = config})
     local parser = require("nupp.compiler.syntax.parser")
     local checker = require("nupp.compiler.check")
     local allDiagnostics: {any} = {}
@@ -309,6 +313,10 @@ end
 @cli("export-c")
 @derive(cliModule.command)
 local record ExportC
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
     --- Write the generated header to this file.
     @cli(short = "o", value = "FILE")
     output: string

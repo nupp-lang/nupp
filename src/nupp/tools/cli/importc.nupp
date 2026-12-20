@@ -87,12 +87,17 @@ local function run(options: any): integer
     end
     local header = paths[1]
     local asJson = options.format == "json"
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(options.root, asJson)
+    if directory == nil then
+        return usageError(tostring(rootProblem))
+    end
     local reportMod = require("nupp.tools.cli.report")
     local importc = require("nupp.compiler.cinterop.importc")
     local out = options.output and foldOutput(options.output) or (headerModuleName(header) .. ".nupp")
-    local config = require("nupp.tools.build.manifest").load(".")
+    local config = require("nupp.tools.build.manifest").load(directory)
     local envMod = require("nupp.compiler.project.env")
-    local moduleName = envMod.moduleNameInRoots(envMod.projectRoots(".", config), out)
+    local destination = directory == "." and out or require("nupp.compiler.fs").absolute(out)
+    local moduleName = envMod.moduleNameInRoots(envMod.projectRoots(directory, config), destination)
     if not options.inspect and not moduleName then
         return usageError("output must be a .nupp file beneath the project root or an include root")
     end
@@ -200,7 +205,7 @@ local function run(options: any): integer
     -- Written in the one spelling `nupp fmt` produces, so the module passes the
     -- project's own format check from the moment it lands.
     local fmt = require("nupp.tools.fmt")
-    local env = envMod.new(".", {config = config})
+    local env = envMod.new(directory, {config = config})
     local formatted, formatErrors = fmt.format(text, out, {
         annotations = env.annotations,
         methodParens = envMod.fmtMethodParensDefault(env)
@@ -240,6 +245,10 @@ end
 @cli("import-c")
 @derive(cliModule.command)
 local record ImportC
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
     --- Write the generated module to this file.
     @cli(short = "o", value = "FILE")
     output: string?

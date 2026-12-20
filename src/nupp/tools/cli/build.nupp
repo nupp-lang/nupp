@@ -226,6 +226,10 @@ local function run(options: any): integer
     local target = values.target
     local reportMod = require("nupp.tools.cli.report")
     local asJson = values.format == "json"
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
+    if directory == nil then
+        return require("nupp.tools.cli.error").forCommand("build")(tostring(rootProblem))
+    end
     -- Under --json the diagnostics belong in the document rather than on stderr as they
     -- are found.
     local diagnostics: {any} = {}
@@ -270,7 +274,7 @@ local function run(options: any): integer
         end
         without = names
     end
-    local code = project.build(".", {
+    local code = project.build(directory, {
         outDir = projectOutDir,
         target = target,
         platform = values.platform,
@@ -300,6 +304,10 @@ end
 @cli("build")
 @derive(cliModule.command)
 local record Build
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
     --- Build a named manifest target.
     @cli(value = "NAME")
     target: string?

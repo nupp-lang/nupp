@@ -73,6 +73,13 @@ hand their arguments to another program or parse them per operation, so the
 universal options are not appended to them. Each takes `-h`, and `lsp` declares
 a grammar of its own.
 
+## Project directory
+
+`check`, `build`, `test`, `run`, `task`, `fmt`, `clean`, `lints`, `doc`,
+`import-c` and `export-c` use the nearest `nupp.lua` at or above the working
+directory. Pass `--root DIR` to select a directory explicitly. Paths passed
+as arguments are relative to the directory where you ran the command.
+
 ## JSON and schemas
 
 Every command that produces structured data takes `--format json`, shortened to
