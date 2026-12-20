@@ -46,6 +46,20 @@ function M.lexicalRootsRemainAbsolute()
     testAssert.eq(fs.dirname("C:/file"), "C:/", "a file directly under a drive root has that root as its parent")
 end
 
+-- base-passes: the allocation shortcut must keep the lexical path rules.
+function M.cleanPathsAndDotComponentsKeepTheirMeaning()
+    for _, path in ipairs({"/a/file.nupp", "D:/foo/a.b", "/a/.hidden/...", "c:/a/b.c/..extension"}) do
+        testAssert.eq(fs.normalize(path), path)
+        testAssert.eq(fs.absolute(path), path)
+    end
+    testAssert.eq(fs.normalize("a\\b//./c/"), "a/b/c")
+    testAssert.eq(fs.normalize("./a/../b"), "a/../b")
+    testAssert.eq(fs.absolute("/a/b/.."), "/a")
+    testAssert.eq(fs.absolute("D:/a/../b/."), "D:/b")
+    testAssert.eq(fs.absolute("/../a"), "/a")
+    testAssert.eq(fs.absolute("./a//b/../c"), fs.absolute("a/c"))
+end
+
 function M.fileWalksStopAtSymbolicLinkCycles()
     if hostSystem == "windows" then
         return
