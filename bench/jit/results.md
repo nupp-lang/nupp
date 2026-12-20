@@ -454,3 +454,21 @@ counts describe generated code before executable-page padding.
 | `early` | 549 |
 | `texts` | 1,518 |
 | `counted` | 1,620 |
+
+## Known-bit propagation over changed inputs
+
+Four checked ARM64 bytecode fixtures were compiled with a single native Mac
+runtime and two compiler bundles. Each fixture ran once per bundle. The
+candidate only revisits a block when a value it reads changes. It visits
+blocks in graph order and abandons the analysis after 64 rounds.
+
+| Bytecode instructions | Pass invocations | Before CPU ms | After CPU ms |
+| ---: | ---: | ---: | ---: |
+| 9 | 11 | 23.759 | 18.185 |
+| 33 | 10 | 94.446 | 84.916 |
+| 155 | 11 | 562.891 | 382.425 |
+| 485 | 15 | 1,074.381 | 874.294 |
+
+The pass reported the same transformations. Graph instruction counts,
+machine instruction counts and emitted native bytes and relocations
+matched in all four fixtures.
