@@ -196,12 +196,16 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
     end
     local immediates: {[integer]: integer} = {}
     for at, op in ipairs(f.op) do
-        if op == OP_IADD or op == OP_ISUB or op == OP_ICMP then
+        local shift = op == OP_ISHL or op == OP_USHR or op == OP_SSHR
+        if op == OP_IADD or op == OP_ISUB or op == OP_ICMP or shift then
             local first = f.firstArg[at]
             local left, right = f.args[first], f.args[first + 1]
             local definition = f.definitions[right]
             if f.valueKinds[left] == ir.I64 and f.op[definition] == OP_ICONST then
                 local value = f.imm[definition]
+                if shift then
+                    value = value & 63
+                end
                 if value >= -SIGNED_DWORD_LIMIT and value < SIGNED_DWORD_LIMIT then
                     immediates[at] = value
                     uses[right] = (assert(uses[right])) - 1
@@ -554,16 +558,23 @@ export function run(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
                 yield true
             end
             case OP_ISHL, OP_USHR, OP_SSHR -> do
-                scalar.moveInteger(b, RCX, y, 32)
-                if bits < 32 then
-                    emit("\x83\xe1" .. string.char(bits - 1))
+                if immediate == nil then
+                    scalar.moveInteger(b, RCX, y, 32)
+                    if bits < 32 then
+                        emit("\x83\xe1" .. string.char(bits - 1))
+                    end
                 end
                 if op == ir.OP_SSHR then
                     scalar.extendSigned(b, dst, x, bits)
                 else
                     scalar.moveInteger(b, dst, x, mathWidth)
                 end
-                emit(encoding.registers(mathWidth, "\xd3", (assert(shifts[op])), dst))
+                local operation = assert(shifts[op])
+                if immediate == nil then
+                    emit(encoding.registers(mathWidth, "\xd3", operation, dst))
+                else
+                    emit(encoding.registers(mathWidth, "\xc1", operation, dst) .. string.char(immediate))
+                end
                 if bits < 32 then
                     scalar.narrow(b, dst, bits)
                 end

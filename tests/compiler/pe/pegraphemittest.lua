@@ -160,6 +160,33 @@ function M.x64FloatScratchKeepsOutgoingArgumentsLive()
     end
 end
 
+function M.x64SelectsImmediateShiftsWithMaskedCounts()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local f = reader.read(
+        [[
+function %shifts(i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64):
+    v2 = iconst.i64 67
+    v3 = ishl.i64 v0, v2
+    v4 = iconst.i64 -59
+    v5 = ushr.i64 v3, v4
+    v6 = iconst.i64 129
+    v7 = sshr.i64 v5, v6
+    v8 = ishl.i64 v7, v1
+    return v8
+}
+]]
+    )[1]
+    for _, systemV in ipairs({true, false}) do
+        local bytes = selector.run(f, systemV).bytes
+        test(bytes:find("\x48\xc1\xe0\x03", 1, true), "left shift masks its immediate count")
+        test(bytes:find("\x48\xc1\xe8\x05", 1, true), "logical right shift masks a negative count")
+        test(bytes:find("\x48\xc1\xf8\x01", 1, true), "arithmetic right shift masks its immediate count")
+        test(bytes:find("\x48\xd3\xe0", 1, true), "a dynamic count still uses CL")
+    end
+end
+
 function M.anX64AtomicLoadAndCompareAndSwapNeedNoRuntimeSymbol()
     local reader = require("nupp.compiler.s0.reader")
     local selector = require("nupp.compiler.s0.x64select")
