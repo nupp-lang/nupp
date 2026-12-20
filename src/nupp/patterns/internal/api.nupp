@@ -117,7 +117,7 @@ export function pattern(
     regularOnly: boolean?,
     limits: PatternLimits?
 ): Pattern
-    local settings: Settings = {limits = policy(limits), regularOnly = regularOnly == true}
+    local selected = policy(limits)
     local text: string
     if type(source) == "string" then
         text = source as string
@@ -138,18 +138,18 @@ export function pattern(
             unicode = existing.ast.unicode
         end
         if limits == nil then
-            settings.limits = prior.limits
+            selected = prior.limits
         end
         if regularOnly == nil then
-            settings.regularOnly = prior.regularOnly
+            regularOnly = prior.regularOnly
         end
     end
-    local parserLimits = settings.limits.parse
+    local parserLimits = selected.parse
     if #text > parserLimits.sourceBytes then
         error("pattern exceeds its source byte limit", 0)
     end
     local key: string? = nil
-    if settings.limits == SUPPORTED_LIMITS and not settings.regularOnly then
+    if selected == SUPPORTED_LIMITS and not regularOnly then
         key = (extended == false and "0" or "1") .. (unicode and "1" or "0") .. text
         local cached = cache.get(key)
         if cached then
@@ -166,11 +166,11 @@ export function pattern(
     if not ast then
         return syntaxError(problem)
     end
-    if settings.regularOnly and ast.capability ~= "regular" then
+    if regularOnly and ast.capability ~= "regular" then
         error("legacy pattern features are disabled by regularOnly", 0)
     end
     local object: Pattern = {source = text, ast = ast, exec = richMatch}
-    bindings[object as table] = settings
+    bindings[object as table] = {limits = selected, regularOnly = regularOnly == true}
     table.freeze(object)
     cache.retain(ast as table, retained)
     if key then

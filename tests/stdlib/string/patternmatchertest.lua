@@ -153,4 +153,50 @@ function M.aLiteralByteSearchPreservesOffsetsAndPollsCancellation()
     assert(polls == 1 and account.used == 4096)
 end
 
+function M.literalSuffixesCheckOnlyTheEndOfTheSubject()
+    local ast = assert(parser.parse("%.nupp$", true, false))
+    local source = string.rep("x", 8192) .. ".nupp"
+    local result, problem = matcher.find(ast, source, 1, work.newAccount(32, 256, 1))
+    assert(problem == nil and result.first == 8193 and result.following == #source + 1)
+    assert(not matcher.find(ast, source, 8194, work.newAccount(32, 256, 1)))
+    assert(not match("anupx", "%.nupp$", true))
+    assert(not match("x.nuppy", "%.nupp$", true))
+    assert(match("a.b", "a%.b$", true).first == 1)
+end
+
+function M.leadingLiteralScansKeepCapturesAndPollCancellation()
+    local pattern = "tag%s*(%b())"
+    local subject = string.rep(".", 8192) .. "tag [bad] tag (ok)"
+    local ast = assert(parser.parse(pattern, false, false))
+    local matched, reason = matcher.find(ast, subject, 1, work.newAccount(9000, 65536, 100))
+    assert(matched, reason)
+    assert(matched.first == 8203 and matched.following == #subject + 1)
+    span(matched, 1, 8207, 8211)
+    local account = work.newAccount(20000, 65536, 100, function()
+        return true
+    end)
+    local result, problem = matcher.find(ast, subject, 1, account)
+    assert(not result and problem == "pattern matching was cancelled" and account.used == 4096)
+end
+
+function M.anchoredRunsDoNotSkipAhead()
+    local ast = assert(parser.parse("^[^.]+", true, false))
+    local subject = ".root.field"
+    local result, problem = matcher.find(ast, subject, 1, work.newAccount(32, 256, 1))
+    assert(not result and not problem)
+    result, problem = matcher.find(ast, subject, 2, work.newAccount(32, 256, 1))
+    assert(result and not problem and result.first == 2 and result.following == 6)
+    assert(not match("1a", "^%a+", true))
+end
+
+function M.anchoredCapturesCanRejectAMissingLiteralBeforeBuildingTheStack()
+    local ast = assert(parser.parse("^(types%.reflect)%.([%w_]+)$", true, false))
+    local result, problem = matcher.find(ast, "debug.log", 1, work.newAccount(8, 256, 1))
+    assert(not result and not problem)
+    result = match("types.reflect.name", "^(types%.reflect)%.([%w_]+)$", true)
+    span(result, 1, 1, 14)
+    span(result, 2, 15, 19)
+    assert(match("z", "^(a*)z", true))
+end
+
 return M

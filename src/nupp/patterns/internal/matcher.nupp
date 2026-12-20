@@ -2,7 +2,7 @@ module nupp.patterns.internal.matcher
 
 const {type Ast, type Capture, type CharacterClass, type Node} = require("nupp.patterns.internal.syntax")
 const {contains} = require("nupp.patterns.internal.characterclass")
-const {type Account, POLL_INTERVAL, spend} = require("nupp.patterns.internal.work")
+const {type Account, spend} = require("nupp.patterns.internal.work")
 
 export type Span = {
     first: integer,
@@ -526,11 +526,12 @@ local function step(state: State, before: Point): Point?
     end
 end
 
-local function greedyByteClass(nodes: {Node}?): CharacterClass?
-    if not nodes or #nodes ~= 1 then
+local function greedyByteClass(nodes: {Node}, anchored: boolean): CharacterClass?
+    local index = anchored and 2 or 1
+    if #nodes ~= index then
         return nil
     end
-    local repeatNode = nodes[1]
+    local repeatNode = nodes[index]
     local child = repeatNode.child
     if repeatNode.kind == "repeat"
         and repeatNode.mode == "greedy"
@@ -545,7 +546,13 @@ local function greedyByteClass(nodes: {Node}?): CharacterClass?
     return nil
 end
 
-local function scanByteRun(source: string, first: integer, class: CharacterClass, account: Account): (Match?, string?)
+local function scanByteRun(
+    source: string,
+    first: integer,
+    class: CharacterClass,
+    account: Account,
+    anchored: boolean
+): (Match?, string?)
     if account.scratchBytes < TABLE_SLOT then
         return nil, "pattern exceeds its match scratch limit"
     end
@@ -565,7 +572,7 @@ local function scanByteRun(source: string, first: integer, class: CharacterClass
             run = run or at
         elseif account.problem then
             return nil, account.problem
-        elseif run then
+        elseif run or anchored then
             break
         end
         at = at + 1
@@ -577,20 +584,62 @@ local function scanByteRun(source: string, first: integer, class: CharacterClass
     return nil, nil
 end
 
-local function scanLiteralByte(source: string, first: integer, byte: string, account: Account): (Match?, string?)
-    if not spend(account, 1) then
-        return nil, account.problem
-    end
-    local matched = string.find(source, byte, first, true)
-    local scanned = (matched or #source) - first + 1
-    if not spend(account, scanned) then
-        return nil, account.problem
-    end
-    if matched then
-        return {first = matched, following = matched + 1, spans = {}}, nil
+-- The start anchor allows just one attempt. A leading capture still
+-- requires its first literal, but a repeat or alternative may skip it.
+local function anchoredLiteral(node: Node?): string?
+    if node and node.kind == "capture" then
+        local inner = node.child
+        local sequence = inner and inner.kind == "sequence" and inner.children or nil
+        node = sequence and sequence[1] or nil
     end
 
-    return nil, nil
+    return node and node.kind == "literal" and node.bytes or nil
+end
+
+-- A fixed byte suffix can match at only one offset. Check it backwards
+-- before allocating the search stack. Leave any other shape to the matcher.
+local function literalSuffix(nodes: {Node}, source: string, first: integer, account: Account): (boolean, Match?)
+    local final = nodes[#nodes]
+    if #nodes < 2 or final.kind ~= "anchor" or final.edge ~= "end" then
+        return false, nil
+    end
+    local at = #source
+    for index = #nodes - 1, 1, -1 do
+        local node = nodes[index]
+        local bytes = node.bytes
+        if node.kind ~= "literal" or not bytes or #bytes ~= 1 then
+            return false, nil
+        end
+        if not spend(account, 1) or at < first or string.byte(bytes, 1) ~= string.byte(source, at) then
+            return true, nil
+        end
+        at -= 1
+    end
+
+    return true, {first = at + 1, following = #source + 1, spans = {}}
+end
+
+-- Only try the continuation where its required leading byte occurs.
+-- The native plain search has no stop offset. Use it only when the whole
+-- remaining range fits before the next poll and inside the work budget.
+local function nextStart(source: string, at: integer, byte: string, account: Account): integer
+    local remaining = #source - at + 1
+    if remaining <= account.nextPoll - account.used and remaining <= account.limit - account.used then
+        local found = string.find(source, byte, at, true)
+        if spend(account, (found or #source) - at + 1) and found then
+            return found
+        end
+    else
+        local wanted = string.byte(byte, 1)
+        while at <= #source and spend(account, 1) do
+            if string.byte(source, at) == wanted then
+                return at
+            end
+            at += 1
+        end
+    end
+
+    return #source + 2
 end
 
 -- The first visit to a regular (point, byte position) has the highest priority.
@@ -611,6 +660,8 @@ export function find(
         return nil, nil
     end
     local children = ast.expression.children
+    local startByte = first
+    local prefix: string? = nil
     if ast.unicode then
         if not validatedSubject then
             local problem = validateSubject(ast, source, account)
@@ -622,26 +673,45 @@ export function find(
         if initial and initial >= 128 and initial <= 191 then
             return nil, "pattern start splits a UTF-8 scalar"
         end
-    else
-        local sole = children and #children == 1 and children[1] or nil
-        local byte = sole and sole.kind == "literal" and sole.bytes or nil
-        local available = endByte - first
-        -- Keep the native scan within one cancellation interval and the remaining
-        -- work. Longer or tighter searches still use the incremental matcher.
-        if byte
-            and #byte == 1
-            and available <= POLL_INTERVAL
-            and available < account.limit - account.used
-            and account.scratchBytes >= TABLE_SLOT
-            and account.stateLimit >= 1
-        then
-            return scanLiteralByte(source, first, byte, account)
+    elseif children
+        and ast.expression.kind == "sequence"
+        and account.scratchBytes >= TABLE_SLOT
+        and account.stateLimit >= 1
+    then
+        local fixed, suffix = literalSuffix(children, source, first, account)
+        if fixed then
+            return suffix, account.problem
         end
-        -- A lone greedy class has no suffix, captures, or retry positions.
-        local class = greedyByteClass(children)
+        local leading = children[1]
+        local anchored = leading ~= nil and leading.kind == "anchor" and leading.edge == "start"
+        -- No suffix, captures, or retry positions follow a lone greedy run.
+        local class = greedyByteClass(children, anchored)
         if class then
-            return scanByteRun(source, first, class, account)
+            return scanByteRun(source, first, class, account, anchored)
         end
+        if anchored then
+            local required = anchoredLiteral(children[2])
+            if required and #required == 1 then
+                if not spend(account, 1) or string.byte(source, first) ~= string.byte(required, 1) then
+                    return nil, account.problem
+                end
+            end
+        end
+        local byte = leading and leading.kind == "literal" and leading.bytes or nil
+        if byte and #byte == 1 then
+            if not spend(account, 1) then
+                return nil, account.problem
+            end
+            startByte = nextStart(source, first, byte, account)
+            if startByte > #source then
+                return nil, account.problem
+            end
+            if #children == 1 then
+                return {first = startByte, following = startByte + 1, spans = {}}, nil
+            end
+            prefix = byte
+        end
+
     end
     local regular = ast.capability == "regular"
     local state: State = {
@@ -669,7 +739,6 @@ export function find(
     local root = accept and enter(state, ast.expression, accept) or nil
     local leading = children and children[1]
     local lastStart = leading and leading.kind == "anchor" and leading.edge == "start" and first or endByte
-    local startByte = first
     while startByte <= lastStart do
         state.at = startByte
         local nextPoint = root
@@ -693,7 +762,7 @@ export function find(
         if account.problem then
             return nil, account.problem
         end
-        startByte = nextOffset(ast, source, startByte)
+        startByte = prefix and nextStart(source, startByte + 1, prefix, account) or nextOffset(ast, source, startByte)
     end
 
     return nil, account.problem
