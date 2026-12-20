@@ -244,6 +244,31 @@ cat "$1" > "$CALLS"`);
     assert.equal(read('.git/calls'), 'example/first\nexample/second\n');
 });
 
+test('a fixpoint shares the compiler lock and propagates the compiler exit code', t => {
+    const {install, commit, run, read, write, base} = host(t);
+    install('scripts/nupp-validation-host', `if [ "$1" != aarch64-unknown-linux-gnu ]; then
+    cat >/dev/null
+    echo "validated $1 $3"
+    exit 0
+fi
+export NUPP_LOCAL_BUILD_LOCK=/shared/slot
+bash`);
+    install('scripts/stage0-runtime', 'echo aarch64-unknown-linux-gnu');
+    install('scripts/core-cli', 'test "$1" = current');
+    write('tests/tools/packaging/pages-current.test.mjs');
+    install('scripts/flock', `test "$5" = /shared/slot
+shift 5
+echo "$*" >> "$CALLS"
+exec "$@"`);
+    install('bin/nupp', 'if [ "$1" = fixpoint ]; then exit "$RESULT"; fi');
+    const head = commit('src/nupp/compiler/vm/nativeunit.nupp');
+    for (const status of [1, 2]) {
+        write('.git/calls');
+        run(validator, [base, head], status, {RESULT: String(status)});
+        assert.equal(read('.git/calls'), './bin/nupp --version\n./bin/nupp fixpoint\n');
+    }
+});
+
 test('a successful host must finish its worker', t => {
     const {install, commit, base, run, read, plan} = host(t, existsSync(join(scripts, 'test-restore-pr-compiler.py')) ? 'py' : 'mjs');
     install('scripts/nupp-validation-host', 'bash -n || exit 1\nexit 0');

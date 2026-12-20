@@ -13,7 +13,7 @@
 # ARM64 hosts provide NUPP_LOCAL_WIN64_SETUP, a shell fragment selecting
 # their MSVC x64 SDK only inside the Win64 tier test subprocess.
 # Hosts sharing limited RAM can set NUPP_LOCAL_BUILD_LOCK to the same
-# absolute path and provide flock to serialize compiler bootstraps only.
+# absolute path and provide flock to serialize compiler bootstraps and fixpoint builds.
 #
 # This pilot covers ordinary merge groups. Keep GitHub responsible for
 # landing until every required platform has matching validation evidence.
@@ -114,14 +114,18 @@ fi
 luajit .github/scripts/validate-ci-coverage.lua
 scripts/author-checks "$base"
 scripts/author-checks "$base" --only "Test strength,Diff coverage" --list-cases "$work/cases"
+compiler_slot() {
+    if [[ -n ${NUPP_LOCAL_BUILD_LOCK:-} ]]; then
+        [[ $NUPP_LOCAL_BUILD_LOCK == /* ]] && command -v flock >/dev/null || return 2
+        flock -w 10800 -E 2 "$NUPP_LOCAL_BUILD_LOCK" "$@"
+    else
+        "$@"
+    fi
+}
+
 bootstrap() (
     unset NUPP_CORE_AUTO_REBUILD
-    if [[ -n ${NUPP_LOCAL_BUILD_LOCK:-} ]]; then
-        [[ $NUPP_LOCAL_BUILD_LOCK == /* ]] && command -v flock >/dev/null || exit 2
-        flock -w 10800 -E 2 "$NUPP_LOCAL_BUILD_LOCK" ./bin/nupp --version || exit 2
-    else
-        ./bin/nupp --version || exit 2
-    fi
+    compiler_slot ./bin/nupp --version || exit 2
     sh scripts/core-cli current || exit 2
 )
 
@@ -299,7 +303,7 @@ worker() {
                     ./bin/nupp test --internal-runner --fresh --scope=all --group=docs
                 fi
             fi
-            if selected fixpoint; then ./bin/nupp fixpoint; fi
+            if selected fixpoint; then compiler_slot ./bin/nupp fixpoint; fi
             if selected gpu-linux; then .github/scripts/test-gpu-conformance.sh; fi
             if selected proofs; then
                 read -r -a names <<< "$(jq -r .proofs "$planfile")"
@@ -331,7 +335,7 @@ for target in "${targets[@]}"; do
     {
         echo 'set -eu; tmp=$(mktemp -d); planfile=$tmp/plan'
         echo "trap 'rm -rf \"\$tmp\"' EXIT"
-        declare -f selected surface bootstrap strength win64_tier matrix backend worker
+        declare -f selected surface compiler_slot bootstrap strength win64_tier matrix backend worker
         if [[ "$target" == aarch64-unknown-linux-gnu && -s "$work/cases" ]]; then
             printf 'printf "%%s\\n" %q > "$tmp/cases"\n' "$(cat "$work/cases")"
         fi
