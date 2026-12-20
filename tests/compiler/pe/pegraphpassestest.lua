@@ -499,6 +499,38 @@ function M.test_bits_decides_a_test_the_bits_of_a_word_settle()
     same(bare, testing(true), contexts, "bare")
 end
 
+-- The reader is listed before its predecessor, so its parameter gains a
+-- fact after the reader's first visit.
+local function lateBitFact()
+    local make = builder()
+    local emit, literal = make.emit, make.literal
+    local entry = make.block(0)
+    local reader = make.block(1)
+    local provider = make.block(0)
+    local yes, no = make.block(0), make.block(0)
+    make.jump(entry, provider, {})
+    local word = make.load(provider, INPUT)
+    local mask = literal(provider, 0x1000)
+    local tagged = emit(provider, "IOr", {word, mask}, "int64")
+    make.jump(provider, reader, {tagged})
+    local test = emit(reader, "NativeICmp", {reader.params[1], literal(reader, 0), "~="}, "boolean")
+    make.branch(reader, test, yes, {}, no, {})
+    make.answer(yes, literal(yes, 1))
+    make.answer(no, literal(no, 0))
+
+    return make.g, reader, yes
+end
+
+-- base-passes: pins the preserved result when a later predecessor changes a parameter's
+-- facts.
+function M.test_bits_revisits_a_block_after_a_late_edge()
+    local g, reader, yes = lateBitFact()
+    test.eq(ran(g, "bits"), 1)
+    test.eq(reader.term.kind, "jump")
+    test.eq(reader.term.edges[1].target, yes.id)
+    same(g, lateBitFact(), {{[INPUT] = 0}, {[INPUT] = -1}}, "bits through a late edge")
+end
+
 -- A block that writes value-window slot 1, calls `callee` with the context
 -- and answers what it then reads from the slot: the graph, the block, the
 -- value written and the call's place in the block.
