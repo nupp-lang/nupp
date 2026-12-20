@@ -44,18 +44,23 @@ scripts/c-libraries scripts/toolchain scripts/toolchain.pins scripts/host-machin
 LOWERING='src/nupp/compiler src/nupp/core'
 # Store generations beside the other per-user build caches. A native target
 # has its own directory even when architectures share a network home.
-LEGACY_STORE=
-if [ -n "${NUPP_CORE_CLI_STORE:-}" ]; then
-    STORE=$NUPP_CORE_CLI_STORE
-else
-    COMMON=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
-    if [ -n "$COMMON" ]; then LEGACY_STORE="$(dirname "$COMMON")/.nupp-cache/core-cli"; else LEGACY_STORE="$CLI/store"; fi
-    target=$(sh "$ROOT/scripts/stage0-runtime" --host 2>/dev/null) || target=
-    case "$target" in
-        "" | *[!a-zA-Z0-9_-]*) STORE=$LEGACY_STORE; LEGACY_STORE= ;;
-        *) STORE=${NUPP_CACHE_HOME:-${HOME:?}/.cache/nupp}/core-cli/$target ;;
-    esac
-fi
+# Only commands taking the build lock consult the store. A command with
+# a current compiler can skip the Git and host queries, including every
+# child process the test runner starts.
+store_paths() {
+    LEGACY_STORE=
+    if [ -n "${NUPP_CORE_CLI_STORE:-}" ]; then
+        STORE=$NUPP_CORE_CLI_STORE
+    else
+        COMMON=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+        if [ -n "$COMMON" ]; then LEGACY_STORE="$(dirname "$COMMON")/.nupp-cache/core-cli"; else LEGACY_STORE="$CLI/store"; fi
+        target=$(sh "$ROOT/scripts/stage0-runtime" --host 2>/dev/null) || target=
+        case "$target" in
+            "" | *[!a-zA-Z0-9_-]*) STORE=$LEGACY_STORE; LEGACY_STORE= ;;
+            *) STORE=${NUPP_CACHE_HOME:-${HOME:?}/.cache/nupp}/core-cli/$target ;;
+        esac
+    fi
+}
 STORE_KEEP=8
 
 note() { printf 'nupp: %s\n' "$*" >&2; }
@@ -592,6 +597,7 @@ rebuild() {
 # One build at a time per checkout, under a lock directory its builder claims
 # (`scripts/lock-owner`); a command that finds it held waits for it.
 lock() {
+    store_paths
     mkdir -p "$CLI"
     until mkdir "$LOCK" 2>/dev/null; do
         if ! sh "$ROOT/scripts/lock-owner" holder "$LOCK" > /dev/null; then

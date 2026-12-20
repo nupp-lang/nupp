@@ -429,7 +429,10 @@ function M.coreCompilerGenerationsAreSharedBySources()
         local runtime = checkout == "a" and "core" or "vm"
         plant(
             checkout .. "/scripts/stage0-runtime",
-            ("#!/bin/sh\nif [ \"$1\" = --host ]; then echo aarch64-apple-darwin; else echo %s; fi\n"):format(runtime),
+            (
+                "#!/bin/sh\nif [ \"$1\" = --host ]; then\n"
+                .. "    echo host >> %q\n    echo aarch64-apple-darwin\nelse echo %s; fi\n"
+            ):format(dir .. "/hosts", runtime),
             "755"
         )
         plant(checkout .. "/scripts/toolchain.pins", "STAGE0_CORE_SHA256_AARCH64_APPLE_DARWIN=first\n")
@@ -478,6 +481,12 @@ function M.coreCompilerGenerationsAreSharedBySources()
         cli("b", "select")
         assert(readFile(dir .. "/b/.nupp/core-cli/current") == built, "checkout b selects a's generation")
         assert(builds() == 1, "with no build")
+        -- The default store needs the host triple only when a generation
+        -- must be found or built. A selected compiler can run as it is.
+        local before = readFile(dir .. "/hosts")
+        local result, current = capture(("NUPP_CORE_CLI_STORE= sh '%s/b/scripts/core-cli' current 2>&1"):format(dir))
+        assert(current, result)
+        assert(readFile(dir .. "/hosts") == before, "checking a selected generation queried the store target")
         cli("b", "run version")
         assert(builds() == 1, "running it builds nothing")
         os.execute("sleep 1")
