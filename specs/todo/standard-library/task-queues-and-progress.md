@@ -293,7 +293,7 @@ the measurements, the shared queue is judged against them, the custom
 policies run through its extension boundary, and the docs describe the
 finished queue.
 
-- [ ] `task-progress-delivery` Expose progress and test separate-state transport (**PHASE**)
+- [x] `task-progress-delivery` Expose progress and test separate-state transport (**PHASE**)
   - [x] `task-progress-inspection` Expose inspectable task and scope state
     - Door: one-way: adds public task and scope snapshot fields that applications showing progress read.
     - Task and scope snapshots report the fields in "Task inspection and progress" from existing names, wait descriptions and lifecycle events, and a completed task's final snapshot is kept only through its existing handle.
