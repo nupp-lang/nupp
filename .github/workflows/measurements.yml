@@ -1,106 +1,107 @@
-name: Measurements
+name: Time x86-64 publication in the owned runtime
 
-# Numbers, not verdicts.
-#
-# Cold-build times, latency, throughput, resident memory, artifact size and the
-# reification benchmarks used to run inside the required matrix, where a broken
-# measurement fixture failed two jobs across nine consecutive trunk revisions and
-# every one of those failures was reported as "this change is broken". A
-# benchmark harness that does not compile is still a bug -- it fails here, is
-# owned here, and blocks a release here -- but it is not an answer about an
-# unrelated documentation or compiler change.
-#
-# Hosted-runner timings are measurements, never absolute acceptance thresholds.
-# Correctness failures inside these scripts still fail the job; variation in a
-# valid latency, throughput, RSS, build-time or size result does not.
-
-on:
-  workflow_dispatch:
-  schedule:
-    - cron: "0 5 * * *"
-  push:
-    # Not a pre-release tag (`v0.0.15-vm.1`): one is published to move a
-    # branch's stage-zero pin, and its numbers would sit beside a release's.
-    tags:
-      - "*"
-      - "!v*-*"
-  # The harnesses themselves are source, and source that does not compile is a
-  # defect wherever it lives. Only their own inputs bring this workflow into a
-  # pull request; nothing else waits on a measurement.
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - ".github/workflows/measurements.yml"
-      - "bench/**"
+on: workflow_dispatch
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  NUPP_CORE_AUTO_REBUILD: '0'
+  NUPP_CORE_BUILD_JOBS: '3'
+  NUPP_NATIVE_JOBS: '2'
+  NUPP_CI_PR_PROFILE: 'true'
+  NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-cache/toolchain
 
 jobs:
-  reification:
-    name: Array-of-structs / ${{ matrix.name }}
-    # A draft runs nothing; marking it ready starts the run.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout }}
+  package:
+    name: Owned x86-64 package / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        # A pull request leaves hosted macOS out unless it is labeled
-        # `ci:macos`, as the Compiler matrix does: the change was measured on
-        # a Mac before it was pushed. Release tags, the nightly job and manual
-        # runs keep it.
-        include: >-
-          ${{ fromJSON(format('[{0},{1}{2}]',
-          '{"name":"Linux x64","os":"ubuntu-24.04","timeout":95,"artifact":"linux-x64"}',
-          '{"name":"Windows x64","os":"windows-2022","timeout":135,"artifact":"windows-x64"}',
-          (github.event_name != 'pull_request'
-          || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
-          && ',{"name":"macOS arm64","os":"macos-15","timeout":240,"artifact":"macos-arm64"}'
-          || '')) }}
+        runner: [ubuntu-24.04, windows-2022]
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-
-      - name: Restore the pinned build tools
-        uses: actions/cache@v4
+      - uses: actions/checkout@v5
         with:
-          path: ${{ runner.temp }}/nupp-ci-tools
-          key: >-
-            nupp-tools-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins') }}
-
-      - name: Prepare the compiler
-        uses: ./.github/actions/prepare
+          fetch-depth: 3
+      - name: Provision the Linux core SDK
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! pkg-config --exists icu-uc || ! command -v nasm >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y libicu-dev pkg-config nasm
+          fi
+          nasm -v
+      - name: Select the Windows x64 core SDK
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./.github/scripts/select-msvc-x64.ps1
+          $nasm = Get-Command nasm.exe -ErrorAction SilentlyContinue
+          if (!$nasm) {
+            choco install nasm --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NASM provisioning failed' }
+            $nasm = Get-Command nasm.exe -ErrorAction SilentlyContinue
+          }
+          $nasmPath = if ($nasm) { $nasm.Source } else { Join-Path $env:ProgramFiles 'NASM/nasm.exe' }
+          if (!(Test-Path $nasmPath)) { throw 'Could not locate the NASM executable' }
+          & $nasmPath -v
+          if ($LASTEXITCODE -ne 0) { throw 'Could not run NASM' }
+          Add-Content -LiteralPath $env:GITHUB_PATH ([IO.Path]::GetDirectoryName($nasmPath))
+      - uses: actions/cache/restore@v4
         with:
-          save: "true"
+          path: .nupp-cache/toolchain
+          key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
+          restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build an owned package from the pinned seed
+        shell: bash
+        env:
+          NUPP_CORE_OWNED_X64: '1'
+        run: |
+          set -euo pipefail
+          source_sha=fb13da388248733743ac9400bb32ee748a38917d
+          if ! git cat-file -e "$source_sha^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$source_sha"
+          fi
+          git rev-parse HEAD "$source_sha"
+          git diff --exit-code "$source_sha" HEAD -- . ":(exclude).github/workflows/measurements.yml"
+          target=$(sh scripts/stage0-runtime --host)
+          case "$target" in
+            x86_64-unknown-linux-gnu) suffix= ;;
+            x86_64-pc-windows-msvc) suffix=.exe ;;
+            *) exit 2 ;;
+          esac
+          seed=$(sh scripts/toolchain core-seed)
+          mkdir -p build/native-x64-receipt
+          sh scripts/core-self-build core "$seed/runtime$suffix" "$seed/compiler.bundle" build/owned-x64
+          test ! -e build/owned-x64/.catalog-facts-incompatible
+          build/owned-x64/runtime"$suffix" --catalog-runtime
+          sha256sum build/owned-x64/runtime"$suffix" build/owned-x64/{compiler.bundle,catalog-facts} \
+            | tee build/native-x64-receipt/package-digests.txt
 
-      # One immutable, platform-qualified artifact per commit keeps the
-      # reification speedup bisectable without pretending hosted runner timing
-      # is stable enough for an absolute wall-clock gate.
-      - name: Measure array-of-structs performance
+      - name: Run the original publication regression at its ten minute limit
         shell: bash
         run: |
           set -euo pipefail
-          results=build/ci-benchmarks
-          mkdir -p "$results"
-          {
-            printf 'commit=%s\n' "$GITHUB_SHA"
-            printf 'runner=%s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
-          } > "$results/metadata.txt"
-          # The default 120 s per child is a local answer; a hosted Windows
-          # runner takes over two minutes just to list the cases.
-          ./bin/nupp bench --timeout-ms 600000 --file bench/aos.bench.nupp | tee "$results/aos.txt"
-
-      - name: Upload array-of-structs measurements
+          suffix=
+          if [ "$RUNNER_OS" = Windows ]; then
+            suffix=.exe
+            export NUPP_TEST_BASH="$(cygpath -m "$(command -v bash)")"
+            export NUPP_TEST_SH="$(cygpath -m "$(command -v sh)")"
+          fi
+          stage="$PWD/build/owned-x64"
+          generation=$(sh scripts/core-cli install "$stage/runtime$suffix" "$stage/compiler.bundle")
+          cmp "$stage/catalog-facts" "$generation/catalog-facts"
+          ./bin/nupp --version
+          out=build/native-x64-receipt/publication.json
+          time ./bin/nupp test --fresh --scope=all --jobs=1 --json \
+            --case=pepublishtest/anX64TierUpRequestPublishesItsCode >"$out" || { cat "$out"; exit 1; }
+          cat "$out"
+          python -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["ok"] and r["passed"] == 1 and r["skipped"] == 0' "$out"
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: reification-${{ matrix.artifact }}-${{ github.sha }}
-          path: build/ci-benchmarks
-          if-no-files-found: warn
-          retention-days: 90
+          name: publication-${{ matrix.runner }}
+          path: build/native-x64-receipt/
