@@ -56,7 +56,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # The delete payload's ref is a branch name. GITHUB_REF names the default branch.
           DELETED_BRANCH: ${{ github.event_name == 'delete' && github.event.ref || '' }}
-        run: python3 .github/scripts/prune-merge-queue-runs.py --branch "$DELETED_BRANCH" --cancel
+        run: bash .github/scripts/prune-merge-queue-runs.sh --branch "$DELETED_BRANCH" --cancel
 
       - name: Cancel superseded runs
         if: ${{ !cancelled() && github.event_name != 'delete' }}
