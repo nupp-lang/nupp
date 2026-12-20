@@ -16,6 +16,7 @@ local T = require("nupp.compiler.types")
 local members = require("nupp.compiler.types.members")
 local consteval = require("nupp.compiler.types.consteval")
 local narrowing = require("nupp.compiler.types.narrowing")
+local equalities = require("nupp.compiler.types.equalities")
 
 local generics = {}
 
@@ -447,6 +448,15 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
                 bounds[j] = substWith(b, map, unmapped)
             end
         end
+        local equalities: {T.TypeEquality}? = nil
+        if t.equalities ~= nil then
+            equalities = {}
+            for index, equality in ipairs(t.equalities) do
+                equalities[
+                    index
+                ] = {left = substWith(equality.left, map, unmapped), right = substWith(equality.right, map, unmapped),}
+            end
+        end
         -- Substitution changes what a function takes and answers, never whether
         -- calling it may suspend or whether another Lua state can reproduce it:
         -- every other field is copied, so neither guarantee is dropped here. The
@@ -459,6 +469,7 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
             rets = rets,
             paramModes = paramPack.modes,
             typeBounds = bounds,
+            equalities = equalities,
             varargType = t.varargType and substWith(t.varargType, map, unmapped) or nil,
             paramPack = paramPack,
             retPack = retPack,
@@ -1145,11 +1156,16 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
         -- Beside the neutral operations rather than in a traversal of its own: an
         -- answer may be a match or a mapped type, and `T.Item.["name"]` is a neutral
         -- member over a projection. One evaluator sees both.
-        local head, headErr = normalize(t.of, memo, budget)
-        if headErr then
-            out, err = T.any, headErr
+        const assumed = equalities.representative(equalities.current(), t)
+        if assumed.id ~= t.id then
+            out, err = normalize(assumed, memo, budget)
         else
-            out, err = reduceProjection(head, t.name, memo, budget)
+            const head, headErr = normalize(t.of, memo, budget)
+            if headErr then
+                out, err = T.any, headErr
+            else
+                out, err = reduceProjection(head, t.name, memo, budget)
+            end
         end
     elseif t.tag == "typeHandle" then
         local bound
@@ -1715,10 +1731,39 @@ end
 -- Instantiation
 ----------------------------------------------------------------------------
 
+--- Finds the first equality not proved by the inferred arguments or current
+--- assumptions.
+function generics.typeEqualityFailure(
+    constraints: {T.TypeEquality}?,
+    map: Bindings?,
+    control: generics.ReductionControl?
+): string?
+    if constraints == nil then
+        return nil
+    end
+    for _, equality in ipairs(constraints) do
+        const left = map ~= nil and generics.materialize(equality.left, map) or equality.left
+        const right = map ~= nil and generics.materialize(equality.right, map) or equality.right
+        const a = generics.evaluate(left, nil, control)
+        const b = generics.evaluate(right, nil, control)
+        if a.error ~= nil or b.error ~= nil or a.type == T.any or b.type == T.any or a.type.id ~= b.type.id then
+            return (
+                "equality %s == %s is not satisfied (got %s and %s)"
+            ):format(T.tostring(equality.left), T.tostring(equality.right), T.tostring(a.type), T.tostring(b.type))
+        end
+    end
+
+    return nil
+end
+
 --- Instantiates a generic function as a monomorphic callable. This is used when a
 --- universally generic function value is assigned to a concrete function type; the
 --- target signature supplies the arguments that an ordinary call would have supplied.
 function generics.instantiateFunction(t: T.Func, map: Bindings, control: generics.ReductionControl?): T.Func, string?
+    const failure = generics.typeEqualityFailure(t.equalities, map, control)
+    if failure ~= nil then
+        return t, failure
+    end
     local evaluated = generics.evaluate(generics.materialize(t, map), nil, control)
     local concrete = evaluated.type
     if evaluated.error then
@@ -1748,6 +1793,7 @@ function generics.instantiateFunction(t: T.Func, map: Bindings, control: generic
         paramModes = paramPack.modes,
         typeParams = false,
         typeBounds = false,
+        equalities = false,
         paramPack = paramPack,
         retPack = retPack,
         packParams = false,
