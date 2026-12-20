@@ -381,4 +381,5 @@ function Bench.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Bench}
+@allow("private-export-type")
+export const commandType = Bench

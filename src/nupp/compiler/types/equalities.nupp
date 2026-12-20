@@ -1,0 +1,113 @@
+@!internal
+module nupp.compiler.types.equalities
+
+local {type Projection, type Type, type TypeEquality} = require("nupp.compiler.types")
+
+export record Group
+    parent: Group?
+    rank: integer
+    term: Type
+    projections: {Projection}
+end
+
+export type Groups = {[string]: Group}
+
+local function root(group: Group): Group
+    local parent = group.parent
+    if parent ~= nil then
+        parent = root(parent)
+        group.parent = parent
+        return parent
+    end
+
+    return group
+end
+
+local function lookup(groups: Groups, term: Type): Group
+    local group = groups[term.id]
+    if group == nil then
+        group = Group(rank = 0, term = term, projections = term.tag == "projection" and {term} or {})
+        groups[term.id] = group
+    end
+
+    return root(group)
+end
+
+--- Equate two projection terms, preferring a concrete answer as representative.
+--- Distinct concrete answers in one group make the clause inconsistent.
+local function add(groups: Groups, equality: TypeEquality): boolean
+    local left, right = lookup(groups, equality.left), lookup(groups, equality.right)
+    if left == right then
+        return true
+    end
+    const leftConcrete, rightConcrete = left.term.tag ~= "projection", right.term.tag ~= "projection"
+    if leftConcrete and rightConcrete then
+        return false
+    end
+    const representative = rightConcrete and right.term or left.term
+    if left.rank < right.rank then
+        left, right = right, left
+    end
+    right.parent = left
+    if left.rank == right.rank then
+        left.rank += 1
+    end
+    left.term = representative
+    for _, projection in ipairs(right.projections) do
+        left.projections[#left.projections + 1] = projection
+    end
+
+    return true
+end
+
+export function representative(groups: Groups?, term: Type): Type
+    const group = groups ~= nil and groups[term.id] or nil
+    return group ~= nil and root(group).term or term
+end
+
+export function extend(parent: Groups?, equalities: {TypeEquality}): Groups, integer?
+    const groups: Groups = {}
+    if parent ~= nil then
+        local copied: {[Group]: Group} = {}
+        for id, group in pairs(parent) do
+            const previous = root(group)
+            local copy = copied[previous]
+            if copy == nil then
+                local projections: {Projection} = {}
+                for index, projection in ipairs(previous.projections) do
+                    projections[index] = projection
+                end
+                copy = Group(rank = 0, term = previous.term, projections = projections)
+                copied[previous] = copy
+            end
+            groups[id] = copy
+        end
+    end
+    for index, equality in ipairs(equalities) do
+        if not add(groups, equality) then
+            return groups, index
+        end
+    end
+
+    return groups, nil
+end
+
+local active: Groups? = nil
+
+--- Every projection in the class shares every declared bound of its members.
+export function projectionsOf(term: Projection): {Projection}?
+    const group = active ~= nil and active[term.id] or nil
+    return group ~= nil and root(group).projections or nil
+end
+
+--- The equalities assumed in the body currently being checked.
+export function current(): Groups?
+    return active
+end
+
+export function setCurrent(groups: Groups?): Groups?
+    const previous = active
+    active = groups
+
+    return previous
+end

@@ -20,16 +20,16 @@ local record taskcalls
     park: function(): any
 
     --- The running task, or nil.
-    current: function(): any
+    current: @nosuspend function(): any
 
     --- A task's record, and setting it to `record`. Setting a function's says
     --- that each function with its code resumes the coroutine it captured.
-    data: function(task: any): any
+    data: @nosuspend function(task: any): any
 
     setdata: function(task: any, record: any): any
 
     --- The monotonic clock in milliseconds.
-    now: function(): any
+    now: @nosuspend function(): any
 
     --- Waits `milliseconds` milliseconds.
     sleep: function(milliseconds: any): any

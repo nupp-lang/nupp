@@ -1,0 +1,23 @@
+module nupp.graphics.transport.directtest
+
+local fixture = require("nupp.graphics.transport.fixture")
+local packet = require("nupp.graphics.transport.packet")
+local replay = require("nupp.graphics.transport.replay")
+
+for _, name in ipairs({"tecs-shapes", "vertex-triangle"}) do
+    local root = "fixtures/" .. name
+    local recorded = packet.decode(fixture.read(root .. "/frame.packet"))
+    local direct = fixture.direct(root)
+    local directPixels = replay.replay(direct)
+    local packetPixels = replay.replay(recorded)
+    assert(directPixels == packetPixels, name .. " direct replay readback differs")
+    if name == "vertex-triangle" then
+        local commands = direct.frame[1].Submit[2][1].RunRenderPass.pass.commands
+        local ref = commands[2].SetVertexBuffer.buffer
+        assert(ref.PointerId[2] == 1, "vertex buffer is missing its initial generation")
+        ref.PointerId[2] = 2
+        local ok, failure = pcall(replay.replay, direct)
+        assert(not ok and tostring(failure):find("stale GPU resource generation", 1, true), tostring(failure))
+    end
+    print(name, bytes.digest("sha256"):computehex(directPixels))
+end

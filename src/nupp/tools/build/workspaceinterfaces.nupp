@@ -1,0 +1,350 @@
+-- Checked interfaces published by projects for the members that depend on them.
+module nupp.tools.build.workspaceinterfaces
+
+const {type Header, type Inc} = require("nupp.compiler.project.incremental")
+const {type Value, openValue} = require("nupp.compiler.project.store")
+const interfaceimage = require("nupp.compiler.project.interfaceimage")
+const fs = require("nupp.compiler.fs")
+const projectgraph = require("nupp.tools.build.projectgraph")
+const pathMod = require("io.internal.path")
+const parser = require("nupp.compiler.syntax.parser")
+
+export type Module = {
+    path: string,
+    source: string,
+    fingerprint: string,
+    header: Header,
+    image: any
+}
+export type Snapshot = {[string]: Module}
+export type Owner = {
+    module: Module,
+    root: string,
+    label: string
+}
+export type Owners = {[string]: Owner}
+export type Context = {
+    root: string,
+    label: string,
+    visible: Snapshot,
+    owners: Owners,
+    denied: {[string]: any},
+    producers: {[string]: Inc}?,
+    link: boolean?,
+    publish: boolean
+}
+
+local function relative(root: string, target: string): string
+    local rel = pathMod.newpath(target):relativeto(root)
+    return rel and fs.normalize(rel:tostring()) or target
+end
+
+local function manifestInsertion(filename: string): (integer?, string?)
+    local source = fs.readFile(filename)
+    if source == nil then
+        return nil, nil
+    end
+    local parsed = parser.parse(source, filename)
+    if #parsed.errors ~= 0 or #parsed.root.blocks ~= 1 then
+        return nil, nil
+    end
+    local statements = assert(parsed.root.blocks[1]).stats
+    local last = statements[#statements]
+    if last == nil or last.kind ~= "returnStmt" or #last.exprs ~= 1 then
+        return nil, nil
+    end
+    local manifest = assert(last.exprs[1])
+    if manifest.kind ~= "tableExpr" then
+        return nil, nil
+    end
+    for _, field in ipairs(manifest.fields) do
+        if field.kind == "fieldNamed" and field.name and field.name.text == "dependencies" then
+            local value = field.value
+            if value ~= nil and value.kind == "tableExpr" then
+                local open: any = value[1]
+                return math.tointeger(open.offset + #open.text), #value.fields == 0 and " " or ", "
+            end
+        end
+    end
+
+    return nil, nil
+end
+
+local function duplicate(
+    root: string,
+    label: string,
+    name: string,
+    left: string,
+    leftOwner: string,
+    right: string,
+    rightOwner: string
+): projectgraph.Failure
+    return {
+        code = "NUPP1002",
+        filename = fs.join(root, "nupp.lua"),
+        msg = ("module %q is defined twice in %s's project closure"):format(name, label),
+        notes = {left .. " (" .. leftOwner .. ")", right .. " (" .. rightOwner .. ")"},
+        help = "rename one module so each module name has one source in this project closure",
+    }
+end
+
+--- Names the direct interfaces a project may use and the indirect owners
+--- whose modules need a direct dependency before they can be imported.
+export function plan(
+    root: string,
+    label: string,
+    dependencies: {[string]: string},
+    exported: {[string]: Snapshot},
+    reached: {[string]: Owners},
+    publish: boolean
+): (Context?, projectgraph.Failure?)
+    local visible: Snapshot = {}
+    local owners: Owners = {}
+    local via: {[string]: string} = {}
+    local directories: {string} = {}
+    for _, directory in pairs(dependencies) do
+        directories[#directories + 1] = directory
+    end
+    table.sort(directories)
+    for _, directory in ipairs(directories) do
+        for name, entry in pairs(assert(reached[directory])) do
+            local previous = owners[name]
+            if previous ~= nil and previous.root ~= entry.root then
+                return nil, duplicate(
+                    root,
+                    label,
+                    name,
+                    previous.module.path,
+                    previous.label,
+                    entry.module.path,
+                    entry.label
+                )
+            end
+            owners[name] = entry
+            via[name] = via[name] or fs.basename(directory)
+        end
+        for name, entry in pairs(assert(exported[directory])) do
+            visible[name] = entry
+        end
+    end
+
+    local denied: {[string]: any} = {}
+    local manifest = fs.join(root, "nupp.lua")
+    local insertion: integer?, separator: string? = nil, nil
+    local searched = false
+    for name, owner in pairs(owners) do
+        if visible[name] == nil then
+            local key = fs.basename(owner.root)
+            local suffix = 1
+            while dependencies[key] ~= nil do
+                suffix = suffix + 1
+                key = fs.basename(owner.root) .. tostring(suffix)
+            end
+            local entry = ("[%q] = { kind = \"project\", path = %q }"):format(key, relative(root, owner.root))
+            if not searched then
+                insertion, separator = manifestInsertion(manifest)
+                searched = true
+            end
+            local fixes: {any}? = nil
+            if insertion ~= nil and separator ~= nil then
+                fixes = {
+                    {
+                        title = "Declare project dependency " .. owner.label,
+                        edits = {
+                            {filename = manifest, offset = insertion, length = 0, newText = " " .. entry .. separator,}
+                        }
+                    }
+                }
+            end
+            denied[
+                name
+            ] = {
+                message = (
+                    "module %q belongs to project %q, which %s does not depend on directly"
+                ):format(name, owner.label, label),
+                notes = {("%s reaches %s through %s"):format(label, owner.label, via[name])},
+                help = "add " .. entry .. " to dependencies in " .. manifest,
+                fixes = fixes,
+            }
+        end
+    end
+
+    return {root = root, label = label, visible = visible, owners = owners, denied = denied, publish = publish}
+end
+
+export function key(entry: Module?): string?
+    if entry ~= nil then
+        return "workspace\0" .. entry.path .. "\0" .. entry.fingerprint
+    end
+
+    return nil
+end
+
+export function open(root: string, outDir: string, compiler: string, configuration: string): Value
+    local stamp = table.concat(
+        {"workspace-interface/1", tostring(interfaceimage.SCHEMA), compiler, configuration},
+        "\0"
+    )
+
+    return openValue(fs.join(root, fs.join(outDir, "cache/interfaces.buf")), stamp)
+end
+
+--- Publishes only modules in this project's checked source set. The existing
+--- checked-state records establish freshness before the saved images are offered.
+export function publish(
+    store: Value,
+    inc: Inc,
+    records: {[string]: any},
+    order: {string},
+    paths: {[string]: string}
+): (Snapshot?, string?)
+    local previous: Snapshot = type(store.value) == "table" and store.value or {}
+    local snapshot: Snapshot = {}
+    local changed = false
+    for _, name in ipairs(order) do
+        local record = records[name]
+        local path = paths[name]
+        if path ~= nil and not record.external and not record.compilerRuntime then
+            local old = previous[name]
+            if old ~= nil
+                and old.path == path
+                and old.source == record.sourceHash
+                and old.fingerprint == record.interfaceHash
+            then
+                snapshot[name] = old
+            else
+                local header = inc.projectHeader(path)
+                if header == nil then
+                    return nil, "cannot read the checked header for " .. path
+                end
+                local semantic = inc.moduleSemantic(name, path)
+                semantic.path, semantic.source, semantic.diags = path, nil, {}
+                local image, problem = interfaceimage.encode({[name] = semantic})
+                if image == nil then
+                    return nil, "cannot publish the checked interface for " .. name .. ": " .. tostring(problem)
+                end
+                snapshot[
+                    name
+                ] = {
+                    path = path,
+                    source = record.sourceHash,
+                    fingerprint = record.interfaceHash,
+                    header = header,
+                    image = image,
+                }
+                changed = true
+            end
+        end
+    end
+    for name in pairs(previous) do
+        if snapshot[name] == nil then
+            changed = true
+            break
+        end
+    end
+    if changed or store.value == nil then
+        store.set(snapshot)
+        store.save()
+    end
+
+    return snapshot
+end
+
+--- Unpacks interfaces into the importing project's nominal arena and hooks
+--- them into the existing imported-module queries.
+export function attach(inc: Inc, context: Context, diagnostics: {any}?): string?
+    local entries = context.visible
+    local localModules = inc.projectIndex().modules or {}
+    for name, owner in pairs(context.owners) do
+        local localPath = localModules[name]
+        if localPath ~= nil and localPath ~= owner.module.path then
+            local problem = duplicate(
+                context.root,
+                context.label,
+                name,
+                localPath,
+                context.label,
+                owner.module.path,
+                owner.label
+            )
+            if diagnostics ~= nil then
+                diagnostics[#diagnostics + 1] = problem
+            else
+                io.stderr:write(projectgraph.format(problem) .. "\n")
+            end
+            return "project has errors"
+        end
+    end
+    if next(entries) == nil and next(context.denied) == nil then
+        return nil
+    end
+    local names: {string} = {}
+    for name in pairs(entries) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    local semantic: {[string]: any} = {}
+    local headers: {Header} = {}
+    for _, name in ipairs(names) do
+        local entry = assert(entries[name])
+        local decoded, problem = interfaceimage.decode(entry.image, {
+            nominals = inc.env.projectNominals,
+            carried = inc.env.carriedDeclaration,
+        })
+        if decoded == nil or decoded[name] == nil then
+            return "cannot import the checked interface for " .. name .. ": " .. tostring(problem)
+        end
+        decoded[name].path, decoded[name].workspacePath = entry.path, entry.path
+        semantic[name] = decoded[name]
+        headers[#headers + 1] = entry.header
+    end
+    inc.importModules(semantic, headers, context.denied)
+
+    return nil
+end
+
+--- Collects the native libraries the linked program can name in its own
+--- package. A used relative library reference has exactly one source.
+export function bindings(localBindings: {[string]: any}, producers: {[string]: Inc}, bytes: string): {[string]: any}
+    local result: {[string]: any} = {}
+    local paths: {[string]: string} = {}
+    local handled: {[string]: boolean} = {}
+    local windows = package.config:sub(1, 1) == "\\"
+
+    local function add(bindings: {[string]: any}, root: string?): nil
+        for name, binding in pairs(bindings) do
+            local reference = binding.reference
+            local path = binding.path
+            if root == nil then
+                result[name] = binding
+            end
+            if type(reference) == "string"
+                and type(path) == "string"
+                and reference:match("^@lib/")
+                and bytes:find(reference .. "\0", 1, true) ~= nil
+            then
+                local canonical = fs.canonical(path)
+                local fileKey = windows and reference:lower() or reference
+                local previous = paths[fileKey]
+                if previous ~= nil and previous ~= canonical then
+                    error(("workspace library %s has two sources: %s and %s"):format(reference, previous, canonical))
+                end
+                paths[fileKey] = canonical
+                if root ~= nil then
+                    result[root .. "\0" .. name] = binding
+                end
+            end
+        end
+    end
+
+    add(localBindings, nil)
+    for _, producer in pairs(producers) do
+        local root = producer.env.rootDir
+        if not handled[root] then
+            handled[root] = true
+            add(producer.env.config._nativeLibraryBindings or {}, root)
+        end
+    end
+
+    return result
+end

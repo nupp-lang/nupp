@@ -1,0 +1,56 @@
+module nupp.graphics.transport.wgpuflags
+
+export const undefined: integer = 4294967295
+export const buffer_usage = {
+    ["COPY_SRC"] = 4,
+    ["COPY_DST"] = 8,
+    ["MAP_READ"] = 1,
+    ["STORAGE"] = 128,
+    ["UNIFORM"] = 64,
+    ["VERTEX"] = 32,
+    ["INDIRECT"] = 256,
+}
+export const texture_usage = {
+    ["COPY_SRC"] = 1,
+    ["COPY_DST"] = 2,
+    ["TEXTURE_BINDING"] = 4,
+    ["STORAGE_BINDING"] = 8,
+    ["RENDER_ATTACHMENT"] = 16,
+}
+export const texture_dimension = {["2d"] = 2,}
+export const view_dimension = {["2d"] = 2, ["2d-array"] = 3, ["cube"] = 4,}
+export const texture_format = {
+    ["bgra8unorm-srgb"] = 28,
+    ["depth32float"] = 48,
+    ["r8unorm"] = 1,
+    ["rgba16float"] = 40,
+    ["rgba8unorm"] = 22,
+    ["rgba8unorm-srgb"] = 23,
+}
+export const texture_aspect = {["all"] = 1,}
+export const address_mode = {["clamp-to-edge"] = 1, ["repeat"] = 2, ["mirror-repeat"] = 3,}
+export const filter = {["nearest"] = 1, ["linear"] = 2,}
+export const mipmap_filter = {["nearest"] = 1, ["linear"] = 2,}
+export const compare = {["always"] = 8, ["less-equal"] = 4,}
+export const shader_stage = {["VERTEX"] = 1, ["FRAGMENT"] = 2, ["COMPUTE"] = 4,}
+export const buffer_binding = {["Uniform"] = 2, ["Storage"] = 3, ["read-only"] = 4,}
+export const sampler_binding = {["filtering"] = 2, ["non-filtering"] = 3, ["comparison"] = 4,}
+export const sample_type = {["float"] = 2, ["unfilterable"] = 3, ["depth"] = 4, ["sint"] = 5, ["uint"] = 6,}
+export const access = {["write-only"] = 2, ["read-only"] = 3, ["read-write"] = 4,}
+export const primitive_topology = {["triangle-list"] = 4,}
+export const front_face = {["ccw"] = 1, ["cw"] = 2,}
+export const cull_mode = {["none"] = 1, ["front"] = 2, ["back"] = 3,}
+export const vertex_step = {["vertex"] = 1, ["instance"] = 2,}
+export const vertex_format = {["float32x2"] = 29,}
+export const blend_operation = {["add"] = 1, ["min"] = 4, ["max"] = 5,}
+export const blend_factor = {["one"] = 2, ["one-minus-src-alpha"] = 6,}
+export const stencil_op = {["keep"] = 1,}
+export const optional_bool = {["yes"] = 1, ["no"] = 0,}
+export const load = {["load"] = 1, ["clear"] = 2,}
+export const store = {["store"] = 1, ["discard"] = 2,}
+export const feature = {
+    ["TEXTURE_BINDING_ARRAY"] = 196614,
+    ["SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING"] = 196615,
+    ["TEXTURE_COMPRESSION_BC"] = 4,
+    ["INDIRECT_FIRST_INSTANCE"] = 10,
+}

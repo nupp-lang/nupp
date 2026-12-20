@@ -10,6 +10,7 @@ if (!directory) throw new Error('vector output directory required');
 fs.mkdirSync(directory, {recursive: true});
 const input = fs.readFileSync(new URL('./compression-codec/input.bin', import.meta.url));
 const zeros = Buffer.alloc(1 << 20);
+const limits = Buffer.concat([input, Buffer.alloc((1 << 16) - input.length)]);
 const formats = [
   ['gzip', zlib.gzipSync, zlib.createGzip],
   ['zlib', zlib.deflateSync, zlib.createDeflate],
@@ -40,6 +41,7 @@ function write(name, bytes) {
 for (const [name, compress, create] of formats) {
   write(`${name}-empty.bin`, compress(Buffer.alloc(0)));
   write(`${name}-zeros.bin`, compress(zeros, {level: 9}));
+  write(`${name}-limits.bin`, compress(limits, {level: 9}));
   write(`${name}-flushed.bin`, await flushed(create));
 }
 

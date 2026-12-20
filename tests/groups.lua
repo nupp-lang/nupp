@@ -115,7 +115,9 @@ local groups = {
     -- account, the statistics, the fork merge rules -- stays in `benchtest` and runs on
     -- every change, so what this gates is the cost of starting processes rather than
     -- the cover for anything a compiler change can reach.
-    ["measurement"] = {
+    [
+        "measurement"
+    ] = {
         "benchgpuprocesstest",
         "benchrecordsprocesstest",
         "benchschemaprocesstest",
@@ -124,13 +126,9 @@ local groups = {
         "benchhistoryprocesstest",
         "benchpilotprocesstest",
         "benchrunnertest",
-        "benchselectionprocesstest",
-        -- Builds a program that carries the compiler and runs it twice:
-        -- twenty minutes on the Linux runner, which made its shell leg the
-        -- slowest leg of every pull request. The classifier selects the
-        -- group when a tier-up file changes.
-        "petieruptest"
+        "benchselectionprocesstest"
     },
+    ["tier-up"] = {"petieruptest"},
 
     -- The Nupp-authored interpreter core: the lowering, the glue and the object
     -- it links. Both build Rust; the second runs the runtime crate's tests.

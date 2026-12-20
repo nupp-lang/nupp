@@ -1462,7 +1462,8 @@ local type ProjectEntry = {
     inspect: function({any}, string)?,
     pathBudget: function(integer)?,
     -- The Lua modules the target's rock dependencies bundle, by name.
-    rocks: {[string]: string}?
+    rocks: {[string]: string}?,
+    producers: {[string]: any}?
 }
 
 -- The chunk name of a project module at `path`: "@" and the path below the
@@ -1514,7 +1515,8 @@ local function moduleRequests(
     syntax: {string},
     projectEntry: ProjectEntry?,
     projectNames: {[string]: string},
-    portableLibraries: {[string]: boolean}
+    portableLibraries: {[string]: boolean},
+    projectScope: any?
 ): {string}
     local reached: {string} = {}
 
@@ -1527,7 +1529,8 @@ local function moduleRequests(
     for _, name in ipairs(required) do
         local sourcePath: string? = nil
         if projectEntry ~= nil and graph.coremodule(name) == name then
-            sourcePath = projectEntry.inc.modulePath(name)
+            local project = projectScope or projectEntry.inc
+            sourcePath = project.modulePath(name)
             if sourcePath ~= nil and (sourcePath as string):match("%.d%.nupp$") then
                 sourcePath = nil
             end
@@ -2417,8 +2420,10 @@ local function programCatalog(
         -- program of one fixture, which reaches it only now: an environment
         -- that indexes no project types its own requires as any.
         local checkingProject: any = project
-        if projectEntry ~= nil and projectNames[name] ~= nil then
-            checkingProject = projectEntry.inc
+        local projectModule = projectNames[name]
+        if projectEntry ~= nil and projectModule ~= nil then
+            local producers = projectEntry.producers
+            checkingProject = producers and producers[projectModule] or projectEntry.inc
         end
         if checkingProject == nil and libraryModule(name) then
             checkingProject = checkedProject(root)
@@ -2456,10 +2461,7 @@ local function programCatalog(
         -- compiler, as the VM's binaries do, so the program names nothing of
         -- where it or the compiler was built and builds the same anywhere.
         if projectEntry ~= nil then
-            module.chunkname = projectChunkname(
-                projectNames[name] ~= nil and projectEntry.inc.env.rootDir or root,
-                path
-            )
+            module.chunkname = projectChunkname(projectNames[name] ~= nil and checkingProject.env.rootDir or root, path)
         end
 
         return module, moduleRequests(
@@ -2471,7 +2473,8 @@ local function programCatalog(
             syntax,
             projectEntry,
             projectNames,
-            portableLibraries
+            portableLibraries,
+            projectNames[name] ~= nil and checkingProject or nil
         )
     end
 
@@ -3038,7 +3041,8 @@ export function projectGuest(
     inspect: function({any}, string)?,
     rocks: {[string]: string}?,
     catalog: boolean?,
-    pathBudget: function(integer)?
+    pathBudget: function(integer)?,
+    producers: {[string]: any}?
 ): any
     local fixture = require("nupp.compiler.fs").absolute(path)
     local caseName = "project:" .. fixture
@@ -3047,7 +3051,15 @@ export function projectGuest(
         fixture,
         8,
         nil,
-        {module = name, inc = inc, embedded = embedded, inspect = inspect, pathBudget = pathBudget, rocks = rocks,},
+        {
+            module = name,
+            inc = inc,
+            embedded = embedded,
+            inspect = inspect,
+            pathBudget = pathBudget,
+            rocks = rocks,
+            producers = producers,
+        },
         target
     )
     if catalog then

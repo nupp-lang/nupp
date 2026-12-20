@@ -292,7 +292,7 @@ graph TD
 ## Tasks
 
 - [ ] `compiler-checks-ready` Make the checks that exist run, vary and fit (**PHASE**)
-  - [ ] `compiler-checks-nightly` Make the nightly core guest legs pass
+  - [x] `compiler-checks-nightly` Make the nightly core guest legs pass
     - `tests/core/guests/inventory.json` lists every guest case the harness runs, no listed case is missing from a run, and `unit:harness` and `guest:harness` pass.
     - The eight `macOS arm64 / core guests` legs pass on a dispatched run, linked from the PR body.
   - [ ] `compiler-checks-seeds` Run new programs and the reference interpreter

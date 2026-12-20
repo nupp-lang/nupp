@@ -21,6 +21,7 @@ module nupp.runtime.workerlanes
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.workerentry"
 
 local valuecodec = require("nupp.workers.internal.valuecodec")
+local progress = require("nupp.workers.progress")
 local cancellation = require("nupp.suspension.cancellation")
 local hostcalls = require("nupp.runtime.hostcalls")
 local admittedCode = require("nupp.runtime.coderecipe")
@@ -43,6 +44,17 @@ cdef function nupp_worker_set_reply(borrows reply: const uint8* countedBy(bytes)
 cdef function nupp_worker_status(id: uint64): int64
 cdef function nupp_worker_cancel(id: uint64): int64
 cdef function nupp_worker_cancelled(): int64
+cdef function nupp_worker_progress_configure(id: uint64, milliseconds: uint64): int64
+cdef function nupp_worker_progress_due(): int64
+cdef function nupp_worker_progress_publish(borrows report: const uint8* countedBy(bytes), bytes: uint64): int64
+cdef function nupp_worker_progress_sequence(id: uint64): int64
+cdef function nupp_worker_progress_bytes(id: uint64, sequence: uint64): int64
+cdef function nupp_worker_progress_copy(
+    id: uint64,
+    sequence: uint64,
+    borrows buffer: uint8* countedBy(room),
+    room: uint64
+): int64
 cdef function nupp_worker_wake_descriptor(): int64
 cdef function nupp_worker_wake_drain(): int64
 
@@ -468,6 +480,90 @@ end
 --- Empties the wake descriptor without waiting.
 export function drainwakes(): nil
     nupp_worker_wake_drain()
+end
+
+-- Leave room for the scalar framing and both counts in the bridge's
+-- 4096-byte report slot. A longer label leaves the last published report
+-- available to the parent.
+const PROGRESS_TEXT_LIMIT = 4000
+
+local report: progress.State? = nil
+local pending: boolean = false
+
+local publish: @nosuspend function(boolean): nil
+@unsafe do
+    -- The C bridge checks its clock and copies the borrowed byte span.
+    -- Neither native operation invokes Lua or suspends the publishing task.
+    publish = function(force: boolean): nil
+        const latest = report
+        if not pending or latest == nil or (not force and nupp_worker_progress_due() ~= 1) then
+            return
+        end
+        const phaseBytes = latest.phase and #latest.phase or 0
+        const unitBytes = latest.unit and #latest.unit or 0
+        if phaseBytes + unitBytes <= PROGRESS_TEXT_LIMIT then
+            const encoded = valuecodec.encodeProgress(latest.phase, latest.completed, latest.total, latest.unit)
+            if nupp_worker_progress_publish(span.fromstring(encoded)) > 0 then
+                pending = false
+            end
+        end
+    end as any
+end
+
+--- Replaces the worker's local report, publishing only when the cadence permits.
+export const reportProgress: @nosuspend function(
+    string?,
+    number?,
+    number?,
+    string?
+): nil = function(phase: string?, completed: number?, total: number?, unit: string?): nil
+    if phase ~= nil or completed ~= nil or total ~= nil or unit ~= nil then
+        report = progress.update(report, phase, completed, total, unit, nil)
+        pending = true
+        publish(false)
+    end
+end
+
+--- Publishes a final pending update before the worker leaves its result.
+export function flushProgress(): nil
+    publish(true)
+end
+
+export function configureProgress(id: integer, milliseconds: integer): nil
+    nupp_worker_progress_configure(id, milliseconds)
+end
+
+--- Copies the latest report newer than the one the owner has already observed.
+--- A publication that races the read can be picked up at the next observation.
+export function readProgress(id: integer, previous: integer, captured: number?): (progress.State?, integer)
+    const sequence = nupp_worker_progress_sequence(id)
+    if sequence <= previous then
+        return nil, previous
+    end
+    const bytes = nupp_worker_progress_bytes(id, sequence)
+    if bytes <= 0 then
+        return nil, previous
+    end
+    const count = bytes as integer
+    const buffer = storage.allocateBytes(count)
+    local copied: int64
+    do
+        const into = span.writecarray(buffer, count)
+        copied = nupp_worker_progress_copy(id, sequence, into)
+    end
+    if copied ~= bytes then
+        return nil, previous
+    end
+    const packed = valuecodec.decode(storage.string(buffer, count))
+    const values = packed.values
+
+    return {
+        phase = values[1] as string?,
+        completed = values[2] as number?,
+        total = values[3] as number?,
+        unit = values[4] as string?,
+        observed = captured,
+    }, sequence as integer
 end
 
 local function joinedReply(id: integer): (string?, string?)

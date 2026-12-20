@@ -140,6 +140,7 @@ local rules = {
         {
             ["src/nupp/runtime/provider/wgpu.nupp"] = true,
             ["src/nupp/runtime/provider/wgpumemory.nupp"] = true,
+            ["src/nupp/runtime/provider/wgpurender.nupp"] = true,
             ["src/nupp/runtime/provider/gpudevice.nupp"] = true,
             ["src/nupp/runtime/provider/gpucosts.nupp"] = true
         }
@@ -201,6 +202,7 @@ local rules = {
         {
             ["src/nupp/runtime/provider/wgpu.nupp"] = true,
             ["src/nupp/runtime/provider/wgpumemory.nupp"] = true,
+            ["src/nupp/runtime/provider/wgpurender.nupp"] = true,
             ["src/nupp/runtime/provider/gpudevice.nupp"] = true,
             ["src/nupp/runtime/provider/gpucosts.nupp"] = true
         }
@@ -228,30 +230,27 @@ local rules = {
     {"^tests/tools/bench/process/", {"tests", "measurement"}},
     {"^tests/helpers/benchprocess%.lua$", {"tests", "measurement"}},
     {"^tests/fixtures/bench_", {"tests", "measurement"}},
-    -- `petieruptest` is in the measurement group: its program carries the
-    -- compiler and takes twenty minutes on the Linux runner. These are its
-    -- real inputs: the files only tier-up reads, and the graph stage's
-    -- compose, emit and place, the native service, the bridge, the bundle
-    -- entry and the guest scope it runs on. A rule above still gives each
-    -- shared file its other surfaces.
-    {"^src/nupp/compiler/pe/tierup%.nupp$", {"measurement"}},
-    {"^src/nupp/compiler/pe/graphstage%.nupp$", {"measurement"}},
-    {"^src/nupp/compiler/s0/x64", {"measurement"}},
-    {"^src/nupp/compiler/s0/allocate%.nupp$", {"measurement"}},
-    {"^src/nupp/compiler/s0/nativegraph%.nupp$", {"measurement"}},
-    {"^src/nupp/compiler/vm/nativeservice%.nupp$", {"measurement"}},
-    {"^native/corebridge/main%.c$", {"measurement"}},
-    {"^src/nupp/core/guestshim%.nupp$", {"measurement"}},
-    {"^src/nupp/core/x64runtime%.nupp$", {"measurement"}},
-    {"^src/nupp/runtime/core/guestscope%.nupp$", {"measurement"}},
-    {"^src/nupp/runtime/core/tiering%.nupp$", {"measurement"}},
-    {"^src/nupp/runtime/core/compiledcode%.nupp$", {"measurement"}},
-    {"^tests/compiler/pe/petieruptest%.lua$", {"measurement"}},
-    {"^tests/compiler/pe/x64guestharness%.lua$", {"measurement"}},
-    {"^tests/helpers/corebridge%.lua$", {"measurement"}},
-    {"^tests/compiler/pe/tierup/", {"measurement"}},
-    {"^tests/compiler/pe/corpus/scalar%.nupp$", {"measurement"}},
-    {"^tests/compiler/pe/corpus/scalarsamples%.lua$", {"measurement"}},
+    -- The tier-up suite builds a guest that carries the compiler. These files
+    -- can change its result through lowering, the bridge, the guest scope or
+    -- the fixture itself. The other rules still contribute their own surfaces.
+    {"^src/nupp/compiler/pe/tierup%.nupp$", {"tier-up"}},
+    {"^src/nupp/compiler/pe/graphstage%.nupp$", {"tier-up"}},
+    {"^src/nupp/compiler/s0/x64", {"tier-up"}},
+    {"^src/nupp/compiler/s0/allocate%.nupp$", {"tier-up"}},
+    {"^src/nupp/compiler/s0/nativegraph%.nupp$", {"tier-up"}},
+    {"^src/nupp/compiler/vm/nativeservice%.nupp$", {"tier-up"}},
+    {"^native/corebridge/main%.c$", {"tier-up"}},
+    {"^src/nupp/core/guestshim%.nupp$", {"tier-up"}},
+    {"^src/nupp/core/x64runtime%.nupp$", {"tier-up"}},
+    {"^src/nupp/runtime/core/guestscope%.nupp$", {"tier-up"}},
+    {"^src/nupp/runtime/core/tiering%.nupp$", {"tier-up"}},
+    {"^src/nupp/runtime/core/compiledcode%.nupp$", {"tier-up"}},
+    {"^tests/compiler/pe/petieruptest%.lua$", {"tier-up"}},
+    {"^tests/compiler/pe/x64guestharness%.lua$", {"tier-up"}},
+    {"^tests/helpers/corebridge%.lua$", {"tier-up"}},
+    {"^tests/compiler/pe/tierup/", {"tier-up"}},
+    {"^tests/compiler/pe/corpus/scalar%.nupp$", {"tier-up"}},
+    {"^tests/compiler/pe/corpus/scalarsamples%.lua$", {"tier-up"}},
     {"^tests/stdlib/serde/json/jsonfuseddifferentialtest%.lua$", {"tests", "aot"}},
     {"^tests/integration/simd/", {"tests", "aot"}},
     {"^tests/integration/acceptance/", {"tests"}},
@@ -291,7 +290,7 @@ local rules = {
     {"^%.github/workflows/minimal%.yml$", {"automation"}},
     {"^%.github/workflows/lens%-gate%.yml$", {"automation"}},
     {"^%.github/workflows/spec%-status%.yml$", {"automation"}},
-    {"^%.github/scripts/test%-lens%-gate%.py$", {"automation"}},
+    {"^%.github/scripts/test%-lens%-gate%.lua$", {"automation"}},
 
     -- A scheduled job of its own (compile cache verify mode), which no pull
     -- request runs and nothing in the compiler matrix reads.
@@ -308,7 +307,7 @@ local rules = {
             [".github/workflows/minimal.yml"] = true,
             [".github/workflows/lens-gate.yml"] = true,
             [".github/workflows/spec-status.yml"] = true,
-            [".github/scripts/test-lens-gate.py"] = true,
+            [".github/scripts/test-lens-gate.lua"] = true,
             [".github/scripts/wgpu-conformance.lua"] = true,
             [".github/scripts/test-wgpu-conformance.py"] = true
         }
@@ -401,8 +400,8 @@ function classifier.classify(paths)
     -- diff to narrow, so it gets the general jobs.
     if #paths == 0 then
         surfaces.everything = true
-        -- So the nightly run and a dispatch run the measurement group too.
         surfaces.measurement = true
+        surfaces["tier-up"] = true
     end
 
     local function everything(why)
@@ -454,6 +453,7 @@ function classifier.classify(paths)
         or surfaces.cli
         or surfaces.editors
         or surfaces.measurement
+        or surfaces["tier-up"]
         or surfaces.evals
     if broadSource then
         select(jobs, "fast-checks", "source changed", reasons)

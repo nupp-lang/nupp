@@ -59,4 +59,20 @@ function M.standardOperationsRejectOverlappingDestinations()
     end
 end
 
+-- base-passes: the analytic references verify geometry already on the base.
+function M.geometryMatchesIndependentNumericalReferences()
+    local geometry = contractproject.open(ROOT .. "/tests/fixtures/geometry-operations")
+    local ok, diagnostics = geometry.check({"src/reference.nupp"})
+    assert(ok and #diagnostics == 0, diagnostics[1] and diagnostics[1].message)
+    geometry.run("src/reference.nupp")
+end
+
+-- base-passes: these precision and failure contracts already hold on the base.
+function M.geometryPreservesItsFloatingPointAndFailureContracts()
+    local geometry = contractproject.open(ROOT .. "/tests/fixtures/geometry-operations")
+    local ok, diagnostics = geometry.check({"src/edgecases.nupp"})
+    assert(ok and #diagnostics == 0, diagnostics[1] and diagnostics[1].message)
+    geometry.run("src/edgecases.nupp")
+end
+
 return M

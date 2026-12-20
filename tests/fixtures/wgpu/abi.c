@@ -33,6 +33,337 @@
 /* One field's offset; fields are separated by the caller's commas. */
 #define FIELD(T, F) printf("\"" #F "\":%zu", offsetof(T, F))
 
+static void renderlayouts (void) {
+  TYPE(WGPUExtent3D, WGPUExtent3D);
+  FIELD(WGPUExtent3D, width);
+  putchar(',');
+  FIELD(WGPUExtent3D, height);
+  putchar(',');
+  FIELD(WGPUExtent3D, depthOrArrayLayers);
+  puts("}},");
+
+  TYPE(WGPUOrigin3D, WGPUOrigin3D);
+  FIELD(WGPUOrigin3D, x);
+  putchar(',');
+  FIELD(WGPUOrigin3D, y);
+  putchar(',');
+  FIELD(WGPUOrigin3D, z);
+  puts("}},");
+
+  TYPE(WGPUTexelCopyBufferLayout, WGPUTexelCopyBufferLayout);
+  FIELD(WGPUTexelCopyBufferLayout, offset);
+  putchar(',');
+  FIELD(WGPUTexelCopyBufferLayout, bytesPerRow);
+  putchar(',');
+  FIELD(WGPUTexelCopyBufferLayout, rowsPerImage);
+  puts("}},");
+
+  TYPE(WGPUTexelCopyTextureInfo, WGPUTexelCopyTextureInfo);
+  FIELD(WGPUTexelCopyTextureInfo, texture);
+  putchar(',');
+  FIELD(WGPUTexelCopyTextureInfo, mipLevel);
+  putchar(',');
+  FIELD(WGPUTexelCopyTextureInfo, origin);
+  putchar(',');
+  FIELD(WGPUTexelCopyTextureInfo, aspect);
+  puts("}},");
+
+  TYPE(WGPUTexelCopyBufferInfo, WGPUTexelCopyBufferInfo);
+  FIELD(WGPUTexelCopyBufferInfo, layout);
+  putchar(',');
+  FIELD(WGPUTexelCopyBufferInfo, buffer);
+  puts("}},");
+
+  TYPE(WGPUTextureDescriptor, WGPUTextureDescriptor);
+  FIELD(WGPUTextureDescriptor, nextInChain);
+  putchar(',');
+  FIELD(WGPUTextureDescriptor, label);
+  putchar(',');
+  FIELD(WGPUTextureDescriptor, usage);
+  putchar(',');
+  FIELD(WGPUTextureDescriptor, dimension);
+  putchar(',');
+  FIELD(WGPUTextureDescriptor, size);
+  putchar(',');
+  FIELD(WGPUTextureDescriptor, format);
+  putchar(',');
+  FIELD(WGPUTextureDescriptor, mipLevelCount);
+  putchar(',');
+  FIELD(WGPUTextureDescriptor, sampleCount);
+  putchar(',');
+  FIELD(WGPUTextureDescriptor, viewFormatCount);
+  putchar(',');
+  FIELD(WGPUTextureDescriptor, viewFormats);
+  puts("}},");
+
+  TYPE(WGPUTextureViewDescriptor, WGPUTextureViewDescriptor);
+  FIELD(WGPUTextureViewDescriptor, nextInChain);
+  putchar(',');
+  FIELD(WGPUTextureViewDescriptor, label);
+  putchar(',');
+  FIELD(WGPUTextureViewDescriptor, format);
+  putchar(',');
+  FIELD(WGPUTextureViewDescriptor, dimension);
+  putchar(',');
+  FIELD(WGPUTextureViewDescriptor, baseMipLevel);
+  putchar(',');
+  FIELD(WGPUTextureViewDescriptor, mipLevelCount);
+  putchar(',');
+  FIELD(WGPUTextureViewDescriptor, baseArrayLayer);
+  putchar(',');
+  FIELD(WGPUTextureViewDescriptor, arrayLayerCount);
+  putchar(',');
+  FIELD(WGPUTextureViewDescriptor, aspect);
+  putchar(',');
+  FIELD(WGPUTextureViewDescriptor, usage);
+  puts("}},");
+
+  TYPE(WGPUSamplerDescriptor, WGPUSamplerDescriptor);
+  FIELD(WGPUSamplerDescriptor, nextInChain);
+  putchar(',');
+  FIELD(WGPUSamplerDescriptor, label);
+  putchar(',');
+  FIELD(WGPUSamplerDescriptor, addressModeU);
+  putchar(',');
+  FIELD(WGPUSamplerDescriptor, addressModeV);
+  putchar(',');
+  FIELD(WGPUSamplerDescriptor, addressModeW);
+  putchar(',');
+  FIELD(WGPUSamplerDescriptor, magFilter);
+  putchar(',');
+  FIELD(WGPUSamplerDescriptor, minFilter);
+  putchar(',');
+  FIELD(WGPUSamplerDescriptor, mipmapFilter);
+  putchar(',');
+  FIELD(WGPUSamplerDescriptor, lodMinClamp);
+  putchar(',');
+  FIELD(WGPUSamplerDescriptor, lodMaxClamp);
+  putchar(',');
+  FIELD(WGPUSamplerDescriptor, compare);
+  putchar(',');
+  FIELD(WGPUSamplerDescriptor, maxAnisotropy);
+  puts("}},");
+
+  TYPE(WGPUBlendComponent, WGPUBlendComponent);
+  FIELD(WGPUBlendComponent, operation);
+  putchar(',');
+  FIELD(WGPUBlendComponent, srcFactor);
+  putchar(',');
+  FIELD(WGPUBlendComponent, dstFactor);
+  puts("}},");
+
+  TYPE(WGPUBlendState, WGPUBlendState);
+  FIELD(WGPUBlendState, color);
+  putchar(',');
+  FIELD(WGPUBlendState, alpha);
+  puts("}},");
+
+  TYPE(WGPUColor, WGPUColor);
+  FIELD(WGPUColor, r);
+  putchar(',');
+  FIELD(WGPUColor, g);
+  putchar(',');
+  FIELD(WGPUColor, b);
+  putchar(',');
+  FIELD(WGPUColor, a);
+  puts("}},");
+
+  TYPE(WGPUColorTargetState, WGPUColorTargetState);
+  FIELD(WGPUColorTargetState, nextInChain);
+  putchar(',');
+  FIELD(WGPUColorTargetState, format);
+  putchar(',');
+  FIELD(WGPUColorTargetState, blend);
+  putchar(',');
+  FIELD(WGPUColorTargetState, writeMask);
+  puts("}},");
+
+  TYPE(WGPUMultisampleState, WGPUMultisampleState);
+  FIELD(WGPUMultisampleState, nextInChain);
+  putchar(',');
+  FIELD(WGPUMultisampleState, count);
+  putchar(',');
+  FIELD(WGPUMultisampleState, mask);
+  putchar(',');
+  FIELD(WGPUMultisampleState, alphaToCoverageEnabled);
+  puts("}},");
+
+  TYPE(WGPUPrimitiveState, WGPUPrimitiveState);
+  FIELD(WGPUPrimitiveState, nextInChain);
+  putchar(',');
+  FIELD(WGPUPrimitiveState, topology);
+  putchar(',');
+  FIELD(WGPUPrimitiveState, stripIndexFormat);
+  putchar(',');
+  FIELD(WGPUPrimitiveState, frontFace);
+  putchar(',');
+  FIELD(WGPUPrimitiveState, cullMode);
+  putchar(',');
+  FIELD(WGPUPrimitiveState, unclippedDepth);
+  puts("}},");
+
+  TYPE(WGPUStencilFaceState, WGPUStencilFaceState);
+  FIELD(WGPUStencilFaceState, compare);
+  putchar(',');
+  FIELD(WGPUStencilFaceState, failOp);
+  putchar(',');
+  FIELD(WGPUStencilFaceState, depthFailOp);
+  putchar(',');
+  FIELD(WGPUStencilFaceState, passOp);
+  puts("}},");
+
+  TYPE(WGPUDepthStencilState, WGPUDepthStencilState);
+  FIELD(WGPUDepthStencilState, nextInChain);
+  putchar(',');
+  FIELD(WGPUDepthStencilState, format);
+  putchar(',');
+  FIELD(WGPUDepthStencilState, depthWriteEnabled);
+  putchar(',');
+  FIELD(WGPUDepthStencilState, depthCompare);
+  putchar(',');
+  FIELD(WGPUDepthStencilState, stencilFront);
+  putchar(',');
+  FIELD(WGPUDepthStencilState, stencilBack);
+  putchar(',');
+  FIELD(WGPUDepthStencilState, stencilReadMask);
+  putchar(',');
+  FIELD(WGPUDepthStencilState, stencilWriteMask);
+  putchar(',');
+  FIELD(WGPUDepthStencilState, depthBias);
+  putchar(',');
+  FIELD(WGPUDepthStencilState, depthBiasSlopeScale);
+  putchar(',');
+  FIELD(WGPUDepthStencilState, depthBiasClamp);
+  puts("}},");
+
+  TYPE(WGPUVertexAttribute, WGPUVertexAttribute);
+  FIELD(WGPUVertexAttribute, nextInChain);
+  putchar(',');
+  FIELD(WGPUVertexAttribute, format);
+  putchar(',');
+  FIELD(WGPUVertexAttribute, offset);
+  putchar(',');
+  FIELD(WGPUVertexAttribute, shaderLocation);
+  puts("}},");
+
+  TYPE(WGPUVertexBufferLayout, WGPUVertexBufferLayout);
+  FIELD(WGPUVertexBufferLayout, nextInChain);
+  putchar(',');
+  FIELD(WGPUVertexBufferLayout, stepMode);
+  putchar(',');
+  FIELD(WGPUVertexBufferLayout, arrayStride);
+  putchar(',');
+  FIELD(WGPUVertexBufferLayout, attributeCount);
+  putchar(',');
+  FIELD(WGPUVertexBufferLayout, attributes);
+  puts("}},");
+
+  TYPE(WGPUVertexState, WGPUVertexState);
+  FIELD(WGPUVertexState, nextInChain);
+  putchar(',');
+  FIELD(WGPUVertexState, module);
+  putchar(',');
+  FIELD(WGPUVertexState, entryPoint);
+  putchar(',');
+  FIELD(WGPUVertexState, constantCount);
+  putchar(',');
+  FIELD(WGPUVertexState, constants);
+  putchar(',');
+  FIELD(WGPUVertexState, bufferCount);
+  putchar(',');
+  FIELD(WGPUVertexState, buffers);
+  puts("}},");
+
+  TYPE(WGPUFragmentState, WGPUFragmentState);
+  FIELD(WGPUFragmentState, nextInChain);
+  putchar(',');
+  FIELD(WGPUFragmentState, module);
+  putchar(',');
+  FIELD(WGPUFragmentState, entryPoint);
+  putchar(',');
+  FIELD(WGPUFragmentState, constantCount);
+  putchar(',');
+  FIELD(WGPUFragmentState, constants);
+  putchar(',');
+  FIELD(WGPUFragmentState, targetCount);
+  putchar(',');
+  FIELD(WGPUFragmentState, targets);
+  puts("}},");
+
+  TYPE(WGPURenderPipelineDescriptor, WGPURenderPipelineDescriptor);
+  FIELD(WGPURenderPipelineDescriptor, nextInChain);
+  putchar(',');
+  FIELD(WGPURenderPipelineDescriptor, label);
+  putchar(',');
+  FIELD(WGPURenderPipelineDescriptor, layout);
+  putchar(',');
+  FIELD(WGPURenderPipelineDescriptor, vertex);
+  putchar(',');
+  FIELD(WGPURenderPipelineDescriptor, primitive);
+  putchar(',');
+  FIELD(WGPURenderPipelineDescriptor, depthStencil);
+  putchar(',');
+  FIELD(WGPURenderPipelineDescriptor, multisample);
+  putchar(',');
+  FIELD(WGPURenderPipelineDescriptor, fragment);
+  puts("}},");
+
+  TYPE(WGPURenderPassColorAttachment, WGPURenderPassColorAttachment);
+  FIELD(WGPURenderPassColorAttachment, nextInChain);
+  putchar(',');
+  FIELD(WGPURenderPassColorAttachment, view);
+  putchar(',');
+  FIELD(WGPURenderPassColorAttachment, depthSlice);
+  putchar(',');
+  FIELD(WGPURenderPassColorAttachment, resolveTarget);
+  putchar(',');
+  FIELD(WGPURenderPassColorAttachment, loadOp);
+  putchar(',');
+  FIELD(WGPURenderPassColorAttachment, storeOp);
+  putchar(',');
+  FIELD(WGPURenderPassColorAttachment, clearValue);
+  puts("}},");
+
+  TYPE(WGPURenderPassDepthStencilAttachment,
+       WGPURenderPassDepthStencilAttachment);
+  FIELD(WGPURenderPassDepthStencilAttachment, nextInChain);
+  putchar(',');
+  FIELD(WGPURenderPassDepthStencilAttachment, view);
+  putchar(',');
+  FIELD(WGPURenderPassDepthStencilAttachment, depthLoadOp);
+  putchar(',');
+  FIELD(WGPURenderPassDepthStencilAttachment, depthStoreOp);
+  putchar(',');
+  FIELD(WGPURenderPassDepthStencilAttachment, depthClearValue);
+  putchar(',');
+  FIELD(WGPURenderPassDepthStencilAttachment, depthReadOnly);
+  putchar(',');
+  FIELD(WGPURenderPassDepthStencilAttachment, stencilLoadOp);
+  putchar(',');
+  FIELD(WGPURenderPassDepthStencilAttachment, stencilStoreOp);
+  putchar(',');
+  FIELD(WGPURenderPassDepthStencilAttachment, stencilClearValue);
+  putchar(',');
+  FIELD(WGPURenderPassDepthStencilAttachment, stencilReadOnly);
+  puts("}},");
+
+  TYPE(WGPURenderPassDescriptor, WGPURenderPassDescriptor);
+  FIELD(WGPURenderPassDescriptor, nextInChain);
+  putchar(',');
+  FIELD(WGPURenderPassDescriptor, label);
+  putchar(',');
+  FIELD(WGPURenderPassDescriptor, colorAttachmentCount);
+  putchar(',');
+  FIELD(WGPURenderPassDescriptor, colorAttachments);
+  putchar(',');
+  FIELD(WGPURenderPassDescriptor, depthStencilAttachment);
+  putchar(',');
+  FIELD(WGPURenderPassDescriptor, occlusionQuerySet);
+  putchar(',');
+  FIELD(WGPURenderPassDescriptor, timestampWrites);
+  puts("}},");
+}
+
 int main (void) {
   puts("{");
   TYPE(WGPUNativeDisplayHandle, WGPUNativeDisplayHandle);
@@ -437,6 +768,8 @@ int main (void) {
   putchar(',');
   FIELD(WGPUComputePassDescriptor, timestampWrites);
   puts("}},");
+
+  renderlayouts();
 
   TYPE(WGPUQuerySetDescriptor, WGPUQuerySetDescriptor);
   FIELD(WGPUQuerySetDescriptor, nextInChain);

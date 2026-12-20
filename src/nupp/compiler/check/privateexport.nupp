@@ -194,6 +194,10 @@ export function install(c: state.Checker): Ops
             visitType(t.varargType, expandOrigin, found, seen)
             visitList(t.typeParams, expandOrigin, found, seen)
             visitList(t.typeBounds, expandOrigin, found, seen)
+            for _, equality in ipairs(t.equalities or {}) do
+                visitType(equality.left, expandOrigin, found, seen)
+                visitType(equality.right, expandOrigin, found, seen)
+            end
             if t.predicate then
                 visitType(t.predicate.type, expandOrigin, found, seen)
             end

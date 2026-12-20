@@ -32,6 +32,7 @@ local common = require("nupp.workers.internal.support")
 local workers = {}
 
 local contracts = require("nupp.workers.contracts")
+local inspection = require("nupp.workers.inspection")
 local type Callable = function(...: any): any
 type workers.Worker = contracts.Worker
 type workers.Task<F is Callable> = contracts.Task<F>
@@ -98,6 +99,8 @@ local record TaskImpl
     _listed: boolean
     _before: any
     _after: any
+    _times: inspection.Times?
+    inspectionId: integer?
 
     --- Waits for the child and returns exactly the values its function returned.
     await: function(TaskImpl): ...any
@@ -106,6 +109,7 @@ local record TaskImpl
     isdone: @nosuspend function(TaskImpl): boolean
 
     status: @nosuspend function(TaskImpl): string
+    inspect: function(TaskImpl): inspection.TaskSnapshot
 
     cancel: @nosuspend function(TaskImpl, string?): boolean
 end
@@ -158,6 +162,9 @@ local function deliverStarts(value: any): nil
         local task = unsettled[id as integer]
         if task ~= nil and task._state == "queued" then
             task._state = "running"
+            if task._times ~= nil then
+                inspection.start(task._times)
+            end
         end
     end
 end
@@ -227,6 +234,9 @@ local function settle(task: any, value: any): nil
     else
         task._error = value ~= nil and value.error or "worker task failed without an error"
         task._state = "failed"
+    end
+    if task._times ~= nil then
+        inspection.settle(task._times)
     end
     release(task)
     -- The observer hears of the settlement before the task can leave its scope.
@@ -303,11 +313,31 @@ function TaskImpl:status(): string
     return self._state
 end
 
+local function describe(task: TaskImpl, captured: number?): inspection.TaskSnapshot
+    const cancelled = task._cancelled
+    return inspection.snapshot(
+        task,
+        "worker task",
+        task._state as inspection.Status,
+        task._requested or task._state == "cancelled",
+        cancelled and cancelled.reason,
+        task._times,
+        captured
+    )
+end
+
+function TaskImpl:inspect(): inspection.TaskSnapshot
+    return describe(self, inspection.now())
+end
+
 function TaskImpl:cancel(reason: string?): boolean
     if self:isdone() or self._requested then
         return false
     end
     self._requested = true
+    if self._times ~= nil then
+        inspection.cancel(self._times)
+    end
     self._cancelled = cancellation.create("worker task", reason)
     poolRequest({operation = "cancel", task = self._id, reason = reason,}, function(item: any): nil
         deliverStarts(item ~= nil and item.ok == true and item.value or nil)
@@ -465,6 +495,7 @@ local function submitImpl(self: workers.Scope, dedicated: boolean, fn: any, ...:
         {
             _id = id,
             _state = "queued",
+            _times = self._inspectTimes and inspection.begin(true) or nil,
             _values = {},
             _count = 0,
             _error = nil,
@@ -625,6 +656,18 @@ local function settleOldestScope(self: workers.Scope): boolean
     return true
 end
 
+local function inspectScope(self: workers.Scope, snapshot: inspection.ScopeSnapshot, parent: integer): nil
+    local task = self._first
+    while task ~= nil do
+        if not task:isdone() then
+            const view = describe(task as TaskImpl, snapshot.captured)
+            view.scope = parent
+            snapshot.active[#snapshot.active + 1] = view
+        end
+        task = task._after
+    end
+end
+
 local function openScope(deadline: number?, observer: any): workers.Scope
     if laneActive then
         error("nupp: a worker task cannot open another worker scope", 3)
@@ -638,6 +681,7 @@ local function openScope(deadline: number?, observer: any): workers.Scope
             close = closeScope,
             _cancelAll = cancelAllScope,
             _settleOldest = settleOldestScope,
+            _inspect = inspectScope,
             _dedicated = {},
             _first = nil,
             _last = nil,
