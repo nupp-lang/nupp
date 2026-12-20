@@ -362,36 +362,36 @@ report the measurements.
       - Doc tests show each coordinate convention and each exceptional input from the numeric contracts with its expected result.
   - [x] `geometry-expressibility` Record what current Nupp can express, what materializes, and what AOT refuses
     - The Design section lists, per operation area, what ordinary Nupp expresses, what it materializes and what `@aot` refuses, with the diagnostic code. Operator convenience is listed apart from a missing representation.
-- [ ] `geometry-operation-table` Implement the operation table using ordinary checked Nupp and fixed storage. (**PHASE**)
-  - [ ] `geometry-vectors` Implement the vector operations
+- [x] `geometry-operation-table` Implement the operation table using ordinary checked Nupp and fixed storage. (**PHASE**)
+  - [x] `geometry-vectors` Implement the vector operations
     - Door: one-way: adds the public `math.geometry` namespace with its `f32` and `f64` vector types and operations, which the Tecs camera replacement calls. It starts with the vector row only, and each later row is its own leaf. It is the typed layer over the smaller flat `math.mat4` and `math.vec3` arithmetic in `math-matrix-math.md`, not a second copy of it.
     - `math.geometry` provides the Vectors row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
-  - [ ] `geometry-matrices` Implement the matrix operations
+  - [x] `geometry-matrices` Implement the matrix operations
     - Door: one-way: adds the public `math.geometry` matrix types and operations, which the Tecs camera replacement calls.
     - `math.geometry` provides the Matrices row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
-  - [ ] `geometry-quaternions` Implement the quaternion operations
+  - [x] `geometry-quaternions` Implement the quaternion operations
     - Door: one-way: adds the public `math.geometry` quaternion types and operations, which Tecs transform code calls.
     - `math.geometry` provides the Quaternions row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
-  - [ ] `geometry-transforms` Implement the transform operations
+  - [x] `geometry-transforms` Implement the transform operations
     - Door: one-way: adds the public `math.geometry` transform types and operations, which the Tecs camera replacement calls.
     - `math.geometry` provides the Transforms row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
-  - [ ] `geometry-bounds` Implement the bounds operations
+  - [x] `geometry-bounds` Implement the bounds operations
     - Door: one-way: adds the public `math.geometry` bounds types and operations, which the retained batch bounds fixture calls.
     - `math.geometry` provides the Bounds row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
-- [ ] `geometry-correctness` Verify independent geometry behavior (**PARALLEL**) (**PHASE**)
-  - [ ] `geometry-reference-cases` Add independent numerical reference cases
+- [x] `geometry-correctness` Verify independent geometry behavior (**PARALLEL**) (**PHASE**)
+  - [x] `geometry-reference-cases` Add independent numerical reference cases
     - Analytic cases and independent reference calculations cover multiplication, inversion, rotation, composition, projection and transformed bounds. Exact operations meet their bit contracts and approximate ones meet named error bounds.
-  - [ ] `geometry-edge-cases` Test floating-point and geometric edge cases
+  - [x] `geometry-edge-cases` Test floating-point and geometric edge cases
     - Tests cover zeros, subnormals, extreme magnitudes, non-finite inputs, signed zero, singular/ill-conditioned matrices, quaternion antipodes and failure atomicity.
-  - [ ] `geometry-tecs` Match the Tecs conventions
-    - [ ] `geometry-tecs-adapter` Preserve existing Tecs conventions in a small adapter before any broad port.
+  - [x] `geometry-tecs` Match the Tecs conventions
+    - [x] `geometry-tecs-adapter` Preserve existing Tecs conventions in a small adapter before any broad port.
       - Door: one-way: adds a public `math.geometry` convention adapter (right-handed, negative-Z, `[0, 1]` depth), which the Tecs camera replacement calls.
       - A `math.geometry` adapter for the right-handed, negative-Z, `[0, 1]` depth convention reproduces the retained Tecs fixture outputs.
-    - [ ] `geometry-tecs-replacement` Replace one real Tecs geometry calculation or add its general-library adapter
+    - [x] `geometry-tecs-replacement` Replace one real Tecs geometry calculation or add its general-library adapter
       - The retained Tecs camera calculation runs through the library and adapter with the same units, conventions, result lifetime and outputs as the fixture.
 - [ ] `geometry-targets` Implement and compare independent target routes (**PARALLEL**) (**PHASE**)
   - [ ] `geometry-native-aggregation` Compose geometry helpers natively
-    - [ ] `geometry-core-lowering` Inspect the current core lowering and allocation profile on measured cases.
+    - [x] `geometry-core-lowering` Inspect the current core lowering and allocation profile on measured cases.
       - A benchmark reports the managed allocations and materialized temporaries of a composed transform on the native core.
     - [ ] `geometry-borrowed-destinations` Carry borrowed destinations and fixed-layout intermediates through `@aot` helpers
       - A composed `@aot` transform that calls geometry destination forms checks and runs on the native core. Each case the subset still refuses is listed with its diagnostic code, and the compiler is extended only for a refusal a measured case shows.
@@ -411,7 +411,7 @@ report the measurements.
       - `simd-native-route` is ticked in the [vectorization](../../compiler/vectorization.md#tasks) task list on `core-dev`, or in its copy under `specs/done/`.
       - A test runs each batch form as compiled code on ARM64 and x86-64 and shows it makes no call into the scalar lane runtime (`src/nupp/compiler/vm/scalarlanes.nupp`) for an operation and width the target selects.
       - Compiled and interpreted runs of each batch form agree bit for bit on the `geometry-batch-edge-cases` inputs, and a benchmark reports each batch form against the scalar operation applied to each element.
-  - [ ] `geometry-scalar-routes` Exercise the supported scalar library on the current native routes
+  - [x] `geometry-scalar-routes` Exercise the supported scalar library on the current native routes
     - The scalar library tests pass on the native routes.
   - [ ] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
     - Depends on spec: `gpu-kernels`

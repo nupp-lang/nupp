@@ -467,12 +467,13 @@ UNITS[#UNITS + 1] = {
     modules = {"rootretirementunits", "unitentry"},
     entries = {
         {"rootretirementunits", "rootKinds", 1},
+        {"rootretirementunits", "frameSafepoint", 0},
         {"rootretirementunits", "pressure", 3},
         {"rootretirementunits", "independentProgress", 2},
         {"rootretirementunits", "retirement", 3}
     },
     cases = function()
-        local cases = {}
+        local cases = {{"frameSafepoint", {}, 0}}
         -- Five root kinds hold one node each; dropping a kind retires its node.
         for drop = 0, 7 do
             local live = 5

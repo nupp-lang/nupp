@@ -31,7 +31,7 @@ else
 end
 
 -- Bumped when an entry's shape or meaning changes.
-const FORMAT = "guest-selection/4"
+const FORMAT = "guest-selection/5"
 const KIND = "programs"
 -- The trees the guest project (tests/core/units/nupp.lua) resolves
 -- modules from, relative to the checkout root.
@@ -177,7 +177,7 @@ local function encodePieces(selection: any, extra: any): {string}?
     local size = 0
     for _, program in ipairs(programs) do
         chunk[#chunk + 1] = program
-        size = size + #(program.codeHex or "") + RECORD_BYTES
+        size = size + #(program.code or "") + RECORD_BYTES
         if size >= PIECE_BYTES then
             values[#values + 1], chunk, size = chunk, {}, 0
         end

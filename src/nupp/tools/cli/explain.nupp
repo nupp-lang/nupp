@@ -187,4 +187,5 @@ function Explain.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Explain}
+@allow("private-export-type")
+export const commandType = Explain

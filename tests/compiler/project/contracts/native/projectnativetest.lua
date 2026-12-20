@@ -45,6 +45,79 @@ local function builtBundle(dir)
     error("build state has no core bundle")
 end
 
+function M.workspaceBinaryUsesItsTransitiveDependencyAndPicksUpPrivateEdits()
+    local root = tempProject({
+        [
+            "app/nupp.lua"
+        ] = [[return {
+    include = {"src"},
+    build = {kind = "binary", stub = "nupp", entries = {"main"}},
+    dependencies = {bridge = {kind = "project", path = "../bridge"}},
+}]],
+        [
+            "bridge/nupp.lua"
+        ] = [[return {
+    include = {"src"},
+    dependencies = {model = {kind = "project", path = "../model"}},
+}]],
+        ["model/nupp.lua"] = [[return {
+    include = {"src"},
+    libraries = {physics = {search = {"native"}}},
+}]],
+        ["model/native/physics.c"] = "",
+        ["app/src/main.nupp"] = [[
+const bridge = require("bridge")
+print(bridge.answer())
+]],
+        [
+            "bridge/src/bridge.nupp"
+        ] = [[
+module bridge
+const model = require("model")
+export function answer(): integer
+    return model.answer() + 2
+end
+]],
+        [
+            "model/src/model.nupp"
+        ] = [[
+module model
+cdef function physics_add(a: int32, b: int32): int32 from "physics"
+export function answer(): integer
+    return 40 + assert(math.tointeger(tonumber(physics_add(0, 0))))
+end
+]],
+    })
+    local app = fs.join(root, "app")
+
+    local function buildAndRun(expected)
+        local produced, diagnostics = {}, {}
+        testAssert.eq(
+            fixture.project.build(app, {
+                produced = produced,
+                diagnostics = diagnostics
+            }),
+            0,
+            diagnostics[1] and diagnostics[1].msg
+        )
+        local artifact = assert(produced.artifact, "missing packaged executable")
+        local status, output = process.capture({fs.join(app, artifact)}, {cwd = root})
+        testAssert.eq(status, 0, output)
+        testAssert.eq(output, expected .. "\n")
+    end
+
+    local ok, problem = pcall(function()
+        compileLibrary(fs.join(root, "model"), "0")
+        buildAndRun("42")
+        buildAndRun("42")
+        local model = fs.join(root, "model/src/model.nupp")
+        fixture.write(model, (fixture.read(model):gsub("return 40", "return 45")))
+        buildAndRun("47")
+    end)
+    remove(root)
+    assert(ok, problem)
+end
+
 function M.logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches()
     local dir = tempProject({
         [
@@ -110,7 +183,9 @@ local function stagingProblem(files, bindings, options)
         names[#names + 1] = name
     end
     table.sort(names)
-    local staged, _, problem = require("nupp.tools.build.libraries").stage(
+    local staged, _, problem = require(
+        "nupp.tools.build.libraries"
+    ).stage(
         dir,
         "out",
         resolved,
@@ -128,11 +203,10 @@ end
 
 function M.logicalLibraryDestinationCollisionsAreRefused()
     local filename = fixture.libraryName("tiny")
-    local problem = stagingProblem({
-        ["one/" .. filename] = "first library",
-        ["two/" .. filename] = "second library",
-        ["out/lib/.keep"] = "",
-    }, {first = {file = filename, from = "one/" .. filename}, second = {file = filename, from = "two/" .. filename}})
+    local problem = stagingProblem(
+        {["one/" .. filename] = "first library", ["two/" .. filename] = "second library", ["out/lib/.keep"] = "",},
+        {first = {file = filename, from = "one/" .. filename}, second = {file = filename, from = "two/" .. filename}}
+    )
     assert(problem:find("different contents", 1, true), problem)
 end
 
@@ -172,8 +246,18 @@ local function companionProject()
             path = dir .. "/vendor/" .. physics,
             dependencies = {"helper"},
         },
-        helper = {name = "helper", reference = "@lib/" .. helper, path = dir .. "/vendor/" .. helper, dependencies = {"physics"}},
-        unused = {name = "unused", reference = "unused", dependencies = {}, error = 'native library "unused" has not been built'},
+        helper = {
+            name = "helper",
+            reference = "@lib/" .. helper,
+            path = dir .. "/vendor/" .. helper,
+            dependencies = {"physics"}
+        },
+        unused = {
+            name = "unused",
+            reference = "unused",
+            dependencies = {},
+            error = 'native library "unused" has not been built'
+        },
     }
 
     return dir, bindings, physics, helper
@@ -183,6 +267,7 @@ function M.logicalLibrariesStageTheirUsedClosureAndRefreshChangedFiles()
     local libraries = require("nupp.tools.build.libraries")
     local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
     local dir, bindings, physics, helper = companionProject()
+
     local function stage()
         local staged, _, problem = libraries.stage(dir, "out", bindings, {"physics"}, {}, digest)
         assert(staged, problem)

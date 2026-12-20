@@ -1,0 +1,259 @@
+module matrix
+
+const f32 = require("math.geometry.f32")
+const f64 = require("math.geometry.f64")
+
+local function matrix32x3(): nil
+    const Mat = f32.Mat3
+    const Vec = f32.Vec3
+    assert(types.layoutof(f32.Mat3).size == 36)
+    local out = Mat()
+    const identity = Mat.identity()
+    Mat.identityInto(out)
+    for c = 0, 2 do
+        for r = 0, 2 do
+            const expected = c == r and 1 or 0
+            assert(identity.m[3 * c + r] == expected and out.m[3 * c + r] == expected)
+        end
+    end
+
+    const x, y, z = Vec(0, 1, 0), Vec(-1, 0, 0), Vec(0, 0, 1)
+    const basis = Mat.basis(x, y, z)
+    assert(basis.m[1] == 1 and basis.m[3] == -1)
+    Mat.basisInto(out, x, y, z)
+    assert(out.m[1] == 1 and out.m[3] == -1)
+    const transpose = Mat.transpose(basis)
+    assert(transpose.m[1] == -1 and transpose.m[3] == 1)
+    Mat.transposeInto(out, basis)
+    assert(out.m[1] == -1 and out.m[3] == 1)
+
+    const translation = Mat.translation(2, 4)
+    assert(translation.m[6] == 2 and translation.m[7] == 4)
+    Mat.translationInto(out, 2, 4)
+    assert(out.m[6] == 2 and out.m[7] == 4)
+    const scale = Mat.scale(2, 4, 1)
+    assert(scale.m[0] == 2 and scale.m[4] == 4)
+    Mat.scaleInto(out, 2, 4, 1)
+    assert(out.m[0] == 2 and out.m[4] == 4)
+    const product = Mat.mul(translation, scale)
+    assert(product.m[0] == 2 and product.m[6] == 2)
+    Mat.mulInto(out, scale, translation)
+    assert(out.m[0] == 2 and out.m[6] == 4)
+
+    const inverse = assert(Mat.tryInverse(product, 0))
+    assert(inverse.m[0] == 0.5 and inverse.m[6] == -1)
+    assert(Mat.tryInverseInto(out, product, 0))
+    assert(out.m[0] == 0.5 and out.m[6] == -1)
+    const roundTrip = Mat.mul(product, inverse)
+    for c = 0, 2 do
+        for r = 0, 2 do
+            assert(roundTrip.m[3 * c + r] == identity.m[3 * c + r])
+        end
+    end
+
+    local thin = Mat.identity()
+    thin.m[0] = math.f32.narrow(0.0001)
+    assert(Mat.tryInverse(thin, 1e-5) ~= nil)
+    assert(not Mat.tryInverseInto(out, thin, 1e-3))
+    assert(not Mat.tryInverseInto(out, Mat(), 0))
+    assert(not Mat.tryInverseInto(out, identity, -1))
+    assert(out.m[0] == 0.5 and out.m[6] == -1)
+end
+
+local function matrix32x4(): nil
+    const Mat = f32.Mat4
+    const Vec = f32.Vec3
+    assert(types.layoutof(f32.Mat4).size == 64)
+    local out = Mat()
+    const identity = Mat.identity()
+    Mat.identityInto(out)
+    for c = 0, 3 do
+        for r = 0, 3 do
+            const expected = c == r and 1 or 0
+            assert(identity.m[4 * c + r] == expected and out.m[4 * c + r] == expected)
+        end
+    end
+
+    const x, y, z = Vec(0, 1, 0), Vec(-1, 0, 0), Vec(0, 0, 1)
+    const basis = Mat.basis(x, y, z)
+    assert(basis.m[1] == 1 and basis.m[4] == -1)
+    Mat.basisInto(out, x, y, z)
+    assert(out.m[1] == 1 and out.m[4] == -1)
+    const transpose = Mat.transpose(basis)
+    assert(transpose.m[1] == -1 and transpose.m[4] == 1)
+    Mat.transposeInto(out, basis)
+    assert(out.m[1] == -1 and out.m[4] == 1)
+
+    const translation = Mat.translation(2, 4, 8)
+    assert(translation.m[12] == 2 and translation.m[13] == 4)
+    Mat.translationInto(out, 2, 4, 8)
+    assert(out.m[12] == 2 and out.m[13] == 4)
+    const scale = Mat.scale(2, 4, 8)
+    assert(scale.m[0] == 2 and scale.m[5] == 4)
+    Mat.scaleInto(out, 2, 4, 8)
+    assert(out.m[0] == 2 and out.m[5] == 4)
+    const product = Mat.mul(translation, scale)
+    assert(product.m[0] == 2 and product.m[12] == 2)
+    Mat.mulInto(out, scale, translation)
+    assert(out.m[0] == 2 and out.m[12] == 4)
+
+    const inverse = assert(Mat.tryInverse(product, 0))
+    assert(inverse.m[0] == 0.5 and inverse.m[12] == -1)
+    assert(Mat.tryInverseInto(out, product, 0))
+    assert(out.m[0] == 0.5 and out.m[12] == -1)
+    const roundTrip = Mat.mul(product, inverse)
+    for c = 0, 3 do
+        for r = 0, 3 do
+            assert(roundTrip.m[4 * c + r] == identity.m[4 * c + r])
+        end
+    end
+
+    local thin = Mat.identity()
+    thin.m[0] = math.f32.narrow(0.0001)
+    assert(Mat.tryInverse(thin, 1e-5) ~= nil)
+    assert(not Mat.tryInverseInto(out, thin, 1e-3))
+    assert(not Mat.tryInverseInto(out, Mat(), 0))
+    assert(not Mat.tryInverseInto(out, identity, -1))
+    assert(out.m[0] == 0.5 and out.m[12] == -1)
+end
+
+local function matrix32Rounding(): nil
+    const Mat = f32.Mat4
+    local a, b = Mat(), Mat()
+    a.m[0], a.m[4], a.m[8] = 16777216, 1, -16777216
+    b.m[0], b.m[1], b.m[2] = 1, 1, 1
+    const product = Mat.mul(a, b)
+    assert(product.m[0] == 0)
+end
+
+local function matrix64x3(): nil
+    const Mat = f64.Mat3
+    const Vec = f64.Vec3
+    assert(types.layoutof(f64.Mat3).size == 72)
+    local out = Mat()
+    const identity = Mat.identity()
+    Mat.identityInto(out)
+    for c = 0, 2 do
+        for r = 0, 2 do
+            const expected = c == r and 1 or 0
+            assert(identity.m[3 * c + r] == expected and out.m[3 * c + r] == expected)
+        end
+    end
+
+    const x, y, z = Vec(0, 1, 0), Vec(-1, 0, 0), Vec(0, 0, 1)
+    const basis = Mat.basis(x, y, z)
+    assert(basis.m[1] == 1 and basis.m[3] == -1)
+    Mat.basisInto(out, x, y, z)
+    assert(out.m[1] == 1 and out.m[3] == -1)
+    const transpose = Mat.transpose(basis)
+    assert(transpose.m[1] == -1 and transpose.m[3] == 1)
+    Mat.transposeInto(out, basis)
+    assert(out.m[1] == -1 and out.m[3] == 1)
+
+    const translation = Mat.translation(2, 4)
+    assert(translation.m[6] == 2 and translation.m[7] == 4)
+    Mat.translationInto(out, 2, 4)
+    assert(out.m[6] == 2 and out.m[7] == 4)
+    const scale = Mat.scale(2, 4, 1)
+    assert(scale.m[0] == 2 and scale.m[4] == 4)
+    Mat.scaleInto(out, 2, 4, 1)
+    assert(out.m[0] == 2 and out.m[4] == 4)
+    const product = Mat.mul(translation, scale)
+    assert(product.m[0] == 2 and product.m[6] == 2)
+    Mat.mulInto(out, scale, translation)
+    assert(out.m[0] == 2 and out.m[6] == 4)
+
+    const inverse = assert(Mat.tryInverse(product, 0))
+    assert(inverse.m[0] == 0.5 and inverse.m[6] == -1)
+    assert(Mat.tryInverseInto(out, product, 0))
+    assert(out.m[0] == 0.5 and out.m[6] == -1)
+    const roundTrip = Mat.mul(product, inverse)
+    for c = 0, 2 do
+        for r = 0, 2 do
+            assert(roundTrip.m[3 * c + r] == identity.m[3 * c + r])
+        end
+    end
+
+    local thin = Mat.identity()
+    thin.m[0] = 0.0001
+    assert(Mat.tryInverse(thin, 1e-5) ~= nil)
+    assert(not Mat.tryInverseInto(out, thin, 1e-3))
+    assert(not Mat.tryInverseInto(out, Mat(), 0))
+    assert(not Mat.tryInverseInto(out, identity, -1))
+    assert(out.m[0] == 0.5 and out.m[6] == -1)
+end
+
+local function matrix64x4(): nil
+    const Mat = f64.Mat4
+    const Vec = f64.Vec3
+    assert(types.layoutof(f64.Mat4).size == 128)
+    local out = Mat()
+    const identity = Mat.identity()
+    Mat.identityInto(out)
+    for c = 0, 3 do
+        for r = 0, 3 do
+            const expected = c == r and 1 or 0
+            assert(identity.m[4 * c + r] == expected and out.m[4 * c + r] == expected)
+        end
+    end
+
+    const x, y, z = Vec(0, 1, 0), Vec(-1, 0, 0), Vec(0, 0, 1)
+    const basis = Mat.basis(x, y, z)
+    assert(basis.m[1] == 1 and basis.m[4] == -1)
+    Mat.basisInto(out, x, y, z)
+    assert(out.m[1] == 1 and out.m[4] == -1)
+    const transpose = Mat.transpose(basis)
+    assert(transpose.m[1] == -1 and transpose.m[4] == 1)
+    Mat.transposeInto(out, basis)
+    assert(out.m[1] == -1 and out.m[4] == 1)
+
+    const translation = Mat.translation(2, 4, 8)
+    assert(translation.m[12] == 2 and translation.m[13] == 4)
+    Mat.translationInto(out, 2, 4, 8)
+    assert(out.m[12] == 2 and out.m[13] == 4)
+    const scale = Mat.scale(2, 4, 8)
+    assert(scale.m[0] == 2 and scale.m[5] == 4)
+    Mat.scaleInto(out, 2, 4, 8)
+    assert(out.m[0] == 2 and out.m[5] == 4)
+    const product = Mat.mul(translation, scale)
+    assert(product.m[0] == 2 and product.m[12] == 2)
+    Mat.mulInto(out, scale, translation)
+    assert(out.m[0] == 2 and out.m[12] == 4)
+
+    const inverse = assert(Mat.tryInverse(product, 0))
+    assert(inverse.m[0] == 0.5 and inverse.m[12] == -1)
+    assert(Mat.tryInverseInto(out, product, 0))
+    assert(out.m[0] == 0.5 and out.m[12] == -1)
+    const roundTrip = Mat.mul(product, inverse)
+    for c = 0, 3 do
+        for r = 0, 3 do
+            assert(roundTrip.m[4 * c + r] == identity.m[4 * c + r])
+        end
+    end
+
+    local thin = Mat.identity()
+    thin.m[0] = 0.0001
+    assert(Mat.tryInverse(thin, 1e-5) ~= nil)
+    assert(not Mat.tryInverseInto(out, thin, 1e-3))
+    assert(not Mat.tryInverseInto(out, Mat(), 0))
+    assert(not Mat.tryInverseInto(out, identity, -1))
+    assert(out.m[0] == 0.5 and out.m[12] == -1)
+end
+
+local function matrix64Rounding(): nil
+    const Mat = f64.Mat4
+    local a, b = Mat(), Mat()
+    a.m[0], a.m[4], a.m[8] = 16777216, 1, -16777216
+    b.m[0], b.m[1], b.m[2] = 1, 1, 1
+    const product = Mat.mul(a, b)
+    assert(product.m[0] == 1)
+end
+
+export function verify(): nil
+    matrix32x3()
+    matrix32x4()
+    matrix32Rounding()
+    matrix64x3()
+    matrix64x4()
+    matrix64Rounding()
+end

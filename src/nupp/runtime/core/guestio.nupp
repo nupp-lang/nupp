@@ -28,6 +28,7 @@ const guesturi = require("nupp.runtime.core.guesturi")
 const guestnet = require("nupp.runtime.core.guestnet")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const hostfiles = require("nupp.runtime.core.hostfiles")
+const storage = require("nupp.runtime.core.corestorage")
 const guesthash = require("nupp.runtime.core.guesthash")
 const servicescope = require("nupp.runtime.core.servicescope")
 
@@ -61,7 +62,7 @@ end
 -- At most `room` bytes read from descriptor `fd` as a new string, "" at
 -- the end, or the negated error number the read answered.
 local function readText(ctx: voidptr, fd: uint64, room: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(strings.READ_BUFFER, 0ULL)
     @unsafe do
         local h = heapOf(ctx)
         local builderLifetime = strings.open(h, state as strings.Builder*)
@@ -75,14 +76,14 @@ local function readText(ctx: voidptr, fd: uint64, room: uint64): uint64
         end
         local count = hostfiles.readInto(fd, native.pointer(strings.descriptor(builderLifetime).base), room)
         if count < 0 then
-            strings.release(builder)
+            strings.releaseReadBuffer(builder)
             return ints.make(h, native.word(count))
         end
         if strings.commit(builder, native.word(count)) ~= 0ULL then
             strings.release(builder)
             error("not enough memory")
         end
-        return values.TAG_OBJ | strings.finish(h, builder)
+        return values.TAG_OBJ | strings.finishRead(h, builder)
     end
 end
 
@@ -262,6 +263,11 @@ export function files(ctx: voidptr, op: uint64, a: uint64, b: uint64, c: uint64)
             local fd = hostfiles.openFile(h, s, integerOf(b))
             return ints.make(h, native.word(fd))
         elseif operation == librarylayouts.FILE_READ then
+            if not ints.isInteger(b) then
+                local target = storage.writableByteStorage(b)
+                local out = native.pointer(storage.storagebase(target))
+                return ints.make(h, native.word(hostfiles.readInto(integerOf(a), out, storage.bytelength(target))))
+            end
             return readText(ctx, integerOf(a), integerOf(b))
         elseif operation == librarylayouts.FILE_WRITE then
             -- The text's bytes from `first`, 1-based as Lua's strings count.

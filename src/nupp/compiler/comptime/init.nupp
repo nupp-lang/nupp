@@ -31,15 +31,6 @@ local getenv = hostOs and hostOs.getenv or function(): nil
     return nil
 end
 
-local record comptime
-    evaluateDirect: function(cst.Node, cst.Node?, any, any, any): (string?, T.Type?, any, any)
-    evaluate: function(cst.Node, cst.Node?, any, any, any, any?, any?): (string?, T.Type?, any, any)
-    evaluateTypeFunctionDirect: function(any, {any}, any): (any, any)
-    evaluateDeriveProviderDirect: function(any, any, any, any, string?): (any, any)
-    typeFunctionProgram: function(any, any): any
-    sealTypeFunction: function(any, any, any, any): any
-end
-
 ----------------------------------------------------------------------------
 -- Limits
 ----------------------------------------------------------------------------
@@ -72,7 +63,7 @@ end
 --- Seals the source-visible helper closure into a stable compiler-only program.
 --- Trivia and source offsets never enter the identity. Helpers are discovered from
 --- name references and ordered by name, so ordinary table allocation cannot affect it.
-function comptime.typeFunctionProgram(helper: any, helpers: any): any
+export function typeFunctionProgram(helper: any, helpers: any): any
     if helper and helper.sealedTypeFunction then
         return helper
     end
@@ -189,11 +180,11 @@ end
 
 local sealedPrograms: {[any]: any} = setmetatable({}, {__mode = "kv"})
 
-function comptime.sealTypeFunction(helper: any, helpers: any, signature: any, definition: any): any
+export function sealTypeFunction(helper: any, helpers: any, signature: any, definition: any): any
     if helper and helper.sealedTypeFunction then
         return helper
     end
-    local program = comptime.typeFunctionProgram(helper, helpers)
+    local program = typeFunctionProgram(helper, helpers)
     local cached = helper and sealedPrograms[helper]
     if cached and cached.identity == program.identity then
         local same = true
@@ -706,13 +697,13 @@ local function unsealProgram(helper, chunkPrefix, code, loadMessage, entryMessag
             or nil
         local node = parsed and #(parsed.errors or {}) == 0 and findLocalFunction(parsed.root) or nil
         if not node or not node.name or node.name.text ~= helperName then
-            return nil, nil, {code = code, message = loadMessage .. helperName,} as comptime.Failure
+            return nil, nil, {code = code, message = loadMessage .. helperName,} as Failure
         end
         parsedHelpers[helperName] = {node = node, line = descriptor.line, column = descriptor.column,}
     end
     local main = parsedHelpers[helper.main]
     if not main then
-        return nil, nil, {code = code, message = entryMessage,} as comptime.Failure
+        return nil, nil, {code = code, message = entryMessage,} as Failure
     end
 
     unsealedPrograms[helper] = {main = main.node, helpers = parsedHelpers}
@@ -732,7 +723,7 @@ local function closedEvaluatorHelper(node: any): any
         evaluatorHelpers[node] = false
         return node
     end
-    local program = comptime.sealTypeFunction(node, {}, node.comptimeSignature, node.comptimeDefinition)
+    local program = sealTypeFunction(node, {}, node.comptimeSignature, node.comptimeDefinition)
     local prepared, _, failure = unsealProgram(
         program,
         "=comptime-helper-",
@@ -825,7 +816,7 @@ local function typeOf(value)
 end
 
 --- Why an evaluation stopped, sited where the reader should look.
-type comptime.Failure = {
+export type Failure = {
     @readonly code: string,
     @readonly node: cst.Node?,
     @readonly message: string,
@@ -847,13 +838,13 @@ type comptime.Failure = {
 --- @param block its body
 --- @return the result as canonical Lua source, its type, then the failure if there was
 ---   one
-function comptime.evaluateDirect(
+export function evaluateDirect(
     node: cst.Node,
     block: cst.Node?,
     reflections: any,
     layouts: any,
     helpers: any
-): string?, T.Type?, comptime.Failure?, any
+): string?, T.Type?, Failure?, any
     local state = execute.start()
     state.reflections = reflections or {}
     state.layouts = layouts or {}
@@ -863,10 +854,10 @@ function comptime.evaluateDirect(
     local ok, err = pcall(execute.block, state, block)
     if not ok then
         if execute.isFailure(err) then
-            return nil, nil, err as comptime.Failure
+            return nil, nil, err as Failure
         end
 
-        return nil, nil, {code = "NUPP2412", node = node, message = tostring(err)} as comptime.Failure
+        return nil, nil, {code = "NUPP2412", node = node, message = tostring(err)} as Failure
     end
     if not state.returned then
         return nil, nil, {
@@ -874,7 +865,7 @@ function comptime.evaluateDirect(
             node = node,
             message = "a comptime block must return a value",
             help = "every path out of the block needs a `return`",
-        } as comptime.Failure
+        } as Failure
     end
     if materializeProviders.isOpaque(state, state.result) then
         local envelope, failure = materializeProviders.finalize(state, state.result)
@@ -884,7 +875,7 @@ function comptime.evaluateDirect(
                 node = node,
                 message = failure.message,
                 help = failure.help,
-            } as comptime.Failure
+            } as Failure
         end
 
         return nil, nil, nil, envelope
@@ -894,10 +885,10 @@ function comptime.evaluateDirect(
     ok, quoted = pcall(quoteValue, state.result, node, state)
     if not ok then
         if execute.isFailure(quoted) then
-            return nil, nil, quoted as comptime.Failure
+            return nil, nil, quoted as Failure
         end
 
-        return nil, nil, {code = "NUPP2413", node = node, message = tostring(quoted)} as comptime.Failure
+        return nil, nil, {code = "NUPP2413", node = node, message = tostring(quoted)} as Failure
     end
     if #quoted > MAX_RESULT_BYTES then
         return nil, nil, {
@@ -905,7 +896,7 @@ function comptime.evaluateDirect(
             node = node,
             message = "quoted comptime result exceeds the 524288-byte result limit",
             help = "materialize a smaller value or construct it at run time",
-        } as comptime.Failure
+        } as Failure
     end
 
     return quoted as string, typeOf(state.result), nil
@@ -920,7 +911,7 @@ end
 --- opaque evaluator handles; no checker object is reachable from user code.
 --- A checked helper, unsealed if it arrived sealed, with a fresh evaluator state
 --- that has it and its companions installed.
-type comptime.SealedCall = {
+export type SealedCall = {
     state: any,
     env: any,
     helper: any,
@@ -945,7 +936,7 @@ local function prepareSealedCall(
     loadPrefix: string,
     noEntry: string,
     noBody: string
-): comptime.SealedCall?, comptime.Failure?
+): SealedCall?, Failure?
     if helper and helper.sealedTypeFunction then
         local main, parsedHelpers, failure = unsealProgram(helper, prefix, code, loadPrefix, noEntry)
         if not main then
@@ -956,7 +947,7 @@ local function prepareSealedCall(
     local node = helper and helper.body or helper
     local name = helper and helper.name and helper.name.text or ""
     if not node or name == "" then
-        return nil, {code = code, message = noBody} as comptime.Failure
+        return nil, {code = code, message = noBody} as Failure
     end
     local state = execute.start()
     local env, libraries = buildEnvironment(state)
@@ -980,26 +971,26 @@ end
 --- @param foreign the message for an envelope from another provider
 --- @return the envelope, or nil and why
 local function finishEnvelope(
-    call: comptime.SealedCall,
+    call: SealedCall,
     values: any,
     code: string,
     provider: string,
     mustReturn: string,
     cannotFinalize: string,
     foreign: string
-): any, comptime.Failure?
+): any, Failure?
     local state, helper = call.state, call.helper
     local token = call.env[call.name]
     local ok, produced = pcall(execute.call, state, helper, token, values)
     if not ok then
         if execute.isFailure(produced) then
-            return nil, produced as comptime.Failure
+            return nil, produced as Failure
         end
-        return nil, {code = code, node = helper, message = tostring(produced)} as comptime.Failure
+        return nil, {code = code, node = helper, message = tostring(produced)} as Failure
     end
     local value = produced[1]
     if not materializeProviders.isOpaque(state, value) then
-        return nil, {code = code, node = helper, message = mustReturn} as comptime.Failure
+        return nil, {code = code, node = helper, message = mustReturn} as Failure
     end
     local envelope, finalFailure = materializeProviders.finalize(state, value)
     if not envelope then
@@ -1008,16 +999,16 @@ local function finishEnvelope(
             node = helper,
             message = finalFailure and finalFailure.message or cannotFinalize,
             help = finalFailure and finalFailure.help or nil,
-        } as comptime.Failure
+        } as Failure
     end
     if envelope.provider ~= provider then
-        return nil, {code = code, node = helper, message = foreign} as comptime.Failure
+        return nil, {code = code, node = helper, message = foreign} as Failure
     end
 
     return envelope, nil
 end
 
-function comptime.evaluateTypeFunctionDirect(helper: any, arguments: {any}, helpers: any): any, comptime.Failure?
+export function evaluateTypeFunctionDirect(helper: any, arguments: {any}, helpers: any): any, Failure?
     local call, prepareFailure = prepareSealedCall(
         helper,
         helpers,
@@ -1046,7 +1037,7 @@ function comptime.evaluateTypeFunctionDirect(helper: any, arguments: {any}, help
                     code = importFailure and importFailure.code or "NUPP2415",
                     node = helper,
                     message = importFailure and importFailure.message or "cannot import a type-function argument",
-                } as comptime.Failure
+                } as Failure
             end
             values[position] = handle
         elseif argument.kind == "function" then
@@ -1056,7 +1047,7 @@ function comptime.evaluateTypeFunctionDirect(helper: any, arguments: {any}, help
                     code = "NUPP2415",
                     node = helper,
                     message = "cannot import a const-function type-function argument",
-                } as comptime.Failure
+                } as Failure
             end
             values[position] = handle
         elseif argument.kind == "const"
@@ -1070,7 +1061,7 @@ function comptime.evaluateTypeFunctionDirect(helper: any, arguments: {any}, help
                     code = "NUPP2415",
                     node = helper,
                     message = "cannot import a const-function type-function argument",
-                } as comptime.Failure
+                } as Failure
             end
             values[position] = handle
         else
@@ -1092,13 +1083,13 @@ end
 --- Executes a checked derive provider and returns its closed recipe envelope.
 --- The immutable Info projection is transported as plain semantic data; every type
 --- edge is imported as an opaque `types` handle before provider code sees it.
-function comptime.evaluateDeriveProviderDirect(
+export function evaluateDeriveProviderDirect(
     helper: any,
     input: any,
     helpers: any,
     runtimeHelpers: any,
     providerModule: string?
-): any, comptime.Failure?
+): any, Failure?
     local call, prepareFailure = prepareSealedCall(
         helper,
         helpers,
@@ -1138,18 +1129,18 @@ function comptime.evaluateDeriveProviderDirect(
     local importFailure
     info.ownerType, importFailure = importType(input and input.ownerType, "owner")
     if importFailure then
-        return nil, importFailure as comptime.Failure
+        return nil, importFailure as Failure
     end
     info.interfaceType, importFailure = importType(input and input.interfaceType, "interface")
     if importFailure then
-        return nil, importFailure as comptime.Failure
+        return nil, importFailure as Failure
     end
     info.annotationTypes = {}
     for _, annotationType in ipairs(input and input.annotationTypes or {}) do
         local index = annotationType.index
         info.annotationTypes[index], importFailure = importType(annotationType.type, "annotation" .. tostring(index))
         if importFailure then
-            return nil, importFailure as comptime.Failure
+            return nil, importFailure as Failure
         end
     end
     info.fields = {}
@@ -1161,11 +1152,11 @@ function comptime.evaluateDeriveProviderDirect(
         end
         transported.readType, importFailure = importType(field.readType, "field" .. index .. ":read")
         if importFailure then
-            return nil, importFailure as comptime.Failure
+            return nil, importFailure as Failure
         end
         transported.writeType, importFailure = importType(field.writeType, "field" .. index .. ":write")
         if importFailure then
-            return nil, importFailure as comptime.Failure
+            return nil, importFailure as Failure
         end
         if transported.readType then
             local claims = {}
@@ -1174,7 +1165,7 @@ function comptime.evaluateDeriveProviderDirect(
                 local claimHandle
                 claimHandle, importFailure = importType(claim, "field" .. index .. ":claim" .. claimIndex)
                 if importFailure then
-                    return nil, importFailure as comptime.Failure
+                    return nil, importFailure as Failure
                 end
                 local rightEntry = state.opaque[claimHandle]
                 local rightIdentity = rightEntry
@@ -1205,7 +1196,7 @@ end
 --- checkout. Unit embedders without a compiler root retain the same bounded direct
 --- evaluator; the private worker command itself sets the child marker to prevent a
 --- recursive spawn.
-function comptime.evaluate(
+export function evaluate(
     node: cst.Node,
     block: cst.Node?,
     reflections: any,
@@ -1213,7 +1204,7 @@ function comptime.evaluate(
     helpers: any,
     host: any?,
     compilerServices: any?
-): string?, T.Type?, comptime.Failure?, any
+): string?, T.Type?, Failure?, any
     local root = getenv("NUPP_COMPILER_ROOT")
     local arguments: any = rawget(_G, "arg")
     local executable = root and root .. "/bin/nupp"
@@ -1236,7 +1227,7 @@ function comptime.evaluate(
                 node = node,
                 message = failure.message,
                 help = failure.help,
-            } as comptime.Failure
+            } as Failure
         end
         if envelope then
             return nil, nil, nil, envelope
@@ -1247,7 +1238,7 @@ function comptime.evaluate(
                 code = "NUPP2412",
                 node = node,
                 message = "the comptime worker returned an invalid literal: " .. tostring(loadErr),
-            } as comptime.Failure
+            } as Failure
         end
         local ok, value = pcall(chunk)
         if not ok then
@@ -1255,13 +1246,11 @@ function comptime.evaluate(
                 code = "NUPP2412",
                 node = node,
                 message = "the comptime worker result did not load: " .. tostring(value),
-            } as comptime.Failure
+            } as Failure
         end
 
         return quoted, typeOf(value), nil
     end
 
-    return comptime.evaluateDirect(node, block, reflections, layouts, helpers)
+    return evaluateDirect(node, block, reflections, layouts, helpers)
 end
-
-export = comptime

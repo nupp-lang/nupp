@@ -783,6 +783,28 @@ end
     assert(terminal, "the public File terminal runs at lexical scope exit")
 end
 
+-- base-passes: the compiler already follows the current debug hook.
+function M.bundledDirectoryTracksTheCurrentSourceName()
+    local bundled = require("nupp.compiler.bundled")
+    local saved = debug.getinfo
+    local source = "@/one/two.lua"
+    debug.getinfo = function()
+        return {source = source}
+    end
+    local ok, err = pcall(function()
+        testAssert.eq(bundled.moduleDir(), "/one")
+        testAssert.eq(bundled.moduleDir(), "/one")
+        source = "@C:\\two\\three.lua"
+        testAssert.eq(bundled.moduleDir(), "C:\\two")
+        source = "=embedded"
+        testAssert.eq(bundled.moduleDir(), ".")
+        source = "@/one/two.lua"
+        testAssert.eq(bundled.moduleDir(), "/one")
+    end)
+    debug.getinfo = saved
+    assert(ok, err)
+end
+
 function M.runnerResourceMapsToItsManifestSource()
     local bundled = require("nupp.compiler.bundled")
     local saved = debug.getinfo

@@ -1,0 +1,207 @@
+@!internal
+module math.geometry.internal.bounds64
+
+const vectors = require("math.geometry.internal.vector64")
+const matrices = require("math.geometry.internal.matrix64")
+
+--- Closed axis-aligned bounds with inclusive minimum and maximum corners.
+export struct Aabb2
+    min: vectors.Vec2
+    max: vectors.Vec2
+end
+
+--- The identity for expansion and merge. An empty box contains no points.
+function Aabb2.empty(): Aabb2
+    return Aabb2(vectors.Vec2(math.huge, math.huge), vectors.Vec2(-math.huge, -math.huge))
+end
+
+function Aabb2.isValid(borrows b: Aabb2): boolean
+    const low, high = b.min, b.max
+    return low.x <= high.x and low.y <= high.y
+end
+
+--- Expands an exclusive box to include a finite point.
+function Aabb2.expand(exclusive b: Aabb2, borrows point: vectors.Vec2): nil
+    local low, high = b.min, b.max
+    low.x, low.y = math.min(low.x, point.x), math.min(low.y, point.y)
+    high.x, high.y = math.max(high.x, point.x), math.max(high.y, point.y)
+end
+
+function Aabb2.expandInto(exclusive out: Aabb2, borrows b: Aabb2, borrows point: vectors.Vec2): nil
+    const low, high = b.min, b.max
+    local lower, upper = out.min, out.max
+    lower.x, lower.y = math.min(low.x, point.x), math.min(low.y, point.y)
+    upper.x, upper.y = math.max(high.x, point.x), math.max(high.y, point.y)
+end
+
+function Aabb2.mergeInto(exclusive out: Aabb2, borrows a: Aabb2, borrows b: Aabb2): nil
+    const alow, ahigh, blow, bhigh = a.min, a.max, b.min, b.max
+    local low, high = out.min, out.max
+    low.x, low.y = math.min(alow.x, blow.x), math.min(alow.y, blow.y)
+    high.x, high.y = math.max(ahigh.x, bhigh.x), math.max(ahigh.y, bhigh.y)
+end
+
+function Aabb2.merge(borrows a: Aabb2, borrows b: Aabb2): Aabb2
+    local out = Aabb2()
+    Aabb2.mergeInto(out, a, b)
+    return out
+end
+
+function Aabb2.contains(borrows b: Aabb2, borrows point: vectors.Vec2): boolean
+    const low, high = b.min, b.max
+    return low.x <= point.x and point.x <= high.x and low.y <= point.y and point.y <= high.y
+end
+
+--- Touching boxes overlap. Invalid boxes, including the empty box, do not.
+function Aabb2.overlaps(borrows a: Aabb2, borrows b: Aabb2): boolean
+    if not Aabb2.isValid(a) or not Aabb2.isValid(b) then
+        return false
+    end
+    const alow, ahigh, blow, bhigh = a.min, a.max, b.min, b.max
+
+    return alow.x <= bhigh.x and blow.x <= ahigh.x and alow.y <= bhigh.y and blow.y <= ahigh.y
+end
+
+--- Transforms the corners by an affine matrix and writes their bounds. Invalid
+--- inputs, a projective matrix, or non-finite output leave the destination unchanged.
+function Aabb2.tryTransformInto(exclusive out: Aabb2, borrows b: Aabb2, borrows transform: matrices.Mat3): boolean
+    const m = transform.m
+    if not (m[2] == 0 and m[5] == 0 and m[8] == 1) or not Aabb2.isValid(b) then
+        return false
+    end
+    const low, high = b.min, b.max
+    local result = Aabb2.empty()
+    local point = vectors.Vec2()
+    for col = 0, 1 do
+        const x = col == 0 and low.x or high.x
+        for row = 0, 1 do
+            const y = row == 0 and low.y or high.y
+            point.x, point.y = m[0] * x + m[3] * y + m[6], m[1] * x + m[4] * y + m[7]
+            if not (math.abs(point.x) < math.huge and math.abs(point.y) < math.huge) then
+                return false
+            end
+            Aabb2.expand(result, point)
+        end
+    end
+    out.min, out.max = result.min, result.max
+
+    return true
+end
+
+function Aabb2.tryTransform(borrows b: Aabb2, borrows transform: matrices.Mat3): Aabb2?
+    local out = Aabb2()
+    if not Aabb2.tryTransformInto(out, b, transform) then
+        return nil
+    end
+
+    return out
+end
+
+--- Closed axis-aligned bounds with inclusive minimum and maximum corners.
+export struct Aabb3
+    min: vectors.Vec3
+    max: vectors.Vec3
+end
+
+--- The identity for expansion and merge. An empty box contains no points.
+function Aabb3.empty(): Aabb3
+    return Aabb3(vectors.Vec3(math.huge, math.huge, math.huge), vectors.Vec3(-math.huge, -math.huge, -math.huge))
+end
+
+function Aabb3.isValid(borrows b: Aabb3): boolean
+    const low, high = b.min, b.max
+    return low.x <= high.x and low.y <= high.y and low.z <= high.z
+end
+
+--- Expands an exclusive box to include a finite point.
+function Aabb3.expand(exclusive b: Aabb3, borrows point: vectors.Vec3): nil
+    local low, high = b.min, b.max
+    low.x, low.y, low.z = math.min(low.x, point.x), math.min(low.y, point.y), math.min(low.z, point.z)
+    high.x, high.y, high.z = math.max(high.x, point.x), math.max(high.y, point.y), math.max(high.z, point.z)
+end
+
+function Aabb3.expandInto(exclusive out: Aabb3, borrows b: Aabb3, borrows point: vectors.Vec3): nil
+    const low, high = b.min, b.max
+    local lower, upper = out.min, out.max
+    lower.x, lower.y, lower.z = math.min(low.x, point.x), math.min(low.y, point.y), math.min(low.z, point.z)
+    upper.x, upper.y, upper.z = math.max(high.x, point.x), math.max(high.y, point.y), math.max(high.z, point.z)
+end
+
+function Aabb3.mergeInto(exclusive out: Aabb3, borrows a: Aabb3, borrows b: Aabb3): nil
+    const alow, ahigh, blow, bhigh = a.min, a.max, b.min, b.max
+    local low, high = out.min, out.max
+    low.x, low.y, low.z = math.min(alow.x, blow.x), math.min(alow.y, blow.y), math.min(alow.z, blow.z)
+    high.x, high.y, high.z = math.max(ahigh.x, bhigh.x), math.max(ahigh.y, bhigh.y), math.max(ahigh.z, bhigh.z)
+end
+
+function Aabb3.merge(borrows a: Aabb3, borrows b: Aabb3): Aabb3
+    local out = Aabb3()
+    Aabb3.mergeInto(out, a, b)
+    return out
+end
+
+function Aabb3.contains(borrows b: Aabb3, borrows point: vectors.Vec3): boolean
+    const low, high = b.min, b.max
+    return low.x <= point.x
+        and point.x <= high.x
+        and low.y <= point.y
+        and point.y <= high.y
+        and low.z <= point.z
+        and point.z <= high.z
+end
+
+--- Touching boxes overlap. Invalid boxes, including the empty box, do not.
+function Aabb3.overlaps(borrows a: Aabb3, borrows b: Aabb3): boolean
+    if not Aabb3.isValid(a) or not Aabb3.isValid(b) then
+        return false
+    end
+    const alow, ahigh, blow, bhigh = a.min, a.max, b.min, b.max
+
+    return alow.x <= bhigh.x
+        and blow.x <= ahigh.x
+        and alow.y <= bhigh.y
+        and blow.y <= ahigh.y
+        and alow.z <= bhigh.z
+        and blow.z <= ahigh.z
+end
+
+--- Transforms the corners by an affine matrix and writes their bounds. Invalid
+--- inputs, a projective matrix, or non-finite output leave the destination unchanged.
+function Aabb3.tryTransformInto(exclusive out: Aabb3, borrows b: Aabb3, borrows transform: matrices.Mat4): boolean
+    const m = transform.m
+    if not (m[3] == 0 and m[7] == 0 and m[11] == 0 and m[15] == 1) or not Aabb3.isValid(b) then
+        return false
+    end
+    const low, high = b.min, b.max
+    local result = Aabb3.empty()
+    local point = vectors.Vec3()
+    local corner = vectors.Vec3()
+    for col = 0, 1 do
+        const x = col == 0 and low.x or high.x
+        for row = 0, 1 do
+            const y = row == 0 and low.y or high.y
+            for layer = 0, 1 do
+                corner.x, corner.y, corner.z = x, y, layer == 0 and low.z or high.z
+                matrices.Mat4.transformPointInto(point, transform, corner)
+                if not (
+                    math.abs(point.x) < math.huge and math.abs(point.y) < math.huge and math.abs(point.z) < math.huge
+                ) then
+                    return false
+                end
+                Aabb3.expand(result, point)
+            end
+        end
+    end
+    out.min, out.max = result.min, result.max
+
+    return true
+end
+
+function Aabb3.tryTransform(borrows b: Aabb3, borrows transform: matrices.Mat4): Aabb3?
+    local out = Aabb3()
+    if not Aabb3.tryTransformInto(out, b, transform) then
+        return nil
+    end
+
+    return out
+end

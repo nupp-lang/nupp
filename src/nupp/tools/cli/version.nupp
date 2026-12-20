@@ -79,4 +79,5 @@ function Version.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Version}
+@allow("private-export-type")
+export const commandType = Version

@@ -9,12 +9,15 @@ in the build cache, not by timestamps.
 module nupp.tools.build.project
 
 const {type Stats} = require("nupp.tools.build.modules")
+const {type Inc} = require("nupp.compiler.project.incremental")
 
 local process = require("nupp.compiler.process")
 local fs = require("nupp.compiler.fs")
 local cache = require("nupp.tools.build.cache")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local manifest = require("nupp.tools.build.manifest")
+const {type Failure as ProjectFailure, type Graph as ProjectGraph} = require("nupp.tools.build.projectgraph")
+const projectgraph = require("nupp.tools.build.projectgraph")
 local tasks = require("nupp.tools.build.tasks")
 local deps = require("nupp.tools.build.deps")
 local generators = require("nupp.tools.build.generators")
@@ -24,6 +27,7 @@ local storeMod = require("nupp.compiler.project.store")
 local libraryConfig = require("nupp.compiler.project.libraries")
 local materializeObserve = require("nupp.compiler.comptime.materialize.observe")
 local progressMod = require("nupp.tools.build.progress")
+local workspaceinterfaces = require("nupp.tools.build.workspaceinterfaces")
 
 local project = {}
 
@@ -217,7 +221,23 @@ local function say(opts: {diagnostics: {any}?}?, code: string, text: string): ni
     ] = require("nupp.tools.cli.report").runDiagnostic(code, message, nil, code == "NUPP0002" and "nupp.lua" or nil)
 end
 
-local function buildOne(root: string?, opts: project.BuildOptions?): integer
+local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem: ProjectFailure?): nil
+    local diagnostics = opts.diagnostics
+    if problem ~= nil and diagnostics ~= nil then
+        diagnostics[#diagnostics + 1] = problem
+    else
+        say(opts, "NUPP0002", tostring(reason) .. "\n")
+    end
+end
+
+local buildWorkspace: function(root: string, opts: project.BuildOptions, graph: ProjectGraph<manifest.Config>): integer
+
+local function buildOne(
+    root: string?,
+    opts: project.BuildOptions?,
+    knownConfig: manifest.Config?,
+    workspace: workspaceinterfaces.Context?
+): (integer, workspaceinterfaces.Snapshot?, Inc?)
     root, opts = root or ".", (opts or {}) as project.BuildOptions
     -- Started before the manifest is read, because a build takes as long as it takes
     -- from where the caller asked for one, and a reader timing it with a wristwatch is
@@ -228,10 +248,17 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
     -- reason to stay quiet -- scripts read this output -- is already answered by
     -- writing nothing unless the stream is a terminal.
     local report = progressMod.new(opts.progress)
-    local config, loadErr = project.loadManifest(root)
-    if not config then
-        say(opts, "NUPP0002", tostring(loadErr) .. "\n");
-        return 1
+    local config = knownConfig
+    if config == nil then
+        local loaded, loadErr, problem, graph = project.loadManifest(root)
+        if loaded == nil then
+            sayManifest(opts, loadErr, problem)
+            return 1
+        end
+        if graph ~= nil then
+            return buildWorkspace(root, opts, graph)
+        end
+        config = loaded
     end
     local target, targetErr = targetConfig(config, opts.target)
     if not target then
@@ -495,7 +522,7 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
         target = target.layoutTarget,
         outDir = outDir,
         dependencies = dependencies,
-        packaged = not opts.checkOnly,
+        packaged = not opts.checkOnly or workspace ~= nil and workspace.link == true,
         standalone = target.standalone,
     }).bindings
     newState.configHash = contentDigest(stable(config))
@@ -511,7 +538,7 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
     newState.generators = generated
     local testBuild = require("nupp.tools.build.testbuild")
     local testInput: string? = nil
-    if opts.testBuild and not checkOnly and not selectedPlatform and opts.paths == nil then
+    if opts.testBuild and not checkOnly and workspace == nil and not selectedPlatform and opts.paths == nil then
         report:at("test-build:lookup")
         testInput = testBuild.input(root, outDir, config, target, newState, contentDigest)
         local previous = testBuild.located(oldState.testBuild, root)
@@ -592,7 +619,8 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
         nil,
         nil,
         session,
-        opts.deny
+        opts.deny,
+        workspace
     )
     -- Everything from here writes to the same stream the step line is on, so it comes
     -- off the screen once rather than before each of a dozen messages.
@@ -614,7 +642,7 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
             opts.produced.outputs = cache.jsonArray({})
             opts.produced.timing = report:timing()
         end
-        return 0
+        return 0, result.workspace, session.inc
     end
     for output in pairs(result.outputs) do
         newState.outputs[output] = true
@@ -640,7 +668,12 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
             output,
             session.inc,
             contentDigest,
-            {without = without, targetName = target.name or opts.target or "default", modules = newState.modules}
+            {
+                without = without,
+                targetName = target.name or opts.target or "default",
+                modules = newState.modules,
+                workspace = workspace,
+            }
         )
         if not ok and type(outputs) == "table" and (outputs as any).builtinRefusals ~= nil then
             -- A builtin the target goes without, reached: one diagnostic for
@@ -791,6 +824,65 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
     return 0
 end
 
+buildWorkspace = function(root: string, opts: project.BuildOptions, graph: ProjectGraph<manifest.Config>): integer
+    local exported: {[string]: workspaceinterfaces.Snapshot} = {}
+    local reached: {[string]: workspaceinterfaces.Owners} = {}
+    local producers: {[string]: Inc} = {}
+    local compiled, reused = 0, 0
+    for _, member in ipairs(graph.order) do
+        local label = member.config.name or fs.basename(member.root)
+        local context, conflict = workspaceinterfaces.plan(
+            member.root,
+            label,
+            member.dependencies,
+            exported,
+            reached,
+            member.root ~= graph.root
+        )
+        if context == nil then
+            local problem = assert(conflict)
+            sayManifest(opts, projectgraph.format(problem), problem)
+            return 1
+        end
+        local request: project.BuildOptions = opts
+        if context.publish then
+            context.link = not opts.checkOnly
+            request = {
+                checkOnly = true,
+                diagnostics = opts.diagnostics,
+                progress = opts.progress,
+                deny = opts.deny,
+                produced = opts.produced and {} or nil,
+            }
+        elseif not opts.checkOnly then
+            context.producers = producers
+        end
+        local status, snapshot, inc = buildOne(context.publish and member.root or root, request, member.config, context)
+        if status ~= 0 then
+            return status
+        end
+        if snapshot ~= nil then
+            exported[member.root] = snapshot
+            local owners = context.owners
+            for name, entry in pairs(snapshot) do
+                owners[name] = {module = entry, root = member.root, label = label}
+                producers[name] = assert(inc)
+            end
+            reached[member.root] = owners
+        end
+        local timing = request.produced and request.produced.timing or nil
+        if timing ~= nil then
+            compiled = compiled + timing.compiledModules
+            reused = reused + timing.reusedModules
+            if not context.publish then
+                timing.compiledModules, timing.reusedModules = compiled, reused
+            end
+        end
+    end
+
+    return 0
+end
+
 --- Removes the `previous` outputs of a target that `outputs` no longer has,
 --- except those under `retainedPrefix`. On Windows, differently cased paths
 --- name one file, so retiring a case alias keeps an output the target still
@@ -816,11 +908,11 @@ end
 function project.build(root: string?, opts: project.BuildOptions?): integer
     root, opts = root or ".", (opts or {}) as project.BuildOptions
     if opts.platform ~= "all" then
-        return buildOne(root, opts)
+        return (buildOne(root, opts))
     end
-    local config, loadErr = project.loadManifest(root)
+    local config, loadErr, problem = project.loadManifest(root)
     if not config then
-        say(opts, "NUPP0002", tostring(loadErr) .. "\n")
+        sayManifest(opts, loadErr, problem)
         return 1
     end
     local target, targetErr = targetConfig(config, opts.target)
@@ -884,9 +976,9 @@ end
 function project.test(root: string?, args: {string}?, opts: project.TestOptions?): (integer, string?)
     root = root or "."
     local asked: project.TestOptions = opts or {}
-    local config, err = project.loadManifest(root)
+    local config, err, problem = project.loadManifest(root)
     if not config then
-        say(asked, "NUPP0002", tostring(err) .. "\n")
+        sayManifest(asked, err, problem)
         return 1, "manifest"
     end
     local test = manifest.testConfig(config)

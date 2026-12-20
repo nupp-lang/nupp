@@ -1589,23 +1589,18 @@ local function oracle(lua, fixture)
     return bits
 end
 
--- Code bytes by the words they encode: programs alike share an entry.
-local codes = {}
+-- Share repeated code only while a selection still holds the words.
+local codes = setmetatable({}, {__mode = "k"})
 
 local function bundleOf(selected, scratch)
+    local bundle = require("nupp.core.transportbundle")
     local code = codes[selected.words]
     if code == nil then
-        local words = {}
-        for index, word in ipairs(selected.words) do
-            words[index] = u32(word)
-        end
-        code = table.concat(words)
+        code = bundle.wordBytes(selected.words)
         codes[selected.words] = code
     end
-    local data = fromHex(selected.dataHex)
+    local data = selected.data
     assert(#data == selected.dataBytes, "data extent")
-
-    local bundle = require("nupp.core.transportbundle")
 
     return bundle.encode("aarch64", selected.entry, code, data, scratch, 1), #code, data
 end
@@ -2407,7 +2402,7 @@ local function main()
             check(selected.caseName == name and selected.mode == mode, label .. " identity")
             -- The binary chunks it loads, where it reads them.
             for _, chunk in ipairs(selected.chunks or {}) do
-                write(OUT .. "/temp/" .. chunk.name .. ".chunk", fromHex(chunk.hex))
+                write(OUT .. "/temp/" .. chunk.name .. ".chunk", chunk.bytes)
             end
             for _, source in ipairs(SOURCES[name] or {}) do
                 sourceChunk(source)

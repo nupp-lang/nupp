@@ -209,4 +209,5 @@ function Duplicates.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Duplicates}
+@allow("private-export-type")
+export const commandType = Duplicates

@@ -1,6 +1,5 @@
 # Remaining direct module export inventory
 
-
 Entries marked remaining are ordinary namespaces or descriptors that still need
 a binding audit before conversion. Retained entries rely on the existing module
 value's identity or behavior. Keep this list in lockstep with source when
@@ -28,18 +27,9 @@ converting a module.
 - `src/nupp/compiler/check/init.nupp` — remaining.
 - `src/nupp/compiler/check/receiverintrinsics.nupp` — remaining.
 - `src/nupp/compiler/check/surfaces.nupp` — remaining.
-- `src/nupp/compiler/cinterop/cabi.nupp` — remaining.
 - `src/nupp/compiler/cinterop/cdecl.nupp` — retained, true alias. C header importers use the same model table extended with declaration operations. Protected by `cdecltest.declarationFunctionsExtendTheModelTableInPlace`.
 - `src/nupp/compiler/cinterop/model.nupp` — retained, mutable value. `nupp.compiler.cinterop.cdecl` installs its declaration operations into this exact table. Protected by `cdecltest.declarationFunctionsExtendTheModelTableInPlace`.
-- `src/nupp/compiler/comptime/init.nupp` — remaining.
 - `src/nupp/compiler/comptime/materialize/codec.nupp` — remaining.
-- `src/nupp/compiler/comptime/materialize/derive.nupp` — remaining.
-- `src/nupp/compiler/comptime/materialize/fieldcodec.nupp` — remaining.
-- `src/nupp/compiler/comptime/materialize/ir.nupp` — remaining.
-- `src/nupp/compiler/comptime/materialize/observe.nupp` — remaining.
-- `src/nupp/compiler/comptime/materialize/providers.nupp` — remaining.
-- `src/nupp/compiler/comptime/materialize/typeprovider.nupp` — remaining.
-- `src/nupp/compiler/comptime/worker.nupp` — remaining.
 - `src/nupp/compiler/constructors.nupp` — remaining.
 - `src/nupp/compiler/hash.nupp` — remaining.
 - `src/nupp/compiler/hostservices.nupp` — remaining.
@@ -51,7 +41,6 @@ converting a module.
 - `src/nupp/compiler/project/fingerprint.nupp` — remaining.
 - `src/nupp/compiler/project/preludecache.nupp` — remaining.
 - `src/nupp/compiler/project/projectconfig.nupp` — remaining.
-- `src/nupp/compiler/reflection.nupp` — remaining.
 - `src/nupp/compiler/runtime/extensions.nupp` — remaining.
 - `src/nupp/compiler/s0/allocate.nupp` — remaining.
 - `src/nupp/compiler/s0/allocationcheck.nupp` — remaining.
@@ -70,7 +59,6 @@ converting a module.
 - `src/nupp/compiler/syntax/docsyntax.nupp` — remaining.
 - `src/nupp/compiler/syntax/filedirectives.nupp` — remaining.
 - `src/nupp/compiler/syntax/lexer.nupp` — remaining.
-- `src/nupp/compiler/targetlayout.nupp` — remaining.
 - `src/nupp/compiler/targetprofile.nupp` — remaining.
 - `src/nupp/compiler/types/associated.nupp` — remaining.
 - `src/nupp/compiler/types/generics.nupp` — remaining.
@@ -78,7 +66,6 @@ converting a module.
 - `src/nupp/compiler/types/members.nupp` — remaining.
 - `src/nupp/compiler/types/predicate.nupp` — remaining.
 - `src/nupp/compiler/types/relations.nupp` — remaining.
-- `src/nupp/compiler/types/typeblueprint.nupp` — remaining.
 - `src/nupp/compiler/workerchannel.nupp` — remaining.
 - `src/nupp/derive.nupp` — remaining.
 - `src/nupp/digest/internal/streaming.nupp` — remaining.
@@ -150,35 +137,6 @@ converting a module.
 - `src/nupp/tools/build/project.nupp` — remaining.
 - `src/nupp/tools/build/tasks.nupp` — remaining.
 - `src/nupp/tools/build/testbuild.nupp` — remaining.
-- `src/nupp/tools/cli/ast.nupp` — remaining.
-- `src/nupp/tools/cli/bc.nupp` — remaining.
-- `src/nupp/tools/cli/bench.nupp` — remaining.
-- `src/nupp/tools/cli/build.nupp` — remaining.
-- `src/nupp/tools/cli/check.nupp` — remaining.
-- `src/nupp/tools/cli/clean.nupp` — remaining.
-- `src/nupp/tools/cli/compile.nupp` — remaining.
-- `src/nupp/tools/cli/completionscommand.nupp` — remaining.
-- `src/nupp/tools/cli/doc.nupp` — remaining.
-- `src/nupp/tools/cli/duplicates.nupp` — remaining.
-- `src/nupp/tools/cli/error.nupp` — remaining.
-- `src/nupp/tools/cli/explain.nupp` — remaining.
-- `src/nupp/tools/cli/exportc.nupp` — remaining.
-- `src/nupp/tools/cli/fixpoint.nupp` — remaining.
-- `src/nupp/tools/cli/fmt.nupp` — remaining.
-- `src/nupp/tools/cli/importc.nupp` — remaining.
-- `src/nupp/tools/cli/init.nupp` — remaining.
-- `src/nupp/tools/cli/initcommand.nupp` — remaining.
-- `src/nupp/tools/cli/lints.nupp` — remaining.
-- `src/nupp/tools/cli/lsp.nupp` — remaining.
-- `src/nupp/tools/cli/migrate.nupp` — remaining.
-- `src/nupp/tools/cli/ownershipaudit.nupp` — remaining.
-- `src/nupp/tools/cli/reference.nupp` — remaining.
-- `src/nupp/tools/cli/report.nupp` — remaining.
-- `src/nupp/tools/cli/run.nupp` — remaining.
-- `src/nupp/tools/cli/task.nupp` — remaining.
-- `src/nupp/tools/cli/test.nupp` — remaining.
-- `src/nupp/tools/cli/version.nupp` — remaining.
-- `src/nupp/tools/cli/watch.nupp` — remaining.
 - `src/nupp/tools/doc/annotationapi.nupp` — remaining.
 - `src/nupp/tools/doc/annotationprose.nupp` — remaining.
 - `src/nupp/tools/doc/assets.nupp` — remaining.

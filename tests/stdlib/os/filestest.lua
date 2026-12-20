@@ -626,6 +626,29 @@ function M.aBufferWritesIntoAFileFromItsOwnStorage()
     )
 end
 
+-- base-passes: pins the file lease contract across the bulk-copy fallback.
+function M.fileReadLeasesCommitPartialProgressAndPreserveBytesOnFailure()
+    local files = ready()
+    local nativeFiles = require("nupp.runtime.provider.nativefiles")
+    assert(files.mkdir(inRoot("lease")))
+    local path = inRoot("lease/input.bin")
+    assert(writeFile(path, "abc"))
+    local input = assert(nativeFiles.open(path, "r"))
+    local output = buffers.Buffer.create("prefix")
+    test.eq(input:readinto(output:reserve(12)), 3)
+    test.eq(output:tostring(), "prefixabc")
+    test.eq(input:readinto(output:reserve(12)), 0)
+    input:close()
+
+    local writeOnly = assert(nativeFiles.open(path, "w"))
+    local written, failure = writeOnly:readinto(output:reserve(12))
+    test.eq(written, nil)
+    assert(type(failure) == "string" and #failure > 0, tostring(failure))
+    test.eq(output:tostring(), "prefixabc")
+    writeOnly:close()
+    output:close()
+end
+
 -- Every line a line reader answers, and the reason it stopped.
 local function readLines(lines)
     local seen = {}

@@ -333,6 +333,20 @@ export function iswritable(object: uint64): boolean
     end
 end
 
+-- A synchronous host read borrows this range only for the duration of the call.
+export function writableByteStorage(value: uint64): uint64
+    if not isstorage(value) then
+        error("nupp: a host read needs writable byte storage")
+    end
+    local object = value & values.PAYLOAD
+    local count = bytelength(object)
+    if elementkind(object) ~= UINT8 or not iswritable(object) or not readable(object, 0ULL, count) then
+        error("nupp: a host read needs writable byte storage")
+    end
+
+    return object
+end
+
 -- COPY alone may rebase the read capability immediately preceding this same
 -- owner's admission. Start preserves initialized bytes even when it relocates.
 -- This neither refreshes the source nor lends it to another destination.

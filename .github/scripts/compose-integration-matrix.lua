@@ -19,7 +19,7 @@
 local composer = {}
 
 -- What a platform's lanes leave to the legs that run a group by name.
-local GROUPED = "external-corpus,measurement,native-runtime,awaits-core"
+local GROUPED = "external-corpus,measurement,tier-up,native-runtime,awaits-core"
 -- The fast checks already require canonical formatting for the whole tree.
 if os.getenv("SELECTED_FAST_CHECKS") == "true" then
     GROUPED = GROUPED .. ",tree-format"
@@ -231,21 +231,26 @@ composer.platforms = {
         },
     },
     {
-        key = "windows",
-        variable = "SELECTED_WINDOWS",
-        name = "Windows x64",
-        target = "x86_64-pc-windows-gnu",
-        -- The longest leg deadline, for the legs a suite-only change deals.
+        key = "windows-arm64",
+        variable = "SELECTED_WINDOWS_ARM64",
+        name = "Windows ARM64",
+        target = "aarch64-pc-windows-gnullvm",
+        -- The default deadline for the legs a suite-only change deals.
         timeout = 65,
-        -- The native core waits on the object's unwind and stack-walking
-        -- behavior here, and these legs wait on an ARM64 Windows toolchain,
-        -- seed and C libraries to move to ARM64 runners (#134).
         legs = {
             -- A single Windows LSP suite can occupy a shell worker for 17 minutes.
             -- Deal its independent cases into the existing case jobs.
             deadline(30, lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2, false, WINDOWS_SHELL_CASES)),
             deadline(65, caseLeg("shell cases", WINDOWS_SHELL_CASES, 7)),
-            deadline(50, pr({kind = "gates", title = "native gates"})),
+            -- The two Win64 tier cases under emulation can take about an hour
+            -- on top of native preparation and the cold x64 bridge build.
+            deadline(
+                100,
+                pr({
+                    kind = "gates",
+                    title = "native gates"
+                })
+            ),
             pr({
                 kind = "lane",
                 title = "native preflight",
@@ -379,7 +384,7 @@ composer.SLICE_LEGS = 16
 
 --- A platform's legs when a change touches only suite files, or nil when it
 --- must run every lane. A reached suite in a group the lanes leave to their
---- own legs (the external corpus, measurements, the native runtime, the
+--- own legs (the external corpus, measurements, tier-up, the native runtime,
 --- worker channels, Windows' preflight) runs every lane. Otherwise the
 --- platform runs its native gates; every shard of each lane that deals a
 --- reached suite by case, since those suites are too long for one leg
@@ -474,7 +479,7 @@ if invokedDirectly then
     local builds = {
         linux = selected.linux or os.getenv("SELECTED_LINUX_COMPILER") == "true",
         macos = selected.macos or os.getenv("SELECTED_MACOS_SMOKE") == "true",
-        windows = selected.windows or os.getenv("SELECTED_WINDOWS_COMPILER") == "true",
+        ["windows-arm64"] = selected["windows-arm64"] or os.getenv("SELECTED_WINDOWS_ARM64_COMPILER") == "true",
     }
 
     local suites = {}
@@ -488,7 +493,7 @@ if invokedDirectly then
     for _, platform in ipairs(composer.platforms) do
         local legs = {}
         if selected[platform.key] then
-            local subset = platform.key == "windows" and os.getenv("NUPP_CI_WINDOWS_PR") == "true"
+            local subset = platform.key == "windows-arm64" and os.getenv("NUPP_CI_WINDOWS_PR") == "true"
             legs = #suites > 0 and composer.changedSuites(platform, suites, groups)
                 or composer.compose(
                     platform,

@@ -22,15 +22,24 @@ local function plain(value: any): nil
     need(type(value) == "table" and getmetatable(value) == nil, "plain semantic table required")
 end
 
+-- Only the fixed field lists below index this table. An input key is
+-- looked up as a whole, so it cannot match part of a name or two names.
+local fieldSets: {[string]: {[string]: boolean}} = {}
+
 local function fields(value: any, allowed: string): nil
     plain(value)
+    local names = fieldSets[allowed]
+    if not names then
+        names = {}
+        for name in allowed:gmatch("%S+") do
+            names[name] = true
+        end
+        fieldSets[allowed] = names
+    end
     for key in pairs(value) do
-        need(
-            type(key) == "string"
-            and key:match("^[A-Za-z_][A-Za-z0-9_]*$")
-            and (" " .. allowed .. " "):find(" " .. key .. " ", 1, true),
-            "unknown semantic field " .. tostring(key)
-        )
+        if type(key) ~= "string" or not names[key] then
+            need(false, "unknown semantic field " .. tostring(key))
+        end
     end
 end
 

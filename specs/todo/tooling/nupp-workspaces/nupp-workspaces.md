@@ -417,7 +417,7 @@ graph TD
     still walked as before.
   - This repository's root build and check source sets are unchanged,
     or the PR lists each file that leaves them and why.
-- [ ] `workspaces-model` Build the workspace project model (**PHASE**)
+- [x] `workspaces-model` Build the workspace project model (**PHASE**)
   - [x] `workspaces-design` Record the workspace design decisions
     - A `design.md` beside this spec resolves D1 to D6, including the D3
       interface artifact and its cache key, the D2 visibility rule, and the
@@ -428,9 +428,9 @@ graph TD
     - It describes how the new keys ship under the pinned-image rule in R9.
     - Each example under Design direction is either confirmed or rewritten to
       match the decision, including real codes in place of `NUPPxxxx`.
-  - [ ] `workspaces-foundations` Build the project model (**PARALLEL**)
-    - [ ] `workspaces-project-graph` Resolve project dependencies
-      - [ ] `workspaces-project-deps` Add `kind = "project"` dependencies
+  - [x] `workspaces-foundations` Build the project model (**PARALLEL**)
+    - [x] `workspaces-project-graph` Resolve project dependencies
+      - [x] `workspaces-project-deps` Add `kind = "project"` dependencies
         - Door: one-way: the manifest dependency kind `kind = "project"`
           and the codes `NUPP0007` and `NUPP0008` are public surface that
           smithy-nupp's manifests and tooling will rely on, and no existing
@@ -447,14 +447,14 @@ graph TD
           `test.dependencies`, `test.helpers` or `kind = "project"` while
           `STAGE0_IMAGE_TAG` predates the release that adds them, and its
           message names the tag the pin must reach.
-      - [ ] `workspaces-interface-check` Check dependents against the interface
-        - [ ] `workspaces-interface-store` Store dependency interfaces
+      - [x] `workspaces-interface-check` Check dependents against the interface
+        - [x] `workspaces-interface-store` Store dependency interfaces
           - Checking `a` checks `b` and `c` once each. The `b` and `c`
             sources are not compiled as `a`'s modules, and a second run with
             no edits rechecks nothing.
           - An edit to a private function body in `c` does not recheck `a`.
             An edit to an exported signature in `c` does.
-        - [ ] `workspaces-visibility` Enforce import visibility across projects
+        - [x] `workspaces-visibility` Enforce import visibility across projects
           - Door: one-way: the import visibility rule and the code
             `NUPP2103` decide which imports compile, and smithy-nupp's
             manifests will rely on them; no existing rule or code covers it.
@@ -462,7 +462,7 @@ graph TD
             as the design specifies.
           - A module name defined in both `a` and `c` reports both paths and
             both project names.
-    - [ ] `workspaces-discovery` Find the project from any subdirectory
+    - [x] `workspaces-discovery` Find the project from any subdirectory
       - Door: one-way: `--root DIR` is a new flag on every project command,
         and the nearest-manifest rule changes which root each command picks;
         smithy-nupp's scripts will call commands from member directories,

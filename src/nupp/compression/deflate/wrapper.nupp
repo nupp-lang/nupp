@@ -1,0 +1,194 @@
+@!internal
+
+-- Incremental zlib (RFC 1950) and gzip (RFC 1952) framing around RFC 1951.
+module nupp.compression.deflate.wrapper
+
+const MOD_ADLER = 65521
+const CRC_MASK = 0xffffffff
+const CRC_POLYNOMIAL = 0xedb88320
+const EXTRA = 4
+const NAME = 8
+const COMMENT = 16
+const HEADER_CRC = 2
+const GZIP_FIXED_BYTES = 10
+
+local crcEntries: {integer} = {}
+for n = 0, 255 do
+    local value = n
+    for _ = 1, 8 do
+        value = (value >> 1) ~ (value & 1 ~= 0 and CRC_POLYNOMIAL or 0)
+    end
+    crcEntries[n + 1] = value
+end
+
+local function crcByte(crc: integer, byte: integer): integer
+    return crcEntries[((crc ~ byte) & 255) + 1] ~ (crc >> 8)
+end
+
+export record Frame
+    @readonly format: string
+    window: integer = 32768
+    headerDone: boolean = false
+    trailerDone: boolean = false
+    @private phase: string = "fixed"
+    @private position: integer = 0
+    @private flags: integer = 0
+    @private remaining: integer = 0
+    @private headerCrc: integer = 0xffffffff
+    @private crc: integer = 0xffffffff
+    @private low: integer = 1
+    @private high: integer = 0
+    @private total: integer = 0
+    @private word: integer = 0
+    @private frameBytes: integer = 0
+    @private firstHeaderByte: integer = 0
+
+    @private nextExtension: function(self: Frame): nil
+    @private gzipHeader: function(self: Frame, byte: integer): boolean
+    @private zlibHeader: function(self: Frame, byte: integer): boolean
+
+    function header(self, byte: integer): boolean
+        if self.format == "gzip" then
+            return self:gzipHeader(byte)
+        end
+        return self:zlibHeader(byte)
+    end
+
+    function output(self, byte: integer): nil
+        if self.format == "gzip" then
+            self.crc = crcByte(self.crc, byte)
+            self.total = (self.total + 1) & CRC_MASK
+        elseif self.format == "zlib" then
+            self.low = (self.low + byte) % MOD_ADLER
+            self.high = (self.high + self.low) % MOD_ADLER
+        end
+    end
+
+    function trailer(self, byte: integer): boolean
+        if self.format == "zlib" then
+            self.word = (self.word << 8) | byte
+        else
+            self.word = self.word | (byte << (self.frameBytes * 8))
+        end
+        self.frameBytes = self.frameBytes + 1
+        if self.frameBytes ~= 4 then
+            return true
+        end
+        if self.format == "zlib" then
+            self.trailerDone = self.word == ((self.high << 16) | self.low)
+            return self.trailerDone
+        elseif self.phase == "size" then
+            self.trailerDone = self.word == self.total
+            return self.trailerDone
+        elseif self.word ~= (self.crc ~ CRC_MASK) then
+            return false
+        end
+        self.word, self.frameBytes, self.phase = 0, 0, "size"
+
+        return true
+    end
+end
+
+function Frame.nextExtension(self: Frame): nil
+    if self.flags & EXTRA ~= 0 then
+        self.phase = "extraLow"
+        self.flags = self.flags & ~EXTRA
+    elseif self.flags & NAME ~= 0 then
+        self.phase = "text"
+        self.flags = self.flags & ~NAME
+    elseif self.flags & COMMENT ~= 0 then
+        self.phase = "text"
+        self.flags = self.flags & ~COMMENT
+    elseif self.flags & HEADER_CRC ~= 0 then
+        self.phase = "crcLow"
+        self.flags = self.flags & ~HEADER_CRC
+    else
+        self.phase = "body"
+        self.headerDone = true
+    end
+end
+
+function Frame.gzipHeader(self: Frame, byte: integer): boolean
+    local phase = self.phase
+    if phase ~= "crcLow" and phase ~= "crcHigh" then
+        self.headerCrc = crcByte(self.headerCrc, byte)
+    end
+
+    return switch phase do
+        case "fixed" -> do
+            self.position = self.position + 1
+            local at = self.position
+            local valid = switch at do
+                case 2 -> self.firstHeaderByte == 31 and byte == 139
+                case 3 -> byte == 8
+                case 4 -> byte & 224 == 0
+                else -> true
+            end
+            if not valid then
+                return false
+            end
+            if at == 1 then
+                self.firstHeaderByte = byte
+            elseif at == 4 then
+                self.flags = byte
+            elseif at == GZIP_FIXED_BYTES then
+                self:nextExtension()
+            end
+            return true
+        end
+        case "extraLow" -> do
+            self.phase, self.remaining = "extraHigh", byte
+            return true
+        end
+        case "extraHigh" -> do
+            self.remaining = self.remaining | (byte << 8)
+            if self.remaining == 0 then
+                self:nextExtension()
+            else
+                self.phase = "extra"
+            end
+            return true
+        end
+        case "extra" -> do
+            self.remaining = self.remaining - 1
+            if self.remaining == 0 then
+                self:nextExtension()
+            end
+            return true
+        end
+        case "text" -> do
+            if byte == 0 then
+                self:nextExtension()
+            end
+            return true
+        end
+        case "crcLow" -> do
+            self.phase, self.remaining = "crcHigh", byte
+            return true
+        end
+        else -> do
+            local valid = (self.remaining | (byte << 8)) == ((self.headerCrc ~ CRC_MASK) & 65535)
+            if valid then
+                self:nextExtension()
+            end
+            return valid
+        end
+    end
+end
+
+function Frame.zlibHeader(self: Frame, byte: integer): boolean
+    if self.position == 0 then
+        self.position, self.firstHeaderByte = 1, byte
+        return true
+    end
+    local method = self.firstHeaderByte
+    self.headerDone = method & 15 == 8 and method >> 4 <= 7 and byte & 32 == 0 and ((method << 8) | byte) % 31 == 0
+    self.window = 1 << ((method >> 4) + 8)
+
+    return self.headerDone
+end
+
+export function create(format: string): Frame
+    local raw = format == "deflate-raw"
+    return Frame(format = format, headerDone = raw, trailerDone = raw)
+end
