@@ -288,7 +288,7 @@ local rules = {
     {"^%.github/workflows/minimal%.yml$", {"automation"}},
     {"^%.github/workflows/lens%-gate%.yml$", {"automation"}},
     {"^%.github/workflows/spec%-status%.yml$", {"automation"}},
-    {"^%.github/scripts/test%-lens%-gate%.py$", {"automation"}},
+    {"^%.github/scripts/test%-lens%-gate%.lua$", {"automation"}},
 
     -- A scheduled job of its own (compile cache verify mode), which no pull
     -- request runs and nothing in the compiler matrix reads.
@@ -305,7 +305,7 @@ local rules = {
             [".github/workflows/minimal.yml"] = true,
             [".github/workflows/lens-gate.yml"] = true,
             [".github/workflows/spec-status.yml"] = true,
-            [".github/scripts/test-lens-gate.py"] = true,
+            [".github/scripts/test-lens-gate.lua"] = true,
             [".github/scripts/wgpu-conformance.lua"] = true,
             [".github/scripts/test-wgpu-conformance.py"] = true
         }
