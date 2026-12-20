@@ -102,13 +102,14 @@ function report(path, capacity) {
     ...result, parentMs, parentWakeups: parentWindow.wakeups, runnableDelayMs,
     managedMemory: memory, transportBytes: transportBytes(path),
   };
-  if (result.scenario === "cancel") {
+  const canceled = result.scenario === "cancel";
+  if (canceled) {
     if (!Number.isFinite(cancellation.queued) || !Number.isFinite(cancellation.running)) {
       throw new Error(`${path}: missing cancellation result`);
     }
-    return { ...sample, jobsPerSecond: (result.count - 2) / result.elapsedMs * 1000, cancellationMs: cancellation };
+    sample.cancellationMs = cancellation;
   }
-  if (jobs.length !== result.count) throw new Error(`${path}: incomplete job records`);
+  if (jobs.length !== result.count - (canceled ? 2 : 0)) throw new Error(`${path}: incomplete job records`);
 
   const queueDelay = jobs.map(job => job.entered - job.submitted);
   const observationDelay = jobs.map(job => job.observed - job.finished);

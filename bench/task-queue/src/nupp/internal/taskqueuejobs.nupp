@@ -17,6 +17,8 @@ export function cpu(id: integer, iterations: integer): Timing
     return Timing(id = id, entered = entered, finished = os.monotonic(), checksum = checksum)
 end
 
-export function hold(milliseconds: number): nil
+export function hold(id: integer, milliseconds: number): Timing
+    const entered = os.monotonic()
     coroutine.sleep(milliseconds)
+    return Timing(id = id, entered = entered, finished = os.monotonic(), checksum = 0)
 end

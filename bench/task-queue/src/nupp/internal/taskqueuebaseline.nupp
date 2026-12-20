@@ -136,21 +136,22 @@ local function requestScopes(): nil
     parentActivity(scope)
 end
 
-local function holdSlot(): nil
+local function holdSlot(id: integer): nil
     local scope = coroutine.scope()
-    const worker = scope:work(HOLD_MS, jobs.hold)
+    const submitted = os.monotonic()
+    const worker = scope:work(id, HOLD_MS, jobs.hold)
     submittedJobs = submittedJobs + 1
-    worker:await()
+    observe(worker:await(), id, 1, submitted)
 end
 
 local function stopWorkers(): nil
     local scope = coroutine.scope(nil, nil, true)
-    const first = scope:work(HOLD_MS, jobs.hold)
-    for _ = 2, count - 1 do
-        scope:spawn(holdSlot)
+    const first = scope:work(1, HOLD_MS, jobs.hold)
+    for id = 2, count - 1 do
+        scope:spawn(id, holdSlot)
     end
     waitForSubmissions(count - 2)
-    const last = scope:work(HOLD_MS, jobs.hold)
+    const last = scope:work(count, HOLD_MS, jobs.hold)
     assert(first:status() == "running", "first worker must occupy a slot")
     assert(last:status() == "queued", "last worker must wait for a slot; increase the job count")
     assert(last:cancel("queue benchmark"))

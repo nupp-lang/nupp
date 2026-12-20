@@ -29,6 +29,8 @@ observation times using the same monotonic clock. The report includes
 per-tenant delay, throughput, and idle worker-slot time while submitted work
 awaits body entry. The idle-slot figure includes worker startup and teardown.
 The body utilization figure measures occupied slots during the sample.
+The cancellation scenario reports slot occupancy for the workers that returned
+their timestamps. Its cancellation figures come from the two canceled handles.
 The fixture also times a runnable parent task and reads managed memory after
 collection before and after the workload.
 Compiler startup and printing the samples are outside the timer.
