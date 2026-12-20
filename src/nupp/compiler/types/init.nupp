@@ -420,6 +420,12 @@ export record GenericAlias
     paramDefaults: {any}
 end
 
+--- A projection equality required by a generic function.
+export type TypeEquality = {
+    left: Type,
+    right: Type
+}
+
 --- A function.
 export record Func
     id: string = ""
@@ -488,6 +494,9 @@ export record Func
     typeParams: {TypeVar}?
 
     typeBounds: {Type}?
+
+    --- Projection equalities checked after substituting the inferred arguments.
+    equalities: {TypeEquality}?
 
     --- The 1-based parameter its result borrows from. The result stays valid only while
     --- that argument does, so the argument cannot move, be dropped, or be consumed
@@ -3112,7 +3121,8 @@ export function func(
     comptimeOnly: boolean?,
     explicitPreserves: {[integer]: boolean}?,
     sendable: boolean?,
-    borrowsResult: integer?
+    borrowsResult: integer?,
+    equalities: {TypeEquality}?
 ): Type
     -- A single declared result of `never` is a promise the call never comes back, the
     -- same promise `noreturn` records; deriving it here means a signature only has to
@@ -3264,6 +3274,14 @@ export function func(
     if comptimeOnly then
         key = key .. "|comptime"
     end
+    if equalities ~= nil and #equalities > 0 then
+        local terms: {string} = {}
+        for index, equality in ipairs(equalities) do
+            const left, right = equality.left.id, equality.right.id
+            terms[index] = tostring(#left) .. ":" .. left .. tostring(#right) .. ":" .. right
+        end
+        key = key .. "|where(" .. table.concat(terms, ",") .. ")"
+    end
     local unlabeledId = key
     -- After `unlabeledId`, so that sendable and local-only readings of one function
     -- still merge into a single callable rather than an uncallable union of contracts.
@@ -3307,6 +3325,7 @@ export function func(
             predicate = predicate,
             typeParams = typeParams,
             typeBounds = typeBounds,
+            equalities = equalities,
             borrowsParam = borrowsParam,
             borrowsSelf = borrowsSelf,
             borrowsParams = borrowsParams,
@@ -3367,6 +3386,7 @@ local FUNC_FIELDS: {
     "explicitPreserves",
     "sendable",
     "borrowsResult",
+    "equalities",
 }
 
 --- The same names as a set, for refusing a misspelled override.
@@ -3406,7 +3426,7 @@ end
 function constructors.funcWith(fn: Func, overrides: {[string]: any}): Type
     for name in pairs(overrides) do
         if not FUNC_FIELD_SET[name] then
-            error("types.funcWith: a function has no field " .. tostring(name))
+            error("funcWith: a function has no field " .. tostring(name))
         end
     end
 
@@ -3439,7 +3459,8 @@ function constructors.funcWith(fn: Func, overrides: {[string]: any}): Type
         pick(overrides, "comptimeOnly", fn.comptimeOnly),
         pick(overrides, "explicitPreserves", fn.explicitPreserves),
         pick(overrides, "sendable", fn.sendable),
-        pick(overrides, "borrowsResult", fn.borrowsResult)
+        pick(overrides, "borrowsResult", fn.borrowsResult),
+        pick(overrides, "equalities", fn.equalities)
     )
 end
 
@@ -4378,7 +4399,19 @@ function constructors.tostring(t: Type): string
         -- differ only in whether another state can reconstruct the value.
         local sendable = t.sendable and "sendable " or ""
 
-        return sendable .. "function" .. generic .. "(" .. table.concat(ps, ", ") .. ")" .. protocol .. ret
+        local constraints = ""
+        if t.equalities ~= nil and #t.equalities > 0 then
+            local terms: {string} = {}
+            for index, equality in ipairs(t.equalities) do
+                terms[index] = tostring(equality.left) .. " == " .. tostring(equality.right)
+            end
+            constraints = " where " .. table.concat(terms, ", ")
+        end
+
+        return sendable .. "function" .. generic .. "(" .. table.concat(
+            ps,
+            ", "
+        ) .. ")" .. protocol .. ret .. constraints
     elseif tag == "protocolThread" then
         return "thread<" .. tostringPack(
             t.startPack

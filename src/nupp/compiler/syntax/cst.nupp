@@ -1627,6 +1627,9 @@ export record Funcbody is Hints
 
     resumePack: Node?
 
+    --- Equalities assumed by the function body and checked at every call.
+    equalities: FunctionEqualities?
+
     --- The block.
     body: Node?
 
@@ -1666,6 +1669,26 @@ export record CaptureClause is Hints
 
     --- The captured names in source order.
     names: {lexer.Token}
+end
+
+--- The `where` clause of a function signature.
+export record FunctionEqualities is Hints
+    {Node | lexer.Token}
+
+    kind: 'functionEqualities'
+
+    equalities: {TypeEquality}
+end
+
+--- Two types equated in a function signature.
+export record TypeEquality is Hints
+    {Node | lexer.Token}
+
+    kind: 'typeEquality'
+
+    left: Node?
+
+    right: Node?
 end
 
 ----------------------------------------------------------------------------
@@ -2522,6 +2545,9 @@ export record Tfunc is Hints
 
     resumePack: Node?
 
+    --- Equalities assumed by the function body and checked at every call.
+    equalities: FunctionEqualities?
+
     --- Sources retained by the callable value rather than by one of its results.
     captureBorrows: Node?
 end
@@ -2746,6 +2772,8 @@ export type Node = Chunk
     | Param
     | Funcbody
     | CaptureClause
+    | FunctionEqualities
+    | TypeEquality
     | NameExpr
     | NumberLit
     | StringLit

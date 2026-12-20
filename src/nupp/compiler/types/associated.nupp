@@ -16,6 +16,7 @@ module nupp.compiler.types.associated
 
 local T = require("nupp.compiler.types")
 local generics = require("nupp.compiler.types.generics")
+local equalities = require("nupp.compiler.types.equalities")
 
 local type Type = T.Type
 
@@ -308,6 +309,23 @@ lookupInto = function(head: Type, name: string): Lookup
     result.bound = intersectBounds(result.requirements, head)
 
     return settle(result, head)
+end
+
+--- The bounds shared by equal projections under the current function's clause.
+export function effectiveBound(projection: T.Projection): Type?
+    const peers = equalities.projectionsOf(projection)
+    if peers == nil then
+        return lookup(projection.of, projection.name).bound
+    end
+    local bounds: {Type} = {}
+    for _, peer in ipairs(peers) do
+        const bound = lookup(peer.of, peer.name).bound
+        if bound ~= nil then
+            bounds[#bounds + 1] = bound
+        end
+    end
+
+    return #bounds > 0 and T.intersection(bounds) or nil
 end
 
 --- Every associated name a declaration is owed an answer for, deduplicated.
