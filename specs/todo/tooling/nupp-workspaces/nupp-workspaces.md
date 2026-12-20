@@ -445,9 +445,8 @@ graph TD
         - A repository test fails when the root `nupp.lua` or any manifest
           the stage-zero image or `nupp fixpoint` reads uses `workspace`,
           `test.dependencies`, `test.helpers` or `kind = "project"` while
-          the native core seed pinned in `scripts/toolchain.pins` predates
-          support for them. Its message directs the reader to the native seed
-          pin and preserves the seed compiler's diagnostic.
+          `STAGE0_IMAGE_TAG` predates the release that adds them, and its
+          message names the tag the pin must reach.
       - [ ] `workspaces-interface-check` Check dependents against the interface
         - [x] `workspaces-interface-store` Store dependency interfaces
           - Checking `a` checks `b` and `c` once each. The `b` and `c`
