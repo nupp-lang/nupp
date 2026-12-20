@@ -421,6 +421,7 @@ export record Scope
     _deadline: number?
     _observer: any
     _inspectTimes: boolean?
+    _observationms: integer?
     _inspect: (function(Scope, ScopeSnapshot, integer): nil)?
 
     -- Structured-task integration already guards the whole admission/handoff.

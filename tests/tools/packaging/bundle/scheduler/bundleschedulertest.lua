@@ -172,12 +172,39 @@ export function nested(shards: integer): integer
 end
 ]],
         [
+            "src/nupp/internal/progressjobs.nupp"
+        ] = [[
+module nupp.internal.progressjobs
+
+const {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
+
+export function collect(takes incoming: Receiver<boolean>, takes outgoing: Sender<boolean>): integer
+    local commands = incoming
+    local ready = outgoing
+    @nosuspend do
+        coroutine.report(phase = "collecting", completed = 0, total = 2, unit = "items")
+    end
+    ready:send(true)
+    const kind, go = commands:receive()
+    assert(kind == "value" and go)
+    coroutine.checkpoint(completed = 1)
+    coroutine.report(completed = 2)
+    return 2
+end
+
+export function fail(): nil
+    coroutine.report(phase = "checking", completed = 1, total = 3)
+    error("progress worker failed", 0)
+end
+]],
+        [
             "src/nupp/internal/workerapp.nupp"
         ] = [[
 module nupp.internal.workerapp
 
 const capture = require("capture")
 const jobs = require("jobs")
+const progressJobs = require("nupp.internal.progressjobs")
 const tasks = require("coroutine")
 const sharedbytes = bytes.SharedBytes
 
@@ -192,6 +219,45 @@ do
     assert(reporter:await() == "ready")
     const report = reporter:inspect().report
     assert(report ~= nil and report.percentage == 50)
+end
+
+-- The first report crosses the worker boundary before its result exists.
+-- Later updates are coalesced at this cadence and the final value is flushed.
+do
+    local scope = tasks.scope(observationms = 3600000)
+    local go, incoming = scope:channel<boolean>(1, 64)
+    local signal, ready = scope:channel<boolean>(1, 64)
+    const worker = scope:work(incoming, signal, progressJobs.collect)
+    const kind, started = ready:receive()
+    assert(kind == "value" and started)
+    const startedTask = worker:inspect()
+    const early = startedTask.report
+    assert(early ~= nil and early.phase == "collecting" and early.completed == 0)
+    assert(early.total == 2 and early.unit == "items" and early.percentage == 0)
+    go:send(true)
+    assert(worker:await() == 2)
+    const latest = worker:inspect()
+    assert(latest.status == "done" and latest.id == startedTask.id)
+    const completed = latest.report
+    assert(completed ~= nil and completed.completed == 2 and completed.percentage == 100)
+    assert(early.completed == 0)
+end
+
+-- A failure releases the bridge worker even if nobody observed its report
+-- while it ran. The existing task handle still owns its final snapshot.
+do
+    const ok, problem = pcall(function(): nil
+        local scope = tasks.scope()
+        const failed = scope:work(progressJobs.fail)
+        const completed = pcall(function(): nil
+            failed:await()
+        end)
+        assert(not completed)
+        const latest = failed:inspect()
+        const report = latest.report
+        assert(latest.status == "failed" and report ~= nil and report.completed == 1)
+    end)
+    assert(not ok and tostring(problem):find("progress worker failed", 1, true) ~= nil)
 end
 
 -- A dedicated worker answers, fails, and starts while pooled children hold

@@ -38,6 +38,7 @@ local cancellation = require("nupp.suspension.cancellation")
 local support = require("nupp.workers.internal.support")
 local taskcalls = require("nupp.runtime.taskcalls")
 local inspection = require("nupp.workers.inspection")
+local progress = require("nupp.workers.progress")
 
 -- A dedicated worker runs its entry under this driver.
 @allow("unused-binding")
@@ -56,9 +57,17 @@ local function final(state: string): boolean
     return state == "done" or state == "failed" or state == "cancelled"
 end
 
+local function observeProgress(task: any, captured: number?): nil
+    const latest, sequence = lanes.readProgress(task.id, task.progressSequence or 0, captured)
+    if latest ~= nil then
+        task.report, task.progressSequence = latest, sequence
+    end
+end
+
 -- Takes `task`'s outcome from its ended worker: its results, its failure,
 -- or, asked to stop, the cancellation it was asked with.
 local function finish(task: any): nil
+    observeProgress(task, inspection.now())
     local outcome = lanes.finish(task.id, channels.MESSAGE)
     if task.link ~= nil then
         channels.closeScope(task.link.scope)
@@ -175,7 +184,10 @@ function Task.status(self: any): string
 end
 
 local function describe(task: any, captured: number?): inspection.TaskSnapshot
-    return inspection.snapshot(
+    if not final(task.state) then
+        observeProgress(task, captured)
+    end
+    const view = inspection.snapshot(
         task,
         "worker task",
         task.state,
@@ -184,6 +196,9 @@ local function describe(task: any, captured: number?): inspection.TaskSnapshot
         task.times,
         captured
     )
+    view.report = progress.copy(task.report)
+
+    return view
 end
 
 function Task.inspect(self: any): inspection.TaskSnapshot
@@ -271,6 +286,10 @@ end
 -- Has `task` run on worker `id`, which is live from here.
 local function begin(task: any, id: integer): nil
     task.id = id
+    const observationms = task.owner._observationms
+    if observationms ~= nil then
+        lanes.configureProgress(id, observationms)
+    end
     task.state = lanes.status(id) == lanes.RUNNING and "running" or "queued"
     if task.state == "running" and task.times ~= nil then
         inspection.start(task.times)

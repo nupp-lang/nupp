@@ -978,12 +978,15 @@ end
 local ScopeMethods: any = {}
 local ScopeMT: any = {__index = ScopeMethods}
 
-local function open(limit: integer?, timeoutms: number?, inspect: boolean?): any
+local function open(limit: integer?, timeoutms: number?, inspect: boolean?, observationms: integer?): any
     if limit ~= nil and (limit < 1 or limit == math.huge or limit ~= math.floor(limit)) then
         error("nupp: a task scope limit must be a positive integer", 2)
     end
     if timeoutms ~= nil and (timeoutms ~= timeoutms or timeoutms < 0 or timeoutms == math.huge) then
         error("nupp: a task scope timeout must be a finite non-negative number", 2)
+    end
+    if observationms ~= nil and observationms < 0 then
+        error("nupp: a task scope observation interval must be nonnegative", 2)
     end
     local owner = current()
     local deadline: number? = nil
@@ -1001,6 +1004,7 @@ local function open(limit: integer?, timeoutms: number?, inspect: boolean?): any
             children = {},
             openStack = opened,
             inspectTimes = inspect == true or (inspect == nil and outer ~= nil and outer.inspectTimes == true),
+            observationms = observationms or (outer ~= nil and outer.observationms or nil),
             live = 0,
             lent = 0,
             -- Worker tasks the scope's worker scope has not settled, which
@@ -1195,6 +1199,7 @@ local function workerScopeOf(scope: any): any
         scope.workerScope = workersProvider().openscope(scope.deadline, observer)
         scope.workerScope._channelOwner = scope
         scope.workerScope._inspectTimes = scope.inspectTimes
+        scope.workerScope._observationms = scope.observationms
     end
 
     return scope.workerScope
@@ -1750,6 +1755,12 @@ local methods: any = {
 -- The task surface
 ----------------------------------------------------------------------------
 
+local workerReport: (@nosuspend function(string?, number?, number?, string?): nil)? = nil
+
+export function reportWorker(sink: (@nosuspend function(string?, number?, number?, string?): nil)?): nil
+    workerReport = sink
+end
+
 local updateReport: @nosuspend function(
     any,
     string?,
@@ -1771,6 +1782,8 @@ local report: @nosuspend function(
     const record = current()
     if record ~= nil then
         updateReport(record, phase, completed, total, unit)
+    elseif workerReport ~= nil then
+        workerReport(phase, completed, total, unit)
     end
 end
 
@@ -1782,6 +1795,9 @@ local function checkpoint(phase: string?, completed: number?, total: number?, un
     end
     local record = current()
     if record == nil then
+        if workerReport ~= nil and (phase ~= nil or completed ~= nil or total ~= nil or unit ~= nil) then
+            workerReport(phase, completed, total, unit)
+        end
         -- The main thread's stack lets what is runnable now run once.
         if nativeTimers.hasPending() then
             suspension.poll()
