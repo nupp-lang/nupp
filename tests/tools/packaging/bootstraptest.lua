@@ -469,7 +469,35 @@ function M.coreCompilerGenerationsAreSharedBySources()
     end
 
     local ok, problem = pcall(function()
+        -- A library next to both inputs contributes once as a compiler
+        -- library and once with its runtime path. Keep existing store keys.
+        local library = "library\0contents"
+        local notice = "notice\n"
+        plant("lib/shared.so", library)
+        plant("notices/test license.txt", notice)
         cli("a", ("install '%s' '%s/seed.bundle'"):format(runtime, dir))
+        local digest = require("nupp.compiler.hash").sha256
+        local key = digest(
+            table.concat(
+                {
+                    digest(assert(readFile(runtime))),
+                    digest("NUPPCORE seed"),
+                    digest(library),
+                    "sidecar lib/shared.so",
+                    digest(library),
+                    "sidecar notices/test license.txt",
+                    digest(notice),
+                    "source ",
+                    "builder ",
+                    "",
+                },
+                "\n"
+            )
+        )
+        local base = dir .. "/a/.nupp/core-cli/"
+        assert(readFile(base .. "current") == key .. "\n", "the installed generation key changed")
+        assert(readFile(base .. key .. "/notices/test license.txt") == notice, "the notice was not staged")
+
         local output, builtOK = cli("a", "build")
         assert(builtOK, output)
         assert(builds() == 1, ("expected one build for checkout a, got %d\n%s"):format(builds(), output))
