@@ -108,3 +108,13 @@ and the vertex frame produced
 `6957656539ec4ec7f1deee62c3010a66c24cf9ba6a58f7665deddc333439f62b`.
 The native test checks the rendered content without requiring the same hash
 on every adapter.
+
+## Check the JavaScript decoder
+
+The Node test compares the metadata, every command record, and the assets
+in both captured packets against the source fixtures. It also checks
+truncated data, malformed commands, and unsupported versions.
+
+```sh
+node --test packet.test.mjs
+```
