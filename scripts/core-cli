@@ -67,9 +67,11 @@ die() {
 if command -v shasum >/dev/null 2>&1; then
     digest_stdin() { shasum -a 256 | cut -d' ' -f1; }
     digest_files() { xargs -0 shasum -a 256; }
+    digest_paths() { shasum -a 256 -- "$@"; }
 else
     digest_stdin() { sha256sum | cut -d' ' -f1; }
     digest_files() { xargs -0 sha256sum; }
+    digest_paths() { sha256sum -- "$@"; }
 fi
 
 # The digest of the sources a core compiler is built from, as they are now:
@@ -103,6 +105,27 @@ selected() {
     printf '%s\n' "$CLI/$generation"
 }
 
+# One checksum process reads the whole package. Keep the original record
+# order, including libraries named a second time as runtime sidecars.
+generation_records() {
+    paths=$(digest_paths "$@") || return 1
+    for file do
+        IFS=' ' read -r sum rest || return 1
+        # GNU tools prefix a backslash when escaping a file name.
+        sum=${sum#\\}
+        case "$sum" in *[!0-9a-f]*) return 1 ;; esac
+        [ "${#sum}" -eq 64 ] || return 1
+        if [ "$plain" -gt 0 ]; then
+            plain=$((plain - 1))
+        else
+            printf 'sidecar %s\n' "${file#"$runtime_dir"/}"
+        fi
+        printf '%s\n' "$sum"
+    done <<EOF
+$paths
+EOF
+}
+
 # Installs RUNTIME and COMPILER as a generation and selects it, with the
 # libraries the compiler loads relative to itself (`lib` beside it). SOURCE and
 # BUILDER say what it was built from; a pair installed by hand says neither.
@@ -122,22 +145,20 @@ install_pair() (
         || die "$runtime is not the core's C bridge"
     [ "$(head -c 8 "$compiler")" = NUPPCORE ] || die "$compiler is not a core compiler"
     mkdir -p "$CLI" || return 1
-    key=$({
-        digest_stdin < "$runtime"
-        digest_stdin < "$compiler"
-        if [ -d "$libraries" ]; then
-            for library in "$libraries"/*; do
-                [ -f "$library" ] && digest_stdin < "$library"
-            done
-        fi
-        for file in "$runtime_dir"/catalog-facts "$runtime_dir"/lib/*.dylib "$runtime_dir"/lib/*.so "$runtime_dir"/lib/*.so.* "$runtime_dir"/*.dll "$runtime_dir"/notices/*.txt; do
-            if [ -f "$file" ]; then
-                printf 'sidecar %s\n' "${file#"$runtime_dir"/}"
-                digest_stdin < "$file"
-            fi
+    set -- "$runtime" "$compiler"
+    if [ -d "$libraries" ]; then
+        for library in "$libraries"/*; do
+            [ ! -f "$library" ] || set -- "$@" "$library"
         done
-        printf 'source %s\nbuilder %s\n' "$source" "$builder"
-    } | digest_stdin)
+    fi
+    plain=$#
+    for file in "$runtime_dir"/catalog-facts "$runtime_dir"/lib/*.dylib "$runtime_dir"/lib/*.so "$runtime_dir"/lib/*.so.* "$runtime_dir"/*.dll "$runtime_dir"/notices/*.txt; do
+        [ ! -f "$file" ] || set -- "$@" "$file"
+    done
+    records=$(generation_records "$@") || return 1
+    key=$(printf '%s\nsource %s\nbuilder %s\n' "$records" "$source" "$builder" | digest_stdin)
+    [ "${#key}" -eq 64 ] || return 1
+    shift "$plain"
     destination="$CLI/$key"
     if [ "$(cat "$destination/format" 2>/dev/null)" != "$FORMAT" ]; then
         staged="$CLI/.install.$$"
@@ -148,8 +169,7 @@ install_pair() (
         if [ -d "$libraries" ]; then
             cp -RP "$libraries" "$staged/lib" || return 1
         fi
-        for file in "$runtime_dir"/catalog-facts "$runtime_dir"/lib/*.dylib "$runtime_dir"/lib/*.so "$runtime_dir"/lib/*.so.* "$runtime_dir"/*.dll "$runtime_dir"/notices/*.txt; do
-            [ -f "$file" ] || continue
+        for file do
             relative=${file#"$runtime_dir"/}
             case "$relative" in */*) mkdir -p "$staged/${relative%/*}" || return 1 ;; esac
             cp -P "$file" "$staged/$relative" || return 1
