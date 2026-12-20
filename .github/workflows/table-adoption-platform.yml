@@ -53,7 +53,10 @@ jobs:
           set -euo pipefail
           test "$(sh scripts/stage0-runtime --host)" = "$TARGET"
           mkdir -p table-acceptance
-          package=$(sh scripts/core-cli current)
+          sh scripts/core-cli current
+          generation=$(cat .nupp/core-cli/current)
+          package=".nupp/core-cli/$generation"
+          test -s "$package/source"
           runtime="$package/runtime"
           if test "$RUNNER_OS" = Windows; then runtime="$runtime.exe"; fi
           file "$runtime" | tee table-acceptance/runtime-arch.txt
