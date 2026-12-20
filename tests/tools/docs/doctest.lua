@@ -2048,6 +2048,48 @@ end
 -- parameter in source. It is still a method at the call site, and the documentation
 -- signature should show that surface rather than make `worker.send(...)` look like the
 -- intended spelling.
+function M.directlyExportedRecordsKeepOutOfLineMethodDocumentation()
+    local module = assert(
+        doc.extract(
+            [[
+module job
+export record Worker
+    stop: function(exclusive self: Worker): nil
+    @private retire: function(exclusive self: Worker): nil
+end
+
+--- Stops it.
+--- @raises string when already stopped
+function Worker.stop(exclusive self: Worker): nil
+end
+
+--- Private implementation.
+function Worker.retire(exclusive self: Worker): nil
+end
+
+local Internal = {}
+
+--- Private table.
+function Internal.start(): nil
+end
+]],
+            "src/job.nupp",
+            "job"
+        )
+    )
+    assert(#module.items == 1)
+    local worker = module.items[1]
+    assert(worker.name == "Worker")
+    local methods = {}
+    for _, member in ipairs(worker.members) do
+        methods[member.name] = member
+    end
+    assert(not methods.retire)
+    local stop = assert(methods.stop)
+    assert(stop.text == "Stops it.", "missing out-of-line method text")
+    assert(#stop.raises == 1)
+end
+
 function M.explicitSelfReceiversUseMethodSyntaxInSignatures()
     local module = assert(
         doc.extract(

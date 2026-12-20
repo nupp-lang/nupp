@@ -1924,12 +1924,10 @@ local function foldMethods(
             -- An out-of-line implementation cannot republish a private field.
         elseif not owner and ownerPath and declaredTypes[ownerPath] then
             -- Its type is private, so it is too: the reader has no way to hold one.
-        elseif callable and unreachableOwner(item.name, moduleName, moduleLocal, publishedTables) then
-            -- Attached to a table the module never hands out, so there is no spelling
-            -- a reader could use to reach it.
         elseif owner then
-            local name = item.name:match("([^.:]+)$") or item.name
-            local declared = memberNamed(owner, name)
+            -- A directly exported record owns its methods even when the
+            -- implementation names the record without a module qualifier.
+            local declared = memberNamed(owner, memberName)
             if declared then
                 if declared.text == "" then
                     declared.text = item.doc.text
@@ -1941,10 +1939,10 @@ local function foldMethods(
                 owner.members[
                     #owner.members + 1
                 ] = Member(
-                    name = name,
+                    name = memberName,
                     type = item.signature,
                     text = item.doc.text,
-                    path = owner.path .. "." .. name,
+                    path = owner.path .. "." .. memberName,
                     params = item.params,
                     returns = item.returns,
                     forms = item.forms,
@@ -1957,7 +1955,7 @@ local function foldMethods(
                     comptimeKind = item.comptimeKind
                 )
             end
-        else
+        elseif not callable or not unreachableOwner(item.name, moduleName, moduleLocal, publishedTables) then
             kept[#kept + 1] = item
         end
     end
