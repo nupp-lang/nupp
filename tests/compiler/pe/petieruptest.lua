@@ -42,6 +42,13 @@ local background = require("nupp.compiler.pe.background")
 local tierup = require("nupp.compiler.pe.tierup")
 local M = {}
 
+function M.guestWordsKeepAllFourBytesInLittleEndianOrder()
+    local words = {0, 0x89abcdef, 0x1020304, 0x89abcdef, -1}
+    local expected = "\0\0\0\0\239\205\171\137\4\3\2\1\239\205\171\137\255\255\255\255"
+    test.eq(writer.wordBytes(words), expected)
+    test.eq(writer.wordBytes({}), "")
+end
+
 function M.theGuestPrefixUsesTheMeasuredCallExtent()
     local link = require("nupp.core.link")
     local arm = require("nupp.compiler.s0.arm64")
@@ -262,16 +269,6 @@ local function height(code, functions, seen)
     return extent
 end
 
--- `words`, each four little-endian bytes.
-local function wordBytes(words)
-    local parts = {}
-    for index, word in ipairs(words) do
-        parts[index] = string.char(word & 255, (word >> 8) & 255, (word >> 16) & 255, (word >> 24) & 255)
-    end
-
-    return table.concat(parts)
-end
-
 local function readWord(bytes, first)
     local word = 0
     for at = first + 7, first, -1 do
@@ -284,7 +281,7 @@ end
 local function guestBundle(source, output, outputs)
     local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
 
-    return transport.encode("aarch64", output.entry, wordBytes(output.words), packed.bytes, SCRATCH, outputs)
+    return transport.encode("aarch64", output.entry, writer.wordBytes(output.words), packed.bytes, SCRATCH, outputs)
 end
 
 -- The program at `fixture`, a path under the checkout without its `.nupp`,
