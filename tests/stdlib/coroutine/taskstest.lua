@@ -150,6 +150,64 @@ function M.inspectionReportsLentSlotsAndCancelledHandles()
     end)
 end
 
+function M.reportsProgressWithoutSettlingTheTask()
+    local ok, problem = coroutine.resume(
+        coroutine.create(function()
+            tasks.report("ignored outside a task", -1)
+        end)
+    )
+    assert(ok, problem)
+
+    scoped({inspect = true}, function(scope)
+        local first
+        local job
+        job = scope:spawn(function()
+            tasks.report("indexing", 0, 0, "files")
+            first = job:inspect()
+            testAssert.eq(first.report.phase, "indexing")
+            testAssert.eq(first.report.total, 0)
+            testAssert.eq(first.report.percentage, nil)
+
+            tasks.checkpoint(nil, 2, 4)
+            local halfway = job:inspect().report
+            testAssert.eq(halfway.completed, 2)
+            testAssert.eq(halfway.percentage, 50)
+            testAssert.eq(halfway.unit, "files")
+            raises(function()
+                tasks.report(nil, 5)
+            end)
+            raises(function()
+                tasks.report(nil, 0 / 0)
+            end)
+            raises(function()
+                tasks.report(nil, 1, math.huge)
+            end)
+            testAssert.eq(job:inspect().report.completed, 2)
+
+            tasks.report(nil, 4)
+            local complete = job:inspect()
+            testAssert.eq(complete.report.percentage, 100)
+            testAssert.eq(complete.status, "running")
+
+            tasks.report("compacting")
+            local nextPhase = job:inspect().report
+            testAssert.eq(nextPhase.phase, "compacting")
+            testAssert.eq(nextPhase.completed, nil)
+            testAssert.eq(nextPhase.total, nil)
+            testAssert.eq(nextPhase.percentage, nil)
+
+            return "ready"
+        end)
+        testAssert.eq(job:await(), "ready")
+        local final = job:inspect()
+        testAssert.eq(final.report.phase, "compacting")
+        testAssert.eq(final.status, "done")
+        testAssert.eq(first.report.total, 0)
+        testAssert.eq(first.status, "running")
+        testAssert.eq(#scope:inspect().active, 0)
+    end)
+end
+
 function M.aBlockCarriesResultsThroughItsLocals()
     local one, two
     scoped(nil, function(scope)

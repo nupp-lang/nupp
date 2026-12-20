@@ -2,6 +2,7 @@
 module nupp.workers.inspection
 
 local clock = require("nupp.runtime.timeprovider").provider
+local {type Report} = require("nupp.workers.progress")
 
 export type Status = "queued" | "running" | "done" | "failed" | "cancelled"
 
@@ -21,6 +22,7 @@ export type TaskSnapshot = {
     scope: integer?,
     status: Status,
     wait: Wait?,
+    report: Report?,
     enqueued: number?,
     started: number?,
     settled: number?,

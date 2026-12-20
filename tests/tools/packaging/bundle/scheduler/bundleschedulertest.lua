@@ -181,6 +181,19 @@ const jobs = require("jobs")
 const tasks = require("coroutine")
 const sharedbytes = bytes.SharedBytes
 
+do
+    local scope = tasks.scope()
+    const reporter = scope:spawn(|| -> do
+        @nosuspend do
+            tasks.report(phase = "reading", completed = 2, total = 4)
+        end
+        return "ready"
+    end)
+    assert(reporter:await() == "ready")
+    const report = reporter:inspect().report
+    assert(report ~= nil and report.percentage == 50)
+end
+
 -- A dedicated worker answers, fails, and starts while pooled children hold
 -- threads. The VM gives each worker a thread of its own, up to 64, so the
 -- pooled children here leave the dedicated one at least the last of them.

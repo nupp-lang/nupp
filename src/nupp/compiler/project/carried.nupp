@@ -73,6 +73,7 @@ export const implementations: {
     ["bytes._representation"] = "/bytes/_representation.nupp",
     ["nupp.workers.contracts"] = "/nupp/workers/contracts.nupp",
     ["nupp.workers.inspection"] = "/nupp/workers/inspection.nupp",
+    ["nupp.workers.progress"] = "/nupp/workers/progress.nupp",
     ["nupp.workers.internal.support"] = "/nupp/workers/internal/support.nupp",
     ["nupp.workers.internal.channeltypes"] = "/nupp/workers/internal/channeltypes.nupp",
     ["nupp.workers.internal.valuecodec"] = "/nupp/workers/internal/valuecodec.nupp",
