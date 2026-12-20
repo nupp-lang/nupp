@@ -875,7 +875,7 @@ native registration and the lending rule are built in the device track
 needs only `cdef` FFI and does not wait on GG-1. GG-4 builds the `io.gpu`
 consumer of D-1. D-2 is reflected in GG-3's signatures.
 
-The [todo spec](../../../todo/graphics/graphics-surface/graphics-surface.md#tasks)
+The [graphics plan](../../../done/graphics/graphics-surface/graphics-surface.md#tasks)
 holds the tasks for GG-1. The
 [device track](../../../todo/graphics/device-track.md#tasks) spec holds the
 tasks for DS-1 and DS-2, and no GG-1 task waits on a device task. GG-2

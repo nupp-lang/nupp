@@ -10,7 +10,7 @@ and surface lifetime for `io.gpu`. The [device design](../../../design/graphics/
 and [window design](../../../design/graphics/graphics-surface/window-design.md) describe the window, input, gamepad
 and audio modules, which are built on SDL3. Only the GPU design's GG-1 milestone
 has tasks here. The device track's tasks are in the
-[device track](../device-track.md) spec.
+[device track](../../../todo/graphics/device-track.md) spec.
 
 <!-- task-graph -->
 ```mermaid
@@ -46,7 +46,7 @@ packet. Direct calls on native are the optional second lowering that the
 measurements must justify.
 
 The device track of the device design (DS-1 to DS-7) has its tasks in the
-[device track](../device-track.md#tasks) spec. GG-1 is an
+[device track](../../../todo/graphics/device-track.md#tasks) spec. GG-1 is an
 offscreen measurement that needs no window, so no task here waits on a
 device task, and no device task waits on `graphics-transport-decision`.
 The Tecs migration needs the device track before GG-7.
