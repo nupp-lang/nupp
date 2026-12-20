@@ -15,6 +15,7 @@ local fs = require("nupp.compiler.fs")
 local cache = require("nupp.tools.build.cache")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local manifest = require("nupp.tools.build.manifest")
+const {type Failure as ProjectFailure} = require("nupp.tools.build.projectgraph")
 local tasks = require("nupp.tools.build.tasks")
 local deps = require("nupp.tools.build.deps")
 local generators = require("nupp.tools.build.generators")
@@ -217,6 +218,15 @@ local function say(opts: {diagnostics: {any}?}?, code: string, text: string): ni
     ] = require("nupp.tools.cli.report").runDiagnostic(code, message, nil, code == "NUPP0002" and "nupp.lua" or nil)
 end
 
+local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem: ProjectFailure?): nil
+    local diagnostics = opts.diagnostics
+    if problem ~= nil and diagnostics ~= nil then
+        diagnostics[#diagnostics + 1] = problem
+    else
+        say(opts, "NUPP0002", tostring(reason) .. "\n")
+    end
+end
+
 local function buildOne(root: string?, opts: project.BuildOptions?): integer
     root, opts = root or ".", (opts or {}) as project.BuildOptions
     -- Started before the manifest is read, because a build takes as long as it takes
@@ -228,9 +238,9 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
     -- reason to stay quiet -- scripts read this output -- is already answered by
     -- writing nothing unless the stream is a terminal.
     local report = progressMod.new(opts.progress)
-    local config, loadErr = project.loadManifest(root)
+    local config, loadErr, problem = project.loadManifest(root)
     if not config then
-        say(opts, "NUPP0002", tostring(loadErr) .. "\n");
+        sayManifest(opts, loadErr, problem)
         return 1
     end
     local target, targetErr = targetConfig(config, opts.target)
@@ -818,9 +828,9 @@ function project.build(root: string?, opts: project.BuildOptions?): integer
     if opts.platform ~= "all" then
         return buildOne(root, opts)
     end
-    local config, loadErr = project.loadManifest(root)
+    local config, loadErr, problem = project.loadManifest(root)
     if not config then
-        say(opts, "NUPP0002", tostring(loadErr) .. "\n")
+        sayManifest(opts, loadErr, problem)
         return 1
     end
     local target, targetErr = targetConfig(config, opts.target)
@@ -884,9 +894,9 @@ end
 function project.test(root: string?, args: {string}?, opts: project.TestOptions?): (integer, string?)
     root = root or "."
     local asked: project.TestOptions = opts or {}
-    local config, err = project.loadManifest(root)
+    local config, err, problem = project.loadManifest(root)
     if not config then
-        say(asked, "NUPP0002", tostring(err) .. "\n")
+        sayManifest(asked, err, problem)
         return 1, "manifest"
     end
     local test = manifest.testConfig(config)

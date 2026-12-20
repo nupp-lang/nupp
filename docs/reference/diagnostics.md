@@ -96,6 +96,8 @@ entry of its own can still be resolved this far.
 | `NUPP0004` | A tool the command depends on failed. |
 | `NUPP0005` | A type dependency's declaration file was not imported. |
 | `NUPP0006` | A build reaches a builtin it is built without. |
+| `NUPP0007` | A project dependency names no usable project. |
+| `NUPP0008` | Project dependencies form a cycle. |
 | `NUPP1001` | Invalid or unterminated lexical input. |
 | `NUPP1002` | A required token is missing. |
 | `NUPP1003` | A required name is missing. |
@@ -260,6 +262,8 @@ without reading the message, and none has a `range`:
 | `NUPP0002` | the project manifest exists and could not be used |
 | `NUPP0003` | a target, task, platform, triple, function or position it was given names nothing here |
 | `NUPP0004` | a tool it depends on failed: LuaRocks, a C preprocessor, a stage compiler |
+| `NUPP0007` | a project dependency's directory has no usable manifest |
+| `NUPP0008` | the project dependency graph contains a cycle |
 
 A directory with no `nupp.lua` is a supported configuration for the commands
 that can work without one, and reports nothing. One that has a manifest which

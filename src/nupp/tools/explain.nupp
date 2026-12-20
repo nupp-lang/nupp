@@ -219,6 +219,23 @@ local ENTRIES: {any} = {
         docs = "docs/learn/projects/builtins.md#stripping-a-builtin",
     },
     {
+        code = "NUPP0007",
+        summary = "A dependency names no usable project",
+        rule = "A dependency with kind \"project\" names a directory relative to its manifest. "
+        .. "That directory must hold a usable `nupp.lua`. When the dependency manifest is present but invalid, "
+        .. "the diagnostic also gives its validation error.",
+        related = {"NUPP0002", "NUPP0008"},
+        docs = "docs/reference/diagnostics.md#failures-outside-source",
+    },
+    {
+        code = "NUPP0008",
+        summary = "Project dependencies form a cycle",
+        rule = "A project must finish before the projects that depend on it. "
+        .. "A dependency cycle leaves no project that can start first. Remove one of the edges in the named cycle.",
+        related = {"NUPP0007"},
+        docs = "docs/reference/diagnostics.md#failures-outside-source",
+    },
+    {
         code = "NUPP1002",
         summary = "A required token is missing",
         rule = "A construct was opened and not closed. The position reported is "

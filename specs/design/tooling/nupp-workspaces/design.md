@@ -628,10 +628,11 @@ before anything is compiled. The shipping rules:
    the current compiler builds, so they can use the keys at once.
 2. This repository's own manifests don't use the keys: the root
    `nupp.lua` and every manifest the stage-zero image or `nupp fixpoint`
-   reads. `workspaces-project-deps` adds a repository test that scans
-   those manifests and fails on any of the four keys while
-   `STAGE0_IMAGE_TAG` predates the release that adds them. The test's
-   message names the tag the pin must reach.
+   reads. The native self-build starts from the repository root. When its
+   `nupp.lua` uses one of the four keys, the repository test asks the
+   verified native core seed from `scripts/toolchain.pins` to read it.
+   If the seed rejects the manifest, the failure names the pin to update
+   and preserves the compiler's diagnostic.
 3. After a release carries the keys and the pin moves to it, the test
    stops failing, and this repository may adopt them, for example to make
    `bench/` and `tests/core/` workspace members.

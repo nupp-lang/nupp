@@ -2,6 +2,7 @@ local fixture = require("helpers.projectfixture")
 local testAssert = fixture.testAssert
 local libraries = require("nupp.compiler.project.libraries")
 local fs = require("nupp.compiler.fs")
+local paths = require("helpers.paths")
 local project = fixture.project
 local process = fixture.process
 local write = fixture.write
@@ -13,6 +14,125 @@ local hostSystem = require("helpers.projectfixture").hostSystem
 local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
 
 local M = {}
+
+local function withProjects(manifests, body)
+    local directory = assert(os.mktempdir("nupp-project-graph-"))
+    local root = directory:tostring()
+    local ok, problem = pcall(function()
+        for name, content in pairs(manifests) do
+            local path = fs.join(root, name)
+            assert(os.mkdir(path))
+            local file = assert(io.open(fs.join(path, "nupp.lua"), "wb"))
+            assert(file:write(content))
+            assert(file:close())
+        end
+        body(root)
+    end)
+    directory:close()
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+function M.projectDependenciesResolveOnceInDependencyOrder()
+    withProjects(
+        {
+            a = [[return {name = "a", dependencies = {
+                b = {kind = "project", path = "../b"},
+                other = {kind = "project", path = "../other"},
+            }}]],
+            b = [[return {name = "b", dependencies = {c = {kind = "project", path = "../c"}}}]],
+            c = [[return {name = "c"}]],
+            other = [[return {name = "other", dependencies = {c = {kind = "project", path = "./../c"}}}]],
+        },
+        function(root)
+            local config, reason, problem, graph = project.loadManifest(fs.join(root, "a"))
+            assert(config, reason)
+            testAssert.eq(problem, nil)
+            testAssert.eq(#graph.order, 4)
+            for index, name in ipairs({"c", "b", "other", "a"}) do
+                testAssert.eq(graph.order[index].config.name, name)
+            end
+            testAssert.eq(config.dependencies.c, nil)
+            testAssert.eq(graph.order[4].dependencies.b, fs.canonical(fs.join(root, "b")))
+            testAssert.eq(graph.order[2].dependencies.c, fs.canonical(fs.join(root, "c")))
+            testAssert.eq(graph.order[3].dependencies.c, graph.order[2].dependencies.c)
+            local alone, why, diagnostic, closure = project.loadManifest(fs.join(root, "c"))
+            assert(alone, why)
+            testAssert.eq(diagnostic, nil)
+            testAssert.eq(closure, nil)
+        end
+    )
+end
+
+function M.projectDependencyErrorsNameTheDeclaringManifest()
+    local missing = [[return {name = "a", dependencies = {b = {kind = "project", path = "../b"}}}]]
+    local cyclic = [[return {name = "b", dependencies = {a = {kind = "project", path = "../a"}}}]]
+    local self = [[return {name = "a", dependencies = {a = {kind = "project", path = "."}}}]]
+    local cases = {
+        {manifests = {a = missing}, code = "NUPP0007", text = "which has no nupp.lua"},
+        {
+            manifests = {a = missing, b = [[return {notAManifestKey = true}]]},
+            code = "NUPP0007",
+            text = "whose manifest cannot be used",
+            note = "notAManifestKey"
+        },
+        {manifests = {a = missing, b = cyclic}, code = "NUPP0008", text = "a -> b -> a", file = "../b/nupp.lua"},
+        {manifests = {a = self}, code = "NUPP0008", text = "depends on itself through dependencies.a"},
+    }
+    for _, case in ipairs(cases) do
+        withProjects(case.manifests, function(root)
+            root = fs.join(root, "a")
+            local config, reason, problem = project.loadManifest(root)
+            testAssert.eq(config, nil)
+            testAssert.eq(problem.code, case.code)
+            testAssert.eq(problem.filename, case.file or "nupp.lua")
+            assert(problem.msg:find(case.text, 1, true), reason)
+            if case.note then
+                assert(problem.notes[1]:find(case.note, 1, true), reason)
+            end
+            local diagnostics = {}
+            testAssert.eq(project.check(root, {diagnostics = diagnostics}), 1)
+            testAssert.eq(diagnostics[1].code, case.code)
+            testAssert.eq(diagnostics[1].filename, problem.filename)
+        end)
+    end
+end
+
+-- base-passes: checks the repository manifest against the native core seed if it adopts
+-- workspace features.
+function M.pinnedCoreCanReadTheBootstrapManifest()
+    local config = assert(loadfile(paths.root .. "/nupp.lua"))()
+    local tests = config.test or {}
+    local needsWorkspaceKeys = config.workspace ~= nil or tests.dependencies ~= nil or tests.helpers ~= nil
+    for _, dependency in pairs(config.dependencies or {}) do
+        needsWorkspaceKeys = needsWorkspaceKeys or dependency.kind == "project"
+    end
+    if not needsWorkspaceKeys then
+        return
+    end
+    -- Only run a process when the bootstrap manifest actually starts using
+    -- a workspace feature. The running compiler cannot test an older pin.
+    local shell = os.getenv("NUPP_TEST_SH") or "sh"
+    local status, seed = process.captureIsolated({shell, paths.root .. "/scripts/toolchain", "core-seed"}, {
+        cwd = paths.root,
+    })
+    testAssert.eq(status, 0, seed)
+    seed = assert(seed:match("([^\r\n]+)%s*$"), seed)
+    local runtime = fs.join(seed, hostSystem == "windows" and "runtime.exe" or "runtime")
+    local empty = hostSystem == "windows" and "NUL" or "/dev/null"
+    local result, output = process.captureIsolated(
+        {runtime, fs.join(seed, "compiler.bundle"), empty, empty, "task", "--list",},
+        {cwd = paths.root, env = {NUPP_COMPILER_ROOT = paths.root}}
+    )
+    assert(
+        result == 0,
+        "advance the native core seed in scripts/toolchain.pins (STAGE0_CORE_URL_*) to a release whose compiler reads the workspace keys in nupp.lua\n"
+        .. tostring(
+            output
+        )
+    )
+end
 
 function M.manifestValidationRejectsInvalidReferencesAndCycles()
     local missing = tempProject({

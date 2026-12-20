@@ -181,17 +181,16 @@ local function run(options: any): integer
     -- file checked without it would be checked the wrong way and say it was fine.
     local config: any = nil
     if #readable > 0 and fs.exists("nupp.lua") then
-        local loaded, loadErr = require("nupp.tools.build.manifest").load(".")
+        local loaded, loadErr, problem = require("nupp.tools.build.manifest").load(".")
         if not loaded then
             if asJson then
-                diagnostics[
-                    #diagnostics + 1
-                ] = reportMod.runDiagnostic(
-                    reportMod.MANIFEST,
-                    tostring(loadErr),
-                    "fix the manifest, or check the file from a directory without one",
-                    "nupp.lua"
-                )
+                diagnostics[#diagnostics + 1] = problem
+                    or reportMod.runDiagnostic(
+                        reportMod.MANIFEST,
+                        tostring(loadErr),
+                        "fix the manifest, or check the file from a directory without one",
+                        "nupp.lua"
+                    )
                 writeJson(false)
             else
                 io.stderr:write(tostring(loadErr) .. "\n")

@@ -430,7 +430,7 @@ graph TD
       match the decision, including real codes in place of `NUPPxxxx`.
   - [ ] `workspaces-foundations` Build the project model (**PARALLEL**)
     - [ ] `workspaces-project-graph` Resolve project dependencies
-      - [ ] `workspaces-project-deps` Add `kind = "project"` dependencies
+      - [x] `workspaces-project-deps` Add `kind = "project"` dependencies
         - Door: one-way: the manifest dependency kind `kind = "project"`
           and the codes `NUPP0007` and `NUPP0008` are public surface that
           smithy-nupp's manifests and tooling will rely on, and no existing
@@ -445,8 +445,9 @@ graph TD
         - A repository test fails when the root `nupp.lua` or any manifest
           the stage-zero image or `nupp fixpoint` reads uses `workspace`,
           `test.dependencies`, `test.helpers` or `kind = "project"` while
-          `STAGE0_IMAGE_TAG` predates the release that adds them, and its
-          message names the tag the pin must reach.
+          the native core seed pinned in `scripts/toolchain.pins` predates
+          support for them. Its message directs the reader to the native seed
+          pin and preserves the seed compiler's diagnostic.
       - [ ] `workspaces-interface-check` Check dependents against the interface
         - [ ] `workspaces-interface-store` Store dependency interfaces
           - Checking `a` checks `b` and `c` once each. The `b` and `c`
