@@ -2,10 +2,8 @@ module nupp.tools.cli.error
 
 const terminal = require("io.cli")
 
-local errors = {}
-
 --- Wraps prose without breaking long words such as option names and paths.
-function errors.wrap(text: string, width: integer): {string}
+export function wrap(text: string, width: integer): {string}
     local lines: {string} = {}
     local line = ""
     for word in text:gmatch("%S+") do
@@ -29,32 +27,28 @@ end
 --- that. Library errors carry the prefix themselves, raised at level 0 as `nupp: ...`
 --- or with a position as `file:line: nupp: ...`, and a second one in front reads as
 --- two tools reporting one failure.
-function errors.message(text: unknown): string
-    local message = tostring(text)
-    if message:find("^nupp:") or message:find("^[^\n]-:%d+: nupp:") then
-        return message
+export function message(text: unknown): string
+    local rendered = tostring(text)
+    if rendered:find("^nupp:") or rendered:find("^[^\n]-:%d+: nupp:") then
+        return rendered
     end
 
-    return "nupp: " .. message
+    return "nupp: " .. rendered
 end
 
 --- Builds the compiler's status-2 diagnostic for semantic argument combinations.
 --- Lexical and conversion failures are rendered by `cli.Application` before a
 --- command record is constructed.
-function errors.forCommand(name: string): function(string?): integer
-    return function(message: string?): integer
+export function forCommand(name: string): function(string?): integer
+    return function(detail: string?): integer
         local style = terminal.style(io.stderr)
         io.stderr:write(
             terminal.severity(
                 style,
                 "error"
-            )(
-                "nupp:"
-            ) .. " " .. tostring(message) .. "\nTry '" .. style.strong("nupp help " .. name) .. "' for usage.\n"
+            )("nupp:") .. " " .. tostring(detail) .. "\nTry '" .. style.strong("nupp help " .. name) .. "' for usage.\n"
         )
 
         return 2
     end
 end
-
-export = errors

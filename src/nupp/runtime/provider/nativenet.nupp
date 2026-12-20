@@ -15,6 +15,8 @@ module nupp.runtime.provider.nativenet
 
 local contract = require("io.net.internal.contracts")
 local shared = require("nupp.io.net.types")
+const byteio = require("nupp.io.internal.bytes")
+const span = require("bytes.span")
 const host = require("nupp.vm.net")
 
 local function reason(prefix: string, problem: string?): string
@@ -101,6 +103,28 @@ local provider: contract.Provider = {
         end
 
         return bytes
+    end,
+
+    readspan = function(
+        self: contract.Provider,
+        stream: any,
+        exclusive destination: span.ByteWriteSpan
+    ): (integer?, string?)
+        local direct = host.readSpan
+        if direct ~= nil then
+            local count, problem = direct(stream as integer, destination)
+            if count == nil then
+                return nil, reason("nupp: could not read", problem)
+            end
+            return count
+        end
+        local bytes, problem = self:read(stream, #destination)
+        if bytes == nil then
+            return nil, problem
+        end
+        byteio.copyStringToSpan(destination, bytes)
+
+        return #bytes
     end,
 
     ended = function(self: contract.Provider, stream: any): boolean

@@ -9,9 +9,13 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 target=$(sh "$ROOT/scripts/stage0-runtime" --host) || exit 1
 case "$target" in
     *-windows-*)
-        if [ -z "${CONFIG_SHELL:-}" ] && command -v cygpath >/dev/null 2>&1; then
-            CONFIG_SHELL=$(cygpath -m -s /usr/bin/sh.exe 2>/dev/null || true)
-            [ -n "$CONFIG_SHELL" ] && export CONFIG_SHELL
+        if command -v cygpath >/dev/null 2>&1; then
+            NUPP_CORE_SHELL=$(cygpath -m -s /usr/bin/sh.exe 2>/dev/null || true)
+            export NUPP_CORE_SHELL
+            if [ -z "${CONFIG_SHELL:-}" ] && [ -n "$NUPP_CORE_SHELL" ]; then
+                CONFIG_SHELL=$NUPP_CORE_SHELL
+                export CONFIG_SHELL
+            fi
         fi
         ;;
 esac

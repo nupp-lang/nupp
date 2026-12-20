@@ -15,7 +15,10 @@ runs:
     - name: Install NASM when absent
       shell: bash
       run: |
-        if [ "$(uname -m)" != x86_64 ]; then exit 0; fi
+        case "$(sh scripts/host-machine)" in
+          *:x86_64) ;;
+          *) exit 0 ;;
+        esac
         if command -v nasm >/dev/null; then exit 0; fi
         case "$RUNNER_OS" in
           Linux) sudo apt-get update && sudo apt-get install -y nasm ;;

@@ -1,0 +1,39 @@
+-- Selects the manifest root while leaving file arguments relative to the caller.
+module nupp.tools.cli.projectroot
+
+const fs = require("nupp.compiler.fs")
+
+--- Selects the nearest manifest above the working directory. An explicit root
+--- uses exactly the named directory, including one without a manifest.
+export function choose(requested: string?, quiet: boolean?): (string?, string?)
+    local origin = fs.absolute(".")
+    local selected = origin
+    if requested ~= nil then
+        selected = fs.absolute(requested)
+        if os.stat(selected) ~= "directory" then
+            return nil, ("project root %q is not a directory"):format(requested)
+        end
+    else
+        local directory = origin
+        while true do
+            if fs.exists(fs.join(directory, "nupp.lua")) then
+                selected = directory
+                break
+            end
+            local parent = fs.dirname(directory)
+            if parent == directory then
+                break
+            end
+            directory = parent
+        end
+    end
+
+    if selected == origin then
+        return "."
+    end
+    if not quiet then
+        io.stderr:write("project: ", selected, "\n")
+    end
+
+    return selected
+end

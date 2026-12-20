@@ -1043,6 +1043,11 @@ function M.aBundleCarriesTheRockModulesItWasToldTo()
     })
     local out, ok = run(dir, "'" .. NUPP .. "' build")
     assert(ok, "the binary target builds: " .. out)
+    test.eq(
+        readFile(dir .. "/.rocks/share/lua/5.1/tinyrock.lua"),
+        "return {answer = 42}\n",
+        "LuaRocks installs the vendored module in the fresh project tree"
+    )
 
     -- With an empty search path, so nothing installed on this machine can
     -- answer the require: what runs is what the program brought.

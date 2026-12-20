@@ -3,8 +3,8 @@
 
 The catalog adapter uses lookup and names to publish MD5, SHA-1, SHA-256, and
 SHA-512 descriptors. Each factory creates independent state implementing the
-canonical digest protocol. Span updates copy at most four KiB at a time into the
-fixed word implementations, retain no borrowed views, and keep memory bounded.
+canonical digest protocol. String updates pass the existing string through.
+Span updates copy at most four KiB at a time and retain no borrowed views.
 HMAC-SHA256 owns its inner hash state and precomputed key pads. The public
 facade owns output allocation and consuming cleanup; these states write into
 the supplied destination. This module selects no implementation during
@@ -20,6 +20,12 @@ const words = require("nupp.digest.internal.words")
 
 local record State is provider.State
     @private value: streaming.Hasher
+
+    function updatestring(exclusive self, bytes: string): nil
+        if #bytes > 0 then
+            self.value:update(bytes)
+        end
+    end
 
     function update(exclusive self, borrows bytes: span.Span<uint8>): nil
         -- Bound temporary copies for span-backed portable implementations.

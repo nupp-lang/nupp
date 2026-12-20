@@ -1,0 +1,37 @@
+const fixture = require("camera")
+const library = require("cameralibrary")
+
+const CAMERA_TOLERANCE = 1e-12
+local expected = fixture.newCamera(0, 2, 6, math.pi / 3, 0.1, 1000)
+local actual = fixture.newCamera(0, 2, 6, math.pi / 3, 0.1, 1000)
+const worldToClip = actual.matrix
+const clipToWorld = actual.inverseMatrix
+
+local function compare(width: number, height: number): nil
+    fixture.writeMatrices(expected, width, height)
+    library.writeMatrices(actual, width, height)
+    assert(actual.matrix == worldToClip and actual.inverseMatrix == clipToWorld)
+    for entry = 0, 15 do
+        const originalClip = expected.matrix[entry] as number
+        const originalWorld = expected.inverseMatrix[entry] as number
+        assert(
+            math.abs(
+                (worldToClip[entry] as number) - originalClip
+            ) <= CAMERA_TOLERANCE * math.max(1, math.abs(originalClip))
+        )
+        assert(
+            math.abs(
+                (clipToWorld[entry] as number) - originalWorld
+            ) <= CAMERA_TOLERANCE * math.max(1, math.abs(originalWorld))
+        )
+    end
+    assert(worldToClip[16] == nil and clipToWorld[16] == nil)
+end
+
+compare(1280, 720)
+const prior = worldToClip[12]
+actual.x, expected.x = -3, -3
+actual.rotationX, actual.rotationY, actual.rotationZ, actual.rotationW = 0.1, 0.7, -0.2, 0.6
+expected.rotationX, expected.rotationY, expected.rotationZ, expected.rotationW = 0.1, 0.7, -0.2, 0.6
+compare(800, 600)
+assert(worldToClip[12] ~= prior)

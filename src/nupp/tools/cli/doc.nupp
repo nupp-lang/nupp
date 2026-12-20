@@ -52,12 +52,17 @@ local function run(options: any): integer
     end
 
     local doc = require("nupp.tools.doc")
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
+    if directory == nil then
+        return require("nupp.tools.cli.error").forCommand("doc")(tostring(rootProblem))
+    end
+    local fs = require("nupp.compiler.fs")
     -- A directory with no `nupp.lua` documents with the defaults. One that has a
     -- manifest that does not load is an error, as it is for every other command,
     -- rather than a manifest nobody wrote.
     local config: any = {}
-    if require("nupp.compiler.fs").exists("nupp.lua") then
-        local loaded, configErr = require("nupp.tools.build.manifest").load(".")
+    if fs.exists(fs.join(directory, "nupp.lua")) then
+        local loaded, configErr = require("nupp.tools.build.manifest").load(directory)
         if not loaded then
             return fail(report.MANIFEST, configErr, "nupp.lua")
         end
@@ -72,21 +77,33 @@ local function run(options: any): integer
     -- that runs a rock's code on a fresh checkout finds it rather than reporting a
     -- library nobody was told to install.
     local deps = require("nupp.tools.build.deps")
-    local installed, depErr = deps.build(".", settings.outDir or "build", config as Config, {}, settings as Target)
+    local installed, depErr = deps.build(
+        directory,
+        settings.outDir or "build",
+        config as Config,
+        {},
+        settings as Target
+    )
     if not installed then
         return fail(report.TOOL_FAILED, depErr)
     end
-    local opts: {[string]: any} = {output = values.output, title = values.title}
+    local output = values.output
+    if output ~= nil and directory ~= "." then
+        output = fs.absolute(output)
+    end
+    local opts: {[string]: any} = {output = output, title = values.title}
     opts.format = values.kind
     if #values.paths > 0 then
         -- A path that names nothing documented nothing and said so with a clean exit,
         -- which is also what became of a format word written where a path goes.
+        local sources: {string} = {}
         for _, path in ipairs(values.paths) do
-            if not require("nupp.compiler.fs").exists(path) then
+            if not fs.exists(path) then
                 return fail(report.UNREADABLE, "no source file or directory named " .. path, path)
             end
+            sources[#sources + 1] = directory == "." and path or fs.absolute(path)
         end
-        opts.sources = values.paths
+        opts.sources = sources
     end
     if values.includePrivate then
         settings.includePrivate = true
@@ -96,7 +113,7 @@ local function run(options: any): integer
         opts.written = written
         opts.diagnostics = diagnostics
     end
-    local code, output, resolved = doc.build(".", config as Config, settings as Target, opts)
+    local code, output, resolved = doc.build(directory, config as Config, settings as Target, opts)
     if asJson then
         report.write({
             ok = code == 0,
@@ -123,6 +140,10 @@ end
 @cli("doc")
 @derive(cliModule.command)
 local record Doc
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
     --- What to produce: site, markdown, json, or both.
     @cli(value = "KIND", choices = {"site", "markdown", "json", "both"})
     kind: string?
@@ -162,4 +183,5 @@ function Doc.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Doc}
+@allow("private-export-type")
+export const commandType = Doc

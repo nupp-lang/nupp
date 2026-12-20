@@ -1629,6 +1629,9 @@ record cst.Funcbody is cst.Hints
 
     resumePack: cst.Node?
 
+    --- Equalities assumed by the function body and checked at every call.
+    equalities: cst.FunctionEqualities?
+
     --- The block.
     body: cst.Node?
 
@@ -1668,6 +1671,26 @@ record cst.CaptureClause is cst.Hints
 
     --- The captured names in source order.
     names: {lexer.Token}
+end
+
+--- The `where` clause of a function signature.
+record cst.FunctionEqualities is cst.Hints
+    {cst.Node | lexer.Token}
+
+    kind: 'functionEqualities'
+
+    equalities: {cst.TypeEquality}
+end
+
+--- Two types equated in a function signature.
+record cst.TypeEquality is cst.Hints
+    {cst.Node | lexer.Token}
+
+    kind: 'typeEquality'
+
+    left: cst.Node?
+
+    right: cst.Node?
 end
 
 ----------------------------------------------------------------------------
@@ -2524,6 +2547,9 @@ record cst.Tfunc is cst.Hints
 
     resumePack: cst.Node?
 
+    --- Equalities assumed by the function body and checked at every call.
+    equalities: cst.FunctionEqualities?
+
     --- Sources retained by the callable value rather than by one of its results.
     captureBorrows: cst.Node?
 end
@@ -2748,6 +2774,8 @@ type cst.Node = cst.Chunk
     | cst.Param
     | cst.Funcbody
     | cst.CaptureClause
+    | cst.FunctionEqualities
+    | cst.TypeEquality
     | cst.NameExpr
     | cst.NumberLit
     | cst.StringLit

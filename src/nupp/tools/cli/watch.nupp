@@ -8,15 +8,13 @@ of that which does not depend on how a patch reaches the running program:
 ]]
 module nupp.tools.cli.watch
 
-local watch = {}
-
 --- Watching a session's inputs, staging what changed, and publishing it.
 ---
 --- The half of a watch that does not depend on how the running modules got there:
 --- `run --watch` compiles and loads them itself, and an embedding host attaches to
 --- a component that already loaded its own, but from here on both watch the same
 --- inputs and commit the same way.
-type watch.Driver = {
+export type Driver = {
     --- Stages a patch without changing anything that is running.
     prepare: function(): any,
 
@@ -33,7 +31,7 @@ type watch.Driver = {
 }
 
 --- Reports what a session noticed it could not pin, once per loader name.
-local function reportWatchNotices(ack: any): nil
+export function reportNotices(ack: any): nil
     for _, name in ipairs(ack and ack.unverifiedLibraries or {}) do
         if name == "<dynamic ffi.load>" then
             io.stderr:write("nupp: dynamic ffi.load is not tracked in watch mode\n")
@@ -45,10 +43,8 @@ local function reportWatchNotices(ack: any): nil
     end
 end
 
-watch.reportNotices = reportWatchNotices
-
-type watch.Commit = function(): (boolean, string?)
-type watch.Stage = function(result: any): (watch.Commit?, string?)
+export type Commit = function(): (boolean, string?)
+export type Stage = function(result: any): (Commit?, string?)
 
 --- Opens the watching half around a session whose modules are already accounted
 --- for.
@@ -58,7 +54,7 @@ type watch.Stage = function(result: any): (watch.Commit?, string?)
 ---
 --- `stage` validates a prepared result against the running program without
 --- changing it, and answers the step that publishes it.
-function watch.driver(watchSession: any, settle: (function(): nil)?, stage: watch.Stage): watch.Driver
+export function driver(watchSession: any, settle: (function(): nil)?, stage: Stage): Driver
     local stagePatch = stage
     local fs = require("nupp.compiler.fs")
     local seen: {[string]: any} = {}
@@ -108,7 +104,7 @@ function watch.driver(watchSession: any, settle: (function(): nil)?, stage: watc
     -- nothing in the running process has changed. It waits here until a commit
     -- publishes it, or until a later `prepare` supersedes it.
     local pending: any = nil
-    local commit: watch.Commit? = nil
+    local commit: Commit? = nil
 
     local function prepare(): any
         if settle then
@@ -161,7 +157,7 @@ function watch.driver(watchSession: any, settle: (function(): nil)?, stage: watc
             return {kind = "diagnostics", diagnostics = {{msg = tostring(reason)}}}
         end
         local generation = staged.generation
-        reportWatchNotices(watchSession:committed(generation))
+        reportNotices(watchSession:committed(generation))
         io.stderr:write(("nupp: committed hot generation %d\n"):format(generation))
 
         return {kind = "prepared", generation = generation}
@@ -180,5 +176,3 @@ function watch.driver(watchSession: any, settle: (function(): nil)?, stage: watc
 
     return {prepare = prepare, apply = apply, poll = poll, resetInputs = resetInputs}
 end
-
-export = watch

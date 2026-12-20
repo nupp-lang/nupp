@@ -1,0 +1,256 @@
+// Exercise the validator's Git and exit status contract without a VM.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+
+const scripts = import.meta.dirname;
+const validator = join(scripts, '../../scripts/validate-local');
+const runner = join(scripts, 'run-suite-shard.sh');
+const classifier = '.github/scripts/classify-changes.lua';
+const composer = '.github/scripts/compose-integration-matrix.lua';
+
+function fixture(t) {
+    const cwd = mkdtempSync(join(tmpdir(), 'validate-local-'));
+    t.after(() => rmSync(cwd, {force: true, recursive: true}));
+    const env = {...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'};
+    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'NODE_TEST_CONTEXT']) delete env[key];
+    const file = name => join(cwd, name);
+    const read = name => readFileSync(file(name), 'utf8');
+    function write(name, body = '') {
+        mkdirSync(dirname(file(name)), {recursive: true});
+        writeFileSync(file(name), body);
+    }
+    function install(name, body) {
+        write(name, '#!/bin/sh\nset -eu\n' + body + '\n');
+        chmodSync(file(name), 0o755);
+    }
+    function run(bin, args, status = 0, variables = {}) {
+        const result = spawnSync(bin, args, {cwd, env: {...env, ...variables}, encoding: 'utf8', timeout: 60000});
+        if (result.error) throw result.error;
+        assert.equal(result.status, status, result.stderr + result.stdout);
+        return result;
+    }
+    return {file, read, write, install, run, env};
+}
+
+function project(t) {
+    const f = fixture(t);
+    const git = (...args) => f.run('git', args).stdout.trim();
+    git('init', '-q');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', 'test@example.invalid');
+    for (const name of [classifier, composer]) {
+        f.write(name, readFileSync(join(scripts, '../..', name)));
+    }
+    function commit(...paths) {
+        for (const path of paths) f.write(path, 'fixture\n');
+        git('add', '.');
+        git('commit', '-qm', 'Set up validation input');
+        return git('rev-parse', 'HEAD');
+    }
+    const base = commit('specs/todo/compiler/example.md');
+    const plan = head => JSON.parse(f.run(validator, ['--plan', base, head]).stdout);
+    return {...f, git, commit, base, plan};
+}
+
+test('grouping shards shares discovery and preserves every invocation', t => {
+    const {file, write, read, run} = fixture(t);
+    write('tests/deal.lua', readFileSync(join(scripts, '../../tests/deal.lua')));
+    write('bin/nupp', `#!/bin/bash
+set -eu
+if [[ $1 == run ]]; then
+    echo deal >> deals
+    shift
+    if [[ -n $INVALID_DEAL ]]; then
+        cat >/dev/null
+        echo "$INVALID_DEAL"
+        exit 0
+    fi
+    exec luajit "$@"
+fi
+case "$*" in
+    *--list-cases) echo discovery >> count; printf 'one/a\\none/b\\ntwo/c\\n' ;;
+    *--list-suites) echo discovery >> count; printf 'one\\ntwo\\nthree\\n' ;;
+    *) echo "$*" >> calls; test "$FAIL" != yes ;;
+esac
+`);
+    chmodSync(file('bin/nupp'), 0o755);
+    function check(shards, filter, fail = 'no', invalid = '') {
+        for (const name of ['count', 'deals', 'calls']) write(name);
+        for (const shard of shards) {
+            run('bash', [runner, shard, '4', '1', '1', filter], fail === 'yes' || invalid ? 1 : 0, {
+                GITHUB_ACTIONS: 'true', TIMINGS: 'absent', FAIL: fail, INVALID_DEAL: invalid,
+            });
+        }
+        for (const name of ['count', 'deals']) assert.equal(read(name).trim().split('\n').length, shards.length);
+        return read('calls');
+    }
+    for (const filter of ['--case-shards=one,two', '--group=native-runtime']) {
+        const separate = check('1234', filter);
+        assert.equal(separate.trim().split('\n').length, 3);
+        assert.equal(check(['all'], filter), separate);
+        check(['all'], filter, 'yes');
+    }
+    for (const bad of ['1 one\n2 two', '1 one\n2 two\n5 three', '1 one\n2 two\n2 two']) {
+        assert.equal(check(['all'], '--group=native-runtime', 'no', bad), '');
+    }
+});
+
+test('spec edits need no platform', t => {
+    const {plan, commit} = project(t);
+    const p = plan(commit('specs/todo/compiler/another spec.md'));
+    assert.deepEqual(p.jobs.surfaces, ['specs']);
+    assert.deepEqual(p.linux, []);
+    assert.deepEqual(p.windows, []);
+});
+
+test('tier changes reach both native gates', t => {
+    const {plan, commit} = project(t);
+    const p = plan(commit('tests/compiler/pe/petieruptest.lua'));
+    assert.ok(['measurement', 'tier-up'].includes(p.tierGroup));
+    assert.ok(p.jobs.surfaces.includes(p.tierGroup));
+    for (const legs of [p.linux, p.windows]) assert.ok(legs.some(leg => leg.kind === 'gates'));
+    assert.ok(['x86_64-pc-windows-msvc', 'aarch64-pc-windows-gnullvm'].includes(p.windowsTarget));
+    assert.ok(p.windows.every(leg => leg.target.split('-')[0] === p.windowsTarget.split('-')[0]));
+});
+
+test('candidate cannot replace the selection rules', t => {
+    const {plan, commit} = project(t);
+    const p = plan(commit(classifier, composer, 'src/nupp/compiler/vm/nativeunit.nupp'));
+    assert.ok(p.jobs.fixpoint);
+    for (const legs of [p.linux, p.windows]) {
+        assert.ok(legs.some(leg => leg.kind === 'gates'));
+        assert.equal(new Set(legs.map(leg => leg.id)).size, legs.length);
+        for (const first of legs.filter(leg => leg.shard === 1)) {
+            const shards = legs.filter(leg => leg.select === first.select).map(leg => leg.shard);
+            assert.deepEqual(shards, Array.from({length: first.shards}, (_, i) => i + 1));
+        }
+    }
+});
+
+test('wrong checkout, reversed range and empty range are unavailable', t => {
+    const {commit, base, git, run} = project(t);
+    const head = commit('src/nupp/compiler/vm/nativeunit.nupp');
+    git('checkout', '-q', '--detach', base);
+    for (const args of [[base, head], [head, base], [base, base]]) run(validator, args, 2);
+});
+
+test('local strength needs a result for every case', t => {
+    const {run, write, install} = fixture(t);
+    const script = join(scripts, '../../scripts/test-strength');
+    write('cases', 'example/first\nexample/second\n');
+    install('bin/nupp', 'exit "$RESULT"');
+    assert.match(run('sh', [script, 'cases', '0']).stdout, /Not reached/);
+    for (const [seconds, status, expected] of [[0,1,2], [30,142,2], [30,127,2], [30,0,1], [30,1,0]]) {
+        const args = [script, 'cases', String(seconds), '--require-all'];
+        const result = run('sh', args, expected, {RESULT: String(status)});
+        if (!expected) assert.equal(result.stdout.match(/fails on the base: pass/g).length, 2);
+    }
+});
+
+function host(t, restoreExtension = 'mjs') {
+    const p = project(t);
+    for (const name of ['required-ci.sh', 'merge-suite-timings.sh', 'trunk-compiler-keys.sh',
+                        'restore-queue-artifact.sh', 'lens-gate.lua']) {
+        p.write('.github/scripts/test-' + name);
+    }
+    const restore = '.github/scripts/test-restore-pr-compiler.' + restoreExtension;
+    p.write(restore, restoreExtension === 'mjs'
+        ? "import {writeFileSync} from 'node:fs'; writeFileSync('.git/restore-checked','yes');\n"
+        : "open('.git/restore-checked','w').write('yes')\n");
+    p.write('.github/scripts/validate-ci-coverage.lua');
+    p.install('scripts/author-checks', ':');
+    p.env.PATH = p.file('scripts') + ':' + p.env.PATH;
+    p.env.CALLS = p.file('.git/calls');
+    return p;
+}
+
+test('Windows worker runs both Win64 cases on the selected bridge', t => {
+    const {install, env, file, read, commit, run, base, plan} = host(t);
+    install('scripts/nupp-validation-host', `case "$1" in
+    *-pc-windows-*) export MOCK_TARGET="$1"; bash ;;
+    *) cat >/dev/null; echo "validated $1 $3" ;;
+esac`);
+    install('scripts/stage0-runtime', 'echo "$MOCK_TARGET"');
+    install('scripts/cygpath', 'echo "$2"');
+    install('scripts/toolchain', 'echo /unused');
+    install('scripts/core-bridge', 'echo "bridge $*" >> "$CALLS"; echo /bridge');
+    install('scripts/native-libraries', 'echo /ffi');
+    install('bin/nupp', 'echo "$* bridge=${NUPP_CORE_BRIDGE:-}" >> "$CALLS"');
+    for (const name of ['scripts/core-cli', '.github/scripts/run-suite-shard.sh',
+                        '.github/scripts/test-gpu-conformance-windows.sh', 'scripts/setup-win64']) {
+        install(name, ':');
+    }
+    const head = commit('.ci-corpus/teal/tl.lua', 'tests/compiler/pe/petieruptest.lua');
+    env.NUPP_LOCAL_WIN64_SETUP = file('scripts/setup-win64');
+    run(validator, [base, head]);
+    assert.equal(read('.git/restore-checked'), 'yes');
+    const calls = read('.git/calls');
+    const arm = plan(head).windowsTarget.startsWith('aarch64');
+    assert.equal(calls.match(/--case=petieruptest\//g).length, 2);
+    assert.equal(calls.includes('--win64-contracts'), arm);
+    assert.equal(calls.match(/^bridge --test/gm).length, 1);
+    assert.equal(calls.match(/^bridge /gm).length, arm ? 2 : 1);
+    assert.match(calls, /--case=petieruptest\/.*bridge=\/bridge\/nupp-core.exe/);
+});
+
+test('Linux checks new cases on the base and rejects a failed bootstrap', t => {
+    const {install, commit, run, file, read, git} = host(t);
+    install('bin/nupp', `if [ "$1" = --version ] && [ "$(git rev-parse HEAD)" = "$EXPECTED" ]; then
+    test "$BROKEN" = no
+fi`);
+    install('scripts/core-cli', 'test "$1" = current');
+    install('scripts/nupp-validation-host', `if [ "$1" != aarch64-unknown-linux-gnu ]; then
+    cat >/dev/null
+    echo "validated $1 $3"
+    exit 0
+fi
+export EXPECTED="$2" NUPP_LOCAL_BUILD_LOCK=/shared/slot
+bash`);
+    install('scripts/flock', `test "$5" = /shared/slot
+shift 5
+test "$1" = ./bin/nupp
+test "$2" = --version
+git rev-parse HEAD >> "$CALLS.boot"
+exec "$@"`);
+    install('scripts/stage0-runtime', 'echo aarch64-unknown-linux-gnu');
+    install('scripts/author-checks', `while [ "$#" -gt 0 ]; do
+    if [ "$1" = --list-cases ]; then
+        printf '%s\\n' example/first example/second > "$2"
+        exit 0
+    fi
+    shift
+done`);
+    install('scripts/test-strength', `test "$(git rev-parse HEAD)" = "$EXPECTED"
+test "$(cat 'tests/new case.lua')" = fixture
+test "$NUPP_CORE_AUTO_REBUILD" = 0
+test "$3" = --require-all
+cat "$1" > "$CALLS"`);
+    chmodSync(file('scripts/test-strength'), 0o644);
+    install('scripts/core-bridge', ':');
+    install('scripts/toolchain', 'echo /unused');
+    install('.github/scripts/run-suite-shard.sh', ':');
+    const base = commit('.ci-corpus/teal/tl.lua');
+    const head = commit('tests/new case.lua');
+    for (const [broken, status] of [['yes', 2], ['no', 0]]) {
+        run(validator, [base, head], status, {BROKEN: broken});
+        assert.equal(git('worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1);
+        if (status) assert.ok(!existsSync(file('.git/calls')));
+    }
+    assert.deepEqual(read('.git/calls.boot').trim().split('\n'), [base, base, head]);
+    assert.equal(read('.git/calls'), 'example/first\nexample/second\n');
+});
+
+test('a successful host must finish its worker', t => {
+    const {install, commit, base, run, read, plan} = host(t, existsSync(join(scripts, 'test-restore-pr-compiler.py')) ? 'py' : 'mjs');
+    install('scripts/nupp-validation-host', 'bash -n || exit 1\nexit 0');
+    const head = commit('src/nupp/compiler/vm/nativeunit.nupp');
+    const result = run(validator, [base, head], 2);
+    assert.equal(read('.git/restore-checked'), 'yes');
+    for (const target of ['x86_64-unknown-linux-gnu', plan(head).windowsTarget]) {
+        assert.ok(result.stderr.includes('Validation incomplete on ' + target + ' (host exit 0)'));
+    }
+});

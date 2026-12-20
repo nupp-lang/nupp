@@ -155,6 +155,7 @@ local PAYLOAD = 0x0000ffffffffffff
 -- words of the harness's array, as many as the integer in slot `c`. Its
 -- handler graph is the loop a native function summing an array compiles to.
 local WSUM = 250
+local WSUM_ARM64_WORD_LIMIT = 256
 
 local function scratch()
     return scratchdir.make()
@@ -998,9 +999,14 @@ function M.test_sums_of_an_array_are_vectorized()
     test((operations(g, "NativeVLoad") > 0) == not without, "the pass takes the loop unless it is left out")
     if not without then
         local arm = require("nupp.compiler.s0.arm64")
+        local words = emit(s, g).words
+        test(
+            #words <= WSUM_ARM64_WORD_LIMIT,
+            ("wrapping sum emits %d ARM64 instructions with a limit of %d"):format(#words, WSUM_ARM64_WORD_LIMIT)
+        )
         local pair = arm.ldp_q(1, 2, 0, 0) & 0xffc00000
         local pairs = 0
-        for _, word in ipairs(emit(s, g).words) do
+        for _, word in ipairs(words) do
             pairs = pairs + (word & 0xffc00000 == pair and 1 or 0)
         end
         test(pairs >= 2, "the native loop loads adjacent vectors in pairs")

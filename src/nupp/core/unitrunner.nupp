@@ -535,12 +535,7 @@ export function build(
         local at: integer = site.at
         linked.words[at] = arm.bl((linked.offsets[site.target] as integer) - (at - 1) * 4)
     end
-    local bytes = {}
-    for index, word in ipairs(linked.words) do
-        bytes[index] = string.char(word & 255, (word >> 8) & 255, (word >> 16) & 255, (word >> 24) & 255)
-    end
-    local code = table.concat(bytes)
-
+    local code = transport.wordBytes(linked.words)
     local data = string.rep(string.char(0), 8)
     local bundle = transport.encode("aarch64", 0, code, data, SCRATCH, 2)
 

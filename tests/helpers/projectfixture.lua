@@ -13,15 +13,9 @@ local buildSyntax = require("nupp.compiler.shellsyntax")
 
 local hostSystem = buildPlatform.hostSystem()
 
-local function write(path, text)
-    local dir = path:match("^(.*)/[^/]+$")
-    if dir then
-        os.execute("mkdir -p '" .. dir .. "'")
-    end
-    local f = assert(io.open(path, "wb"))
-    f:write(text)
-    f:close()
-end
+local temporary = require("helpers.tempproject")
+local write = temporary.write
+local tempProject = temporary.create
 
 local function read(path)
     local f = assert(io.open(path, "rb"))
@@ -52,19 +46,8 @@ local function exists(path)
     return true
 end
 
-local function tempProject(files)
-    local dir = os.tmpname()
-    os.remove(dir)
-    os.execute("mkdir -p '" .. dir .. "'")
-    for name, text in pairs(files) do
-        write(dir .. "/" .. name, text)
-    end
-
-    return dir
-end
-
 local function remove(dir)
-    os.execute("rm -rf '" .. dir .. "'")
+    os.remove(dir, true)
 end
 
 -- A directory that is neither a project nor one of its output trees, for
