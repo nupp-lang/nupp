@@ -21,9 +21,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: linux-x64
-            runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
+          - platform: windows-arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-gnullvm
     steps:
       - uses: actions/checkout@v5
         with:
@@ -62,7 +62,8 @@ jobs:
           file "$runtime" | tee table-acceptance/runtime-arch.txt
           case "$TARGET" in
             *linux*) grep -Eq 'ELF 64-bit .*x86-64' table-acceptance/runtime-arch.txt ;;
-            *windows*) grep -Eq 'PE32\+ executable .*x86-64' table-acceptance/runtime-arch.txt ;;
+            x86_64-pc-windows-*) grep -Eq 'PE32\+ executable .*x86-64' table-acceptance/runtime-arch.txt ;;
+            aarch64-pc-windows-*) grep -Eiq 'PE32\+.*(Aarch64|ARM64)' table-acceptance/runtime-arch.txt ;;
           esac
           printf '%s\n' "$SOURCE" > table-acceptance/source.txt
           printf '%s\n' "$TARGET" > table-acceptance/target.txt
