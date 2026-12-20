@@ -78,6 +78,51 @@ local function checkedSources(sources)
 end
 
 local inputs = checked()
+function M.inheritedDefaultsUseTheCatalogsCheckedInterface()
+    local name = "pecatalogdefaults"
+    local fixture = {
+        name = name,
+        path = "=pecatalogdefaults.nupp",
+        text = [[
+module pecatalogdefaults
+
+local interface Base
+    function value(self): integer
+        return 42
+    end
+end
+
+local interface Derived is Base
+end
+]]
+    }
+
+    local function interfaces(input)
+        local declarations = {}
+        for _, statement in ipairs(input.parsed.root.blocks[1].stats) do
+            if statement.kind == "recordDecl" then
+                declarations[statement.name.text] = statement
+            end
+        end
+
+        return declarations
+    end
+
+    local previous = checkedSources({fixture})[1]
+    local current = checkedSources({fixture})[1]
+    local priorBase = assert(interfaces(previous).Base)
+    local active = interfaces(current)
+    local base, derived = active.Base, active.Derived
+    assert(priorBase.name.definition ~= base.name.definition)
+    assert(#derived.inheritedDefaultNames == 1)
+
+    -- A checked dependency can retain the nominal from an earlier check.
+    derived.supertypes[1].resolvedSupertype = priorBase.resolvedType
+    local catalog = program.describe({current}, name)
+    local inherited = assert(catalog.inheritTokens[derived][derived.inheritedDefaultNames[1].from])
+    test.eq(inherited.definition == base.name.definition, true)
+end
+
 -- The catalog makes a switch's type tests, which the core form reads, so
 -- the program is described first.
 local described = recordfactory.describe(inputs, NAME)

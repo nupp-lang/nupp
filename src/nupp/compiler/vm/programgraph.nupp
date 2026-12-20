@@ -955,6 +955,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     }
     local moduleNames, topLevel, sourcePaths = {}, {}, {}
     local callTargetsByPosition: {[string]: any} = {}
+    local interfacesByPosition: {[string]: any} = {}
 
     local function declarationPosition(definition: any): string?
         local token = definition and definition.token
@@ -1321,6 +1322,12 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             p.assignedFunctions[base.definition] = true
         end
         if node.kind == "recordDecl" and node.name then
+            if node.declKind == "interface" then
+                local position = declarationPosition(node.name.definition)
+                if position ~= nil then
+                    interfacesByPosition[position] = node.name.definition
+                end
+            end
             for _, entry in ipairs(node.entries or {}) do
                 if entry.kind == "inlineMethod" or entry.kind == "constructorDecl" then
                     inlineRecords[entry] = node
@@ -2494,6 +2501,12 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                     -- as main's `require(...).Interface` is read.
                     tokens[super.interfaceName] = {chunkModule = origin.moduleName, inheritFrom = member}
                 elseif definition and definition.filename == owner.scope.path then
+                    -- A retained supertype can name the same interface from
+                    -- an earlier check. Bind the read to this catalog's tree.
+                    if p.byDefinition[definition] == nil then
+                        local position = declarationPosition(definition)
+                        definition = position and interfacesByPosition[position] or definition
+                    end
                     local token: any = {
                         kind = "name",
                         text = declaration.name.text,
