@@ -297,13 +297,13 @@ finished queue.
   - [x] `task-progress-inspection` Expose inspectable task and scope state
     - Door: one-way: adds public task and scope snapshot fields that applications showing progress read.
     - Task and scope snapshots report the fields in "Task inspection and progress" from existing names, wait descriptions and lifecycle events, and a completed task's final snapshot is kept only through its existing handle.
-  - [ ] `task-progress-report-fields` Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics
+  - [x] `task-progress-report-fields` Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics
     - Door: one-way: adds `coroutine.report` and report fields on `coroutine.checkpoint`, which libraries that report progress call.
     - `coroutine.checkpoint` accepts report fields and `coroutine.report` updates the latest report. Existing completion, failure, cancellation and suspension tests pass unchanged, and reporting adds no suspension point inside `@nosuspend`.
   - [ ] `task-progress-checks` Verify local progress and provider transport (**PARALLEL**)
-    - [ ] `task-progress-edge-cases` Exercise progress reporting edge cases
+    - [x] `task-progress-edge-cases` Exercise progress reporting edge cases
       - Tests cover unknown totals, phase transitions, zero totals, invalid counts, no-task calls, nested scopes, final snapshots and retention bounds.
-    - [ ] `task-progress-overhead` Measure disabled inspection, plain checkpoints, frequent reports, and snapshot reads
+    - [x] `task-progress-overhead` Measure disabled inspection, plain checkpoints, frequent reports, and snapshot reads
       - A benchmark reports disabled inspection, plain checkpoints, frequent reports and snapshot reads on the native core, with a profile of any hot path that regresses.
     - [ ] `task-progress-transport` Implement and verify coalesced worker transport
       - [ ] `task-progress-coalesced-transport` Implement bounded, coalesced transport in the native provider.
