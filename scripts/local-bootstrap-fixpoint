@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# A fresh Linux validation checkout needs both a compiler and a fixpoint.
+# Build the first stage here so it can drive the normal stage comparisons.
+# Only this invocation's output can supply stage one.
+set -euo pipefail
+out=$PWD/build/core-fixpoint
+mkdir -p "$out"
+fresh=$(mktemp -d "$out/bootstrap.XXXXXXXX")
+trap 'rm -rf "$fresh"' EXIT
+sh scripts/core-self-build --ready || exit 2
+seed=$(sh scripts/toolchain stage0-seed) || exit 2
+bridge=$(NUPP_CORE_BRIDGE_DIR="$out/bridge" sh scripts/core-bridge)
+test -x "$bridge/nupp-core"
+NUPP_COMPILER_ROOT=$PWD sh scripts/core-self-build core "$seed/runtime" "$seed/compiler.bundle" "$fresh/compiler"
+
+cat > "$fresh/verify.lua" <<'LUA'
+local fs = require("nupp.compiler.fs")
+local fixpoint = require("nupp.tools.vm.fixpoint")
+local process = require("nupp.compiler.process")
+local root = fs.absolute(".")
+local out = fs.join(root, "build/core-fixpoint")
+local first = fs.dirname(assert(os.getenv("NUPP_CORE_COMPILER")))
+local config = assert(require("nupp.tools.build.project").loadManifest("."))
+local seed = assert(fixpoint.stageZero(root, config.selfHost.bootstrap or "sh scripts/toolchain stage0-seed"))
+assert(seed == os.getenv("NUPP_LOCAL_SEED"), "the project selected a different seed")
+local recipe = fixpoint.compilerRecipe(root, seed, assert(os.getenv("NUPP_LOCAL_BRIDGE")))
+recipe.seed = function(directory)
+    if process.run({"cp", "-R", first .. "/.", directory}) ~= 0 then
+        return "could not copy the fresh compiler"
+    end
+    return fixpoint.compareStages(first, directory)
+end
+local found = fixpoint.runCore(root, out, function(line)
+    io.stderr:write(line, "\n")
+end, recipe)
+assert(found.ok, found.reason)
+assert(found.fixedAt == 2 or found.fixedAt == 3)
+assert(fs.writeFile(fs.join(out, "receipt.json"), require("serde.json").encodevalue({stages = found.stages})))
+print("fixpoint ok:", found.fixedAt, found.digest)
+LUA
+(
+    export NUPP_COMPILER_ROOT=$PWD NUPP_RUNTIME=core
+    export NUPP_CORE_RUNTIME="$fresh/compiler/runtime" NUPP_CORE_COMPILER="$fresh/compiler/compiler.bundle"
+    export NUPP_LOCAL_SEED="$seed" NUPP_LOCAL_BRIDGE="$bridge/nupp-core"
+    "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null run "$fresh/verify.lua"
+)
+sh scripts/core-cli install "$out/stage2/runtime" "$out/stage2/compiler.bundle" || exit 2
+sh scripts/core-cli current || exit 2
+./bin/nupp --version || exit 2
+pair=.nupp/core-cli/$(cat .nupp/core-cli/current)
+for file in runtime catalog-facts compiler.bundle; do
+    cmp "$out/stage2/$file" "$pair/$file"
+done

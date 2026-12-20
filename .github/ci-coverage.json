@@ -77,6 +77,10 @@
           "guarantees": ["a selected correctness job cannot pass by being skipped or absent"]
         },
         {
+          "name": "Check the local validation driver",
+          "guarantees": ["changes to the local coordinator exercise its selection and failure handling"]
+        },
+        {
           "name": "Validate the workflow against the classifier",
           "guarantees": ["the classifier, this map and the workflow name the same jobs"]
         },

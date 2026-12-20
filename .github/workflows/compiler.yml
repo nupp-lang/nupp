@@ -490,6 +490,12 @@ jobs:
           python3 .github/scripts/test-restore-pr-compiler.py
           bash .github/scripts/test-restore-queue-artifact.sh
 
+      - name: Check the local validation driver
+        if: >-
+          contains(steps.classify.outputs.selection, '"local-validation"')
+          || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: node --test .github/scripts/test-validate-local.mjs
+
       - name: Validate the workflow against the classifier
         run: luajit .github/scripts/validate-ci-coverage.lua
 
