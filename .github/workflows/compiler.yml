@@ -1782,6 +1782,11 @@ jobs:
             echo "=== sample $pid"
             sample "$pid" 2 -file /dev/stdout 2>/dev/null | head -60 || true
           done
+          for report in build/test-runner/.nupp-test-cache/reports-*/worker-*.err; do
+            [ -f "$report" ] || continue
+            echo "=== $report"
+            grep -E '^__(suite|case)__:' "$report" | tail -4 || true
+          done
 
       # A worker killed by a signal says which suite it was in, and on Linux it
       # is killed by SIGSEGV in a different set of suites every run -- so the
