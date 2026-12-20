@@ -36,6 +36,7 @@ local readiness = require("nupp.suspension.internal.provider")
 local suspensionHost = require("nupp.suspension.host")
 local taskownership = require("nupp.runtime.taskownership")
 local inspection = require("nupp.workers.inspection")
+local progress = require("nupp.workers.progress")
 
 -- The provider worker tasks run on, which a scope loads by name when it
 -- first starts one: a program that calls `work` carries it
@@ -368,7 +369,7 @@ end
 -- Parking
 ----------------------------------------------------------------------------
 
-local function current(): any
+local current: @nosuspend function(): any = function(): any
     local thread = calls.current()
     if thread == nil then
         return nil
@@ -1652,6 +1653,7 @@ local function inspectTask(record: any, captured: number?): inspection.TaskSnaps
     )
     view.scope = inspection.identify(record.scope)
     view.observed = captured
+    view.report = progress.copy(record.report)
 
     const waiting = record.inspectionWait as suspensionHost.Waiting?
     const waiter = record.inspectionWaiter
@@ -1748,7 +1750,31 @@ local methods: any = {
 -- The task surface
 ----------------------------------------------------------------------------
 
-local function checkpoint(): nil
+local updateReport: @nosuspend function(
+    any,
+    string?,
+    number?,
+    number?,
+    string?
+): nil = function(record: any, phase: string?, completed: number?, total: number?, unit: string?): nil
+    if phase ~= nil or completed ~= nil or total ~= nil or unit ~= nil then
+        record.report = progress.update(record.report, phase, completed, total, unit, calls.now() as number)
+    end
+end
+
+local report: @nosuspend function(
+    phase: string?,
+    completed: number?,
+    total: number?,
+    unit: string?
+): nil = function(phase: string?, completed: number?, total: number?, unit: string?): nil
+    const record = current()
+    if record ~= nil then
+        updateReport(record, phase, completed, total, unit)
+    end
+end
+
+local function checkpoint(phase: string?, completed: number?, total: number?, unit: string?): nil
     -- A worker whose parent asked it to stop raises the cancellation here,
     -- which its parent settles its task with.
     if nupp_worker_cancelled() == 1 then
@@ -1775,6 +1801,7 @@ local function checkpoint(): nil
     if record.requested then
         error(record.cancelled, 0)
     end
+    updateReport(record, phase, completed, total, unit)
     park(
         function(waiter: any): nil
             wake(waiter, true)
@@ -1851,8 +1878,8 @@ reactor.install(reactor.Parker(waker = iowaker, park = iopark))
 --- runs the scheduler meanwhile. A cancelled task raises its cancellation
 --- here, unless `shielded`. For providers whose waits end outside it (the
 --- core's worker provider).
-export function waitfor(arm: function(any): nil, shielded: boolean, operation: string): nil
-    park(arm, shielded, operation)
+export function waitfor(arm: function(any): nil, shielded: boolean, operation: string, dependency: any?): nil
+    park(arm, shielded, operation, dependency)
 end
 
 --- Whether a wait here may hand its park to the driver stepping this
@@ -1953,6 +1980,7 @@ export const functions: {
 } = {
     ["coroutine.scope"] = open,
     ["coroutine.checkpoint"] = checkpoint,
+    ["coroutine.report"] = report,
     ["coroutine.deadline"] = deadline,
     ["coroutine.gather"] = gather,
     ["coroutine.iscancelled"] = iscancelled,

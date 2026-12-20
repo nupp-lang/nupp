@@ -151,7 +151,8 @@ local function waitfor(task: any, shielded: boolean): nil
                     task.waiters[#task.waiters + 1] = waiter
                 end,
                 shielded,
-                "worker task"
+                "worker task",
+                task
             )
         end
     end

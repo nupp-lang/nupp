@@ -63,6 +63,7 @@ module nupp.tasks
 const {type Task as Task2} = require("nupp.workers.contracts")
 const {type Status as Status2} = require("nupp.workers.contracts")
 local inspection = require("nupp.workers.inspection")
+local progress = require("nupp.workers.progress")
 local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
 
 local suspension = require("nupp.suspension")
@@ -146,6 +147,7 @@ local type Child = {
     waitingFor: any,
     inspectionId: integer?,
     times: inspection.Times?,
+    report: progress.State?,
     thread: thread?,
     name: string,
     scope: any,
@@ -1110,6 +1112,7 @@ local function describeChild(owner: ScopeState, child: Child, captured: number?)
     )
     view.scope = inspection.identify(owner)
     view.wait = wait
+    view.report = progress.copy(child.report)
     view.observed = captured
 
     return view
@@ -1799,6 +1802,35 @@ end
 -- Checkpoints and deadlines
 ----------------------------------------------------------------------------
 
+local updateReport: @nosuspend function(
+    Child,
+    string?,
+    number?,
+    number?,
+    string?
+): nil = function(child: Child, phase: string?, completed: number?, total: number?, unit: string?): nil
+    if phase ~= nil or completed ~= nil or total ~= nil or unit ~= nil then
+        child.report = progress.update(child.report, phase, completed, total, unit, nil)
+    end
+end
+
+--- Updates the local task's latest report without checking cancellation.
+--- Outside a task this does nothing. Unspecified fields carry forward
+--- within the same phase.
+const taskReport: @nosuspend function(
+    phase: string?,
+    completed: number?,
+    total: number?,
+    unit: string?
+): nil = function(phase: string?, completed: number?, total: number?, unit: string?): nil
+    const child = taskState.child as Child?
+    if child ~= nil then
+        updateReport(child, phase, completed, total, unit)
+    end
+end
+
+tasks.report = taskReport
+
 --- Raises where the current task has been cancelled or has run out of time.
 ---
 --- The one authored cancellation point, and the only thing that reaches a body
@@ -1813,7 +1845,7 @@ end
 --- ```
 ---
 --- @raises tasks.Cancellation where one has been requested
-function tasks.checkpoint(): nil
+function tasks.checkpoint(phase: string?, completed: number?, total: number?, unit: string?): nil
     local namespace = _G.nupp
     local workerCheckpoint = type(namespace) == "table" and rawget(namespace, "__workerCheckpoint") or nil
     if type(workerCheckpoint) == "function" then
@@ -1834,6 +1866,9 @@ function tasks.checkpoint(): nil
     const cancelled = owner.cancellation
     if cancelled ~= nil then
         error(cancelled, 0)
+    end
+    if child ~= nil then
+        updateReport(child, phase, completed, total, unit)
     end
 end
 
