@@ -9,6 +9,11 @@ const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
 const collector = require("nupp.runtime.vm.collector")
 const values = require("nupp.runtime.vm.values")
+const framearena = require("nupp.runtime.core.arena")
+const frames = require("nupp.runtime.core.frames")
+const rootentry = require("nupp.runtime.core.rootentry")
+const frameroots = require("nupp.runtime.core.frameroots")
+const cellservice = require("nupp.runtime.core.cellservice")
 
 const ORACLE: uint64 = 1000000000ULL
 
@@ -26,6 +31,10 @@ local function node(h: heap.Heap*, slots: uint64): uint64
 
         return heap.objectValue(o)
     end
+end
+
+local function alive(h: heap.Heap*, value: uint64): boolean
+    return value & values.TAG_MASK == values.TAG_OBJ and heap.isLiveSlot(h, value & values.PAYLOAD)
 end
 
 -- A store into a node's slot, through the barrier.
@@ -76,6 +85,141 @@ local function oracle(h: heap.Heap*): uint64
     @unsafe do
         return (h.oracleFailures + collector.checkOracle(h, true)) * ORACLE
     end
+end
+
+local struct FrameFixture
+    entry: rootentry.Storage
+    scope: frameroots.Scope
+    result: frameroots.Result
+    input: uint64
+    descriptor: rootentry.Descriptor
+    body: uint64[2]
+    handlers: uint64[1]
+end
+
+local function startFrame(fixture: voidptr, pool: voidptr, helper: voidptr): uint64
+    local offset = native.fieldOffset<FrameFixture>("descriptor")
+    local data = native.offset(fixture, offset)
+    native.store64(data, native.fieldOffset<rootentry.Descriptor>("version"), 1ULL)
+    native.store64(
+        data,
+        native.fieldOffset<rootentry.Descriptor>("bodyOffset"),
+        native.word(native.fieldOffset<FrameFixture>("body") - offset)
+    )
+    native.store64(data, native.fieldOffset<rootentry.Descriptor>("instructionCount"), 1ULL)
+    native.store64(data, native.fieldOffset<rootentry.Descriptor>("valueCount"), 1ULL)
+    native.store64(data, native.fieldOffset<rootentry.Descriptor>("integerCount"), 1ULL)
+    native.store64(
+        data,
+        native.fieldOffset<rootentry.Descriptor>("tableOffset"),
+        native.word(native.fieldOffset<FrameFixture>("handlers") - offset)
+    )
+    native.store64(data, native.fieldOffset<rootentry.Descriptor>("handlerCount"), 1ULL)
+
+    return rootentry.start(
+        data,
+        native.sizeOf<FrameFixture>() - native.word(offset),
+        native.offset(fixture, native.fieldOffset<FrameFixture>("entry")),
+        pool,
+        4096ULL,
+        helper,
+        4096ULL
+    )
+end
+
+-- Exercise the rooted cell constructor with the entry's own State, frame and
+-- reservation. The raw integer window deliberately contains tagged bits.
+export function frameSafepoint(): uint64
+    local failures: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local mapped = arena.alloc(a, native.sizeOf<FrameFixture>(), 16ULL)
+            local pool = arena.alloc(a, 4096ULL, 16ULL)
+            local helper = arena.alloc(a, 4096ULL, 16ULL)
+            if mapped == nil or pool == nil or helper == nil then
+                error("frame safepoint: fixture storage")
+            end
+            -- The entry borrows raw mapped extents until its frame retires.
+            local fixture = native.pointer(native.address(mapped))
+            local initial = startFrame(fixture, pool, helper)
+            if initial == 0ULL then
+                error("frame safepoint: root entry start")
+            end
+            local entry = native.offset(fixture, native.fieldOffset<FrameFixture>("entry"))
+            local control = native.offset(entry, native.fieldOffset<rootentry.Storage>("root"))
+            local state = native.offset(entry, native.fieldOffset<rootentry.Storage>("state"))
+            local mark = native.offset(control, native.fieldOffset<frames.RootControl>("mark"))
+            local serial = native.load64(mark, native.fieldOffset<framearena.Mark>("serial"))
+            local frame = native.pointer(initial)
+            local scope = native.offset(fixture, native.fieldOffset<FrameFixture>("scope"))
+            local result = native.offset(fixture, native.fieldOffset<FrameFixture>("result"))
+            local input = native.offset(fixture, native.fieldOffset<FrameFixture>("input"))
+            local slot = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+            local integers = native.loadPointer(frame, native.fieldOffset<frames.Frame>("integers"))
+            local h = heap.create(a)
+            local pairs = frames.rootRangeCount(
+                state,
+                control,
+                serial,
+                native.address(scope),
+                native.sizeOf<frameroots.Scope>()
+            )
+            if pairs ~= 3ULL then
+                error("frame safepoint: root range verification")
+            end
+            local required = pairs * 2ULL + 4ULL
+            local count: uint64 = 0ULL
+            while count < required do
+                heap.wordsPush(h.ranges, 0ULL)
+                count = count + 1ULL
+            end
+            while count > 0ULL do
+                local _ = heap.wordsPop(h.ranges)
+                count = count - 1ULL
+            end
+            local value, closure, wanted, raw = node(h, 1ULL), node(h, 1ULL), node(h, 1ULL), node(h, 8ULL)
+            setRoot(native.address(slot), 0ULL, value)
+            native.store64(frame, native.fieldOffset<frames.Frame>("closureRoot"), closure)
+            native.store64(input, 0, wanted)
+            native.store64(integers, 0, raw)
+            native.store64(result, native.fieldOffset<frameroots.Result>("value"), values.NIL)
+
+            h.stress = true
+            local stale = cellservice.construct(h, scope, state, control, serial + 1ULL, input, result)
+            failures = miss(stale == 1ULL and h.liveCount == 4ULL and h.ranges.count == 0ULL, 1ULL)
+            local offset = native.fieldOffset<frames.Frame>("resultOwner")
+            local owner = native.load64(frame, offset)
+            native.store64(frame, offset, native.address(state))
+            local wrongOwner = cellservice.construct(h, scope, state, control, serial, input, result)
+            native.store64(frame, offset, owner)
+            failures = failures + miss(wrongOwner == 1ULL and h.liveCount == 4ULL and h.ranges.count == 0ULL, 16ULL)
+            if cellservice.construct(h, scope, state, control, serial, input, result) ~= 0ULL then
+                error("frame safepoint: verified constructor refused")
+            end
+            local made = native.load64(result, native.fieldOffset<frameroots.Result>("value"))
+            failures = failures + miss(
+                alive(h, value) and alive(h, closure) and alive(h, wanted) and alive(h, made),
+                2ULL
+            )
+            failures = failures + miss(not alive(h, raw) and h.liveCount == 4ULL and h.tasks.count == 0ULL, 4ULL)
+
+            local token = native.load64(scope, native.fieldOffset<frameroots.Scope>("serial"))
+            if frameroots.close(scope, token) ~= 1ULL then
+                error("frame safepoint: roots close")
+            end
+            if frames.finishRoot(state, control, frame, serial, values.NIL) ~= 1ULL
+                or rootentry.complete(entry, frame, serial) ~= 1ULL
+            then
+                error("frame safepoint: root retirement")
+            end
+            collector.fullCycle(h)
+            failures = failures + miss(h.liveCount == 0ULL and h.ranges.count == 0ULL, 8ULL)
+            heap.destroy(h)
+        end
+    end
+
+    return failures
 end
 
 -- One live node per root kind the walk enumerates: two nested registered
