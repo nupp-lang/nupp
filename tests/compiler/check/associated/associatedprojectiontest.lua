@@ -719,8 +719,11 @@ return use
         SOURCES
         .. body
         .. [[
-local function use(source: Numbers): nil
+local function use(source: Numbers, first: Lines, start: boolean): nil
     local wrapped = coroutine.wrap(read)
+    if start then
+        wrapped(first)
+    end
     wrapped(source)
 end
 return use

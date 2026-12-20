@@ -1954,6 +1954,13 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                         bodyType.paramNames
                     )
                     if bodyType.equalities ~= nil then
+                        if bodyType.yieldPack ~= nil then
+                            c.diag(
+                                "NUPP2151",
+                                node,
+                                "bind the starting arguments of a yielding constrained body with coroutine.create"
+                            )
+                        end
                         first = T.funcWith(first as T.Func, {
                             typeParams = bodyType.typeParams,
                             typeBounds = bodyType.typeBounds,
@@ -1962,13 +1969,14 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                             paramKinds = bodyType.paramKinds,
                             equalities = bodyType.equalities,
                         })
+                    else
+                        node.wrappedProtocol = T.protocolThread(
+                            bodyType.paramPack,
+                            bodyType.resumePack or unknownPack(),
+                            bodyType.yieldPack or unknownPack(),
+                            bodyType.retPack
+                        )
                     end
-                    node.wrappedProtocol = T.protocolThread(
-                        bodyType.paramPack,
-                        bodyType.resumePack or unknownPack(),
-                        bodyType.yieldPack or unknownPack(),
-                        bodyType.retPack
-                    )
                     pack, rets = T.pack({first}), {first}
                 end
             end

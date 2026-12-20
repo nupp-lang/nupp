@@ -344,7 +344,7 @@ function M.functionSignaturesKeepProjectionEqualities()
     where S.Item == T.Item, T.Item == string
     return source:next()
 end
-local readType: function<S is Source>(source: S): string where S.Item == string
+local readType: function<S is Source>(source: S) yields (string) resumes (integer): string where S.Item == string
 local function ordinary(where: function(): nil)
     where()
 end

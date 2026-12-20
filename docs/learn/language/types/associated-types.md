@@ -231,8 +231,9 @@ whose `Item` types are the same, so `integer` fails an equality with `number`.
 A projection can also equal a concrete type, as in `where S.Item == string`.
 Separate multiple equalities with commas. When `A.Item == B.Item` and
 `B.Item == string`, the body can use `A.Item` as `string`. The clause erases at
-runtime. `coroutine.wrap` keeps the equality requirement. Supply the start
-arguments when passing a constrained function to `coroutine.create`.
+runtime. `coroutine.wrap` keeps the equality requirement for a non-yielding
+function. Supply start arguments to `coroutine.create` to bind a constrained
+body that yields.
 
 Calls with a different associated type report the equality and the types it
 received.
