@@ -1,0 +1,27 @@
+module cameralibrary
+
+const {type Camera} = require("camera")
+const geometry = require("math.geometry")
+
+-- Match the camera's table lifetime and zero-based column-major layout.
+export function writeMatrices(self: Camera, width: number, height: number): nil
+    const {Mat4, Quat, Vec3} = geometry.f64
+    local forward, inverse = Mat4(), Mat4()
+    const position = Vec3(self.x, self.y, self.z)
+    const orientation = Quat(self.rotationX, self.rotationY, self.rotationZ, self.rotationW)
+    assert(
+        geometry.camera.tryMatricesInto(
+            forward,
+            inverse,
+            position,
+            orientation,
+            self.verticalFov,
+            width / height,
+            self.near,
+            self.far
+        )
+    )
+    for entry = 0, 15 do
+        self.matrix[entry], self.inverseMatrix[entry] = forward.m[entry], inverse.m[entry]
+    end
+end

@@ -178,6 +178,7 @@ local RESOURCES = {
     {source = "src/math/geometry/init.nupp", output = "nupp/compiler/math/geometry/init.nupp"},
     {source = "src/math/geometry/f32.nupp", output = "nupp/compiler/math/geometry/f32.nupp"},
     {source = "src/math/geometry/f64.nupp", output = "nupp/compiler/math/geometry/f64.nupp"},
+    {source = "src/math/geometry/camera.nupp", output = "nupp/compiler/math/geometry/camera.nupp"},
     {source = "src/math/geometry/internal/norm.nupp", output = "nupp/compiler/math/geometry/internal/norm.nupp"},
     {
         source = "src/math/geometry/internal/vector32.nupp",
