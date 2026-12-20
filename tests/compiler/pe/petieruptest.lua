@@ -45,8 +45,8 @@ local M = {}
 function M.guestWordsKeepAllFourBytesInLittleEndianOrder()
     local words = {0, 0x89abcdef, 0x1020304, 0x89abcdef, -1}
     local expected = "\0\0\0\0\239\205\171\137\4\3\2\1\239\205\171\137\255\255\255\255"
-    test.eq(writer.wordBytes(words), expected)
-    test.eq(writer.wordBytes({}), "")
+    test.eq(transport.wordBytes(words), expected)
+    test.eq(transport.wordBytes({}), "")
 end
 
 function M.theGuestPrefixUsesTheMeasuredCallExtent()
@@ -281,7 +281,7 @@ end
 local function guestBundle(source, output, outputs)
     local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
 
-    return transport.encode("aarch64", output.entry, writer.wordBytes(output.words), packed.bytes, SCRATCH, outputs)
+    return transport.encode("aarch64", output.entry, transport.wordBytes(output.words), packed.bytes, SCRATCH, outputs)
 end
 
 -- The program at `fixture`, a path under the checkout without its `.nupp`,

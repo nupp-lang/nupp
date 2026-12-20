@@ -153,7 +153,7 @@ local function bundleBytes(source: any, capacity: integer): string
     assert(capacity == 65536 or capacity == 131072 or capacity == 1048576, "explicit guest scratch capacity")
     local output = shim.build(source, source.selected, capacity)
     local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
-    local code = writer.wordBytes(output.words)
+    local code = transport.wordBytes(output.words)
     guestbuild.memory("bundle")
 
     return transport.encode("aarch64", output.entry, code, packed.bytes, capacity, BUNDLE_OUTPUT_WORDS)
