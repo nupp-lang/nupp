@@ -413,4 +413,5 @@ function Init.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Init}
+@allow("private-export-type")
+export const commandType = Init

@@ -275,4 +275,5 @@ function ImportC.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = ImportC}
+@allow("private-export-type")
+export const commandType = ImportC

@@ -162,4 +162,5 @@ function Doc.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Doc}
+@allow("private-export-type")
+export const commandType = Doc

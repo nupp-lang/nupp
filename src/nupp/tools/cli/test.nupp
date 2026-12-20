@@ -523,4 +523,5 @@ function Test.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Test}
+@allow("private-export-type")
+export const commandType = Test
