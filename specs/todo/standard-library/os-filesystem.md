@@ -109,18 +109,26 @@ cold builds start from, `v0.0.15-core-seed.11`, both export `os.list`,
 `os.glob` and `os.mkdir`, and their compilers map `os` to
 `nupp.runtime.standardos`.
 
-The compiler and tools call `os.*` directly. Directory walks that treat
-a missing directory as empty handle the error from `os.list`. The
-benchmark runner uses `os.uuid(4)` when creating a GPU cost directory.
+The compiler and tools still call `io.internal.files` directly. It exports
+every `os` function with the same name and signature, except that `list`
+answers `nil, reason` for a directory it cannot open. Those callers switch
+to `os.*` (`fs.children` and the `pcall`-free `list` callers need
+`os.list`'s raising form handled).
 
-The four unused declarations `nuppNativeFilesList`, `nuppNativeFilesUserFolder`,
-`nuppNativeFilesExecutablePath`, and `nuppNativeFilesSetReadOnly` are absent
-from `native/include/nuppnative.h`. The native files provider uses the VM's
-files host.
+The benchmark runner uses the private UUID helper inside its GPU-cost
+branch; it moves to `os.uuid(4)` with them.
 
-The pinned compiler stages its own `io.files` facade. The files binding
-exports the typed provider contract, which a cold rebuild from that
-compiler accepts.
+`native/include/nuppnative.h` declares `nuppNativeFilesList`,
+`nuppNativeFilesUserFolder`, `nuppNativeFilesExecutablePath` and
+`nuppNativeFilesSetReadOnly`. Nothing in the repository defines them: the
+native files provider calls the VM's files host. They go with the callers'
+switch.
+
+The pinned compiler stages its own `io.files` facade, which type-checks the
+checkout's `nupp.runtime.bindings.files` against the provider contract it
+was built with. The binding therefore exports `any`, and its two importers
+annotate the contract themselves. The typed export returns with the
+callers' switch, once a cold rebuild from the pinned stage zero accepts it.
 
 PRs: split
 
