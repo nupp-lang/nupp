@@ -119,3 +119,10 @@ process across both variants.
 Every fill and range-clear median fell. Clear/refill medians fell in three
 cases. The 1,024-element scalar clear/refill sample ranges overlapped, with
 medians of 0.6030 ms for the loop and 0.6222 ms for the builtin.
+
+The terminal table builder now clears its private rendered parts with
+`table.clear`. On the same Mac, a batch of 16 builders with 64 rows and
+three columns took 1.035 ms to reset with the loop and 0.887 ms with
+`table.clear`. Repeated rendering took 2.099 ms with the loop and 1.978 ms
+with `table.clear`. Both variants rendered the same text. These are medians
+of seven batches with setup outside the timer.
