@@ -551,6 +551,14 @@ export function session(projectRoot: string, requested: any, target: string, inc
         return need(state.checked[scope.path], "module was not checked").result
     end
 
+    -- Allocations describe the checked snapshot even if the checkout changes
+    -- before selection begins. Only the immutable module text leaves the unit.
+    function api.checkedSource(name: string): string
+        need(not state.invalid, "sealed unit was invalidated")
+        local path = need(requestedNames[name], "module is outside sealed batch")
+        return need(state.sources[path], "module source was not checked")
+    end
+
     local cachedInputs: any = {attempted = false}
     function api.cacheFingerprint(): string?
         if not cachedInputs.attempted then
