@@ -87,7 +87,7 @@ routes and checks that the direct route refuses a stale vertex-buffer
 generation.
 
 ```sh
-../../bin/nupp run directtest.nupp
+../../bin/nupp run src/nupp/graphics/transport/directtest.nupp
 ```
 
 Version 1 starts with the eight bytes `NUPPGPU\0`, a little-endian 32-bit
