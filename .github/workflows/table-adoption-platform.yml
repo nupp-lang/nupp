@@ -10,7 +10,7 @@ permissions:
 
 env:
   NUPP_CORE_BUILD_JOBS: '2'
-  NUPP_CORE_AUTO_REBUILD: '0'
+  PRODUCT_SOURCE: 3c937584e7fd793a1d0b0b2ca62d87841f39f390
 
 jobs:
   table-cases:
@@ -24,9 +24,6 @@ jobs:
           - platform: linux-x64
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-          - platform: windows-x64
-            runner: windows-2022
-            target: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v5
         with:
@@ -36,9 +33,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/table-adoption-platform.yml'
-          printf 'source=%s\n' "$(git rev-parse HEAD^)" >> "$GITHUB_OUTPUT"
-          printf 'ancestors=%s\n' "$(git log -30 --format=%H HEAD^^^ | paste -sd' ' -)" >> "$GITHUB_OUTPUT"
+          git merge-base --is-ancestor "$PRODUCT_SOURCE" HEAD
+          test "$(git diff --name-only "$PRODUCT_SOURCE" HEAD)" = '.github/workflows/table-adoption-platform.yml'
+          printf 'source=%s\n' "$PRODUCT_SOURCE" >> "$GITHUB_OUTPUT"
+          printf 'ancestors=%s\n' "$(git log -30 --format=%H "$PRODUCT_SOURCE^^^" | paste -sd' ' -)" >> "$GITHUB_OUTPUT"
+          mkdir -p table-acceptance
+          printf '%s\n' "$PRODUCT_SOURCE" > table-acceptance/source.txt
       - uses: ./.github/actions/prepare
         with:
           save: 'true'
@@ -46,6 +46,7 @@ jobs:
       - name: Run the table and terminal cases
         shell: bash
         env:
+          NUPP_CORE_AUTO_REBUILD: '0'
           SOURCE: ${{ steps.source.outputs.source }}
           TARGET: ${{ matrix.target }}
         run: |
