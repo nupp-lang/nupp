@@ -951,6 +951,7 @@ local libraryValues: {[string]: boolean} = {
     ["string.gsub"] = true,
     ["table.concat"] = true,
     ["table.insert"] = true,
+    ["table.move"] = true,
     ["table.unpack"] = true,
     ["table.pack"] = true,
     ["table.reserve"] = true,

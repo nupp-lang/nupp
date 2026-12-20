@@ -89,6 +89,29 @@ return same, rawget(destination, 2) == nil and destination[3] == "three"
     testAssert.eq(cleared, true)
 end
 
+function M.loadingTheTableExtensionsPreservesCoreMove()
+    local standard = require("nupp.runtime.standardtable")
+    local move = standard.value.move
+    local reads, writes = 0, 0
+    local source = setmetatable({}, {
+        __index = function()
+            reads = reads + 1
+            return "from meta"
+        end
+    })
+    local captured = {}
+    local destination = setmetatable({}, {
+        __newindex = function(_, index, value)
+            writes = writes + 1
+            captured[index] = value
+        end
+    })
+    testAssert.eq(move(source, 1, 1, 3, destination), destination)
+    testAssert.eq(captured[3], "from meta")
+    testAssert.eq(reads, 1)
+    testAssert.eq(writes, 1)
+end
+
 -- base-passes: The fast path must defer to the existing index and newindex hooks.
 function M.tableMoveCallsIndexMetamethods()
     local wrote, read, written = run(
