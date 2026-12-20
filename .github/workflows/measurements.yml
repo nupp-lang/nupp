@@ -4,6 +4,7 @@ on: workflow_dispatch
 
 permissions:
   contents: read
+  actions: read
 
 env:
   NUPP_TEST_NODE_VERSION: "26.14.0"
@@ -14,18 +15,20 @@ env:
   NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-cache/toolchain
 
 jobs:
-  package:
-    name: Owned x86-64 package / ${{ matrix.runner }}
+  suites:
+    name: Owned ${{ matrix.runner }} / scoped tier-up probe
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         runner: [ubuntu-24.04, windows-2022]
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: b93ea31467857e16d4c9b3112557a167745dd230
+          ref: 919536a827ca7df76974f390fb0e5fc421c7f86b
+          fetch-depth: 2
       - name: Provision the Linux core SDK
         if: runner.os == 'Linux'
         shell: bash
@@ -56,58 +59,43 @@ jobs:
           path: .nupp-cache/toolchain
           key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
           restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
-      - name: Build an owned package from the pinned seed
-        shell: bash
-        env:
-          NUPP_CORE_OWNED_X64: '1'
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = b93ea31467857e16d4c9b3112557a167745dd230
-          target=$(sh scripts/stage0-runtime --host)
-          case "$target" in
-            x86_64-unknown-linux-gnu) suffix= ;;
-            x86_64-pc-windows-msvc) suffix=.exe ;;
-            *) exit 2 ;;
-          esac
-          seed=$(sh scripts/toolchain core-seed)
-          mkdir -p build/native-x64-receipt
-          sh scripts/core-self-build core "$seed/runtime$suffix" "$seed/compiler.bundle" build/owned-x64
-          test ! -e build/owned-x64/.catalog-facts-incompatible
-          build/owned-x64/runtime"$suffix" --catalog-runtime
-          sha256sum build/owned-x64/runtime"$suffix" build/owned-x64/{compiler.bundle,catalog-facts} \
-            | tee build/native-x64-receipt/package-digests.txt
-
-          git rev-parse HEAD > build/native-x64-receipt/source.txt
-          tar -cf build/native-x64-receipt/package.tar -C build/owned-x64 .
-      - uses: actions/upload-artifact@v4
+      - uses: ./.github/actions/test-node
+      - uses: actions/checkout@v5
+        with:
+          repository: teal-language/tl
+          ref: 8ea89e75751e6cea0547f3838e0e244497d88bd6
+          path: .ci-corpus/teal
+          sparse-checkout: tl.lua
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
         with:
           name: owned-${{ matrix.runner }}
-          path: build/native-x64-receipt/
-          retention-days: 7
-
-      - name: Time the checked publication fixture directly
+          path: build/owned-receipts
+          run-id: 50592320948
+          github-token: ${{ github.token }}
+      - name: Install the provenanced owned package
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = 919536a827ca7df76974f390fb0e5fc421c7f86b
+          test "$(cat build/owned-receipts/source.txt)" = b93ea31467857e16d4c9b3112557a167745dd230
+          git diff --exit-code b93ea31467857e16d4c9b3112557a167745dd230 HEAD -- . ':(exclude)tests/**'
+          mkdir -p build/owned-x64
+          tar -xf build/owned-receipts/package.tar -C build/owned-x64
+          sha256sum -c build/owned-receipts/package-digests.txt
           suffix=
-          if [ "$RUNNER_OS" = Windows ]; then
-            suffix=.exe
-            export NUPP_TEST_BASH="$(cygpath -m "$(command -v bash)")"
-            export NUPP_TEST_SH="$(cygpath -m "$(command -v sh)")"
-          fi
+          if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
           stage="$PWD/build/owned-x64"
           generation=$(sh scripts/core-cli install "$stage/runtime$suffix" "$stage/compiler.bundle")
           cmp "$stage/catalog-facts" "$generation/catalog-facts"
-          python - <<'PY'
-          from pathlib import Path
-          for file,marks in [
-              ('tests/compiler/pe/codeharness.lua', ['local fixtures, roots, handlerRoots =', 'local build = service.buildUnits', 'local closure = service.closure', 'local graphs = {}', 'local heap = build.session.module']),
-              ('tests/compiler/pe/publish/nupp/core/x64publication.nupp',['local harness = dofile', 'local state = harness.built()', 'local fixture = guestbuild.', 'local functions = guestbuild.program', 'local input: string =', 'local wrapper: string', 'local made, reason = tierup.compile', 'local arena = nupp_core_code'])]:
-              p=Path(file)
-              s=p.read_text()
-              for mark in marks:
-                  i=s.index(mark)
-                  s=s[:i]+'io.stderr:write("profile '+mark+' ", tostring(os.clock()), "\\n")\nio.stderr:flush()\n'+s[i:]
-              p.write_text(s)
-          PY
-          time NUPP_CORE_JIT=1 NUPP_GUEST_PROGRESS=1 ./bin/nupp run tests/compiler/pe/publish/nupp/core/x64publication.nupp
+          ./bin/nupp --version
+          rm build/owned-receipts/package.tar
+      - name: Verify the unchanged publication contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            export NUPP_TEST_BASH="$(cygpath -m "$(command -v bash)")"
+            export NUPP_TEST_SH="$(cygpath -m "$(command -v sh)")"
+          fi
+          time ./bin/nupp test --fresh --jobs=1 --case=pepublishtest/anX64TierUpRequestPublishesItsCode
