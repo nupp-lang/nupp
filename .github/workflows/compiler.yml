@@ -1785,7 +1785,14 @@ jobs:
           for report in build/test-runner/.nupp-test-cache/reports-*/worker-*.err; do
             [ -f "$report" ] || continue
             echo "=== $report"
-            grep -E '^__(suite|case)__:' "$report" | tail -4 || true
+            awk '
+              /^__suite__:/ { suite = $0; last = "" }
+              /^__case__:/  { last = $0 }
+              END {
+                if (suite) print suite
+                if (last) print last
+              }
+            ' "$report" || true
           done
 
       # A worker killed by a signal says which suite it was in, and on Linux it
