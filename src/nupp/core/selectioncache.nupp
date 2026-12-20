@@ -41,6 +41,7 @@ const INPUTS = {"src", "native", "nupp.lua", "tests/core", "tests/fixtures/nativ
 const LIBRARIES = {
     "NUPP_TOOLCHAIN_DIR",
     "NUPP_ZLIB_LIBRARY",
+    "NUPP_ZSTD_LIBRARY",
     "NUPP_CRC_LIBRARY",
     "NUPP_YAML_LIBRARY",
     "NUPP_SQLITE_LIBRARY",

@@ -393,7 +393,7 @@ build_with() {
     status=0
     build_core_stage "$runtime" "$compiler" "$output" "${3:-}" > "$CLI/build.log" 2>&1 || status=$?
     if [ "$status" -eq 0 ] && [ -f "$output/.catalog-facts-incompatible" ]; then
-        note "the compiler and its runtime catalog facts disagree; rebuilding with the new compiler"
+        note "the compiler and its runtime disagree; rebuilding with the new compiler"
         cat "$output/.catalog-facts-incompatible" >> "$CLI/build.log"
         mv "$output" "$private" || status=$?
         if [ "$status" -eq 0 ]; then
