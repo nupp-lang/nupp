@@ -2,7 +2,6 @@
 module nupp.tools.vm.packaging
 
 local fs = require("nupp.compiler.fs")
-local ioFiles = require("io.internal.files")
 local process = require("nupp.compiler.process")
 local hash = require("nupp.compiler.hash")
 
@@ -120,7 +119,7 @@ export function coreSeed(
             -- platform loader uses the versioned file. Archive its bytes
             -- under that name so the seed needs no live symbolic links.
             if kind == "file"
-                or kind == "symlink" and fs.dirname(fs.canonical(source)) == physical and ioFiles.stat(source) == "file"
+                or kind == "symlink" and fs.dirname(fs.canonical(source)) == physical and os.stat(source) == "file"
             then
                 copies[CORE_SEED_LIBRARIES .. "/" .. name] = source
             end

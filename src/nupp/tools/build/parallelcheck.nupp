@@ -21,7 +21,6 @@ module nupp.tools.build.parallelcheck
 const arg2 = io.cli.args
 
 local envMod = require("nupp.compiler.project.env")
-local files = require("io.internal.files")
 local fs = require("nupp.compiler.fs")
 local moduleTargets = require("nupp.compiler.standardsurface")
 local protocol = require("nupp.tools.build.parallelcheckprotocol")
@@ -457,7 +456,7 @@ function parallelcheck.run(input: any): (any?, string?)
             if onlyHeaders and inc.cachedHeader(item.path) ~= nil then
                 cacheHits += 1
             else
-                local kind, bytes = files.stat(item.path, true)
+                local kind, bytes = os.stat(item.path, true)
                 if kind ~= "file" or bytes == nil then
                     return declined("a project source could not be read: " .. tostring(item.path))
                 end
@@ -705,7 +704,7 @@ function parallelcheck.run(input: any): (any?, string?)
         if sources[path] == nil and path:match("%.d%.nupp$") then
             local name = envMod.moduleNameInRoots(inc.env.roots, (path:gsub("%.d%.nupp$", ".nupp")))
             if name ~= nil and moduleTargets.supports(name, target.host) then
-                local _, bytes = files.stat(path, true)
+                local _, bytes = os.stat(path, true)
                 if bytes ~= nil then
                     declaredModules[name], supportedModules[name] = true, true
                     declarations[path] = true

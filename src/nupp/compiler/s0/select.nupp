@@ -728,29 +728,48 @@ function helpers.emittedBlocks(f: ir.Function, a: allocate.Allocation): ({intege
     return emitted, reached
 end
 
--- Whether the 64-bit load of `rt` from `rn` plus `offset` joined the load
--- emitted last in `words` as one load pair: that one reads the word beside
--- it from the same base, which it does not replace, and it is in this block
--- (the words from `first`), so no branch lands between the two.
-function helpers.paired(words: {integer}, first: integer, rt: integer, rn: integer, offset: integer): boolean
+-- Whether a word or vector load joined the previous load in this block.
+-- The pair reads adjacent offsets from the same base into distinct registers.
+function helpers.paired(
+    words: {integer},
+    first: integer,
+    rt: integer,
+    rn: integer,
+    offset: integer,
+    bytes: integer
+): boolean
     local last = #words
     local word = last >= first and words[last] or 0
-    if word & 0xffc00000 ~= 0xf9400000 then
+    local vector = bytes == 16
+    if word & 0xffc00000 ~= (vector and 0x3dc00000 or 0xf9400000) then
         return false
     end
-    local before, base, at = word & 31, (word >> 5) & 31, ((word >> 10) & 0xfff) * 8
-    if base ~= rn or before == rn or before == rt or rt == 31 or before == 31 then
+    local before, base, at = word & 31, (word >> 5) & 31, ((word >> 10) & 0xfff) * bytes
+    if base ~= rn or before == rt or not vector and (before == rn or rt == 31 or before == 31) then
         return false
     end
-    if offset == at + 8 and at <= 504 then
-        words[last] = arm.ldp(64, before, rt, rn, at, 0)
-        return true
-    elseif offset == at - 8 and offset >= 0 then
-        words[last] = arm.ldp(64, rt, before, rn, offset, 0)
-        return true
+    local lower = math.min(at, offset)
+    if math.abs(at - offset) ~= bytes or lower < 0 or lower >= bytes * 64 then
+        return false
     end
+    local lo, hi = at < offset and before or rt, at < offset and rt or before
+    words[last] = vector and arm.ldp_q(lo, hi, rn, lower) or arm.ldp(64, lo, hi, rn, lower, 0)
 
-    return false
+    return true
+end
+
+-- A comparison against zero can use the flags of the preceding subtract
+-- when that instruction writes the compared register at the same width.
+function helpers.subtractFlags(words: {integer}, first: integer, value: integer, width: integer): boolean
+    local last = #words
+    local word = last >= first and words[last] or 0
+    local form = width == 64 and 0xd1000000 or 0x51000000
+    if value == 31 or word & 0xff00001f ~= (form | value) then
+        return false
+    end
+    words[last] = word | 0x20000000
+
+    return true
 end
 
 -- Whether instruction `at` (a branch) goes anywhere that may be entered with
@@ -2438,14 +2457,32 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
                             elseif recipe then
                                 emit(arm.tst_imm(w, x, logical(recipe[2], w)))
                             elseif immediate ~= nil then
-                                emit(
-                                    arm.cmp_imm(
-                                        w,
-                                        x,
-                                        immediate > 4095 and immediate >> 12 or immediate,
-                                        immediate > 4095 and 1 or 0
+                                local reusedFlags = false
+                                if fused
+                                    and immediate == 0
+                                    and bits(operandKind) >= 32
+                                    and (cc == target.EQ or cc == target.NE)
+                                then
+                                    local previous = at - 1
+                                    local start = f.blockStart[block]
+                                    while previous > start and omitted[previous] do
+                                        previous -= 1
+                                    end
+                                    reusedFlags = previous >= start
+                                        and colOp[previous] == ISUB
+                                        and f.result[previous] == args[firstArg]
+                                        and helpers.subtractFlags(code.words, code.blockWord[block], x, w)
+                                end
+                                if not reusedFlags then
+                                    emit(
+                                        arm.cmp_imm(
+                                            w,
+                                            x,
+                                            immediate > 4095 and immediate >> 12 or immediate,
+                                            immediate > 4095 and 1 or 0
+                                        )
                                     )
-                                )
+                                end
                             else
                                 emit(arm.cmp_reg(w, x, y))
                             end
@@ -2574,7 +2611,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
                                 emit(arm.ldrsw(value, address, offset))
                             elseif op == LOAD
                                 and bytes == 8
-                                and helpers.paired(code.words, code.blockWord[block], value, address, offset)
+                                and helpers.paired(code.words, code.blockWord[block], value, address, offset, 8)
                             then
                                 track.extended = true
                             else
@@ -2595,7 +2632,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
                                 local temp = temporary(false)
                                 constant(temp, offset, 64);
                                 emit(arm.ldr_q_reg(rd, x, temp))
-                            else
+                            elseif not helpers.paired(code.words, code.blockWord[block], rd, x, offset, 16) then
                                 emit(arm.ldr_q(rd, x, offset))
                             end
                             yield true

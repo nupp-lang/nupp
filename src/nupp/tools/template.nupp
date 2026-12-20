@@ -31,7 +31,6 @@ untracked files for the two definitions to disagree about anyway.
 ]]
 module nupp.tools.template
 
-const files2 = require("io.internal.files")
 const fileops = require("nupp.runtime.standardos")
 
 local bundled = require("nupp.compiler.bundledlist")
@@ -314,9 +313,9 @@ local function walk(root: string): {string}?, string?
     local pending: {string} = {""}
     while #pending > 0 do
         local relative = table.remove(pending) as string
-        local entries, listErr = files2.list(join(root, relative))
-        if not entries then
-            return nil, "cannot read " .. tostring(listErr)
+        local opened, entries = pcall(os.list, join(root, relative))
+        if not opened then
+            return nil, "cannot read " .. tostring(entries)
         end
         for name, kind in entries do
             local child = relative == "" and name or relative .. "/" .. name
@@ -818,8 +817,8 @@ end
 --- `mkdir g && cd g && git init && nupp init .` is how people start and
 --- refusing it teaches nothing.
 local function destinationIsFree(destination: string): boolean, string?
-    local entries = files2.list(destination)
-    if not entries then
+    local opened, entries = pcall(os.list, destination)
+    if not opened then
         return true
     end
     for name in entries do

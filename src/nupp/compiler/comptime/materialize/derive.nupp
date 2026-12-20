@@ -9,16 +9,6 @@ local hash = require("nupp.compiler.hash")
 local recipeCodec = require("nupp.compiler.comptime.materialize.codec")
 local typeprovider = require("nupp.compiler.comptime.materialize.typeprovider")
 
-local record deriveProvider
-    installEvaluator: function(any, any, any, any, any): nil
-    materializeInfo: function(any, any, any, any): any
-    index: function(any, any, any): (any, any)
-    iterator: function(any, any, boolean): (any, any)
-    sortedPairs: function(any, boolean, any): any
-    operator: function(any, string, any, any): (any, any)
-    finalize: function(any, any): (any, any)
-end
-
 local MAX_NODES = 16384
 
 local function failure(code, message, help)
@@ -59,7 +49,7 @@ local function validParameterNames(parameters): boolean, string?
     return true, nil
 end
 
-function deriveProvider.installEvaluator(state: any, env: any, opaque: any, provenance: any, entryOf: any)
+export function installEvaluator(state: any, env: any, opaque: any, provenance: any, entryOf: any): nil
     local library = {}
 
     local function install(name, implementation)
@@ -134,8 +124,10 @@ function deriveProvider.installEvaluator(state: any, env: any, opaque: any, prov
             and argument.family == "View"
             and argument.payload.value
             or nil
-        local index = type(value) == "table" and value.kind == "type" and value.type or nil
-        local subject = type(index) == "number" and state.deriveAnnotationTypes and state.deriveAnnotationTypes[index]
+        local typeIndex = type(value) == "table" and value.kind == "type" and value.type or nil
+        local subject = type(typeIndex) == "number"
+            and state.deriveAnnotationTypes
+            and state.deriveAnnotationTypes[typeIndex]
             or nil
         if args.n ~= 1 or not subject then
             return nil, failure("NUPP2810", "derive.annotationtype needs one @ref annotation argument")
@@ -341,7 +333,7 @@ function deriveProvider.installEvaluator(state: any, env: any, opaque: any, prov
     state.deriveHelperIntrinsic = library.helper
 end
 
-function deriveProvider.materializeInfo(state: any, input: any, opaque: any, provenance: any): any
+export function materializeInfo(state: any, input: any, opaque: any, provenance: any): any
     state.deriveRequest = {
         fingerprint = input.fingerprint,
         providerIdentity = input.providerIdentity,
@@ -378,14 +370,14 @@ function deriveProvider.materializeInfo(state: any, input: any, opaque: any, pro
     end
 
     local fields = {}
-    for index, field in ipairs(input.fields or {}) do
+    for fieldIndex, field in ipairs(input.fields or {}) do
         fields[
-            index
+            fieldIndex
         ] = opaque(
             "derive",
             "Field",
             {
-                index = index,
+                index = fieldIndex,
                 name = field.name,
                 documentation = field.documentation,
                 readable = field.readable,
@@ -442,7 +434,7 @@ local FIELD_KEYS: {
     [string]: string
 } = {readtype = "readType", writetype = "writeType", hasdefault = "hasDefault", defaultvalue = "defaultValue",}
 
-function deriveProvider.index(state: any, entry: any, key: any): any, any
+export function index(state: any, entry: any, key: any): any, any
     if entry.family == "Info" then
         local payload = entry.payload
         local property = INFO_KEYS[key]
@@ -492,11 +484,11 @@ end
 --- Iterates a table in an order comptime can depend on: array indices in order,
 --- or every key sorted by type and then value. `view` wraps each value as the
 --- caller's provider presents it.
-function deriveProvider.sortedPairs(value: any, array: boolean, view: any): any
+export function sortedPairs(value: any, array: boolean, view: any): any
     local keys = {}
     if array then
-        for index = 1, #value do
-            keys[index] = index
+        for position = 1, #value do
+            keys[position] = position
         end
     else
         for key in pairs(value) do
@@ -526,16 +518,16 @@ function deriveProvider.sortedPairs(value: any, array: boolean, view: any): any
     end
 end
 
-function deriveProvider.iterator(state: any, entry: any, array: boolean): any, any
+export function iterator(state: any, entry: any, array: boolean): any, any
     if entry.family ~= "View" then
         return nil, failure("NUPP2810", "this derive value cannot be iterated")
     end
     local payload = entry.payload
 
-    return deriveProvider.sortedPairs(payload.value, array, payload.view), nil
+    return sortedPairs(payload.value, array, payload.view), nil
 end
 
-function deriveProvider.operator(state: any, op: string, entry: any, right: any): any, any
+export function operator(state: any, op: string, entry: any, right: any): any, any
     if entry.family == "View" and op == "unary#" then
         return #entry.payload.value, nil
     end
@@ -582,7 +574,7 @@ local function copyConstant(value, active, count, state)
     return out
 end
 
-function deriveProvider.finalize(state: any, root: any): any, any
+export function finalize(state: any, root: any): any, any
     local rootEntry = state.opaque[root]
     if not rootEntry or rootEntry.provider ~= "derive" then
         return nil, failure("NUPP2810", "derive provider returned a foreign value")
@@ -654,9 +646,9 @@ function deriveProvider.finalize(state: any, root: any): any, any
                 return nil, "forwarding argument array is not dense"
             end
             out.values = {}
-            for index, child in ipairs(payload.values) do
+            for position, child in ipairs(payload.values) do
                 local why
-                out.values[index], why = argument(child)
+                out.values[position], why = argument(child)
                 if why then
                     active[handle] = nil;
                     return nil, why
@@ -693,9 +685,9 @@ function deriveProvider.finalize(state: any, root: any): any, any
                 return nil, failure("NUPP2810", "derive forward arguments must be an array")
             end
             local arguments = {}
-            for index, child in ipairs(forward.payload.arguments or {}) do
+            for position, child in ipairs(forward.payload.arguments or {}) do
                 local why
-                arguments[index], why = argument(child)
+                arguments[position], why = argument(child)
                 if why then
                     return nil, failure("NUPP2810", why)
                 end
@@ -773,5 +765,3 @@ function deriveProvider.finalize(state: any, root: any): any, any
         fingerprint = hash.sha256("nupp.derive.result\0v3\0" .. canonical),
     }
 end
-
-export = deriveProvider

@@ -9,15 +9,6 @@ local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local cst = require("nupp.compiler.syntax.cst")
 
-local record reflection
-    SCHEMA: integer
-    describe: function(any, string?, boolean?): any
-    graph: function(any, any?): (integer?, {any}, {any})
-    runtimeReferences: function(any): {[string]: string}
-    bindRuntimeDeclarations: function(any, string): nil
-    portableKey: function(string?): string?
-end
-
 local compilerPrefix: string? = nil
 
 --- A declaration key as generated code carries it, independent of where the
@@ -27,7 +18,7 @@ local compilerPrefix: string? = nil
 --- so the same sources give the same image wherever they are built. Every site
 --- that emits a key goes through this, so a reference and the declaration it
 --- names always agree.
-function reflection.portableKey(key: string?): string?
+export function portableKey(key: string?): string?
     if key == nil then
         return nil
     end
@@ -43,11 +34,11 @@ function reflection.portableKey(key: string?): string?
     return key
 end
 
-reflection.SCHEMA = 7
+export const SCHEMA: integer = 7
 
 -- Associated types, annotations, and comments have no runtime identity. Count
 -- semantic runtime declarations rather than embedding their byte offsets.
-function reflection.bindRuntimeDeclarations(root: any, moduleIdentity: string): nil
+export function bindRuntimeDeclarations(root: any, moduleIdentity: string): nil
     local ordinal: integer = 0
 
     local function visit(node: any): nil
@@ -116,7 +107,7 @@ end
 --- whatever they add is an edge in the same graph.
 ---
 --- @return the root's index, the nodes, and the type each node was made from
-function reflection.graph(root: any, hooks: any?): (integer?, {any}, {any})
+export function graph(root: any, hooks: any?): (integer?, {any}, {any})
     local indices = {}
     local types: {any} = {}
     local sources = {}
@@ -497,9 +488,9 @@ function reflection.graph(root: any, hooks: any?): (integer?, {any}, {any})
     return intern(root), types, sources
 end
 
-function reflection.describe(root: any, qualifiedName: string?, includeSources: boolean?): any
-    local rootIndex, types, sources = reflection.graph(root)
-    local descriptor = {schema = reflection.SCHEMA, root = rootIndex, types = types, qualifiedName = qualifiedName,}
+export function describe(root: any, qualifiedName: string?, includeSources: boolean?): any
+    local rootIndex, types, sources = graph(root)
+    local descriptor = {schema = SCHEMA, root = rootIndex, types = types, qualifiedName = qualifiedName,}
     local rootType = types[rootIndex or 0] or {}
     descriptor.kind = rootType.kind
     descriptor.name = rootType.name or qualifiedName
@@ -559,7 +550,7 @@ function reflection.describe(root: any, qualifiedName: string?, includeSources: 
     else
         descriptor.soa.reason = "the reflected type is not a nominal struct"
     end
-    descriptor.fingerprint = hash.sha256("nupp.reflect\0v" .. tostring(reflection.SCHEMA) .. "\0" .. stable(descriptor))
+    descriptor.fingerprint = hash.sha256("nupp.reflect\0v" .. tostring(SCHEMA) .. "\0" .. stable(descriptor))
     if includeSources then
         -- The side table is parent-only and deliberately added after fingerprinting.
         -- Worker transport receives the plain semantic graph, while the parent keeps
@@ -567,7 +558,7 @@ function reflection.describe(root: any, qualifiedName: string?, includeSources: 
         descriptor.sources = sources
         for index, node in ipairs(types) do
             if node.nominal or node.kind == "affine" then
-                node.referenceFingerprint = reflection.describe(sources[index]).fingerprint
+                node.referenceFingerprint = describe(sources[index]).fingerprint
             end
             if node.nominal then
                 local declaration = sources[index]
@@ -586,13 +577,13 @@ function reflection.describe(root: any, qualifiedName: string?, includeSources: 
     return descriptor
 end
 
-function reflection.runtimeReferences(root: any): {[string]: string}
-    local _, _, sources = reflection.graph(root)
+export function runtimeReferences(root: any): {[string]: string}
+    local _, _, sources = graph(root)
     local references: {[string]: string} = {}
     for index, source in ipairs(sources) do
         if source.tag == "nominal" then
             local declaration = source.origin or source
-            local key = reflection.portableKey(declaration.runtimeDeclarationKey or declaration.declarationKey)
+            local key = portableKey(declaration.runtimeDeclarationKey or declaration.declarationKey)
             if key then
                 references[tostring(index)] = key
             end
@@ -601,5 +592,3 @@ function reflection.runtimeReferences(root: any): {[string]: string}
 
     return references
 end
-
-export = reflection

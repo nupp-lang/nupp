@@ -175,6 +175,50 @@ local RESOURCES = {
     {source = "src/nupp/mem/indexed.nupp", output = "nupp/compiler/nupp/mem/indexed.nupp"},
     {source = "src/nupp/mem/span.nupp", output = "nupp/compiler/nupp/mem/span.nupp"},
     {source = "src/io/gpu/init.nupp", output = "nupp/compiler/io/gpu/init.nupp"},
+    {source = "src/math/geometry/init.nupp", output = "nupp/compiler/math/geometry/init.nupp"},
+    {source = "src/math/geometry/f32.nupp", output = "nupp/compiler/math/geometry/f32.nupp"},
+    {source = "src/math/geometry/f64.nupp", output = "nupp/compiler/math/geometry/f64.nupp"},
+    {source = "src/math/geometry/internal/norm.nupp", output = "nupp/compiler/math/geometry/internal/norm.nupp"},
+    {
+        source = "src/math/geometry/internal/vector32.nupp",
+        output = "nupp/compiler/math/geometry/internal/vector32.nupp"
+    },
+    {
+        source = "src/math/geometry/internal/vector64.nupp",
+        output = "nupp/compiler/math/geometry/internal/vector64.nupp"
+    },
+    {
+        source = "src/math/geometry/internal/matrix32.nupp",
+        output = "nupp/compiler/math/geometry/internal/matrix32.nupp"
+    },
+    {
+        source = "src/math/geometry/internal/matrix64.nupp",
+        output = "nupp/compiler/math/geometry/internal/matrix64.nupp"
+    },
+    {
+        source = "src/math/geometry/internal/quaternion32.nupp",
+        output = "nupp/compiler/math/geometry/internal/quaternion32.nupp"
+    },
+    {
+        source = "src/math/geometry/internal/quaternion64.nupp",
+        output = "nupp/compiler/math/geometry/internal/quaternion64.nupp"
+    },
+    {
+        source = "src/math/geometry/internal/transform32.nupp",
+        output = "nupp/compiler/math/geometry/internal/transform32.nupp"
+    },
+    {
+        source = "src/math/geometry/internal/transform64.nupp",
+        output = "nupp/compiler/math/geometry/internal/transform64.nupp"
+    },
+    {
+        source = "src/math/geometry/internal/bounds32.nupp",
+        output = "nupp/compiler/math/geometry/internal/bounds32.nupp"
+    },
+    {
+        source = "src/math/geometry/internal/bounds64.nupp",
+        output = "nupp/compiler/math/geometry/internal/bounds64.nupp"
+    },
     {source = "src/math/internal/random.nupp", output = "nupp/compiler/math/internal/random.nupp"},
     {source = "src/bytes/init.nupp", output = "nupp/compiler/bytes/init.nupp"},
     {source = "src/bytes/allocator.nupp", output = "nupp/compiler/bytes/allocator.nupp"},

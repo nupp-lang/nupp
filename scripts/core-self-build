@@ -64,16 +64,19 @@ plan_workers() {
     fi
 }
 
-# A stage ships the generated C executor beside its catalog and libraries.
+# A stage ships its executor beside its catalog and libraries.
 build_runtime() {
-    c_source="$output/.runtime-source"
-    mkdir "$c_source"
-    if [ -n "${bootstrap_bundle:-}" ]; then
-        "$@" __core-c "$c_source" "$bootstrap_bundle"
+    runtime_source="$output/.runtime-source"
+    mkdir "$runtime_source"
+    if [ "${NUPP_CORE_OWNED_ARM64:-0}" = 1 ]; then
+        target=$(sh "$ROOT/scripts/core-arm" --target)
+        "$@" __core-arm "$target" "$runtime_source" ${bootstrap_bundle:+"$bootstrap_bundle"}
+        bridge_option="--owned-runtime=$runtime_source"
     else
-        "$@" __core-c "$c_source"
+        "$@" __core-c "$runtime_source" ${bootstrap_bundle:+"$bootstrap_bundle"}
+        bridge_option="--c-runtime=$runtime_source"
     fi
-    bridge=$(NUPP_CORE_BRIDGE_DIR="$output/.bridge" sh "$ROOT/scripts/core-bridge" --c-runtime="$c_source")
+    bridge=$(NUPP_CORE_BRIDGE_DIR="$output/.bridge" sh "$ROOT/scripts/core-bridge" "$bridge_option")
     suffix=
     [ ! -f "$bridge/nupp-core.exe" ] || suffix=.exe
     cp "$bridge/nupp-core$suffix" "$output/runtime$suffix"
@@ -87,13 +90,19 @@ build_runtime() {
         [ ! -f "$dll" ] || cp "$dll" "$output/"
     done
     if [ -n "${bootstrap_bundle:-}" ]; then
-        mv -f "$c_source/compiler.catalog.bundle" "$bootstrap_bundle"
+        mv -f "$runtime_source/compiler.catalog.bundle" "$bootstrap_bundle"
     fi
-    rm -rf "$c_source" "$output/.bridge"
+    rm -rf "$runtime_source" "$output/.bridge"
 }
 
 
-# A catalog compiler can emit its bundle and the runtime C independently.
+stage_runtime() (
+    output=$runtime_stage
+    build_runtime "$@"
+) > "$runtime_log" 2>&1
+
+# A catalog compiler can emit its bundle and the linked runtime independently
+# when it already contains both emitters.
 # Gather in separate directories and publish the runtime's sidecars after
 # the compiler's, in the same order as a serial self-build.
 build_catalog() {
@@ -105,25 +114,37 @@ build_catalog() {
     # dispatch while the C emitter is still preparing the target facts.
     NUPP_CORE_SELF_BUILD_TARGET=1
     export NUPP_CORE_RUNTIME_FACTS NUPP_CORE_SELF_BUILD_TARGET
-    (
-        output=$runtime_stage
-        build_runtime "$@"
-    ) > "$runtime_log" 2>&1 &
-    runtime_pid=$!
-
     runtime_status=0
-    # On a constrained machine, finish the runtime before starting the
-    # compiler workers. The compiler then reads the same checked facts.
-    if [ "$available" -lt "$parallel_memory" ]; then
-        wait "$runtime_pid" || runtime_status=$?
-        runtime_pid=
-    fi
     compiler_status=0
-    if [ "$runtime_status" -eq 0 ]; then
+    if [ "${NUPP_CORE_OWNED_ARM64:-0}" = 1 ] && ! "$@" __core-arm --ready >/dev/null 2>&1; then
+        # The pinned seed supplies the process and interpreter for the new
+        # compiler. The current compiler supplies every module of the emitter.
+        : > "$runtime_log"
         "$@" __core-compiler "$output" || compiler_status=$?
-    fi
-    if [ -n "$runtime_pid" ]; then
-        wait "$runtime_pid" || runtime_status=$?
+        if [ "$compiler_status" -eq 0 ]; then
+            (
+                NUPP_CORE_COMPILER="$output/compiler.bundle"
+                export NUPP_CORE_COMPILER
+                stage_runtime "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
+            ) &
+            runtime_pid=$!
+            wait "$runtime_pid" || runtime_status=$?
+        fi
+    else
+        stage_runtime "$@" &
+        runtime_pid=$!
+        # On a constrained machine, finish the runtime before starting the
+        # compiler workers. The compiler then reads the same checked facts.
+        if [ "$available" -lt "$parallel_memory" ]; then
+            wait "$runtime_pid" || runtime_status=$?
+            runtime_pid=
+        fi
+        if [ "$runtime_status" -eq 0 ]; then
+            "$@" __core-compiler "$output" || compiler_status=$?
+        fi
+        if [ -n "$runtime_pid" ]; then
+            wait "$runtime_pid" || runtime_status=$?
+        fi
     fi
     cat "$runtime_log" >&2
     rm -f "$runtime_log"
