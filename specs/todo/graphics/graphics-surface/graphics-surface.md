@@ -52,7 +52,7 @@ device task, and no device task waits on `graphics-transport-decision`.
 The Tecs migration needs the device track before GG-7.
 
 - [ ] `graphics-transport-packet` Pin the fixtures and build the packet encoder and its native replayer (**PHASE**)
-  - [ ] `graphics-transport-control` Pin the Tecs frame fixture and a vertex-buffer fixture
+  - [x] `graphics-transport-control` Pin the Tecs frame fixture and a vertex-buffer fixture
     - A fixture in this repository holds one named Tecs scene, the Tecs commit it was captured at, and the stored command stream of one representative frame, with its per-frame encoder command count and resource-creation call count recorded separately.
     - The fixture records which Nupp commit and runtime the Tecs control runs on at that Tecs commit.
     - A second, small fixture is a command stream written by hand in the stored form. It draws from a vertex buffer through a vertex buffer layout and `setVertexBuffer`, and records its counts in the same form.
