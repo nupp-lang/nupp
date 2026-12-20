@@ -91,6 +91,27 @@ submission requires its complete reachable graph to be admitted as VM-free
 native code. Check/build report the offending call if that is impossible; no
 Lua worker copying or interpreted callback is silently substituted.
 
+#### Scoped loan checker checkpoint
+
+Use an affine job ticket with a consuming `join` and a terminal that joins on
+scope exit. The scoped batch body receives a borrowed batch. Submitting work
+borrows the batch and input for shared access and the output for exclusive
+access. The ticket carries each of those loans. Cancellation requests use the
+shared batch and leave every outstanding ticket live.
+
+The checker already accepts two live tickets borrowing only separate
+`splitat` children. It refuses an overlapping submission and refuses a write
+to a cancelled ticket's output until the ticket is joined (`NUPP2607`). It
+also refuses returning a borrowed batch or a batch-rooted ticket from the
+scoped callback (`NUPP2608`).
+
+The full `borrows (batch, output, input)` signature needs a flow fact for each
+source. The existing single access flag marks the batch and shared input
+exclusive, and the single region path is dropped when the sources name
+different places. Keep the batch and input shared while retaining the exact
+exclusive output path. Exercise a second submission with the same input and
+another sibling, and keep both input and output loans through cancellation.
+
 ### Memory and effect contracts
 
 #### Region authority
