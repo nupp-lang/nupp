@@ -419,7 +419,8 @@ function M.prebuiltGpuProviderSelectsBothAdapters()
         "tests/fixtures/wgpu/abi.c",
         "tests/fixtures/naga-panic.spv",
         ".github/scripts/wgpu-conformance.lua",
-        ".github/scripts/test-wgpu-conformance.py",
+        ".github/scripts/test-gpu-conformance.sh",
+        ".github/scripts/test-gpu-conformance-windows.sh",
         ".github/scripts/test-wgpu-conformance.mjs"
     }) do
         selects(path, {"gpu-linux", "gpu-windows", "fast-checks", "linux-integration"})

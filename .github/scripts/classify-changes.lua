@@ -122,12 +122,12 @@ local rules = {
     {"^src/nupp/runtime/provider/gpucosts%.nupp$", {"gpu"}},
     {"^src/nupp/runtime/provider/nativegpu%.nupp$", {"gpu"}},
     {"^tests/stdlib/io/gpu/", {"gpu"}},
-    {"^tests/tools/toolchain/wgpunativepintest%.py$", {"gpu"}},
     {"^tests/tools/toolchain/wgpunativepintest%.mjs$", {"gpu"}},
     {"^tests/fixtures/wgpu/", {"gpu"}},
     {"^tests/fixtures/naga%-panic%.spv$", {"gpu"}},
     {"^%.github/scripts/wgpu%-conformance%.lua$", {"gpu"}},
-    {"^%.github/scripts/test%-wgpu%-conformance%.py$", {"gpu"}},
+    {"^%.github/scripts/test%-gpu%-conformance%.sh$", {"gpu"}},
+    {"^%.github/scripts/test%-gpu%-conformance%-windows%.sh$", {"gpu"}},
     {"^%.github/scripts/test%-wgpu%-conformance%.mjs$", {"gpu"}},
     {"^src/nupp/gpu/", {"library", "gpu"}},
     {"^src/nupp/compiler/gpu/", {"gpu"}},
@@ -264,7 +264,6 @@ local rules = {
         {
             ["tests/tools/packaging/pages-current.test.mjs"] = true,
             ["tests/stdlib/io/gpu/gpudevicetest.lua"] = true,
-            ["tests/tools/toolchain/wgpunativepintest.py"] = true,
             ["tests/tools/toolchain/wgpunativepintest.mjs"] = true,
             ["tests/fixtures/wgpu/abi.c"] = true,
             ["tests/fixtures/naga-panic.spv"] = true
@@ -313,7 +312,8 @@ local rules = {
             [".github/workflows/spec-status.yml"] = true,
             [".github/scripts/test-lens-gate.lua"] = true,
             [".github/scripts/wgpu-conformance.lua"] = true,
-            [".github/scripts/test-wgpu-conformance.py"] = true,
+            [".github/scripts/test-gpu-conformance.sh"] = true,
+            [".github/scripts/test-gpu-conformance-windows.sh"] = true,
             [".github/scripts/test-wgpu-conformance.mjs"] = true,
         }
     },

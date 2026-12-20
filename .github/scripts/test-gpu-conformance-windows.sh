@@ -9,4 +9,4 @@ export NUPP_REQUIRE_GPU=1
 export NUPP_EXPECT_GPU_BACKEND=dx12
 
 # The installed native compiler checks its provider.
-python3 .github/scripts/test-wgpu-conformance.py
+node .github/scripts/test-wgpu-conformance.mjs
