@@ -388,7 +388,7 @@ runs:
       run: |
         temp="$RUNNER_TEMP"
         if [ "$RUNNER_OS" = Windows ]; then temp=$(cygpath -u "$temp"); fi
-        tar -C .nupp --exclude=core-cli/chunks -cf "$temp/core-cli.tar" core-cli
+        bash .github/scripts/archive-core-cli.sh "$temp/core-cli.tar"
         printf '%s\n' "$COMPILER_RECEIPT" > "$temp/compiler-key"
 
     - name: Publish the prepared compiler
