@@ -1,7 +1,7 @@
 -- One native-core workload per invocation. The driver interleaves fresh processes.
 local bytes = require("bytes")
 local streams = require("io")
-local path, route, file, port, chunk, rounds = table.unpack(arg)
+local path, route, file, port, chunk, rounds, expectedDigest = table.unpack(arg)
 port, chunk, rounds = tonumber(port), tonumber(chunk), tonumber(rounds)
 
 local dataFile = assert(io.open(file, "rb"))
@@ -141,8 +141,23 @@ local function quietPoll()
     return 0, polls, 0, 0
 end
 
-local operation = path == "scalar" and scalar or path == "pending" and quietPoll or transfer
-if (route == "span" or route == "lease") and path ~= "scalar" then
+local function digestInput()
+    local format = bytes.digest("sha256")
+    local context = format:create()
+    if route == "span" then
+        assert(context:writespan(require("bytes.span").fromstring(expected)) == #expected)
+    else
+        assert(context:write(expected))
+    end
+
+    local digest = context:hexdigest()
+    assert(digest == expectedDigest, "digest differs from the reference")
+
+    return #expected, 1, 0, digest
+end
+
+local operation = ({scalar = scalar, pending = quietPoll, digest = digestInput})[path] or transfer
+if (route == "span" or route == "lease") and path ~= "scalar" and path ~= "digest" then
     destination = bytes.Buffer.create(chunk)
 end
 local _, _, _, referenceSum = operation(true)

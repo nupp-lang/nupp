@@ -73,8 +73,9 @@ graph TD
     - [x] `byte-path-codec-output` Measure direct codec output
       - Compare the existing span-stepping provider with lease output on representative chunks. Preserve expansion limits, flush and trailer semantics.
       - `docs/evidence/byte-paths/codec-output.md` records span-stepping vs lease output for each chunk size, and lease output is used only where it wins.
-    - [ ] `byte-path-digest-copies` Remove measured copies in digest updates
+    - [x] `byte-path-digest-copies` Remove measured copies in digest updates
       - Compare string and span inputs, preserve output width and avoid retaining caller storage.
+      - Record the comparison in [digest input copies](../../../docs/evidence/byte-paths/digest-input.md).
   - [ ] `byte-path-retention-audit` Audit transfer and view retention across concrete endpoints
     - Optimize only measured hot paths. Preserve public snapshot semantics for retained buffer views and readers.
     - `docs/evidence/byte-paths/README.md` lists, for the file, process, network, HTTP and codec readers, each retained buffer view and any fix made.
