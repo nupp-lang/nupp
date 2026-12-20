@@ -90,6 +90,12 @@ local function transfer(verify)
             if verify then
                 assert(part == expected:sub(total + 1, total + count), path .. " string differs")
             end
+        elseif route == "lease" then
+            count = assert(source:readinto(destination:reserve(chunk)))
+            if verify then
+                assert(destination:tostring() == expected:sub(total + 1, total + count), path .. " lease differs")
+            end
+            destination:reset()
         else
             count = assert(source:readspan(span))
             if verify then
@@ -136,7 +142,7 @@ local function quietPoll()
 end
 
 local operation = path == "scalar" and scalar or path == "pending" and quietPoll or transfer
-if route == "span" and path ~= "scalar" then
+if (route == "span" or route == "lease") and path ~= "scalar" then
     destination = bytes.Buffer.create(chunk)
 end
 local _, _, _, referenceSum = operation(true)

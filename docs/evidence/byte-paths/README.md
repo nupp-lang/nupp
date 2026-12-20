@@ -124,3 +124,9 @@ showed zero additional storage objects, capture cells, or external growth
 at either size. The first poll prepared one storage object. The longer run
 allocated one extra string in the process support module at both sizes.
 The 32-poll and 256-poll controls had identical allocation counts.
+
+## Codec output
+
+The [gzip output comparison](codec-output.md) measures reused spans against a
+fresh destination lease per read at 2 KiB and 16 KiB. The codec transfer keeps
+its reusable workspace.

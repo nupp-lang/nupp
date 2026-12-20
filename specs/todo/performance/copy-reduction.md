@@ -70,7 +70,7 @@ graph TD
         - Tests for each of those three providers cover partial progress and a failed read that publishes no destination bytes, and `docs/evidence/byte-paths/README.md` names any of them that keeps a copy and why.
     - [x] `byte-path-http-bodies` Verify direct HTTP body transfer paths
       - Exercise the current libcurl transport with readSpan, readInto and transferTo. Preserve retry ownership, redirect semantics and bounded buffering.
-    - [ ] `byte-path-codec-output` Measure direct codec output
+    - [x] `byte-path-codec-output` Measure direct codec output
       - Compare the existing span-stepping provider with lease output on representative chunks. Preserve expansion limits, flush and trailer semantics.
       - `docs/evidence/byte-paths/codec-output.md` records span-stepping vs lease output for each chunk size, and lease output is used only where it wins.
     - [ ] `byte-path-digest-copies` Remove measured copies in digest updates
