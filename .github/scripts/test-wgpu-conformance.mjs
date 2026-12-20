@@ -10,7 +10,6 @@ import { parseArgs } from 'node:util';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const windows = process.platform === 'win32';
-const python = windows ? 'python' : 'python3';
 
 function run(command, args, options = {}) {
     const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', encoding: 'utf8', ...options });
@@ -58,12 +57,12 @@ async function main() {
     const receipt = resolve(values.receipt ?? join(root, 'build', 'wgpu-conformance', 'receipt.json'));
     const output = dirname(receipt);
     const times = {};
-    checked(python, ['tests/tools/toolchain/wgpunativepintest.py']);
+    checked(process.execPath, ['--test', 'tests/tools/toolchain/wgpunativepintest.mjs']);
 
     let start = performance.now();
-    const provision = ['scripts/wgpu-native'];
+    const provision = ['scripts/wgpu-native.mjs'];
     if (values.cache) provision.push('--cache', resolve(values.cache));
-    const libraryPath = checked(python, provision, { stdio: ['inherit', 'pipe', 'inherit'] }).stdout.trim();
+    const libraryPath = checked(process.execPath, provision, { stdio: ['inherit', 'pipe', 'inherit'] }).stdout.trim();
     const provider = dirname(dirname(libraryPath));
     const library = realpathSync(libraryPath);
     const pins = JSON.parse(readFileSync(join(root, 'scripts', 'wgpu-native.pins.json'), 'utf8'));

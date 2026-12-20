@@ -123,10 +123,12 @@ local rules = {
     {"^src/nupp/runtime/provider/nativegpu%.nupp$", {"gpu"}},
     {"^tests/stdlib/io/gpu/", {"gpu"}},
     {"^tests/tools/toolchain/wgpunativepintest%.py$", {"gpu"}},
+    {"^tests/tools/toolchain/wgpunativepintest%.mjs$", {"gpu"}},
     {"^tests/fixtures/wgpu/", {"gpu"}},
     {"^tests/fixtures/naga%-panic%.spv$", {"gpu"}},
     {"^%.github/scripts/wgpu%-conformance%.lua$", {"gpu"}},
     {"^%.github/scripts/test%-wgpu%-conformance%.py$", {"gpu"}},
+    {"^%.github/scripts/test%-wgpu%-conformance%.mjs$", {"gpu"}},
     {"^src/nupp/gpu/", {"library", "gpu"}},
     {"^src/nupp/compiler/gpu/", {"gpu"}},
     {"^bench/wgpu%-spike/typed/counted%.nupp$", {"gpu"}},
@@ -263,6 +265,7 @@ local rules = {
             ["tests/tools/packaging/pages-current.test.mjs"] = true,
             ["tests/stdlib/io/gpu/gpudevicetest.lua"] = true,
             ["tests/tools/toolchain/wgpunativepintest.py"] = true,
+            ["tests/tools/toolchain/wgpunativepintest.mjs"] = true,
             ["tests/fixtures/wgpu/abi.c"] = true,
             ["tests/fixtures/naga-panic.spv"] = true
         }
@@ -310,12 +313,17 @@ local rules = {
             [".github/workflows/spec-status.yml"] = true,
             [".github/scripts/test-lens-gate.lua"] = true,
             [".github/scripts/wgpu-conformance.lua"] = true,
-            [".github/scripts/test-wgpu-conformance.py"] = true
+            [".github/scripts/test-wgpu-conformance.py"] = true,
+            [".github/scripts/test-wgpu-conformance.mjs"] = true,
         }
     },
     {"^%.githooks/", {"everything"}},
     {"^scripts/toolchain", {"everything"}},
-    {"^scripts/", {"everything"}, {["scripts/wgpu-native"] = true, ["scripts/wgpu-native.pins.json"] = true}},
+    {
+        "^scripts/",
+        {"everything"},
+        {["scripts/wgpu-native"] = true, ["scripts/wgpu-native.mjs"] = true, ["scripts/wgpu-native.pins.json"] = true}
+    },
     {"^nupp%.lua$", {"everything"}},
 }
 
