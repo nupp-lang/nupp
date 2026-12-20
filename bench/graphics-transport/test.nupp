@@ -1,0 +1,20 @@
+module nupp.graphics.transport.test
+
+local fixture = require("nupp.graphics.transport.fixture")
+local packet = require("nupp.graphics.transport.packet")
+
+local function refuses(source: string, expected: string): nil
+    local ok, reason = pcall(packet.decode, source)
+    assert(not ok and tostring(reason):find(expected, 1, true), tostring(reason))
+end
+
+for _, name in ipairs({"tecs-shapes", "vertex-triangle"}) do
+    local root = "fixtures/" .. name
+    local golden = fixture.read(root .. "/frame.packet")
+    assert(fixture.encode(root) == golden, "packet changed for " .. name)
+    local decoded = packet.decode(golden)
+    assert(decoded.metadata.scene ~= nil and #decoded.setup > 0 and #decoded.frame > 0)
+    refuses(golden:sub(1, #golden - 1), "record exceeds the packet")
+    refuses(golden:sub(1, 8) .. string.char(2) .. golden:sub(10), "unsupported graphics packet version")
+end
+print("Both offscreen graphics packet goldens passed")
