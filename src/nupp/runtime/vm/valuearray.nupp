@@ -9,9 +9,12 @@ const heap = require("nupp.runtime.vm.heap")
 const backing = require("nupp.runtime.vm.backing")
 const values = require("nupp.runtime.vm.values")
 
+-- A guest can report every sequence capacity as an immediate integer.
+export const MAX_CAPACITY: uint64 = 0x7fffffffffffULL
+
 local function arrayReserveTo(a: heap.ValueArray*, wanted: uint64, exact: boolean): uint64
     @unsafe do
-        if wanted > backing.wordBackingMaximum() or a.owner == 0ULL then
+        if wanted > MAX_CAPACITY or a.owner == 0ULL then
             return 1ULL
         end
         if wanted <= a.capacity then
@@ -19,7 +22,7 @@ local function arrayReserveTo(a: heap.ValueArray*, wanted: uint64, exact: boolea
         end
         local capacity: uint64 = wanted
         if not exact then
-            if a.capacity <= backing.wordBackingMaximum() >> 1ULL and capacity < a.capacity * 2ULL then
+            if a.capacity <= MAX_CAPACITY >> 1ULL and capacity < a.capacity * 2ULL then
                 capacity = a.capacity * 2ULL
             end
             if capacity < 4ULL then
@@ -52,7 +55,7 @@ end
 -- Initializes a fresh descriptor; a live descriptor must be released first.
 export function arrayInitialize(a: heap.ValueArray*, owner: heap.Heap*, capacity: uint64): uint64
     @unsafe do
-        if capacity > backing.wordBackingMaximum() or native.address(owner as voidptr) == 0ULL then
+        if capacity > MAX_CAPACITY or native.address(owner as voidptr) == 0ULL then
             return 1ULL
         end
         a.owner = native.address(owner as voidptr)
@@ -66,7 +69,7 @@ end
 -- Reserve takes an additional element count. Refusal leaves the descriptor intact.
 export function arrayReserve(a: heap.ValueArray*, additional: uint64): uint64
     @unsafe do
-        if additional > backing.wordBackingMaximum() - a.length then
+        if additional > MAX_CAPACITY - a.length then
             return 1ULL
         end
         return arrayReserveTo(a, a.length + additional, false)
@@ -75,7 +78,7 @@ end
 
 export function arrayPush(a: heap.ValueArray*, value: uint64): uint64
     @unsafe do
-        if a.length >= backing.wordBackingMaximum() then
+        if a.length >= MAX_CAPACITY then
             return 1ULL
         end
         local status = arrayReserveTo(a, a.length + 1ULL, false)
@@ -90,7 +93,7 @@ end
 
 export function arrayExtend(a: heap.ValueArray*, source: voidptr, count: uint64): uint64
     @unsafe do
-        if count > backing.wordBackingMaximum() - a.length then
+        if count > MAX_CAPACITY - a.length then
             return 1ULL
         end
         local address = native.address(source)
