@@ -10,9 +10,6 @@
 -- has one: each run after the first resumes where the charge parked the
 -- task, with the window it left.
 local test = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local checker = require("helpers.fragment")
-local environment = require("nupp.compiler.project.env")
 local paths = require("helpers.paths")
 local bridge = require("helpers.corebridge")
 local service = require("nupp.compiler.vm.nativeservice")
@@ -37,7 +34,6 @@ local function x64Host()
     return (host == LINUX_X64 or host == WINDOWS_X64) and host or nil
 end
 
-local env = environment.new(paths.root, {cache = false, config = {include = {"src"}}})
 local CELL = 0xfffc000000004000
 local CELL_BODY = 0x1234
 local TAG_OBJ = 0x7ffd000000000000
