@@ -115,9 +115,12 @@ function M.anX64TierUpRequestPublishesItsCode()
     if target ~= "x86_64-unknown-linux-gnu" and target ~= "x86_64-pc-windows-msvc" then
         return
     end
-    local script = paths.tests .. "/compiler/pe/publish/nupp/core/x64publication.nupp"
+    -- Index only the fixture when compiling the probe. It loads the
+    -- checked runtime sources through NUPP_COMPILER_ROOT.
+    local directory = paths.absoluteTests .. "/compiler/pe/publish"
+    local script = "nupp/core/x64publication.nupp"
     local status, output = process.captureIsolated({paths.root .. "/bin/nupp", "run", script}, {
-        cwd = paths.root,
+        cwd = directory,
         env = {NUPP_CORE_JIT = "1", NUPP_COMPILER_ROOT = paths.root},
         timeoutMs = 600000
     })
