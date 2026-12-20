@@ -197,6 +197,31 @@ esac`);
     assert.match(calls, /--case=petieruptest\/.*bridge=\/bridge\/nupp-core.exe/);
 });
 
+test('Linux x64 runs both tier-up fixtures together and checks their result', t => {
+    const {install, read, commit, run, base} = host(t);
+    install('scripts/nupp-validation-host', `case "$1" in
+    x86_64-unknown-linux-gnu) bash ;;
+    *) cat >/dev/null; echo "validated $1 $3" ;;
+esac`);
+    install('scripts/stage0-runtime', 'echo x86_64-unknown-linux-gnu');
+    install('scripts/core-cli', ':');
+    install('bin/nupp', `echo "$*" >> "$CALLS"
+case "$*" in *hotLoopsTierUp*) exit "$HOT_STATUS" ;; esac`);
+    const head = commit('tests/compiler/pe/petieruptest.lua');
+    run(validator, [base, head], 0, {HOT_STATUS: '0'});
+    const calls = read('.git/calls').trim().split('\n');
+    assert.deepEqual(calls.filter(line => line.includes('--case=petieruptest/')), [
+        'test --jobs=1 --fresh --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter ' +
+        '--case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter'
+    ]);
+    assert.deepEqual(calls.filter(line => line.includes('--case=pepublishtest/')), [
+        'test --jobs=1 --fresh --case=pepublishtest/anX64GuestRunsACheckedProgram ' +
+        '--case=pepublishtest/anX64TierUpRequestPublishesItsCode'
+    ]);
+    run(validator, [base, head], 1, {HOT_STATUS: '1'});
+});
+
+
 test('Linux checks new cases on the base and rejects a failed bootstrap', t => {
     const {install, commit, run, file, read, git} = host(t);
     install('bin/nupp', `if [ "$1" = --version ] && [ "$(git rev-parse HEAD)" = "$EXPECTED" ]; then

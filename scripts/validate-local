@@ -249,9 +249,11 @@ backend() {
         --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice
     ./bin/nupp test --jobs=1 --fresh \
         --case=pepublishtest/anX64GuestRunsACheckedProgram \
-        --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
         --case=pepublishtest/anX64TierUpRequestPublishesItsCode
-    ./bin/nupp test --jobs=1 --fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
+    # Both tier-up fixtures can share the suite's checked x64 runtime.
+    ./bin/nupp test --jobs=1 --fresh \
+        --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
+        --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
 }
 
 # The driver is read from the trusted base. Keep the ordinary path when
