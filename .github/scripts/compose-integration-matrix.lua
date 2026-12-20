@@ -24,6 +24,7 @@ local GROUPED = "external-corpus,measurement,tier-up,native-runtime,awaits-core"
 if os.getenv("SELECTED_FAST_CHECKS") == "true" then
     GROUPED = GROUPED .. ",tree-format"
 end
+local LINUX_GROUPED = GROUPED .. ",compiler-checks"
 
 -- These suites own each fixture within its case. Dealing their cases
 -- together prevents the largest suites from setting the runtime of a shard.
@@ -127,7 +128,7 @@ composer.platforms = {
                 shards = 2,
                 jobs = 1
             }),
-            deadline(35, lane("shared", GROUPED, 4, 32, 0, false, SHARED_CASES)),
+            deadline(35, lane("shared", LINUX_GROUPED, 4, 32, 0, false, SHARED_CASES)),
             deadline(25, caseLeg("shared cases", SHARED_CASES, 7)),
             -- The delivery suite builds native bundles inside each worker.
             -- A runner shut down when four builds from that suite ran together.
@@ -138,7 +139,7 @@ composer.platforms = {
             {
                 kind = "lane",
                 title = "isolated",
-                select = "--lane=isolated --exclude-group=" .. GROUPED .. " --exclude=bundletest",
+                select = "--lane=isolated --exclude-group=" .. LINUX_GROUPED .. " --exclude=bundletest",
                 shards = 8,
                 jobs = 2,
                 timeout = 25
@@ -160,7 +161,7 @@ composer.platforms = {
             -- 13.7 minutes, so the lane has four. The fourth leg is one more
             -- job against the plan's 60 at once: a full run is 131 legs, Linux
             -- 42, where it was 130 and 41.
-            deadline(30, lane("shell", GROUPED, 4, 8, 0, false, SHELL_CASES)),
+            deadline(30, lane("shell", LINUX_GROUPED, 4, 8, 0, false, SHELL_CASES)),
             deadline(35, caseLeg("shell cases", SHELL_CASES, 6)),
         },
     },
@@ -393,6 +394,15 @@ composer.SLICE_LEGS = 16
 --- time, two workers each as the heavy lanes run, so no leg holds more than
 --- the longest suite does in a full run.
 function composer.changedSuites(platform, suites, groups)
+    if platform.key == "linux" then
+        local ordinary = {}
+        for _, name in ipairs(suites) do
+            if not inGroup(groups["compiler-checks"], name) then
+                ordinary[#ordinary + 1] = name
+            end
+        end
+        suites = ordinary
+    end
     for _, name in ipairs(suites) do
         for group in (GROUPED .. ",windows-preflight"):gmatch("[^,]+") do
             if inGroup(groups[group], name) then

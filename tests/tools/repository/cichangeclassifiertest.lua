@@ -61,6 +61,52 @@ local function classifier()
     return dofile(".github/scripts/classify-changes.lua")
 end
 
+function M.eachCompilerCheckComesFromItsOwnFile()
+    local ci = classifier()
+    local added = "tests/compiler/checks/example.check.lua"
+    local entries = ci.compilerCheckInventory({"tests/compiler/checks/programs.check.lua", added}, function(path)
+        if path == added then
+            return {
+                floor = 3,
+                paths = {"tests/example/"},
+                run = function()
+                end
+            }
+        end
+
+        return dofile(path)
+    end)
+    local introduced = ci.classify({added}, entries)
+    test(introduced.jobs["compiler-checks"], "adding only a check file must select it")
+    test.eq(table.concat(introduced.checks, ","), '{"name":"example","reference":false}')
+    local source = ci.classify({"src/nupp/compiler/pe/evaluate.nupp"}, entries)
+    test.eq(table.concat(source.checks, ","), '{"name":"programs","reference":true}')
+    ci.forPullRequest(source)
+    test(source.jobs["compiler-checks"], "pull requests must run a selected check")
+    ci.forQueueCovered(source)
+    test(not source.jobs["compiler-checks"], "a queue-covered push need not repeat a check")
+    test(not ci.classify({"docs/README.md"}, entries).jobs["compiler-checks"], "docs do not select compiler checks")
+end
+
+function M.linuxDoesNotRepeatTheGeneratedProgramsInOrdinaryLanes()
+    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    local groups = dofile("tests/groups.lua")
+    for _, platform in ipairs(composer.platforms) do
+        if platform.key == "linux" then
+            local full = composer.compose(platform, true, true)
+            for _, leg in ipairs(full) do
+                if leg.select:match("^%-%-lane=") then
+                    test(leg.select:find("compiler-checks", 1, true), leg.name)
+                end
+            end
+            local changed = composer.changedSuites(platform, {"pedifferentialtest", "pechunktest"}, groups)
+            for _, leg in ipairs(changed) do
+                test(not leg.select:find("pedifferentialtest", 1, true), leg.name)
+            end
+        end
+    end
+end
+
 --- The selected jobs for one changed path, as a set.
 local function jobsFor(...)
     return classifier().classify({...}).jobs

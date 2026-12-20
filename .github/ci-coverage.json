@@ -24,7 +24,7 @@
       "runs the Windows legs marked `pr` in compose-integration-matrix.lua, and",
       "`required-ci` waits on them because the selection names `windows-integration`."
     ],
-    "selections": ["docs-site", "fast-checks", "linux-integration", "gpu-linux", "proofs"]
+    "selections": ["docs-site", "fast-checks", "compiler-checks", "linux-integration", "gpu-linux", "proofs"]
   },
   "boundaries": {
     "comment": [
@@ -109,21 +109,16 @@
         }
       ]
     },
-    "differential": {
+    "compiler-checks": {
       "platforms": ["linux"],
-      "selectedBy": "always",
+      "selectedBy": "compiler-checks",
       "steps": [
         {
-          "name": "Compare generated programs with Lua",
+          "name": "Run the compiler check within 60 seconds",
           "suites": ["pedifferentialtest"],
           "guarantees": [
-            "generated programs agree with pinned Lua 5.5 on Linux ARM64, with commit-derived seeds on pull requests and nightly runs and fixed seeds in the merge queue"
-          ]
-        },
-        {
-          "name": "Run the differential",
-          "guarantees": [
-            "chunks and module instances answer what is recorded for them, and generated programs the same through the graph stage and the interpreter, with every skip listed"
+            "each selected check has one Linux ARM64 leg, a 60-second command limit and an explicit floor",
+            "the generated programs agree with pinned Lua 5.5, with commit-derived seeds on pull requests and nightly runs and fixed seeds in the merge queue"
           ]
         }
       ]

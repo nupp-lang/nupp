@@ -144,6 +144,8 @@ jobs:
       timing-snapshot: ${{ steps.publish-timings.outcome == 'success' && github.run_attempt || '' }}
       docs-site: ${{ steps.classify.outputs.docs-site }}
       fast-checks: ${{ steps.classify.outputs.fast-checks }}
+      compiler-checks: ${{ steps.classify.outputs.compiler-checks }}
+      compiler-check-legs: ${{ steps.classify.outputs.compiler-check-legs }}
       linux-integration: ${{ steps.classify.outputs.linux-integration }}
       macos-integration: ${{ steps.classify.outputs.macos-integration }}
       macos-smoke: ${{ steps.classify.outputs.macos-smoke }}
@@ -519,6 +521,7 @@ jobs:
           SELECTED_LINUX_COMPILER: >-
             ${{ contains(steps.classify.outputs.queue-builds, 'linux')
             || steps.classify.outputs.fast-checks == 'true'
+            || steps.classify.outputs.compiler-checks == 'true'
             || steps.classify.outputs.docs-site == 'true'
             || steps.classify.outputs.gpu-linux == 'true'
             || steps.classify.outputs.proofs == 'true'
@@ -1203,23 +1206,21 @@ jobs:
         if: matrix.check == 'hot-loops'
         run: ./bin/nupp test --jobs=1 --fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
 
-  # The differential with no skip list (pecappeddifferentialtest): each
-  # chunk and module instance against its recorded answer, and each
-  # generated program through the graph stage and the interpreter. A PR or
-  # merge group spends 60 s on cases, those of the areas it touches first,
-  # then an order its head seeds, and lists what it did not reach. The
-  # nightly run and a dispatch run every case. It starts once the compiler
-  # is built, beside the integration legs, which take longer.
-  differential:
-    name: Differential
+  # Each check owns a whole-command budget and runs on the prepared compiler.
+  compiler-checks:
+    name: Compiler checks / ${{ matrix.name }}
     needs: [classify, mini-linux, build-linux]
     env:
       NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
     if: >-
       !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
-      && github.event_name != 'push'
+      && needs.classify.outputs.compiler-checks == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.classify.outputs.compiler-check-legs || '[]') }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -1230,30 +1231,20 @@ jobs:
         uses: ./.github/actions/prepare
 
       - name: Prepare the Lua reference interpreter
+        if: matrix.reference
         shell: bash
         run: |
           reference=$(sh .github/scripts/prepare-lua-reference.sh "$RUNNER_TEMP/nupp-lua-reference")
           printf 'NUPP_LUA_REFERENCE=%s\n' "$reference" >> "$GITHUB_ENV"
 
-      - name: Compare generated programs with Lua
+      - name: Run the compiler check within 60 seconds
         shell: bash
         env:
+          CHECK_NAME: ${{ matrix.name }}
           NUPP_PE_COMMIT: ${{ github.event_name != 'merge_group' && (github.event.pull_request.head.sha || github.sha) || '' }}
-        run: ./bin/nupp test --fresh --verbose pedifferentialtest
-
-      - name: Run the differential
-        env:
-          NUPP_DIFFERENTIAL_SEED: ${{ github.event.pull_request.head.sha || github.sha }}
-          NUPP_DIFFERENTIAL_BUDGET: "60"
-          NUPP_DIFFERENTIAL_ALL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
         run: |
           set -euo pipefail
-          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
-          NUPP_DIFFERENTIAL_CHANGED="$RUNNER_TEMP/changed.txt" ./bin/nupp test pecappeddifferentialtest
-
-      - name: Write the differential's summary
-        if: ${{ !cancelled() }}
-        run: tee -a "$GITHUB_STEP_SUMMARY" < build/differential.md || true
+          time sh .github/scripts/run-compiler-check.sh "$CHECK_NAME" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
   # One leg of one platform: its native gates, or a shard of one of its lanes
   # (`.github/scripts/compose-integration-matrix.lua` is the list). A leg
@@ -2306,7 +2297,7 @@ jobs:
       - classify
       - author-checks
       - test-strength
-      - differential
+      - compiler-checks
       - mini-linux
       - build-linux
       - build-macos

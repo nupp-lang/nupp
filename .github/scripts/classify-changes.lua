@@ -325,6 +325,7 @@ local rules = {
 classifier.jobs = {
     "docs-site",
     "fast-checks",
+    "compiler-checks",
     "linux-integration",
     "macos-integration",
     "macos-smoke",
@@ -334,6 +335,74 @@ classifier.jobs = {
     "fixpoint",
     "proofs",
 }
+
+local knownCompilerChecks
+
+local function checkFiles()
+    local pipe = assert(
+        io.popen('git ls-files --cached --others --exclude-standard -- "tests/compiler/checks/*.check.lua"')
+    )
+    local files = {}
+    for path in pipe:lines() do
+        files[#files + 1] = path:gsub("\r$", "")
+    end
+    assert(pipe:close(), "could not list the compiler checks")
+
+    return files
+end
+
+--- Check descriptors load before the compiler has been prepared. Their run
+--- functions may load it when their legs start.
+function classifier.compilerCheckInventory(files, loadDescriptor)
+    loadDescriptor = loadDescriptor or dofile
+    local entries = {}
+    for _, path in ipairs(files) do
+        local name = assert(path:match("^tests/compiler/checks/([%a][%w%-]*)%.check%.lua$"), path)
+        local descriptor = loadDescriptor(path)
+        assert(type(descriptor.floor) == "number" and descriptor.floor > 0, "missing case floor for " .. name)
+        assert(type(descriptor.run) == "function" and #descriptor.paths > 0, "incomplete compiler check " .. name)
+        entries[#entries + 1] = {name = name, reference = descriptor.reference == true, paths = descriptor.paths}
+    end
+    table.sort(entries, function(left, right)
+        return left.name < right.name
+    end)
+
+    return entries
+end
+
+local function reachesCheck(path, prefixes)
+    for _, prefix in ipairs(prefixes) do
+        if path == prefix or prefix:sub(-1) == "/" and path:sub(1, #prefix) == prefix then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function selectedChecks(entries, paths, full)
+    local selected = {}
+    for _, entry in ipairs(entries) do
+        local wanted = full
+        local support = {
+            "tests/compiler/checks/" .. entry.name .. ".check.lua",
+            "tests/compiler/checks/runner.lua",
+            "tests/compiler/checks/run.lua",
+            ".github/scripts/run-compiler-check.sh",
+        }
+        for _, path in ipairs(paths) do
+            if reachesCheck(path, entry.paths) or reachesCheck(path, support) then
+                wanted = true
+                break
+            end
+        end
+        if wanted then
+            selected[#selected + 1] = ('{"name":"%s","reference":%s}'):format(entry.name, tostring(entry.reference))
+        end
+    end
+
+    return selected
+end
 
 --- Which surfaces a path belongs to, and `unclassified` when no rule claims it.
 function classifier.surfacesOf(path)
@@ -384,7 +453,7 @@ end
 --- reached, and `reasons` says which surface selected each job, so a run can
 --- print why it is doing what it is doing. `proofs` lists the selected CBMC
 --- task arguments in a stable order.
-function classifier.classify(paths)
+function classifier.classify(paths, checkEntries)
     local surfaces, jobs, reasons = {}, {}, {}
     local changedC = {}
     for _, path in ipairs(paths) do
@@ -486,7 +555,18 @@ function classifier.classify(paths)
         select(jobs, "gpu-windows", why, reasons)
     end
 
-    return {surfaces = surfaces, jobs = jobs, reasons = reasons, proofs = proofs}
+    if not checkEntries then
+        knownCompilerChecks = knownCompilerChecks or classifier.compilerCheckInventory(checkFiles())
+        checkEntries = knownCompilerChecks
+    end
+    local checks = selectedChecks(checkEntries, paths, surfaces.everything or surfaces.unclassified)
+    if #checks > 0 then
+        select(jobs, "compiler-checks", "a compiler check reaches the change", reasons)
+    else
+        jobs["compiler-checks"], reasons["compiler-checks"] = nil, nil
+    end
+
+    return {surfaces = surfaces, jobs = jobs, reasons = reasons, proofs = proofs, checks = checks}
 end
 
 -- The jobs that provision a macOS or Windows runner.
@@ -541,7 +621,7 @@ end
 -- that catch most mistakes within the first hour. The merge queue runs the
 -- whole selection on the commit it would land, so nothing dropped here goes
 -- unrun before the trunk has it.
-classifier.pullRequestJobs = {"docs-site", "fast-checks", "linux-integration", "gpu-linux", "proofs"}
+classifier.pullRequestJobs = {"docs-site", "fast-checks", "compiler-checks", "linux-integration", "gpu-linux", "proofs"}
 
 --- Narrow a selection to the pull request profile, in place.
 ---
@@ -584,7 +664,7 @@ end
 -- The jobs that need each platform's compiler build, which a trunk push still
 -- runs when the queue covered it: the build saves the trunk's caches.
 classifier.buildsFor = {
-    linux = {"docs-site", "fast-checks", "linux-integration", "gpu-linux", "proofs", "fixpoint"},
+    linux = {"docs-site", "fast-checks", "compiler-checks", "linux-integration", "gpu-linux", "proofs", "fixpoint"},
     windows = {"windows-integration", "gpu-windows"},
 }
 
@@ -690,6 +770,8 @@ if invokedDirectly then
             handle:write(("%s=%s\n"):format(name, selection.jobs[name] and "true" or "false"))
         end
         handle:write("proof-names=", table.concat(selection.proofs, " "), "\n")
+        local checkLegs = selection.jobs["compiler-checks"] and selection.checks or {}
+        handle:write("compiler-check-legs=[", table.concat(checkLegs, ","), "]\n")
         handle:write("queue-builds=", table.concat(selection.builds or {}, " "), "\n")
         handle:write("selection=", classifier.encode(selection), "\n")
         handle:close()

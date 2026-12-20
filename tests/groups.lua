@@ -129,6 +129,7 @@ local groups = {
         "benchselectionprocesstest"
     },
     ["tier-up"] = {"petieruptest"},
+    ["compiler-checks"] = {"pedifferentialtest"},
 
     -- The Nupp-authored interpreter core: the lowering, the glue and the object
     -- it links. Both build Rust; the second runs the runtime crate's tests.
@@ -158,7 +159,7 @@ local groups = {
 local scopes = {}
 for name in (
     [[
-asserttest base64test bitsettest bufferapitest compressiondifferentialtest compressionprovidertest
+asserttest base64test bitsettest bufferapitest compilercheckrunnertest compressiondifferentialtest compressionprovidertest
 digestprovidertest digesttest sustest taskfailuretest taskstest
 workerstartuptest workersupporttest boundedcachetest portablefiletest
 processfiletest processprovidertest processtest scalaradapterstest jsonfuseddifferentialtest

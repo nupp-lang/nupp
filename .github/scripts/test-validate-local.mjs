@@ -42,7 +42,7 @@ function project(t) {
     git('init', '-q');
     git('config', 'user.name', 'Test');
     git('config', 'user.email', 'test@example.invalid');
-    for (const name of [classifier, composer]) {
+    for (const name of [classifier, composer, 'tests/compiler/checks/programs.check.lua']) {
         f.write(name, readFileSync(join(scripts, '../..', name)));
     }
     function commit(...paths) {

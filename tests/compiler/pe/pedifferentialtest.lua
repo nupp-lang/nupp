@@ -497,8 +497,13 @@ local function shrunk(seed, program, inputs, failed)
 end
 
 -- Generated programs agree on every route; a failure is shrunk and recorded.
-function M.generatedProgramsAgreeOnEveryRoute()
+function M.generatedProgramsAgreeOnEveryRoute(budget)
     local cases, programs = {}, {}
+    if budget then
+        for seed = FIRST_SEED, FIRST_SEED + PROGRAMS - 1 do
+            budget:plan("seed " .. seed)
+        end
+    end
     for seed = FIRST_SEED, FIRST_SEED + PROGRAMS - 1 do
         local program = generator.generate(seed)
         programs[#programs + 1] = program
@@ -508,10 +513,12 @@ function M.generatedProgramsAgreeOnEveryRoute()
     local answers = LUA and runReference(cases) or {}
     local ran, slow = 0, 0
     local failures = {}
-    for i, case in ipairs(cases) do
+
+    local function compare(i, case)
         local failed = check(case, answers[i])
         if failed == "slow" then
             slow = slow + 1
+            return false
         elseif failed then
             local small, final, tried = shrunk(case.seed, programs[i], case.inputs, failed)
             local path = record(case.seed, small, final)
@@ -525,11 +532,23 @@ function M.generatedProgramsAgreeOnEveryRoute()
                 path,
                 small.nupp
             )
-            if #failures >= 3 then
-                break
-            end
+            return false
+        end
+        ran = ran + 1
+
+        return true
+    end
+
+    for i, case in ipairs(cases) do
+        if budget then
+            budget:run("seed " .. case.seed, function()
+                return compare(i, case)
+            end)
         else
-            ran = ran + 1
+            compare(i, case)
+        end
+        if #failures >= 3 then
+            break
         end
     end
     io.stderr:write(
@@ -543,7 +562,9 @@ function M.generatedProgramsAgreeOnEveryRoute()
         )
     )
     test(#failures == 0, table.concat(failures, "\n"))
-    test(ran >= PROGRAMS * 0.9, string.format("only %d of %d programs were compared", ran, PROGRAMS))
+    if not budget then
+        test(ran >= PROGRAMS * 0.9, string.format("only %d of %d programs were compared", ran, PROGRAMS))
+    end
 end
 
 -- Every shrunk case ever recorded still agrees on every route, and with the

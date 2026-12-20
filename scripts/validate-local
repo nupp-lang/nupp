@@ -37,6 +37,10 @@ git diff --no-renames --name-only -z "$base" "$candidate" > "$work/paths"
 [[ -s "$work/paths" ]] || unavailable "no paths changed"
 git show "$base:.github/scripts/classify-changes.lua" > "$work/classifier.lua"
 git show "$base:.github/scripts/compose-integration-matrix.lua" > "$work/composer.lua"
+git ls-tree -r --name-only "$base" -- tests/compiler/checks | grep -E '^tests/compiler/checks/[A-Za-z][A-Za-z0-9-]*\.check\.lua$' > "$work/check-files" || true
+while IFS= read -r path; do
+    git show "$base:$path" > "$work/${path##*/}"
+done < "$work/check-files"
 # The composer reads SELECTED_FAST_CHECKS when it loads. Keep classification
 # and composition separate so tree-format is omitted only when covered.
 luajit - "$work" <<'LUA' > "$work/selection"
@@ -49,17 +53,27 @@ for name in file:read("*a"):gmatch("([^%z]+)%z") do
 end
 file:close()
 assert(#paths > 0)
-local selected = classifier.withMacosSmoke(classifier.classify(paths), false)
+local checkEntries
+if classifier.compilerCheckInventory then
+    local files = {}
+    for path in io.lines(dir .. "/check-files") do files[#files + 1] = path end
+    checkEntries = classifier.compilerCheckInventory(files, function(path)
+        return dofile(dir .. "/" .. assert(path:match("[^/]+$")))
+    end)
+end
+local selected = classifier.withMacosSmoke(classifier.classify(paths, checkEntries), false)
 print(classifier.encode(selected))
 print(table.concat(selected.proofs, " "))
 -- The combined measurement group on earlier trunks includes tier-up.
-local tier = classifier.classify({"tests/compiler/pe/petieruptest.lua"})
+local tier = classifier.classify({"tests/compiler/pe/petieruptest.lua"}, checkEntries)
 assert(tier.surfaces["tier-up"] or tier.surfaces.measurement)
 print(tier.surfaces["tier-up"] and "tier-up" or "measurement")
+print("[" .. table.concat(selected.checks or {}, ",") .. "]")
 LUA
 selection=$(head -1 "$work/selection")
 proofs=$(sed -n '2p' "$work/selection")
 tier=$(sed -n '3p' "$work/selection")
+checks=$(sed -n '4p' "$work/selection")
 fast=$(jq -er '."fast-checks"|tostring' <<< "$selection")
 SELECTED_FAST_CHECKS="$fast" luajit - "$work" "$selection" <<'LUA' > "$work/legs"
 local composer = dofile(arg[1] .. "/composer.lua")
@@ -74,7 +88,7 @@ for _, platform in ipairs(composer.platforms) do
     end
 end
 LUA
-jq -es --arg tier "$tier" --argjson jobs "$selection" --arg proofs "$proofs" '
+jq -es --arg tier "$tier" --argjson jobs "$selection" --argjson checks "$checks" --arg proofs "$proofs" '
     add |
     if (keys == ["linux", "windows-arm64"]) then
         {linux, windows: .["windows-arm64"], windowsTarget:"aarch64-pc-windows-gnullvm"}
@@ -85,10 +99,10 @@ jq -es --arg tier "$tier" --argjson jobs "$selection" --arg proofs "$proofs" '
        any(.windows[]; (.target | split("-")[0]) != $arch) or
        any($jobs|del(.surfaces)[]; type != "boolean") or
        any(.linux[],.windows[]; (.kind != "lane" and .kind != "native-core" and .kind != "gates")) or
-       ($jobs|del(.surfaces)|keys) != ["docs-site","fast-checks","fixpoint","gpu-linux","gpu-windows",
+       ($jobs|del(.surfaces,."compiler-checks")|keys) != ["docs-site","fast-checks","fixpoint","gpu-linux","gpu-windows",
                                      "linux-integration","macos-integration","macos-smoke","proofs","windows-integration"]
     then error("unsupported validation matrix") else . end |
-    {jobs:$jobs, proofs:$proofs, windowsTarget, tierGroup:$tier, linux:(if $jobs["linux-integration"] then .linux else [] end),
+    {jobs:$jobs, proofs:$proofs, checks:$checks, windowsTarget, tierGroup:$tier, linux:(if $jobs["linux-integration"] then .linux else [] end),
      windows:(if $jobs["windows-integration"] then .windows else [] end)}' "$work/legs" > "$work/plan"
 if $plan; then cat "$work/plan"; exit; fi
 [[ $(git rev-parse HEAD) == "$candidate" && -z $(git status --porcelain) ]] || unavailable "expected a clean candidate"
@@ -288,9 +302,20 @@ worker() {
                 ./bin/nupp check --deny inline-module-path
                 scripts/author-checks "$base" --only Duplicates
             fi
-            git diff --name-only "$base" HEAD > "$tmp/changed"
-            NUPP_DIFFERENTIAL_SEED="$candidate" NUPP_DIFFERENTIAL_BUDGET=60 NUPP_DIFFERENTIAL_CHANGED="$tmp/changed" \
-                ./bin/nupp test pecappeddifferentialtest
+            if selected compiler-checks; then
+                jq -er '.checks[] | [.name, .reference] | @tsv' "$planfile" > "$tmp/checks" || exit 2
+                while IFS=$'\t' read -r name reference <&3; do
+                    if [[ "$reference" == true && -z ${NUPP_LUA_REFERENCE:-} ]]; then
+                        NUPP_LUA_REFERENCE=$(sh .github/scripts/prepare-lua-reference.sh "$tmp/reference") || exit 2
+                        export NUPP_LUA_REFERENCE
+                    fi
+                    sh .github/scripts/run-compiler-check.sh "$name"
+                done 3< "$tmp/checks"
+            elif ! jq -e '.jobs | has("compiler-checks")' "$planfile" >/dev/null; then
+                git diff --name-only "$base" HEAD > "$tmp/changed"
+                NUPP_DIFFERENTIAL_SEED="$candidate" NUPP_DIFFERENTIAL_BUDGET=60 NUPP_DIFFERENTIAL_CHANGED="$tmp/changed" \
+                    ./bin/nupp test pecappeddifferentialtest
+            fi
             if selected docs-site; then
                 node --test tests/tools/packaging/pages-current.test.mjs
                 ./bin/nupp build --target docs
@@ -317,7 +342,7 @@ worker() {
 
 planfile=$work/plan
 targets=()
-if [[ -s "$work/cases" ]] || selected linux-integration || selected fast-checks || selected docs-site || selected fixpoint || selected gpu-linux || selected proofs; then
+if [[ -s "$work/cases" ]] || selected linux-integration || selected fast-checks || selected compiler-checks || selected docs-site || selected fixpoint || selected gpu-linux || selected proofs; then
     targets+=(aarch64-unknown-linux-gnu)
 fi
 if selected linux-integration; then targets+=(x86_64-unknown-linux-gnu); fi

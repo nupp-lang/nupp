@@ -23,7 +23,7 @@ check can find. Read their rows for the commit under review:
 - Once CI has run on the commit, the job logs and summaries of its
   `Compiler matrix` run hold the rest: `Author checks` (the same rows, with
   the PR body), `Fast checks` (Duplicates), `Documentation and site` (Doc
-  examples), `Differential` and `Test strength`. Read a log with
+  examples), `Compiler checks` and `Test strength`. Read a log with
   `gh run view RUN --repo nupp-lang/nupp --job JOB --log`.
 
 Use each row this way:
@@ -41,9 +41,9 @@ Use each row this way:
   run those examples again. When the row failed, did not run or is
   missing, run them by hand. A `nupp` example's stated output, and a
   `:norun` block, are still the review's.
-- **Differential.** It runs the cases it lists and no others. Cases under
-  "Not reached", "Skipped and failing" and each skip's reason are the
-  review's to weigh, and so is a wrong result no case covers.
+- **Compiler checks.** Each selected check reports the number of comparisons
+  it made, its wall time and the cases it did not reach. The ordinary
+  integration suites cover recorded chunk, module and graph-stage answers.
 
 What stays with review whatever the rows say: spec intent and missing
 tasks, two texts that contradict, prose claims about code, trust and
