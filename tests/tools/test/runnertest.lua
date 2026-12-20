@@ -1347,10 +1347,12 @@ function M.unknownRunnerOptionIsRejectedBeforeDiscovery()
     test.eq(output:find("suites across", 1, true), nil, "an unknown option does not start the suite")
 end
 
-function M.fixedWidthRuntimeUsesTheFreshProcessLane()
-    local isolated, isolatedRun = runRepositoryRunner("fixedwidthtest --lane=isolated --list-suites")
+function M.fixedWidthAndGraphStageUseTheFreshProcessLane()
+    local suites = "fixedwidthtest pegraphstagetest"
+    local isolated, isolatedRun = runRepositoryRunner(suites .. " --scope=all --lane=isolated --list-suites")
     test.eq(isolatedRun.status, 0, "isolated lane listing failed" .. evidence(isolatedRun))
     test.matches(isolated, "fixedwidthtest")
+    test.matches(isolated, "pegraphstagetest")
 
     local shell, shellRun = runRepositoryRunner("fixedwidthtest --lane=shell --list-suites")
     test.eq(shellRun.status, 0, "shell lane listing failed" .. evidence(shellRun))
