@@ -3,6 +3,10 @@ module nupp.tools.vm.project
 local triviaarena = require("nupp.compiler.syntax.triviaarena")
 local tableProvider = require("nupp.compiler.syntax.triviaarena.table")
 
+-- The pinned seed scans this assignment through the following blank
+-- line to discover extra roots before it can build the compiler.
+local project = {}
+
 --- What the root CLI image carries beside what its entry requires: modules
 --- the compiler reaches by computed name.
 ---
@@ -11,10 +15,6 @@ local tableProvider = require("nupp.compiler.syntax.triviaarena.table")
 --- vm/lib, where they lived until they replaced their LuaJIT
 --- twins in src, so they are named outright until the pin moves past
 --- v0.0.15-vm.2. So is `nupp.runtime.standardos`, which the compiler's
--- The pinned seed scans this assignment through the following blank
--- line to discover extra roots before it can build the compiler.
-local project = {}
-
 --- `os.info` and `os.monotonic` reach as builtin extension members: the
 --- pinned stage zero's closure does not follow those. So is `simd`, whose
 --- lane runtime a chunk the core compiles calls by name
