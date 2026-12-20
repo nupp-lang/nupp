@@ -1,6 +1,7 @@
 module nupp.compiler.s0.allocate
 
 local ir = require("nupp.compiler.s0.ir")
+local spillpack = require("nupp.compiler.s0.spillpack")
 local allocate = {}
 
 record allocate.Target
@@ -15,6 +16,7 @@ record allocate.Target
     -- writes at its definition and reloads after such a call; without this,
     -- the value is spilled for its whole life.
     saveAcrossCalls: boolean?
+    reuseSpills: boolean?
     -- Where each argument of the convention goes (allocator IDs), to hint
     -- the values that a call takes, a function receives or a return gives.
     integerArguments: {integer}?
@@ -43,8 +45,6 @@ record allocate.Allocation
     -- For a move whose source is 0, the literal it makes (its definition):
     -- an edge passing a literal makes it where the parameter goes.
     moveLiteral: {integer}
-    spillKinds: {integer}
-    spillValues: {integer}
     spillSlots: integer
     -- A register-allocated value's save slot (spill numbering), or 0.
     saveSlot: {integer}
@@ -99,8 +99,6 @@ local function newAllocation(f: ir.Function): allocate.Allocation
         moveTarget = {},
         moveKind = {},
         moveLiteral = {},
-        spillKinds = {},
-        spillValues = {},
         edgeLiterals = false,
         conservativeBlocks = 0,
         conservativeValues = 0,
@@ -369,10 +367,9 @@ local function intervals(f: ir.Function, a: allocate.Allocation): boolean
     return hasBackEdge
 end
 
-local function spill(f: ir.Function, a: allocate.Allocation, v: integer): nil
+local function spill(a: allocate.Allocation, v: integer): nil
     a.spillSlots = a.spillSlots + 1
-    a.location[v], a.spillKinds[a.spillSlots] = -a.spillSlots, f.valueKinds[v]
-    a.spillValues[a.spillSlots] = v
+    a.location[v] = -a.spillSlots
 end
 
 -- The registers a convention places `kinds` in, in order, for hinting:
@@ -607,10 +604,10 @@ local function shared(
             for r = 1, #spilled, 3 do
                 release(blocks[spilled[r + 2]] as {integer}, spilled[r], victim)
             end
-            spill(f, a, victim)
+            spill(a, victim)
         end
         if selected == 0 then
-            spill(f, a, v)
+            spill(a, v)
         else
             a.location[v] = selected
             local blocks = held[selected] as {[integer]: {integer}}
@@ -723,10 +720,10 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
         end
         if selected == 0 and victim ~= 0 and a.finish[victim] > a.finish[v] then
             selected = a.location[victim]
-            spill(f, a, victim)
+            spill(a, victim)
         end
         if selected == 0 then
-            spill(f, a, v)
+            spill(a, v)
         else
             a.location[v], occupied[selected] = selected, v
         end
@@ -741,7 +738,6 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
                 )
             then
                 a.spillSlots = a.spillSlots + 1
-                a.spillKinds[a.spillSlots], a.spillValues[a.spillSlots] = f.valueKinds[v], v
                 a.saveSlot[v] = a.spillSlots
             end
         end
@@ -2158,6 +2154,9 @@ function allocate.run(f: ir.Function, target: allocate.Target): allocate.Allocat
         crossings(f, a, preserved)
     end
     registers(f, a, target)
+    if target.reuseSpills == true then
+        a.spillSlots = spillpack.assign(a.start, a.finish, a.location, a.saveSlot)
+    end
     local source: {integer} = {}
     local destination: {integer} = {}
     local kinds: {integer} = {}

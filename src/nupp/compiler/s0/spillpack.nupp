@@ -1,0 +1,60 @@
+-- Packs word-sized spill and call-save slots by their inclusive live intervals.
+module nupp.compiler.s0.spillpack
+
+export function assign(starts: {integer}, finishes: {integer}, locations: {integer}, saves: {integer}): integer
+    local values: {integer} = {}
+    for value, location in ipairs(locations) do
+        if location < 0 or saves[value] > 0 then
+            values[#values + 1] = value
+        end
+    end
+    table.sort(values, function(left: integer, right: integer): boolean
+        return starts[left] < starts[right] or starts[left] == starts[right] and left < right
+    end)
+
+    -- The binary heap keeps the first slot that ends at its root. If it is
+    -- still live, every existing slot is live. Slot number breaks ties.
+    local slots, ends: {integer} = {}, {}
+    for _, value in ipairs(values) do
+        local first, last = starts[value], finishes[value]
+        local count = #slots
+        local slot: integer
+        if count > 0 and ends[1] < first then
+            slot = slots[1]
+            local at = 1
+            while at * 2 <= count do
+                local child = at * 2
+                if child < count
+                    and (
+                        ends[child + 1] < ends[child]
+                        or ends[child + 1] == ends[child] and slots[child + 1] < slots[child]
+                    )
+                then
+                    child = child + 1
+                end
+                if last < ends[child] or last == ends[child] and slot < slots[child] then
+                    break
+                end
+                slots[at], ends[at] = slots[child], ends[child]
+                at = child
+            end
+            slots[at], ends[at] = slot, last
+        else
+            slot = count + 1
+            local at = slot
+            while at > 1 and last < ends[at // 2] do
+                local parent = at // 2
+                slots[at], ends[at] = slots[parent], ends[parent]
+                at = parent
+            end
+            slots[at], ends[at] = slot, last
+        end
+        if locations[value] < 0 then
+            locations[value] = -slot
+        else
+            saves[value] = slot
+        end
+    end
+
+    return #slots
+end

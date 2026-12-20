@@ -62,6 +62,7 @@ export function allocator(systemV: boolean): allocate.Target
         preservedC = c,
         scratchInt = SCRATCH + 1,
         scratchFloat = FLOAT_SCRATCH + 65,
+        reuseSpills = true,
         integerArguments = integerArguments,
         floatArguments = floatArguments
     )
