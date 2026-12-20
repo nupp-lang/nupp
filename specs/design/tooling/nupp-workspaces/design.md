@@ -213,16 +213,15 @@ A clash inside one project keeps its current report at the file.
 
 ## D3 Interface consumption
 
-**Decision.** Each project in the closure is checked in its own outDir
-with its own state, in dependency order. A dependent never compiles a
-dependency's sources. It reads two things the dependency publishes in a
-new store, `OUTDIR/cache/interfaces.buf`:
+**Decision.** Each project in the closure is checked in dependency order
+with its own output directory and check state. A dependent reads two
+things the dependency publishes in `OUTDIR/cache/interfaces.buf`:
 
 1. **The dependency's project index:** the header of each of its source
    files. They are the entries already in its `headers.buf`, copied and
    tagged with the owning project. The dependent adds them to its own
-   index as foreign entries. Foreign entries take part in name resolution
-   and in `NUPP1002`, but nothing compiles them.
+   index as foreign entries for import resolution. The project closure
+   uses the owning entries to report both sides of an `NUPP1002` conflict.
 2. **One interface image per module:** the existing `interfaceimage`
    encoding, together with the digest that `checkinputs` already computes
    for it.
@@ -246,10 +245,13 @@ digest unchanged, so dependents stay up to date. An edit to an exported
 signature changes that digest, so only the modules that read the
 interface are checked again.
 
-At run time and in bundles, a dependent loads each dependency's compiled
-Lua from the dependency's own outDir. `nupp run` and `nupp test` put each
-dependency's output directory on `package.path` in closure order, and a
-binary target bundles those directories.
+A native binary follows the entry's imports through the owning projects.
+Each module is checked in its owner's session and lowered to a program
+piece. The binary links the reached pieces, including modules reached
+through transitive imports and their used native libraries. The bundle
+cache records the owning projects' inputs and native bindings. A private
+dependency edit can reuse its dependents' checked interfaces while a
+rebuild links the changed implementation.
 
 *Rejected:*
 

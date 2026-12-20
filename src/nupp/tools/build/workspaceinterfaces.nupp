@@ -324,12 +324,12 @@ export function bindings(localBindings: {[string]: any}, producers: {[string]: I
                 and bytes:find(reference .. "\0", 1, true) ~= nil
             then
                 local canonical = fs.canonical(path)
-                local key = windows and reference:lower() or reference
-                local previous = paths[key]
+                local fileKey = windows and reference:lower() or reference
+                local previous = paths[fileKey]
                 if previous ~= nil and previous ~= canonical then
                     error(("workspace library %s has two sources: %s and %s"):format(reference, previous, canonical))
                 end
-                paths[key] = canonical
+                paths[fileKey] = canonical
                 if root ~= nil then
                     result[root .. "\0" .. name] = binding
                 end
