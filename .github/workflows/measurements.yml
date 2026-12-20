@@ -1,106 +1,84 @@
-name: Measurements
-
-# Numbers, not verdicts.
-#
-# Cold-build times, latency, throughput, resident memory, artifact size and the
-# reification benchmarks used to run inside the required matrix, where a broken
-# measurement fixture failed two jobs across nine consecutive trunk revisions and
-# every one of those failures was reported as "this change is broken". A
-# benchmark harness that does not compile is still a bug -- it fails here, is
-# owned here, and blocks a release here -- but it is not an answer about an
-# unrelated documentation or compiler change.
-#
-# Hosted-runner timings are measurements, never absolute acceptance thresholds.
-# Correctness failures inside these scripts still fail the job; variation in a
-# valid latency, throughput, RSS, build-time or size result does not.
+name: Native x86-64 spill-slot comparison
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 5 * * *"
-  push:
-    # Not a pre-release tag (`v0.0.15-vm.1`): one is published to move a
-    # branch's stage-zero pin, and its numbers would sit beside a release's.
-    tags:
-      - "*"
-      - "!v*-*"
-  # The harnesses themselves are source, and source that does not compile is a
-  # defect wherever it lives. Only their own inputs bring this workflow into a
-  # pull request; nothing else waits on a measurement.
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - ".github/workflows/measurements.yml"
-      - "bench/**"
 
 permissions:
+  actions: read
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  NUPP_CORE_AUTO_REBUILD: '0'
+  NUPP_CORE_BUILD_JOBS: '3'
+  NUPP_NATIVE_JOBS: '2'
+  NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-cache/toolchain
 
 jobs:
-  reification:
-    name: Array-of-structs / ${{ matrix.name }}
-    # A draft runs nothing; marking it ready starts the run.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # A pull request leaves hosted macOS out unless it is labeled
-        # `ci:macos`, as the Compiler matrix does: the change was measured on
-        # a Mac before it was pushed. Release tags, the nightly job and manual
-        # runs keep it.
-        include: >-
-          ${{ fromJSON(format('[{0},{1}{2}]',
-          '{"name":"Linux x64","os":"ubuntu-24.04","timeout":95,"artifact":"linux-x64"}',
-          '{"name":"Windows x64","os":"windows-2022","timeout":135,"artifact":"windows-x64"}',
-          (github.event_name != 'pull_request'
-          || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
-          && ',{"name":"macOS arm64","os":"macos-15","timeout":240,"artifact":"macos-arm64"}'
-          || '')) }}
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-
-      - name: Restore the pinned build tools
-        uses: actions/cache@v4
+      - uses: actions/checkout@v5
         with:
-          path: ${{ runner.temp }}/nupp-ci-tools
-          key: >-
-            nupp-tools-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins') }}
-
-      - name: Prepare the compiler
-        uses: ./.github/actions/prepare
-        with:
-          save: "true"
-
-      # One immutable, platform-qualified artifact per commit keeps the
-      # reification speedup bisectable without pretending hosted runner timing
-      # is stable enough for an absolute wall-clock gate.
-      - name: Measure array-of-structs performance
+          fetch-depth: 32
+      - uses: ./.github/actions/prepare
+      - name: Check the allocations and record the emitted code
         shell: bash
         run: |
           set -euo pipefail
-          results=build/ci-benchmarks
-          mkdir -p "$results"
+          test "$RUNNER_ARCH" = X64
+          test "$(uname -m)" = x86_64
+          receipts="$PWD/build/spill-slot-evidence"
+          mkdir -p "$receipts/emitted"
           {
-            printf 'commit=%s\n' "$GITHUB_SHA"
-            printf 'runner=%s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
-          } > "$results/metadata.txt"
-          # The default 120 s per child is a local answer; a hosted Windows
-          # runner takes over two minutes just to list the cases.
-          ./bin/nupp bench --timeout-ms 600000 --file bench/aos.bench.nupp | tee "$results/aos.txt"
-
-      - name: Upload array-of-structs measurements
+            git rev-parse HEAD
+            uname -a
+            lscpu | sed -n '/^Architecture:/p; /^Model name:/p'
+            clang --version
+          } > "$receipts/host.txt"
+          ./bin/nupp test --fresh --jobs=1 --json \
+            --case=pegraphemittest/anX64AllocationKeepsValuesLiveThroughNestedLoops \
+            --case=pegraphemittest/anX64TailCallRestoresRegistersBeforeReusingTheArgumentArea \
+            --case=pegraphemittest/x64FloatScratchKeepsOutgoingArgumentsLive \
+            > "$receipts/focused.json"
+          jq -e '.ok and .passed == 3 and .skipped == 0' "$receipts/focused.json"
+          NUPP_COMPILER_ROOT="$PWD" ./bin/nupp run bench/compare/x64-allocator-ir.lua \
+            "$receipts/emitted" x86_64-unknown-linux-gnu > "$receipts/emitted/counts.tsv"
+          sha256sum "$receipts"/emitted/*.bin > "$receipts/emitted-digests.txt"
+      - name: Link both slot policies from the same compiler and catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          for mode in baseline packed; do
+            bridge=$(NUPP_VERIFY_X64_SPILL_POLICY="$mode" sh scripts/core-owned x64)
+            cp -Rp "$bridge" "build/spill-slot-$mode"
+            "build/spill-slot-$mode/nupp-core" --catalog-runtime
+          done
+          cmp build/spill-slot-baseline/catalog-facts build/spill-slot-packed/catalog-facts
+          if cmp -s build/spill-slot-baseline/nupp-core build/spill-slot-packed/nupp-core; then
+            echo 'The two slot policies produced identical owned runtimes'
+            exit 1
+          fi
+          sha256sum build/spill-slot-{baseline,packed}/{nupp-core,catalog-facts} \
+            > build/spill-slot-evidence/runtime-digests.txt
+      - name: Compare the closures, records and cold compiler check pairs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/x64-spill-slot-pairs.py write-source \
+            bench/vm/workloads.bench.nupp build/spill-slot-workload.nupp
+          ./bin/nupp __core-compiler build/spill-slot-workload build/spill-slot-workload.nupp
+          compiler_dir=.nupp/core-cli
+          compiler="$compiler_dir/$(cat "$compiler_dir/current")/compiler.bundle"
+          guest=build/spill-slot-workload/spill-slot-workload.bundle
+          sha256sum "$guest" "$compiler" > build/spill-slot-evidence/bundle-digests.txt
+          python3 .github/scripts/x64-spill-slot-pairs.py compare \
+            build/spill-slot-baseline/nupp-core build/spill-slot-packed/nupp-core \
+            "$guest" "$compiler" "$RUNNER_TEMP/spill-slot-checks" build/spill-slot-evidence \
+            | tee build/spill-slot-evidence/pairs.jsonl
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: reification-${{ matrix.artifact }}-${{ github.sha }}
-          path: build/ci-benchmarks
-          if-no-files-found: warn
-          retention-days: 90
+          name: x64-spill-slot-comparison
+          path: build/spill-slot-evidence
+          retention-days: 7

@@ -12,6 +12,8 @@ local unit = require("nupp.compiler.vm.nativeunit")
 local machine = require("nupp.compiler.s0.nativegraph")
 local selector = require("nupp.compiler.s0.win64stack")
 local x64select = require("nupp.compiler.s0.x64select")
+local allocate = require("nupp.compiler.s0.allocate")
+local x64target = require("nupp.compiler.s0.x64target")
 local stepHandlers = require("nupp.compiler.pe.handlers")
 local ownedx64 = require("nupp.core.ownedx64")
 
@@ -84,9 +86,15 @@ local function selectRuntime(root: string, target: string): (any, {string}, {x64
     local built, names, resolved, entries = checkedGraphs(root, target)
     local context = built.session.module("nupp.runtime.core.context")
     local systemV = target ~= WINDOWS
+    local allocator = x64target.allocator(systemV)
+    local policy = os.getenv("NUPP_VERIFY_X64_SPILL_POLICY")
+    assert(policy == nil or policy == "baseline" or policy == "packed", "unknown spill policy")
+    assert(allocator.saveAcrossCalls ~= true, "slot comparison needs the original register assignment")
+    allocator.reuseSpills = policy ~= "baseline"
     local functions: {x64select.Result} = {}
     for index, name in ipairs(names) do
-        functions[index] = x64select.run(lower(resolved[name], resolved, context, target).machine, systemV)
+        local f = lower(resolved[name], resolved, context, target).machine
+        functions[index] = x64select.run(f, systemV, allocate.run(f, allocator))
     end
 
     return built, names, functions, entries
