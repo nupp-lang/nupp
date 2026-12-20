@@ -27,8 +27,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 919536a827ca7df76974f390fb0e5fc421c7f86b
-          fetch-depth: 2
+          ref: 2f3b5e5141a74b8b0797170a6306f19a7356ab63
+          fetch-depth: 3
       - name: Provision the Linux core SDK
         if: runner.os == 'Linux'
         shell: bash
@@ -77,7 +77,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 919536a827ca7df76974f390fb0e5fc421c7f86b
+          test "$(git rev-parse HEAD)" = 2f3b5e5141a74b8b0797170a6306f19a7356ab63
           test "$(cat build/owned-receipts/source.txt)" = b93ea31467857e16d4c9b3112557a167745dd230
           git diff --exit-code b93ea31467857e16d4c9b3112557a167745dd230 HEAD -- . ':(exclude)tests/**'
           mkdir -p build/owned-x64
