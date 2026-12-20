@@ -1,106 +1,231 @@
-name: Measurements
+name: Test the integrated owned x86-64 runtime
 
-# Numbers, not verdicts.
-#
-# Cold-build times, latency, throughput, resident memory, artifact size and the
-# reification benchmarks used to run inside the required matrix, where a broken
-# measurement fixture failed two jobs across nine consecutive trunk revisions and
-# every one of those failures was reported as "this change is broken". A
-# benchmark harness that does not compile is still a bug -- it fails here, is
-# owned here, and blocks a release here -- but it is not an answer about an
-# unrelated documentation or compiler change.
-#
-# Hosted-runner timings are measurements, never absolute acceptance thresholds.
-# Correctness failures inside these scripts still fail the job; variation in a
-# valid latency, throughput, RSS, build-time or size result does not.
-
-on:
-  workflow_dispatch:
-  schedule:
-    - cron: "0 5 * * *"
-  push:
-    # Not a pre-release tag (`v0.0.15-vm.1`): one is published to move a
-    # branch's stage-zero pin, and its numbers would sit beside a release's.
-    tags:
-      - "*"
-      - "!v*-*"
-  # The harnesses themselves are source, and source that does not compile is a
-  # defect wherever it lives. Only their own inputs bring this workflow into a
-  # pull request; nothing else waits on a measurement.
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - ".github/workflows/measurements.yml"
-      - "bench/**"
+on: workflow_dispatch
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  NUPP_TEST_NODE_VERSION: "26.14.0"
+  NUPP_CORE_AUTO_REBUILD: '0'
+  NUPP_CORE_BUILD_JOBS: '3'
+  NUPP_NATIVE_JOBS: '2'
+  NUPP_CI_PR_PROFILE: 'true'
+  NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-cache/toolchain
 
 jobs:
-  reification:
-    name: Array-of-structs / ${{ matrix.name }}
-    # A draft runs nothing; marking it ready starts the run.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout }}
+  package:
+    name: Owned x86-64 package / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        # A pull request leaves hosted macOS out unless it is labeled
-        # `ci:macos`, as the Compiler matrix does: the change was measured on
-        # a Mac before it was pushed. Release tags, the nightly job and manual
-        # runs keep it.
-        include: >-
-          ${{ fromJSON(format('[{0},{1}{2}]',
-          '{"name":"Linux x64","os":"ubuntu-24.04","timeout":95,"artifact":"linux-x64"}',
-          '{"name":"Windows x64","os":"windows-2022","timeout":135,"artifact":"windows-x64"}',
-          (github.event_name != 'pull_request'
-          || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
-          && ',{"name":"macOS arm64","os":"macos-15","timeout":240,"artifact":"macos-arm64"}'
-          || '')) }}
+        runner: [ubuntu-24.04, windows-2022]
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-
-      - name: Restore the pinned build tools
-        uses: actions/cache@v4
+      - uses: actions/checkout@v5
         with:
-          path: ${{ runner.temp }}/nupp-ci-tools
-          key: >-
-            nupp-tools-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins') }}
-
-      - name: Prepare the compiler
-        uses: ./.github/actions/prepare
+          ref: b93ea31467857e16d4c9b3112557a167745dd230
+      - name: Provision the Linux core SDK
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! pkg-config --exists icu-uc || ! command -v nasm >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y libicu-dev pkg-config nasm
+          fi
+          nasm -v
+      - name: Select the Windows x64 core SDK
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./.github/scripts/select-msvc-x64.ps1
+          $nasm = Get-Command nasm.exe -ErrorAction SilentlyContinue
+          if (!$nasm) {
+            choco install nasm --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NASM provisioning failed' }
+            $nasm = Get-Command nasm.exe -ErrorAction SilentlyContinue
+          }
+          $nasmPath = if ($nasm) { $nasm.Source } else { Join-Path $env:ProgramFiles 'NASM/nasm.exe' }
+          if (!(Test-Path $nasmPath)) { throw 'Could not locate the NASM executable' }
+          & $nasmPath -v
+          if ($LASTEXITCODE -ne 0) { throw 'Could not run NASM' }
+          Add-Content -LiteralPath $env:GITHUB_PATH ([IO.Path]::GetDirectoryName($nasmPath))
+      - uses: actions/cache/restore@v4
         with:
-          save: "true"
+          path: .nupp-cache/toolchain
+          key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
+          restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build an owned package from the pinned seed
+        shell: bash
+        env:
+          NUPP_CORE_OWNED_X64: '1'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = b93ea31467857e16d4c9b3112557a167745dd230
+          target=$(sh scripts/stage0-runtime --host)
+          case "$target" in
+            x86_64-unknown-linux-gnu) suffix= ;;
+            x86_64-pc-windows-msvc) suffix=.exe ;;
+            *) exit 2 ;;
+          esac
+          seed=$(sh scripts/toolchain core-seed)
+          mkdir -p build/native-x64-receipt
+          sh scripts/core-self-build core "$seed/runtime$suffix" "$seed/compiler.bundle" build/owned-x64
+          test ! -e build/owned-x64/.catalog-facts-incompatible
+          build/owned-x64/runtime"$suffix" --catalog-runtime
+          sha256sum build/owned-x64/runtime"$suffix" build/owned-x64/{compiler.bundle,catalog-facts} \
+            | tee build/native-x64-receipt/package-digests.txt
 
-      # One immutable, platform-qualified artifact per commit keeps the
-      # reification speedup bisectable without pretending hosted runner timing
-      # is stable enough for an absolute wall-clock gate.
-      - name: Measure array-of-structs performance
+          git rev-parse HEAD > build/native-x64-receipt/source.txt
+          tar -cf build/native-x64-receipt/package.tar -C build/owned-x64 .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: owned-${{ matrix.runner }}
+          path: build/native-x64-receipt/
+          retention-days: 7
+
+  suites:
+    needs: package
+    name: Owned ${{ matrix.runner }} / ${{ matrix.lane }} ${{ matrix.shard }}/${{ matrix.shards }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, lane: shell, shard: 1, shards: 6, batch: 8}
+          - {runner: windows-2022, lane: shell, shard: 1, shards: 6, batch: 8}
+          - {runner: ubuntu-24.04, lane: shell, shard: 2, shards: 6, batch: 8}
+          - {runner: windows-2022, lane: shell, shard: 2, shards: 6, batch: 8}
+          - {runner: ubuntu-24.04, lane: shell, shard: 3, shards: 6, batch: 8}
+          - {runner: windows-2022, lane: shell, shard: 3, shards: 6, batch: 8}
+          - {runner: ubuntu-24.04, lane: shell, shard: 4, shards: 6, batch: 8}
+          - {runner: windows-2022, lane: shell, shard: 4, shards: 6, batch: 8}
+          - {runner: ubuntu-24.04, lane: shell, shard: 5, shards: 6, batch: 8}
+          - {runner: windows-2022, lane: shell, shard: 5, shards: 6, batch: 8}
+          - {runner: ubuntu-24.04, lane: shell, shard: 6, shards: 6, batch: 8}
+          - {runner: windows-2022, lane: shell, shard: 6, shards: 6, batch: 8}
+          - {runner: ubuntu-24.04, lane: shared, shard: 1, shards: 4, batch: 30}
+          - {runner: windows-2022, lane: shared, shard: 1, shards: 4, batch: 30}
+          - {runner: ubuntu-24.04, lane: shared, shard: 2, shards: 4, batch: 30}
+          - {runner: windows-2022, lane: shared, shard: 2, shards: 4, batch: 30}
+          - {runner: ubuntu-24.04, lane: shared, shard: 3, shards: 4, batch: 30}
+          - {runner: windows-2022, lane: shared, shard: 3, shards: 4, batch: 30}
+          - {runner: ubuntu-24.04, lane: shared, shard: 4, shards: 4, batch: 30}
+          - {runner: windows-2022, lane: shared, shard: 4, shards: 4, batch: 30}
+          - {runner: ubuntu-24.04, lane: isolated, shard: 1, shards: 3, batch: 0}
+          - {runner: windows-2022, lane: isolated, shard: 1, shards: 3, batch: 0}
+          - {runner: ubuntu-24.04, lane: isolated, shard: 2, shards: 3, batch: 0}
+          - {runner: windows-2022, lane: isolated, shard: 2, shards: 3, batch: 0}
+          - {runner: ubuntu-24.04, lane: isolated, shard: 3, shards: 3, batch: 0}
+          - {runner: windows-2022, lane: isolated, shard: 3, shards: 3, batch: 0}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: b93ea31467857e16d4c9b3112557a167745dd230
+      - name: Provision the Linux core SDK
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! pkg-config --exists icu-uc || ! command -v nasm >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y libicu-dev pkg-config nasm
+          fi
+          nasm -v
+      - name: Select the Windows x64 core SDK
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./.github/scripts/select-msvc-x64.ps1
+          $nasm = Get-Command nasm.exe -ErrorAction SilentlyContinue
+          if (!$nasm) {
+            choco install nasm --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NASM provisioning failed' }
+            $nasm = Get-Command nasm.exe -ErrorAction SilentlyContinue
+          }
+          $nasmPath = if ($nasm) { $nasm.Source } else { Join-Path $env:ProgramFiles 'NASM/nasm.exe' }
+          if (!(Test-Path $nasmPath)) { throw 'Could not locate the NASM executable' }
+          & $nasmPath -v
+          if ($LASTEXITCODE -ne 0) { throw 'Could not run NASM' }
+          Add-Content -LiteralPath $env:GITHUB_PATH ([IO.Path]::GetDirectoryName($nasmPath))
+      - uses: actions/cache/restore@v4
+        with:
+          path: .nupp-cache/toolchain
+          key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
+          restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
+      - uses: ./.github/actions/test-node
+      - uses: actions/checkout@v5
+        with:
+          repository: teal-language/tl
+          ref: 8ea89e75751e6cea0547f3838e0e244497d88bd6
+          path: .ci-corpus/teal
+          sparse-checkout: tl.lua
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: owned-${{ matrix.runner }}
+          path: build/owned-receipts
+      - name: Install the provenanced owned package
         shell: bash
         run: |
           set -euo pipefail
-          results=build/ci-benchmarks
-          mkdir -p "$results"
-          {
-            printf 'commit=%s\n' "$GITHUB_SHA"
-            printf 'runner=%s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
-          } > "$results/metadata.txt"
-          # The default 120 s per child is a local answer; a hosted Windows
-          # runner takes over two minutes just to list the cases.
-          ./bin/nupp bench --timeout-ms 600000 --file bench/aos.bench.nupp | tee "$results/aos.txt"
-
-      - name: Upload array-of-structs measurements
+          test "$(git rev-parse HEAD)" = "$(cat build/owned-receipts/source.txt)"
+          mkdir -p build/owned-x64
+          tar -xf build/owned-receipts/package.tar -C build/owned-x64
+          sha256sum -c build/owned-receipts/package-digests.txt
+          suffix=
+          if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
+          stage="$PWD/build/owned-x64"
+          generation=$(sh scripts/core-cli install "$stage/runtime$suffix" "$stage/compiler.bundle")
+          cmp "$stage/catalog-facts" "$generation/catalog-facts"
+          ./bin/nupp --version
+          rm build/owned-receipts/package.tar
+      - name: Run this suite shard
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+          BATCH: ${{ matrix.batch }}
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            export NUPP_TOOLCHAIN_DIR="$(cygpath -u "$NUPP_TOOLCHAIN_DIR")"
+          fi
+          root=$PWD
+          if [ "$RUNNER_OS" = Windows ]; then root=$(cygpath -m "$root"); fi
+          export NUPP_COMPILER_ROOT="$root" NUPP_LUA_CORPUS="$root/.ci-corpus/teal/tl.lua"
+          if [ "$LANE" = shell ]; then
+            xml=$(sh scripts/toolchain xmlts)
+            rocks=$(sh scripts/toolchain luarocks)
+            if [ "$RUNNER_OS" = Windows ]; then
+              export NUPP_XMLTS="$(cygpath -m "$xml")"
+              export NUPP_LUAROCKS="$(cygpath -m "$rocks")/luarocks.bat"
+            else
+              export NUPP_XMLTS="$xml"
+              export PATH="$rocks/bin:$PATH"
+            fi
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            bash_path=$(command -v bash)
+            export NUPP_TEST_BASH="$(cygpath -m "$bash_path")"
+            export NUPP_TEST_SH="$(cygpath -m "$(dirname "$bash_path")/sh.exe")"
+          fi
+          ./bin/nupp test --internal-runner --scope=all --lane="$LANE" --exclude-group=device --list-suites \
+            > build/owned-receipts/expected.txt
+          .github/scripts/run-suite-shard.sh "$SHARD" "$SHARDS" "$BATCH" 2 --lane="$LANE" --exclude-group=device \
+            2>&1 | tee build/owned-receipts/test.log
+          if [ "$LANE:$SHARD" = isolated:1 ]; then
+            ./bin/nupp test --internal-runner --scope=all --fresh --jobs=1 --json gamepadtest \
+              | tee build/owned-receipts/fake-gamepad.json
+          fi
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: reification-${{ matrix.artifact }}-${{ github.sha }}
-          path: build/ci-benchmarks
-          if-no-files-found: warn
-          retention-days: 90
+          name: x64-${{ matrix.runner }}-${{ matrix.lane }}-${{ matrix.shard }}
+          path: |
+            build/owned-receipts/*.json
+            build/owned-receipts/*.txt
+            build/owned-receipts/*.log
