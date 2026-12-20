@@ -1571,13 +1571,32 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             if not edits or #edits == 0 then
                 return
             end
+            local grouped = {}
+            local sources = {[uri] = doc.text}
+            for _, edit in ipairs(edits) do
+                local target = edit.filename and pathToUri(edit.filename) or uri
+                if sources[target] == nil then
+                    local open = s.documents[target]
+                    sources[target] = open and open.text or fs.readFile(edit.filename)
+                    if sources[target] == nil then
+                        return
+                    end
+                end
+                local group = grouped[target] or {}
+                group[#group + 1] = edit
+                grouped[target] = group
+            end
+            local changes = {}
+            for target, group in pairs(grouped) do
+                changes[target] = toTextEdits(sources[target], group)
+            end
             offers[#offers + 1] = {
                 title = title,
                 kind = kind,
                 diagnostics = diagnostic and wire.array({
                     diagnostic
                 }) or nil,
-                edit = {changes = {[uri] = toTextEdits(doc.text, edits)}},
+                edit = {changes = changes},
             }
         end
 

@@ -4,6 +4,9 @@
 #
 #   run-suite-shard.sh SHARD SHARDS BATCH JOBS SELECTION...
 #
+# A local runner can use "all" for SHARD to run the same shards in order
+# with a single discovery pass and a single snapshot of the timings.
+#
 # SELECTION is what names the suites (`--lane=shared --exclude-group=...`, or
 # `--group=native-runtime`). Every shard of one selection lists it and deals the
 # suites out the same way, so the shards partition the selection without any of
@@ -69,10 +72,17 @@ unit=suite
 if [ -n "$case_selection" ]; then
     unit=case
 fi
-mine=$({
+
+if [[ $shard == all ]]; then
+    [[ $shards =~ ^[1-9][0-9]*$ ]] || exit 2
+fi
+deal=$({
     printf '%s\n' "$recorded" | sed 's/^/time /'
     printf '%s\n' "$listed" | sed 's/^/name /'
 } | ./bin/nupp run tests/deal.lua "$shard" "$shards" "$unit" | tr -d '\r' | LC_ALL=C sort)
+
+# Isolate each shard's batch size, filters, exit status and resource sampler.
+run_shard() (
 count=$(printf '%s\n' "$mine" | grep -c . || true)
 echo "shard $shard of $shards: $count of $total suites"
 if [ "$count" -eq 0 ]; then
@@ -95,7 +105,6 @@ sample_resources() {
     # A sample that cannot be taken is skipped; it never stops the shard.
     set +e +o pipefail
     local start=$SECONDS lowest=""
-    trap 'kill "$!" 2> /dev/null; exit 0' TERM
     while true; do
         local available total swaptotal swapfree disk largest
         available=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
@@ -111,16 +120,15 @@ sample_resources() {
         echo "resources +$((SECONDS - start))s: memory $available of $total MB available" \
             "(lowest $lowest), swap $((swaptotal - swapfree)) of $swaptotal MB used," \
             "disk $disk MB free; largest: $largest" >&2
-        # Waited on, so the kill on exit reaches the trap at once and ends
-        # the sleep too, rather than leaving it for the runner's cleanup.
-        sleep 30 &
-        wait $!
+        # The shard owns the only writer. A timeout takes another sample.
+        # EOF ends the sampler even if the shard exited during a sample.
+        read -r -t 30 || { [ "$?" -gt 128 ] || return 0; }
     done
 }
 if [ -n "${GITHUB_ACTIONS:-}" ] && [ "$(uname -s)" = Linux ]; then
-    sample_resources &
+    exec 9> >(sample_resources)
     sampler=$!
-    trap 'kill "$sampler" 2> /dev/null || true' EXIT
+    trap 'exec 9>&-; wait "$sampler" || true' EXIT
 fi
 workers=()
 if [ "$jobs" -gt 0 ]; then
@@ -169,3 +177,20 @@ while [ "$start" -le "$count" ]; do
     start=$((start + batch))
 done
 exit "$status"
+)
+
+if [[ $shard == all ]]; then
+    # A stale or partial deal must never drop a test from local validation.
+    assigned=$(awk -v n="$shards" '
+        NF != 2 || $1 !~ /^[1-9][0-9]*$/ || $1 > n { exit 1 }
+        { print $2 }
+    ' <<< "$deal" | LC_ALL=C sort)
+    [[ $assigned == "$listed" ]] || { echo "incomplete shard assignment" >&2; exit 1; }
+    for ((shard=1; shard<=shards; shard++)); do
+        mine=$(sed -n "s/^$shard //p" <<< "$deal")
+        run_shard "$@"
+    done
+else
+    mine=$deal
+    run_shard "$@"
+fi

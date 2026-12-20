@@ -1,0 +1,19 @@
+-- Shared reporting for checked imports, qualified names and type helpers.
+module nupp.compiler.check.moduleaccess
+
+export function refuse(c: any, name: string, at: any): boolean
+    if c.env == nil or c.env.moduleAccess == nil or c.opts.generatedSource then
+        return false
+    end
+    local message, workspace = c.env.moduleAccess(c.env, c.result.moduleName, name)
+    if message == nil then
+        return false
+    end
+    if workspace ~= nil then
+        c.diag("NUPP2103", at, message, workspace.fixes, {help = workspace.help, notes = workspace.notes})
+    else
+        c.diag("NUPP2144", at, message)
+    end
+
+    return true
+end

@@ -48,6 +48,9 @@ local record hostcalls
     gmatchstate: function(subject: string, pattern: string): {[integer]: any}
     gmatchvalues: function(state: {[integer]: any}): {any}
 
+    -- One capacity count, returned directly in a tagged value slot.
+    tablecapacity: @nosuspend function(t: any, hashed: boolean): integer
+
     -- Raises an argument error using the original library call's checked site.
     argerror: function(position: integer, fallback: string, detail: string, level: integer): nil
 

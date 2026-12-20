@@ -14,13 +14,21 @@ inputs:
       Off the default branch, the default branch's commits this one contains,
       nearest first. A build may start from a compiler built from one of them.
     default: ""
+  windows-arm64-bootstrap:
+    description: Rebuild on Windows ARM64 from stage one when no exact stage-two compiler was restored.
+    default: "false"
 outputs:
   runtime:
     description: The runtime selected by the host's stage-zero pin.
     value: ${{ steps.keys.outputs.runtime }}
+  artifact:
+    description: The name of the compiler artifact published with save enabled.
+    value: ${{ steps.keys.outputs.artifact }}
 runs:
   using: composite
   steps:
+    - uses: ./.github/actions/windows-arm64-tools
+      if: runner.os == 'Windows' && runner.arch == 'ARM64'
     - uses: ./.github/actions/c-assembler
     # One spelling of each key, read by the restores and the saves below.
     - id: keys
@@ -29,7 +37,8 @@ runs:
         TOOLCHAIN: >-
           nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{
           hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
-        CORE_PREFIX: nupp-corecli-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins') }}-
+        CORE_VERSION: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' && 'v4' || 'v3' }}
+        CORE_PINS: ${{ hashFiles('scripts/toolchain.pins') }}
         CORE_INPUTS: >-
           ${{
           hashFiles('src/**', 'templates/**', 'native/**', 'vm/**', 'runtime/**', 'scripts/**', 'bin/**',
@@ -38,8 +47,10 @@ runs:
       run: |
         echo "toolchain=$TOOLCHAIN" >> "$GITHUB_OUTPUT"
         target=$(sh scripts/stage0-runtime --host)
-        family="$CORE_PREFIX$target-${ImageOS:-$RUNNER_OS}-"
+        platform="nupp-corecli-$CORE_VERSION-$RUNNER_OS-$RUNNER_ARCH-"
+        family="$platform$CORE_PINS-$target-${ImageOS:-$RUNNER_OS}-"
         prefix="$family${ImageVersion:-$RUNNER_NAME}-"
+        echo "receipt-platform=$platform" >> "$GITHUB_OUTPUT"
         echo "core-family=$family" >> "$GITHUB_OUTPUT"
         echo "artifact=nupp-compiler-v1-$family" >> "$GITHUB_OUTPUT"
         echo "pieces-artifact=nupp-compiler-pieces-v2-$family" >> "$GITHUB_OUTPUT"
@@ -238,6 +249,7 @@ runs:
       shell: bash
       env:
         INPUTS_HASH: ${{ steps.keys.outputs.inputs }}
+        RECEIPT_PLATFORM: ${{ steps.keys.outputs.receipt-platform }}
       run: |
         temp="$RUNNER_TEMP"
         if [ "$RUNNER_OS" = Windows ]; then temp=$(cygpath -u "$temp"); fi
@@ -245,8 +257,8 @@ runs:
         if [ -n "${NUPP_CI_HANDOFF_NAME:-}" ]; then
           receipt=$(cat "$temp/nupp-compiler-handoff/compiler-key")
           case "$receipt" in
-            nupp-corecli-v3-"$RUNNER_OS"-"$RUNNER_ARCH"-*-"$INPUTS_HASH"-stage-"${NUPP_CORE_SECOND_STAGE:-self}") ;;
-            *) echo "Mini compiler receipt does not match this platform, source or stage" >&2; exit 1 ;;
+            "$RECEIPT_PLATFORM"*-"$INPUTS_HASH"-stage-"${NUPP_CORE_SECOND_STAGE:-self}") ;;
+            *) echo "Compiler receipt does not match this platform, source or stage" >&2; exit 1 ;;
           esac
           test -s "$archive"
         fi
@@ -260,7 +272,7 @@ runs:
             mv "$staged/core-cli" .nupp/core-cli
             echo "Restored the compiler from ${NUPP_CI_HANDOFF_NAME:-a build artifact}."
           elif [ -n "${NUPP_CI_HANDOFF_NAME:-}" ]; then
-            echo "The mini compiler archive is incomplete" >&2
+            echo "The required compiler archive is incomplete" >&2
             exit 1
           fi
           rm -rf "$staged"
@@ -301,7 +313,45 @@ runs:
     # launcher fetches its own compiler seed only when it needs to build.
     - if: steps.keys.outputs.runtime == 'core'
       shell: bash
-      run: ./scripts/toolchain luarocks
+      run: |
+        if [ "$RUNNER_OS" = Windows ] && [ -n "${NUPP_TOOLCHAIN_DIR:-}" ]; then
+          export NUPP_TOOLCHAIN_DIR="$(cygpath -u "$NUPP_TOOLCHAIN_DIR")"
+        fi
+        ./scripts/toolchain luarocks
+
+    - name: Download the compiler built from the Windows ARM64 seed
+      if: inputs.windows-arm64-bootstrap == 'true' && steps.corecli.outputs.cache-hit != 'true'
+      uses: actions/download-artifact@v4
+      with:
+        name: windows-arm64-stage-one
+        path: build
+
+    - name: Rebuild the Windows ARM64 compiler with stage one
+      if: inputs.windows-arm64-bootstrap == 'true' && steps.corecli.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
+      run: |
+        # An exact compiler from the queue may have replaced the older cache.
+        generation=$(cat .nupp/core-cli/current 2>/dev/null || true)
+        if [ -n "$generation" ] && [ -s ".nupp/core-cli/$generation/source" ] && sh scripts/core-cli current; then
+          exit 0
+        fi
+        stage="$PWD/build/windows-stage-one"
+        mkdir -p "$stage"
+        tar -xf build/windows-stage.tar -C "$stage"
+        (cd "$stage" && sha256sum -c stage.sha256)
+        sh scripts/core-cli install "$stage/runtime.exe" "$stage/compiler.bundle"
+
+        # An installed pair without source metadata can run straight away.
+        # Request the build explicitly and require its actual producer.
+        producer=$(cat "$stage/runtime.exe" "$stage/compiler.bundle" | sha256sum | cut -d ' ' -f 1)
+        NUPP_CORE_SECOND_STAGE=0 bash .github/scripts/with-windows-arm64-rust-tripwires.sh sh scripts/core-cli build
+        built=".nupp/core-cli/$(cat .nupp/core-cli/current)"
+        test -s "$built/source"
+        test "$(cat "$built/builder")" = "core $producer"
+        result=$(cat "$built/runtime.exe" "$built/compiler.bundle" | sha256sum | cut -d ' ' -f 1)
+        printf 'Windows ARM64 stage one pair %s built stage two pair %s\n' "$producer" "$result"
 
     - name: Validate the restored compiler against this checkout
       shell: bash
@@ -309,6 +359,15 @@ runs:
         NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
       run: |
         mkdir -p .nupp-cache/compiler-build
+        # Windows shards use the run's verified second stage exclusively.
+        if [ "$RUNNER_OS-$RUNNER_ARCH" = Windows-ARM64 ] && [ -n "${NUPP_CI_HANDOFF_NAME:-}" ]; then
+          rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
+          generation=$(cat .nupp/core-cli/current)
+          test -s ".nupp/core-cli/$generation/source"
+          sh scripts/core-cli current
+          NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp version
+          exit 0
+        fi
         # Rebootstrap if the restored pair cannot execute on this host.
         if [ -d .nupp/core-cli ] && { [ ! -s .nupp/core-cli/current ] ||
              ! NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp version > /dev/null; }; then
@@ -333,7 +392,7 @@ runs:
         printf '%s\n' "$COMPILER_RECEIPT" > "$temp/compiler-key"
 
     - name: Publish the prepared compiler
-      continue-on-error: true
+      continue-on-error: ${{ inputs.windows-arm64-bootstrap != 'true' }}
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.runtime == 'core'
       uses: actions/upload-artifact@v4
       with:

@@ -1,0 +1,86 @@
+@!internal
+module nupp.workers.progress
+
+--- The latest application report. A percentage is present for a known
+--- positive total, in the same units as the report's completed work.
+export type Report = {
+    phase: string?,
+    completed: number?,
+    total: number?,
+    unit: string?,
+    percentage: number?,
+    observed: number?
+}
+
+export type State = {
+    phase: string?,
+    completed: number?,
+    total: number?,
+    unit: string?,
+    observed: number?
+}
+
+local count: @nosuspend function(number?): boolean = function(value: number?): boolean
+    return value == nil or (type(value) == "number" and value >= 0 and value < math.huge)
+end
+
+--- Updates one retained report. Unspecified fields carry forward within the
+--- same phase. A new phase starts with only what this call supplies.
+export const update: @nosuspend function(
+    State?,
+    string?,
+    number?,
+    number?,
+    string?,
+    number?
+): State = function(
+    previous: State?,
+    phase: string?,
+    completed: number?,
+    total: number?,
+    unit: string?,
+    observed: number?
+): State
+    if (phase ~= nil and type(phase) ~= "string") or (unit ~= nil and type(unit) ~= "string") then
+        error("task progress phase and unit must be strings", 3)
+    end
+    const samePhase = previous ~= nil and (phase == nil or phase == previous.phase)
+    if samePhase then
+        const current = previous as State
+        phase = phase or current.phase
+        completed = completed or current.completed
+        total = total or current.total
+        unit = unit or current.unit
+    end
+    if not count(completed) or not count(total) then
+        error("task progress counts must be finite and nonnegative", 3)
+    end
+    if total ~= nil and completed ~= nil and completed > total then
+        error("task progress total must be at least its completed count", 3)
+    end
+    const state: State = previous or {}
+    state.phase, state.completed, state.total, state.unit = phase, completed, total, unit
+    state.observed = observed
+
+    return state
+end
+
+export function copy(state: State?): Report?
+    if state == nil then
+        return nil
+    end
+    const total, completed = state.total, state.completed
+    local percentage: number? = nil
+    if total ~= nil and total > 0 and completed ~= nil then
+        percentage = 100 * (completed / total)
+    end
+
+    return {
+        phase = state.phase,
+        completed = completed,
+        total = total,
+        unit = state.unit,
+        observed = state.observed,
+        percentage = percentage,
+    }
+end

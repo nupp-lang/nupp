@@ -4,14 +4,21 @@
 # the base commit with the change's test files over the base's, after its
 # compiler is prepared.
 #
-#   scripts/test-strength CASES SECONDS
+#   scripts/test-strength CASES SECONDS [--require-all]
 #
 # CASES lists SUITE/CASE names, one a line, as `scripts/author-checks
 # --list-cases` writes them. SECONDS bounds the whole run: each case gets
 # what is left, and the cases it does not reach are listed. Prints a
-# Markdown table and exits 1 when a case passed on the base.
+# Markdown table and exits 1 when a case passed on the base. Local
+# validation uses --require-all to return 2 for an incomplete run.
 set -eu
-[ "$#" -eq 2 ] || { echo "usage: scripts/test-strength CASES SECONDS" >&2; exit 2; }
+require_all=false
+if [ "$#" -eq 3 ] && [ "$3" = --require-all ]; then
+    require_all=true
+elif [ "$#" -ne 2 ]; then
+    echo "usage: scripts/test-strength CASES SECONDS [--require-all]" >&2
+    exit 2
+fi
 cases=$1
 deadline=$(( $(date +%s) + $2 ))
 passed=0
@@ -38,6 +45,9 @@ while IFS= read -r case; do
         status=$?
         if [ "$status" -eq 142 ]; then
             skipped="$skipped $case"
+        elif "$require_all" && [ "$status" -ne 1 ]; then
+            echo "Could not run $case on the base (exit $status)" >&2
+            exit 2
         else
             rows="$rows
 | \`$case\` | fails on the base: pass |"
@@ -48,6 +58,7 @@ done < "$cases"
 printf '## Test strength\n\n| Case | Result |\n| --- | --- |%s\n' "$rows"
 if [ -n "$skipped" ]; then
     printf '\nNot reached in %s s:%s\n' "$2" "$skipped"
+    if "$require_all"; then exit 2; fi
 fi
 if [ "$passed" -gt 0 ]; then
     printf '\n%d new cases pass on the base. Make each fail there, or mark the line above\n' "$passed"

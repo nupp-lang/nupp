@@ -37,6 +37,8 @@ local scheduler = require("nupp.runtime.scheduler")
 local cancellation = require("nupp.suspension.cancellation")
 local support = require("nupp.workers.internal.support")
 local taskcalls = require("nupp.runtime.taskcalls")
+local inspection = require("nupp.workers.inspection")
+local progress = require("nupp.workers.progress")
 
 -- A dedicated worker runs its entry under this driver.
 @allow("unused-binding")
@@ -55,9 +57,17 @@ local function final(state: string): boolean
     return state == "done" or state == "failed" or state == "cancelled"
 end
 
+local function observeProgress(task: any, captured: number?): nil
+    const latest, sequence = lanes.readProgress(task.id, task.progressSequence or 0, captured)
+    if latest ~= nil then
+        task.report, task.progressSequence = latest, sequence
+    end
+end
+
 -- Takes `task`'s outcome from its ended worker: its results, its failure,
 -- or, asked to stop, the cancellation it was asked with.
 local function finish(task: any): nil
+    observeProgress(task, inspection.now())
     local outcome = lanes.finish(task.id, channels.MESSAGE)
     if task.link ~= nil then
         channels.closeScope(task.link.scope)
@@ -81,6 +91,9 @@ local function finish(task: any): nil
     else
         task.state = "failed"
         task.problem = outcome.failure
+    end
+    if task.times ~= nil then
+        inspection.settle(task.times)
     end
     local scope = task.owner
     scope.registered = scope.registered - 1
@@ -112,6 +125,9 @@ local function refresh(): nil
                 finish(task)
             elseif status == lanes.RUNNING and task.state == "queued" then
                 task.state = "running"
+                if task.times ~= nil then
+                    inspection.start(task.times)
+                end
             end
         end
     end
@@ -144,7 +160,8 @@ local function waitfor(task: any, shielded: boolean): nil
                     task.waiters[#task.waiters + 1] = waiter
                 end,
                 shielded,
-                "worker task"
+                "worker task",
+                task
             )
         end
     end
@@ -166,11 +183,36 @@ function Task.status(self: any): string
     return self.state as string
 end
 
+local function describe(task: any, captured: number?): inspection.TaskSnapshot
+    if not final(task.state) then
+        observeProgress(task, captured)
+    end
+    const view = inspection.snapshot(
+        task,
+        "worker task",
+        task.state,
+        task.requested,
+        task.cancelled and task.cancelled.reason,
+        task.times,
+        captured
+    )
+    view.report = progress.copy(task.report)
+
+    return view
+end
+
+function Task.inspect(self: any): inspection.TaskSnapshot
+    return describe(self, inspection.now())
+end
+
 function Task.cancel(self: any, reason: string?): boolean
     if final(self.state) or self.requested then
         return false
     end
     self.requested = true
+    if self.times ~= nil then
+        inspection.cancel(self.times)
+    end
     self.cancelled = cancellation.create("worker task", reason)
     lanes.cancel(self.id)
     refresh()
@@ -244,7 +286,14 @@ end
 -- Has `task` run on worker `id`, which is live from here.
 local function begin(task: any, id: integer): nil
     task.id = id
+    const observationms = task.owner._observationms
+    if observationms ~= nil then
+        lanes.configureProgress(id, observationms)
+    end
     task.state = lanes.status(id) == lanes.RUNNING and "running" or "queued"
+    if task.state == "running" and task.times ~= nil then
+        inspection.start(task.times)
+    end
     live[#live + 1] = task
     wakes.rearm()
 end
@@ -304,6 +353,9 @@ local function submit(self: any, dedicated: boolean, fn: any, ...: any): any
             channels.closeScope(task.link.scope)
         end
         error(id, 0)
+    end
+    if self._inspectTimes then
+        task.times = inspection.begin(true)
     end
     begin(task, id as integer)
     self.tasks[#self.tasks + 1] = task
@@ -383,6 +435,13 @@ export function openscope(deadline: number?, observer: any): any
         tasks = {},
         deadline = deadline
     }
+    scope._inspect = function(self: any, snapshot: inspection.ScopeSnapshot, parent: integer): nil
+        for _, task in ipairs(self.tasks) do
+            const view = describe(task, snapshot.captured)
+            view.scope = parent
+            snapshot.active[#snapshot.active + 1] = view
+        end
+    end
     -- The VM's scope hands a request to its raw scope's `fork`; here the
     -- request is built and started in one step.
     scope.raw.fork = function(_: any, fn: any, ...: any): any

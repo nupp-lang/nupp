@@ -59,8 +59,13 @@ is keyed by format name.
 | `gzip` | RFC 1952 gzip | `gzip = { level = 0..9 }` | `gzip = { concatenatedmembers = boolean }` |
 | `zlib` | RFC 1950 zlib | `zlib = { level = 0..9 }` | none |
 | `deflate-raw` | RFC 1951 raw DEFLATE | `deflateraw = { level = 0..9 }` | none |
+| `zstd` | RFC 8878 Zstandard | `zstd = { level = 1..9 }` | none |
 
-All three take levels zero through nine. Gzip checks its CRC and size trailers
+Zstandard writes one frame with a content checksum and defaults to level three.
+The reader accepts one frame with a window of at most 8 MiB. It rejects another
+frame as trailing data.
+
+The DEFLATE formats take levels zero through nine. Gzip checks its CRC and size trailers
 and reads concatenated members by default, zlib checks its Adler-32 trailer, and
 raw DEFLATE has no checksum at all. Trailing bytes are rejected in every case.
 

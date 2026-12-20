@@ -33,9 +33,111 @@ function M.test_x64_encoding()
     test.eq(x64.indexed(64, "\x8b", 9, 10, 12, 3, 127), "\x4f\x8b\x4c\xe2\x7f", "mov r9, [r10 + r12*8 + 127]")
     test.eq(x64.registers(32, "\x0f\x58", 9, 10, "\xf2"), "\xf2\x45\x0f\x58\xca", "addsd xmm9, xmm10")
     test.eq(x64.moveImmediate(9, 0x1122334455667788), "\x49\xb9\x88\x77\x66\x55\x44\x33\x22\x11", "movabs r9")
+    test.eq(x64.integerImmediate(9, 0, 256), "\x49\x81\xc1\x00\x01\x00\x00", "add r9, 256")
+    test.eq(x64.integerImmediate(9, 5, -128), "\x49\x83\xe9\x80", "sub r9, -128")
+    test.eq(x64.integerImmediate(9, 7, 0), "\x49\x83\xf9\x00", "cmp r9, 0")
     test.eq(x64.relative32("\xe8", -4), "\xe8\xfc\xff\xff\xff", "call rel32")
     test.eq((pcall(x64.indexed, 64, "\x8b", 9, 10, 4, 0, 0)), false, "RSP is invalid as a SIB index")
     test.eq((pcall(x64.relative32, "\xe8", 0x80000000)), false, "rel32 displacement overflow")
+end
+
+function M.test_x64_sse2_encoding_and_packet_preservation()
+    local x64 = require("nupp.compiler.s0.x64")
+    local entry = require("nupp.compiler.s0.x64entry")
+    local target = require("nupp.compiler.s0.x64target")
+
+    test.eq(x64.loadVector(9, 12, 0), "\xf3\x45\x0f\x6f\x0c\x24", "movdqu xmm9, [r12]")
+    test.eq(x64.loadVector(9, 10, 127, 12), "\xf3\x47\x0f\x6f\x4c\x22\x7f", "movdqu with an extended index")
+    test.eq(x64.zeroVector(9), "\x66\x45\x0f\xef\xc9", "pxor xmm9, xmm9")
+    test.eq(x64.addI64x2(9, 10), "\x66\x45\x0f\xd4\xca", "paddq xmm9, xmm10")
+    test.eq(
+        x64.sumI64x2(11, 9, 15),
+        "\x66\x45\x0f\x70\xf9\x4e\x66\x45\x0f\xd4\xf9\x66\x4d\x0f\x7e\xfb",
+        "shuffle, add and move to r11"
+    )
+
+    local saveLast = "\xf3\x44\x0f\x7f\xbc\x24\x90\0\0\0"
+    local loadLast = "\xf3\x44\x0f\x6f\xbc\x24\x90\0\0\0"
+    test.eq(x64.storeVector(15, 4, 144), saveLast, "save all of xmm15")
+    test.eq(x64.loadVector(15, 4, 144), loadLast, "restore all of xmm15")
+    local windows, sysv = entry.packet(false, 0), entry.packet(true, 0)
+    for register = 6, 15 do
+        local offset = (register - 6) * 16
+        local saved = x64.storeVector(register, target.RSP, offset)
+        local restored = x64.loadVector(register, target.RSP, offset)
+        local saveAt = assert(windows:find(saved, 1, true))
+        test(assert(windows:find(restored, 1, true)) > saveAt)
+        test(sysv:find(saved, 1, true) == nil and sysv:find(restored, 1, true) == nil)
+    end
+end
+
+function M.test_x64_selects_vector_loop_operands()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local x64 = require("nupp.compiler.s0.x64")
+    local f = reader.read(
+        [[
+function %vector(i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64):
+    v2 = vsplat.i64x2 0
+    v3 = vload.i64x2 v0, v1
+    v4 = vbin.i64x2 add v2, v3
+    jump block1(v4)
+block1(v5:v128):
+    v6 = vload.i64x2 v0+16
+    v7 = vbin.i64x2 add v5, v6
+    v8 = vreduce.i64x2 add v7
+    v9 = iconst.i64 0x1122334455667788
+    v10 = iconst.i64 0x12345678
+    v11 = iadd.i64 v8, v10
+    return v11
+}
+]]
+    )[1]
+    for _, sysv in ipairs({false, true}) do
+        local emitted = selector.run(f, sysv)
+        test.eq(#emitted.calls, 0)
+        test(emitted.bytes:find("\x0f\xef", 1, true) ~= nil, "zero")
+        test(emitted.bytes:find("\x0f\x6f", 1, true) ~= nil, "vector load")
+        test(emitted.bytes:find("\x0f\xd4", 1, true) ~= nil, "packed wrapping add")
+        test(emitted.bytes:find("\x0f\x70", 1, true) ~= nil, "horizontal sum")
+        test(emitted.bytes:find("\x88\x77\x66\x55\x44\x33\x22\x11", 1, true) == nil, "unused literal")
+        local immediate = false
+        for register = 0, 15 do
+            test(emitted.bytes:find(x64.moveImmediate(register, 0x12345678), 1, true) == nil, "folded literal")
+            immediate = immediate or emitted.bytes:find(x64.integerImmediate(register, 0, 0x12345678), 1, true) ~= nil
+        end
+        test(immediate, "the scalar add uses its immediate operand")
+    end
+end
+
+function M.test_x64_zero_comparison_uses_arithmetic_flags()
+    local reader = require("nupp.compiler.s0.reader")
+    local selector = require("nupp.compiler.s0.x64select")
+    local x64 = require("nupp.compiler.s0.x64")
+    local source = [[
+function %%count(i64) -> i64 tail {
+block0(v0:i64):
+    v2 = iconst.i64 1
+    v3 = isub v0, v2
+    v1 = iconst.i64 0
+    v4 = icmp %s v3, v1
+    brif v4, block1(), block2()
+block1:
+    return v3
+block2:
+    return v0
+}
+]]
+    for _, predicate in ipairs({"eq", "ne", "slt"}) do
+        local f = reader.read(source:format(predicate))[1]
+        local emitted = selector.run(f, true)
+        local hasCompare = false
+        for reg = 0, 15 do
+            hasCompare = hasCompare or emitted.bytes:find(x64.integerImmediate(reg, 7, 0), 1, true) ~= nil
+        end
+        test.eq(hasCompare, predicate == "slt", "signed comparison needs more than ZF")
+    end
 end
 
 function M.test_x64_scalar_abi()
@@ -155,6 +257,7 @@ local PAYLOAD = 0x0000ffffffffffff
 -- words of the harness's array, as many as the integer in slot `c`. Its
 -- handler graph is the loop a native function summing an array compiles to.
 local WSUM = 250
+local WSUM_ARM64_WORD_LIMIT = 256
 
 local function scratch()
     return scratchdir.make()
@@ -253,9 +356,7 @@ function M.test_generated_programs_agree_with_the_interpreter()
     for _, set in ipairs(GRAPH_STAGE.sets) do
         agree(s, cases.programsOf(set, generated), set.options, set.label)
     end
-    if harness.arm64() then
-        agree(s, generated, {disabled = {vectorize = true}}, "generated programs with vectorization disabled")
-    end
+    agree(s, generated, {disabled = {vectorize = true}}, "generated programs with vectorization disabled")
     local exits = {}
     for _, p in ipairs(generated) do
         for at = 0, #p.code // graphstage.INSTRUCTION_BYTES - 1 do
@@ -959,19 +1060,49 @@ local function operations(g, name)
     return found
 end
 
+local function wrappingSum()
+    for _, w in ipairs(workloads()) do
+        if w.name == "wsum" then
+            return w
+        end
+    end
+    error("missing wrapping sum workload")
+end
+
+function M.test_x64_wrapping_sum_uses_byte_displacements()
+    local s = extended()
+    local g = composed(s, program(wrappingSum()), {machine = graphstage.X86_64, speculate = true})
+    local offsets = {}
+    for _, b in ipairs(g.blocks) do
+        local literals = {}
+        for at, op in ipairs(b.op) do
+            if op == "NativeConstant" then
+                literals[b.dst[at]] = tonumber(b.args[at][1])
+            elseif op == "NativeVLoad" then
+                local offset = assert(literals[b.args[at][2]])
+                test(offset >= -128 and offset <= 127, "each load uses a signed byte displacement")
+                offsets[offset] = true
+            end
+        end
+    end
+    for offset = -128, 112, 16 do
+        test(offsets[offset], "the round loads the vector at byte offset " .. offset)
+    end
+    local target = harness.target(s, "whole")
+    target.machine = graphstage.X86_64
+    test(#graphstage.emit(g, target).bytes > 0, "the selector accepts negative offsets")
+end
+
 --- A loop that sums an array of integers is compiled to a vector loop and
 --- the scalar loop for what is left (the `vectorize` pass), and sums as
 --- the interpreter does whatever the count: none, fewer words than one
 --- round of the vector loop takes, whole rounds, and rounds and a rest.
 function M.test_sums_of_an_array_are_vectorized()
-    if not harness.arm64() then
+    if not harness.supported() then
         return
     end
     local s = extended()
-    local wsum
-    for _, w in ipairs(workloads()) do
-        wsum = w.name == "wsum" and w or wsum
-    end
+    local wsum = wrappingSum()
     local programs, counts = {}, {0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 100, harness.DATA_WORDS}
     for i, count in ipairs(counts) do
         local p = program(wsum)
@@ -997,19 +1128,27 @@ function M.test_sums_of_an_array_are_vectorized()
     local g = composed(s, programs[#programs], {speculate = true})
     test((operations(g, "NativeVLoad") > 0) == not without, "the pass takes the loop unless it is left out")
     if not without then
-        local arm = require("nupp.compiler.s0.arm64")
-        local pair = arm.ldp_q(1, 2, 0, 0) & 0xffc00000
-        local pairs = 0
-        for _, word in ipairs(emit(s, g).words) do
-            pairs = pairs + (word & 0xffc00000 == pair and 1 or 0)
+        local code = emit(s, g)
+        if code.words then
+            local arm = require("nupp.compiler.s0.arm64")
+            local words = code.words
+            test(
+                #words <= WSUM_ARM64_WORD_LIMIT,
+                ("wrapping sum emits %d ARM64 instructions with a limit of %d"):format(#words, WSUM_ARM64_WORD_LIMIT)
+            )
+            local pair = arm.ldp_q(1, 2, 0, 0) & 0xffc00000
+            local pairs = 0
+            for _, word in ipairs(words) do
+                pairs = pairs + (word & 0xffc00000 == pair and 1 or 0)
+            end
+            test(pairs >= 2, "the native loop loads adjacent vectors in pairs")
+        else
+            test(code.bytes:find("\x0f\xd4", 1, true) ~= nil, "the native loop adds packed integers")
         end
-        test(pairs >= 2, "the native loop loads adjacent vectors in pairs")
     end
     g = composed(s, programs[#programs], {speculate = true, disabled = {vectorize = true}})
     test(operations(g, "NativeVLoad") == 0, "left out, the pass leaves the loop scalar")
-    local scalar, report = composed(s, programs[#programs], {speculate = true, machine = graphstage.X86_64})
-    test.eq(report.passes.vectorize, nil, "the pass is skipped for x86-64")
-    test.eq(operations(scalar, "NativeVLoad"), 0, "x86-64 receives the scalar loop")
+
 end
 
 -- `NUPP_PE_DISASSEMBLE=1` writes the `sum` loop (or `NUPP_PE_LOOP`), speculating, as
@@ -1061,25 +1200,29 @@ end
 
 local function measureX64(host)
     local clang, clangVersion = harness.comparisonClang()
-    local s, ws = extended(), workloads()
-    local programs = {}
-    for i, w in ipairs(ws) do
-        programs[i] = program(w)
+    local picked = os.getenv("NUPP_PE_MEASURE_LOOP")
+    local ws, programs = {}, {}
+    for _, w in ipairs(workloads()) do
+        if not picked or picked == w.name then
+            ws[#ws + 1], programs[#programs + 1] = w, program(w)
+        end
     end
+    test(#programs > 0, "NUPP_PE_MEASURE_LOOP does not name a workload")
+    local s = extended()
     test(ROUNDS >= 1 and ROUNDS == math.floor(ROUNDS), "NUPP_PE_ROUNDS must be a positive integer")
     local out = {
         "# x86-64 graph stage measurements\n",
         host .. ", " .. clangVersion .. " with `-O2`.\n",
         "Each pair counts reference ticks around the native entry and exit.",
         "Pairs alternate execution order. All graph outputs agree.",
-        "Both renderers use the same checked graph, with the x86-64 input kept scalar.\n",
+        "Both renderers use the same checked graph.\n",
         "| loop | iterations | mode | pair | first | owned ticks | Clang ticks | owned / Clang |",
         "| --- | ---: | --- | ---: | --- | ---: | ---: | ---: |",
     }
     for _, mode in ipairs({"plain", "speculative"}) do
         local graphs, emitted = {}, {}
         for _, p in ipairs(programs) do
-            local g = assert(composed(s, p, {speculate = mode == "speculative", disabled = {vectorize = true}}))
+            local g = assert(composed(s, p, {speculate = mode == "speculative"}))
             graphs[p], emitted[p] = g, emit(s, g)
         end
 

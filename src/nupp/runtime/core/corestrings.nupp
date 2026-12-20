@@ -26,6 +26,19 @@ const MAXIMUM: uint64 = 0xffffffffffffffffULL
 -- and a third of its bundling, and charging its page to the collector paced
 -- collections by the page.
 export const INLINE_LIMIT: uint64 = 4096ULL
+const READ_SPARE_LIMIT: uint64 = 65536ULL
+
+-- Before open, a descriptor with no handle can request the read pool.
+-- An open descriptor always has a nonzero handle and a real heap address.
+export const READ_BUFFER: uint64 = 1ULL
+
+local function spareOffset(read: boolean): integer
+    if read then
+        return native.fieldOffset<heap.Heap>("readBuilderSpare")
+    end
+
+    return native.fieldOffset<heap.Heap>("builderSpare")
+end
 
 -- A lexical handle roots one managed byte-storage owner. The common descriptor
 -- is authoritative; no backing pointer or byte counts are duplicated here.
@@ -34,8 +47,7 @@ export struct Builder
     handle: uint64
 end
 
--- Explicit close is idempotent; the lexical terminal repeats it on every exit.
-export function release(borrows b: Builder*): nil
+local function releaseToSpare(borrows b: Builder*, read: boolean): nil
     @unsafe do
         if b.handle ~= 0ULL then
             local h = native.pointer(b.heap) as heap.Heap*
@@ -47,12 +59,14 @@ export function release(borrows b: Builder*): nil
             b.handle = 0ULL
             b.heap = 0ULL
             collector.handleRelease(h, index)
-            -- The next builder takes the owner on, emptied, while it is clean
-            -- and small: building a string is mostly short concatenations.
+            -- A pending descriptor read can reuse a larger owner without
+            -- enlarging the pool used for ordinary string construction.
             local d = corestorage.descriptor(owner)
-            if h.builderSpare == 0ULL and d.error == 0ULL and d.cap <= INLINE_LIMIT then
+            local offset = spareOffset(read)
+            local limit = native.chooseWord(read, READ_SPARE_LIMIT, INLINE_LIMIT)
+            if native.load64(h as voidptr, offset) == 0ULL and d.error == 0ULL and d.cap <= limit then
                 storage.reset(d)
-                h.builderSpare = values.TAG_OBJ | owner
+                native.store64(h as voidptr, offset, values.TAG_OBJ | owner)
 
                 return
             end
@@ -63,26 +77,42 @@ export function release(borrows b: Builder*): nil
     end
 end
 
+-- Explicit close is idempotent; the lexical terminal repeats it on every exit.
+export function release(borrows b: Builder*): nil
+    releaseToSpare(b, false)
+end
+
+export function releaseReadBuffer(borrows b: Builder*): nil
+    releaseToSpare(b, true)
+end
+
 export function close(takes b: Builder*): nil
     release(b)
 end
 
--- Releases the owner kept for the next builder, as its heap closes.
-export function dropSpare(h: heap.Heap*): nil
+local function dropSpareAt(h: heap.Heap*, read: boolean): nil
     @unsafe do
-        local owner = h.builderSpare & values.PAYLOAD
-        h.builderSpare = 0ULL
+        local offset = spareOffset(read)
+        local owner = native.load64(h as voidptr, offset) & values.PAYLOAD
+        native.store64(h as voidptr, offset, 0ULL)
         if owner ~= 0ULL then
             storage.release(corestorage.descriptor(owner))
         end
     end
 end
 
+-- Releases the owners kept for the next builders as their heap closes.
+export function dropSpare(h: heap.Heap*): nil
+    dropSpareAt(h, false)
+    dropSpareAt(h, true)
+end
+
 -- The borrowed stack descriptor outlives this lexical guard. Initialize before
 -- deriving source pointers: creating the empty managed owner may collect.
 export function open(h: heap.Heap*, b: Builder*): affine(Builder*, close)
     @unsafe do
-        if b.heap ~= 0ULL or b.handle ~= 0ULL then
+        local read = b.heap == READ_BUFFER
+        if b.handle ~= 0ULL or (b.heap ~= 0ULL and not read) then
             error("core strings: builder is already open")
         end
         -- Counts here are handle slots, not bytes. A reused free slot does
@@ -93,8 +123,9 @@ export function open(h: heap.Heap*, b: Builder*): affine(Builder*, close)
             slots = slots + 1ULL
         end
         heap.wordsreserve(h.handleFree, slots)
-        local owner = h.builderSpare & values.PAYLOAD
-        h.builderSpare = 0ULL
+        local offset = spareOffset(read)
+        local owner = native.load64(h as voidptr, offset) & values.PAYLOAD
+        native.store64(h as voidptr, offset, 0ULL)
         if owner == 0ULL then
             owner = corestorage.newstorage(h, corestorage.UINT8, 0ULL)
         end
@@ -484,12 +515,20 @@ export function appendInteger(h: heap.Heap*, borrows b: Builder*, value: int64):
 end
 
 -- The builder stays rooted through copying, then its handle is released.
-export function finish(h: heap.Heap*, borrows b: Builder*): uint64
+local function finishToSpare(h: heap.Heap*, borrows b: Builder*, read: boolean): uint64
     @unsafe do
         local s = make(h, descriptor(b).base, descriptor(b).len)
-        release(b)
+        releaseToSpare(b, read)
         return s
     end
+end
+
+export function finish(h: heap.Heap*, borrows b: Builder*): uint64
+    return finishToSpare(h, b, false)
+end
+
+export function finishRead(h: heap.Heap*, borrows b: Builder*): uint64
+    return finishToSpare(h, b, true)
 end
 
 -- a .. b as immutable bytes, using the same counted constructor.

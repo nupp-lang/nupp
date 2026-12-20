@@ -13,6 +13,7 @@ local aotTargets = require("nupp.compiler.aot.target")
 local check = require("nupp.compiler.check")
 local fs = require("nupp.compiler.fs")
 local native = require("nupp.compiler.native")
+local projectgraph = require("nupp.tools.build.projectgraph")
 
 local join = fs.join
 
@@ -98,10 +99,11 @@ export type Resource = {
 --- what a rock takes have nothing else in common, and each provider in
 --- `nupp.tools.build.deps` reads its own.
 export type Dependency = {
-    --- "c", "luarocks" or "types".
+    --- "c", "luarocks", "types" or "project".
     kind: string?,
 
     dependencies: {string}?,
+    path: string?,
 
     [string]: any
 }
@@ -483,6 +485,7 @@ local DEPENDENCY_KEYS: {
         "bundle"
     },
     types = {"kind", "format", "source", "path"},
+    project = {"kind", "path"},
 }
 
 -- The generated FFI binding a C dependency asks for by naming a header.
@@ -1132,12 +1135,23 @@ local function validateManifest(config: Config): boolean?, string?
             return nil, "dependencies." .. name .. " must be a table"
         end
         local kind = dep.kind or ""
-        if kind ~= "c" and kind ~= "luarocks" and kind ~= "types" then
-            return nil, "dependencies." .. name .. ".kind must be \"c\", \"luarocks\", or \"types\""
+        if kind ~= "c" and kind ~= "luarocks" and kind ~= "types" and kind ~= "project" then
+            return nil, "dependencies." .. name .. ".kind must be \"c\", \"luarocks\", \"types\", or \"project\""
         end
         valid, err = validateKeys(dep, DEPENDENCY_KEYS[kind], "dependencies." .. name)
         if not valid then
             return nil, err
+        end
+        if kind == "project" then
+            local value: any = dep.path
+            if type(value) ~= "string"
+                or value == ""
+                or (value as string):find("%z")
+                or (value as string):match("^[/\\]")
+                or (value as string):match("^[A-Za-z]:")
+            then
+                return nil, "dependencies." .. name .. ".path must be a relative project directory"
+            end
         end
         if dep.bindings ~= nil then
             if type(dep.bindings) ~= "table" then
@@ -1566,8 +1580,7 @@ end
 --- @param root the project directory, "." by default
 --- @return the manifest, or nil when it could not be read or does not check out
 --- @return why, ready to print
-export function load(root: string?): Config?, string?
-    root = root or "."
+local function read(root: string): (Config?, string?)
     local path = join(root, "nupp.lua")
     local chunk, loadErr = loadfile(path)
     if not chunk then
@@ -1583,6 +1596,37 @@ export function load(root: string?): Config?, string?
     local valid, err = validateManifest(config)
     if not valid then
         return nil, "nupp: " .. tostring(err)
+    end
+
+    return config
+end
+
+local function describeProject(config: Config): (string?, {[string]: string})
+    local paths: {[string]: string} = {}
+    for name, dependency in pairs(config.dependencies or {}) do
+        if dependency.kind == "project" then
+            paths[name] = assert(dependency.path)
+        end
+    end
+
+    return config.name, paths
+end
+
+--- Reads the manifest and resolves its declared project dependencies.
+export function load(root: string?): (Config?, string?, projectgraph.Failure?, projectgraph.Graph<Config>?)
+    local directory = root or "."
+    local config, reason = read(directory)
+    if config == nil then
+        return nil, reason
+    end
+    for _, dependency in pairs(config.dependencies or {}) do
+        if dependency.kind == "project" then
+            local graph, problem = projectgraph.resolve(directory, config, read, describeProject)
+            if problem ~= nil then
+                return nil, projectgraph.format(problem), problem
+            end
+            return config, nil, nil, graph
+        end
     end
 
     return config

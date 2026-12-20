@@ -10,6 +10,7 @@ module nupp.runtime.provider.nativecompression
 
 const contract = require("nupp.compression.contracts")
 const codec = require("nupp.runtime.core.compressioncodec")
+const zstd = require("nupp.runtime.provider.zstd")
 const span = require("nupp.mem.span")
 const storage = require("nupp.runtime.storage")
 
@@ -318,7 +319,7 @@ local record Format is contract.Format
     end
 end
 
-local formats: {[string]: contract.Format} = {}
+local formats: {[string]: contract.Format} = {zstd = zstd.format}
 for name in pairs(contract.formatids) do
     formats[name] = Format(name = name)
 end
