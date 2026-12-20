@@ -69,7 +69,7 @@ scheduling key `id`, and a scope takes it as its one `queue` argument:
 local requests = coroutine.queue(limit = 256)
 
 with scope = coroutine.scope(queue = requests:keyed(request.tenantId)) do
-    scope:fork(input, jobs.process):await()
+    scope:work(input, jobs.process):await()
 end
 ```
 
@@ -111,7 +111,7 @@ fails partway through transferring ownership.
 
 Extend slot lending through shared admission so a parent awaiting children does
 not occupy the capacity those children require. Cover nested scopes, different
-queues, and mixed `spawn`/`fork` trees before promising a deadlock-free API. Do
+queues, and mixed `spawn`/`work` trees before promising a deadlock-free API. Do
 not replace this with an unbounded bypass for descendants.
 
 #### Standard and custom policies
