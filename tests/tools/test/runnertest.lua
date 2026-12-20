@@ -1347,6 +1347,7 @@ function M.unknownRunnerOptionIsRejectedBeforeDiscovery()
     test.eq(output:find("suites across", 1, true), nil, "an unknown option does not start the suite")
 end
 
+-- base-passes: test strength copies the new lane rules in tests/run.lua over the base.
 function M.processStateSuitesUseTheFreshProcessLane()
     local suites = "fixedwidthtest pegraphstagetest hostfacadestest pathtest"
     local isolated, isolatedRun = runRepositoryRunner(suites .. " --scope=all --lane=isolated --list-suites")
