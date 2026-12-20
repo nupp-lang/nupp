@@ -110,6 +110,17 @@ class LocalValidation(unittest.TestCase):
         self.assertEqual(plan["linux"], [])
         self.assertEqual(plan["windows"], [])
 
+    def test_tier_changes_reach_both_native_gates(self):
+        plan = self.plan(self.commit("tests/compiler/pe/petieruptest.lua"))
+        self.assertIn(plan["tierGroup"], ("measurement", "tier-up"))
+        self.assertIn(plan["tierGroup"], plan["jobs"]["surfaces"])
+        for platform in ("linux", "windows"):
+            self.assertTrue(any(leg["kind"] == "gates" for leg in plan[platform]))
+        target = plan["windowsTarget"]
+        self.assertIn(target, ("x86_64-pc-windows-msvc", "aarch64-pc-windows-gnullvm"))
+        self.assertEqual({leg["target"].split("-")[0] for leg in plan["windows"]},
+                         {target.split("-")[0]})
+
     def test_candidate_cannot_replace_the_selection_rules(self):
         candidate = self.commit(
             ".github/scripts/classify-changes.lua",
@@ -136,29 +147,68 @@ class LocalValidation(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 2, result.stderr)
 
-    def test_host_must_finish_the_worker(self):
+    def prepare_host(self):
+        """Stub the repository checks so the actual host interface can run."""
         scripts = self.root / ".github/scripts"
-        for check in ("required-ci", "merge-suite-timings", "trunk-compiler-keys",
-                      "restore-pr-compiler", "restore-queue-artifact", "lens-gate"):
-            (scripts / f"test-{check}.py").touch()
+        for check in ("required-ci.sh", "merge-suite-timings.sh", "trunk-compiler-keys.sh",
+                      "restore-pr-compiler.py", "restore-queue-artifact.sh", "lens-gate.lua"):
+            (scripts / f"test-{check}").touch()
         (scripts / "validate-ci-coverage.lua").touch()
         tools = self.root / "scripts"
         tools.mkdir()
         author = tools / "author-checks"
         author.write_text("#!/bin/sh\nexit 0\n")
         author.chmod(0o755)
-        host = tools / "nupp-validation-host"
+        self.env["PATH"] = str(tools) + os.pathsep + self.env["PATH"]
+        return tools / "nupp-validation-host"
+
+    def test_windows_worker_runs_the_win64_cases(self):
+        host = self.prepare_host()
+        # Record child arguments outside the tracked files. The worker verifies
+        # both commits and the clean Git tree even in this fixture.
+        def install(name, command):
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_text("#!/bin/sh\n" + command + "\n")
+            path.chmod(0o755)
+
+        install("scripts/nupp-validation-host", r'''case "$1" in
+    *-pc-windows-*) export MOCK_TARGET="$1"; bash ;;
+    *) cat >/dev/null; echo "validated $1 $3" ;;
+esac''')
+        install("scripts/stage0-runtime", 'echo "$MOCK_TARGET"')
+        install("scripts/cygpath", 'echo "$2"')
+        install("scripts/toolchain", 'echo "/unused"')
+        install("scripts/core-bridge", 'echo "bridge $*" >> "$CALLS"; echo "/bridge"')
+        install("scripts/native-libraries", 'echo "/ffi"')
+        install("bin/nupp", 'echo "$*" >> "$CALLS"')
+        for name in ("scripts/core-cli", ".github/scripts/run-suite-shard.sh",
+                     ".github/scripts/test-gpu-conformance-windows.sh", "scripts/setup-win64"):
+            install(name, ":")
+        candidate = self.commit(".ci-corpus/teal/tl.lua", "tests/compiler/pe/petieruptest.lua")
+        calls = self.root / ".git" / "calls"
+        self.env.update(CALLS=str(calls), NUPP_LOCAL_WIN64_SETUP=str(host.parent / "setup-win64"))
+        result = subprocess.run([VALIDATE, self.base, candidate], cwd=self.root,
+                                env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        commands = calls.read_text()
+        self.assertEqual(commands.count("--case=petieruptest/"), 2)
+        self.assertEqual("--win64-contracts" in commands,
+                         self.plan(candidate)["windowsTarget"].startswith("aarch64"))
+
+    def test_host_must_finish_the_worker(self):
+        host = self.prepare_host()
         host.write_text("#!/bin/sh\nbash -n || exit 1\nexit 0\n")
         host.chmod(0o755)
         candidate = self.commit("src/nupp/compiler/vm/nativeunit.nupp")
-        self.env["PATH"] = str(tools) + os.pathsep + self.env["PATH"]
         result = subprocess.run(
             [VALIDATE, self.base, candidate], cwd=self.root, env=self.env,
             text=True, capture_output=True,
         )
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("Validation incomplete on x86_64-unknown-linux-gnu (host exit 0)", result.stderr)
-        self.assertIn("Validation incomplete on x86_64-pc-windows-msvc (host exit 0)", result.stderr)
+        target = self.plan(candidate)["windowsTarget"]
+        self.assertIn(f"Validation incomplete on {target} (host exit 0)", result.stderr)
 
 
 if __name__ == "__main__":

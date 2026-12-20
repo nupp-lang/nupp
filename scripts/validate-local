@@ -9,7 +9,9 @@
 # host provides jq, the target toolchain and the workflow's pinned Node,
 # Teal corpus and GPU driver where required. NUPP_LOCAL_HISTORY can name
 # the platform's suite timings. Keep caches outside the checkout and use
-# a stable checkout path so retained compiler pieces can match.
+# a stable checkout path so retained compiler pieces can match. Windows
+# ARM64 hosts provide NUPP_LOCAL_WIN64_SETUP, a shell fragment selecting
+# their MSVC x64 SDK only inside the Win64 tier test subprocess.
 #
 # This pilot covers ordinary merge groups. Keep GitHub responsible for
 # landing until every required platform has matching validation evidence.
@@ -48,9 +50,14 @@ assert(#paths > 0)
 local selected = classifier.withMacosSmoke(classifier.classify(paths), false)
 print(classifier.encode(selected))
 print(table.concat(selected.proofs, " "))
+-- The combined measurement group on earlier trunks includes tier-up.
+local tier = classifier.classify({"tests/compiler/pe/petieruptest.lua"})
+assert(tier.surfaces["tier-up"] or tier.surfaces.measurement)
+print(tier.surfaces["tier-up"] and "tier-up" or "measurement")
 LUA
 selection=$(head -1 "$work/selection")
 proofs=$(sed -n '2p' "$work/selection")
+tier=$(sed -n '3p' "$work/selection")
 fast=$(jq -er '."fast-checks"|tostring' <<< "$selection")
 SELECTED_FAST_CHECKS="$fast" luajit - "$work" "$selection" <<'LUA' > "$work/legs"
 local composer = dofile(arg[1] .. "/composer.lua")
@@ -65,21 +72,38 @@ for _, platform in ipairs(composer.platforms) do
     end
 end
 LUA
-jq -es --argjson jobs "$selection" --arg proofs "$proofs" '
+jq -es --arg tier "$tier" --argjson jobs "$selection" --arg proofs "$proofs" '
     add |
+    if (keys == ["linux", "windows-arm64"]) then
+        {linux, windows: .["windows-arm64"], windowsTarget:"aarch64-pc-windows-gnullvm"}
+    elif (keys == ["linux", "windows"]) then . + {windowsTarget:"x86_64-pc-windows-msvc"}
+    else error("unknown validation platform") end |
+    (.windowsTarget | split("-")[0]) as $arch |
     if (.linux|length) == 0 or (.windows|length) == 0 or $jobs["macos-integration"] or
+       any(.windows[]; (.target | split("-")[0]) != $arch) or
        any($jobs|del(.surfaces)[]; type != "boolean") or
        any(.linux[],.windows[]; (.kind != "lane" and .kind != "native-core" and .kind != "gates")) or
        ($jobs|del(.surfaces)|keys) != ["docs-site","fast-checks","fixpoint","gpu-linux","gpu-windows",
                                      "linux-integration","macos-integration","macos-smoke","proofs","windows-integration"]
     then error("unsupported validation matrix") else . end |
-    {jobs:$jobs, proofs:$proofs, linux:(if $jobs["linux-integration"] then .linux else [] end),
+    {jobs:$jobs, proofs:$proofs, windowsTarget, tierGroup:$tier, linux:(if $jobs["linux-integration"] then .linux else [] end),
      windows:(if $jobs["windows-integration"] then .windows else [] end)}' "$work/legs" > "$work/plan"
 if $plan; then cat "$work/plan"; exit; fi
 [[ $(git rev-parse HEAD) == "$candidate" && -z $(git status --porcelain) ]] || unavailable "expected a clean candidate"
 git diff --check "$base" "$candidate"
 for check in required-ci merge-suite-timings trunk-compiler-keys restore-pr-compiler restore-queue-artifact lens-gate; do
-    python3 ".github/scripts/test-$check.py"
+    script=".github/scripts/test-$check"
+    found=false
+    for interpreter in sh lua py; do
+        [[ -f $script.$interpreter ]] || continue
+        found=true
+        case "$interpreter" in
+            sh) bash "$script.sh" ;;
+            lua) luajit "$script.lua" ;;
+            py) python3 "$script.py" ;;
+        esac
+    done
+    $found || unavailable "missing $script"
 done
 if [[ -f .github/scripts/test-validate-local.py ]]; then
     python3 -B .github/scripts/test-validate-local.py
@@ -102,10 +126,32 @@ fi
 selected() { jq -e --arg name "$1" '.jobs[$name] == true' "$planfile" >/dev/null; }
 surface() { jq -e --arg name "$1" '.jobs.surfaces | index($name) != null' "$planfile" >/dev/null; }
 
+# The Windows ARM64 compiler also checks Win64 execution. Keep its SDK
+# and target out of subsequent native ARM64 suites.
+win64_tier() (
+    local bridge ffi
+    if [[ $1 == aarch64-pc-windows-gnullvm ]]; then
+        [[ -r ${NUPP_LOCAL_WIN64_SETUP:-} ]] || { echo "missing Win64 SDK setup" >&2; exit 2; }
+        source "$NUPP_LOCAL_WIN64_SETUP"
+        export NUPP_NATIVE_TARGET=x86_64-pc-windows-msvc
+        bridge=$(sh scripts/core-bridge --win64-contracts)
+        ffi=$(NUPP_CC=cl sh scripts/native-libraries libffi)
+        NUPP_TEST_WIN64_LIBFFI=$(cygpath -m "$ffi/lib/libnuppffi.dll")
+        export NUPP_TEST_WIN64_LIBFFI
+    else
+        bridge=$(sh scripts/core-bridge)
+    fi
+    NUPP_CORE_BRIDGE=$(cygpath -m "$bridge/nupp-core.exe")
+    export NUPP_CORE_BRIDGE
+    ./bin/nupp test --jobs=1 --fresh \
+        --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
+        --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
+)
+
 # A single checkout uses the same immutable timing history for every shard.
 # Without one, the sharder uses its deterministic no-history deal throughout.
 matrix() {
-    local platform=$1 kind shards batch workers args
+    local group platform=$1 kind shards batch workers args
     export TIMINGS="$tmp/history.json"
     if [[ -s ${NUPP_LOCAL_HISTORY:-} ]]; then cp "$NUPP_LOCAL_HISTORY" "$TIMINGS"; fi
     # Collapse complete shard sets only. Keep the order of the first shard
@@ -139,15 +185,14 @@ matrix() {
                 fi
                 NUPP_XMLTS="$xml" NUPP_LUA_CORPUS="$root/.ci-corpus/teal/tl.lua" NUPP_COMPILER_ROOT="$root" \
                     ./bin/nupp test --fresh --scope=all --jobs=1 --group=external-corpus
-                if surface measurement; then
-                    if [[ $platform == linux ]]; then
-                        ./bin/nupp test --fresh --scope=all --jobs=1 --group=measurement
-                    else
-                        bridge=$(sh scripts/core-bridge)
-                        NUPP_CORE_BRIDGE="$(cygpath -m "$bridge/nupp-core.exe")" ./bin/nupp test --jobs=1 --fresh \
-                            --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
-                            --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
-                    fi
+                if [[ $platform == linux ]]; then
+                    for group in measurement tier-up; do
+                        if surface "$group"; then
+                            ./bin/nupp test --fresh --scope=all --jobs=1 --group="$group"
+                        fi
+                    done
+                elif jq -e '.tierGroup as $g | .jobs.surfaces | index($g) != null' "$planfile" >/dev/null; then
+                    win64_tier "$target"
                 fi
                 ;;
             lane|native-core)
@@ -184,7 +229,7 @@ worker() {
     git merge-base --is-ancestor "$base" "$candidate" || exit 2
     git diff --exit-code HEAD
     # A fixed checkout can use the selected LuaRocks for all CLI calls.
-    if [[ "$target" == x86_64-pc-windows-msvc ]]; then
+    if [[ "$target" == *-pc-windows-* ]]; then
         prefix=$(scripts/toolchain --prefix)
         if [[ -f "$prefix/luarocks/.complete" && -s "$prefix/luarocks/.executable" ]]; then
             NUPP_LUAROCKS=$(cat "$prefix/luarocks/.executable")
@@ -200,7 +245,7 @@ worker() {
     fi
     case "$target" in
         x86_64-unknown-linux-gnu) backend ;;
-        x86_64-pc-windows-msvc)
+        x86_64-pc-windows-msvc|aarch64-pc-windows-gnullvm)
             if selected gpu-windows; then .github/scripts/test-gpu-conformance-windows.sh; fi
             if selected windows-integration; then matrix windows; fi
             ;;
@@ -250,7 +295,7 @@ if selected linux-integration || selected fast-checks || selected docs-site || s
     targets+=(aarch64-unknown-linux-gnu)
 fi
 if selected linux-integration; then targets+=(x86_64-unknown-linux-gnu); fi
-if selected windows-integration || selected gpu-windows; then targets+=(x86_64-pc-windows-msvc); fi
+if selected windows-integration || selected gpu-windows; then targets+=("$(jq -er .windowsTarget "$planfile")"); fi
 if selected macos-smoke; then targets+=(aarch64-apple-darwin); fi
 # With Bash 3, expanding an empty array under nounset fails.
 if (( ${#targets[@]} == 0 )); then exit 0; fi
@@ -260,7 +305,7 @@ for target in "${targets[@]}"; do
     {
         echo 'set -eu; tmp=$(mktemp -d); planfile=$tmp/plan'
         echo "trap 'rm -rf \"\$tmp\"' EXIT"
-        declare -f selected surface matrix backend worker
+        declare -f selected surface win64_tier matrix backend worker
         printf "cat > \"\$planfile\" <<'PLAN'\n"
         cat "$planfile"
         echo PLAN
