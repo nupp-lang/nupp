@@ -712,6 +712,29 @@ function M.avoozlMetadataDoesNotBuildTheCompiler()
     test(jobsFor(metadata, ".github/workflows/compiler.yml").fixpoint)
 end
 
+function M.localValidationChecksTheDriverWithoutBuildingTheCompiler()
+    local policy = dofile("scripts/test-selection.lua")
+    for _, path in ipairs({"scripts/validate-local", ".github/scripts/test-validate-local.mjs"}) do
+        local selection = classifier().classify({path})
+        test(selection.surfaces["local-validation"])
+        test(next(selection.jobs) == nil)
+        local focused = policy.select({path})
+        test(focused.validator and not focused.all and not focused.fixpoint)
+        for _, other in ipairs({
+            "scripts/local-bootstrap-fixpoint",
+            "scripts/validate-local-backup",
+            ".github/scripts/test-validate-local.sh",
+            ".github/workflows/compiler.yml",
+            "src/nupp/compiler/check/callexpr.nupp",
+        }) do
+            local together = policy.select({path, other})
+            test(together.validator and together.all and together.fixpoint, other)
+            local jobs = jobsFor(path, other)
+            test(jobs.fixpoint and jobs["linux-integration"] and jobs["windows-integration"], other)
+        end
+    end
+end
+
 function M.theScheduledCacheVerifierDoesNotBuildTheCompiler()
     local workflow = ".github/workflows/compile-cache-verify.yml"
     local selection = classifier().classify({workflow})

@@ -96,6 +96,18 @@ function M.select(paths, suites)
     end
     local selection = classifier.classify(paths)
     local surfaces = selection.surfaces
+    if surfaces["local-validation"] then
+        local rest = {}
+        for _, path in ipairs(paths) do
+            if not classifier.surfacesOf(path)["local-validation"] then
+                rest[#rest + 1] = path
+            end
+        end
+        local result = M.select(rest, suites)
+        result.validator = true
+
+        return result
+    end
     local prose = true
     for _, path in ipairs(paths) do
         prose = prose and (path:match("%.md$") ~= nil or path:match("%.css$") ~= nil)
@@ -158,6 +170,9 @@ if arg and arg[0] and arg[0]:match("test%-selection%.lua$") then
     end
     file:close()
     local result = M.select(paths)
+    if result.validator then
+        print("local-validation")
+    end
     if result.all then
         print("all")
     end
