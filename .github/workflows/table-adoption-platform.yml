@@ -21,9 +21,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: windows-arm64
-            runner: windows-11-arm
-            target: aarch64-pc-windows-gnullvm
+          - platform: windows-x64
+            runner: windows-2022
+            target: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v5
         with:
