@@ -233,8 +233,7 @@ export const value = model.value
     )
 end
 
--- base-passes: checks the repository manifest against the native core seed if it adopts
--- workspace features.
+-- base-passes: The bootstrap manifest uses no workspace keys yet.
 function M.pinnedCoreCanReadTheBootstrapManifest()
     local config = assert(loadfile(paths.root .. "/nupp.lua"))()
     local tests = config.test or {}
