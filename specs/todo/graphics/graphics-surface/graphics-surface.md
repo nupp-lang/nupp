@@ -68,7 +68,7 @@ The Tecs migration needs the device track before GG-7.
 - [ ] `graphics-transport-viability` Measure viability of native graphics command transport (**PHASE**)
   - [ ] `graphics-transport-prototypes` Build the direct candidate and the browser decoder (**PARALLEL**)
     - [ ] `graphics-native-measurement` Build the direct candidate and measure both
-      - [ ] `graphics-direct-prototype` Build the checked direct-call prototype
+      - [x] `graphics-direct-prototype` Build the checked direct-call prototype
         - Each encoder and pass method of the prototype is a checked `cdef` call to wgpu-native with its generation check written in Nupp, and the prototype adds no C shim.
         - It replays both fixtures on the same offscreen target, and its readback hash equals the packet replayer's for each fixture.
         - A test shows it refuses a stale handle.
