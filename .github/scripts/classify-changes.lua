@@ -140,6 +140,7 @@ local rules = {
         {
             ["src/nupp/runtime/provider/wgpu.nupp"] = true,
             ["src/nupp/runtime/provider/wgpumemory.nupp"] = true,
+            ["src/nupp/runtime/provider/wgpurender.nupp"] = true,
             ["src/nupp/runtime/provider/gpudevice.nupp"] = true,
             ["src/nupp/runtime/provider/gpucosts.nupp"] = true
         }
@@ -201,6 +202,7 @@ local rules = {
         {
             ["src/nupp/runtime/provider/wgpu.nupp"] = true,
             ["src/nupp/runtime/provider/wgpumemory.nupp"] = true,
+            ["src/nupp/runtime/provider/wgpurender.nupp"] = true,
             ["src/nupp/runtime/provider/gpudevice.nupp"] = true,
             ["src/nupp/runtime/provider/gpucosts.nupp"] = true
         }

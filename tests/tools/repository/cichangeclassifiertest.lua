@@ -364,6 +364,7 @@ function M.prebuiltGpuProviderSelectsBothAdapters()
         "scripts/wgpu-native.pins.json",
         "src/nupp/runtime/provider/wgpu.nupp",
         "src/nupp/runtime/provider/wgpumemory.nupp",
+        "src/nupp/runtime/provider/wgpurender.nupp",
         "src/nupp/runtime/provider/gpudevice.nupp",
         "src/nupp/runtime/provider/gpucosts.nupp",
         "tests/stdlib/io/gpu/gpudevicetest.lua",
