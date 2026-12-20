@@ -14,11 +14,16 @@ esac
 generation=$(cat .nupp/core-cli/current)
 [[ $generation =~ ^[0-9a-f]{64}$ ]] || exit 1
 [[ ! -L .nupp/core-cli/chunks && ! -L .nupp/core-cli/chunks/$generation ]] || exit 0
-if ! NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp test --scope=all --lane=shared --list-suites >/dev/null; then
+status=0
+NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp test --scope=all --lane=shared --list-suites >/dev/null || status=$?
+if [[ $(cat .nupp/core-cli/current) != "$generation" ]]; then
+    echo 'Discovery changed the compiler generation.' >&2
+    exit 1
+fi
+if (( status != 0 )); then
     echo 'Could not prime discovery. Workers will compile their own runner.' >&2
     exit 0
 fi
-[[ $(cat .nupp/core-cli/current) == "$generation" ]] || exit 1
 
 cd .nupp
 dir=core-cli/chunks/$generation

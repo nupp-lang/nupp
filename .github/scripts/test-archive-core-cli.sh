@@ -24,7 +24,9 @@ printf 'nupp-core-chunk 0000000000000000 4\n' > "$d/nupp.lua.chunk"
 cp "$d/nupp.lua.chunk" "$d/tests_groups.lua.chunk"
 cp "$d/nupp.lua.chunk" "$d/text-0000000000000000.chunk"
 case ${SCENARIO:-} in
-  moved) printf '%064d\n' 2 > .nupp/core-cli/current ;;
+  moved|moved-failed)
+    printf '%064d\n' 2 > .nupp/core-cli/current
+    [[ $SCENARIO == moved ]] ;;
   failed) exit 1 ;;
   malformed) echo invalid > "$d/text-0000000000000000.chunk" ;;
   ambiguous) printf 'nupp-core-chunk 1111111111111111 4\n' > "$d/text-1111111111111111.chunk" ;;
@@ -54,7 +56,11 @@ for mode in malformed ambiguous; do
   SCENARIO=$mode check build-macos
   if grep -q 'chunks/' contents; then exit 1; fi
 done
-if SCENARIO=moved GITHUB_JOB=build-linux bash "$archive" "$dir/compiler.tar"; then
-  echo 'Published a changed compiler' >&2
-  exit 1
-fi
+for mode in moved moved-failed; do
+  echo "$generation" > "$cli/current"
+  if SCENARIO=$mode GITHUB_JOB=build-linux bash "$archive" "$dir/compiler.tar" 2>warning; then
+    echo "Published a changed compiler ($mode)" >&2
+    exit 1
+  fi
+  grep -q "Discovery changed the compiler generation" warning
+done
