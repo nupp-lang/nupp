@@ -678,6 +678,9 @@ export struct Heap
     --- handle that roots it, or 0.
     builderSpare: uint64
 
+    --- A separate, bounded builder backing for descriptor reads that make no progress.
+    readBuilderSpare: uint64
+
     --- 1 once the core has made a table here (`coretables`): its tables are
     --- the core's, which compare string keys by content (objecttable).
     coreTables: uint64
@@ -1146,6 +1149,7 @@ export function create(borrows a: arena.Arena*): Heap* borrows (a)
         h.pending = zeroWords(a)
         h.pendinghead = 0ULL
         h.builderSpare = 0ULL
+        h.readBuilderSpare = 0ULL
         h.coreTables = 0ULL
         h.incremental = 0ULL
         h.storageviews = 0ULL

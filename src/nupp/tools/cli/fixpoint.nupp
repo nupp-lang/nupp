@@ -221,4 +221,5 @@ function Fixpoint.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Fixpoint}
+@allow("private-export-type")
+export const commandType = Fixpoint

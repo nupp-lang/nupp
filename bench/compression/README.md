@@ -52,6 +52,28 @@ Findings:
   case to optimize first.
 - Retained memory is 0 after every workload.
 
+### Portable decoder comparison
+
+    nupp run bench/compression/throughput.nupp gzip 1 compare
+
+Comparison mode checks both providers against the original bytes before
+timing the same internally chunked provider steps. The native encoder
+supplies the input for both. The sample uses 256-byte and 64 KiB values,
+with 1460-byte input and output spans for the chunked 64 KiB rows.
+
+One gzip trial on macOS arm64 (Apple M5 Pro) gave these 64 KiB results.
+
+| Input | Spans | Native ms/op | Portable ms/op |
+|---|---|---:|---:|
+| Compressible | Whole | 0.33 | 220.05 |
+| Compressible | 1460 B | 2.33 | 140.53 |
+| Incompressible | Whole | 0.15 | 153.23 |
+| Incompressible | 1460 B | 0.62 | 225.19 |
+
+The native provider stays selected for production. The portable decoder
+implements these formats for target evaluation. [DEFLATE](https://www.rfc-editor.org/rfc/rfc1951),
+[zlib](https://www.rfc-editor.org/rfc/rfc1950), and [gzip](https://www.rfc-editor.org/rfc/rfc1952).
+
 ## Package closure, offline build and notices
 
     bench/compression/closure.sh [OUTPUT_DIRECTORY]

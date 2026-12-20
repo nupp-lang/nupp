@@ -949,14 +949,14 @@ if options.inventory then
     end
     -- A row whose selection is gone goes with it.
     for id, row in pairs(merged) do
-        local kind, name, mode = id:match("^(%a+):([^:]+):?(%a*)$")
+        local kind, name = id:match("^(%a+):([^:]+)")
         if name ~= "harness" and BY_NAME[kind == "unit" and "unit:" .. tostring(name) or tostring(name)] == nil then
             merged[id] = nil
         end
     end
     -- A whole run decides the harness rows too; a part or a named run only
     -- adds to them.
-    if #options.names == 0 and options.parts == 1 then
+    if #options.names == 0 and not PARTIAL then
         merged["guest:harness"], merged["unit:harness"] = nil, nil
     end
     for id, row in pairs(rows) do
@@ -1046,7 +1046,7 @@ end
 if options.ci and #options.names == 0 then
     for _, id in ipairs(sortedIds(baseline)) do
         local row = baseline[id] as Row
-        local kind, name = id:match("^(%a+):([^:]+)")
+        local kind, name, mode = id:match("^(%a+):([^:]+):?(%a*)$")
         local selection = name ~= nil and BY_NAME[kind == "unit" and "unit:" .. tostring(name) or tostring(name)]
         local inPart = true
         if selection and PARTIAL then

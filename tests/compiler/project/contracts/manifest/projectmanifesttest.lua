@@ -2,6 +2,7 @@ local fixture = require("helpers.projectfixture")
 local testAssert = fixture.testAssert
 local libraries = require("nupp.compiler.project.libraries")
 local fs = require("nupp.compiler.fs")
+local paths = require("helpers.paths")
 local project = fixture.project
 local process = fixture.process
 local write = fixture.write
@@ -13,6 +14,258 @@ local hostSystem = require("helpers.projectfixture").hostSystem
 local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
 
 local M = {}
+
+local function writeWorkspaceFile(path, content)
+    local file = assert(io.open(path, "wb"))
+    assert(file:write(content))
+    assert(file:close())
+end
+
+local function withProjects(manifests, body)
+    local directory = assert(os.mktempdir("nupp-project-graph-"))
+    local root = directory:tostring()
+    local ok, problem = pcall(function()
+        for name, content in pairs(manifests) do
+            local path = fs.join(root, name)
+            assert(os.mkdir(path))
+            writeWorkspaceFile(fs.join(path, "nupp.lua"), content)
+        end
+        body(root)
+    end)
+    directory:close()
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+function M.projectDependenciesResolveOnceInDependencyOrder()
+    withProjects(
+        {
+            a = [[return {name = "a", dependencies = {
+                b = {kind = "project", path = "../b"},
+                other = {kind = "project", path = "../other"},
+            }}]],
+            b = [[return {name = "b", dependencies = {c = {kind = "project", path = "../c"}}}]],
+            c = [[return {name = "c"}]],
+            other = [[return {name = "other", dependencies = {c = {kind = "project", path = "./../c"}}}]],
+        },
+        function(root)
+            local config, reason, problem, graph = project.loadManifest(fs.join(root, "a"))
+            assert(config, reason)
+            testAssert.eq(problem, nil)
+            testAssert.eq(#graph.order, 4)
+            for index, name in ipairs({"c", "b", "other", "a"}) do
+                testAssert.eq(graph.order[index].config.name, name)
+            end
+            testAssert.eq(config.dependencies.c, nil)
+            testAssert.eq(graph.order[4].dependencies.b, fs.canonical(fs.join(root, "b")))
+            testAssert.eq(graph.order[2].dependencies.c, fs.canonical(fs.join(root, "c")))
+            testAssert.eq(graph.order[3].dependencies.c, graph.order[2].dependencies.c)
+            local alone, why, diagnostic, closure = project.loadManifest(fs.join(root, "c"))
+            assert(alone, why)
+            testAssert.eq(diagnostic, nil)
+            testAssert.eq(closure, nil)
+        end
+    )
+end
+
+function M.projectDependencyErrorsNameTheDeclaringManifest()
+    local missing = [[return {name = "a", dependencies = {b = {kind = "project", path = "../b"}}}]]
+    local cyclic = [[return {name = "b", dependencies = {a = {kind = "project", path = "../a"}}}]]
+    local self = [[return {name = "a", dependencies = {a = {kind = "project", path = "."}}}]]
+    local cases = {
+        {manifests = {a = missing}, code = "NUPP0007", text = "which has no nupp.lua"},
+        {
+            manifests = {a = missing, b = [[return {notAManifestKey = true}]]},
+            code = "NUPP0007",
+            text = "whose manifest cannot be used",
+            note = "notAManifestKey"
+        },
+        {manifests = {a = missing, b = cyclic}, code = "NUPP0008", text = "a -> b -> a", file = "../b/nupp.lua"},
+        {manifests = {a = self}, code = "NUPP0008", text = "depends on itself through dependencies.a"},
+    }
+    for _, case in ipairs(cases) do
+        withProjects(case.manifests, function(root)
+            root = fs.join(root, "a")
+            local config, reason, problem = project.loadManifest(root)
+            testAssert.eq(config, nil)
+            testAssert.eq(problem.code, case.code)
+            testAssert.eq(problem.filename, case.file or "nupp.lua")
+            assert(problem.msg:find(case.text, 1, true), reason)
+            if case.note then
+                assert(problem.notes[1]:find(case.note, 1, true), reason)
+            end
+            local diagnostics = {}
+            testAssert.eq(project.check(root, {diagnostics = diagnostics}), 1)
+            testAssert.eq(diagnostics[1].code, case.code)
+            testAssert.eq(diagnostics[1].filename, problem.filename)
+        end)
+    end
+end
+
+function M.workspaceChecksReuseDependencyInterfaces()
+    withProjects(
+        {
+            a = [[return {name = "a", include = {"src"}, dependencies = {b = {kind = "project", path = "../b"}}}]],
+            b = [[return {name = "b", include = {"src"}, dependencies = {c = {kind = "project", path = "../c"}}}]],
+            c = [[return {name = "c", include = {"src"}}]],
+        },
+        function(root)
+            local a, b, c = fs.join(root, "a"), fs.join(root, "b"), fs.join(root, "c")
+            for _, directory in ipairs({a, b, c}) do
+                assert(os.mkdir(fs.join(directory, "src")))
+            end
+            writeWorkspaceFile(
+                fs.join(a, "src/a.nupp"),
+                [[
+module a
+local b = require("b")
+export function value(): integer
+    return b.value()
+end
+]]
+            )
+            writeWorkspaceFile(
+                fs.join(b, "src/b.nupp"),
+                [[
+module b
+local c = require("c")
+export function value(): integer
+    return c.value()
+end
+]]
+            )
+            local source = fs.join(c, "src/c.nupp")
+
+            local function revise(value, other)
+                writeWorkspaceFile(
+                    source,
+                    (
+                        [[
+module c
+local function private(): integer
+    return %d
+end
+export function value(): integer
+    return private()
+end
+%s
+]]
+                    ):format(value, other or "")
+                )
+            end
+
+            local function checked(compiled, reused)
+                local diagnostics, produced = {}, {}
+                local status = project.check(a, {diagnostics = diagnostics, produced = produced})
+                testAssert.eq(status, 0, diagnostics[1] and diagnostics[1].msg)
+                testAssert.eq(produced.timing.compiledModules, compiled)
+                testAssert.eq(produced.timing.reusedModules, reused)
+            end
+
+            revise(21)
+            checked(3, 0)
+            assert(fs.exists(fs.join(b, "build/cache/interfaces.buf")))
+            assert(fs.exists(fs.join(c, "build/cache/interfaces.buf")))
+            checked(0, 3)
+            revise(42)
+            checked(1, 2)
+            revise(42, "export function other(): integer return 1 end")
+            checked(2, 1)
+        end
+    )
+end
+
+function M.workspaceImportsRequireADirectProjectDependency()
+    withProjects(
+        {
+            a = [[return {name = "app", include = {"src"}, dependencies = {b = {kind = "project", path = "../b"}}}]],
+            b = [[return {name = "bridge", include = {"src"}, dependencies = {c = {kind = "project", path = "../c"}}}]],
+            c = [[return {name = "model", include = {"src"}}]],
+        },
+        function(root)
+            local a, b, c = fs.join(root, "a"), fs.join(root, "b"), fs.join(root, "c")
+            for _, directory in ipairs({a, b, c}) do
+                assert(os.mkdir(fs.join(directory, "src")))
+            end
+            writeWorkspaceFile(
+                fs.join(a, "src/a.nupp"),
+                [[
+module a
+local model = require("c")
+export const value = model.value
+]]
+            )
+            writeWorkspaceFile(
+                fs.join(b, "src/b.nupp"),
+                [[
+module b
+local model = require("c")
+export const value = model.value
+]]
+            )
+            writeWorkspaceFile(fs.join(c, "src/c.nupp"), "module c\nexport const value = 1\n")
+
+            local diagnostics = {}
+            testAssert.eq(project.check(a, {diagnostics = diagnostics}), 1)
+            local refusal = assert(diagnostics[1])
+            testAssert.eq(refusal.code, "NUPP2103")
+            assert(refusal.msg:find('project "model"', 1, true), refusal.msg)
+            assert(refusal.notes[1]:find("app reaches model", 1, true), refusal.notes[1])
+            local presented = require("nupp.tools.cli.report").diagnosticValues(diagnostics)
+            local edit = presented[1].fixes[1].edits[1]
+            local manifest = fs.join(a, "nupp.lua")
+            testAssert.eq(fs.canonical(edit.file), fs.canonical(manifest))
+            local before = assert(fs.readFile(manifest))
+            local offset = edit.range.start.offset
+            testAssert.eq(offset, edit.range["end"].offset)
+            writeWorkspaceFile(manifest, before:sub(1, offset - 1) .. edit.newText .. before:sub(offset))
+            testAssert.eq(project.check(a, {diagnostics = {}}), 0)
+
+            writeWorkspaceFile(manifest, before)
+            writeWorkspaceFile(fs.join(a, "src/c.nupp"), "module c\nexport const value = 2\n")
+            local duplicate = {}
+            testAssert.eq(project.check(a, {diagnostics = duplicate}), 1)
+            testAssert.eq(duplicate[1].code, "NUPP1002")
+            assert(duplicate[1].notes[1]:find("a/src/c.nupp (app)", 1, true), duplicate[1].notes[1])
+            assert(duplicate[1].notes[2]:find("c/src/c.nupp (model)", 1, true), duplicate[1].notes[2])
+        end
+    )
+end
+
+-- base-passes: The bootstrap manifest uses no workspace keys yet.
+function M.pinnedCoreCanReadTheBootstrapManifest()
+    local config = assert(loadfile(paths.root .. "/nupp.lua"))()
+    local tests = config.test or {}
+    local needsWorkspaceKeys = config.workspace ~= nil or tests.dependencies ~= nil or tests.helpers ~= nil
+    for _, dependency in pairs(config.dependencies or {}) do
+        needsWorkspaceKeys = needsWorkspaceKeys or dependency.kind == "project"
+    end
+    if not needsWorkspaceKeys then
+        return
+    end
+    -- Only run a process when the bootstrap manifest actually starts using
+    -- a workspace feature. The running compiler cannot test an older pin.
+    local shell = os.getenv("NUPP_TEST_SH") or "sh"
+    local status, seed = process.captureIsolated({shell, paths.root .. "/scripts/toolchain", "core-seed"}, {
+        cwd = paths.root,
+    })
+    testAssert.eq(status, 0, seed)
+    seed = assert(seed:match("([^\r\n]+)%s*$"), seed)
+    local runtime = fs.join(seed, hostSystem == "windows" and "runtime.exe" or "runtime")
+    local empty = hostSystem == "windows" and "NUL" or "/dev/null"
+    local result, output = process.captureIsolated(
+        {runtime, fs.join(seed, "compiler.bundle"), empty, empty, "task", "--list",},
+        {cwd = paths.root, env = {NUPP_COMPILER_ROOT = paths.root}}
+    )
+    assert(
+        result == 0,
+        "advance the native core seed in scripts/toolchain.pins (STAGE0_CORE_URL_*) to a release whose compiler reads the workspace keys in nupp.lua\n"
+        .. tostring(
+            output
+        )
+    )
+end
 
 function M.manifestValidationRejectsInvalidReferencesAndCycles()
     local missing = tempProject({
@@ -369,7 +622,7 @@ function M.retiredManifestKeysFailAsUnknownKeys()
     )
     reject(
         'return {include = {"src"}, dependencies = {native = {kind = "rust"}}}\n',
-        'kind must be "c", "luarocks", or "types"'
+        'kind must be "c", "luarocks", "types", or "project"'
     )
     reject(
         'return {include = {"src"}, build = {targets = {site = {kind = "docs", sources = {"src"}, all = true}}}}\n',

@@ -13,6 +13,7 @@ const paths = require("io.internal.path")
 const io = require("io")
 local scalarAdapters = require("nupp.io.internal.scalars")
 local privateIo = require("nupp.io")
+const byteio = require("nupp.io.internal.bytes")
 const span = require("bytes.span")
 const messages = require("io.internal.files.messages")
 const appPaths = require("io.internal.files.path")
@@ -114,9 +115,7 @@ export record File is io.Reader, io.Writer
         if chunk == nil then
             return nil, failure
         end
-        for index = 1, #(chunk as string) do
-            destination[index] = (chunk as string):byte(index)
-        end
+        byteio.copyStringToSpan(destination, chunk as string)
 
         return #(chunk as string), nil
     end
@@ -212,7 +211,7 @@ export record File is io.Reader, io.Writer
     close: @nosuspend function(takes self: File): nil
 end
 
-require("nupp.io.internal.bytes").readercompat(File as table)
+byteio.readercompat(File as table)
 
 function File.close(takes self: File): nil
     local state = @unsafe own.release(self)

@@ -1,0 +1,73 @@
+@!internal
+
+-- Canonical codes for RFC 1951. A leading one in each key preserves the
+-- length, so code zero and its longer extensions have different keys.
+module nupp.compression.deflate.huffman
+
+export record Tree
+    @readonly codes: {[integer]: integer}
+    @readonly width: integer
+end
+
+export function build(lengths: {integer}, singleton: boolean, empty: boolean): Tree?
+    local counts: {[integer]: integer} = {}
+    local width: integer = 0
+    for _, length in ipairs(lengths) do
+        if length > 0 then
+            counts[length] = (counts[length] or 0) + 1
+            if length > width then
+                width = length
+            end
+        end
+    end
+    if width == 0 then
+        if empty then
+            return Tree(codes = {}, width = 0)
+        end
+        return nil
+    end
+    local capacity = 1
+    local nextCode: {integer} = {}
+    local first: integer = 0
+    for length = 1, width do
+        local count = counts[length] or 0
+        nextCode[length] = first
+        first = (first + count) << 1
+        capacity = (capacity << 1) - count
+        if capacity < 0 then
+            return nil
+        end
+    end
+    if capacity > 0 and not (singleton and width == 1) then
+        return nil
+    end
+
+    local codes: {[integer]: integer} = {}
+    for index, length in ipairs(lengths) do
+        if length > 0 then
+            local code = nextCode[length]
+            codes[(1 << length) | code] = index - 1
+            nextCode[length] = code + 1
+        end
+    end
+
+    return Tree(codes = codes, width = width)
+end
+
+local literals: {integer} = {}
+for symbol = 0, 287 do
+    if symbol < 144 or symbol >= 280 then
+        literals[symbol + 1] = 8
+    elseif symbol < 256 then
+        literals[symbol + 1] = 9
+    else
+        literals[symbol + 1] = 7
+    end
+end
+local distances: {integer} = {}
+for index = 1, 32 do
+    distances[index] = 5
+end
+
+export const fixedliterals = assert(build(literals, false, false))
+export const fixeddistances = assert(build(distances, false, false))

@@ -10,6 +10,53 @@ local test = require("assert")
 
 local M = {}
 
+local function workflowShellAvailable()
+    return package.config:sub(1, 1) ~= "\\"
+        and os.execute("command -v bash >/dev/null && command -v jq >/dev/null") == 0
+end
+
+function M.queueSweeperCancelsOnlyVerifiedObsoleteCandidates()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-prune-merge-queue-runs.sh"), 0)
+    end
+end
+
+function M.requiredRunReceiptPreservesQueueTimingAndFailedSteps()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-record-required-run.sh"), 0)
+    end
+end
+
+function M.requiredCiFailsForUnreportedOrUnsuccessfulSelectedJobs()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-required-ci.sh"), 0)
+    end
+end
+
+function M.compilerCacheKeysUseOnlyTheNearestAncestorMarkers()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-trunk-compiler-keys.sh"), 0)
+    end
+end
+
+function M.queueRestoreRequiresTheCurrentCompilerOrIdenticalProofInputs()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-restore-queue-artifact.sh"), 0)
+    end
+end
+
+function M.suiteTimingDeltasPreserveBothWindowsPlatformHistories()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-merge-suite-timings.sh"), 0)
+    end
+end
+
+function M.buildTraceSummariesPreserveTimingsAndOmitRunnerDetails()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-summarize-build-trace.sh"), 0)
+    end
+end
+
 local function classifier()
     return dofile(".github/scripts/classify-changes.lua")
 end
@@ -364,6 +411,7 @@ function M.prebuiltGpuProviderSelectsBothAdapters()
         "scripts/wgpu-native.pins.json",
         "src/nupp/runtime/provider/wgpu.nupp",
         "src/nupp/runtime/provider/wgpumemory.nupp",
+        "src/nupp/runtime/provider/wgpurender.nupp",
         "src/nupp/runtime/provider/gpudevice.nupp",
         "src/nupp/runtime/provider/gpucosts.nupp",
         "tests/stdlib/io/gpu/gpudevicetest.lua",
@@ -677,11 +725,23 @@ function M.workLoopStatusWorkflowsDoNotBuildTheCompiler()
         ".github/workflows/minimal.yml",
         ".github/workflows/lens-gate.yml",
         ".github/workflows/spec-status.yml",
-        ".github/scripts/test-lens-gate.py",
+        ".github/scripts/test-lens-gate.lua",
     }) do
         local selection = classifier().classify({path})
         test(selection.surfaces.automation)
         test(next(selection.jobs) == nil, path .. " selects no compiler job")
+    end
+end
+
+function M.theLensGateHasExactlyTheMergeGroupTrigger()
+    local validator = dofile(".github/scripts/test-lens-gate.lua")
+    local file = assert(io.open(".github/workflows/lens-gate.yml", "rb"))
+    local text = file:read("*a")
+    file:close()
+    test(validator.mergeGroupOnly(text))
+    test(not validator.mergeGroupOnly("name: x\non:\n  merge_group:\n  pull_request:\njobs:\n"))
+    for _, key in ipairs({"on", '"on"', "'on'", "true"}) do
+        test(not validator.mergeGroupOnly("on:\n  merge_group:\njobs:\n" .. key .. ": push\n"))
     end
 end
 
@@ -823,7 +883,7 @@ end
 function M.theValidatorRefusesABoundaryWithoutTheJobsItNeeds()
     local validator = dofile(".github/scripts/validate-ci-coverage.lua")
     local ci = classifier()
-    local claimed = {["windows-integration"] = "integration-windows", fixpoint = "fixpoint"}
+    local claimed = {["windows-integration"] = "integration-windows-arm64", fixpoint = "fixpoint"}
     local path = "src/nupp/compiler/check/callexpr.nupp"
     test.eq(
         #validator.boundaryProblems(
@@ -896,13 +956,15 @@ end
 
 -- Gating a suite narrows coverage, so the argument that it is safe has to be
 -- checkable. `benchrunnertest` runs only when a change reaches the `measurement`
--- surface, and that is sound only while two things hold: every input that can
--- change what the suite answers reaches that surface, and nothing else is gated
--- behind it but the process packages and `petieruptest`.
+-- surface. Every input that affects the benchmark runner reaches this surface
+-- and it selects only the benchmark process packages.
 function M.everyBenchmarkRunnerInputReachesTheMeasurementSurface()
     local surfacesOf = classifier().surfacesOf
     for _, path in ipairs({
         "bench/presize.bench.nupp",
+        "bench/compression/throughput.nupp",
+        "bench/compression/providerdecode.lua",
+        "bench/compression/README.md",
         "src/debug/bench.nupp",
         "src/nupp/bench/internal/statistics.nupp",
         "src/nupp/tools/benchrunner.nupp",
@@ -912,16 +974,17 @@ function M.everyBenchmarkRunnerInputReachesTheMeasurementSurface()
         "tests/helpers/benchprocess.lua",
         "tests/fixtures/bench_fixed_records.nupp",
     }) do
+        local surfaces = surfacesOf(path)
         test(
-            surfacesOf(path).measurement,
+            surfaces.measurement,
             ("%s can change what the benchmark runner answers, so it must select measurement"):format(path)
         )
+        test(not surfaces["tier-up"], ("%s only reaches the benchmark runner"):format(path))
     end
 end
 
--- `petieruptest` is gated the same way, so every file only tier-up reads
--- has to reach the surface.
-function M.everyTierUpInputReachesTheMeasurementSurface()
+-- Every file the tier-up suite reads reaches its dedicated gate.
+function M.everyTierUpInputReachesTheTierUpSurface()
     local surfacesOf = classifier().surfacesOf
     for _, path in ipairs({
         "src/nupp/compiler/pe/tierup.nupp",
@@ -944,14 +1007,16 @@ function M.everyTierUpInputReachesTheMeasurementSurface()
         "src/nupp/core/x64runtime.nupp",
         "src/nupp/runtime/core/guestscope.nupp",
     }) do
-        test(surfacesOf(path).measurement, ("%s can change what petieruptest answers"):format(path))
+        local surfaces = surfacesOf(path)
+        test(surfaces["tier-up"], ("%s can change what petieruptest answers"):format(path))
+        test(not surfaces.measurement, ("%s only reaches the tier-up suite"):format(path))
     end
 end
 
--- A run with no paths, the nightly run or a dispatch, has no diff to narrow,
--- so it runs the measurement group and with it `petieruptest`.
-function M.aRunWithNoPathsSelectsTheMeasurementSurface()
-    test(classifier().classify({}).surfaces.measurement, "the nightly run and a dispatch run petieruptest")
+function M.aRunWithNoPathsSelectsBothGatedGroups()
+    local surfaces = classifier().classify({}).surfaces
+    test(surfaces.measurement, "the nightly run and a dispatch run the benchmark runner")
+    test(surfaces["tier-up"], "the nightly run and a dispatch run the checked guest tier")
 end
 
 -- The budget suite compiles benchmark sources and holds what those compile to, so a
@@ -987,14 +1052,14 @@ function M.gatingTheRunnerSuiteDoesNotGateTheRestOfTheBenchSurface()
         benchhistoryprocesstest = true,
         benchpilotprocesstest = true,
         benchselectionprocesstest = true,
-        petieruptest = true,
     }
-    test.eq(#gated, 10, "all independent process packages retain their measurement gate")
+    test.eq(#gated, 9, "all independent process packages retain their measurement gate")
     for _, name in ipairs(gated) do
-        test(expected[name], name .. " should be a gated process package or the tier-up run")
+        test(expected[name], name .. " should be a gated benchmark process package")
         expected[name] = nil
     end
     test(next(expected) == nil, "every process package is gated")
+    test.eq(table.concat(groups["tier-up"], ","), "petieruptest")
 
     for name, members in pairs(groups) do
         if name ~= "measurement" then
@@ -1049,6 +1114,7 @@ function M.aSuiteOnlyChangeRunsItsSuitesBesideTheGates()
         test.eq(#composer.changedSuites(platform, many, groups) - gates, composer.SLICE_LEGS)
         test.eq(composer.changedSuites(platform, {"corpustest"}, groups), nil, "the external corpus runs every lane")
         test.eq(composer.changedSuites(platform, {"benchrunnertest"}, groups), nil, "measurements run every lane")
+        test.eq(composer.changedSuites(platform, {"petieruptest"}, groups), nil, "tier-up uses its grouped gate")
     end
     -- A slice leg's selection is suite names, which every shard deals alike;
     -- the shard passes the runner only its share, never the names again.
@@ -1154,18 +1220,19 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
 
     -- The subset is the legs marked for it, and the queue's run stays whole.
     local composer = dofile(".github/scripts/compose-integration-matrix.lua")
-    local windows
+    local platforms = {}
     for _, platform in ipairs(composer.platforms) do
-        if platform.key == "windows" then
-            windows = platform
-        end
+        platforms[platform.key] = platform
     end
+    local windows = platforms["windows-arm64"]
+    test(not platforms.windows, "the Windows matrix has no x64 entry")
     local full = composer.compose(windows, false, false)
     local subset = composer.compose(windows, false, false, true)
     local titles = {}
     test(#subset < #full + 1 and #subset > 0)
     for _, entry in ipairs(subset) do
-        titles[entry.name:gsub("^Windows x64 / ", ""):gsub(" %d+/%d+$", "")] = true
+        test.eq(entry.target, "aarch64-pc-windows-gnullvm")
+        titles[entry.name:gsub("^Windows ARM64 / ", ""):gsub(" %d+/%d+$", "")] = true
     end
     for _, title in ipairs({
         "native gates",
@@ -1178,6 +1245,7 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
         test(titles[title], "the subset runs " .. title)
     end
     for _, entry in ipairs(full) do
+        test.eq(entry.target, "aarch64-pc-windows-gnullvm")
         test(not entry.select:find("processtest", 1, true), "the queue's run has no pull-request-only leg")
     end
     for _, entry in ipairs(subset) do
@@ -1224,6 +1292,16 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion()
     local measurement = localPolicy.select({"bench/serde-spike/matrix.lua"})
     test.eq(measurement.groups[1], "measurement")
     test.eq(measurement.suites[1], "benchtest")
+    local codec = localPolicy.select({"bench/compression/throughput.nupp", "src/nupp/compression/deflate/inflate.nupp"})
+    test(codec.all)
+    test.eq(table.concat(codec.excludeGroups, ","), "tier-up")
+    local tierUp = localPolicy.select({"src/nupp/runtime/core/tiering.nupp"})
+    test(tierUp.all)
+    test.eq(table.concat(tierUp.excludeGroups, ","), "measurement")
+    local both = localPolicy.select({"bench/compression/throughput.nupp", "src/nupp/runtime/core/tiering.nupp"})
+    test(both.all and #both.excludeGroups == 0)
+    test.eq(table.concat(batch.excludeGroups, ","), "measurement,tier-up")
+    test.eq(#localPolicy.select({"some/new/place"}).excludeGroups, 0)
     test.eq(#localPolicy.select({}).groups, 0)
 end
 

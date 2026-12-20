@@ -1,0 +1,101 @@
+#!/bin/sh
+# Exercise the hook's Git boundary without starting a compiler.
+set -eu
+hook=$(cd "$(dirname "$0")" && pwd)/pre-push
+fixture=$(mktemp -d)
+trap 'rm -rf "$fixture"' EXIT
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+cd "$fixture"
+git init -q -b trunk
+git config user.email test@example.org
+git config user.name Test
+git config commit.gpgsign false
+git config core.autocrlf false
+git config core.hooksPath .hooks
+mkdir bin scripts src
+export PATH="$PWD/bin:$PATH"
+for check in bin/nupp scripts/author-checks scripts/format-c scripts/lint-c; do
+    cat > "$check" <<'END'
+#!/bin/sh
+echo "$0 $*" >> calls
+if [ "$1" = --list ]; then printf '%s\n' src/trunk.c src/task.c; fi
+END
+done
+for tool in pipx cmake; do printf '%s\n' '#!/bin/sh' 'exit 0' > "bin/$tool"; done
+chmod +x bin/* scripts/*
+commit() {
+    git add src
+    git commit -qm "$1"
+    git rev-parse HEAD
+}
+push() {
+    : >calls
+    printf 'refs/heads/task %s refs/heads/task %s\n' "$1" "$2" | sh "$hook"
+    grep -qxF "./scripts/author-checks --head $1 --compiler" calls
+}
+zero=0000000000000000000000000000000000000000
+echo base > src/old.nupp
+base=$(commit base)
+git update-ref refs/remotes/origin/main "$base"
+git checkout -qb task
+echo first > src/first.nupp
+first=$(commit first)
+git checkout -q trunk
+echo upstream > src/trunk.nupp
+echo upstream > src/trunk.c
+trunk=$(commit upstream)
+git update-ref refs/remotes/origin/core-dev "$trunk"
+git checkout -q task
+git merge -q --no-edit trunk
+echo second > src/second.nupp
+git rm -q src/old.nupp
+second=$(commit second)
+
+# Creating a claim at trunk checks the commit but adds no source.
+push "$trunk" "$zero"
+test "$(wc -l <calls | tr -d ' ')" = 1
+
+# A first push still checks the entire task. Nothing here changes C.
+push "$second" "$zero"
+grep -qxF './bin/nupp fmt --check src/first.nupp src/second.nupp' calls
+if grep -q 'format-c' calls; then cat calls; exit 1; fi
+
+# An update has both a previous push and a merged trunk.
+push "$second" "$first"
+grep -qxF './bin/nupp fmt --check src/second.nupp' calls
+grep -qxF './bin/nupp check --json src/second.nupp' calls
+if grep -q 'format-c' calls; then cat calls; exit 1; fi
+
+# A subsequent edit to an inherited file belongs to the task.
+echo edited >src/trunk.nupp
+echo added >src/task.c
+third=$(commit third)
+push "$third" "$second"
+grep -qxF './bin/nupp fmt --check src/trunk.nupp' calls
+grep -qxF './scripts/lint-c src/task.c' calls
+push "$third" "$first"
+grep -qxF './scripts/lint-c src/task.c' calls
+grep -qxF './bin/nupp fmt --check src/second.nupp src/trunk.nupp' calls
+
+# A merge resolution that differs from both sides needs its own check.
+git checkout -q trunk
+echo different >src/trunk.nupp
+next=$(commit different)
+git update-ref refs/remotes/origin/core-dev "$next"
+git checkout -q task
+if git merge --no-edit trunk >/dev/null 2>&1; then exit 1; fi
+test -n "$(git ls-files -u src/trunk.nupp)"
+echo resolved >src/trunk.nupp
+resolved=$(commit resolution)
+push "$resolved" "$third"
+grep -qxF './bin/nupp fmt --check src/trunk.nupp' calls
+
+# With no local trunk refs, still check against the previous push.
+git update-ref -d refs/remotes/origin/main
+git update-ref -d refs/remotes/origin/core-dev
+push "$second" "$first"
+grep -qxF './bin/nupp fmt --check src/second.nupp src/trunk.nupp' calls
+grep -qxF './scripts/lint-c src/trunk.c' calls
+: >calls
+printf 'unused %s refs/heads/task %s\n' "$zero" "$third" | sh "$hook"
+test ! -s calls

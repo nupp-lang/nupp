@@ -213,16 +213,15 @@ A clash inside one project keeps its current report at the file.
 
 ## D3 Interface consumption
 
-**Decision.** Each project in the closure is checked in its own outDir
-with its own state, in dependency order. A dependent never compiles a
-dependency's sources. It reads two things the dependency publishes in a
-new store, `OUTDIR/cache/interfaces.buf`:
+**Decision.** Each project in the closure is checked in dependency order
+with its own output directory and check state. A dependent reads two
+things the dependency publishes in `OUTDIR/cache/interfaces.buf`:
 
 1. **The dependency's project index:** the header of each of its source
    files. They are the entries already in its `headers.buf`, copied and
    tagged with the owning project. The dependent adds them to its own
-   index as foreign entries. Foreign entries take part in name resolution
-   and in `NUPP1002`, but nothing compiles them.
+   index as foreign entries for import resolution. The project closure
+   uses the owning entries to report both sides of an `NUPP1002` conflict.
 2. **One interface image per module:** the existing `interfaceimage`
    encoding, together with the digest that `checkinputs` already computes
    for it.
@@ -246,10 +245,13 @@ digest unchanged, so dependents stay up to date. An edit to an exported
 signature changes that digest, so only the modules that read the
 interface are checked again.
 
-At run time and in bundles, a dependent loads each dependency's compiled
-Lua from the dependency's own outDir. `nupp run` and `nupp test` put each
-dependency's output directory on `package.path` in closure order, and a
-binary target bundles those directories.
+A native binary follows the entry's imports through the owning projects.
+Each module is checked in its owner's session and lowered to a program
+piece. The binary links the reached pieces, including modules reached
+through transitive imports and their used native libraries. The bundle
+cache records the owning projects' inputs and native bindings. A private
+dependency edit can reuse its dependents' checked interfaces while a
+rebuild links the changed implementation.
 
 *Rejected:*
 
@@ -628,10 +630,11 @@ before anything is compiled. The shipping rules:
    the current compiler builds, so they can use the keys at once.
 2. This repository's own manifests don't use the keys: the root
    `nupp.lua` and every manifest the stage-zero image or `nupp fixpoint`
-   reads. `workspaces-project-deps` adds a repository test that scans
-   those manifests and fails on any of the four keys while
-   `STAGE0_IMAGE_TAG` predates the release that adds them. The test's
-   message names the tag the pin must reach.
+   reads. The native self-build starts from the repository root. When its
+   `nupp.lua` uses one of the four keys, the repository test asks the
+   verified native core seed from `scripts/toolchain.pins` to read it.
+   If the seed rejects the manifest, the failure names the pin to update
+   and preserves the compiler's diagnostic.
 3. After a release carries the keys and the pin moves to it, the test
    stops failing, and this repository may adopt them, for example to make
    `bench/` and `tests/core/` workspace members.

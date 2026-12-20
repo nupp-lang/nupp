@@ -96,6 +96,8 @@ entry of its own can still be resolved this far.
 | `NUPP0004` | A tool the command depends on failed. |
 | `NUPP0005` | A type dependency's declaration file was not imported. |
 | `NUPP0006` | A build reaches a builtin it is built without. |
+| `NUPP0007` | A project dependency names no usable project. |
+| `NUPP0008` | Project dependencies form a cycle. |
 | `NUPP1001` | Invalid or unterminated lexical input. |
 | `NUPP1002` | A required token is missing. |
 | `NUPP1003` | A required name is missing. |
@@ -122,7 +124,7 @@ that page:
 | Affine types | [affine-types.md](../learn/runtime/ownership/affine-types.md) | `NUPP2606` |
 | Ahead-of-time compilation | [ahead-of-time.md](../learn/performance/ahead-of-time/index.md) | `NUPP2902`, `NUPP2903`, `NUPP2909` through `NUPP2911`; `NUPP2905` through `NUPP2908` are retired |
 | Annotations | [../learn/language/annotations.md](../learn/language/annotations.md) | `NUPP2108`, `NUPP2112`, `NUPP2113`, `NUPP2119`, `NUPP2902`, `NUPP2903` |
-| Associated types | [associated-types.md](../learn/language/types/associated-types.md) | `NUPP2127`, `NUPP2128`, `NUPP2129`, `NUPP2134`, `NUPP2135`, `NUPP2511` |
+| Associated types | [associated-types.md](../learn/language/types/associated-types.md) | `NUPP2127`, `NUPP2128`, `NUPP2129`, `NUPP2134`, `NUPP2135`, `NUPP2150`, `NUPP2151`, `NUPP2511` |
 | Builtin libraries | [builtins.md](../learn/projects/builtins.md) | `NUPP0006` |
 | C interop | [c-interop.md](../learn/runtime/c-interop/index.md) | `NUPP2201`, `NUPP2402`, `NUPP2403`, `NUPP2904`, `NUPP2912` |
 | Checked spans | [](bytes.span) | `NUPP2001`, `NUPP2004`, `NUPP2602`, `NUPP2604` |
@@ -142,7 +144,7 @@ that page:
 | Logging | [](debug.log) | `NUPP2006` |
 | Math | [](math) | `NUPP2011`, `NUPP2012` |
 | Metamethods | [metamethods.md](../learn/language/metamethods.md) | `NUPP2003`, `NUPP2005`, `NUPP2006`, `NUPP2007`, `NUPP2116`, `NUPP2117`, `NUPP2118` |
-| Modules | [modules.md](../learn/language/modules.md) | `NUPP1002`, `NUPP2004`, `NUPP2101`, `NUPP2105`, `NUPP2119` |
+| Modules | [modules.md](../learn/language/modules.md) | `NUPP1002`, `NUPP2004`, `NUPP2101`, `NUPP2103`, `NUPP2105`, `NUPP2119` |
 | Named and plucked arguments | [calls.md](../learn/language/named-arguments.md) | `NUPP2004`, `NUPP2006`, `NUPP2125` |
 | Narrowing | [narrowing.md](../learn/language/types/narrowing.md) | `NUPP2002`, `NUPP2109`, `NUPP2110` |
 | Overloads and overrides | [overloads.md](../learn/language/types/overloads.md) | `NUPP2118`, `NUPP2125`, `NUPP2126`, `NUPP2208` |
@@ -168,6 +170,13 @@ one code for "that field is not there", and which page explains it depends on
 what was being reached for.
 
 ## Repairs
+
+<a id="nupp2103"></a>
+
+`NUPP2103` identifies a module owned by a project reached through an indirect
+dependency. Declare the owning project under `dependencies` in the importing
+project's `nupp.lua`. When that table is written directly in the manifest, the
+diagnostic includes an edit to the manifest.
 
 A fix is a title and a set of byte-ranged edits into one file, and applying it
 is all-or-nothing. Only unambiguous rewrites qualify: where a message lists
@@ -260,6 +269,8 @@ without reading the message, and none has a `range`:
 | `NUPP0002` | the project manifest exists and could not be used |
 | `NUPP0003` | a target, task, platform, triple, function or position it was given names nothing here |
 | `NUPP0004` | a tool it depends on failed: LuaRocks, a C preprocessor, a stage compiler |
+| `NUPP0007` | a project dependency's directory has no usable manifest |
+| `NUPP0008` | the project dependency graph contains a cycle |
 
 A directory with no `nupp.lua` is a supported configuration for the commands
 that can work without one, and reports nothing. One that has a manifest which

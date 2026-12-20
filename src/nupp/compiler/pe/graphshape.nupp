@@ -7,6 +7,7 @@ module nupp.compiler.pe.graphshape
 
 local graph = require("nupp.compiler.vm.graph")
 local graphcommon = require("nupp.compiler.pe.graphcommon")
+local bitfacts = require("nupp.compiler.pe.bitfacts")
 
 local PARAMS: integer = graphcommon.PARAMS
 local LITERAL_KINDS: {[string]: boolean} = graphcommon.LITERAL_KINDS
@@ -323,111 +324,11 @@ const HIGH16 = ~PAYLOAD
 --- clears, through the literals, `and`, `or` and select that make it and the
 --- block parameters that carry it.
 export function bits(g: any): integer
-    local ones: {[integer]: integer} = {}
-    local zeros: {[integer]: integer} = {}
-    -- Nothing is known of the handler's own parameters. A value no edge
-    -- has brought yet says nothing against what the other edges bring,
-    -- which is what lets a fact a loop keeps hold around the loop.
-    for v = 1, PARAMS do
-        ones[v], zeros[v] = 0, 0
-    end
-    local changed = true
-    local rounds: integer = 0
-    while changed and rounds < 64 do
-        changed = false
-        rounds = rounds + 1
-
-        local function set(v: integer, one: integer, zero: integer): nil
-            if ones[v] ~= one or zeros[v] ~= zero then
-                ones[v], zeros[v] = one, zero
-                changed = true
-            end
-        end
-
-        -- What is known of `v`, which `op` makes of `x` and `y`, each a value
-        -- or 0 for none.
-        local function join(v: integer, op: string, x: integer, y: integer): nil
-            local xo, xz, yo, yz = ones[x], zeros[x], ones[y], zeros[y]
-            if xo ~= nil and xz ~= nil and yo ~= nil and yz ~= nil then
-                if op == "IAnd" then
-                    set(v, xo & yo, xz | yz)
-                elseif op == "IOr" then
-                    set(v, xo | yo, xz & yz)
-                else
-                    set(v, xo & yo, xz & yz)
-                end
-            elseif x == 0 and ones[v] == nil then
-                set(v, 0, 0)
-            end
-        end
-
-        for _, b in ipairs(g.blocks) do
-            for at, v in ipairs(b.dst) do
-                local op, args = b.op[at], b.args[at]
-                if v ~= 0 then
-                    -- A truth is zero or one. A word that is another, or one
-                    -- of two, has the bits both have; any other operation
-                    -- makes a value nothing is known of.
-                    local _ = switch op do
-                        case "NativeConstant" -> do
-                            local k = math.tointeger(tonumber(args[1]))
-                            if k ~= nil then
-                                set(v, k as integer, ~(k as integer))
-                            end
-                            yield nil
-                        end
-                        case "NativeBoolean" -> set(v, args[1] and 1 or 0, args[1] and -2 or -1)
-                        case "NativeICmp", "NativeFCmp" -> set(v, 0, -2)
-                        case "IAnd", "IOr" -> join(v, op, args[1], args[2])
-                        case "NativeSelect" -> join(v, op, args[2], args[3])
-                        case "NativeWordCast", "NativeAsWord" -> join(v, op, args[1], args[1])
-                        else -> join(v, op, 0, 0)
-                    end
-                end
-            end
-            -- What the branch's test says of a value on the edge taken
-            -- when `value & mask == literal` holds: those bits of it.
-            local subject, holds, setBits, clearBits = 0, 0, 0, 0
-            if b.term.kind == "branch" then
-                for at, v in ipairs(b.dst) do
-                    local args = b.args[at]
-                    if v == b.term.value and b.op[at] == "NativeICmp" and (args[3] == "==" or args[3] == "~=") then
-                        local literal = ones[args[2]]
-                        local exact = literal ~= nil and zeros[args[2]] == ~literal
-                        local value, mask = args[1], -1
-                        for k, w in ipairs(b.dst) do
-                            if w == args[1] and b.op[k] == "IAnd" then
-                                local m = ones[b.args[k][2]]
-                                if m ~= nil and zeros[b.args[k][2]] == ~m then
-                                    value, mask = b.args[k][1], m
-                                end
-                            end
-                        end
-                        if exact and literal ~= nil then
-                            subject, holds = value, args[3] == "==" and 1 or 2
-                            setBits, clearBits = literal & mask, ~literal & mask
-                        end
-                    end
-                end
-            end
-            for ei, e in ipairs(b.term.edges or {}) do
-                for i, p in ipairs(g.blocks[e.target].params) do
-                    local fo, fz, po, pz = ones[e.args[i]], zeros[e.args[i]], ones[p], zeros[p]
-                    if fo ~= nil and fz ~= nil and ei == holds and e.args[i] == subject then
-                        fo, fz = fo | setBits, fz | clearBits
-                    end
-                    if fo ~= nil and fz ~= nil and (po == nil or pz == nil) then
-                        set(p, fo, fz)
-                    elseif fo ~= nil and fz ~= nil and po ~= nil and pz ~= nil then
-                        set(p, po & fo, pz & fz)
-                    end
-                end
-            end
-        end
-    end
-    if changed then
+    local facts = bitfacts.collect(g)
+    if facts == nil then
         return 0
     end
+    local ones, zeros = facts.ones, facts.zeros
 
     -- The literal `v` is known to be, or nil.
     local function exactly(v: integer): integer?

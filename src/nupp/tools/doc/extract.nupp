@@ -2179,6 +2179,9 @@ local function literalBuilderMembers(root: any, item: any, imports: any, include
     end
 
     typeText = function(node)
+        if node.kind == "name" then
+            return arguments[node.token.text]
+        end
         local primitive = node.kind == "dotIndex" and syntax(node):match("^" .. namespace .. "%.([%w_]+)$")
         if primitive and primitives[primitive] then
             return primitive == "bool" and "boolean" or primitive

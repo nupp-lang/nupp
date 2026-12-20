@@ -428,6 +428,44 @@ local function run(directory, argv)
     return incli.run(incli.words(argv), {cwd = directory, env = PLAIN})
 end
 
+function M.projectCommandsFindTheNearestManifestAndKeepFileArgumentsRelative()
+    local fs = require("nupp.compiler.fs")
+    local temp = scratchdir.make()
+    local repository = fs.join(temp, "repository")
+    local member = fs.join(repository, "member")
+    local source = fs.join(member, "src")
+
+    local function manifest(root, name)
+        assert(fs.mkdir(root))
+        assert(
+            fs.writeFile(
+                fs.join(root, "nupp.lua"),
+                (
+                    [=[return {
+    include = {"src"}, build = {outDir = "build"}, tasks = {["%s"] = {argv = {"unused"}}}
+}]=]
+                ):format(name)
+            )
+        )
+    end
+
+    local ok, problem = pcall(function()
+        manifest(repository, "outer")
+        manifest(member, "inner")
+        assert(fs.mkdir(source))
+        assert(fs.writeFile(fs.join(source, "sample.nupp"), "module sample\nexport const value = 1\n"))
+        local status, stdout, stderr = run(source, "task --list --json inner")
+        assert(status == 0 and json.decode(stdout).name == "inner", stdout .. stderr)
+        assert(stderr == "", stderr)
+        status, stdout, stderr = run(source, "task --root ../.. --list --json outer")
+        assert(status == 0 and json.decode(stdout).name == "outer", stdout .. stderr)
+        status, stdout, stderr = run(source, "check --json sample.nupp")
+        assert(status == 0 and json.decode(stdout).ok, stdout .. stderr)
+    end)
+    scratchdir.remove(temp)
+    assert(ok, problem)
+end
+
 local function capture(argv)
     local _, _, _, both = run(nil, argv)
     return both
@@ -1257,6 +1295,23 @@ function M.initListsItsTemplatesAsJson()
     local report = json.decode(output)
     assert(report.ok and #report.templates >= 2, "every built-in is listed: " .. output)
     assert(report.templates[1].name and report.templates[1].kind == "builtin", "with its name and kind")
+end
+
+-- base-passes: this verifies the native launcher's existing doc JSON contract.
+function M.docJsonNamesTheGeneratedMarkdown()
+    local dir = scratchdir.holding({
+        ["sample.nupp"] = "module sample\n--- A documented answer.\nexport const answer = 42\n",
+    })
+    local output, ok = captureJsonAt(dir, "doc --kind markdown -o api.md --json sample.nupp")
+    local api = require("nupp.compiler.fs").readFile(dir .. "/api.md")
+    scratchdir.remove(dir)
+
+    assert(ok, "documenting a source file succeeds: " .. output)
+    local report = json.decode(output)
+    assert(report.ok and #report.diagnostics == 0, output)
+    assert(report.kind == "markdown" and report.output == "api.md", output)
+    assert(#report.files == 1 and report.files[1] == "api.md", output)
+    assert(api and api:find("A documented answer.", 1, true), "the report names the generated API page")
 end
 
 function M.docJsonReportsEarlyConfigurationFailures()

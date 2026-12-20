@@ -60,8 +60,8 @@ graph TD
   - [x] `codec-throughput` Measure codec throughput, copies and footprint
     - Measure both directions on small and large values, compressible and incompressible data, and real stream chunking. Record package closure, the offline build and notices.
 - [ ] `codec-delivery-options` Evaluate codec alternatives (**PHASE**)
-  - [ ] `codec-portable-and-browser` Evaluate a portable provider
-    - [ ] `codec-portable-provider` Evaluate a portable Nupp provider
+  - [x] `codec-portable-and-browser` Evaluate a portable provider
+    - [x] `codec-portable-provider` Evaluate a portable Nupp provider
       - A portable decoder is added to `PROVIDERS` in `tests/stdlib/bytes/compressiondifferentialtest.lua` and passes every check there with the existing format and ownership behavior. An encoder is added only when the throughput record shows a measured benefit.
       - `bench/compression/README.md` records a run of `bench/compression/throughput.nupp` that compares the portable provider with the native provider on the same workloads.
   - [ ] `codec-zstd` Add zstd if the shared codec contract supports it
