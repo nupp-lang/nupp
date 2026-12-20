@@ -19,13 +19,13 @@ The baseline runtime was built from `b59d53c573852fe1ecc547fbf13e9f69ca1186d5`.
 The candidate replaced the range-copy path with a bounded array move. The
 clone and sparse-move cases exercise the existing loops as controls.
 
-Times are medians in milliseconds per batch. The 64-element cases use 16
+Times are medians in microseconds per batch. The 64-element cases use 16
 operations on scalar values. The 1,024-element cases use 12 operations on
 shared references. Object allocations and backing growth are per process and
 include the same setup, warmup, and three samples in each variant. Both
 counters matched exactly for every pair.
 
-| Workload | Elements | Before (ms) | After (ms) | Object allocations | Backing growth (bytes) |
+| Workload | Elements | Before (µs) | After (µs) | Object allocations | Backing growth (bytes) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Move right, overlapping | 64 | 21.125 | 2.208 | 1,270 | 63,552 |
 | Move right, overlapping | 1,024 | 276.667 | 8.167 | 1,271 | 71,264 |
