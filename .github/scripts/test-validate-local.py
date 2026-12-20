@@ -213,8 +213,15 @@ if [ "$1" != aarch64-unknown-linux-gnu ]; then
     echo "validated $1 $3"
     exit 0
 fi
-export EXPECTED="$2"
+export EXPECTED="$2" NUPP_LOCAL_BUILD_LOCK=/shared/slot
 bash''')
+        self.install("scripts/flock", '''
+test "$5" = /shared/slot
+shift 5
+test "$1" = ./bin/nupp
+test "$2" = --version
+git rev-parse HEAD >> "$CALLS.boot"
+exec "$@"''')
         self.install("scripts/stage0-runtime", 'echo aarch64-unknown-linux-gnu')
         self.install("scripts/author-checks", '''
 while [ "$#" -gt 0 ]; do
@@ -243,6 +250,7 @@ cat "$1" > "$CALLS"''')
             self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree "), 1)
             if code:
                 self.assertFalse(calls.exists())
+        self.assertEqual(calls.with_suffix(".boot").read_text().splitlines(), [self.base, self.base, candidate])
         self.assertEqual(calls.read_text(), "example/first\nexample/second\n")
 
     def test_host_must_finish_the_worker(self):

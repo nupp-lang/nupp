@@ -12,6 +12,8 @@
 # a stable checkout path so retained compiler pieces can match. Windows
 # ARM64 hosts provide NUPP_LOCAL_WIN64_SETUP, a shell fragment selecting
 # their MSVC x64 SDK only inside the Win64 tier test subprocess.
+# Hosts sharing limited RAM can set NUPP_LOCAL_BUILD_LOCK to the same
+# absolute path and provide flock to serialize compiler bootstraps only.
 #
 # This pilot covers ordinary merge groups. Keep GitHub responsible for
 # landing until every required platform has matching validation evidence.
@@ -111,6 +113,17 @@ fi
 luajit .github/scripts/validate-ci-coverage.lua
 scripts/author-checks "$base"
 scripts/author-checks "$base" --only "Test strength,Diff coverage" --list-cases "$work/cases"
+bootstrap() (
+    unset NUPP_CORE_AUTO_REBUILD
+    if [[ -n ${NUPP_LOCAL_BUILD_LOCK:-} ]]; then
+        [[ $NUPP_LOCAL_BUILD_LOCK == /* ]] && command -v flock >/dev/null || exit 2
+        flock -w 10800 -E 2 "$NUPP_LOCAL_BUILD_LOCK" ./bin/nupp --version || exit 2
+    else
+        ./bin/nupp --version || exit 2
+    fi
+    sh scripts/core-cli current || exit 2
+)
+
 # Test new cases against the base on the same host as the hosted job.
 # Keep the candidate and the base compiler separate. The host can reuse
 # its toolchain and compiler caches while the other platforms run.
@@ -120,7 +133,7 @@ strength() (
     git worktree add --quiet --detach "$tmp/base" "$base"
     trap 'git -C "$here" worktree remove --force "$tmp/base"' EXIT
     # A failed bootstrap must never count as a failing regression case.
-    (cd "$tmp/base"; unset NUPP_CORE_AUTO_REBUILD; ./bin/nupp --version && sh scripts/core-cli current) ||
+    (cd "$tmp/base" && bootstrap) ||
         { echo "could not prepare the base compiler for test strength" >&2; exit 2; }
     git diff --name-only -z --diff-filter=ACMR "$base" "$candidate" -- tests |
         tar -cf - --null -T - | tar -xf - -C "$tmp/base"
@@ -252,8 +265,7 @@ worker() {
     if [[ $target == aarch64-unknown-linux-gnu ]]; then strength "$base"; fi
     unset NUPP_CORE_AUTO_REBUILD
     if [[ "$target" != aarch64-apple-darwin ]] || surface packaging || surface bootstrap; then
-        ./bin/nupp --version
-        sh scripts/core-cli current
+        bootstrap
         export NUPP_CORE_AUTO_REBUILD=0
     fi
     case "$target" in
@@ -318,7 +330,7 @@ for target in "${targets[@]}"; do
     {
         echo 'set -eu; tmp=$(mktemp -d); planfile=$tmp/plan'
         echo "trap 'rm -rf \"\$tmp\"' EXIT"
-        declare -f selected surface strength win64_tier matrix backend worker
+        declare -f selected surface bootstrap strength win64_tier matrix backend worker
         if [[ "$target" == aarch64-unknown-linux-gnu && -s "$work/cases" ]]; then
             printf 'printf "%%s\\n" %q > "$tmp/cases"\n' "$(cat "$work/cases")"
         fi
