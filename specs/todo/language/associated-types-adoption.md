@@ -124,7 +124,7 @@ it cannot claim to be both a `Source<Frame>` and a `Source<string>`.
 
 ### Stages
 
-- [ ] **AT1: equality constraints.** Parser, checker (congruence closure over
+- [x] **AT1: equality constraints.** Parser, checker (congruence closure over
       stated equalities, checks at call sites), interface images, LSP and
       `nupp fmt`; reference and `explain` entries; tests for projection-to-
       projection and projection-to-concrete equalities, refusals at mismatched
@@ -192,7 +192,7 @@ graph TD
 ## Tasks
 
 - [ ] `associated-foundations` Support equality constraints and move the stage-zero pin (**PHASE**)
-  - [ ] `associated-equality-constraints` Support associated-type equality constraints
+  - [x] `associated-equality-constraints` Support associated-type equality constraints
     - Door: one-way: `where` clause equality constraints are new grammar that library signatures such as `zip` and user code will rely on.
     - Test checked projection equalities, mismatched call refusals, interface serialization, editor feedback and formatting.
   - [ ] `associated-pin-move` Move the stage-zero pin to a release with where clauses (**MANUAL**)

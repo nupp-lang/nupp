@@ -20,7 +20,7 @@ local members = require("nupp.compiler.types.members")
 local reflection = require("nupp.compiler.reflection")
 local T = require("nupp.compiler.types")
 
-export const SCHEMA = 15
+export const SCHEMA = 16
 
 --- What `interfaceimage.encode` is told about the run it encodes for.
 export type EncodeOptions = {
@@ -598,6 +598,12 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
             out.closed = t.closed == true
         elseif tag == "func" then
             out.sendable = t.sendable or false
+            if t.equalities ~= nil then
+                out.equalities = {}
+                for index, equality in ipairs(t.equalities) do
+                    out.equalities[index] = {left = intern(equality.left), right = intern(equality.right)}
+                end
+            end
             out.comptimeOnly = t.comptimeOnly or false
             out.foreign = t.foreign or false
             out.borrowsSelf = t.borrowsSelf or false
@@ -1108,6 +1114,13 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                     returnIndex = output.returnIndex,
                 }
             end
+            local equalities: {T.TypeEquality}? = nil
+            if node.equalities ~= nil then
+                equalities = {}
+                for index, equality in ipairs(node.equalities) do
+                    equalities[index] = {left = edge(equality.left), right = edge(equality.right)}
+                end
+            end
             made = T.func(
                 params,
                 edgeArray(node.returns),
@@ -1137,7 +1150,8 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                 node.comptimeOnly == true,
                 node.hasExplicitPreserves and node.explicitPreserves or nil,
                 node.sendable == true,
-                node.borrowedResult
+                node.borrowedResult,
+                equalities
             )
         elseif kind == "genericAlias" then
             made = T.genericAlias(
