@@ -11,11 +11,15 @@ local tableProvider = require("nupp.compiler.syntax.triviaarena.table")
 --- vm/lib, where they lived until they replaced their LuaJIT
 --- twins in src, so they are named outright until the pin moves past
 --- v0.0.15-vm.2. So is `nupp.runtime.standardos`, which the compiler's
+-- The pinned seed scans this assignment through the following blank
+-- line to discover extra roots before it can build the compiler.
+local project = {}
+
 --- `os.info` and `os.monotonic` reach as builtin extension members: the
 --- pinned stage zero's closure does not follow those. So is `simd`, whose
 --- lane runtime a chunk the core compiles calls by name
 --- (nupp.compiler.vm.scalarlanes).
-export const ROOT_EXTRAS = "nupp.compiler.hostservices,nupp.compiler.fs,nupp.compiler.project.projectconfig,"
+project.ROOT_EXTRAS = "nupp.compiler.hostservices,nupp.compiler.fs,nupp.compiler.project.projectconfig,"
     .. "nupp.runtime.standardos,nupp.vm.snapshot,"
     .. "nupp.compiler.project.store,nupp.compiler.project.fingerprint,nupp.compiler.hash,"
     .. "nupp.compiler.project.preludecache,nupp.runtime.provider.nativeprocess,"
@@ -25,6 +29,8 @@ export const ROOT_EXTRAS = "nupp.compiler.hostservices,nupp.compiler.fs,nupp.com
     .. "nupp.runtime.provider.nativeuri,nupp.runtime.provider.suspension,"
     .. "nupp.runtime.provider.workers,"
     .. "simd"
+
+export const ROOT_EXTRAS = project.ROOT_EXTRAS
 
 --- Evaluate a manifest through the installed source loader.
 --- @raises string when a manifest cannot be loaded or does not return a table.
@@ -37,6 +43,3 @@ export function manifest(path: string): table
 
     return config
 end
-
--- The build scripts and the pinned producer read `project.ROOT_EXTRAS = ` from
--- this file's text, so the module keeps its table and sets it as its value.
