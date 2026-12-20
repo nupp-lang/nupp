@@ -27,7 +27,7 @@ end
 -- What a `do` block with `local scope = coroutine.scope(...)` lowers to: the body runs
 -- with the scope, and the scope is settled on every exit, the body's failure first.
 local function scoped(options, body)
-    local scope = tasks.scope(options and options.limit, options and options.deadline)
+    local scope = tasks.scope(options and options.limit, options and options.deadline, options and options.inspect)
     local ok, problem = pcall(body, scope)
     local settled, settleProblem = pcall(scope.close, scope)
     if not ok then
@@ -36,6 +36,118 @@ local function scoped(options, body)
     if not settled then
         error(settleProblem, 0)
     end
+end
+
+function M.inspectionCopiesALiveWaitAndKeepsTheFinalOutcome()
+    scoped({inspect = true}, function(scope)
+        local wake
+        local child = scope:_spawnNamed(
+            function()
+                return tasks.suspend("test read", function(resume)
+                    wake = resume
+                    return function()
+                    end
+                end)
+            end,
+            "reader"
+        )
+        local queued = child:inspect()
+        local observer = scope:spawn(function()
+            local during = child:inspect()
+            testAssert.eq(during.id, queued.id)
+            testAssert.eq(during.scope, scope:inspect().id)
+            testAssert.eq(during.name, "reader")
+            testAssert.eq(during.status, "running")
+            testAssert.eq(during.wait.operation, "test read")
+            during.wait.operation = "changed copy"
+            testAssert.eq(child:inspect().wait.operation, "test read")
+            wake("ready")
+        end)
+        observer:await()
+        testAssert.eq(child:await(), "ready")
+        local settled = child:inspect()
+        testAssert.eq(settled.id, queued.id)
+        testAssert.eq(settled.status, "done")
+        testAssert.eq(settled.wait, nil)
+        testAssert.eq(queued.status, "queued")
+        assert(settled.captured ~= nil, "the native owner has a monotonic clock")
+        assert(settled.enqueued <= settled.started)
+        assert(settled.started <= settled.settled)
+        assert(settled.settled <= settled.captured)
+        testAssert.eq(#scope:inspect().active, 0)
+    end)
+end
+
+function M.inspectionIncludesNestedScopesWithoutRetainingSettledChildren()
+    scoped(nil, function(outer)
+        scoped(nil, function(inner)
+            local child = inner:spawn(function()
+                return "nested"
+            end)
+            local family = outer:inspect()
+            testAssert.eq(#family.active, 1)
+            testAssert.eq(family.active[1].scope, inner:inspect().id)
+            testAssert.eq(family.active[1].id, child:inspect().id)
+            testAssert.eq(family.active[1].enqueued, nil)
+            testAssert.eq(child:await(), "nested")
+            testAssert.eq(#outer:inspect().active, 0)
+            testAssert.eq(#family.active, 1)
+        end)
+    end)
+end
+
+function M.inspectionReportsAWaitingSubmission()
+    scoped({limit = 1}, function(scope)
+        local first = scope:_spawnNamed(
+            function()
+                local family = scope:inspect()
+                testAssert.eq(#family.active, 1)
+                testAssert.eq(#family.admission, 1)
+                testAssert.eq(family.admission[1].scope, family.id)
+                testAssert.eq(family.admission[1].operation, "second")
+                testAssert.eq(family.admission[1].task, nil)
+            end,
+            "first"
+        )
+        local second = scope:_spawnNamed(
+            function()
+                testAssert.eq(#scope:inspect().admission, 0)
+            end,
+            "second"
+        )
+        first:await()
+        second:await()
+    end)
+end
+
+function M.inspectionReportsLentSlotsAndCancelledHandles()
+    scoped({limit = 1, inspect = true}, function(scope)
+        local parent
+        parent = scope:spawn(function()
+            local child = scope:spawn(function()
+                local waiting = scope:inspect().admission
+                testAssert.eq(#waiting, 1)
+                testAssert.eq(waiting[1].task, parent:inspect().id)
+                testAssert.eq(waiting[1].operation, parent:inspect().wait.operation)
+
+                return 8
+            end)
+
+            return child:await()
+        end)
+        testAssert.eq(parent:await(), 8)
+        testAssert.eq(#scope:inspect().admission, 0)
+        local cancelled = scope:spawn(function()
+            error("a cancelled queued task ran")
+        end)
+        testAssert.eq(cancelled:cancel("no longer needed"), true)
+        local final = cancelled:inspect()
+        testAssert.eq(final.status, "cancelled")
+        testAssert.eq(final.cancellationRequested, true)
+        testAssert.eq(final.cancellationReason, "no longer needed")
+        testAssert.eq(final.started, nil)
+        testAssert.eq(#scope:inspect().active, 0)
+    end)
 end
 
 function M.aBlockCarriesResultsThroughItsLocals()

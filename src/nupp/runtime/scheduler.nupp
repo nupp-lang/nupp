@@ -35,6 +35,7 @@ local coroutines = require("nupp.suspension.internal.coroutines")
 local readiness = require("nupp.suspension.internal.provider")
 local suspensionHost = require("nupp.suspension.host")
 local taskownership = require("nupp.runtime.taskownership")
+local inspection = require("nupp.workers.inspection")
 
 -- The provider worker tasks run on, which a scope loads by name when it
 -- first starts one: a program that calls `work` carries it
@@ -480,7 +481,7 @@ end
 -- A task parks; the main thread's stack runs the scheduler meanwhile. A
 -- cancelled task's park raises its cancellation, unless `shielded`, whose
 -- caller must go on waiting regardless (a scope settling its children).
-local function park(arm: function(any): nil, shielded: boolean, operation: string?): any
+local function park(arm: function(any): nil, shielded: boolean, operation: string?, task: any?): any
     local record = current()
     local scope = not shielded and bodyScope(record) or nil
     checkScope(scope)
@@ -488,13 +489,15 @@ local function park(arm: function(any): nil, shielded: boolean, operation: strin
         if record.requested and not shielded then
             error(record.cancelled, 0)
         end
-        local waiter = {record = record, ticket = record.ticket}
+        local waiter = {record = record, ticket = record.ticket, operation = operation, task = task}
         arm(waiter)
         if scope ~= nil then
             scope.bodyWaiter = waiter
         end
         record.status = "parked"
+        record.inspectionWaiter = waiter
         local value = calls.park()
+        record.inspectionWaiter = nil
         record.status = "running"
         if scope ~= nil then
             scope.bodyWaiter = nil
@@ -549,7 +552,8 @@ local function sleepuntil(deadline: number): nil
         function(waiter: any): nil
             addtimer({at = deadline, waiter = waiter})
         end,
-        false
+        false,
+        "coroutine.sleepuntil"
     )
 end
 
@@ -576,6 +580,10 @@ local function suspendpark(_: suspensionHost.Handler, waiting: suspensionHost.Wa
         local answer = reactor.suspend(function(resume: reactor.Waker): function(): nil
             local entry: any = {waiting = waiting, index = #suspended + 1}
             suspended[entry.index] = entry
+            const record = current()
+            if record ~= nil then
+                record.inspectionWait = waiting
+            end
 
             local function settle(): boolean
                 local index = entry.index
@@ -588,6 +596,9 @@ local function suspendpark(_: suspensionHost.Handler, waiting: suspensionHost.Wa
                 moved.index = index
                 suspended[last] = nil
                 entry.index = 0
+                if record ~= nil then
+                    record.inspectionWait = nil
+                end
 
                 return true
             end
@@ -808,6 +819,9 @@ local function settle(record: any, status: string, value: any): nil
     removeReady(record)
     record.wake = nil
     record.status = status
+    if record.times ~= nil then
+        inspection.settle(record.times)
+    end
     if status == "done" then
         record.results = value
     else
@@ -879,6 +893,9 @@ runone = function(record: any): nil
         return
     end
     record.body = nil
+    if not record.started and record.times ~= nil then
+        inspection.start(record.times)
+    end
     record.started = true
     record.status = "running"
     local answer = calls.run(record.thread, value)
@@ -907,6 +924,9 @@ local function cancelrecord(record: any, cancelled: any): boolean
         return false
     end
     record.requested = true
+    if record.times ~= nil then
+        inspection.cancel(record.times)
+    end
     record.cancelled = cancelled
     local opened = record.opened
     for index = 1, #opened do
@@ -957,7 +977,7 @@ end
 local ScopeMethods: any = {}
 local ScopeMT: any = {__index = ScopeMethods}
 
-local function open(limit: integer?, timeoutms: number?): any
+local function open(limit: integer?, timeoutms: number?, inspect: boolean?): any
     if limit ~= nil and (limit < 1 or limit == math.huge or limit ~= math.floor(limit)) then
         error("nupp: a task scope limit must be a positive integer", 2)
     end
@@ -978,6 +998,8 @@ local function open(limit: integer?, timeoutms: number?): any
     local scope = setmetatable(
         {
             children = {},
+            openStack = opened,
+            inspectTimes = inspect == true or (inspect == nil and outer ~= nil and outer.inspectTimes == true),
             live = 0,
             lent = 0,
             -- Worker tasks the scope's worker scope has not settled, which
@@ -1013,7 +1035,7 @@ local function full(scope: any): boolean
     return scope.limit ~= nil and scope.live + scope.forks - scope.lent >= scope.limit
 end
 
-local function parkForSlot(scope: any): nil
+local function awaitSlot(scope: any, operation: string): nil
     local workers = scope.workerScope
     if scope.forks > 0 and workers ~= nil and workers._pollForSlot ~= nil and workers._pollForSlot() then
         return
@@ -1022,11 +1044,35 @@ local function parkForSlot(scope: any): nil
         function(waiter: any): nil
             scope.slots[#scope.slots + 1] = waiter
         end,
-        false
+        false,
+        operation
     )
 end
 
-local function prepareChild(scope: any, body: any, arguments: any): (thread, any)
+local function parkForSlot(scope: any, operation: string): nil
+    local pending = scope.admission
+    if pending == nil then
+        pending = {}
+        scope.admission = pending
+    end
+    const entry = {operation = operation, task = current()}
+    pending[#pending + 1] = entry
+    const ok, problem = pcall(awaitSlot, scope, operation)
+    for index = #pending, 1, -1 do
+        if pending[index] == entry then
+            table.remove(pending, index)
+            break
+        end
+    end
+    if #pending == 0 then
+        scope.admission = nil
+    end
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+local function prepareChild(scope: any, name: string, body: any, arguments: any): (thread, any)
     if scope.closed then
         error("nupp: the task scope is closed", 3)
     end
@@ -1038,7 +1084,7 @@ local function prepareChild(scope: any, body: any, arguments: any): (thread, any
             lender = record
             break
         end
-        parkForSlot(scope)
+        parkForSlot(scope, name)
         checkScope(scope)
     end
 
@@ -1046,7 +1092,7 @@ local function prepareChild(scope: any, body: any, arguments: any): (thread, any
 end
 
 local function start(scope: any, name: any, body: any, arguments: any, releaseOnRefusal: boolean?): any
-    local prepared, thread, lender = pcall(prepareChild, scope, body, arguments)
+    local prepared, thread, lender = pcall(prepareChild, scope, name, body, arguments)
     if not prepared then
         if releaseOnRefusal then
             local released, problem = pcall(taskownership.release, body)
@@ -1067,6 +1113,7 @@ local function start(scope: any, name: any, body: any, arguments: any, releaseOn
         waiters = {},
         opened = {},
         requested = false,
+        times = scope.inspectTimes and inspection.begin(true) or nil,
         started = false,
         queued = false,
         index = #scope.children + 1
@@ -1086,7 +1133,7 @@ local function start(scope: any, name: any, body: any, arguments: any, releaseOn
     if lender ~= nil then
         local reclaimed, problem = pcall(function(): nil
             while full(scope) do
-                parkForSlot(scope)
+                parkForSlot(scope, name)
             end
         end)
         lender.lending = false
@@ -1146,6 +1193,7 @@ local function workerScopeOf(scope: any): any
         }
         scope.workerScope = workersProvider().openscope(scope.deadline, observer)
         scope.workerScope._channelOwner = scope
+        scope.workerScope._inspectTimes = scope.inspectTimes
     end
 
     return scope.workerScope
@@ -1161,6 +1209,13 @@ end
 
 WorkMethods.status = function(handle: any): string
     return handle.task:status()
+end
+
+WorkMethods.inspect = function(handle: any): inspection.TaskSnapshot
+    const view = handle.task:inspect() as inspection.TaskSnapshot
+    view.scope = inspection.identify(handle.scope)
+
+    return view
 end
 
 WorkMethods.cancel = function(handle: any, reason: any): boolean
@@ -1188,7 +1243,7 @@ local function admitWorker(scope: any): any
             lender = record
             break
         end
-        parkForSlot(scope)
+        parkForSlot(scope, "worker task")
         checkScope(scope)
     end
 
@@ -1202,7 +1257,7 @@ local function lendSlot(scope: any, lender: any): nil
     scope.lent = scope.lent + 1
     local reclaimed, problem = pcall(function(): nil
         while full(scope) do
-            parkForSlot(scope)
+            parkForSlot(scope, "worker task")
         end
     end)
     lender.lending = false
@@ -1342,6 +1397,7 @@ ScopeMethods.close = function(scope: any): nil
     closeWorkers(scope, record)
     scope.closed = true
     local opened = openedScopes(record)
+    scope.openStack = nil
     for index = #opened, 1, -1 do
         if opened[index] == scope then
             table.remove(opened, index)
@@ -1545,7 +1601,8 @@ local function await(thread: any): ...any
                 record.waiters[#record.waiters + 1] = waiter
             end,
             false,
-            record.name
+            record.name,
+            record
         )
     end
     if record.status ~= "done" then
@@ -1581,6 +1638,81 @@ local function closetask(thread: any): any
     return {[0] = 1, true}
 end
 
+local function inspectTask(record: any, captured: number?): inspection.TaskSnapshot
+    const state = record.started and not final(record.status) and "running" or record.status
+    const cancelled = record.cancelled
+    const view = inspection.snapshot(
+        record,
+        record.name,
+        state,
+        record.requested,
+        cancelled and cancelled.reason,
+        record.times,
+        captured
+    )
+    view.scope = inspection.identify(record.scope)
+    view.observed = captured
+
+    const waiting = record.inspectionWait as suspensionHost.Waiting?
+    const waiter = record.inspectionWaiter
+    if waiting ~= nil and not waiting:ready() then
+        view.wait = {operation = waiting.operation}
+    elseif waiter ~= nil and waiter.ticket == record.ticket and waiter.operation ~= nil then
+        view.wait = {operation = waiter.operation, task = waiter.task and inspection.identify(waiter.task) or nil,}
+    end
+
+    return view
+end
+
+local function inspectFamily(scope: any, snapshot: inspection.ScopeSnapshot): nil
+    local parent: integer? = nil
+    if scope.admission ~= nil then
+        parent = inspection.identify(scope)
+        for _, entry in ipairs(scope.admission) do
+            snapshot.admission[
+                #snapshot.admission + 1
+            ] = {
+                scope = parent as integer,
+                operation = entry.operation,
+                task = entry.task and inspection.identify(entry.task) or nil,
+            }
+        end
+    end
+    for _, child in ipairs(scope.children) do
+        snapshot.active[#snapshot.active + 1] = inspectTask(child, snapshot.captured)
+        for _, opened in ipairs(child.opened) do
+            inspectFamily(opened, snapshot)
+        end
+    end
+    const workers = scope.workerScope
+    if workers ~= nil and workers._inspect ~= nil then
+        workers:_inspect(snapshot, parent or inspection.identify(scope))
+    end
+end
+
+ScopeMethods.inspect = function(scope: any): inspection.ScopeSnapshot
+    const snapshot: inspection.ScopeSnapshot = {
+        id = inspection.identify(scope),
+        captured = inspection.now(),
+        active = {},
+        admission = {},
+    }
+    inspectFamily(scope, snapshot)
+    if scope.openStack ~= nil then
+        local nested = false
+        for _, descendant in ipairs(scope.openStack) do
+            if nested then
+                inspectFamily(descendant, snapshot)
+            end
+            if descendant == scope then
+                nested = true
+            end
+        end
+    end
+
+    return snapshot
+end
+
 local methods: any = {
     status = function(thread: any): string
         local record = calls.data(thread)
@@ -1600,6 +1732,9 @@ local methods: any = {
         return coroutine.close(thread)
     end,
     await = await,
+    inspect = function(thread: any): inspection.TaskSnapshot
+        return inspectTask(taskof(thread), inspection.now())
+    end,
     isdone = function(thread: any): boolean
         return final(taskof(thread).status)
     end,

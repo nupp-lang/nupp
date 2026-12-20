@@ -62,6 +62,7 @@ module nupp.tasks
 
 const {type Task as Task2} = require("nupp.workers.contracts")
 const {type Status as Status2} = require("nupp.workers.contracts")
+local inspection = require("nupp.workers.inspection")
 local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
 
 local suspension = require("nupp.suspension")
@@ -142,6 +143,9 @@ local type Child = {
     continuation: boolean?,
     continuationParent: any,
     parked: suspensionHost.Waiting?,
+    waitingFor: any,
+    inspectionId: integer?,
+    times: inspection.Times?,
     thread: thread?,
     name: string,
     scope: any,
@@ -172,7 +176,15 @@ local type Child = {
 --- `queue` holds the children that may be resumed, from `head` to `tail`. `ready`
 --- counts the entries a resume would take, and `stale` the ones a child settled out
 --- from under while it sat there: readiness is `ready`, never the queue's length.
+local type SlotWait = {
+    operation: string,
+    child: Child?
+}
+
 local type ScopeState = {
+    inspectionId: integer?,
+    inspectTimes: boolean,
+    admission: {SlotWait}?,
     first: any,
     last: any,
     queue: {Child},
@@ -246,6 +258,9 @@ record tasks.Scope is own.Closeable
     --- Private state. Named rather than hidden because the checked surface below is
     --- what callers use, and a record needs somewhere to keep this.
     _state: any
+
+    --- Copies the active descendants and admission waits in this scope.
+    inspect: function(borrows self: tasks.Scope): inspection.ScopeSnapshot
 
     --- Starts a child under this scope: `scope:spawn(arguments..., f)`, or
     --- `scope:spawn(name, f)` to name one that takes no arguments.
@@ -575,6 +590,9 @@ end
 --- Its record carries the outcome from here, for whoever still holds its handle.
 local function settleChild(owner: ScopeState, child: Child, status: string): nil
     child.status = status
+    if child.times ~= nil then
+        inspection.settle(child.times)
+    end
     child.thread = nil
     if child.runnable then
         -- Settled while it sat in the queue: its entry stays until taking or compaction
@@ -684,6 +702,9 @@ requestCancellation = function(owner: ScopeState, operation: string, reason: str
     while child ~= nil do
         const after = child.after as Child?
         if child.status == "queued" or child.status == "running" then
+            if not child.requested and child.times ~= nil then
+                inspection.cancel(child.times)
+            end
             child.requested = true
             child.cancelled = child.cancelled or owner.cancellation
             markRunnable(owner, child)
@@ -732,6 +753,9 @@ local function resumeChild(owner: ScopeState, child: Child): nil
     child.runnable = false
     if child.status == "queued" then
         child.status = "running"
+        if child.times ~= nil then
+            inspection.start(child.times)
+        end
     end
     suspensionHost.consumeTurn()
     const previousScope = taskState.scope
@@ -1067,6 +1091,91 @@ end
 -- Task handles
 ----------------------------------------------------------------------------
 
+local function describeChild(owner: ScopeState, child: Child, captured: number?): inspection.TaskSnapshot
+    local wait: inspection.Wait? = nil
+    const parked = child.parked
+    if parked ~= nil and not parked:ready() then
+        const target = child.waitingFor as Child?
+        wait = {operation = parked.operation, task = target and inspection.identify(target) or nil}
+    end
+    const cancelled = child.cancelled
+    const view = inspection.snapshot(
+        child,
+        child.name,
+        child.status as inspection.Status,
+        child.requested,
+        cancelled and cancelled.reason or nil,
+        child.times,
+        captured
+    )
+    view.scope = inspection.identify(owner)
+    view.wait = wait
+    view.observed = captured
+
+    return view
+end
+
+local function describeScope(owner: ScopeState, snapshot: inspection.ScopeSnapshot): nil
+    const waits = owner.admission
+    if waits ~= nil then
+        for _, waiting in ipairs(waits) do
+            snapshot.admission[
+                #snapshot.admission + 1
+            ] = {
+                scope = inspection.identify(owner),
+                operation = waiting.operation,
+                task = waiting.child and inspection.identify(waiting.child) or nil,
+            }
+        end
+    end
+    local child = owner.first as Child?
+    while child ~= nil do
+        const current = describeChild(owner, child, snapshot.captured)
+        snapshot.active[#snapshot.active + 1] = current
+        if child.lending and current.wait ~= nil then
+            snapshot.admission[
+                #snapshot.admission + 1
+            ] = {scope = inspection.identify(owner), operation = current.wait.operation, task = current.id,}
+        end
+        if child.openScopes ~= nil then
+            for _, nested in ipairs(child.openScopes) do
+                describeScope(nested as ScopeState, snapshot)
+            end
+        end
+        child = child.after as Child?
+    end
+    const workers = owner.workerScope
+    if workers ~= nil and workers._inspect ~= nil then
+        workers:_inspect(snapshot, inspection.identify(owner))
+    end
+end
+
+function tasks.Scope.inspect(borrows self: tasks.Scope): inspection.ScopeSnapshot
+    const owner = self._state as ScopeState
+    const snapshot: inspection.ScopeSnapshot = {
+        id = inspection.identify(owner),
+        captured = inspection.now(),
+        active = {},
+        admission = {},
+    }
+    describeScope(owner, snapshot)
+    const openedIn = owner.openedIn as Child?
+    const stack = (openedIn ~= nil and openedIn.openScopes or rootOpen[owner.openedRoot]) as {ScopeState}?
+    if stack ~= nil then
+        local nested = false
+        for _, descendant in ipairs(stack) do
+            if nested then
+                describeScope(descendant, snapshot)
+            end
+            if descendant == owner then
+                nested = true
+            end
+        end
+    end
+
+    return snapshot
+end
+
 local TaskMT: any = {}
 TaskMT.__index = TaskMT
 
@@ -1084,6 +1193,10 @@ function TaskMT.status(self: any): string
     return (self._child as Child).status
 end
 
+function TaskMT.inspect(self: any): inspection.TaskSnapshot
+    return describeChild(self._owner as ScopeState, self._child as Child, inspection.now())
+end
+
 function TaskMT.cancel(self: any, reason: string?): boolean
     const child = self._child as Child
     const owner = self._owner as ScopeState
@@ -1091,6 +1204,9 @@ function TaskMT.cancel(self: any, reason: string?): boolean
         return false
     end
     child.requested = true
+    if child.times ~= nil then
+        inspection.cancel(child.times)
+    end
     child.cancelled = cancellation(child.name, reason)
     cancelOpened(child)
     if child.status == "queued" and not child.entered then
@@ -1123,9 +1239,11 @@ function TaskMT.await(self: any): ...any
             const waitingChild = taskState.child as Child
 
             const function subscribe(resume: function(boolean), _: suspension.Context): function()
+                waitingChild.waitingFor = child
                 child.waiters[#child.waiters + 1] = resume
 
                 return function(): nil
+                    waitingChild.waitingFor = nil
                     for index = #child.waiters, 1, -1 do
                         if child.waiters[index] == resume then
                             table.remove(child.waiters, index)
@@ -1138,6 +1256,7 @@ function TaskMT.await(self: any): ...any
 
             while not TaskMT.isdone(self) and not owner.failed do
                 suspension.suspend(child.name, subscribe)
+                waitingChild.waitingFor = nil
                 if waitingChild.requested then
                     error(waitingChild.cancelled as any, 0)
                 end
@@ -1162,6 +1281,33 @@ end
 
 --- How many of the scope's slots are held: every live child and outstanding worker
 --- task, less the slots children have lent to the ones they started.
+-- A driver can pump children or wait on a worker while its submission has no
+-- slot. Keep those waits visible through either path and clear them on failure.
+local function watchAdmission(owner: ScopeState, operation: string, wait: function(): boolean): boolean
+    local pending = owner.admission
+    if pending == nil then
+        pending = {}
+        owner.admission = pending
+    end
+    const entry: SlotWait = {operation = operation, child = taskState.child as Child?}
+    pending[#pending + 1] = entry
+    const ok, result = pcall(wait)
+    for index = #pending, 1, -1 do
+        if pending[index] == entry then
+            table.remove(pending, index)
+            break
+        end
+    end
+    if #pending == 0 then
+        owner.admission = nil
+    end
+    if not ok then
+        error(result, 0)
+    end
+
+    return result as boolean
+end
+
 local function occupied(owner: ScopeState): integer
     return owner.live + owner.forks - owner.lent
 end
@@ -1195,7 +1341,10 @@ local function awaitSlot(owner: ScopeState, operation: string): boolean
     while occupied(owner) >= limit and not owner.failed do
         if owner.live > 0 then
             if drivesScope(owner) then
-                pump(owner, operation, roomOrNothingToDrive)
+                watchAdmission(owner, operation, function(): boolean
+                    pump(owner, operation, roomOrNothingToDrive)
+                    return true
+                end)
             else
                 settleAgainstScope(owner)
 
@@ -1206,7 +1355,9 @@ local function awaitSlot(owner: ScopeState, operation: string): boolean
             if workerScope == nil then
                 return false
             end
-            if not workerScope:_settleOldest() then
+            if not watchAdmission(owner, operation, function(): boolean
+                return workerScope:_settleOldest()
+            end) then
                 return false
             end
         end
@@ -1324,6 +1475,9 @@ local function spawnRaw(owner: ScopeState, name: string, body: any, arguments: P
         return produced
     end)
     child.thread = co
+    if owner.inspectTimes then
+        child.times = inspection.begin(true)
+    end
     link(owner, child)
     owner.live = owner.live + 1
     -- Spawned into a scope that has already asked its children to stop, by its own
@@ -1332,6 +1486,9 @@ local function spawnRaw(owner: ScopeState, name: string, body: any, arguments: P
     const cancelled = owner.cancellation
     if cancelled ~= nil then
         child.requested = true
+        if child.times ~= nil then
+            inspection.cancel(child.times)
+        end
         child.cancelled = cancelled
     end
     markRunnable(owner, child)
@@ -1368,6 +1525,7 @@ local function workersImpl(owner: ScopeState): any
         owner.settleHook = workerModule.settle
         owner.workerScope = workerModule.openscope(owner.deadline, observer)
         owner.workerScope._channelOwner = owner.channelOwner
+        owner.workerScope._inspectTimes = owner.inspectTimes
     end
 
     return owner.workerScope
@@ -1390,6 +1548,13 @@ end
 
 function ForkMT.status(self: any): string
     return (self._task as any):status()
+end
+
+function ForkMT.inspect(self: any): inspection.TaskSnapshot
+    const view = self._task:inspect() as inspection.TaskSnapshot
+    view.scope = inspection.identify(self._owner)
+
+    return view
 end
 
 function ForkMT.cancel(self: any, reason: string?): boolean
@@ -1712,8 +1877,10 @@ local function draining(child: Child): boolean
     return false
 end
 
-local function newState(deadline: number?, limit: integer?): ScopeState
+local function newState(deadline: number?, limit: integer?, inspect: boolean?): ScopeState
+    const parent = currentScope()
     const owner: ScopeState = {
+        inspectTimes = inspect == true or (inspect == nil and parent ~= nil and parent.inspectTimes),
         first = nil,
         last = nil,
         queue = {},
@@ -1772,7 +1939,9 @@ local function newState(deadline: number?, limit: integer?): ScopeState
                 if waiting:ready() then
                     break
                 end
+                child.parked = waiting
                 coroutine.yield()
+                child.parked = nil
                 -- A child settling a scope of its own is unwinding its family, which
                 -- is what the cancellation asked for: its drain has to be able to
                 -- park. The scope raises the cancellation once it has drained.
@@ -1948,7 +2117,7 @@ end
 --- caller of whichever of the two was called.
 --- @raises string when the limit is not a positive integer or the timeout is not
 ---     finite and non-negative
-local function openState(limit: integer?, timeoutMs: number?): ScopeState
+local function openState(limit: integer?, timeoutMs: number?, inspect: boolean?): ScopeState
     if limit ~= nil and (limit < 1 or limit ~= math.floor(limit)) then
         error("nupp: a task scope limit must be a positive integer", 3)
     end
@@ -1963,7 +2132,7 @@ local function openState(limit: integer?, timeoutMs: number?): ScopeState
     if inherited ~= nil and (absolute == nil or inherited < absolute) then
         absolute = inherited
     end
-    const owner = newState(absolute, limit)
+    const owner = newState(absolute, limit, inspect)
     registerOpen(owner)
     -- The block's own waits drive the children. Installed transparently: a driver in
     -- front of the host, not a host, so where nothing hosts the frame the turn stays
@@ -1995,8 +2164,9 @@ end
 --- what its parent already promised. [](coroutine.deadline) returns the
 --- absolute deadline that results.
 ---
---- Both are named arguments: `scope()`, `scope(limit = 8)`, `scope(timeoutms = 500)`,
---- or `scope(limit = 8, timeoutms = 500)`.
+--- The arguments can be named, as in `scope(limit = 8, timeoutms = 500)`.
+--- With `inspect = true`, task snapshots include observed lifecycle times.
+--- Nested scopes inherit collection unless they pass `inspect = false`.
 ---
 --- ```nupp:fragment
 --- const sizes: {integer} = {}
@@ -2008,11 +2178,12 @@ end
 ---
 --- @param limit how many children may be live at once, or nil for no bound
 --- @param timeoutms how long the whole scope may take, in milliseconds, or nil
+--- @param inspect whether this scope and its children record lifecycle times
 --- @return the scope, settled when its local owner leaves scope
 --- @raises string where the limit is not a positive integer or the timeout is not a
 ---     finite non-negative number
-function tasks.open(limit: integer?, timeoutms: number?): affine(tasks.Scope)
-    return setmetatable({_state = openState(limit, timeoutms),}, ScopeMT) as tasks.Scope
+function tasks.open(limit: integer?, timeoutms: number?, inspect: boolean?): affine(tasks.Scope)
+    return setmetatable({_state = openState(limit, timeoutms, inspect),}, ScopeMT) as tasks.Scope
 end
 
 ----------------------------------------------------------------------------

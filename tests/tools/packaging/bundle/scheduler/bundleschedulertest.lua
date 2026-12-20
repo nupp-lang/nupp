@@ -194,11 +194,22 @@ end
 do
     local lanes = math.max(1, math.min(os.info().parallelism, 63)) as integer
     local ok, problem = pcall(function(): nil
-        do local scope = tasks.scope() ;
+        do local scope = tasks.scope(inspect = true) ;
             for _ = 1, lanes do
                 scope:work(jobs.untilCancelled)
             end
-            local squared = scope:worker(7, jobs.square):await()
+            const dedicated = scope:worker(7, jobs.square)
+            const observed = dedicated:inspect()
+            const family = scope:inspect()
+            assert(observed.scope == family.id)
+            assert(#family.active >= lanes)
+            local squared = dedicated:await()
+            const finished = dedicated:inspect()
+            assert(finished.id == observed.id and finished.status == "done")
+            assert(finished.scope == family.id)
+            for _, child in ipairs(scope:inspect().active) do
+                assert(child.id ~= finished.id, "a completed worker stayed in the active scope")
+            end
             scope:cancel()
             assert(squared == 49)
         end

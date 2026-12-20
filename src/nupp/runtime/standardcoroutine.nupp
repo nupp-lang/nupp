@@ -91,6 +91,7 @@ local constructors = require("nupp.runtime.coroutineconstructors")
 local cancellation = require("nupp.suspension.cancellation")
 local suspensionContract = require("nupp.suspension.contracts")
 local workerContract = require("nupp.workers.contracts")
+local inspection = require("nupp.workers.inspection")
 local channelTypes = require("nupp.workers.internal.channeltypes")
 local clockContract = require("nupp.runtime.contracts")
 local selectedTime = require("nupp.runtime.timeprovider").provider
@@ -132,6 +133,8 @@ export type Cancellation = source1.Cancellation
 export type Scope = source1.Scope
 export type Status = source1.Status
 export type Task<F> = source1.Task<F>
+export type TaskSnapshot = inspection.TaskSnapshot
+export type ScopeSnapshot = inspection.ScopeSnapshot
 
 --- Owns a channel's sending direction, bounded by the scope that created it.
 export type Sender<T> = channelTypes.Sender<T>

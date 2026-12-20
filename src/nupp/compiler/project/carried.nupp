@@ -72,6 +72,7 @@ export const implementations: {
     ["nupp.runtime.provider.nativehttp"] = "/nupp/runtime/provider/nativehttp.nupp",
     ["bytes._representation"] = "/bytes/_representation.nupp",
     ["nupp.workers.contracts"] = "/nupp/workers/contracts.nupp",
+    ["nupp.workers.inspection"] = "/nupp/workers/inspection.nupp",
     ["nupp.workers.internal.support"] = "/nupp/workers/internal/support.nupp",
     ["nupp.workers.internal.channeltypes"] = "/nupp/workers/internal/channeltypes.nupp",
     ["nupp.workers.internal.valuecodec"] = "/nupp/workers/internal/valuecodec.nupp",

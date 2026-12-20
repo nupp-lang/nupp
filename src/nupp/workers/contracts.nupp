@@ -33,6 +33,7 @@ instances. Provider objects and Lua closures are never transferred between lanes
 module nupp.workers.contracts
 
 const types = require("types")
+const {type Status as TaskStatus, type TaskSnapshot, type ScopeSnapshot} = require("nupp.workers.inspection")
 
 --- What may actually be submitted: a module member, or an outlined literal whose
 --- effectively-final captures can be copied to another lane. Exported so a task scope
@@ -327,10 +328,10 @@ end
 ---
 --- A closed union, so a `switch` over it needs no `else`. `coroutine` names it
 --- `Status`.
-export type Status = "queued" | "running" | "done" | "failed" | "cancelled"
+export type Status = TaskStatus
 
 @comptime
-local function TaskType(F: type): type
+local function TaskType(F: type, Snapshot: type): type
     if types.kind(F) ~= "function" then
         return types.error("a task must name a function type")
     end
@@ -376,6 +377,9 @@ local function TaskType(F: type): type
             ),
         },
 
+        --- Copies the task's observed state without driving its scheduler.
+        {name = "inspect", read = types.functiontype(types.pack({types.any}), types.pack({Snapshot})),},
+
         --- Requests cancellation and reports whether this is the first request.
         ---
         --- ```nupp:fragment
@@ -403,7 +407,7 @@ end
 --- Its `await` result pack is the function's, which is why this is derived from
 --- the function type rather than declared once over `any`. `status` returns a
 --- [](coroutine.Status).
-export type Task<F> = TaskType(F)
+export type Task<F> = TaskType(F, TaskSnapshot)
 
 --- A family of parallel child tasks, owned by the task scope whose `work` opened it.
 export record Scope
@@ -416,6 +420,8 @@ export record Scope
     _closed: boolean
     _deadline: number?
     _observer: any
+    _inspectTimes: boolean?
+    _inspect: (function(Scope, ScopeSnapshot, integer): nil)?
 
     -- Structured-task integration already guards the whole admission/handoff.
     -- Private provider callers keep using the guarded spawn and worker methods.
