@@ -524,16 +524,6 @@ local function shared(
     for _, value in ipairs(f.edgeArgs) do
         uses[value] = uses[value] + 1
     end
-    local internalCalls, cCalls: {integer} = {}, {}
-    if target.eagerCallSaves == true then
-        for at, live in pairs(a.callLive) do
-            local signature = f.op[at] == CALL and f.importSignatures[f.aux[at]] or f.aux[at]
-            local counts = f.signatures[signature].convention == ir.INTERNAL and internalCalls or cCalls
-            for _, value in ipairs(live) do
-                counts[value] = (counts[value] or 0) + 1
-            end
-        end
-    end
 
     local function weight(w: integer): integer
         return uses[w] + 1
@@ -570,14 +560,6 @@ local function shared(
         for _, reg in ipairs(list) do
             if rank == best then
                 break
-            end
-            if target.eagerCallSaves == true then
-                local clobbers = (
-                    target.preservedInternal[reg] and 0 or internalCalls[v] or 0
-                ) + (target.preservedC[reg] and 0 or cCalls[v] or 0)
-                if clobbers * 2 >= weight(v) then
-                    continue
-                end
             end
             local blocks = held[reg] or {}
             held[reg] = blocks
@@ -644,6 +626,31 @@ local function shared(
     end
 end
 
+local type CallCosts = {
+    uses: {integer},
+    internal: {integer},
+    external: {integer}
+}
+
+local function eagerCallCosts(f: ir.Function, a: allocate.Allocation): CallCosts
+    local uses, internalCalls, cCalls: {integer} = {}, {}, {}
+    for _, value in ipairs(f.args) do
+        uses[value] = (uses[value] or 0) + 1
+    end
+    for _, value in ipairs(f.edgeArgs) do
+        uses[value] = (uses[value] or 0) + 1
+    end
+    for at, live in pairs(a.callLive) do
+        local signature = f.op[at] == CALL and f.importSignatures[f.aux[at]] or f.aux[at]
+        local counts = f.signatures[signature].convention == ir.INTERNAL and internalCalls or cCalls
+        for _, value in ipairs(live) do
+            counts[value] = (counts[value] or 0) + 1
+        end
+    end
+
+    return {uses = uses, internal = internalCalls, external = cCalls}
+end
+
 local function registers(f: ir.Function, a: allocate.Allocation, target: allocate.Target): nil
     local valid, values = zeros(96), {}
     for class = 1, 2 do
@@ -665,6 +672,8 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
         "S0 allocation: scratch class"
     )
     local saving = target.saveAcrossCalls == true
+    local eager = saving and target.eagerCallSaves == true
+    local sparse = saving and not eager
     local hint = zeros(#f.valueKinds)
     for e = 1, #f.edgeTarget do
         local b = f.edgeTarget[e]
@@ -708,11 +717,12 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
     table.sort(values, function(x: integer, y: integer): boolean
         return a.start[x] < a.start[y] or a.start[x] == a.start[y] and x < y
     end)
-    if saving then
+    if sparse then
         shared(f, a, target, values, hint, passed, heir, fixed)
     end
+    local costs = eager and eagerCallCosts(f, a) or nil
     local occupied = zeros(96)
-    for _, v in ipairs(saving and {} or values) do
+    for _, v in ipairs(sparse and {} or values) do
         local list = ir.floatBank(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
         local selected: integer = 0
         local victim: integer = 0
@@ -724,15 +734,26 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
             if old ~= 0 and a.finish[old] < a.start[v] then
                 occupied[reg], old = 0, 0
             end
-            -- Not saving, a value takes only a register every call it
-            -- crosses preserves.
-            if survives(a, target, v, reg) then
+            local preserves = survives(a, target, v, reg)
+            local worthSaving = false
+            -- A volatile register is an alternative to a spill when it is
+            -- free and saving costs less than loading from a slot on use.
+            if not preserves and old == 0 and costs ~= nil then
+                local clobbers = (
+                    target.preservedInternal[reg] and 0 or costs.internal[v] or 0
+                ) + (target.preservedC[reg] and 0 or costs.external[v] or 0)
+                worthSaving = clobbers * 2 < (costs.uses[v] or 0) + 1
+            end
+            if preserves or worthSaving then
                 if old == 0 then
                     local score: integer = 1
                     if reg == placedAt then
                         score = 3
                     elseif reg == copied then
                         score = 2
+                    end
+                    if eager and preserves and (a.acrossInternal[v] or a.acrossC[v]) then
+                        score = score + 3
                     end
                     if score > rank then
                         selected, rank = reg, score
@@ -1119,7 +1140,7 @@ end
 -- is live out of, and finds which values a call crosses while they are live:
 -- an interval spans every call between its ends, on paths that never read
 -- the value again too. Saving, only these need a save slot.
-local function crossings(f: ir.Function, a: allocate.Allocation, preserved: integer): nil
+local function crossings(f: ir.Function, a: allocate.Allocation, preserved: integer, retainRanges: boolean): nil
     local count = #f.blockStart
     local liveIn: {{[integer]: boolean}} = {}
     local sizes: {integer} = {}
@@ -1190,59 +1211,61 @@ local function crossings(f: ir.Function, a: allocate.Allocation, preserved: inte
             end
         end
     end
-    -- An interval spans its value's whole liveness: in reverse postorder a
-    -- loop's blocks need not follow one another, so the latest back edge
-    -- does not bound where a value live around the loop is still needed.
-    local outs: {{[integer]: boolean}} = {}
-    for b = 1, count do
-        outs[b] = liveOut(b)
-        local out: {integer} = {}
-        for v in pairs(outs[b]) do
-            out[#out + 1] = v
-            if a.finish[v] < a.blockExit[b] then
-                a.finish[v] = a.blockExit[b]
-            end
-        end
-        table.sort(out)
-        a.liveOut[b] = out
-    end
-    for v = 1, #f.valueKinds do
-        a.ranges[v] = {}
-    end
-
-    local function range(v: integer, b: integer, first: integer, last: integer): nil
-        assert(first <= last, "S0 allocation: an empty range")
-        local list = a.ranges[v]
-        list[#list + 1], list[#list + 2], list[#list + 3] = first, last, b
-    end
-
-    for b = 1, count do
-        local ends: {[integer]: integer} = {}
-        for v in pairs(outs[b]) do
-            ends[v] = a.blockExit[b]
-        end
-        for i = f.blockEnd[b], f.blockStart[b], -1 do
-            local at = 2 * a.instructionPosition[i]
-            for _, result in ipairs({f.result[i], f.result2[i]}) do
-                if result ~= 0 then
-                    range(result, b, at + 1, ends[result] or at + 1)
-                    ends[result] = nil
+    if retainRanges then
+        -- An interval spans its value's whole liveness: in reverse postorder a
+        -- loop's blocks need not follow one another, so the latest back edge
+        -- does not bound where a value live around the loop is still needed.
+        local outs: {{[integer]: boolean}} = {}
+        for b = 1, count do
+            outs[b] = liveOut(b)
+            local out: {integer} = {}
+            for v in pairs(outs[b]) do
+                out[#out + 1] = v
+                if a.finish[v] < a.blockExit[b] then
+                    a.finish[v] = a.blockExit[b]
                 end
             end
-            for p = f.firstArg[i], f.firstArg[i] + f.nargs[i] - 1 do
-                if ends[f.args[p]] == nil then
-                    ends[f.args[p]] = at
+            table.sort(out)
+            a.liveOut[b] = out
+        end
+        for v = 1, #f.valueKinds do
+            a.ranges[v] = {}
+        end
+
+        local function range(v: integer, b: integer, first: integer, last: integer): nil
+            assert(first <= last, "S0 allocation: an empty range")
+            local list = a.ranges[v]
+            list[#list + 1], list[#list + 2], list[#list + 3] = first, last, b
+        end
+
+        for b = 1, count do
+            local ends: {[integer]: integer} = {}
+            for v in pairs(outs[b]) do
+                ends[v] = a.blockExit[b]
+            end
+            for i = f.blockEnd[b], f.blockStart[b], -1 do
+                local at = 2 * a.instructionPosition[i]
+                for _, result in ipairs({f.result[i], f.result2[i]}) do
+                    if result ~= 0 then
+                        range(result, b, at + 1, ends[result] or at + 1)
+                        ends[result] = nil
+                    end
+                end
+                for p = f.firstArg[i], f.firstArg[i] + f.nargs[i] - 1 do
+                    if ends[f.args[p]] == nil then
+                        ends[f.args[p]] = at
+                    end
                 end
             end
-        end
-        local entry = a.blockEntry[b]
-        for p = f.firstParam[b], f.firstParam[b] + f.nparams[b] - 1 do
-            local parameter = f.params[p]
-            range(parameter, b, entry, ends[parameter] or entry)
-            ends[parameter] = nil
-        end
-        for v, last in pairs(ends) do
-            range(v, b, entry, last)
+            local entry = a.blockEntry[b]
+            for p = f.firstParam[b], f.firstParam[b] + f.nparams[b] - 1 do
+                local parameter = f.params[p]
+                range(parameter, b, entry, ends[parameter] or entry)
+                ends[parameter] = nil
+            end
+            for v, last in pairs(ends) do
+                range(v, b, entry, last)
+            end
         end
     end
     for v = 1, #f.valueKinds do
@@ -2176,7 +2199,7 @@ function allocate.run(f: ir.Function, target: allocate.Target): allocate.Allocat
                 preserved = preserved + 1
             end
         end
-        crossings(f, a, preserved)
+        crossings(f, a, preserved, hasBackEdge or target.eagerCallSaves ~= true)
     end
     registers(f, a, target)
     local source: {integer} = {}
