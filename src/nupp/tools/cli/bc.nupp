@@ -189,4 +189,5 @@ function Bytecode.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Bytecode}
+@allow("private-export-type")
+export const commandType = Bytecode

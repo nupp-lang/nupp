@@ -137,8 +137,6 @@ converting a module.
 - `src/nupp/tools/build/project.nupp` — remaining.
 - `src/nupp/tools/build/tasks.nupp` — remaining.
 - `src/nupp/tools/build/testbuild.nupp` — remaining.
-- `src/nupp/tools/cli/ast.nupp` — remaining.
-- `src/nupp/tools/cli/bc.nupp` — remaining.
 - `src/nupp/tools/cli/bench.nupp` — remaining.
 - `src/nupp/tools/cli/build.nupp` — remaining.
 - `src/nupp/tools/cli/check.nupp` — remaining.
@@ -147,7 +145,6 @@ converting a module.
 - `src/nupp/tools/cli/completionscommand.nupp` — remaining.
 - `src/nupp/tools/cli/doc.nupp` — remaining.
 - `src/nupp/tools/cli/duplicates.nupp` — remaining.
-- `src/nupp/tools/cli/error.nupp` — remaining.
 - `src/nupp/tools/cli/explain.nupp` — remaining.
 - `src/nupp/tools/cli/exportc.nupp` — remaining.
 - `src/nupp/tools/cli/fixpoint.nupp` — remaining.
@@ -160,11 +157,9 @@ converting a module.
 - `src/nupp/tools/cli/migrate.nupp` — remaining.
 - `src/nupp/tools/cli/ownershipaudit.nupp` — remaining.
 - `src/nupp/tools/cli/reference.nupp` — remaining.
-- `src/nupp/tools/cli/report.nupp` — remaining.
 - `src/nupp/tools/cli/run.nupp` — remaining.
 - `src/nupp/tools/cli/task.nupp` — remaining.
 - `src/nupp/tools/cli/test.nupp` — remaining.
-- `src/nupp/tools/cli/version.nupp` — remaining.
 - `src/nupp/tools/cli/watch.nupp` — remaining.
 - `src/nupp/tools/doc/annotationapi.nupp` — remaining.
 - `src/nupp/tools/doc/annotationprose.nupp` — remaining.
