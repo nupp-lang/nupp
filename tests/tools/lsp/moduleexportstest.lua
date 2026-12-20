@@ -275,4 +275,20 @@ export = api
     package.loaded.sample = saved
 end
 
+-- base-passes: the existing tools namespace returns one empty table.
+function M.toolsNamespaceMarkerRetainsItsTableIdentity()
+    local marker = require("nupp.tools")
+    assert(type(marker) == "table" and next(marker) == nil)
+    assert(rawequal(marker, require("nupp.tools")))
+end
+
+-- base-passes: the annotation API already shares the registry by name.
+function M.annotationProseRetainsItsDynamicallyKeyedTable()
+    local prose = require("nupp.tools.doc.annotationprose")
+    for _, name in ipairs({"aot", "!internal"}) do
+        assert(type(prose[name]) == "string", name)
+    end
+    assert(rawequal(prose, require("nupp.tools.doc.annotationprose")))
+end
+
 return M

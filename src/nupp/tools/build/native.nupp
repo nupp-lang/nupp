@@ -18,15 +18,13 @@ local fs = require("nupp.compiler.fs")
 local process = require("nupp.compiler.process")
 local deps = require("nupp.tools.build.deps")
 
-local stage = {}
-
 local join = fs.join
 local windows = package.config:sub(1, 1) == "\\"
 
 --- Finds native effects in an external Lua module by checking it under Nupp's ordinary
 --- prelude. Bundled rock modules are not project source files and do not pass through
 --- the project's incremental checker.
-function stage.sourceEffects(source: string, filename: string, env: {[string]: any}?): {[string]: any}
+export function sourceEffects(source: string, filename: string, env: {[string]: any}?): {[string]: any}
     local parsed: any = parser.parse(source, filename)
     if #parsed.errors > 0 then
         return {}
@@ -70,7 +68,7 @@ local function driven(compilerRoot: string, what: string, features: {string}, ex
 end
 
 --- Adds effects found in the Lua modules selected from rock dependencies.
-function stage.dependencyEffects(
+export function dependencyEffects(
     root: string,
     config: Config,
     target: Target?,
@@ -84,7 +82,7 @@ function stage.dependencyEffects(
     for _, module in ipairs(deps.rockModules(root, config, target)) do
         local source = fs.readFile(module.path)
         if source then
-            for effect in pairs(stage.sourceEffects(source, module.path, env as {[string]: any})) do
+            for effect in pairs(sourceEffects(source, module.path, env as {[string]: any})) do
                 resolved[effect] = true
             end
         end
@@ -93,14 +91,14 @@ function stage.dependencyEffects(
     return resolved
 end
 
-function stage.resolve(effects: {[string]: any}?, overrides: {[string]: boolean}?): {[string]: boolean}
+export function resolve(effects: {[string]: any}?, overrides: {[string]: boolean}?): {[string]: boolean}
     return native.resolve(effects, overrides)
 end
 
 --- Builds the VM runtime a program binary is stamped onto, linking the
 --- native `facilities` its image reaches -- "net", "http" --
 --- and none it does not.
-function stage.vmRuntime(facilities: {string}): string?, string?
+export function vmRuntime(facilities: {string}): string?, string?
     local compilerRoot = envMod.compilerRoot()
     if not compilerRoot then
         return nil, "the VM program runtime needs compiler source; use a source checkout"
@@ -117,7 +115,7 @@ end
 --- read from the payload file at `payloadPath`, compiled ahead of time and
 --- linked with the runner archive and the native `facilities` it reaches.
 --- The result carries no code generator and runs only that image.
-function stage.vmProgramRuntime(facilities: {string}, payloadPath: string): string?, string?
+export function vmProgramRuntime(facilities: {string}, payloadPath: string): string?, string?
     local compilerRoot = envMod.compilerRoot()
     if not compilerRoot then
         return nil, "the VM program runtime needs compiler source; use a source checkout"
@@ -129,5 +127,3 @@ function stage.vmProgramRuntime(facilities: {string}, payloadPath: string): stri
 
     return built
 end
-
-export = stage

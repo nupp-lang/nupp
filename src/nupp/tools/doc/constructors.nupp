@@ -3,12 +3,10 @@ Caller-facing construction contracts and examples for records.
 ]]
 module nupp.tools.doc.constructors
 
-local extract = require("nupp.tools.doc.extract")
+local extract = require("nupp.tools.doc.internal.extract")
 local api = require("nupp.tools.doc.api")
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
-
-local constructors = {}
 
 local function typeNode(source): any
     local parsed = parser.parse("local value: " .. source, "documentation-construction.nupp")
@@ -67,7 +65,7 @@ local function substitute(source, bindings)
     return source
 end
 
-function constructors.index(modules)
+local function indexModules(modules: {any}): {[string]: any}
     local index = {}
 
     local function add(owner, module)
@@ -221,7 +219,7 @@ end
 
 -- Synthetic members live only in the rendered view. Rendering never changes
 -- the extracted declarations or adds constructors to interfaces.
-function constructors.members(owner, module, index)
+export function members(owner: any, module: any, index: any): {any}
     local members = owner.members or {}
     if (owner.kind or owner.type) ~= "record" or owner.constructionBlocked then
         return members
@@ -281,7 +279,7 @@ end
 
 -- An author's Examples section (or an unheaded code example) moves after the
 -- contract. Fence contents cannot accidentally become documentation headings.
-function constructors.examples(text)
+export function examples(text: string): (string?, string?)
     local body, examples = {}, {}
     local fence, inExamples, exampleDepth = nil, false, nil
     for line in (text .. "\n"):gmatch("(.-)\n") do
@@ -315,7 +313,7 @@ function constructors.examples(text)
     return table.concat(body, "\n"):match("^%s*(.-)%s*$"), table.concat(examples, "\n"):match("^%s*(.-)%s*$")
 end
 
-function constructors.example(member, module)
+export function example(member: any, module: any): string
     local owner = member.path:gsub("%.constructor$", "")
     local suffix = owner:sub(#module.name + 1)
     local call = owner
@@ -336,4 +334,4 @@ function constructors.example(member, module)
     return "Using values of the argument types above:\n\n```nupp\nlocal value = " .. invocation .. "\n```"
 end
 
-export = constructors
+export const index = indexModules

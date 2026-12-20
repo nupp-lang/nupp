@@ -5,8 +5,6 @@ local cst = require("nupp.compiler.syntax.cst")
 local stable = require("nupp.compiler.stable")
 const {type Binding} = require("nupp.compiler.project.libraries")
 
-local libraries = {}
-
 export type Sidecar = {
     name: string,
     path: string,
@@ -15,7 +13,7 @@ export type Sidecar = {
     caseInsensitive: boolean?
 }
 
-function libraries.collect(root: any, emitted: boolean): {string}
+export function collect(root: any, emitted: boolean): {string}
     local found: {[string]: boolean} = {}
 
     local function walk(node: any): nil
@@ -40,7 +38,7 @@ function libraries.collect(root: any, emitted: boolean): {string}
     return names
 end
 
-function libraries.names(records: {[string]: any}): {string}
+local function libraryNames(records: {[string]: any}): {string}
     local found: {[string]: boolean} = {}
     for _, record in pairs(records) do
         if not record.external then
@@ -88,7 +86,7 @@ end
 -- native file that the previous build actually used, including companions.
 -- `normalize` rewrites the text before it is digested, as the test build does
 -- to name its checkout's root the same way in every worktree.
-function libraries.input(
+export function input(
     bindings: {[string]: Binding},
     names: {string},
     digest: function(string): string,
@@ -167,7 +165,7 @@ local function copy(
     return true
 end
 
-function libraries.stage(
+export function stage(
     root: string,
     outDir: string,
     bindings: {[string]: Binding},
@@ -228,7 +226,7 @@ function libraries.stage(
     return outputs, sidecars
 end
 
-function libraries.beside(
+export function beside(
     artifact: string,
     sidecars: {Sidecar},
     reserved: {[string]: boolean},
@@ -260,4 +258,4 @@ function libraries.beside(
     return outputs
 end
 
-export = libraries
+export const names = libraryNames

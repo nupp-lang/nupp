@@ -5,7 +5,7 @@ Every question this asks is answered by the parse alone: what a declaration is
 called, what it is spelled like, which `---` run belongs to it. That is why
 documentation never invokes the checker.
 ]]
-module nupp.tools.doc.extract
+module nupp.tools.doc.internal.extract
 
 const {type LexError} = require("nupp.compiler.syntax.lexer")
 
@@ -2651,10 +2651,9 @@ end
 ---
 --- The nearest ancestor decides, rather than the immediate one, so that no module goes
 --- unlisted when a name between it and the root documents nothing. A site fills those
---- names in with [](nupp.tools.doc.extract.namespaces) and the two rules agree, but
---- a
---- caller reaching this directly with the modules it happens to hold gets the same
---- guarantee without having to.
+--- names in with [](nupp.tools.doc.internal.extract.namespaces) and the two rules
+--- agree, but a caller reaching this directly with the modules it happens to hold gets
+--- the same guarantee without having to.
 ---
 --- @param modules every module the run documented, which is what says who is documented
 --- @param name the module whose children are wanted

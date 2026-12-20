@@ -42,8 +42,6 @@ local join, normalize = fs.join, fs.normalize
 local basename = fs.basename
 local readFile, writeFile, exists = fs.readFile, fs.writeFile, fs.exists
 
-local template = {}
-
 ----------------------------------------------------------------------------
 -- What a template is
 ----------------------------------------------------------------------------
@@ -69,7 +67,7 @@ const REMOTE_STEPS = {git = true}
 const FORBIDDEN_IN_VALUE = "[/\\%z]"
 
 --- Where a template came from, after resolution and before anything is read.
-record template.Source
+export record Source
     --- "builtin", "directory" or "remote".
     kind: string
 
@@ -95,7 +93,7 @@ record template.Source
 end
 
 --- A variable a template declares.
-record template.Variable
+export record Variable
     description: string?
     default: string?
     required: boolean?
@@ -110,15 +108,15 @@ record template.Variable
 end
 
 --- A whole `template.lua`, once it has been loaded and checked.
-record template.Manifest
+export record Manifest
     description: string?
-    variables: {[string]: template.Variable}
+    variables: {[string]: Variable}
     raw: {string}
     after: {string}
 end
 
 --- A file a scaffold is going to write.
-record template.File
+export record File
     --- Relative to the template root, before substitution.
     source: string
 
@@ -132,10 +130,10 @@ record template.File
 end
 
 --- Everything a scaffold would do, worked out before any of it is done.
-record template.Plan
-    source: template.Source
+export record Plan
+    source: Source
     destination: string
-    files: {template.File}
+    files: {File}
     values: {[string]: string}
 
     --- The steps that will run, after the source-based restriction.
@@ -175,7 +173,7 @@ end
 --- so a template added to the tree is one `nupp init --list` shows.
 ---
 --- @return the names, sorted
-function template.builtins(): {string}
+export function builtins(): {string}
     local seen: {[string]: boolean} = {}
     local names: {string} = {}
     for _, path in ipairs(bundled.list(BUILTIN_PREFIX)) do
@@ -190,23 +188,6 @@ function template.builtins(): {string}
     return names
 end
 
---- A built-in's own description, for the list `nupp init --list` prints.
----
---- Reads that template's `template.lua` and nothing else, so the list says what
---- each template says about itself rather than what a table here remembers.
----
---- @param name the built-in's name
---- @return the description, or "" when it declares none or cannot be read
-function template.builtinDescription(name: string): string
-    local text = bundled.source(BUILTIN_PREFIX .. "/" .. name .. "/template.lua")
-    if not text then
-        return ""
-    end
-    local manifest = template.manifest(text, name .. "/template.lua")
-
-    return manifest and manifest.description or ""
-end
-
 --- Works out what a `TEMPLATE` argument refers to, without touching the disk.
 ---
 --- @param spelling the argument, or nil for the default template
@@ -214,7 +195,7 @@ end
 --- @param rev a `--rev` value, which may not be given alongside an `@rev`
 --- @return the source, or nil when the spelling names nothing
 --- @return why, ready to print
-function template.resolve(spelling: string?, from: string?, rev: string?): template.Source?, string?
+export function resolve(spelling: string?, from: string?, rev: string?): Source?, string?
     if from then
         if spelling then
             return nil, "--from names the template, so a template argument is one too many"
@@ -223,7 +204,7 @@ function template.resolve(spelling: string?, from: string?, rev: string?): templ
             return nil, "--rev has no meaning for a template directory"
         end
 
-        return template.Source(kind = "directory", path = normalize(from))
+        return Source(kind = "directory", path = normalize(from))
     end
     spelling = spelling or "app"
     if isPathSpelling(spelling) then
@@ -231,7 +212,7 @@ function template.resolve(spelling: string?, from: string?, rev: string?): templ
             return nil, "--rev has no meaning for a template directory"
         end
 
-        return template.Source(kind = "directory", path = normalize(spelling))
+        return Source(kind = "directory", path = normalize(spelling))
     end
     local asked, attached = spelling, nil as string?
     local base, suffix = spelling:match("^(.-)@([^@/]+)$")
@@ -243,20 +224,20 @@ function template.resolve(spelling: string?, from: string?, rev: string?): templ
     end
     local wanted = attached or rev
     if isUrlSpelling(asked) then
-        return template.Source(kind = "remote", url = asked, rev = wanted)
+        return Source(kind = "remote", url = asked, rev = wanted)
     end
     if not asked:find("/", 1, true) then
         if wanted then
             return nil, "a built-in template has no revisions to choose between"
         end
-        for _, name in ipairs(template.builtins()) do
+        for _, name in ipairs(builtins()) do
             if name == asked then
-                return template.Source(kind = "builtin", name = name)
+                return Source(kind = "builtin", name = name)
             end
         end
 
         return nil, "no built-in template is called " .. asked .. "; the built-ins are " .. table.concat(
-            template.builtins(),
+            builtins(),
             ", "
         )
     end
@@ -265,7 +246,7 @@ function template.resolve(spelling: string?, from: string?, rev: string?): templ
         return nil, "a repository template is spelled owner/repo, optionally followed by a path"
     end
 
-    return template.Source(
+    return Source(
         kind = "remote",
         url = "https://github.com/" .. owner .. "/" .. repo,
         subdir = subdir ~= "" and subdir or nil,
@@ -277,7 +258,7 @@ end
 ---
 --- @param source the resolved source
 --- @return one line naming it as precisely as it has been resolved
-function template.describe(source: template.Source): string
+export function describe(source: Source): string
     if source.kind == "builtin" then
         return "built-in template " .. tostring(source.name)
     end
@@ -492,14 +473,14 @@ end
 --- declared: their values are derived rather than asked for.
 const DERIVED = {moduleName = true, directory = true}
 
-local function readVariables(value: any): {[string]: template.Variable}?, string?
+local function readVariables(value: any): {[string]: Variable}?, string?
     if value == nil then
         return {}
     end
     if type(value) ~= "table" then
         return nil, "variables must be a table"
     end
-    local variables: {[string]: template.Variable} = {}
+    local variables: {[string]: Variable} = {}
     for name, declared in pairs(value as {[string]: any}) do
         local label = "variables." .. tostring(name)
         if type(name) ~= "string" then
@@ -537,7 +518,7 @@ local function readVariables(value: any): {[string]: template.Variable}?, string
         end
         variables[
             name
-        ] = template.Variable(
+        ] = Variable(
             description = entry.description as string?,
             default = entry.default as string?,
             required = entry.required as boolean?,
@@ -549,13 +530,7 @@ local function readVariables(value: any): {[string]: template.Variable}?, string
     return variables
 end
 
---- Loads and validates one `template.lua`.
----
---- @param text the file's contents
---- @param where the path to name in a complaint
---- @return the manifest, or nil when it does not check out
---- @return why, naming the path into the returned table
-function template.manifest(text: string, where: string): template.Manifest?, string?
+local function readManifest(text: string, where: string): Manifest?, string?
     local loaded, loadErr = loadSandboxed(text, where)
     if not loaded then
         return nil, loadErr
@@ -596,12 +571,24 @@ function template.manifest(text: string, where: string): template.Manifest?, str
         end
     end
 
-    return template.Manifest(
-        description = table_.description as string?,
-        variables = variables,
-        raw = raw,
-        after = after
-    )
+    return Manifest(description = table_.description as string?, variables = variables, raw = raw, after = after)
+end
+
+--- A built-in's own description, for the list `nupp init --list` prints.
+---
+--- Reads that template's `template.lua` and nothing else, so the list says what
+--- each template says about itself rather than what a table here remembers.
+---
+--- @param name the built-in's name
+--- @return the description, or "" when it declares none or cannot be read
+export function builtinDescription(name: string): string
+    local text = bundled.source(BUILTIN_PREFIX .. "/" .. name .. "/template.lua")
+    if not text then
+        return ""
+    end
+    local manifest = readManifest(text, name .. "/template.lua")
+
+    return manifest and manifest.description or ""
 end
 
 --- Substitution
@@ -613,7 +600,7 @@ end
 -- Substitution
 ----------------------------------------------------------------------------
 
-local function substitute(text: string, values: {[string]: string}, where: string): string?, string?
+export function substitute(text: string, values: {[string]: string}, where: string): string?, string?
     local failure: string? = nil
     -- Split on the escape first so an escaped opener cannot be re-read as one.
     local parts: {string} = {}
@@ -648,19 +635,8 @@ local function substitute(text: string, values: {[string]: string}, where: strin
     return (expanded:gsub("%z" .. "ESCAPED" .. "%z", "${"))
 end
 
-template.substitute = substitute
-
---- Works out every variable's value from the template's declarations and what the
---- user supplied.
----
---- @param manifest the loaded template manifest
---- @param name the project name
---- @param directory the destination, as the user named it
---- @param supplied values from `--set`
---- @return the values, or nil when one is missing or refused
---- @return why, in the template's own words where it gave any
-function template.values(
-    manifest: template.Manifest,
+local function resolveValues(
+    manifest: Manifest,
     name: string,
     directory: string,
     supplied: {[string]: string}?
@@ -726,7 +702,7 @@ end
 -- Planning what to write
 ----------------------------------------------------------------------------
 
-local function readTree(source: template.Source): {[string]: string}?, string?
+local function readTree(source: Source): {[string]: string}?, string?
     if source.kind == "builtin" then
         local prefix = BUILTIN_PREFIX .. "/" .. tostring(source.name)
         local files: {[string]: string} = {}
@@ -838,10 +814,10 @@ end
 --- @param opts the project name and `--set` values
 --- @return the plan, or nil when the template or the destination is refused
 --- @return why, ready to print
-function template.plan(source: template.Source, destination: string, opts: {
+export function plan(source: Source, destination: string, opts: {
     name: string?,
     set: {[string]: string}?
-}?): template.Plan?, string?
+}?): Plan?, string?
     local asked = opts or {}
     destination = normalize(destination)
     local free, freeErr = destinationIsFree(destination)
@@ -854,14 +830,14 @@ function template.plan(source: template.Source, destination: string, opts: {
     end
     local manifestText = tree["template.lua"]
     if not manifestText then
-        return nil, template.describe(source) .. " has no template.lua, so it is not a template"
+        return nil, describe(source) .. " has no template.lua, so it is not a template"
     end
-    local manifest, manifestErr = template.manifest(manifestText, "template.lua")
+    local manifest, manifestErr = readManifest(manifestText, "template.lua")
     if not manifest then
         return nil, manifestErr
     end
     local name = asked.name or basename(destination)
-    local values, valuesErr = template.values(manifest, name, destination, asked.set)
+    local values, valuesErr = resolveValues(manifest, name, destination, asked.set)
     if not values then
         return nil, valuesErr
     end
@@ -869,7 +845,7 @@ function template.plan(source: template.Source, destination: string, opts: {
     for _, glob in ipairs(manifest.raw) do
         isRaw[#isRaw + 1] = syntax.glob(glob)
     end
-    local files: {template.File} = {}
+    local files: {File} = {}
     local sources: {string} = {}
     for relative in pairs(tree) do
         if relative ~= "template.lua" then
@@ -907,10 +883,10 @@ function template.plan(source: template.Source, destination: string, opts: {
             end
             text = substituted
         end
-        files[#files + 1] = template.File(source = relative, output = output, text = text, verbatim = verbatim)
+        files[#files + 1] = File(source = relative, output = output, text = text, verbatim = verbatim)
     end
     if #files == 0 then
-        return nil, template.describe(source) .. " contains no files to write"
+        return nil, describe(source) .. " contains no files to write"
     end
     local steps: {string} = {}
     local dropped: {string} = {}
@@ -923,7 +899,7 @@ function template.plan(source: template.Source, destination: string, opts: {
         end
     end
 
-    return template.Plan(
+    return Plan(
         source = source,
         destination = destination,
         files = files,
@@ -943,13 +919,13 @@ end
 --- repeated at write time would be a second answer to a question already
 --- settled.
 ---
---- @param plan what `template.plan` worked out
+--- @param prepared what `template.plan` worked out
 --- @return the paths written, or nil on the first write that failed
 --- @return why, ready to print
-function template.write(plan: template.Plan): {string}?, string?
+export function write(prepared: Plan): {string}?, string?
     local written: {string} = {}
-    for _, file in ipairs(plan.files) do
-        local path = join(plan.destination, file.output)
+    for _, file in ipairs(prepared.files) do
+        local path = join(prepared.destination, file.output)
         local ok, err = writeFile(path, file.text)
         if not ok then
             return nil, tostring(err)
@@ -972,7 +948,7 @@ end
 --- @param into an empty directory to clone beneath
 --- @return the source, with `path` and `commit` filled in
 --- @return why, ready to print
-function template.fetch(source: template.Source, into: string): template.Source?, string?
+export function fetch(source: Source, into: string): Source?, string?
     local url = tostring(source.url)
     local checkout = join(into, "checkout")
     -- Captured rather than run: asking for a revision that turns out to be a
@@ -1030,7 +1006,7 @@ function template.fetch(source: template.Source, into: string): template.Source?
     source.commit = (head:gsub("%s+$", ""))
     source.path = source.subdir and join(checkout, source.subdir) or checkout
     if not exists(join(source.path, "template.lua")) then
-        return nil, template.describe(source) .. " has no template.lua, so it is not a template"
+        return nil, describe(source) .. " has no template.lua, so it is not a template"
     end
 
     return source
@@ -1049,7 +1025,7 @@ end
 --- @param nupp the compiler to invoke for the steps that need one
 --- @param env optional environment additions for the invoked step
 --- @return true when it succeeded
-function template.step(step: string, destination: string, nupp: string, env: {[string]: string}?): boolean
+export function step(step: string, destination: string, nupp: string, env: {[string]: string}?): boolean
     if step == "git" then
         if exists(join(destination, ".git")) then
             return true
@@ -1062,4 +1038,21 @@ function template.step(step: string, destination: string, nupp: string, env: {[s
     return process.run(argv, {cwd = destination, env = env}) == 0
 end
 
-export = template
+--- Loads and validates one `template.lua`.
+---
+--- @param text the file's contents
+--- @param where the path to name in a complaint
+--- @return the manifest, or nil when it does not check out
+--- @return why, naming the path into the returned table
+export const manifest = readManifest
+
+--- Works out every variable's value from the template's declarations and what the
+--- user supplied.
+---
+--- @param manifest the loaded template manifest
+--- @param name the project name
+--- @param directory the destination, as the user named it
+--- @param supplied values from `--set`
+--- @return the values, or nil when one is missing or refused
+--- @return why, in the template's own words where it gave any
+export const values = resolveValues

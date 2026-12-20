@@ -147,7 +147,12 @@ function M.reportsEachPathWithAnImportFix()
         assert(found[1].help == 'add `const files = require("app.files")` and write `files`', found[1].help)
         local edits = found[1].fixes[1].edits
         assert(#edits == 3, "one insertion and a replacement per path, not the whole file: " .. #edits)
-        assert(organized(source, env) == 'const files = require("app.files")\n\nreturn files.read("a"), files.exists("b")\n')
+        assert(
+            organized(
+                source,
+                env
+            ) == 'const files = require("app.files")\n\nreturn files.read("a"), files.exists("b")\n'
+        )
     end)
 end
 
@@ -239,7 +244,10 @@ function M.importsFollowModuleHeaderAndPreserveDocblocks()
     local output = userOrganized(
         'module app.reader -- module comment\n\n--- Read a file.\nexport function read(): string?\nreturn app.files.read("a")\nend\n'
     )
-    assert(output:find('module app.reader -- module comment\n\nconst files = require("app.files")\n\n--- Read', 1, true), output)
+    assert(
+        output:find('module app.reader -- module comment\n\nconst files = require("app.files")\n\n--- Read', 1, true),
+        output
+    )
     assert(output:find('--- Read a file.\nexport function read', 1, true), output)
 end
 
@@ -248,7 +256,7 @@ function M.keepsModuleDocumentationAheadOfImports()
         '--[[A documented module.]]\nmodule format\n\nexport function read(): (string?, string?)\nreturn app.files.read("a")\nend\n'
     )
     assert(output:find('--[[A documented module.]]\nmodule format\n\nconst files', 1, true), output)
-    local documented = require("nupp.tools.doc.extract").extract(output, FILE, "format")
+    local documented = require("nupp.tools.doc.internal.extract").extract(output, FILE, "format")
     assert(documented.text == "A documented module.", documented.text)
 end
 
@@ -325,8 +333,7 @@ function M.keepsInnerAnnotationsBeforeImports()
 end
 
 function M.keepsDirectBuiltinTypeAliases()
-    local source =
-        'local type Bytes = bytes.span.Span\nlocal function count(values: Bytes<uint8>): integer\nreturn #values\nend\nreturn count\n'
+    local source = 'local type Bytes = bytes.span.Span\nlocal function count(values: Bytes<uint8>): integer\nreturn #values\nend\nreturn count\n'
     assert(#diagnostics(source) == 0)
     compile(source)
 end

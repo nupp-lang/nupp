@@ -1,5 +1,5 @@
 local doc = require("nupp.tools.doc")
-local highlight = require("nupp.tools.doc.highlight")
+local highlight = require("nupp.tools.doc.internal.highlight")
 local urls = require("nupp.tools.doc.urls")
 
 local HERE = require("helpers.paths").absoluteTests
@@ -97,7 +97,7 @@ end
 
 local function renderMarkdownItem(out, item)
     out[#out + 1] = require("nupp.tools.doc.html").markdownHtml(
-        require("nupp.tools.doc.markdown").items({
+        require("nupp.tools.doc.internal.markdown").items({
             item
         }),
         nil,
@@ -191,7 +191,7 @@ function M.moduleDocumentationDoesNotConsumeFollowingComments()
 end
 
 function M.apiOverviewUsesBalancedColumns()
-    local markdown = require("nupp.tools.doc.markdown")
+    local markdown = require("nupp.tools.doc.internal.markdown")
     local html = require("nupp.tools.doc.html")
     local entries = {}
     for index = 1, 25 do
@@ -346,7 +346,7 @@ end
         end
     end
     assert(api.isInstanceMethod(items.Native.members[1]))
-    local markdown = require("nupp.tools.doc.markdown").items({items.Widget})
+    local markdown = require("nupp.tools.doc.internal.markdown").items({items.Widget})
     local overview = assert(markdown:match("#### Members\n\n(::: api%-overview.-\n:::)"), markdown)
     local static = assert(overview:match("%*%*static methods%*%*\n\n(.-)\n\n%*%*instance methods%*%*"), overview)
     local instance = assert(overview:match("%*%*instance methods%*%*\n\n(.-)\n\n%*%*types%*%*"), overview)
@@ -356,7 +356,7 @@ end
     end
     assert(markdown:find("**instance methods**\n\n- [`read`](#widgets.Widget.Nested.read)", 1, true), markdown)
     assert(markdown:find("**static methods**\n\n- [`create`](#widgets.Widget.Nested.create)", 1, true), markdown)
-    local external = require("nupp.tools.doc.markdown").items({items.External})
+    local external = require("nupp.tools.doc.internal.markdown").items({items.External})
     assert(external:find("**instance methods**\n\n- [`read`](#widgets.External.read)", 1, true), external)
     assert(external:find("**static methods**\n\n- [`create`](#widgets.External.create)", 1, true), external)
 end
@@ -1257,7 +1257,7 @@ function M.documentsComptimeCallablesAndTypeHandlesAsCompilerOnly()
     assert(members.build.isFunction and members.build.comptimeKind == "function")
     assert(not members.value.isFunction and members.value.comptimeKind == "type")
 
-    local markdownRenderer = require("nupp.tools.doc.markdown")
+    local markdownRenderer = require("nupp.tools.doc.internal.markdown")
     local htmlRenderer = require("nupp.tools.doc.html")
     local rendered = htmlRenderer.markdownHtml(markdownRenderer.items({items.Compiler}))
     assert(rendered:find("nuppdoc-kind-comptime-function", 1, true), rendered)
@@ -1502,7 +1502,7 @@ function M.argumentTypesLinkToTheMostSpecificNamespacePage()
     local links = urls.symbolLinkIndex({parent, nested, consumer})
     assert(links["types.derive.Info"] == "modules/types/derive/index.html#types.derive.Info")
     local markdown = require(
-        "nupp.tools.doc.markdown"
+        "nupp.tools.doc.internal.markdown"
     ).render({consumer}, nil, {parent, nested, consumer}, nil, "../../")
     assert(
         markdown:find("[`types.derive.Info`](../../modules/types/derive/index.html#types.derive.Info)", 1, true),
@@ -1573,7 +1573,11 @@ export function callback(): function(): nil end
     local free = markdown:match("<a id=\"example.free\"></a>(.-)\n## ")
         or assert(markdown:match("<a id=\"example.free\"></a>(.*)"))
     assert(not free:find("Returns", 1, true), free)
-    local rendered = require("nupp.tools.doc.html").markdownHtml(require("nupp.tools.doc.markdown").items({items.free}))
+    local rendered = require("nupp.tools.doc.html").markdownHtml(
+        require("nupp.tools.doc.internal.markdown").items({
+            items.free
+        })
+    )
     assert(not rendered:find(">Returns<a", 1, true))
 end
 
@@ -1838,7 +1842,7 @@ end
     assert(markdown:find("**implements**\n\n- [`Reader<T>`](#contracts.Reader)", 1, true), markdown)
     assert(markdown:find("**implements**\n\n- `External<string>`", 1, true), markdown)
     assert(not markdown:find("](External", 1, true), "an undocumented contract must not become a broken link")
-    local plain = require("nupp.tools.doc.markdown").items({items.Plain})
+    local plain = require("nupp.tools.doc.internal.markdown").items({items.Plain})
     assert(not plain:find("**implements**", 1, true), plain)
     local model = require("testjson").decode(doc.json({module}))
     for _, item in ipairs(model.modules[1].items) do
@@ -5600,7 +5604,7 @@ function M.stdlibIndexHoldsTheLibrariesTheCompilerDeclares()
 end
 
 function M.callableTypesExposeCallsWithoutTheReceiver()
-    local extract = require("nupp.tools.doc.extract")
+    local extract = require("nupp.tools.doc.internal.extract")
     assert(extract.callSignature("function<A...>(self, A...): A...") == "function<A...>(A...): A...")
     assert(
         extract.callSignature(

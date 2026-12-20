@@ -17,10 +17,8 @@ result states what is known instead of inventing a program to fit a code.
 ]]
 module nupp.tools.explain
 
-local explain = {}
-
 --- What is known about one diagnostic code.
-record explain.Entry
+export record Entry
     code: string
 
     --- A line: what the diagnostic is about.
@@ -2467,7 +2465,7 @@ end
 --- Where the reference covers a code, for the `docs` field on a diagnostic. Returns nil
 --- for a code from no family at all, which should not happen and is not worth inventing
 --- an answer for.
-function explain.anchor(code: string?): string?
+export function anchor(code: string?): string?
     if not code then
         return nil
     end
@@ -2481,7 +2479,7 @@ function explain.anchor(code: string?): string?
 end
 
 --- Everything known about a code, or nil when it belongs to no family.
-function explain.lookup(code: string): explain.Entry?
+export function lookup(code: string): Entry?
     local entry = byCode[code]
     local family = familyFor(code)
     if not entry and not family then
@@ -2491,7 +2489,7 @@ function explain.lookup(code: string): explain.Entry?
     -- so a lint's entry is filled in from there rather than said twice.
     local lint = require("nupp.compiler.lints").get(code)
     if entry then
-        return explain.Entry(
+        return Entry(
             code = code,
             summary = entry.summary,
             rule = entry.rule,
@@ -2504,7 +2502,7 @@ function explain.lookup(code: string): explain.Entry?
         )
     end
 
-    return explain.Entry(
+    return Entry(
         code = code,
         summary = lint and lint.summary or family.summary,
         rule = lint
@@ -2526,7 +2524,7 @@ end
 
 --- What the family a code belongs to is called, for grouping codes under a heading.
 --- Returns nil for a code from no family at all.
-function explain.familyTitle(code: string): string?
+export function familyTitle(code: string): string?
     local family = familyFor(code)
 
     return family and family.title or nil
@@ -2536,7 +2534,7 @@ end
 --- and every lint's code. A code that resolves only through its family is left out,
 --- because the family answers for all of them at once and a page would repeat it under
 --- a number that adds nothing.
-function explain.documented(): {string}
+export function documented(): {string}
     local codes: {string} = {}
     local seen: {[string]: boolean} = {}
     for _, entry in ipairs(ENTRIES) do
@@ -2557,7 +2555,7 @@ end
 
 --- Every code with an entry of its own, sorted. What `nupp explain` lists when it is
 --- not given a code.
-function explain.codes(): {string}
+export function codes(): {string}
     local codes: {string} = {}
     for _, entry in ipairs(ENTRIES) do
         codes[#codes + 1] = entry.code
@@ -2568,6 +2566,4 @@ function explain.codes(): {string}
 end
 
 --- The entries with examples, for the test that compiles each one.
-explain.entries = ENTRIES
-
-export = explain
+export const entries = ENTRIES

@@ -10,6 +10,7 @@ converting a module.
 - `src/events.nupp` — remaining.
 - `src/io/cli.nupp` — remaining.
 - `src/io/internal/process/init.nupp` — remaining.
+- `src/math/geometry/init.nupp` — remaining.
 - `src/nupp/bench/internal/statistics.nupp` — remaining.
 - `src/nupp/codec/json/aot.nupp` — remaining.
 - `src/nupp/codec/json/provider.nupp` — retained, true alias. JSON value and compiled serde consumers use the original portable codec provider and its shared markers. Protected by `providerconformancetest.directAliasesKeepTheProviderObject`.
@@ -127,39 +128,8 @@ converting a module.
 - `src/nupp/suspension/host.nupp` — remaining.
 - `src/nupp/suspension/init.nupp` — remaining.
 - `src/nupp/tasks.nupp` — remaining.
-- `src/nupp/tools/build/deps.nupp` — remaining.
-- `src/nupp/tools/build/libraries.nupp` — remaining.
-- `src/nupp/tools/build/modules.nupp` — remaining.
-- `src/nupp/tools/build/native.nupp` — remaining.
-- `src/nupp/tools/build/package.nupp` — remaining.
-- `src/nupp/tools/build/parallelcheck.nupp` — remaining.
-- `src/nupp/tools/build/platform.nupp` — remaining.
-- `src/nupp/tools/build/project.nupp` — remaining.
-- `src/nupp/tools/build/tasks.nupp` — remaining.
-- `src/nupp/tools/build/testbuild.nupp` — remaining.
-- `src/nupp/tools/doc/annotationapi.nupp` — remaining.
-- `src/nupp/tools/doc/annotationprose.nupp` — remaining.
-- `src/nupp/tools/doc/assets.nupp` — remaining.
-- `src/nupp/tools/doc/constructors.nupp` — remaining.
-- `src/nupp/tools/doc/files.nupp` — remaining.
-- `src/nupp/tools/doc/home.nupp` — remaining.
-- `src/nupp/tools/doc/html.nupp` — remaining.
-- `src/nupp/tools/doc/init.nupp` — remaining.
-- `src/nupp/tools/doc/markdown.nupp` — remaining.
-- `src/nupp/tools/duplicates.nupp` — remaining.
-- `src/nupp/tools/explain.nupp` — remaining.
-- `src/nupp/tools/hotsession.nupp` — remaining.
-- `src/nupp/tools/init.nupp` — remaining.
-- `src/nupp/tools/lsp/artifacts.nupp` — remaining.
-- `src/nupp/tools/lsp/complete.nupp` — remaining.
-- `src/nupp/tools/lsp/diagnostics.nupp` — remaining.
-- `src/nupp/tools/lsp/semantic.nupp` — remaining.
-- `src/nupp/tools/lsp/wire.nupp` — remaining.
-- `src/nupp/tools/reference.nupp` — remaining.
-- `src/nupp/tools/syntaxstyle.nupp` — remaining.
-- `src/nupp/tools/template.nupp` — remaining.
-- `src/nupp/tools/terminalhighlight.nupp` — remaining.
-- `src/nupp/tools/vm/project.nupp` — remaining.
+- `src/nupp/tools/doc/annotationprose.nupp` — retained, dynamic registry. The annotation API indexes documentation by annotation name, including `!internal`. Protected by `moduleexportstest.annotationProseRetainsItsDynamicallyKeyedTable`.
+- `src/nupp/tools/init.nupp` — retained, namespace table. Consumers of `require("nupp.tools")` receive the same empty table. Omitting the export returns a boolean. Protected by `moduleexportstest.toolsNamespaceMarkerRetainsItsTableIdentity`.
 - `src/nupp/workers/init.nupp` — remaining.
 - `src/simd.nupp` — remaining.
 - `src/types/init.nupp` — remaining.

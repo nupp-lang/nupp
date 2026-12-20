@@ -19,8 +19,6 @@ local loadDoc: function(string): {defaultOutDir: function(string): string} = req
 
 local jsonArray = cache.jsonArray
 
-local tasks = {}
-
 -- An editor reads this, so what an empty table means is part of the answer rather than
 -- a detail of whichever JSON runtime the interpreter loaded. The task list is marked
 -- with `jsonArray` and stays `[]` when empty; an unmarked empty table is an object.
@@ -32,7 +30,7 @@ local tasks = {}
 --- past the first four depend on which: a docs target has `sources` where a bundle has
 --- `entries`, and the test action has `argv`. `nupp task --list` prints the ones that
 --- are there, which is what makes the output say what kind of task it is.
-type tasks.Task = {
+export type Task = {
     name: string,
 
     --- Whether a build with no target named would run this one.
@@ -55,14 +53,14 @@ type tasks.Task = {
 --- Asking by name gets that one task; asking for none gets every task under `tasks`,
 --- with `default` naming which would run. Both arrive through one return, and the
 --- caller already knows which it asked for.
-type tasks.Description = {[string]: any}
+export type Description = {[string]: any}
 
 --- The target a build would select: `requested`, or the manifest's default, merged
 --- over the settings the build section shares with every target.
 ---
 --- @return the merged target
 --- @return why there is none, ready to print
-local function targetConfig(config: manifest.Config, requested: string?): (manifest.Target?, string?)
+export function targetConfig(config: manifest.Config, requested: string?): (manifest.Target?, string?)
     local target, err = projectconfig.targetConfig(config, requested)
 
     return target, err
@@ -134,7 +132,7 @@ local function taskDescription(config, name, isDefault)
     }
 end
 
-local function configuredTasks(config: manifest.Config, buildOnly: boolean?): {tasks.Task}, string?
+local function configuredTasks(config: manifest.Config, buildOnly: boolean?): {Task}, string?
     -- Every caller has already refused a manifest with no build section, which is what
     -- makes this the config's own answer rather than a guess at one.
     local build = config.build as manifest.Build
@@ -239,11 +237,11 @@ end
 --- @return why not, ready to print
 --- @return the diagnostic code for why not: NUPP0002 when the manifest cannot be used,
 ---   NUPP0003 when it does not define the task asked for
-function tasks.describe(
+export function describe(
     root: string?,
     requested: string?,
     opts: {buildOnly: boolean?}?
-): (tasks.Description?, string?, string?)
+): (Description?, string?, string?)
     local config, err = manifest.load(root or ".")
     if not config then
         return nil, err, "NUPP0002"
@@ -265,10 +263,6 @@ function tasks.describe(
     return {default = defaultName, tasks = jsonArray(tasks)}
 end
 
-function tasks.encode(value: unknown): string
+export function encode(value: unknown): string
     return json.encodevalue(value)
 end
-
-tasks.targetConfig = targetConfig
-
-export = tasks

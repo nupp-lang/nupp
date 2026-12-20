@@ -22,12 +22,10 @@ local uriToPath, pathToUri = text.uriToPath, text.pathToUri
 local positionAtOffset = text.positionAtOffset
 local readFile = text.readFile
 
-local diagnostics = {}
-
 --- What this module reads of a session. A session is built field by field as it starts
 --- and rebound when a workspace folder moves, so what a module needs of it is stated
 --- where the module reads it rather than inferred from the table that opens it.
-type diagnostics.Session = {
+export type Session = {
     --- The open documents, by URI.
     documents: {[string]: any},
 
@@ -44,7 +42,7 @@ type diagnostics.Session = {
 }
 
 --- What installing diagnostics gives the session back.
-type diagnostics.Api = {
+export type Api = {
     --- The compiler's diagnostics for a file, converted to the protocol's.
     toLspDiagnostics: function(errors: {any}, source: string?): {any},
 
@@ -75,7 +73,7 @@ local PROTOCOL_SEVERITY = {
 --- Installs diagnostic publication on a session.
 ---
 --- @param s the session's state
-function diagnostics.install(s: diagnostics.Session): diagnostics.Api
+export function install(s: Session): Api
     local notify = s.notify
 
     local function toLspDiagnostics(errors, source)
@@ -227,5 +225,3 @@ function diagnostics.install(s: diagnostics.Session): diagnostics.Api
         refreshOpenDocuments = refreshOpenDocuments,
     }
 end
-
-export = diagnostics
