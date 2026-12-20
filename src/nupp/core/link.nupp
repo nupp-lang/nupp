@@ -20,14 +20,13 @@ end
 
 -- Build-time local Nupp calls only. Typed callers and targets are checked by
 -- the graph sink before selection; this layer resolves code offsets and extent.
-local function resolve(
-    prefix: {integer},
+local function measure(
     roots: {any},
     functions: {[string]: any},
     available: integer,
     imports: any?,
     extentError: string?
-): any
+): (integer, {string}, {[string]: boolean})
     local names = sortedKeys(functions)
     assert(#roots + #names > 0 and #roots <= 256 and #names <= 4096, "core link function count")
     assert(available >= 0, "core link available extent")
@@ -84,6 +83,19 @@ local function resolve(
         end
     end
     assert(maximum <= available, spillError)
+
+    return maximum, names, cells
+end
+
+local function emit(
+    prefix: {integer},
+    roots: {any},
+    functions: {[string]: any},
+    names: {string},
+    imports: any,
+    cells: {[string]: boolean},
+    maximum: integer
+): any
     local words: {integer} = {}
     for _, word in ipairs(prefix) do
         words[#words + 1] = word
@@ -178,13 +190,16 @@ end
 -- Trusted build-time linking for the core's own code (runtime plan,
 -- "Direction": tests, not proofs). OS import slots come from the selector's
 -- `core_os_<slot>` fixup names; nothing is re-verified here.
-export function assembleTrusted(
-    prefix: {integer},
+--
+-- The guest entry needs the stack extent to write its prefix. Keep the
+-- measured graph for the final link so no code is emitted just to size it.
+-- The caller keeps the selected bodies unchanged until the link finishes.
+export function prepareTrusted(
     roots: {any},
     functions: {[string]: any},
     available: integer,
     extentError: string?
-): any
+): (integer, function({integer}): any)
     local imports: any = {}
 
     local function bind(code: any): nil
@@ -208,5 +223,21 @@ export function assembleTrusted(
         bind(code)
     end
 
-    return resolve(prefix, roots, functions, available, imports, extentError)
+    local maximum, names, cells = measure(roots, functions, available, imports, extentError)
+
+    return maximum, function(prefix: {integer}): any
+        return emit(prefix, roots, functions, names, imports, cells, maximum)
+    end
+end
+
+export function assembleTrusted(
+    prefix: {integer},
+    roots: {any},
+    functions: {[string]: any},
+    available: integer,
+    extentError: string?
+): any
+    local _, finish = prepareTrusted(roots, functions, available, extentError)
+
+    return finish(prefix)
 end

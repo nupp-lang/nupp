@@ -149,22 +149,11 @@ local function catalogBytes(source: any, capacity: integer): string
     return transport.catalog(packed.bytes, capacity, BUNDLE_OUTPUT_WORDS, worker)
 end
 
--- `words`, each four little-endian bytes. Each is its own `string.char` of
--- four: the VM's keeps only the first 128 of a longer argument list.
-local function wordBytes(words: {integer}): string
-    local parts: {string} = {}
-    for index, word in ipairs(words) do
-        parts[index] = string.char(word & 255, (word >> 8) & 255, (word >> 16) & 255, (word >> 24) & 255)
-    end
-
-    return table.concat(parts)
-end
-
 local function bundleBytes(source: any, capacity: integer): string
     assert(capacity == 65536 or capacity == 131072 or capacity == 1048576, "explicit guest scratch capacity")
     local output = shim.build(source, source.selected, capacity)
     local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
-    local code = wordBytes(output.words)
+    local code = writer.wordBytes(output.words)
     guestbuild.memory("bundle")
 
     return transport.encode("aarch64", output.entry, code, packed.bytes, capacity, BUNDLE_OUTPUT_WORDS)
