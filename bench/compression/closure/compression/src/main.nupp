@@ -1,4 +1,6 @@
 local bytes = require("bytes")
 
 local gzip = bytes.compress("gzip")
+local zstd = bytes.compress("zstd")
+assert(zstd:decompress(zstd:compress("hello")) == "hello")
 print(gzip:decompress(gzip:compress("hello")))

@@ -49,7 +49,7 @@ function M.test_a_selection_answers_only_for_the_runtime_it_was_derived_for()
             test.eq(selectioncache.lookup(paths.root, parts).programs[1].codeHex, "00", "each has its own")
         end
     )
-    os.execute("rm -rf '" .. home .. "'")
+    os.remove(home, true)
 end
 
 -- A selection names each library its program binds by where that library is.
@@ -65,12 +65,15 @@ function M.test_a_selection_answers_only_for_the_libraries_it_was_made_with()
         withVariables({NUPP_ZLIB_LIBRARY = "/two/libz.dylib"}, function()
             test.eq(selectioncache.lookup(paths.root, parts), nil, "another zlib misses")
         end)
+        withVariables({NUPP_ZSTD_LIBRARY = "/two/libzstd.dylib"}, function()
+            test.eq(selectioncache.lookup(paths.root, parts), nil, "another zstd misses")
+        end)
         withVariables({NUPP_TOOLCHAIN_DIR = home}, function()
             test.eq(selectioncache.lookup(paths.root, parts), nil, "libraries built elsewhere miss")
         end)
         test.eq(selectioncache.lookup(paths.root, parts).programs[1].codeHex, "00")
     end)
-    os.execute("rm -rf '" .. home .. "'")
+    os.remove(home, true)
 end
 
 -- A piece's key names its runtime as the derivation reads it: as it is when it

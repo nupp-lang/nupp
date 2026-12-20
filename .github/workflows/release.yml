@@ -169,7 +169,7 @@ jobs:
           test -f "release/verify-$PLATFORM/NOTICE.md"
           (
             cd "release/verify-$PLATFORM"
-            unset NUPP_COMPILER_ROOT NUPP_CORE_RUNTIME NUPP_CORE_COMPILER NUPP_CORE_CHUNK_CACHE NUPP_ZLIB_LIBRARY
+            unset NUPP_COMPILER_ROOT NUPP_CORE_RUNTIME NUPP_CORE_COMPILER NUPP_CORE_CHUNK_CACHE NUPP_ZLIB_LIBRARY NUPP_ZSTD_LIBRARY
             export NUPP_HOST_OFFLINE=1
             "./$executable" --help
             mkdir -p smoke/src

@@ -42,12 +42,12 @@ jobs:
           # the Windows job stages the pinned DLLs under those names.
           names="$PWD/build/windows-library-names"
           mkdir -p "$names"
-          for file in libnupp_markdown.dll libnupp_crc.dll libz.dll libcrypto-3.dll libssl-3.dll libcurl.dll; do
+          for file in libnupp_markdown.dll libnupp_crc.dll libz.dll libzstd.dll libcrypto-3.dll libssl-3.dll libcurl.dll; do
             : > "$names/$file"
           done
           NUPP_COMPILER_ROOT=$PWD NUPP_CORE_CATALOG=1 \
           NUPP_MARKDOWN_LIBRARY=$names/libnupp_markdown.dll NUPP_CRC_LIBRARY=$names/libnupp_crc.dll \
-          NUPP_ZLIB_LIBRARY=$names/libz.dll NUPP_CRYPTO_LIBRARY=$names/libcrypto-3.dll \
+          NUPP_ZLIB_LIBRARY=$names/libz.dll NUPP_ZSTD_LIBRARY=$names/libzstd.dll NUPP_CRYPTO_LIBRARY=$names/libcrypto-3.dll \
           NUPP_SSL_LIBRARY=$names/libssl-3.dll NUPP_CURL_LIBRARY=$names/libcurl.dll \
             ./bin/nupp __core-compiler "$PWD/build/windows-core"
           test "$(head -c 8 build/windows-core/compiler.bundle)" = NUPPCORE
@@ -136,6 +136,7 @@ jobs:
           cp "$(sh scripts/native-libraries cmark)/bin/libnupp_markdown.dll" "$lib/libnupp_markdown.dll"
           cp "$(sh scripts/native-libraries isal)/bin/libnupp_crc.dll" "$lib/libnupp_crc.dll"
           cp "$(sh scripts/native-libraries zlib)/bin/libz.dll" "$lib/libz.dll"
+          cp "$(sh scripts/native-libraries zstd)/bin/libzstd.dll" "$lib/libzstd.dll"
           cp "$(sh scripts/native-libraries libffi)/lib/libnuppffi.dll" "$lib/libnuppffi.dll"
           # The guests Linux emitted, through this host's bridge and ABI guard.
           mkdir -p build/windows-guests/lib

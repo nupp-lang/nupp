@@ -325,6 +325,7 @@ export const implementations: {
     ["nupp.compression"] = "/nupp/compression.nupp",
     ["nupp.compression.contracts"] = "/nupp/compression/contracts.nupp",
     ["nupp.runtime.provider.nativecompression"] = "/nupp/runtime/provider/nativecompression.nupp",
+    ["nupp.runtime.provider.zstd"] = "/nupp/runtime/provider/zstd.nupp",
     ["nupp.runtime.core.compressioncodec"] = "/nupp/runtime/core/compressioncodec.nupp",
     ["sqlite"] = "/sqlite/init.nupp",
     ["sqlite.internal.contracts"] = "/sqlite/internal/contracts.nupp",
