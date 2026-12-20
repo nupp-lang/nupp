@@ -33,6 +33,11 @@ tests/tools/fmt/corpus/** -text
 scripts/** text eol=lf
 .github/scripts/** text eol=lf
 
+# Keep the batch launcher's labels readable by cmd.exe and keep its shell
+# entry point runnable through Git Bash.
+bin/nupp text eol=lf
+bin/nupp.cmd text eol=crlf
+
 # The serde identity helper is embedded in the compiler bundle.
 src/nupp/serde/internal/identity.lua text eol=lf
 
