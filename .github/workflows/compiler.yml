@@ -1229,6 +1229,18 @@ jobs:
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
 
+      - name: Prepare the Lua reference interpreter
+        shell: bash
+        run: |
+          reference=$(sh .github/scripts/prepare-lua-reference.sh "$RUNNER_TEMP/nupp-lua-reference")
+          printf 'NUPP_LUA_REFERENCE=%s\n' "$reference" >> "$GITHUB_ENV"
+
+      - name: Compare generated programs with Lua
+        shell: bash
+        env:
+          NUPP_PE_COMMIT: ${{ github.event_name != 'merge_group' && (github.event.pull_request.head.sha || github.sha) || '' }}
+        run: ./bin/nupp test --fresh --verbose pedifferentialtest
+
       - name: Run the differential
         env:
           NUPP_DIFFERENTIAL_SEED: ${{ github.event.pull_request.head.sha || github.sha }}

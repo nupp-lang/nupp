@@ -67,10 +67,10 @@ programs below replace the job.
   it does list, such as `guest:loaddataprobe`, went missing. Those legs
   are the only place CI runs the whole guest catalog, `loadhostile`
   included.
-- `pedifferentialtest` starts at seed 1 in every run, so CI has only ever
-  run the same 300 programs.
-- Its independent oracle, reference Lua 5.5, is skipped in CI. No
-  workflow sets `NUPP_LUA_REFERENCE`.
+- Before the seed check, `pedifferentialtest` started at seed 1 in every
+  run, so CI exercised the same 300 programs.
+- Before CI provisioned reference Lua 5.5, it skipped that independent
+  oracle.
 
 ### Random programs
 
@@ -295,7 +295,7 @@ graph TD
   - [x] `compiler-checks-nightly` Make the nightly core guest legs pass
     - `tests/core/guests/inventory.json` lists every guest case the harness runs, no listed case is missing from a run, and `unit:harness` and `guest:harness` pass.
     - The eight `macOS arm64 / core guests` legs pass on a dispatched run, linked from the PR body.
-  - [ ] `compiler-checks-seeds` Run new programs and the reference interpreter
+  - [x] `compiler-checks-seeds` Run new programs and the reference interpreter
     - On a pull request `pedifferentialtest` takes its first seed from the head commit and prints it. A merge group runs the committed corpus and seeds 1 to 300. The nightly run takes its seed from its commit.
     - The Linux arm64 leg sets `NUPP_LUA_REFERENCE` to a Lua 5.5 pinned by digest, and fails when the reference does not run. Other hosts skip it, as today.
   - [ ] `compiler-checks-limit` Hold a check to 60 s of wall time

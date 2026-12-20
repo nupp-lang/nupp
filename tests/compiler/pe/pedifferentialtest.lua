@@ -18,9 +18,9 @@
 -- minimal program and inputs and written under corpus/generated/, which the
 -- corpus case then always runs. NUPP_PE_PROGRAMS sets how many programs a run
 -- generates and NUPP_PE_SEED the first seed, for longer soak runs.
--- NUPP_LUA_REFERENCE names the reference interpreter; otherwise `lua5.5` or
--- `lua` on PATH is used when it reports Lua 5.5, and the reference leg is
--- skipped, saying so, when there is none.
+-- NUPP_PE_COMMIT takes the first seed from the commit when no seed is set.
+-- NUPP_LUA_REFERENCE requires the named reference interpreter to run. Without
+-- it, `lua5.5` or `lua` on PATH is optional.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("helpers.fragment")
@@ -40,8 +40,22 @@ local graphrun = dofile(HERE .. "graphrun.lua")
 local GENERATED = os.getenv("NUPP_PE_CORPUS") or HERE .. "corpus/generated"
 local env = environment.new(paths.root)
 
+local function firstSeed()
+    local seed = os.getenv("NUPP_PE_SEED")
+    if seed and seed ~= "" then
+        return assert(math.tointeger(tonumber(seed)), "NUPP_PE_SEED must be an integer")
+    end
+    local commit = os.getenv("NUPP_PE_COMMIT")
+    if not commit or commit == "" then
+        return 1
+    end
+    assert(#commit == 40 and commit:match("^%x+$"), "NUPP_PE_COMMIT must be a full commit SHA")
+
+    return tonumber(commit:sub(1, 8), 16) + 1
+end
+
 local PROGRAMS = tonumber(os.getenv("NUPP_PE_PROGRAMS") or "") or 300
-local FIRST_SEED = tonumber(os.getenv("NUPP_PE_SEED") or "") or 1
+local FIRST_SEED = firstSeed()
 local INPUTS = 4
 -- Charges one interpretation may spend before the program is set aside as
 -- too slow to compare, and instructions one graph run may take.
@@ -88,12 +102,12 @@ local function reference()
         local pipe = io.popen(quote(candidate) .. ' -e "io.write(_VERSION)" 2>&1')
         if pipe then
             local version = pipe:read("a")
-            pipe:close()
-            if version == "Lua 5.5" then
+            if pipe:close() and version == "Lua 5.5" then
                 return candidate
             end
         end
     end
+    assert(not named or named == "", "NUPP_LUA_REFERENCE could not run Lua 5.5 at " .. tostring(named))
 
     return nil
 end
@@ -145,8 +159,9 @@ local function runReference(cases)
     file:close()
     local pipe = assert(io.popen(quote(LUA) .. " " .. quote(path) .. " 2>&1"))
     local output = pipe:read("a")
-    pipe:close()
+    local ok = pipe:close()
     os.remove(path)
+    assert(ok, "reference Lua could not run the generated programs:\n" .. output)
     local lines = {}
     for line in output:gmatch("[^\n]*") do
         if line ~= "" then
