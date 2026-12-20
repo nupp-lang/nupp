@@ -68,8 +68,10 @@ permissions:
 # and the trunk had no answer at all. Without it a group still holds at most
 # one pending run, and a newer push replaces that one, so the queue stays
 # bounded: one run finishing, and the tip waiting behind it.
+# A draft push can arrive after ready_for_review for the same ref.
+# Keep its skipped run from canceling the checks that just started.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: ${{ github.event.pull_request.draft && 'draft-' || '' }}${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ !(github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'core-dev' || github.ref_name == github.event.repository.default_branch)) }}
 
 # The VM compiler bootstraps the tree, built from the pinned stage-zero image
@@ -1159,13 +1161,32 @@ jobs:
             nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-${{
             hashFiles('src/**', 'nupp.lua', 'scripts/toolchain.pins') }}
 
-  owned-backend-linux-x64:
-    name: Owned backend / Linux x64 / ${{ matrix.check }}
+  build-linux-x64:
+    name: Build the compiler / Linux x64
     needs: classify
     if: needs.classify.outputs.linux-integration == 'true'
     runs-on: ubuntu-24.04
-    # The cold x64 compiler took 27 minutes to prepare. Each check also
-    # needs time to build and run its own guest with that compiler.
+    timeout-minutes: 60
+    outputs:
+      compiler-artifact: ${{ steps.compiler.outputs.artifact }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Build the compiler
+        id: compiler
+        uses: ./.github/actions/prepare
+        with:
+          save: "true"
+          trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
+
+  owned-backend-linux-x64:
+    name: Owned backend / Linux x64 / ${{ matrix.check }}
+    needs: [classify, build-linux-x64]
+    if: needs.classify.outputs.linux-integration == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux-x64.outputs.compiler-artifact }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -1177,9 +1198,6 @@ jobs:
 
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
-        with:
-          save: "true"
-          trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
       - name: Check the x86-64 compiler target
         run: test "$(sh scripts/stage0-runtime --host)" = x86_64-unknown-linux-gnu
@@ -2307,6 +2325,7 @@ jobs:
       - build-windows-arm64-seed
       - build-windows-arm64
       - fast-checks
+      - build-linux-x64
       - owned-backend-linux-x64
       - integration-linux
       - integration-macos

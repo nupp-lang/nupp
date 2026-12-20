@@ -15,6 +15,17 @@ local function workflowShellAvailable()
         and os.execute("command -v bash >/dev/null && command -v jq >/dev/null") == 0
 end
 
+function M.aLateDraftCannotCancelReadyChecks()
+    for _, name in ipairs({"compiler", "c-libraries", "measurements"}) do
+        local file = assert(io.open(".github/workflows/" .. name .. ".yml", "rb"))
+        local workflow = file:read("*a"):gsub("\r\n", "\n")
+        file:close()
+        local group = assert(workflow:match("\nconcurrency:\n  group: ([^\n]+)"))
+        test(group:find("github.ref", 1, true), name .. " groups runs by ref")
+        test(group:find("github.event.pull_request.draft && 'draft-' || ''", 1, true), name .. " separates drafts")
+    end
+end
+
 function M.queueSweeperCancelsOnlyVerifiedObsoleteCandidates()
     if workflowShellAvailable() then
         test.eq(os.execute("bash .github/scripts/test-prune-merge-queue-runs.sh"), 0)
