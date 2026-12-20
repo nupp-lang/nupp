@@ -184,9 +184,17 @@ esac`);
                         '.github/scripts/test-gpu-conformance-windows.sh', 'scripts/setup-win64']) {
         install(name, ':');
     }
+    install('.github/scripts/run-suite-shard.sh', 'echo "$*" >> .git/shards');
     const head = commit('.ci-corpus/teal/tl.lua', 'tests/compiler/pe/petieruptest.lua');
     env.NUPP_LOCAL_WIN64_SETUP = file('scripts/setup-win64');
+    env.NUPP_LOCAL_TEST_JOBS = '3';
     run(validator, [base, head]);
+    const expected = plan(head).windows.filter(leg =>
+        leg.shard === 1 && ['lane', 'native-core'].includes(leg.kind));
+    assert.ok(expected.some(leg => leg.jobs === 0));
+    assert.ok(expected.some(leg => leg.jobs === 1));
+    assert.deepEqual(read('.git/shards').trim().split('\n'), expected.map(leg =>
+        ['all', leg.shards, leg.batch, leg.jobs || 3, leg.select].join(' ').trim()));
     assert.equal(read('.git/restore-checked'), 'yes');
     const calls = read('.git/calls');
     const arm = plan(head).windowsTarget.startsWith('aarch64');

@@ -12,6 +12,8 @@
 # a stable checkout path so retained compiler pieces can match. Windows
 # ARM64 hosts provide NUPP_LOCAL_WIN64_SETUP, a shell fragment selecting
 # their MSVC x64 SDK only inside the Win64 tier test subprocess.
+# Set NUPP_LOCAL_TEST_JOBS on a memory-constrained host to replace the
+# runner's automatic worker count. Explicit matrix counts still apply.
 # Hosts sharing limited RAM can set NUPP_LOCAL_BUILD_LOCK to the same
 # absolute path and provide flock to serialize compiler bootstraps and fixpoint builds.
 #
@@ -177,6 +179,11 @@ win64_tier() (
 # Without one, the sharder uses its deterministic no-history deal throughout.
 matrix() {
     local group platform=$1 kind shards batch workers args bridge
+    local automatic=${NUPP_LOCAL_TEST_JOBS-0}
+    if [[ ! $automatic =~ ^(0|[1-9][0-9]*)$ ]]; then
+        echo "invalid NUPP_LOCAL_TEST_JOBS: $automatic" >&2
+        exit 2
+    fi
     export TIMINGS="$tmp/history.json"
     if [[ -s ${NUPP_LOCAL_HISTORY:-} ]]; then cp "$NUPP_LOCAL_HISTORY" "$TIMINGS"; fi
     # Collapse complete shard sets only. Keep the order of the first shard
@@ -229,6 +236,7 @@ matrix() {
                 fi
                 ;;
             lane|native-core)
+                if [[ $workers == 0 ]]; then workers=$automatic; fi
                 read -r -a filters <<< "$args"
                 .github/scripts/run-suite-shard.sh all "$shards" "$batch" "$workers" "${filters[@]}"
                 ;;
