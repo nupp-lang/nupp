@@ -73,12 +73,16 @@ if [ -n "$case_selection" ]; then
     unit=case
 fi
 
-# Isolate each shard's batch size, filters, exit status and resource sampler.
-run_shard() (
-mine=$({
+if [[ $shard == all ]]; then
+    [[ $shards =~ ^[1-9][0-9]*$ ]] || exit 2
+fi
+deal=$({
     printf '%s\n' "$recorded" | sed 's/^/time /'
     printf '%s\n' "$listed" | sed 's/^/name /'
 } | ./bin/nupp run tests/deal.lua "$shard" "$shards" "$unit" | tr -d '\r' | LC_ALL=C sort)
+
+# Isolate each shard's batch size, filters, exit status and resource sampler.
+run_shard() (
 count=$(printf '%s\n' "$mine" | grep -c . || true)
 echo "shard $shard of $shards: $count of $total suites"
 if [ "$count" -eq 0 ]; then
@@ -178,10 +182,17 @@ exit "$status"
 )
 
 if [[ $shard == all ]]; then
-    [[ $shards =~ ^[1-9][0-9]*$ ]] || exit 2
+    # A stale or partial deal must never drop a test from local validation.
+    assigned=$(awk -v n="$shards" '
+        NF != 2 || $1 !~ /^[1-9][0-9]*$/ || $1 > n { exit 1 }
+        { print $2 }
+    ' <<< "$deal" | LC_ALL=C sort)
+    [[ $assigned == "$listed" ]] || { echo "incomplete shard assignment" >&2; exit 1; }
     for ((shard=1; shard<=shards; shard++)); do
+        mine=$(sed -n "s/^$shard //p" <<< "$deal")
         run_shard "$@"
     done
 else
+    mine=$deal
     run_shard "$@"
 fi

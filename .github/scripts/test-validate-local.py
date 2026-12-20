@@ -23,7 +23,16 @@ class Shards(unittest.TestCase):
             runner = root / "bin/nupp"
             runner.write_text(r"""#!/bin/bash
 set -eu
-if [[ $1 == run ]]; then shift; exec luajit "$@"; fi
+if [[ $1 == run ]]; then
+    echo deal >> deals
+    shift
+    if [[ -n ${INVALID_DEAL:-} ]]; then
+        cat >/dev/null
+        printf '%s\n' "$INVALID_DEAL"
+        exit 0
+    fi
+    exec luajit "$@"
+fi
 case "$*" in
     *--list-cases) echo discovery >> count; printf 'one/a\none/b\ntwo/c\n' ;;
     *--list-suites) echo discovery >> count; printf 'one\ntwo\nthree\n' ;;
@@ -32,16 +41,18 @@ esac
 """)
             runner.chmod(0o755)
 
-            def run(shards, selection, fail="no"):
+            def run(shards, selection, fail="no", invalid=""):
                 (root / "count").write_text("")
+                (root / "deals").write_text("")
                 (root / "calls").write_text("")
                 for shard in shards:
                     subprocess.run(
                         ["bash", SCRIPTS / "run-suite-shard.sh", shard, "4", "1", "1", selection],
-                        cwd=root, env=dict(os.environ, TIMINGS="absent", FAIL=fail),
+                        cwd=root, env=dict(os.environ, TIMINGS="absent", FAIL=fail, INVALID_DEAL=invalid),
                         check=True, capture_output=True,
                     )
                 self.assertEqual(len((root / "count").read_text().splitlines()), len(shards))
+                self.assertEqual(len((root / "deals").read_text().splitlines()), len(shards))
                 return (root / "calls").read_text().splitlines()
 
             for selection in ("--case-shards=one,two", "--group=native-runtime"):
@@ -50,6 +61,11 @@ esac
                 self.assertEqual(run(["all"], selection), separate)
                 with self.assertRaises(subprocess.CalledProcessError):
                     run(["all"], selection, fail="yes")
+
+            for invalid in ("1 one\n2 two", "1 one\n2 two\n5 three", "1 one\n2 two\n2 two"):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    run(["all"], "--group=native-runtime", invalid=invalid)
+                self.assertEqual((root / "calls").read_text(), "")
 
 
 class LocalValidation(unittest.TestCase):
