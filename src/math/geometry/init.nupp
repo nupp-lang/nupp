@@ -15,4 +15,8 @@ division are separate operations. Bounds include their endpoints.
 ]]
 module math.geometry
 
-export = {f32 = require("math.geometry.f32"), f64 = require("math.geometry.f64"),}
+export = {
+    f32 = require("math.geometry.f32"),
+    f64 = require("math.geometry.f64"),
+    camera = require("math.geometry.camera"),
+}
