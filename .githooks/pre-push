@@ -33,7 +33,11 @@ changed=""
 while read -r _local localSha _remote remoteSha; do
     [ "$localSha" = "$zero" ] && continue
     if [ "$remoteSha" = "$zero" ]; then
-        base=$(git merge-base "$localSha" origin/main 2>/dev/null || true)
+        base=$(git merge-base "$localSha" origin/core-dev 2>/dev/null || true)
+        mainBase=$(git merge-base "$localSha" origin/main 2>/dev/null || true)
+        if [ -n "$mainBase" ] && { [ -z "$base" ] || git merge-base --is-ancestor "$base" "$mainBase"; }; then
+            base=$mainBase
+        fi
     else
         base=$remoteSha
     fi

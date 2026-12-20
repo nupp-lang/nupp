@@ -13,9 +13,7 @@ compiler file.
 ]]
 module nupp.compiler.fs
 
--- The `os` filesystem functions, reached directly while the pinned stage zero
--- predates them.
-const files2 = require("io.internal.files")
+const {type FileKind} = require("nupp.runtime.standardos")
 const path2 = require("io.internal.path")
 
 -- A compiler command never changes its own working directory. Remember the one its
@@ -192,7 +190,7 @@ export function readFile(path: string): string?, string?
         -- Either way, say what happened rather than the raw OS error: a caller that
         -- reports it printed a permissions complaint where the path belonged, saying
         -- neither what it tried to read nor the actual reason.
-        if files2.stat(path) == "directory" then
+        if os.stat(path) == "directory" then
             return nil, path .. " is a directory"
         end
 
@@ -201,7 +199,7 @@ export function readFile(path: string): string?, string?
     local text = f:read("*a")
     f:close()
     if not text then
-        if files2.stat(path) == "directory" then
+        if os.stat(path) == "directory" then
             return nil, path .. " is a directory"
         end
 
@@ -220,7 +218,7 @@ end
 --- checkout had no `.git`, and a types root was missing -- three different
 --- reports of one answer.
 export function exists(path: string): boolean
-    return files2.exists(path) == true
+    return os.exists(path) == true
 end
 
 export function mkdir(path: string): boolean
@@ -228,7 +226,7 @@ export function mkdir(path: string): boolean
         return true
     end
 
-    return (files2.mkdir(path))
+    return (os.mkdir(path))
 end
 
 --- What distinguishes this process's staging files from another's.
@@ -328,14 +326,16 @@ export function copyFile(source: string, destination: string): boolean?, string?
     return writeFile(destination, text)
 end
 
-local function exhausted(): (string?, files2.FileKind)
+local function exhausted(): (string?, FileKind)
     return nil, nil as any
 end
 
 --- Iterates a directory's children like `os.list`, except that a directory that
 --- cannot be opened lists as nothing.
-export function children(directory: string): function(): (string?, files2.FileKind)
-    return files2.list(directory) or exhausted
+export function children(directory: string): function(): (string?, FileKind)
+    local opened, entries = pcall(os.list, directory)
+
+    return opened and entries or exhausted
 end
 
 --- Every regular file at or under `path`, normalized and sorted.
@@ -368,7 +368,7 @@ export function listFiles(path: string, skipDirectory: (function(name: string, p
             local kind = entryKind
             local link = kind == "symlink"
             if kind == "symlink" then
-                kind = files2.stat(child) or "other"
+                kind = os.stat(child) or "other"
             end
             if kind == "directory" then
                 if not (skipDirectory and skipDirectory(name, child)) then

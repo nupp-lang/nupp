@@ -1527,15 +1527,19 @@ jobs:
       # lowering, the allocation account, the statistics and the fork merge rules
       # live in `benchtest`, which the lanes run on every change, because a
       # compiler change can break those without touching anything named above.
-      #
-      # The group also holds `petieruptest`, twenty minutes here, which the
-      # classifier selects through the files only tier-up reads.
       - name: Run the benchmark runner suite
         if: >-
           matrix.kind == 'gates' && runner.os == 'Linux'
           && contains(needs.classify.outputs.selection, '"measurement"')
         shell: bash
         run: ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=measurement
+
+      - name: Run the Linux checked guest tier suite
+        if: >-
+          matrix.kind == 'gates' && runner.os == 'Linux'
+          && contains(needs.classify.outputs.selection, '"tier-up"')
+        shell: bash
+        run: ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=tier-up
 
       # The Nupp-authored interpreter core: the handler sources lowered to CLIF,
       # compiled into an object by the glue, and the runtime's native contract
@@ -1831,14 +1835,14 @@ jobs:
       - name: Select the Win64 SDK on the Windows ARM64 runner
         if: >-
           matrix.kind == 'gates' && runner.os == 'Windows'
-          && contains(needs.classify.outputs.selection, '"measurement"')
+          && contains(needs.classify.outputs.selection, '"tier-up"')
         shell: pwsh
         run: ./.github/scripts/select-msvc-x64.ps1
 
       - name: Run the Windows x64 checked guest tier
         if: >-
           matrix.kind == 'gates' && runner.os == 'Windows'
-          && contains(needs.classify.outputs.selection, '"measurement"')
+          && contains(needs.classify.outputs.selection, '"tier-up"')
         shell: bash
         run: |
           # The tier cases use the Win64 executor and its libuv-backed worker.

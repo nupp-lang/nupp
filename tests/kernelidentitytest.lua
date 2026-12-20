@@ -145,14 +145,18 @@ function M.nativeUnitPublishesOnlyADetachedFingerprint()
         write("src/model.nupp", "module model\nexport function value(): uint64 return 1ULL end\n")
         local unit = instances.instance({["nupp.compiler.vm.nativeunit"] = true})("nupp.compiler.vm.nativeunit")
 
-        local function key()
-            local session = unit.session(
+        local function checked()
+            return unit.session(
                 root,
                 {{path = root .. "/src/model.nupp", moduleName = "model"}},
                 "aarch64-apple-darwin",
                 {"src"},
                 true
             )
+        end
+
+        local function key()
+            local session = checked()
             local digest = assert(session.cacheFingerprint())
             assert(type(digest) == "string" and session.project == nil)
 
@@ -162,16 +166,70 @@ function M.nativeUnitPublishesOnlyADetachedFingerprint()
         local first = key()
         write("src/model.nupp", "module model\nexport function value(): uint64 return 2ULL end\n")
         assert(key() ~= first, "the lowered body is part of the detached fingerprint")
-        local sealed = unit.session(
-            root,
-            {{path = root .. "/src/model.nupp", moduleName = "model"}},
-            "aarch64-apple-darwin",
-            {"src"},
-            true
-        )
+
+        local selectedKey
+        local runner = instances.instance(
+            {["nupp.core.unitrunner"] = true},
+            {
+                ["nupp.compiler.vm.nativeunit"] = unit,
+                ["nupp.compiler.vm.nativeservice"] = {
+                    owners = function(catalog)
+                        return catalog
+                    end
+                },
+                ["nupp.core.kernelcompiler"] = {
+                    keyed = function()
+                        return "fixture compiler", true
+                    end
+                },
+                ["nupp.core.sharedcache"] = {
+                    get = function(_, cacheKey)
+                        selectedKey = cacheKey
+                        return '{"allocation":{}}'
+                    end,
+                    touch = function()
+                    end,
+                },
+            },
+            nil,
+            {
+                os = setmetatable(
+                    {
+                        getenv = function(name)
+                            if name == "NUPP_COMPILER_ROOT" then
+                                return root
+                            end
+                            return os.getenv(name)
+                        end
+                    },
+                    {__index = os}
+                )
+            }
+        )("nupp.core.unitrunner")
+
+        local function allocationKey(session)
+            local scope = session.module("model")
+            selectedKey = nil
+            runner.select(
+                {catalog = {scope.exports.value}, session = session},
+                "spill",
+                root .. "/kernels",
+                nil,
+                function()
+                end,
+                scope
+            )
+
+            return assert(selectedKey)
+        end
+
+        local sealed = checked()
         assert(sealed.cacheFingerprint())
+        local beforeEdit = allocationKey(sealed)
         write("src/model.nupp", "module model\nexport function value(): uint64 return 3ULL end\n")
         assert(sealed.cacheFingerprint() == nil, "a changed sealed snapshot cannot publish a reusable key")
+        assert(allocationKey(sealed) == beforeEdit, "selection uses the source checked by the existing session")
+        assert(allocationKey(checked()) ~= beforeEdit, "a newly checked edit has its own allocation key")
     end)
 end
 

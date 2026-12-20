@@ -1,4 +1,5 @@
 local fixture = require("helpers.projectfixture")
+local providerState = require("helpers.providerstate")
 local testAssert = fixture.testAssert
 local process = fixture.process
 local fs = fixture.fs
@@ -55,6 +56,27 @@ function M.fileWalksStopAtSymbolicLinkCycles()
     testAssert.eq(#listed, 1, "a link to an ancestor is not walked again")
     testAssert.eq(listed[1], dir .. "/root/value.txt", "the ordinary file remains visible")
     remove(dir)
+end
+
+function M.fileWalksTreatMissingDirectoriesAsEmpty()
+    local dir = tempProject({["present/value.txt"] = "value\n"})
+    local name = "nupp.compiler.fs"
+    local load = providerState.instance({[name] = true}, {
+        ["io.internal.files"] = {
+            list = function()
+                error("the caller must open directories through os.list")
+            end,
+        },
+    })
+    local ok, problem = pcall(function()
+        local publicFs = load(name)
+        local missing = dir .. "/absent"
+        testAssert.eq(publicFs.children(missing)(), nil)
+        testAssert.eq(#publicFs.listFiles(missing), 0)
+        testAssert.eq(#publicFs.listFiles(dir .. "/present"), 1)
+    end)
+    remove(dir)
+    assert(ok, problem)
 end
 
 function M.stagedWritesKeepTheDestinationAfterStreamFailures()

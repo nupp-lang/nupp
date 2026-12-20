@@ -19,7 +19,7 @@
 local composer = {}
 
 -- What a platform's lanes leave to the legs that run a group by name.
-local GROUPED = "external-corpus,measurement,native-runtime,awaits-core"
+local GROUPED = "external-corpus,measurement,tier-up,native-runtime,awaits-core"
 -- The fast checks already require canonical formatting for the whole tree.
 if os.getenv("SELECTED_FAST_CHECKS") == "true" then
     GROUPED = GROUPED .. ",tree-format"
@@ -384,7 +384,7 @@ composer.SLICE_LEGS = 16
 
 --- A platform's legs when a change touches only suite files, or nil when it
 --- must run every lane. A reached suite in a group the lanes leave to their
---- own legs (the external corpus, measurements, the native runtime, the
+--- own legs (the external corpus, measurements, tier-up, the native runtime,
 --- worker channels, Windows' preflight) runs every lane. Otherwise the
 --- platform runs its native gates; every shard of each lane that deals a
 --- reached suite by case, since those suites are too long for one leg

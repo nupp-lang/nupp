@@ -9,29 +9,18 @@ That makes a folded size a property of the build target rather than the compiler
 module nupp.compiler.targetlayout
 
 local apiidentity = require("nupp.compiler.apiidentity")
-local record targetLayout
-    ABI: integer
-    keys: function(): {string}
-    has: function(string?): boolean
-    hostKey: function(): string?
-    of: function(any, string): (any?, string?)
-    vector: function(string, integer, integer): (targetLayout.Vector?, string?)
-    storageVector: function(any): (string?, integer?)
-    luaVectorAlignment: function(integer, integer): integer
-    VECTOR_ELEMENT_BYTES: {[string]: integer}
-end
 
 --- The storage a `Fixed<N>` vector field would occupy: its payload bytes, the
 --- alignment the target gives it, the padding that makes up the difference,
 --- and the size it occupies in a struct or an array stride.
-type targetLayout.Vector = {
+export type Vector = {
     payload: integer,
     alignment: integer,
     padding: integer,
     size: integer
 }
 
-targetLayout.ABI = 1
+export const ABI: integer = 1
 
 local type Scalar = {
     size: integer,
@@ -43,7 +32,7 @@ local type Model = {
     pointer: Scalar,
     int64: Scalar,
     number: Scalar,
-    vector: Vector,
+    vector: VectorAlignment,
     bitfields: string
 }
 
@@ -70,7 +59,7 @@ local type Model = {
 --- size is 16 and an array of them strides by 16. A payload past the cap,
 --- `Fixed<8>` of `float` at 32 bytes on a 16-byte target, aligns to the cap and
 --- pads to a multiple of it. Masks have no storage representation here.
-local type Vector = {maximumAlignment: integer}
+local type VectorAlignment = {maximumAlignment: integer}
 
 --- A bitfield's `offset` and `size` are its storage unit's: the declared
 --- type's bytes it is read and written through, as LuaJIT's `offsetof` answers.
@@ -140,8 +129,8 @@ local WASM32 = {
 
 local MODELS: {[string]: Model} = {}
 
-local function install(keys: {string}, profile: any)
-    for _, key in ipairs(keys) do
+local function install(targetKeys: {string}, profile: any)
+    for _, key in ipairs(targetKeys) do
         MODELS[
             key
         ] = {
@@ -173,7 +162,7 @@ local ORDERED_KEYS = {
     "x86_64-unknown-linux-gnu",
 }
 
-function targetLayout.keys(): {string}
+export function keys(): {string}
     local out = {}
     for index, key in ipairs(ORDERED_KEYS) do
         out[index] = key
@@ -182,7 +171,7 @@ function targetLayout.keys(): {string}
     return out
 end
 
-function targetLayout.has(key: string?): boolean
+export function has(key: string?): boolean
     return key ~= nil and MODELS[key] ~= nil
 end
 
@@ -205,7 +194,7 @@ end
 
 --- The explicit target key for the VM running the compiler, when modeled.
 --- Cross-target callers pass their own key and never reach this function.
-function targetLayout.hostKey(): string?
+export function hostKey(): string?
     local nativeKey = rawget(_G, "__nuppHostTargetLayout")
     if nativeKey ~= nil then
         return MODELS[nativeKey] and nativeKey or nil
@@ -231,7 +220,7 @@ end
 --- occupies under `key`, by the contract above. It is what a storage struct
 --- holding such a field is laid out by: `of` below, the generated C
 --- declaration and the native emitter all take their answer from here.
-function targetLayout.vector(key: string, elementBytes: integer, lanes: integer): (targetLayout.Vector?, string?)
+export function vector(key: string, elementBytes: integer, lanes: integer): (Vector?, string?)
     local model = MODELS[key]
     if not model then
         return nil, "unknown target layout key " .. tostring(key)
@@ -255,7 +244,7 @@ end
 
 --- The storage width of each element a vector field may have, by the
 --- element type's tag.
-const VECTOR_ELEMENT_BYTES: {
+const STORAGE_ELEMENT_BYTES: {
     [string]: integer
 } = {
     float32 = 4,
@@ -270,14 +259,14 @@ const VECTOR_ELEMENT_BYTES: {
     uint64 = 8,
 }
 
-targetLayout.VECTOR_ELEMENT_BYTES = VECTOR_ELEMENT_BYTES
+export const VECTOR_ELEMENT_BYTES: {[string]: integer} = STORAGE_ELEMENT_BYTES
 
 --- The element tag and lane count of a `simd.Vector<T, simd.Fixed<N>>` whose
 --- element is a storage width: the one vector shape with a layout that does
 --- not depend on the CPU tier, and so the one a storage struct may hold. Nil
 --- for a mask, a preferred species, a species derived from one, and anything
 --- that is not a vector.
-function targetLayout.storageVector(t: any): (string?, integer?)
+export function storageVector(t: any): (string?, integer?)
     local raw = t
     while raw ~= nil
         and (
@@ -304,7 +293,7 @@ function targetLayout.storageVector(t: any): (string?, integer?)
     while element ~= nil and (element.tag == "const" or element.tag == "selfcontained") do
         element = element.inner
     end
-    if element == nil or VECTOR_ELEMENT_BYTES[element.tag as string] == nil then
+    if element == nil or STORAGE_ELEMENT_BYTES[element.tag as string] == nil then
         return nil, nil
     end
     local species = arguments[2]
@@ -331,10 +320,10 @@ end
 --- `aligned` attribute on its C array. Every host LuaJIT runs on here is a
 --- 64-bit target or Wasm, whose allocators guarantee 16 bytes, so this is the
 --- LP64 answer; a 32-bit host would want its own key's cap.
-function targetLayout.luaVectorAlignment(elementBytes: integer, lanes: integer): integer
-    local laid = targetLayout.vector("x86_64-unknown-linux-gnu", elementBytes, lanes)
+export function luaVectorAlignment(elementBytes: integer, lanes: integer): integer
+    local laid = vector("x86_64-unknown-linux-gnu", elementBytes, lanes)
 
-    return (laid as targetLayout.Vector).alignment
+    return (laid as Vector).alignment
 end
 
 local FIXED: {
@@ -357,7 +346,7 @@ local FIXED: {
 --- fixed-width scalars, pointers (including nullable pointers and C function
 --- pointers), fixed arrays, and structs and unions composed from those, with
 --- bitfields of integer and boolean types. A pointer never follows its pointee.
-function targetLayout.of(t: any, key: string): any?, string?
+export function of(t: any, key: string): any?, string?
     local model = MODELS[key]
     if not model then
         return nil, "unknown layout target " .. tostring(key)
@@ -424,18 +413,14 @@ function targetLayout.of(t: any, key: string): any?, string?
             end
             return scalar(element.size * (subject.count as integer), element.alignment)
         elseif subject.tag == "nominal" and subject.declKind ~= "struct" then
-            local element, lanes = targetLayout.storageVector(subject)
+            local element, lanes = storageVector(subject)
             if element ~= nil then
                 -- A stored vector field: its payload padded to its alignment, as
                 -- the contract above states, so the next field and the array
                 -- stride see the padded size.
-                local laid = targetLayout.vector(
-                    key,
-                    VECTOR_ELEMENT_BYTES[element as string] as integer,
-                    lanes as integer
-                )
-                local vector = laid as targetLayout.Vector
-                return scalar(vector.size, vector.alignment)
+                local laid = vector(key, STORAGE_ELEMENT_BYTES[element as string] as integer, lanes as integer)
+                local vectorLayout = laid as Vector
+                return scalar(vectorLayout.size, vectorLayout.alignment)
             end
             local origin = subject.origin or subject
             if apiidentity.canonical(origin.moduleName or "") == "simd" and origin.name == "Mask" then
@@ -538,7 +523,7 @@ function targetLayout.of(t: any, key: string): any?, string?
         return nil, why
     end
     fields, offsets = fields or {}, offsets or {}
-    local parts = {key, "abi=" .. targetLayout.ABI}
+    local parts = {key, "abi=" .. ABI}
     if t.cdefKind then
         parts[#parts + 1] = "aggregate=" .. t.cdefKind
     end
@@ -552,7 +537,7 @@ function targetLayout.of(t: any, key: string): any?, string?
 
     return {
         target = key,
-        abi = targetLayout.ABI,
+        abi = ABI,
         size = measured.size,
         alignment = measured.alignment,
         fields = fields,
@@ -560,5 +545,3 @@ function targetLayout.of(t: any, key: string): any?, string?
         fingerprint = table.concat(parts, "|"),
     }
 end
-
-export = targetLayout

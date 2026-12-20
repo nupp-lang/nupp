@@ -1,16 +1,18 @@
--- Run from the repository root after ./bin/nupp build --target compiler.
--- luajit scripts/module-exports.lua [--write] FILE...
-package.path = "build/?.lua;" .. package.path
+-- Run from the repository root.
+-- ./bin/nupp run scripts/module-exports.lua [--write] [--record-namespace] FILE...
 local refactor = require("nupp.tools.moduleexports")
 local write = false
+local recordNamespace = false
 for _, path in ipairs(arg) do
     if path == "--write" then
         write = true
+    elseif path == "--record-namespace" then
+        recordNamespace = true
     else
         local file = assert(io.open(path, "rb"))
         local source = file:read("*a")
         file:close()
-        local result = refactor.plan(source)
+        local result = refactor.plan(source, recordNamespace)
         if result.edits then
             if write then
                 file = assert(io.open(path, "wb"))
