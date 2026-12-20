@@ -10,7 +10,10 @@
 -- has one: each run after the first resumes where the charge parked the
 -- task, with the window it left.
 local test = require("assert")
-local paths = require("helpers.paths")
+-- The publication child runs in its fixture directory. Look up helpers
+-- and runtime units in the same checkout the guest compiler reads.
+local root = os.getenv("NUPP_COMPILER_ROOT") or require("helpers.paths").root
+local pe = root .. "/tests/compiler/pe/"
 local bridge = require("helpers.corebridge")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
@@ -24,9 +27,9 @@ local graphstage = require("nupp.compiler.pe.graphstage")
 local H = {}
 
 local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
-local graphc = dofile(paths.tests .. "/compiler/pe/graphc.lua")
-local SHIPPED = dofile(paths.tests .. "/compiler/pe/shippedhandlers.lua")
-local SOURCE = paths.root .. "/src/"
+local graphc = dofile(pe .. "graphc.lua")
+local SHIPPED = dofile(pe .. "shippedhandlers.lua")
+local SOURCE = root .. "/src/"
 local LINUX_X64, WINDOWS_X64 = "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"
 
 local function x64Host()
@@ -95,7 +98,7 @@ local function built(handler)
         assert(state.handler == handler, "one build per suite")
         return state
     end
-    local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
+    local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(root, false)
     if handler then
         fixtures[#fixtures + 1] = handler
         roots[#roots + 1] = {handler.moduleName, "step"}
@@ -658,7 +661,7 @@ end
 local x64Image
 
 local function imageX64(s, entered, instructions, stopOpcode, measure)
-    x64Image = x64Image or dofile(paths.tests .. "/compiler/pe/x64codeharness.lua")
+    x64Image = x64Image or dofile(pe .. "x64codeharness.lua")
     local ops, codes = interpreter(s)
     local layout = {
         ctx = CTX,
@@ -1138,7 +1141,7 @@ local function runInterpreted(s, programs, dir, perInstruction, compiler)
             "%s -std=c11 -O2 -w -I%s %s %s%s -o %s"
         ):format(
             quote(compiler or "clang"),
-            quote(paths.root .. "/native/corec"),
+            quote(root .. "/native/corec"),
             quote(dir .. "/handlers.c"),
             quote(dir .. "/main.c"),
             mathLibrary,
@@ -1171,7 +1174,7 @@ end
 
 function H.comparisonClang(run)
     run = run or shellRun
-    local pin = assert(source(paths.root .. "/scripts/toolchain.pins"):match("\nBACKEND_CLANG_VERSION=([%d.]+)\n"))
+    local pin = assert(source(root .. "/scripts/toolchain.pins"):match("\nBACKEND_CLANG_VERSION=([%d.]+)\n"))
     local found, path = run("command -v clang")
     test(found == 0, "the backend comparison requires Clang " .. pin .. " on PATH")
     path = path:match("^%s*(.-)%s*$")
