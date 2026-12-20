@@ -63,18 +63,12 @@ local function u32(value)
     return table.concat(out)
 end
 
-local function fromHex(text)
-    return (text:gsub("..", function(pair)
-        return string.char(tonumber(pair, 16))
-    end))
-end
-
 local function bundleOf(selected)
     local words = {}
     for index, word in ipairs(selected.words) do
         words[index] = u32(word)
     end
-    local code, data = table.concat(words), fromHex(selected.dataHex)
+    local code, data = table.concat(words), selected.data
 
     return "NUPPCORE" .. u64(
         1

@@ -15,25 +15,6 @@ local sharedcache = require("nupp.core.sharedcache")
 local transport = require("nupp.core.transportbundle")
 const WORKER_ENTRY = require("nupp.compiler.vm.graphcalls").WORKER_ENTRY
 
--- Bytes are written as hex this many at a time: one format of a byte run
--- costs about a third of formatting each byte, over the tens of megabytes of
--- code a program carrying the compiler publishes.
-const HEX_RUN = 64
-const HEX_FORMAT = string.rep("%02x", HEX_RUN)
-
-local function hex(value: string): string
-    local parts: {string} = {}
-    local at, size = 1, #value
-    while at <= size do
-        local last = math.min(at + HEX_RUN - 1, size)
-        local format = last - at + 1 == HEX_RUN and HEX_FORMAT or string.rep("%02x", last - at + 1)
-        parts[#parts + 1] = string.format(format, value:byte(at, last))
-        at = last + 1
-    end
-
-    return table.concat(parts)
-end
-
 -- Wraps a primary selection in the supplemental lifecycle audit entry.
 local function inspect(source: any, selected: any, output: any, scenario: string): nil
     local audited = auditshim.build(source, selected, output, scenario)
@@ -57,6 +38,8 @@ local function inspect(source: any, selected: any, output: any, scenario: string
     output.spillOffset, output.callBytes = audited.spillOffset, audited.callBytes
 end
 
+-- Both the guest runner and the selection store carry binary strings.
+-- Keep the bytes intact through publication, including embedded zeros.
 local function publish(
     source: any,
     output: any,
@@ -70,21 +53,21 @@ local function publish(
     for _, body in ipairs(source.executable.functions) do
         local constants = {}
         for index, constant in ipairs(body.constants) do
-            constants[index] = {kind = constant.kind, valueHex = hex(constant.value)}
+            constants[index] = {kind = constant.kind, value = constant.value}
         end
         programs[
             #programs + 1
         ] = {
             owner = body.owner,
             instructions = body.instructions,
-            codeHex = hex(body.code),
+            code = body.code,
             instructionCount = body.instructionCount,
             valueCount = body.valueCount,
             calls = body.calls,
             constants = constants
         }
     end
-    output.dataHex, output.dataBytes = hex(packed.bytes), #packed.bytes
+    output.data, output.dataBytes = packed.bytes, #packed.bytes
     output.mode, output.caseName, output.metrics = mode, caseName, metrics
     output.programs, output.dataflowRefusals, output.provenanceRefusals = programs, source.refusals, refusals
     output.instanceBound = source.executable.instanceCapacity
@@ -129,7 +112,7 @@ export function selectUnits(
     local result = publish(source, output, packed, mode, caseName, source.metrics, {})
     result.chunks = {}
     for _, chunk in ipairs(source.chunks) do
-        result.chunks[#result.chunks + 1] = {name = chunk.name, hex = hex(chunk.bytes)}
+        result.chunks[#result.chunks + 1] = {name = chunk.name, bytes = chunk.bytes}
     end
     timings.shim = (timings.shim or 0) + linked - built
     timings.encode = (timings.encode or 0) + encoded - linked
@@ -189,9 +172,8 @@ end
 
 --- The core bundle the C bridge runs for case `caseName` in normal mode with
 --- `capacity` bytes of scratch: the guest's runtime and program, selected,
---- linked and encoded as `selectUnits` does, written without its published
---- hex. A case that loads binary chunks has none to load beside a bundle, and
---- is refused.
+--- linked and encoded as `selectUnits` does. A case that loads binary chunks
+--- has none to load beside a bundle, and is refused.
 export function bundle(caseName: string, capacity: integer): string
     if os.getenv("NUPP_CORE_CATALOG") == "1" then
         return catalogBytes(guestbuild.guest(caseName, "normal", nil, false, true), capacity)

@@ -1602,7 +1602,7 @@ local function bundleOf(selected, scratch)
         code = table.concat(words)
         codes[selected.words] = code
     end
-    local data = fromHex(selected.dataHex)
+    local data = selected.data
     assert(#data == selected.dataBytes, "data extent")
 
     local bundle = require("nupp.core.transportbundle")
@@ -2407,7 +2407,7 @@ local function main()
             check(selected.caseName == name and selected.mode == mode, label .. " identity")
             -- The binary chunks it loads, where it reads them.
             for _, chunk in ipairs(selected.chunks or {}) do
-                write(OUT .. "/temp/" .. chunk.name .. ".chunk", fromHex(chunk.hex))
+                write(OUT .. "/temp/" .. chunk.name .. ".chunk", chunk.bytes)
             end
             for _, source in ipairs(SOURCES[name] or {}) do
                 sourceChunk(source)
