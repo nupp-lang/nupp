@@ -381,21 +381,22 @@ end
 -- require supplies the module's name when the source declares none. A file's Unix exec
 -- line is skipped, as Lua skips it. A `sandboxed` chunk, which `load` was
 -- given an environment for, reads every global from it, so it is compiled
--- for that alone: no chunk kept for the same text stands in for it, and it is
--- not kept for one that has none.
+-- for that alone. A strict project module also checks its source in the
+-- project environment instead of reusing a chunk checked elsewhere.
 local function compiled(
     text: string,
     chunkname: string,
     path: string?,
     module: boolean,
     requiredName: string?,
-    sandboxed: boolean?
+    sandboxed: boolean?,
+    strict: boolean?
 ): (string?, string?)
     if text:byte(1) == BINARY then
         return text, nil
     end
     local key = path and keptname(path)
-    local kept = not sandboxed and chunkfiles.lookup(key, text) or nil
+    local kept = not sandboxed and not strict and chunkfiles.lookup(key, text) or nil
     if kept ~= nil then
         return kept, nil
     end
@@ -414,7 +415,7 @@ local function compiled(
         -- Kept across processes beside the record of what its check read, and
         -- answered while that still holds (corechunk.keptModule).
         local directory, entry, file = nil, nil, nil
-        if not sandboxed and path ~= nil then
+        if not sandboxed and not strict and path ~= nil then
             directory, entry, file = moduleEntry(path as string, chunkname, requiredName, text)
         end
         local held: string? = nil
@@ -426,7 +427,15 @@ local function compiled(
         end
         local bytes, problem
         if requiredName ~= nil then
-            bytes, problem = compile.compileProgram(text, chunkid(chunkname), chunkname, requiredName, nil, target)
+            bytes, problem = compile.compileProgram(
+                text,
+                chunkid(chunkname),
+                chunkname,
+                requiredName,
+                nil,
+                target,
+                strict
+            )
         else
             bytes, problem = compile.compileModule(text, chunkid(chunkname), chunkname, target)
         end
@@ -626,20 +635,21 @@ const NUPP_SUFFIX = ".nupp"
 -- Where module `name`'s source is and its text: under the checkout's src/,
 -- else under an include root of the project the compiler checks module
 -- instances in (corechunk.sourceRoots), its own root among them, as the
--- VM's loader looks; nil where neither holds it.
-local function sourcefile(name: string): (string?, string?)
+-- VM's loader looks; nil where neither holds it. The third result marks
+-- a candidate for the current project, separate from the compiler's checkout.
+local function sourcefile(name: string): (string?, string?, boolean)
     local file = name:gsub("%.", "/")
     local root = checkout()
     for _, template in ipairs(SOURCE_TEMPLATES) do
         local relative = template:gsub("%?", file)
         local text = contents(relative)
         if text ~= nil then
-            return relative, text
+            return relative, text, true
         end
         if root ~= nil then
             text = contents(root .. "/" .. relative)
             if text ~= nil then
-                return root .. "/" .. relative, text
+                return root .. "/" .. relative, text, false
             end
         end
     end
@@ -649,12 +659,12 @@ local function sourcefile(name: string): (string?, string?)
             local path = directory .. "/" .. template:sub(#"src/" + 1):gsub("%?", file)
             local text = contents(path)
             if text ~= nil then
-                return path, text
+                return path, text, true
             end
         end
     end
 
-    return nil, nil
+    return nil, nil, false
 end
 
 -- The modules sourcemodule is loading now: a require of one of them again
@@ -701,7 +711,7 @@ sourcemoduleOnce = function(name: string): (any, string?)
         -- The compiler and its dependencies load from the running image.
         return nil, nil
     end
-    local path, text = sourcefile(name)
+    local path, text, projectSource = sourcefile(name)
     if path == nil or text == nil then
         return nil, nil
     end
@@ -712,7 +722,9 @@ sourcemoduleOnce = function(name: string): (any, string?)
             return libraryvalues.settle(name, value), path
         end
     end
-    local bytes, problem = compiled(text, "@" .. path, path, module, name)
+    local loadedCompiler = compiler or libraryvalues.functions.package.loaded[COMPILER]
+    local strict = module and projectSource and loadedCompiler ~= nil and loadedCompiler.checksInProject()
+    local bytes, problem = compiled(text, "@" .. path, path, module, name, nil, strict)
     if bytes == nil then
         error("error loading module '" .. name .. "' from file '" .. path .. "':\n\t" .. tostring(problem), 3)
     end

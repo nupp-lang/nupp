@@ -533,6 +533,15 @@ export const functions: {[string]: any} = {
             table.insert(t, position as integer, value)
         end
     end,
+    -- The standard table extension fills a missing move with the legacy
+    -- raw fallback. Keep the core's indexing hooks for calls by value too.
+    ["table.move"] = function(source: {any}, first: integer, last: integer, target: integer, destination: {any}?): {any}
+        if destination == nil then
+            return table.move(source, first, last, target)
+        end
+
+        return table.move(source, first, last, target, destination)
+    end,
     ["table.createset"] = function(...: any): any
         local count = select("#", ...)
         local set = hostcalls.snapshotnewobject(-(snapshotobjects.SET as integer), count)
@@ -548,6 +557,15 @@ export const functions: {[string]: any} = {
     end,
     ["table.clear"] = function(t: table)
         table.clear(t)
+    end,
+    ["table.fill"] = function(t: {[integer]: any}, value: any, first: integer?, last: integer?)
+        table.fill(t, value, first, last)
+    end,
+    ["table.reserve"] = function(t: {[integer]: any}, nseq: integer?, nrec: integer?)
+        table.reserve(t, nseq, nrec)
+    end,
+    ["table.capacity"] = function(t: any): (integer, integer)
+        return hostcalls.tablecapacity(t, false), hostcalls.tablecapacity(t, true)
     end,
     ["table.clone"] = function(t: table): table
         return table.clone(t)

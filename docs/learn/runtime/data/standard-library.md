@@ -104,6 +104,36 @@ intrinsic namespaces and the declared modules:
 See [gpu.md](../../performance/ahead-of-time/gpu.md) for GPU kernels, and [workers.md](../concurrency/workers.md) for the worker
 scheduler and sendable values.
 
+### Filling a table range
+
+`table.fill(t, value, first, last)` assigns the same value to an inclusive range
+of integer keys in a mutable general table. The bounds default to 1 and the raw
+length at entry. Supply both bounds when filling a sparse range. Each bound
+you supply must be a positive integer. Reversed bounds select an empty range.
+
+Passing nil clears the selected keys. Reference values remain shared. The
+operation uses raw entries and skips indexing and length metamethods. Sets,
+closed records, and packed storage require their own operations.
+
+```nupp
+local states: {string} = {"queued", "queued", "queued"}
+table.fill(states, "ready", 1, 2)
+```
+
+### Reserving table capacity
+
+`table.reserve(t, nseq, nrec)` requests a minimum number of sequence slots and
+space for at least `nrec` hash entries. Omit either count to leave that region's
+requirement unchanged. Counts must be nonnegative integers. The core may round
+them up. Reserving space preserves all entries, and failure leaves the table's
+existing storage intact.
+
+`table.capacity(t)` returns the allocated sequence slots and the number of hash
+entries the table can accommodate under its load policy. It reads both counts
+without scanning entries or allocating. These operations support general tables
+with open integer keys on the native core. Packed arrays, sets, and closed
+records are outside this interface. Frozen general tables allow inspection.
+
 ## Availability and initialization
 
 Compiler namespaces and builtin-table extensions use canonical declarations.

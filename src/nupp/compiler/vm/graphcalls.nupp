@@ -825,6 +825,7 @@ local coreLibrary: {[string]: boolean} = {
     ["hostcalls.stringmeta"] = true,
     ["hostcalls.gmatchstate"] = true,
     ["hostcalls.gmatchvalues"] = true,
+    ["hostcalls.tablecapacity"] = true,
     ["hostcalls.argerror"] = true,
     ["hostcalls.randombytes"] = true,
     ["hostcalls.systemtext"] = true,
@@ -873,6 +874,8 @@ local coreLibrary: {[string]: boolean} = {
     ["table.isfrozen"] = true,
     ["table.new"] = true,
     ["table.clear"] = true,
+    ["table.fill"] = true,
+    ["table.reserve"] = true,
     ["table.clone"] = true,
     ["table.contains"] = true,
     ["table.createset"] = true,
@@ -948,8 +951,11 @@ local libraryValues: {[string]: boolean} = {
     ["string.gsub"] = true,
     ["table.concat"] = true,
     ["table.insert"] = true,
+    ["table.move"] = true,
     ["table.unpack"] = true,
     ["table.pack"] = true,
+    ["table.reserve"] = true,
+    ["table.capacity"] = true,
     ["table.freeze"] = true,
     ["table.isfrozen"] = true,
     ["table.contains"] = true,
@@ -1665,7 +1671,16 @@ end
 
 -- The library functions that answer nothing, which a library call's core
 -- form answers one nil for.
-const answersNothing: {[string]: boolean} = {print = true, ["table.insert"] = true, ["table.clear"] = true, warn = true}
+const answersNothing: {
+    [string]: boolean
+} = {
+    print = true,
+    ["table.insert"] = true,
+    ["table.clear"] = true,
+    ["table.fill"] = true,
+    ["table.reserve"] = true,
+    warn = true
+}
 
 -- The library calls with several results, which answer them as a pack.
 local packedlibrary: {

@@ -75,7 +75,9 @@ function M.helperSeedsOnlyReusableWorktreeState()
     write(origin .. "/build/log.lua", "origin-built output\n")
     write(origin .. "/build/.nupp-complete", "complete\n")
 
-    local command = (store .. "%s/scripts/worktree cached-worktree %s HEAD >/dev/null"):format(quote(origin), quote(task))
+    local command = (
+        store .. "%s/scripts/worktree cached-worktree %s HEAD >/dev/null"
+    ):format(quote(origin), quote(task))
     assert(os.execute(command) == 0, "worktree helper failed")
     assert(read(task .. "/build/cache/checks.buf") == "compiler-cache\n", "the incremental cache was not seeded")
     assert(read(task .. "/build/.nupp-test-times.json"):find('"slow":10', 1, true), "test timings were not seeded")
@@ -109,6 +111,20 @@ function M.helperSeedsOnlyReusableWorktreeState()
     assert(not io.open(dirtyTask .. "/build/serde/member.lua", "rb"), "a dirty origin seeded moved compiler modules")
     assert(not io.open(dirtyTask .. "/build/warn.lua", "rb"), "a dirty origin seeded a top-level source module")
 
+    assert(os.execute("git -C " .. quote(origin) .. " checkout -- src/main.nupp") == 0)
+    assert(os.execute("mkdir -p " .. quote(origin .. "/tests")) == 0)
+    write(origin .. "/tests/deal.lua", "return nil\n")
+    write(origin .. "/build/.nupp-complete", "complete after a dirty resource build\n")
+    local dirtyResource = parent .. "/dirty-resource"
+    command = (
+        store .. "%s/scripts/worktree dirty-resource %s HEAD >/dev/null"
+    ):format(quote(origin), quote(dirtyResource))
+    assert(os.execute(command) == 0, "dirty-resource worktree helper failed")
+    assert(
+        not io.open(dirtyResource .. "/build/nupp/tools/main.lua", "rb"),
+        "a dirty bundled resource seeded the compiler"
+    )
+    os.execute(("git -C %s worktree remove --force %s >/dev/null 2>&1"):format(quote(origin), quote(dirtyResource)))
     os.execute(("git -C %s worktree remove --force %s >/dev/null 2>&1"):format(quote(origin), quote(task)))
     os.execute(("git -C %s worktree remove --force %s >/dev/null 2>&1"):format(quote(origin), quote(dirtyTask)))
     os.execute("rm -rf " .. quote(parent))

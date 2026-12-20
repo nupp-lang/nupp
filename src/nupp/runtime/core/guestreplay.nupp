@@ -326,6 +326,10 @@ export function suspended(ctx: voidptr): boolean
     return native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replaysuspend")) ~= 0ULL
 end
 
+export function active(ctx: voidptr): boolean
+    return native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replay")) ~= 0ULL
+end
+
 local function stop(ctx: voidptr, kind: uint64, key: uint64, value: uint64): uint64
     local scope = guestscope.scopeof(ctx)
     native.store64(scope, native.fieldOffset<guestscope.Services>("replaysuspend"), 1ULL)
@@ -382,7 +386,7 @@ local function replayed(ctx: voidptr, kind: uint64, t: uint64, key: uint64, valu
 end
 
 local function readKey(ctx: voidptr, t: uint64, key: uint64): uint64
-    if native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replay")) ~= 0ULL then
+    if active(ctx) then
         return replayed(ctx, ACCESS_GET, t, key, values.NIL)
     end
     if tables.meta(t) == values.NIL then
@@ -397,7 +401,7 @@ local function readKey(ctx: voidptr, t: uint64, key: uint64): uint64
 end
 
 local function writeKey(ctx: voidptr, t: uint64, key: uint64, value: uint64): nil
-    if native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replay")) ~= 0ULL then
+    if active(ctx) then
         replayed(ctx, ACCESS_SET, t, key, value)
         return
     end
@@ -463,7 +467,7 @@ end
 -- #t as the table library takes it, through `__len` as Lua 5.5's luaL_len
 -- does: an integer value, or whatever __len answered.
 export function leni(ctx: voidptr, t: uint64): uint64
-    if native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replay")) ~= 0ULL then
+    if active(ctx) then
         return replayed(ctx, ACCESS_LENGTH, t, values.NIL, values.NIL)
     end
     if guestmeta.metaField(ctx, t, guestmeta.META_LEN) ~= values.NIL then
