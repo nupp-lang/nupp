@@ -1,0 +1,48 @@
+--[[
+Perspective camera matrices for the right-handed, negative-Z convention.
+The camera orientation maps local axes to world axes, and projected depth
+ranges from zero at the near plane to one at the far plane.
+]]
+module math.geometry.camera
+
+const f64 = require("math.geometry.f64")
+
+--- Write the world-to-clip matrix and the matching clip-to-world inverse.
+--- `fovY` is the vertical angle in radians, `aspect` is width divided by
+--- height, and `near` and `far` are positive distances in world units.
+--- The orientation is normalized before use. Invalid inputs leave both
+--- destinations unchanged and return `false`.
+export function tryMatricesInto(
+    exclusive worldToClip: f64.Mat4,
+    exclusive clipToWorld: f64.Mat4,
+    borrows position: f64.Vec3,
+    borrows orientation: f64.Quat,
+    fovY: number,
+    aspect: number,
+    near: number,
+    far: number
+): boolean
+    const Mat4, Quat, Transform3, Vec3 = f64.Mat4, f64.Quat, f64.Transform3, f64.Vec3
+    const projection = Mat4.tryPerspective(fovY, aspect, near, far)
+    const rotation = Quat.tryNormalize(orientation)
+    if not projection or not rotation then
+        return false
+    end
+
+    const inverseRotation = Quat.conjugate(rotation)
+    const inversePosition = Quat.rotate(inverseRotation, Vec3(-position.x, -position.y, -position.z))
+    const view = Transform3.toMatrix(Transform3(inversePosition, inverseRotation, Vec3(1, 1, 1)))
+    const combined = Mat4.mul(projection, view)
+    const inverse = Mat4.tryInverse(combined, 0)
+    if not inverse then
+        return false
+    end
+
+    const forwardEntries, inverseEntries = combined.m, inverse.m
+    const clipEntries, worldEntries = worldToClip.m, clipToWorld.m
+    for entry = 0, 15 do
+        clipEntries[entry], worldEntries[entry] = forwardEntries[entry], inverseEntries[entry]
+    end
+
+    return true
+end

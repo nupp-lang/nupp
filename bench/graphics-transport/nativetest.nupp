@@ -1,0 +1,34 @@
+module nupp.graphics.transport.nativetest
+
+local fixture = require("nupp.graphics.transport.fixture")
+local packet = require("nupp.graphics.transport.packet")
+local replay = require("nupp.graphics.transport.replay")
+
+for _, name in ipairs({"tecs-shapes", "vertex-triangle"}) do
+    local payload = fixture.read("fixtures/" .. name .. "/frame.packet")
+    local decoded = packet.decode(payload)
+    local pixels = replay.replay(decoded)
+    local target = decoded.metadata.target
+    assert(#pixels == target.width * target.height * 4)
+    if name == "vertex-triangle" then
+        local center = (45 * 160 + 80) * 4 + 1
+        assert(pixels:sub(1, 4) == string.char(0, 0, 0, 255), "vertex frame border is not black")
+        local b, g, r, a = pixels:byte(center, center + 3)
+        assert(r == 255 and g > b and b > 0 and a == 255, "vertex frame center did not render")
+        local stale, changed = payload:gsub('("SetVertexBuffer":{"buffer":{"PointerId":%[1,)1', "%12", 1)
+        assert(changed == 1, "vertex packet has no vertex-buffer reference")
+        local ok, failure = pcall(replay.replay, packet.decode(stale))
+        assert(not ok and tostring(failure):find("stale GPU resource generation", 1, true), tostring(failure))
+    else
+        local first = pixels:sub(1, 4)
+        local changed = false
+        for i = 5, #pixels, 4 do
+            if pixels:sub(i, i + 3) ~= first then
+                changed = true
+                break
+            end
+        end
+        assert(changed, "Tecs frame contains only one color")
+    end
+    print(name, bytes.digest("sha256"):computehex(pixels))
+end

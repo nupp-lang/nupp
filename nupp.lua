@@ -178,6 +178,7 @@ local RESOURCES = {
     {source = "src/math/geometry/init.nupp", output = "nupp/compiler/math/geometry/init.nupp"},
     {source = "src/math/geometry/f32.nupp", output = "nupp/compiler/math/geometry/f32.nupp"},
     {source = "src/math/geometry/f64.nupp", output = "nupp/compiler/math/geometry/f64.nupp"},
+    {source = "src/math/geometry/camera.nupp", output = "nupp/compiler/math/geometry/camera.nupp"},
     {source = "src/math/geometry/internal/norm.nupp", output = "nupp/compiler/math/geometry/internal/norm.nupp"},
     {
         source = "src/math/geometry/internal/vector32.nupp",
@@ -554,6 +555,7 @@ for _, resource in ipairs({
     "src/nupp/runtime/provider/gpudevice.nupp",
     "src/nupp/runtime/provider/wgpu.nupp",
     "src/nupp/runtime/provider/wgpumemory.nupp",
+    "src/nupp/runtime/provider/wgpurender.nupp",
     "src/nupp/runtime/browser/webgpu/internal.nupp",
     "src/nupp/runtime/browser/uri.nupp",
     "src/nupp/io/uri/whatwg.nupp",

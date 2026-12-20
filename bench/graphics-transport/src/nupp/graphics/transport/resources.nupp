@@ -1,0 +1,277 @@
+@!internal
+module nupp.graphics.transport.resources
+
+local memory = require("nupp.runtime.provider.wgpumemory")
+local render = require("nupp.runtime.provider.wgpurender")
+local wgpu = require("nupp.runtime.provider.wgpu")
+local json = require("nupp.codec.json.provider")
+
+local E = require("nupp.graphics.transport.wgpuflags")
+
+export type Registry = {
+    device: any,
+    queue: any,
+    lib: any,
+    assets: {[string]: string},
+    views: {[integer]: any},
+    handles: {[integer]: any},
+    releases: {any}
+}
+
+export function value(input: any): any
+    if input == json.NULL then
+        return nil
+    end
+    return input
+end
+
+export function named(group: string, input: any): integer
+    if value(input) == nil then
+        return 0
+    end
+    local codes: {[string]: integer} = assert((E as any)[group:gsub(" ", "_")], "unknown GPU enum " .. group)
+    local code = codes[input]
+    assert(code ~= nil, "unsupported GPU " .. group .. " " .. tostring(input))
+
+    return code
+end
+
+local function flags(group: string, bits: string): integer
+    local result: integer = 0
+    for name in bits:gmatch("[%w_]+") do
+        result = (result | named(group, name)) as integer
+    end
+
+    return result
+end
+
+local function key(reference: any): integer
+    local address = assert(reference.PointerId, "missing GPU resource reference")
+    local id = assert(math.tointeger(address[1]), "invalid GPU resource ID")
+    assert(id > 0 and address[2] == 1, "stale GPU resource generation")
+    return id as integer
+end
+
+export function handle(registry: Registry, reference: any, kind: string): any
+    local id = key(reference)
+    local entry = registry.handles[id]
+    assert(entry and entry.kind == kind and #entry.values > 0, "stale GPU " .. kind .. " handle " .. tostring(id))
+    return entry.values[#entry.values].pointer
+end
+
+export function optional(registry: Registry, reference: any, kind: string): any
+    if value(reference) ~= nil then
+        return handle(registry, reference, kind)
+    end
+    return nil
+end
+
+export function hold(registry: Registry, pointer: any, free: any): any
+    local lease = {pointer = pointer, free = free, live = true}
+    registry.releases[#registry.releases + 1] = lease
+    return lease
+end
+
+export function releaseone(lease: any): nil
+    if lease.live then
+        lease.free(lease.pointer)
+        lease.live = false
+    end
+end
+
+export function retain(registry: Registry, ref: any, kind: string, pointer: any, free: any, signature: string?): nil
+    assert(pointer ~= nil, "GPU could not create " .. kind)
+    local lease = hold(registry, pointer, free)
+    local id = key(ref)
+    local entry = registry.handles[id]
+    if entry == nil then
+        entry = {kind = kind, values = {}, signature = signature}
+        registry.handles[id] = entry
+    else
+        assert(
+            kind == "bind group layout"
+            and entry.kind == kind
+            and #entry.values > 0
+            and signature ~= nil
+            and signature == entry.signature,
+            "duplicate or stale GPU resource " .. tostring(id)
+        )
+    end
+    entry.values[#entry.values + 1] = lease
+end
+
+export function drop(registry: Registry, ref: any, kind: string): nil
+    handle(registry, ref, kind)
+    local entry = registry.handles[key(ref)]
+    local lease = table.remove(entry.values)
+    releaseone(lease)
+end
+
+export function release(registry: Registry): nil
+    for i = #registry.releases, 1, -1 do
+        releaseone(registry.releases[i])
+    end
+end
+
+local function bytes(registry: Registry, source: any): string
+    local file: string = assert(source.File, "unsupported GPU upload source")
+    local data = assert(registry.assets[file], "missing GPU asset " .. file)
+    return data
+end
+
+export function dimensions(source: any): memory.Extent3D
+    local result: memory.Extent3D = memory.new("WGPUExtent3D")
+    result.width = source.width
+    result.height = source.height
+    result.depthOrArrayLayers = assert(
+        source.depthOrArrayLayers or source.depth_or_array_layers,
+        "texture depth is missing"
+    )
+
+    return result
+end
+
+local function createBuffer(registry: Registry, action: any): nil
+    local ref, source = action[1], action[2]
+    assert(not source.mapped_at_creation, "mapped GPU buffers are outside the fixture format")
+    local desc: memory.BufferDescriptor = memory.new("WGPUBufferDescriptor")
+    desc.label = memory.view(value(source.label))
+    desc.size = source.size
+    desc.usage = flags("buffer usage", source.usage)
+    retain(
+        registry,
+        ref,
+        "buffer",
+        registry.lib.wgpuDeviceCreateBuffer(registry.device, desc),
+        registry.lib.wgpuBufferRelease
+    )
+end
+
+local function createTexture(registry: Registry, action: any): nil
+    local ref, source = action[1], action[2]
+    local desc: memory.TextureDescriptor = memory.new("WGPUTextureDescriptor")
+    desc.label = memory.view(value(source.label))
+    desc.size = dimensions(source.size)
+    desc.usage = flags("texture usage", source.usage)
+    desc.dimension = named("texture dimension", source.dimension)
+    desc.format = named("texture format", source.format)
+    desc.mipLevelCount = source.mip_level_count
+    desc.sampleCount = source.sample_count
+    local formats: {integer} = {}
+    for i, format in ipairs(source.view_formats) do
+        formats[i] = named("texture format", format)
+    end
+    if #formats > 0 then
+        desc.viewFormatCount = #formats
+        local array = memory.new("uint32_t[?]", #formats)
+        for i, format in ipairs(formats) do
+            array[i - 1] = format
+        end
+        desc.viewFormats = memory.raw(array)
+    end
+    retain(registry, ref, "texture", render.createtexture(registry.device, desc), render.releasetexture)
+end
+
+local function createView(registry: Registry, action: any): nil
+    local source = action.desc
+    local desc: memory.TextureViewDescriptor = memory.new("WGPUTextureViewDescriptor")
+    desc.label = memory.view(value(source.label))
+    desc.format = named("texture format", source.format)
+    desc.dimension = named("view dimension", source.dimension)
+    local range = source.range or {}
+    desc.baseMipLevel = value(range.baseMipLevel) or 0
+    desc.mipLevelCount = value(range.mipLevelCount) or E.undefined
+    desc.baseArrayLayer = value(range.baseArrayLayer) or 0
+    desc.arrayLayerCount = value(range.arrayLayerCount) or E.undefined
+    desc.aspect = named("texture aspect", value(range.aspect) or "all")
+    desc.usage = value(source.usage) == nil and 0 or flags("texture usage", source.usage)
+    local texture = handle(registry, action.parent, "texture")
+    retain(registry, action.id, "view", render.createtextureview(texture, desc), render.releasetextureview)
+end
+
+local function createSampler(registry: Registry, action: any): nil
+    local ref, source = action[1], action[2]
+    local desc: memory.SamplerDescriptor = memory.new("WGPUSamplerDescriptor")
+    desc.label = memory.view(value(source.label))
+    desc.addressModeU = named("address mode", source.address_modes[1])
+    desc.addressModeV = named("address mode", source.address_modes[2])
+    desc.addressModeW = named("address mode", source.address_modes[3])
+    desc.magFilter = named("filter", source.mag_filter)
+    desc.minFilter = named("filter", source.min_filter)
+    desc.mipmapFilter = named("mipmap filter", source.mipmap_filter)
+    desc.lodMinClamp = source.lod_min_clamp
+    desc.lodMaxClamp = source.lod_max_clamp
+    desc.compare = named("compare", source.compare)
+    desc.maxAnisotropy = source.anisotropy_clamp
+    retain(registry, ref, "sampler", render.createsampler(registry.device, desc), render.releasesampler)
+end
+
+local function createShader(registry: Registry, action: any): nil
+    local source: memory.ShaderSourceWGSL = memory.new("WGPUShaderSourceWGSL")
+    source.code = memory.view(bytes(registry, action.data))
+    source.chain.sType = wgpu.STYPE_SHADER_SOURCE_WGSL
+    local desc: memory.ShaderModuleDescriptor = memory.new("WGPUShaderModuleDescriptor")
+    desc.label = memory.view(value(action.desc.label))
+    desc.nextInChain = memory.cast("WGPUChainedStruct *", source)
+    retain(
+        registry,
+        action.id,
+        "shader",
+        registry.lib.wgpuDeviceCreateShaderModule(registry.device, desc),
+        registry.lib.wgpuShaderModuleRelease
+    )
+end
+
+local function writeBuffer(registry: Registry, action: any): nil
+    local source = bytes(registry, action.data)
+    assert(#source == action.size, "GPU buffer upload length differs from its asset")
+    registry.lib.wgpuQueueWriteBuffer(
+        registry.queue,
+        handle(registry, action.id, "buffer"),
+        action.offset,
+        memory.raw(source),
+        #source
+    )
+end
+
+local function writeTexture(registry: Registry, action: any): nil
+    local source = bytes(registry, action.data)
+    local target: memory.TexelCopyTextureInfo = memory.new("WGPUTexelCopyTextureInfo")
+    target.texture = handle(registry, action.to.texture, "texture")
+    target.mipLevel = action.to.mip_level
+    target.origin.x = action.to.origin.x
+    target.origin.y = action.to.origin.y
+    target.origin.z = action.to.origin.z
+    target.aspect = named("texture aspect", action.to.aspect)
+    local layout: memory.TexelCopyBufferLayout = memory.new("WGPUTexelCopyBufferLayout")
+    layout.offset = action.layout.offset
+    layout.bytesPerRow = action.layout.bytes_per_row
+    layout.rowsPerImage = action.layout.rows_per_image
+    render.writetexture(registry.queue, target, memory.raw(source), #source as uint64, layout, dimensions(action.size))
+end
+
+export function apply(registry: Registry, kind: string, action: any): boolean
+    if kind == "CreateBuffer" then
+        createBuffer(registry, action)
+    elseif kind == "CreateTexture" then
+        createTexture(registry, action)
+    elseif kind == "CreateTextureView" then
+        createView(registry, action)
+    elseif kind == "CreateSampler" then
+        createSampler(registry, action)
+    elseif kind == "CreateShaderModule" then
+        createShader(registry, action)
+    elseif kind == "WriteBuffer" then
+        writeBuffer(registry, action)
+    elseif kind == "WriteTexture" then
+        writeTexture(registry, action)
+    elseif kind == "DropTextureView" then
+        drop(registry, action, "view")
+    elseif kind == "DropShaderModule" then
+        drop(registry, action, "shader")
+    else
+        return false
+    end
+
+    return true
+end
