@@ -7,8 +7,8 @@ category: Graphics
 
 ## Design
 
-Status: proposed; ready for GG-1. GG-1 is the viability gate before
-production graphics work.
+GG-1 stopped at the native allocation gate. See the
+[GG-1 result](#gg-1-result) for the measured routes and decision.
 
 Date: 2026-09-20
 
@@ -259,6 +259,53 @@ lands, the gate is that the provider-level compute tests
 (`tests/stdlib/io/gpu/gpudevicetest.lua`) and the `gpu-conformance` jobs
 stay green, and that a compute-only program loads no graphics module. Once
 `gpu-map-kernels` lands, the gate is the benchmark comparison as written.
+
+#### GG-1 result
+
+The counter gate retains the Tecs renderer. Both Nupp transports submitted
+once per frame and produced the same offscreen pixels on Apple M5 Pro with
+Metal. Each Nupp transport exceeded the control's steady-state guest
+allocation count.
+
+| Tecs frame route | Renderer crossings | Packet bytes | Encoder commands | Managed allocations | Render submissions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tecs control | 1 | 1,344 | 47 | 143–160 | 1 |
+| Nupp direct | 64 | 0 | 47 | 217 | 1 |
+| Nupp packet | 64 | 5,460 | 47 | 13,513 | 1 |
+
+The control crosses the embedding C ABI once to hand the completed render
+packet to Rust. The Nupp paths cross into wgpu-native through libffi. The
+control's guest allocator observed two render-packet samples of 143 and
+160 fresh allocations with one and zero resize calls. Its Rust host
+allocation counts are recorded separately in the
+[Tecs control record](../../../../bench/graphics-transport/tecs-control.json).
+The Nupp counts subtract a matched setup-only guest from a guest that
+renders one frame.
+
+The vertex-buffer triangle produced five encoder commands, 11 renderer
+crossings and one render submission per route. Its direct path allocated
+73 guest objects. Its packet path allocated 2,117 guest objects and
+encoded 764 bytes. See the [fixture and harness
+description](../../../../bench/graphics-transport/README.md#measure-native-frame-transport)
+for the readback checks and measurement scopes.
+
+The direct frame pump opens an encoder, borrows each pass and resolves
+generation-checked resources at the call sites. The packet frame pump
+encodes the matching command stream, validates bytes and referenced
+uploads, and pins the resolved resources through replay and submit. Both
+serialize their warmed frames through queue completion. Defer a second
+lowering until a transport meets the counter gate.
+
+See the [raw candidate timing
+samples](../../../../bench/graphics-transport/gg1-candidate-timing.tsv) for
+12 alternating pairs on the interpreted Core guest. The CPU interval ends
+at submit and the next interval records queue completion. The Tecs record
+labels the LuaJIT guest and embedding C ABI. Its render interval includes
+the queue wait. Defer a timing verdict against the control until native
+guest code calls `cdef` directly, then rerun the timing gate at GG-7.
+
+The JavaScript decoder passed the version, malformed packet and complete
+command-record conformance checks with the captured fixtures.
 
 ### Surfaces and windows
 

@@ -65,7 +65,7 @@ The Tecs migration needs the device track before GG-7.
     - A native replayer written in Nupp replays the packet on one offscreen target through the checked `cdef` declarations, with bounds and alignment checks, generation-checked handles and resource pinning, and records the readback hash.
     - A test shows a malformed record fails with a decode error that names it, and a test shows a stale handle is refused.
     - A byte-comparison test encodes each fixture's command stream and compares it with the stored packet bytes, and it runs with no GPU.
-- [ ] `graphics-transport-viability` Measure viability of native graphics command transport (**PHASE**)
+- [x] `graphics-transport-viability` Measure viability of native graphics command transport (**PHASE**)
   - [x] `graphics-transport-prototypes` Build the direct candidate and the browser decoder (**PARALLEL**)
     - [x] `graphics-native-measurement` Build the direct candidate and measure both
       - [x] `graphics-direct-prototype` Build the checked direct-call prototype
@@ -81,7 +81,7 @@ The Tecs migration needs the device track before GG-7.
       - A JavaScript decoder is fed the packet file that `graphics-packet-prototype` captured, and a test shows it decodes every record of the fixture frame.
       - A test shows it rejects a malformed record and an unknown format version with a decode error that names the record.
       - The decoder's test file states in its header comment that it checks format conformance and not browser viability, and it runs under Node with no browser and no GPU.
-  - [ ] `graphics-transport-decision` Record the GG-1 measurements and decision
+  - [x] `graphics-transport-decision` Record the GG-1 measurements and decision
     - `specs/design/graphics/graphics-surface/gpu-graphics-surface.md` records, for the control, the direct calls and the packet replay on one offscreen target, the deterministic counters (C crossings, packet bytes, allocations, command counts and queue submissions per frame) and the counter verdict under its "Native performance contract" section.
     - It records the raw timing samples with their execution tier and call mechanism, and states that the timing verdict against the control is deferred until guest code compiles natively and guest `cdef` calls are direct calls, and is rerun at GG-7.
     - It records what each transport requires of the frame pump, whether direct calls are worth a second lowering beside the packet, and a go or stop decision for native transport.
