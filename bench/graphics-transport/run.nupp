@@ -1,0 +1,10 @@
+module nupp.graphics.transport.run
+
+local fixture = require("nupp.graphics.transport.fixture")
+local packet = require("nupp.graphics.transport.packet")
+local replay = require("nupp.graphics.transport.replay")
+local args = io.cli.args
+local path = assert(args[1], "pass a graphics packet path")
+local frame = packet.decode(fixture.read(path))
+local pixels = replay.replay(frame)
+print(frame.metadata.scene, #pixels, bytes.digest("sha256"):computehex(pixels))

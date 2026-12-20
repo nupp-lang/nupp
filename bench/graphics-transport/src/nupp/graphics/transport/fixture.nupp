@@ -1,0 +1,36 @@
+@!internal
+module nupp.graphics.transport.fixture
+
+local json = require("nupp.codec.json.provider")
+local packet = require("nupp.graphics.transport.packet")
+
+export function read(path: string): string
+    local file = assert(io.open(path, "rb"))
+    local contents = assert(file:read("*a"))
+    file:close()
+    return contents
+end
+
+local function assets(value: any, root: string, result: {[string]: string}): nil
+    if type(value) ~= "table" or value == json.NULL then
+        return
+    end
+    if type(value.File) == "string" then
+        local basename: string = value.File
+        assert(basename:match("^[%w_%-][%w_%.%-]*$"), "invalid graphics fixture asset name")
+        if result[basename] == nil then
+            result[basename] = read(root .. "/" .. basename)
+        end
+        return
+    end
+    for _, child in pairs(value) do
+        assets(child, root, result)
+    end
+end
+
+export function encode(root: string): string
+    local source = read(root .. "/frame.json")
+    local files: {[string]: string} = {}
+    assets(json.decode(source), root, files)
+    return packet.encode(source, files)
+end

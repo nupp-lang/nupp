@@ -555,6 +555,7 @@ for _, resource in ipairs({
     "src/nupp/runtime/provider/gpudevice.nupp",
     "src/nupp/runtime/provider/wgpu.nupp",
     "src/nupp/runtime/provider/wgpumemory.nupp",
+    "src/nupp/runtime/provider/wgpurender.nupp",
     "src/nupp/runtime/browser/webgpu/internal.nupp",
     "src/nupp/runtime/browser/uri.nupp",
     "src/nupp/io/uri/whatwg.nupp",

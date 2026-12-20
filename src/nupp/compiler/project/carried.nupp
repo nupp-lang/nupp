@@ -66,6 +66,7 @@ export const implementations: {
     ["nupp.runtime.provider.gpudevice"] = "/nupp/runtime/provider/gpudevice.nupp",
     ["nupp.runtime.provider.wgpu"] = "/nupp/runtime/provider/wgpu.nupp",
     ["nupp.runtime.provider.wgpumemory"] = "/nupp/runtime/provider/wgpumemory.nupp",
+    ["nupp.runtime.provider.wgpurender"] = "/nupp/runtime/provider/wgpurender.nupp",
     ["nupp.gpu.contracts"] = "/nupp/gpu/contracts.nupp",
     ["nupp.gpu.api"] = "/nupp/gpu/api.nupp",
     ["nupp.gpu.types"] = "/nupp/gpu/types.nupp",
