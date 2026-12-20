@@ -25,37 +25,38 @@ cd "$root"
 # push through rather than blocking on a tree that cannot answer yet.
 [ -x ./bin/nupp ] || exit 0
 
-# The commits being pushed, read from the refs git names on stdin. A deletion
-# has no new objects and a new branch has no remote counterpart to diff from,
-# so the merge base with the upstream trunk stands in for one.
+# Compare a ref with both its previous tip and the trunk it includes.
+# The combined diff (-c) lists only paths that differ from every parent.
+# Supplying the parents explicitly also covers a push whose last commit
+# follows the merge. Conflict resolutions still differ from both inputs.
+push_paths() {
+    printf '%s\n' "$parents" | git diff-tree --stdin -c -r --no-commit-id \
+        --name-only --diff-filter=ACMR -- "$@"
+}
+
 zero=0000000000000000000000000000000000000000
 changed=""
 while read -r _local localSha _remote remoteSha; do
     [ "$localSha" = "$zero" ] && continue
-    if [ "$remoteSha" = "$zero" ]; then
-        base=$(git merge-base "$localSha" origin/core-dev 2>/dev/null || true)
-        mainBase=$(git merge-base "$localSha" origin/main 2>/dev/null || true)
-        if [ -n "$mainBase" ] && { [ -z "$base" ] || git merge-base --is-ancestor "$base" "$mainBase"; }; then
-            base=$mainBase
-        fi
-    else
-        base=$remoteSha
-    fi
-    if [ -n "$base" ]; then
-        range="$base..$localSha"
-    else
-        range="$localSha"
-    fi
-    # Added, copied, modified and renamed. A file the push deletes is not
-    # there to be formatted.
-    found=$(git diff-tree -r --no-commit-id --name-only --diff-filter=ACMR \
-        "$range" -- '*.nupp' '*.d.nupp' 2>/dev/null || true)
-    changed=$(printf '%s\n%s' "$changed" "$found")
-    cFound=$(git diff-tree -r --no-commit-id --name-only --diff-filter=ACMR \
-        "$range" -- '*.c' '*.h' 'CMakeLists.txt' '*/CMakeLists.txt' '*.cmake' \
-        2>/dev/null || true)
-    cChanged=$(printf '%s\n%s' "${cChanged-}" "$cFound")
     pushed="${pushed-} $localSha"
+    base=$(git merge-base "$localSha" origin/core-dev 2>/dev/null || true)
+    mainBase=$(git merge-base "$localSha" origin/main 2>/dev/null || true)
+    if [ -n "$mainBase" ] && { [ -z "$base" ] || git merge-base --is-ancestor "$base" "$mainBase"; }; then
+        base=$mainBase
+    fi
+    parents=$localSha
+    if [ "$remoteSha" != "$zero" ]; then
+        parents="$parents $remoteSha"
+    elif [ "$base" = "$localSha" ]; then
+        continue
+    fi
+    if [ -n "$base" ] && [ "$base" != "$localSha" ] && [ "$base" != "$remoteSha" ]; then
+        parents="$parents $base"
+    fi
+    found=$(push_paths '*.nupp' '*.d.nupp')
+    changed=$(printf '%s\n%s' "$changed" "$found")
+    cFound=$(push_paths '*.c' '*.h' 'CMakeLists.txt' '*/CMakeLists.txt' '*.cmake')
+    cChanged=$(printf '%s\n%s' "${cChanged-}" "$cFound")
 done
 
 # The author checks (scripts/author-checks): the spec and doc lint, file
