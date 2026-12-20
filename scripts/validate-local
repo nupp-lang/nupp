@@ -138,7 +138,7 @@ strength() (
     git diff --name-only -z --diff-filter=ACMR "$base" "$candidate" -- tests |
         tar -cf - --null -T - | tar -xf - -C "$tmp/base"
     cd "$tmp/base"
-    NUPP_CORE_AUTO_REBUILD=0 "$here/scripts/test-strength" "$tmp/cases" 900
+    NUPP_CORE_AUTO_REBUILD=0 sh "$here/scripts/test-strength" "$tmp/cases" 900 --require-all
 )
 
 selected() { jq -e --arg name "$1" '.jobs[$name] == true' "$planfile" >/dev/null; }

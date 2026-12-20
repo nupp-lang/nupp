@@ -203,6 +203,29 @@ esac''')
         tier = next(line for line in commands.splitlines() if "--case=petieruptest/" in line)
         self.assertIn("bridge=/bridge/nupp-core.exe", tier)
 
+    def test_local_strength_needs_a_result_for_every_case(self):
+        script = SCRIPTS.parents[1] / "scripts/test-strength"
+        cases = self.root / "cases"
+        cases.write_text("example/first\nexample/second\n")
+        self.install("bin/nupp", 'exit "$RESULT"')
+
+        def run(seconds, status, *options):
+            return subprocess.run(
+                ["sh", script, cases, str(seconds), *options], cwd=self.root,
+                env=dict(self.env, RESULT=str(status)), capture_output=True, text=True
+            )
+
+        hosted = run(0, 1)
+        self.assertEqual(hosted.returncode, 0)
+        self.assertIn("Not reached", hosted.stdout)
+        for seconds, status, expected in ((0, 1, 2), (30, 142, 2), (30, 127, 2),
+                                          (30, 0, 1), (30, 1, 0)):
+            with self.subTest(seconds=seconds, status=status):
+                result = run(seconds, status, "--require-all")
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if expected == 0:
+                    self.assertEqual(result.stdout.count("fails on the base: pass"), 2)
+
     def test_linux_checks_new_cases_on_the_base_and_rejects_a_failed_bootstrap(self):
         self.prepare_host()
         self.install("bin/nupp", '''
@@ -238,7 +261,9 @@ done''')
 test "$(git rev-parse HEAD)" = "$EXPECTED"
 test "$(cat 'tests/new case.lua')" = fixture
 test "$NUPP_CORE_AUTO_REBUILD" = 0
+test "$3" = --require-all
 cat "$1" > "$CALLS"''')
+        (self.root / "scripts/test-strength").chmod(0o644)
         self.install("scripts/core-bridge", ":")
         self.install("scripts/toolchain", "echo /unused")
         self.install(".github/scripts/run-suite-shard.sh", ":")
