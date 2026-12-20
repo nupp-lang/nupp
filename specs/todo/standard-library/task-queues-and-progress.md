@@ -300,19 +300,19 @@ finished queue.
   - [x] `task-progress-report-fields` Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics
     - Door: one-way: adds `coroutine.report` and report fields on `coroutine.checkpoint`, which libraries that report progress call.
     - `coroutine.checkpoint` accepts report fields and `coroutine.report` updates the latest report. Existing completion, failure, cancellation and suspension tests pass unchanged, and reporting adds no suspension point inside `@nosuspend`.
-  - [ ] `task-progress-checks` Verify local progress and provider transport (**PARALLEL**)
+  - [x] `task-progress-checks` Verify local progress and provider transport (**PARALLEL**)
     - [x] `task-progress-edge-cases` Exercise progress reporting edge cases
       - Tests cover unknown totals, phase transitions, zero totals, invalid counts, no-task calls, nested scopes, final snapshots and retention bounds.
     - [x] `task-progress-overhead` Measure disabled inspection, plain checkpoints, frequent reports, and snapshot reads
       - A benchmark reports disabled inspection, plain checkpoints, frequent reports and snapshot reads on the native core, with a profile of any hot path that regresses.
-    - [ ] `task-progress-transport` Implement and verify coalesced worker transport
-      - [ ] `task-progress-coalesced-transport` Implement bounded, coalesced transport in the native provider.
+    - [x] `task-progress-transport` Implement and verify coalesced worker transport
+      - [x] `task-progress-coalesced-transport` Implement bounded, coalesced transport in the native provider.
         - Door: one-way: adds the public observation-cadence option, which applications that poll progress set to trade freshness for transport volume.
         - The native provider carries the latest report with bounded memory, a configurable cadence and sequence numbers that stop stale reports from overwriting later state.
-      - [ ] `task-progress-transport-checks` Test worker report transport (**PARALLEL**)
-        - [ ] `task-progress-transport-ordering` Test progress transport ordering and races
+      - [x] `task-progress-transport-checks` Test worker report transport (**PARALLEL**)
+        - [x] `task-progress-transport-ordering` Test progress transport ordering and races
           - Tests cover delayed polling, stale updates, cancellation races, settlement races, worker failure, full transport queues and observers that never read.
-        - [ ] `task-progress-separate-state` Verify actual separate-state transport, not only a mocked callback path.
+        - [x] `task-progress-separate-state` Verify actual separate-state transport, not only a mocked callback path.
           - A test sends reports from a real separate worker state on the native provider, with no mocked callback path.
 - [ ] `fair-queue-design` Gather the queue proposal inputs and build the FIFO queue (**PHASE**)
   - [ ] `task-queue-proposal-inputs` Prepare queue design inputs
