@@ -337,4 +337,5 @@ function ExportC.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = ExportC}
+@allow("private-export-type")
+export const commandType = ExportC
