@@ -15,6 +15,9 @@
 # Hosts sharing limited RAM can set NUPP_LOCAL_BUILD_LOCK to the same
 # absolute path and provide flock to serialize compiler bootstraps and fixpoint builds.
 #
+# A Linux ARM64 host can set NUPP_LOCAL_BOOTSTRAP_FIXPOINT=1 to build its
+# compiler as part of a selected fixpoint when no matching compiler exists.
+#
 # This pilot covers ordinary merge groups. Keep GitHub responsible for
 # landing until every required platform has matching validation evidence.
 set -euo pipefail
@@ -251,6 +254,18 @@ backend() {
     ./bin/nupp test --jobs=1 --fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
 }
 
+# The driver is read from the trusted base. Keep the ordinary path when
+# checking bootstrap changes, or when a warm compiler can run fixpoint.
+cold_fixpoint() {
+    [[ ${NUPP_LOCAL_BOOTSTRAP_FIXPOINT:-0} == 1 && $target == aarch64-unknown-linux-gnu ]] || return 1
+    selected fixpoint || return 1
+    git diff --quiet "$base" "$candidate" -- nupp.lua scripts/core-cli scripts/core-self-build \
+        scripts/toolchain scripts/toolchain.pins scripts/local-bootstrap-fixpoint \
+        src/nupp/tools/{cli,vm}/fixpoint.nupp || return 1
+    git show "$base:scripts/local-bootstrap-fixpoint" > "$tmp/bootstrap" || return 1
+    [[ -s $tmp/bootstrap ]] && ! sh scripts/core-cli current && ! sh scripts/core-cli select
+}
+
 worker() {
     set -euo pipefail
     local target=$1 base=$2 candidate=$3
@@ -269,7 +284,12 @@ worker() {
     export CI=true NUPP_CORE_SECOND_STAGE=1 NUPP_CI_PR_PROFILE=false
     if [[ $target == aarch64-unknown-linux-gnu ]]; then strength "$base"; fi
     unset NUPP_CORE_AUTO_REBUILD
-    if [[ "$target" != aarch64-apple-darwin ]] || surface packaging || surface bootstrap; then
+    local verified=false
+    if cold_fixpoint; then
+        compiler_slot bash "$tmp/bootstrap"
+        verified=true
+        export NUPP_CORE_AUTO_REBUILD=0
+    elif [[ "$target" != aarch64-apple-darwin ]] || surface packaging || surface bootstrap; then
         bootstrap
         export NUPP_CORE_AUTO_REBUILD=0
     fi
@@ -303,7 +323,7 @@ worker() {
                     ./bin/nupp test --internal-runner --fresh --scope=all --group=docs
                 fi
             fi
-            if selected fixpoint; then compiler_slot ./bin/nupp fixpoint; fi
+            if ! "$verified" && selected fixpoint; then compiler_slot ./bin/nupp fixpoint; fi
             if selected gpu-linux; then .github/scripts/test-gpu-conformance.sh; fi
             if selected proofs; then
                 read -r -a names <<< "$(jq -r .proofs "$planfile")"
@@ -335,7 +355,7 @@ for target in "${targets[@]}"; do
     {
         echo 'set -eu; tmp=$(mktemp -d); planfile=$tmp/plan'
         echo "trap 'rm -rf \"\$tmp\"' EXIT"
-        declare -f selected surface compiler_slot bootstrap strength win64_tier matrix backend worker
+        declare -f selected surface compiler_slot bootstrap strength win64_tier matrix backend cold_fixpoint worker
         if [[ "$target" == aarch64-unknown-linux-gnu && -s "$work/cases" ]]; then
             printf 'printf "%%s\\n" %q > "$tmp/cases"\n' "$(cat "$work/cases")"
         fi

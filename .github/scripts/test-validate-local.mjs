@@ -279,3 +279,39 @@ test('a successful host must finish its worker', t => {
         assert.ok(result.stderr.includes('Validation incomplete on ' + target + ' (host exit 0)'));
     }
 });
+
+test('only a cold Linux compiler can satisfy a selected fixpoint during bootstrap', t => {
+    const {env, install, commit, run, read, write} = host(t);
+    install('scripts/nupp-validation-host', `case "$1" in
+    aarch64-unknown-linux-gnu) bash ;;
+    *) cat >/dev/null; echo "validated $1 $3" ;;
+esac`);
+    install('scripts/stage0-runtime', 'echo aarch64-unknown-linux-gnu');
+    install('scripts/core-cli', 'test "$1" = current && test "$WARM" = yes');
+    install('scripts/local-bootstrap-fixpoint', 'echo combined >> "$CALLS"; exit "$RESULT"');
+    install('bin/nupp', 'case "$1" in --version|fmt|fixpoint) echo "$1" >> "$CALLS" ;; esac');
+    write('tests/tools/packaging/pages-current.test.mjs');
+    write('.ci-corpus/teal/tl.lua', 'corpus');
+    write('tests/core/guests/run.lua');
+    install('scripts/core-bridge', ':');
+    install('scripts/toolchain', 'echo /corpus');
+    install('.github/scripts/run-suite-shard.sh', ':');
+    install('.github/scripts/test-gpu-conformance.sh', ':');
+    const base = commit();
+    const head = commit('src/nupp/compiler/vm/nativeunit.nupp');
+    env.NUPP_LOCAL_BOOTSTRAP_FIXPOINT = '1';
+    env.WARM = 'no';
+    function check(candidate, result, status, expected) {
+        write('.git/calls');
+        run(validator, [base, candidate], status, {RESULT: String(result)});
+        assert.equal(read('.git/calls'), expected);
+    }
+    check(head, 2, 2, 'combined\n');
+    check(head, 1, 1, 'combined\n');
+    check(head, 0, 0, 'combined\nfmt\n');
+    env.WARM = 'yes';
+    check(head, 0, 0, '--version\nfmt\nfixpoint\n');
+    env.WARM = 'no';
+    const changed = commit('scripts/local-bootstrap-fixpoint');
+    check(changed, 0, 2, '--version\n');
+});
