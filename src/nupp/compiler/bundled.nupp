@@ -19,8 +19,6 @@ importing the first.
 ]]
 module nupp.compiler.bundled
 
-local bundled = {}
-
 -- Guarded the way `os` is below. An embedded compiler host may omit `debug`; a
 -- build carrying declarations inside itself has no checkout path to discover.
 local function moduleDir(): string
@@ -58,12 +56,12 @@ local embedded: any = nil
 
 --- Read the compiler's declarations from checkout `root`, where they live
 --- under `src`, unless a bundle carries its own.
-function bundled.checkout(root: string): nil
+local function selectCheckout(root: string): nil
     namedCheckout = root
 end
 
 -- Self-hosting reads the checkout's declaration data with the pinned reader.
-function bundled.bind(files: {[string]: string}): nil
+export function bind(files: {[string]: string}): nil
     embedded = files
 end
 
@@ -139,7 +137,7 @@ end
 ---
 --- @param relative the path under the compiled modules, beginning with a slash
 --- @return its checkout path, or nil outside a checkout
-function bundled.sourcePathFor(relative: string): string?
+export function sourcePathFor(relative: string): string?
     local root = checkoutRoot()
     if root == nil then
         return nil
@@ -175,7 +173,7 @@ end
 --- rather than a walk of everything the compiler carries.
 ---
 --- @return the paths, in the spelling `source` takes, or an empty list
-function bundled.staleDeclarations(): {string}
+export function staleDeclarations(): {string}
     return staleRelative
 end
 
@@ -202,7 +200,7 @@ end
 ---
 --- @param relative the path under the compiled modules, beginning with a slash
 --- @return the source, or nil when this compiler carries no file by that name
-function bundled.source(relative: string): string?
+export function source(relative: string): string?
     if embedded == nil then
         local preloaded = package.preload["nupp.embedded"]
         embedded = preloaded and preloaded() or false
@@ -232,7 +230,7 @@ end
 ---
 --- @param prefix the directory under the compiled modules, beginning with a slash
 --- @return its checkout path, without a trailing separator, or nil outside a checkout
-function bundled.sourceDirectory(prefix: string): string?
+export function sourceDirectory(prefix: string): string?
     local checkout = sourceCheckout()
 
     return checkout and (sourcePath(checkout, prefix:gsub("/$", "") .. "/"):gsub("/$", "")) or nil
@@ -241,7 +239,7 @@ end
 --- The directory the compiled compiler modules were loaded from.
 ---
 --- @return the directory, without a trailing separator, or "." when there is none
-function bundled.moduleDir(): string
+local function bundledDirectory(): string
     return moduleDir()
 end
 
@@ -251,7 +249,7 @@ end
 --- @param files the table `nupp.embedded` returns
 --- @param prefix the directory, beginning with a slash
 --- @return the paths, unsorted
-function bundled.embeddedUnder(files: {[string]: string}, prefix: string): {string}
+export function embeddedUnder(files: {[string]: string}, prefix: string): {string}
     local found: {string} = {}
     local seen: {[string]: boolean} = {}
     for path in pairs(files) do
@@ -270,4 +268,5 @@ function bundled.embeddedUnder(files: {[string]: string}, prefix: string): {stri
     return found
 end
 
-export = bundled
+export const checkout = selectCheckout
+export const moduleDir = bundledDirectory

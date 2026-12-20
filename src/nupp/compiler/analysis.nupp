@@ -29,8 +29,6 @@ local inlinefacts = require("nupp.compiler.inlinefacts")
 local viewfacts = require("nupp.compiler.viewfacts")
 const {type Cleanup} = require("nupp.compiler.types")
 
-local analysis = {}
-
 ----------------------------------------------------------------------------
 -- What a summary is
 ----------------------------------------------------------------------------
@@ -41,7 +39,7 @@ local analysis = {}
 ---
 --- A map rather than a shape because every operation here reaches the entries by name,
 --- walking `LISTS` and `FLAGS`, rather than one field at a time.
-type analysis.Summary = {[string]: any}
+export type Summary = {[string]: any}
 
 local LISTS = {"reads", "writes", "shapes", "metatables", "escapes", "calls"}
 local FLAGS = {"allocates", "yields", "raises", "external"}
@@ -69,7 +67,7 @@ local function setOf(values)
     return out
 end
 
-local function summary(): analysis.Summary
+local function emptySummary(): Summary
     return {
         reads = {},
         writes = {},
@@ -89,8 +87,8 @@ local function summary(): analysis.Summary
     }
 end
 
-local function unknownSummary(): analysis.Summary
-    local out = summary()
+local function unknownSummary(): Summary
+    local out = emptySummary()
     out.top = true
     out.topYields = true
     out.escape = escapeeffects.conservative()
@@ -105,15 +103,15 @@ unknownCall.rawYields, unknownCall.external = true, true
 
 -- The same effects the checker infers are attached to a lowered call.
 -- A missing, foreign or widened summary has no lifetime guarantees.
-function analysis.callEffectSummary(value: any): any
+export function callEffectSummary(value: any): any
     if escapeeffects.of(value).top then
         return unknownCall
     end
     return value
 end
 
-local function fromContract(contract: {[string]: any}): analysis.Summary
-    local out = summary()
+export function fromContract(contract: {[string]: any}): Summary
+    local out = emptySummary()
     for _, name in ipairs(LISTS) do
         out[name] = setOf(contract[name])
     end
@@ -132,7 +130,7 @@ local function fromContract(contract: {[string]: any}): analysis.Summary
 end
 
 local function copy(value)
-    local out = summary()
+    local out = emptySummary()
     out.top = value.top == true
     for _, name in ipairs(LISTS) do
         for path in pairs(value[name] or {}) do
@@ -152,7 +150,7 @@ local function copy(value)
     return out
 end
 
-local function join(into: analysis.Summary, other: analysis.Summary): boolean
+export function join(into: Summary, other: Summary): boolean
     local changed = false
     if other.top and not into.top then
         into.top, changed = true, true
@@ -360,7 +358,7 @@ local function collectFunctions(root)
                     params = {},
                     paramNames = {},
                     contract = body.effectContract,
-                    summary = summary(),
+                    summary = emptySummary(),
                 }
                 for _, param in ipairs(body.params or {}) do
                     if param.name and not param.namedVararg then
@@ -392,7 +390,7 @@ local function collectFunctions(root)
                 params = {},
                 paramNames = {},
                 contract = target.effectContract or body and body.effectContract,
-                summary = body and summary() or unknownSummary(),
+                summary = body and emptySummary() or unknownSummary(),
             }
             if target.name and target.name.method then
                 info.paramNames[1] = "self"
@@ -422,7 +420,7 @@ local function collectFunctions(root)
                 params = {},
                 paramNames = {},
                 contract = target.effectContract,
-                summary = target.effectContract and fromContract(target.effectContract) or summary(),
+                summary = target.effectContract and fromContract(target.effectContract) or emptySummary(),
                 external = true,
             }
             if not target.effectContract then
@@ -485,7 +483,7 @@ local PURE_BUILTINS = {
 }
 
 local function inferFunction(info, byDefinition)
-    local out = summary()
+    local out = emptySummary()
     local localDefinitions = {}
     local find, union = unionFind()
 
@@ -1353,7 +1351,7 @@ end
 ----------------------------------------------------------------------------
 
 --- What a
-type analysis.Facts = {
+export type Facts = {
     functions: {any},
     byDefinition: {[any]: any},
 
@@ -1363,7 +1361,7 @@ type analysis.Facts = {
 }
 
 --- The questions, as `analysis.queries` binds them to a run's facts.
-type analysis.Queries = {
+export type Queries = {
     visible: function(summary: any): (boolean, string?),
     free: function(summary: any, kinds: {string}): (boolean, string?),
     known: function(token: any): any,
@@ -1373,21 +1371,21 @@ type analysis.Queries = {
 
 --- What `run` annotates and reports through: a checked parse, and the checker to say a
 --- broken `@effects` contract to.
-type analysis.Target = {
+export type Target = {
     @readonly root: any,
-    analysis: analysis.Facts?
+    analysis: Facts?
 }
 
 --- The checker, as this file uses it: somewhere to say a contract the body does not
 --- hold up. Taken as a shape because `nupp.compiler.check` reaches this module, so
 --- naming its record here would close the require graph into a loop.
-type analysis.Reporter = {@readonly diag: function(code: string, at: any, msg: string, fixes: any?, details: any?)}
+export type Reporter = {@readonly diag: function(code: string, at: any, msg: string, fixes: any?, details: any?)}
 
 --- The questions, bound to what a run worked out.
 ---
 --- @param facts what `analysis.run` returned
 --- @return the query surface, or nil when the run produced nothing
-function analysis.queries(facts: analysis.Facts?): analysis.Queries?
+local function bindQueries(facts: Facts?): Queries?
     if not facts or not facts.byDefinition then
         return nil
     end
@@ -1430,7 +1428,7 @@ function analysis.queries(facts: analysis.Facts?): analysis.Queries?
     return bound
 end
 
-function analysis.run(result: analysis.Target, checker: analysis.Reporter?): analysis.Facts
+export function run(result: Target, checker: Reporter?): Facts
     callfacts.reset(result.root)
     local functions, byDefinition = collectFunctions(result.root)
     for _, info in ipairs(functions) do
@@ -1557,8 +1555,6 @@ function analysis.run(result: analysis.Target, checker: analysis.Reporter?): ana
     return result.analysis
 end
 
-analysis.summary = summary
-analysis.join = join
-analysis.fromContract = fromContract
+export const queries = bindQueries
 
-export = analysis
+export const summary = emptySummary

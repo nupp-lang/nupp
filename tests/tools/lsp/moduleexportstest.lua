@@ -275,11 +275,13 @@ export = api
     package.loaded.sample = saved
 end
 
--- base-passes: the existing tools namespace returns one empty table.
-function M.toolsNamespaceMarkerRetainsItsTableIdentity()
-    local marker = require("nupp.tools")
-    assert(type(marker) == "table" and next(marker) == nil)
-    assert(rawequal(marker, require("nupp.tools")))
+-- base-passes: both namespace markers already return a single empty table.
+function M.namespaceMarkersRetainTheirTableIdentity()
+    for _, name in ipairs({"nupp.tools", "nupp.compiler"}) do
+        local marker = require(name)
+        assert(type(marker) == "table" and next(marker) == nil, name)
+        assert(rawequal(marker, require(name)), name)
+    end
 end
 
 -- base-passes: the annotation API already shares the registry by name.

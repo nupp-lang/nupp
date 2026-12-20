@@ -33,7 +33,7 @@ local function globTokens(text: string): {string}
     return tokens
 end
 
-local function shellWords(text: string): {string}?
+export function shellWords(text: string): {string}?
     local words: {string} = {}
     local pieces: {string} = {}
     local quote: string? = nil
@@ -96,7 +96,7 @@ local function continuation(text: string, at: integer): integer
     return 0
 end
 
-local function depfile(text: string): {string}?
+export function depfile(text: string): {string}?
     local at: integer = 1
     while at <= #text and text:sub(at, at) ~= ":" do
         if text:sub(at, at) == "\\" then
@@ -174,4 +174,4 @@ local function compileGlob(glob: string): function(string): boolean
     end
 end
 
-export = {glob = compileGlob, shellWords = shellWords, depfile = depfile}
+export const glob = compileGlob
