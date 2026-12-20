@@ -1,18 +1,12 @@
-# Remaining direct module export inventory
+# Retained module exports
 
-Entries marked remaining are ordinary namespaces or descriptors that still need
-a binding audit before conversion. Retained entries rely on the existing module
-value's identity or behavior. Keep this list in lockstep with source when
-converting a module.
+Each entry names the consumer that relies on the module value and the test
+that protects it. Remove the entry when converting the module.
 
 - `src/assert.nupp` — retained, callable value. The global and `require("assert")` share the helper table and its call metamethod. Protected by `asserttest.theCallableIsTheGlobalAndRequiredModule`.
 - `src/debug/internal/clock.nupp` — retained, callable value. `debug.log` calls the selected clock value directly to cache its timestamps. Protected by `logtest.theTimestampIsCachedToTheSecond`.
-- `src/events.nupp` — remaining.
-- `src/io/cli.nupp` — remaining.
-- `src/io/internal/process/init.nupp` — remaining.
-- `src/math/geometry/init.nupp` — remaining.
-- `src/nupp/bench/internal/statistics.nupp` — remaining.
-- `src/nupp/codec/json/aot.nupp` — remaining.
+- `src/io/cli.nupp` — retained, derive helper registry. The argument and command recipes pass the module itself to `types.derive.helper` to bind generated calls to their implementations. Protected by `publicclitest.runsThePublicOptionStream`.
+- `src/math/geometry/init.nupp` — retained, true aliases. Geometry clients compare the precision namespaces with their required module objects. Direct exports collide with the child modules (NUPP1002). Protected by `geometryapitest.standardOperationsCheckAndRunInBothPrecisions`.
 - `src/nupp/codec/json/provider.nupp` — retained, true alias. JSON value and compiled serde consumers use the original portable codec provider and its shared markers. Protected by `providerconformancetest.directAliasesKeepTheProviderObject`.
 - `src/nupp/compiler/check/receiverintrinsics.nupp` — retained, dynamic keys. The call checker indexes the receiver method map by the callee name. Protected by `benchtest.bundledBenchmarkChecksWithItsFinalNamesWithoutCheckoutModuleRoots`.
 - `src/nupp/compiler/cinterop/cdecl.nupp` — retained, true alias. C header importers use the same model table extended with declaration operations. Protected by `cdecltest.declarationFunctionsExtendTheModelTableInPlace`.
@@ -20,16 +14,10 @@ converting a module.
 - `src/nupp/compiler/init.nupp` — retained, namespace table. Consumers of `require("nupp.compiler")` share one empty table. Omitting the export returns a boolean. Protected by `moduleexportstest.namespaceMarkersRetainTheirTableIdentity`.
 - `src/nupp/compiler/stable.nupp` — retained, callable value. Checker and build caches invoke the memoization formatter directly. Protected by `cachestamptest.stableTextDoesNotDependOnCollidingKeyInsertionOrder`.
 - `src/nupp/compiler/syntax/filedirectives.nupp` — retained, dynamic keys. The parser looks up an arbitrary source directive by name, including unknown names. Protected by `parsertest` and `fmtwidthtest.internalInnerAnnotationStaysTightAndAtFileScope`.
-- `src/nupp/derive.nupp` — remaining.
-- `src/nupp/digest/internal/streaming.nupp` — remaining.
-- `src/nupp/gpu/operations.nupp` — remaining.
-- `src/nupp/gpu/types.nupp` — remaining.
-- `src/nupp/io/http/init.nupp` — remaining.
 - `src/nupp/io/net/internal.nupp` — retained, dynamic registry. The network stream implementation installs the handle accessor that TLS subsequently reads from the same table. Protected by `tlstest.aVerifiedHandshakeCarriesBytesBothWays`.
-- `src/nupp/io/path/pathtext.nupp` — remaining.
 - `src/nupp/io/path/provider.nupp` — retained, true alias. `nupp.io.path` shares the selected environmental path provider by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
 - `src/nupp/io/uri/provider.nupp` — retained, true alias. `nupp.io.uri` shares the selected URI parser by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
-- `src/nupp/mem/span.nupp` — remaining.
+- `src/nupp/mem/span.nupp` — retained, dynamic registry. Arrays and byte storage borrow views through private constructors installed on this table. Protected by `spirepresentationtest.spanKeepsItsPrivateStorageHooks`.
 - `src/nupp/runtime/bindings/entropy.nupp` — retained, true alias. `nupp.runtime.entropy` uses the selected entropy provider by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
 - `src/nupp/runtime/bindings/files.nupp` — retained, true alias. `io.internal.files` and `io.internal.portablefile` use the selected file provider by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
 - `src/nupp/runtime/bindings/gpu.nupp` — retained, true alias. `io.gpu` loads the selected GPU provider by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
@@ -54,13 +42,8 @@ converting a module.
 - `src/nupp/runtime/provider/suspension.nupp` — retained, true alias. The native suspension binding reuses the internal provider and its handler registrations. Protected by `providerconformancetest.directAliasesKeepTheProviderObject`.
 - `src/nupp/runtime/structvalue.nupp` — retained, true alias. Struct lowering uses the selected memory representation's exact struct constructor table. Protected by `providerconformancetest.directAliasesKeepTheProviderObject`.
 - `src/nupp/runtime/uuidprovider.nupp` — retained, true alias. The UUID facade loads the selected provider once and calls its original operations. Protected by `hostfacadestest.hostAndVmBindingsSelectTheTargetImplementationOnce`.
-- `src/nupp/serde/internal/valuebuilder.nupp` — remaining.
-- `src/nupp/suspension/host.nupp` — remaining.
-- `src/nupp/suspension/init.nupp` — remaining.
-- `src/nupp/tasks.nupp` — remaining.
+- `src/nupp/tasks.nupp` — retained, dynamic registry. The task runner inspects live child counts through the private `__lifecycle` hook. Protected by `taskstest.aLongLivedScopeHoldsOnlyItsLiveChildren`.
 - `src/nupp/tools/doc/annotationprose.nupp` — retained, dynamic registry. The annotation API indexes documentation by annotation name, including `!internal`. Protected by `moduleexportstest.annotationProseRetainsItsDynamicallyKeyedTable`.
 - `src/nupp/tools/init.nupp` — retained, namespace table. Consumers of `require("nupp.tools")` receive the same empty table. Omitting the export returns a boolean. Protected by `moduleexportstest.namespaceMarkersRetainTheirTableIdentity`.
-- `src/nupp/workers/init.nupp` — remaining.
-- `src/simd.nupp` — remaining.
-- `src/types/init.nupp` — remaining.
+- `src/nupp/workers/init.nupp` — retained, dynamic registry. Worker scopes and the scheduler use the selected provider through private hooks on the facade. Protected by `hostfacadestest.hostAndVmBindingsSelectTheTargetImplementationOnce`.
 - `src/warn.nupp` — retained, true alias. The global and the module are the same debug logger function and share the warning controls. Protected by `warntest.checkedGlobalAndRequireShareOneFunction`.

@@ -41,7 +41,6 @@ local provider: contract.Provider = do
     assert2(target.host == "native", "io.popen: no implementation is available")
     yield _G.require("nupp.runtime.provider.nativeprocess") as contract.Provider
 end
-local process = {}
 local file = require("io.internal.fileformat")
 const shared = require("io.internal.process.types")
 
@@ -51,24 +50,24 @@ const shared = require("io.internal.process.types")
 
 --- Where a stream goes: a pipe this process reads or writes, the parent's own
 --- stream, or nothing at all.
-type process.StreamMode = shared.StreamMode
+export type StreamMode = shared.StreamMode
 
 --- Where standard error goes, which adds the option to join standard output.
-type process.ErrorMode = shared.ErrorMode
+export type ErrorMode = shared.ErrorMode
 
 --- How a child was asked to be started.
-type process.Options = shared.Options
+export type Options = shared.Options
 
 --- Controls a complete duplex exchange.
-type process.CommunicateOptions = shared.CommunicateOptions
+export type CommunicateOptions = shared.CommunicateOptions
 
 --- How a child ended.
-type process.Exit = shared.Exit
+export type Exit = shared.Exit
 
 --- A completed duplex exchange.
-type process.Result = shared.Result
+export type Result = shared.Result
 
-process.Result = shared.Result
+export const Result = shared.Result
 
 -- Declared ahead of the records, whose method bodies reach them.
 -- How many bytes one read asks for. Large enough that a busy pipe empties in a pass or
@@ -118,7 +117,7 @@ local await: function(
 -- borrows the child's streams, and a borrow may not cross an untyped call.
 local awaitTick: function(self: any, operation: string, scoped interest: function(): shared.Interest): nil
 local validateOptions: function(options: shared.SpawnOptions): nil
-local releaseStream: function(borrows stream: process.Reader | process.Writer | nil): nil
+local releaseStream: function(borrows stream: Reader | Writer | nil): nil
 
 --- One of a child's readable streams.
 ---
@@ -140,20 +139,20 @@ local releaseStream: function(borrows stream: process.Reader | process.Writer | 
 ---
 --- Borrowing the record through `asreader` keeps a single owner and makes its lifetime
 --- a question about Nupp values, which the checker can answer.
-record process.Reader is byteio.Reader
+export record Reader is byteio.Reader
     @private owner: any
     @private handle: any
     @private closed: boolean
     @private eof: boolean
     @private pending: string
 
-    @private unread: function(self: process.Reader, bytes: string): nil
+    @private unread: function(self: Reader, bytes: string): nil
 
     --- Takes what a stream has without waiting, as `poll` returns it: the
     --- bytes, or nil and whether the stream has ended. Shared by every read, so
     --- end of stream has one place that decides it.
     --- @raises string when the provider returns an invalid result
-    @private takeNow: function(self: process.Reader, wanted: integer): (string?, boolean)
+    @private takeNow: function(self: Reader, wanted: integer): (string?, boolean)
 
     --- Whether the far end has finished and every byte it sent has been taken,
     --- or this end has been closed. A read returns empty exactly when this is
@@ -329,7 +328,7 @@ end
 --- prelude's `io.Writer.write` writes the whole value, which a drain loop serving
 --- three pipes cannot afford to wait for. The completion-oriented `write` remains the
 --- ordinary `io.Writer` operation; `offer` is concrete and additional.
-record process.Writer is byteio.Writer
+export record Writer is byteio.Writer
     @private owner: any
     @private handle: any
     @private closed: boolean
@@ -567,14 +566,14 @@ record process.Writer is byteio.Writer
     end
 end
 
-require("nupp.io.internal.bytes").readercompat(process.Reader as table)
+require("nupp.io.internal.bytes").readercompat(Reader as table)
 
-function process.Reader.unread(self: process.Reader, bytes: string): nil
+function Reader.unread(self: Reader, bytes: string): nil
     self.pending = bytes .. self.pending
     self.eof = false
 end
 
-function process.Reader.takeNow(self: process.Reader, wanted: integer): (string?, boolean)
+function Reader.takeNow(self: Reader, wanted: integer): (string?, boolean)
     if not self.closed and #self.pending > 0 then
         local result = self.pending:sub(1, wanted)
         self.pending = self.pending:sub(#result + 1)
@@ -603,7 +602,7 @@ function process.Reader.takeNow(self: process.Reader, wanted: integer): (string?
 end
 
 -- Releases one stream, reader or writer: the two share every field this touches.
-releaseStream = function(borrows stream: process.Reader | process.Writer | nil): nil
+releaseStream = function(borrows stream: Reader | Writer | nil): nil
     if stream == nil or stream.closed then
         return
     end
@@ -640,8 +639,8 @@ releaseStream = function(borrows stream: process.Reader | process.Writer | nil):
     end
 end
 
-local newReader: function(owner: any, handle: any): process.Reader?
-local newWriter: function(owner: any, handle: any): process.Writer?
+local newReader: function(owner: any, handle: any): Reader?
+local newWriter: function(owner: any, handle: any): Writer?
 
 ----------------------------------------------------------------------------
 -- A running process
@@ -654,7 +653,7 @@ local record Child
     backend: contract.Provider
     handle: any
     deadline: number?
-    exit: process.Exit?
+    exit: Exit?
 
     --- Whether the whole teardown finished: every stream released, the pump released,
     --- and the child handle released. The aggregate, and what makes a repeat call a
@@ -711,7 +710,7 @@ end
 --- Explicit `close` closes its pipes and waits for normal completion. Dropping
 --- an unfinished owner terminates and reaps it. Reading a stream or waiting
 --- suspends under a scheduler.
-record process.Process is io.File, own.Affine<self._drop>
+export record Process is io.File, own.Affine<self._drop>
     --- Options for starting a child process.
     type Options = shared.Options
 
@@ -725,10 +724,10 @@ record process.Process is io.File, own.Affine<self._drop>
     type Exit = shared.Exit
 
     --- A readable child-process pipe.
-    type Reader = process.Reader
+    type Reader = Reader
 
     --- A writable child-process pipe.
-    type Writer = process.Writer
+    type Writer = Writer
 
     --- Readiness interests passed to a process provider.
     type Interest = shared.Interest
@@ -745,13 +744,13 @@ record process.Process is io.File, own.Affine<self._drop>
     pid: integer
 
     --- Its standard input, when it was piped.
-    stdin: process.Writer?
+    stdin: Writer?
 
     --- Its standard output, when it was piped.
-    stdout: process.Reader?
+    stdout: Reader?
 
     --- Its standard error, when it was piped.
-    stderr: process.Reader?
+    stderr: Reader?
 
     --- Borrows stdout through the shared byte-reader contract.
     function reader(exclusive self): affine(Reader2) borrows (self)
@@ -814,7 +813,7 @@ record process.Process is io.File, own.Affine<self._drop>
     --- Waits for it to end and returns how.
     ---
     --- Suspends while it runs.
-    function wait(self): process.Exit
+    function wait(self): Exit
         await(
             self.state,
             "process wait",
@@ -833,7 +832,7 @@ record process.Process is io.File, own.Affine<self._drop>
             self.state.exit.timedout = true
         end
 
-        return self.state.exit as process.Exit
+        return self.state.exit as Exit
     end
 
     --- Asks the direct child to end; `force` insists. Descendants keep their
@@ -859,8 +858,8 @@ record process.Process is io.File, own.Affine<self._drop>
     ---
     --- One combined step per pass: offer some input, take whatever each output has,
     --- suspend only when none of the three moved.
-    function communicate(self, options: process.CommunicateOptions?): (process.Result?, byteio.Error?)
-        local ok, answer = pcall(function(): process.Result
+    function communicate(self, options: CommunicateOptions?): (Result?, byteio.Error?)
+        local ok, answer = pcall(function(): Result
             local given = options or {}
             local input = given.input
             local pending: string
@@ -998,7 +997,7 @@ record process.Process is io.File, own.Affine<self._drop>
 
             abandonInput()
 
-            return process.Result(output = table.concat(out), erroroutput = table.concat(err), exit = self:wait())
+            return Result(output = table.concat(out), erroroutput = table.concat(err), exit = self:wait())
         end)
         if not ok then
             return nil, byteio.toError(
@@ -1006,7 +1005,7 @@ record process.Process is io.File, own.Affine<self._drop>
             )
         end
 
-        return answer as process.Result
+        return answer as Result
     end
 
     --- Closes every stream, ends the child if it is still running, waits for it to
@@ -1014,7 +1013,7 @@ record process.Process is io.File, own.Affine<self._drop>
     --- could not finish leaves each piece's own flag, and the next call skips whatever
     --- is already given back.
     --- @raises string when closing a stream or releasing the child fails
-    @private teardown: function(borrows self: process.Process): nil
+    @private teardown: function(borrows self: Process): nil
 
     --- Closes the pipes and waits for normal child completion, as Lua popen does.
     ---
@@ -1025,15 +1024,15 @@ record process.Process is io.File, own.Affine<self._drop>
     --- @return "exit" or "signal", or an I/O failure message
     --- @return the exit status or signal number
     function close(self): (boolean?, string?, integer?)
-        return blockingFileCall(self.state, process.Process.closeFile, self)
+        return blockingFileCall(self.state, Process.closeFile, self)
     end
 
-    @private closeFile: function(borrows self: process.Process): (boolean?, string?, integer?)
+    @private closeFile: function(borrows self: Process): (boolean?, string?, integer?)
 
-    @private _drop: function(takes self: process.Process): nil
+    @private _drop: function(takes self: Process): nil
 end
 
-function process.Process.closeFile(borrows self: process.Process): (boolean?, string?, integer?)
+function Process.closeFile(borrows self: Process): (boolean?, string?, integer?)
     if self.state.reaped then
         error("attempt to use a closed file", 2)
     end
@@ -1063,7 +1062,7 @@ function process.Process.closeFile(borrows self: process.Process): (boolean?, st
     return ended.exitcode == 0 and true or nil, "exit", ended.exitcode
 end
 
-function process.Process._drop(takes self: process.Process): nil
+function Process._drop(takes self: Process): nil
     self:teardown()
     if self.stdin ~= nil then
         self.stdin:close()
@@ -1076,7 +1075,7 @@ function process.Process._drop(takes self: process.Process): nil
     end
 end
 
-function process.Process.teardown(borrows self: process.Process): nil
+function Process.teardown(borrows self: Process): nil
     local state = self.state
     if state.reaped then
         return
@@ -1519,20 +1518,20 @@ await = function(
 end
 
 -- A stream for a handle the platform gave, or nothing for a stream that was not piped.
-newReader = function(owner: any, handle: any): process.Reader?
+newReader = function(owner: any, handle: any): Reader?
     if handle == nil then
         return nil
     end
 
-    return process.Reader(owner = owner, handle = handle, closed = false, eof = false, pending = "")
+    return Reader(owner = owner, handle = handle, closed = false, eof = false, pending = "")
 end
 
-newWriter = function(owner: any, handle: any): process.Writer?
+newWriter = function(owner: any, handle: any): Writer?
     if handle == nil then
         return nil
     end
 
-    return process.Writer(
+    return Writer(
         owner = owner,
         handle = handle,
         closed = false,
@@ -1658,12 +1657,12 @@ if processHandles == nil then
     rawset(_G, "__nuppProcessHandles", processHandles)
 end
 
-local function fileHandle(takes child: process.Process): process.Process
+local function fileHandle(takes child: Process): Process
     local data: any = @unsafe own.release(child)
     local makeProxy: any = (_G as any).newproxy
     if makeProxy == nil then
         processHandles[data] = data
-        return data as process.Process
+        return data as Process
     end
     local proxy: any = makeProxy(true)
     local meta: any = assert(getmetatable(proxy))
@@ -1689,14 +1688,11 @@ local function fileHandle(takes child: process.Process): process.Process
     data.state.file = proxy
     processHandles[proxy] = data
 
-    return proxy as process.Process
+    return proxy as Process
 end
 
 --- Starts a shell command or argument vector with the same Process result.
-function process.spawn(
-    command: string | {string},
-    options: (process.Options | string)?
-): (affine(process.Process)?, string?, integer?)
+export function spawn(command: string | {string}, options: (Options | string)?): (affine(Process)?, string?, integer?)
     local given = launchOptions(command, options)
     local backend = provider
     local handle, inHandle, outHandle, errHandle, pid, problem, code = backend:spawn(given)
@@ -1721,7 +1717,7 @@ function process.spawn(
     )
 
     return fileHandle(
-        process.Process(
+        Process(
             state = state,
             pid = pid,
             stdin = newWriter(state, inHandle),
@@ -1730,5 +1726,3 @@ function process.spawn(
         )
     )
 end
-
-export = process

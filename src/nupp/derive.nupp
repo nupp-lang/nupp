@@ -5,9 +5,7 @@ The private declaration registry and runtime helpers used by derive recipes.
 ]]
 module nupp.derive
 
-local derive = {}
-
-record derive.Entry
+export record Entry
     key: string?
     mt: any
     schema: {
@@ -36,13 +34,13 @@ end
 
 --- Reads the recipe registered for a declaration witness.
 --- @internal
-function derive.entry(typeObject: any): derive.Entry?
+local function lookupEntry(typeObject: any): Entry?
     return derivedByType[typeObject] or ctypes[typeObject]
 end
 
 --- Visits loaded declaration recipes without allocating a registry snapshot.
 --- @internal
-function derive.forEach(callback: function(entry: derive.Entry): nil): nil
+export function forEach(callback: function(entry: Entry): nil): nil
     for _, entry in pairs(derivedByType) do
         callback(entry)
     end
@@ -50,8 +48,8 @@ end
 
 --- Reads the declaration initializer requested by a derive provider.
 --- @internal
-function derive.initializer(typeObject: any): any
-    local entry = derive.entry(typeObject)
+export function initializer(typeObject: any): any
+    local entry = lookupEntry(typeObject)
     local name = entry and entry.schema and entry.schema.initializer or nil
     if entry == nil or type(name) ~= "string" then
         return nil
@@ -63,24 +61,24 @@ end
 --- Renders a declaration through its Debug binding.
 --- @param target the declaration witness
 --- @param value the borrowed value to render
-function derive.debug(target: unknown, borrows value: unknown): string
+export function debug(target: unknown, borrows value: unknown): string
     local rendering = require("serde.debug")
     return rendering.derived(target as Type<unknown>, value)
 end
 
 --- Installs the runtime called by generated derive members.
 --- @param namespace the program's `nupp` table
-function derive.install(namespace: any): nil
+export function install(namespace: any): nil
     local runtime = rawget(namespace, "__derive")
     if runtime == nil then
         runtime = {}
         rawset(namespace, "__derive", runtime)
     end
     runtime.register = register
-    runtime.entry = derive.entry
-    runtime.initializer = derive.initializer
-    runtime.forEach = derive.forEach
-    runtime.debug = derive.debug
+    runtime.entry = lookupEntry
+    runtime.initializer = initializer
+    runtime.forEach = forEach
+    runtime.debug = debug
 end
 
-export = derive
+export const entry = lookupEntry

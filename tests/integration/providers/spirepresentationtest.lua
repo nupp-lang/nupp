@@ -24,6 +24,25 @@ function M.facadesRetainSelectedRepresentationMembers()
     assert(load('nupp.runtime.structvalue') == structs)
 end
 
+-- base-passes: byte storage and arrays already share these private span constructors.
+function M.spanKeepsItsPrivateStorageHooks()
+    local span = require("nupp.mem.span")
+    for _, name in ipairs({
+        "__foreignByteSpan",
+        "__foreignByteWriteSpan",
+        "__foreignSpan",
+        "__arrayRead",
+        "__arrayWrite",
+        "__columnRead",
+        "__columnWrite",
+        "__sharedRef"
+    }) do
+        local hook = rawget(span, name)
+        testAssert.eq(type(hook), "function", name)
+        testAssert.eq(rawget(require("nupp.mem.span"), name), hook, name)
+    end
+end
+
 function M.missingStorageStructsUseTheTableFallback()
     local load = runtime({representation = 'native'})
     assert(load('nupp.runtime.structvalue').referencevalued)
