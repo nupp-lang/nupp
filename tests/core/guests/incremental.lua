@@ -192,7 +192,9 @@ end
 -- answers its bundle, how many pieces it reused of how many, and for the
 -- workers whether they rebuilt the kept catalog ("kept") or a cold one.
 local function build(label, directory, env)
-    local merged = {NUPP_CACHE_HOME = OUT .. "/store", NUPP_CORE_CATALOG = "1"}
+    -- The serial controls read the serial piece counts. A host may use
+    -- parallel compiler builds by default. Only the worker cases opt in.
+    local merged = {NUPP_CACHE_HOME = OUT .. "/store", NUPP_CORE_CATALOG = "1", NUPP_CORE_BUILD_JOBS = "1"}
     for name, value in pairs(env or {}) do
         merged[name] = value
     end
@@ -210,17 +212,23 @@ local function build(label, directory, env)
             path, reused, count = "kept", tonumber(carried) - tonumber(lowered), carried
         else
             path = "cold"
-            count, reused = output:match("guest cold catalog: emitted (%d+) modules with [^\n]* reusing (%d+) kept pieces")
+            count, reused = output:match(
+                "guest cold catalog: emitted (%d+) modules with [^\n]* reusing (%d+) kept pieces"
+            )
         end
         assert(count, output)
     end
-    say(("%s: reused %s of %s in %ds%s"):format(
-        label,
-        tostring(reused),
-        tostring(count),
-        os.time() - started,
-        path and ", " .. path .. " catalog" or ""
-    ))
+    say(
+        (
+            "%s: reused %s of %s in %ds%s"
+        ):format(
+            label,
+            tostring(reused),
+            tostring(count),
+            os.time() - started,
+            path and ", " .. path .. " catalog" or ""
+        )
+    )
 
     return assert(
         fs.readFile(directory .. "/" .. BUNDLE),

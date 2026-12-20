@@ -816,7 +816,12 @@ export function new(rootDir: string, opts: table?): Inc
                 local target = not seen[owner] and self:get("projectModulePath", owner) or nil
                 seen[owner] = true
                 local checks = self.memo.checkModule
-                if target ~= nil and checks ~= nil and checks[target] ~= nil and checkedModuleName(target) == owner then
+                -- A worker can know this interface through another lane
+                -- without checking the declaring source itself.
+                if target ~= nil
+                    and ((checks ~= nil and checks[target] ~= nil) or self:get("importedModule", owner) ~= nil)
+                    and checkedModuleName(target) == owner
+                then
                     local reached = self:get("moduleInterface", owner)
                     for _, further in ipairs(reached and reached.reaches or {}) do
                         pending[#pending + 1] = further
@@ -981,12 +986,30 @@ export function new(rootDir: string, opts: table?): Inc
         q:define("checkModule", checkModule)
     end
 
+    -- Restored interfaces carry the types and exports. Recompute their
+    -- nominal dependencies just as for a module checked on this lane.
+    local function checkedInterface(name: string, moduleType: any, exports: any): any
+        -- A nominal keeps its identity across a recheck, so the interned type
+        -- stays equal when a record's fields change. The digest lists the members
+        -- of the module's own nominals the type reaches, and `reaches` names the
+        -- modules declaring the rest, which a reader depends on as well.
+        local surface = interfacehash.typeMembers(moduleType, exports, name)
+
+        return {
+            type = moduleType,
+            nominalEffectFingerprint = exports and exports.nominalEffectFingerprint,
+            deriveInterfaceFingerprint = exports and exports.deriveInterfaceFingerprint,
+            hash = surface.hash,
+            reaches = surface.modules,
+        }
+    end
+
     q:define(
         "moduleInterface",
         function(self, name)
             local imported = self:get("importedModule", name)
             if imported then
-                return imported.interface
+                return checkedInterface(name, imported.interface.type, imported.exports)
             end
             local path = answeringPath(self, name)
             if not path then
@@ -1006,19 +1029,8 @@ export function new(rootDir: string, opts: table?): Inc
             if not r then
                 return nil
             end
-            -- A nominal keeps its identity across a recheck, so the interned type
-            -- stays equal when a record's fields change. The digest lists the members
-            -- of the module's own nominals the type reaches, and `reaches` names the
-            -- modules declaring the rest, which a reader depends on as well.
-            local surface = interfacehash.typeMembers(r.moduleType, r.exports, name)
 
-            return {
-                type = r.moduleType,
-                nominalEffectFingerprint = r.exports and r.exports.nominalEffectFingerprint,
-                deriveInterfaceFingerprint = r.exports and r.exports.deriveInterfaceFingerprint,
-                hash = surface.hash,
-                reaches = surface.modules,
-            }
+            return checkedInterface(name, r.moduleType, r.exports)
         end,
         function(left, right)
             if left == nil or right == nil then
