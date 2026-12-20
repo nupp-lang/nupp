@@ -12,21 +12,14 @@ local constrain = require("nupp.compiler.types.constrain")
 local hash = require("nupp.compiler.hash")
 local stable = require("nupp.compiler.stable")
 
-type typeblueprint.Failure = {
+export type Failure = {
     @readonly code: string,
     @readonly message: string
 }
 
-local record typeblueprint
-    SCHEMA: integer
-    MAX_NODES: integer
-    MAX_MEMBERS: integer
-    validate: function(any, any?): (any, typeblueprint.Failure?)
-end
-
-typeblueprint.SCHEMA = 1
-typeblueprint.MAX_NODES = 10000
-typeblueprint.MAX_MEMBERS = 1000
+export const SCHEMA: integer = 1
+export const MAX_NODES: integer = 10000
+export const MAX_MEMBERS: integer = 1000
 
 local PRIMITIVES = {
     any = T.any,
@@ -57,7 +50,7 @@ local PRIMITIVES = {
 }
 
 local function failure(message)
-    return {code = "NUPP2415", message = message} as typeblueprint.Failure
+    return {code = "NUPP2415", message = message} as Failure
 end
 
 local function exactInteger(value): boolean
@@ -108,7 +101,7 @@ end
 --- reference through its own permitted inputs by id or fingerprint, and it is not
 --- plain data: one blueprint holding it kept the whole type-function store from
 --- being written, so every command evaluated every type function again.
-function typeblueprint.storable(envelope: any): any
+export function storable(envelope: any): any
     if type(envelope) ~= "table" or type(envelope.references) ~= "table" then
         return envelope
     end
@@ -129,11 +122,11 @@ function typeblueprint.storable(envelope: any): any
     return copy
 end
 
-function typeblueprint.validate(envelope: any, permittedReferences: any?): any, typeblueprint.Failure?
+export function validate(envelope: any, permittedReferences: any?): any, Failure?
     if type(envelope) ~= "table"
         or envelope.kind ~= "type-blueprint"
         or envelope.provider ~= "types"
-        or envelope.schema ~= typeblueprint.SCHEMA
+        or envelope.schema ~= SCHEMA
         or envelope.family ~= "Type" and envelope.family ~= "Pack"
         or type(envelope.payload) ~= "table"
         or type(envelope.fingerprint) ~= "string"
@@ -141,7 +134,7 @@ function typeblueprint.validate(envelope: any, permittedReferences: any?): any, 
         return nil, failure("the comptime worker returned a malformed type blueprint envelope")
     end
     local payload, nodes = envelope.payload, envelope.payload.nodes
-    local nodeCount = denseArrayLength(nodes, typeblueprint.MAX_NODES)
+    local nodeCount = denseArrayLength(nodes, MAX_NODES)
     if nodeCount == nil
         or nodeCount < 1
         or not exactInteger(payload.root)
@@ -166,7 +159,7 @@ function typeblueprint.validate(envelope: any, permittedReferences: any?): any, 
     end
 
     local function edgeArray(values, label)
-        local length = denseArrayLength(values, typeblueprint.MAX_MEMBERS)
+        local length = denseArrayLength(values, MAX_MEMBERS)
         if length == nil then
             return nil, label .. " has an invalid or oversized member array"
         end
@@ -396,7 +389,7 @@ function typeblueprint.validate(envelope: any, permittedReferences: any?): any, 
                 end
             end
         elseif node.kind == "shape" then
-            if denseArrayLength(node.fields, typeblueprint.MAX_MEMBERS) == nil then
+            if denseArrayLength(node.fields, MAX_MEMBERS) == nil then
                 why = "shape has an invalid or oversized field array"
             else
                 local fields, seen = {}, {}
@@ -553,5 +546,3 @@ function typeblueprint.validate(envelope: any, permittedReferences: any?): any, 
 
     return result, nil
 end
-
-export = typeblueprint

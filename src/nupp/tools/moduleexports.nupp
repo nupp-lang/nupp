@@ -1,8 +1,9 @@
 --[[
-Convert a plain module table to direct export declarations.
+Convert a plain module namespace to direct export declarations.
 
 The same source edits serve editor actions and repository migrations. A table
 whose identity escapes, has a metatable, or has computed members needs review.
+The repository tool may also opt in to rewriting a record after auditing callers.
 ]]
 module nupp.tools.moduleexports
 
@@ -50,8 +51,15 @@ local function signatureFailure(stat: any, name: string): string?
     return nil
 end
 
+local function textOf(source: string, node: any): string
+    local ts = tokens(node)
+    local last = ts[#ts]
+
+    return source:sub(ts[1].offset, last.offset + #last.text - 1)
+end
+
 --- Preview direct exports, or explain why the module needs review.
-export function plan(source: string): any
+export function plan(source: string, recordNamespace: boolean?): any
     local parsed = parser.parse(source)
     if #parsed.errors > 0 then
         return {reason = "source has syntax errors"}
@@ -77,6 +85,7 @@ export function plan(source: string): any
         return {reason = "export assignment is not last"}
     end
     local declaration: any = nil
+    local recordFields: {[string]: any} = {}
     local members: {[string]: any} = {}
     local edits: {any} = {}
     local ignored: {[integer]: boolean} = {}
@@ -132,6 +141,37 @@ export function plan(source: string): any
             end
             declaration = stat
             remove(stat)
+        elseif stat.kind == "recordDecl" and not stat.qualifiers and stat.name.text == alias then
+            if not recordNamespace then
+                return {reason = "exported record needs a caller identity audit"}
+            end
+            if declaration
+                or stat ~= outer
+                or stat.declKind ~= "record"
+                or stat.visibility ~= "local"
+                or stat.generics
+                or #stat.supertypes > 0
+                or stat.whereClause
+                or #stat.entries == 0
+            then
+                return {reason = "exported record is not a plain namespace declaration"}
+            end
+            for _, field in ipairs(stat.entries) do
+                if field.kind ~= "fieldDecl"
+                    or field.defaultValue
+                    or field.privacy
+                    or #field.annotations > 0
+                    or field.bitWidth
+                then
+                    return {reason = "exported record has behavior beyond named namespace fields"}
+                end
+                recordFields[field.name.text] = field
+            end
+            if textOf(source, stat):find("%-%-") then
+                return {reason = "record namespace has field comments to preserve"}
+            end
+            declaration = stat
+            remove(stat)
         elseif stat.kind == "funcStmt" then
             local ts = tokens(stat.name)
             if ts[1].text == alias and #ts == 3 and ts[2].text == "." then
@@ -176,16 +216,37 @@ export function plan(source: string): any
                     local start = tokens(implementation)[1]
                     edit(start.offset, #start.text, "export")
                     remove(stat)
-                elseif stat.isConst then
-                    edit(tokens(stat)[1].offset, 0, "export ")
                 else
-                    edit(ts[1].offset, 0, "export const ")
+                    if stat.isConst then
+                        edit(tokens(stat)[1].offset, 0, "export ")
+                    else
+                        edit(ts[1].offset, 0, "export const ")
+                    end
+                    local field = recordFields[name]
+                    if field then
+                        for _, tok in ipairs(tokens(field.type)) do
+                            if tok.text == alias then
+                                return {reason = "namespace constant has a qualified field type: " .. name}
+                            end
+                        end
+                        edit((ts[3].offset + #name) as integer, 0, ": " .. textOf(source, field.type))
+                    end
                 end
             end
         end
     end
     if not declaration then
-        return {reason = "module is not a local empty table"}
+        return {reason = "export is an alias or the module is not a local empty table"}
+    end
+    local missingField: any = nil
+    for _, field in ipairs(declaration.entries or {}) do
+        if not members[field.name.text] then
+            missingField = field
+            break
+        end
+    end
+    if missingField then
+        return {reason = "record namespace field has no separate declaration: " .. missingField.name.text}
     end
     if not next(members) then
         return {reason = "no direct members"}
@@ -211,6 +272,12 @@ export function plan(source: string): any
             end
         elseif node.kind == "bindingEntry" then
             names = {node.alias or node.sourceName}
+        elseif node.kind == "captureClause" then
+            for _, captured in ipairs(node.names) do
+                if members[captured.text] and not promoted[captured.text] then
+                    failure = "capture would change binding: " .. captured.text
+                end
+            end
         elseif node.binding then
             names = {node.binding}
         elseif node.kind == "localFuncStmt" or node.kind == "param" then

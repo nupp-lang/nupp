@@ -43,14 +43,9 @@ local RESERVED: {
     ["while"] = true,
 }
 
-type ir.Failure = {@readonly message: string}
+export type Failure = {@readonly message: string}
 
-local record ir
-    ABI: integer
-    render: function(any): (string?, ir.Failure?)
-end
-
-ir.ABI = 2
+export const ABI: integer = 2
 
 local function quote(value)
     local kind = type(value)
@@ -120,7 +115,7 @@ end
 --- field reads, calls, closures, and immediately invoked closures. Closure bodies use
 --- only local declarations, calls, conditionals, loops, and returns. That is enough for
 --- generated value constructors without admitting module or binding manipulation.
-function ir.render(root: any): string?, ir.Failure?
+export function render(root: any): string?, Failure?
     local count = 0
     local scopes: {{[integer]: boolean}} = {{}}
 
@@ -343,5 +338,3 @@ function ir.render(root: any): string?, ir.Failure?
 
     return rendered, nil
 end
-
-export = ir
