@@ -115,6 +115,12 @@ On macOS, a standalone guest polled the same open, quiet pipe 256 times
 with no wait and compared its allocation counters with a zero-poll control.
 Each poll returned `nil, false` at both requested sizes. Moving the waiting
 callback into the timed path removed 512 captured-variable allocations at
-2 KiB and 16 KiB. The 16 KiB path still allocated 256 storage objects. The
-small fixed count of other allocations and external storage counters were
-unchanged by the change.
+2 KiB and 16 KiB. A separate descriptor-read builder now holds at most
+64 KiB per guest heap. It is reused after a successful read or while a pipe
+is pending. Only initialized bytes enter the returned string.
+
+Comparing one poll with 256 polls on the same guest bundle and runtime
+showed zero additional storage objects, capture cells, or external growth
+at either size. The first poll prepared one storage object. The longer run
+allocated one extra string in the process support module at both sizes.
+The 32-poll and 256-poll controls had identical allocation counts.

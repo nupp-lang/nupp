@@ -62,7 +62,7 @@ graph TD
 - [ ] `byte-path-improvements` Improve the byte paths and audit retention (**PHASE**)
   - [ ] `byte-path-providers` Improve independent byte paths (**PARALLEL**)
     - [ ] `byte-path-read-leases` Improve read polling and destination storage
-      - [ ] `byte-path-no-progress-allocations` Remove measured no-progress allocations
+      - [x] `byte-path-no-progress-allocations` Remove measured no-progress allocations
         - Start from reproduced pending and partial operations. Keep cancellation, readiness, EOF and stall deadlines correct.
         - The baseline's pending and partial-read benchmarks allocate nothing per no-progress poll, and the cancellation, EOF and stall-deadline tests still pass.
       - [ ] `byte-path-destination-leases` Use direct destination leases on supported read paths
