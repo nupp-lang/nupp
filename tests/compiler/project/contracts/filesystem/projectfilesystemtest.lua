@@ -13,6 +13,17 @@ local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntime
 
 local M = {}
 
+function M.projectFixturesWriteNestedPathsLiterally()
+    local name = "reader's files/nested/input.bin"
+    local dir = tempProject({[name] = "a\0b", ["reader's files/empty"] = ""})
+    testAssert.eq(read(dir .. "/" .. name), "a\0b")
+    testAssert.eq(read(dir .. "/reader's files/empty"), "")
+    write(dir .. "/" .. name, "new")
+    testAssert.eq(read(dir .. "/" .. name), "new")
+    remove(dir)
+    testAssert.eq(fs.exists(dir), false)
+end
+
 function M.canonicalPathsFollowLinksAndKeepMissingOnesObservable()
     local dir = tempProject({["real/file.txt"] = "x\n"})
     local real = fs.canonical(dir .. "/real/file.txt")
