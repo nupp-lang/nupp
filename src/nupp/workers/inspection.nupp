@@ -1,0 +1,129 @@
+@!internal
+module nupp.workers.inspection
+
+local clock = require("nupp.runtime.timeprovider").provider
+local {type Report} = require("nupp.workers.progress")
+
+export type Status = "queued" | "running" | "done" | "failed" | "cancelled"
+
+--- A suspended operation and the task it depends on, when known.
+export type Wait = {
+    operation: string,
+    task: integer?
+}
+
+--- An owner-side view of a task at one capture time.
+---
+--- Times use the observing state's monotonic clock. A worker's observations
+--- may lag until the owner sees a scheduler update. Unknown times are absent.
+export type TaskSnapshot = {
+    id: integer,
+    name: string,
+    scope: integer?,
+    status: Status,
+    wait: Wait?,
+    report: Report?,
+    enqueued: number?,
+    started: number?,
+    settled: number?,
+    cancellationRequested: boolean,
+    cancellationTime: number?,
+    cancellationReason: string?,
+    captured: number?,
+    observed: number?
+}
+
+--- A submission waiting to acquire or reclaim a task scope slot.
+export type AdmissionWait = {
+    scope: integer,
+    operation: string,
+    task: integer?
+}
+
+--- A scope and the active tasks and admission waits in its family.
+export type ScopeSnapshot = {
+    id: integer,
+    captured: number?,
+    active: {TaskSnapshot},
+    admission: {AdmissionWait}
+}
+
+export type Times = {
+    enqueued: number,
+    started: number?,
+    settled: number?,
+    cancellation: number?,
+    observed: number?
+}
+
+local identity: integer = 0
+
+--- Assigns an ID in this state when a live object is first inspected.
+export function identify(object: any): integer
+    local id = object.inspectionId as integer?
+    if id == nil then
+        identity = identity + 1
+        id = identity
+        object.inspectionId = id
+    end
+
+    return id
+end
+
+export function now(): number?
+    return clock and clock.now() or nil
+end
+
+export function begin(enabled: boolean): Times?
+    if enabled and clock ~= nil then
+        const time = clock.now()
+        return {enqueued = time, observed = time}
+    end
+
+    return nil
+end
+
+export function start(times: Times?): nil
+    if times ~= nil and times.started == nil then
+        const time = now()
+        times.started, times.observed = time, time
+    end
+end
+
+export function settle(times: Times?): nil
+    if times ~= nil then
+        const time = now()
+        times.settled, times.observed = time, time
+    end
+end
+
+export function cancel(times: Times?): nil
+    if times ~= nil and times.cancellation == nil then
+        times.cancellation = now()
+    end
+end
+
+--- Copies the lifecycle state known to the observer.
+export function snapshot(
+    task: any,
+    name: string,
+    status: Status,
+    requested: boolean,
+    reason: string?,
+    times: Times?,
+    captured: number?
+): TaskSnapshot
+    return {
+        id = identify(task),
+        name = name,
+        status = status,
+        enqueued = times and times.enqueued or nil,
+        started = times and times.started or nil,
+        settled = times and times.settled or nil,
+        cancellationRequested = requested,
+        cancellationTime = times and times.cancellation or nil,
+        cancellationReason = reason,
+        captured = captured,
+        observed = times and times.observed or nil,
+    }
+end

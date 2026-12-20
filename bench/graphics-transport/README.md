@@ -81,6 +81,15 @@ stale vertex-buffer reference.
 ../../bin/nupp run nativetest.nupp
 ```
 
+The direct-call prototype takes its commands from the fixture and calls the
+same checked wgpu-native bindings. Its test compares the pixels from both
+routes and checks that the direct route refuses a stale vertex-buffer
+generation.
+
+```sh
+../../bin/nupp run src/nupp/graphics/transport/directtest.nupp
+```
+
 Version 1 starts with the eight bytes `NUPPGPU\0`, a little-endian 32-bit
 version, and a little-endian 32-bit record count. Each record starts with its
 32-bit kind and byte length in the same order. Zero padding places the next
@@ -99,3 +108,13 @@ and the vertex frame produced
 `6957656539ec4ec7f1deee62c3010a66c24cf9ba6a58f7665deddc333439f62b`.
 The native test checks the rendered content without requiring the same hash
 on every adapter.
+
+## Check the JavaScript decoder
+
+The Node test compares the metadata, every command record, and the assets
+in both captured packets against the source fixtures. It also checks
+truncated data, malformed commands, and unsupported versions.
+
+```sh
+node --test packet.test.mjs
+```

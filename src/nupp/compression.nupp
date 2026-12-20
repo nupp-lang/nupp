@@ -56,6 +56,9 @@ export interface CompressionWriterOptions
 
     --- Raw-DEFLATE-specific options, accepted only by the deflate-raw descriptor.
     deflateraw: DeflateRawWriterOptions?
+
+    --- Zstandard level from one through nine. Defaults to three.
+    zstd: {level: integer?}?
 end
 
 --- Common decompression-reader policy.
@@ -148,7 +151,15 @@ local READER_COMMON: {
 
 local function encoderOptions(settings: CompressionWriterOptions, name: string): provider.FormatOptions?
     local options = formatOptions(settings, name, "writer", WRITER_COMMON)
-    if name == "gzip" or name == "zlib" or name == "deflate-raw" then
+    if name == "zstd" then
+        validateKeys(options, {level = true}, "zstd writer")
+        if options ~= nil and options.level ~= nil then
+            local level = options.level
+            if type(level) ~= "number" or level < 1 or level > 9 or level ~= math.floor(level) then
+                error("nupp: zstd level must be an integer from one through nine", 3)
+            end
+        end
+    elseif name == "gzip" or name == "zlib" or name == "deflate-raw" then
         validateKeys(options, {level = true}, optionKey(name) .. " writer")
         local level = options ~= nil and options.level or 6
         if type(level) ~= "number" or level < 0 or level > 9 or level ~= math.floor(level) then
@@ -167,7 +178,7 @@ local function decoderOptions(settings: CompressionReaderOptions, name: string):
         if concatenatedMembers ~= nil and type(concatenatedMembers) ~= "boolean" then
             error("nupp: gzip concatenatedmembers must be a boolean", 3)
         end
-    elseif name == "zlib" or name == "deflate-raw" then
+    elseif name == "zlib" or name == "deflate-raw" or name == "zstd" then
         validateKeys(options, {}, optionKey(name) .. " reader")
     end
 
@@ -813,6 +824,7 @@ export function formats(): {string}
         for name in pairs(provider.formatids) do
             result[#result + 1] = name
         end
+        result[#result + 1] = "zstd"
         table.sort(result)
     end
 

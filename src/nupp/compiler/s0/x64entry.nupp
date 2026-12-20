@@ -45,10 +45,7 @@ export function packet(systemV: boolean, arenaOffset: integer): string
     end
     if not systemV then
         for i, physical in ipairs(target.win64PreservedFloats) do
-            code.write(
-                b,
-                x64.memory(32, "\x0f\x7f", target.register(physical), target.RSP, (i - 1) * XMM_BYTES, "\xf3")
-            )
+            code.write(b, x64.storeVector(target.register(physical), target.RSP, (i - 1) * XMM_BYTES))
         end
         scalar.moveInteger(b, RDI, target.RCX, 64)
         scalar.moveInteger(b, RSI, target.RDX, 64)
@@ -63,10 +60,7 @@ export function packet(systemV: boolean, arenaOffset: integer): string
     code.label(b, RESUME)
     if not systemV then
         for i, physical in ipairs(target.win64PreservedFloats) do
-            code.write(
-                b,
-                x64.memory(32, "\x0f\x6f", target.register(physical), target.RSP, (i - 1) * XMM_BYTES, "\xf3")
-            )
+            code.write(b, x64.loadVector(target.register(physical), target.RSP, (i - 1) * XMM_BYTES))
         end
     end
     if stack ~= 0 then

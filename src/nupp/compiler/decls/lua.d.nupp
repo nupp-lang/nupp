@@ -934,6 +934,33 @@ const table: {
 
     -- Nupp extensions
 
+    --- Assigns `value` to the inclusive range of integer keys from `first` to `last`.
+    --- The bounds default to 1 and the table's raw length at entry. Passing nil
+    --- removes keys in the range. The fill uses the table's raw entries.
+    ---
+    --- @typearg V the element type
+    --- @param t the general table to write
+    --- @param value the value to store, or nil to remove the keys
+    --- @param first the first positive integer key
+    --- @param last the last positive integer key
+    @readonly fill: @nosuspend function<V>(t: {[integer]: V}, value: V?, first: integer?, last: integer?),
+
+    --- Reserves minimum sequence slots and hash-entry room in `t`. An omitted count
+    --- leaves that region's requirement unchanged. Entries stay in `t`.
+    ---
+    --- @typearg V the element type
+    --- @param t the general table to reserve space in
+    --- @param nseq the requested sequence capacity
+    --- @param nrec the requested hash-entry capacity
+    @readonly reserve: @nosuspend function<V>(t: {[integer]: V}, nseq: integer?, nrec: integer?),
+
+    --- Reports allocated sequence slots and allocated room for hash entries.
+    ---
+    --- @typearg V the element type
+    --- @param t the general table to inspect
+    --- @return the sequence capacity and hash-entry capacity
+    @readonly capacity: @nosuspend function<V>(t: const{[integer]: V}): (integer, integer),
+
     --- Copies `t` one level deep: every key it holds directly, and its metatable, are
     --- carried over, while a value that is itself a table stays shared between the two.
     --- Neither `__index` nor `__pairs` is consulted, so what comes back is what `next`

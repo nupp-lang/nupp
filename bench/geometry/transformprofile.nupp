@@ -1,0 +1,33 @@
+const f64 = require("math.geometry.f64")
+const Transform, Vec, Quat = f64.Transform3, f64.Vec3, f64.Quat
+
+local function verify(borrows point: f64.Vec3): nil
+    assert(point.x == 0 and point.y == 4 and point.z == -10, "composed transform changed the point")
+end
+
+const arguments = (rawget(_G, "arg") or {}) as {string}
+const mode = arguments[1]
+assert(mode == "returned" or mode == "destination", "expected returned or destination")
+const count = assert(math.tointeger(tonumber(arguments[2] or "1024")))
+assert(count >= 0, "expected a nonnegative repetition count")
+
+-- Nonuniform scales and half-turns around different axes distinguish the
+-- composition order while keeping the reference coordinates exact.
+const inner = Transform(Vec(-2, 1, 3), Quat(0, 0, 1, 0), Vec(2, 1, 3))
+const outer = Transform(Vec(4, -1, 2), Quat(1, 0, 0, 0), Vec(1, 5, 1))
+const point = Vec(1, 2, 3)
+local intermediate, destination = Vec(), Vec()
+
+if mode == "returned" then
+    for _ = 1, count do
+        verify(Transform.transformPoint(outer, Transform.transformPoint(inner, point)))
+    end
+else
+    for _ = 1, count do
+        Transform.transformPointInto(intermediate, inner, point)
+        Transform.transformPointInto(destination, outer, intermediate)
+        verify(destination)
+    end
+end
+
+print("composed transform profile complete")

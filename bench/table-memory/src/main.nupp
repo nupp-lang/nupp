@@ -1,0 +1,103 @@
+-- Run with the checkout's native compiler. Each case reports three steady
+-- samples in seconds and a checksum, with construction outside the timer.
+local type Entries = {any}
+
+const args = io.cli.args
+local size: integer = assert(math.tointeger(tonumber(args[1])), "pass an element count")
+local rounds: integer = assert(math.tointeger(tonumber(args[2])), "pass a repetition count")
+local caseName = assert(args[3], "pass a case")
+local references = args[4] == "references"
+local value = references and {score = 1} or 1
+
+local function dense(): Entries
+    local entries: Entries = {}
+    for index = 1, size do
+        entries[index] = value
+    end
+
+    return entries
+end
+
+local function hashed(entries: Entries): Entries
+    for index = 1, size do
+        entries[-index] = value
+    end
+    return entries
+end
+
+local function workload(): function(): any
+    if caseName == "move-right" or caseName == "move-left" or caseName == "move-self" then
+        local entries = dense()
+        local first: integer, last: integer, target: integer = 1, size - 1, 2
+        if caseName == "move-left" then
+            first, last, target = 2, size, 1
+        elseif caseName == "move-self" then
+            target = 1
+        end
+        return function()
+            local result = entries
+            for _ = 1, rounds do
+                result = table.move(entries, first, last, target)
+            end
+            assert(result == entries)
+
+            return entries[target]
+        end
+    elseif caseName == "move-distinct" then
+        local source, target = dense(), dense()
+        target[size] = false
+        return function()
+            local result = source
+            for _ = 1, rounds do
+                result = table.move(source, 1, size, 1, target)
+            end
+            assert(result == target)
+
+            return target[size]
+        end
+    elseif caseName == "move-holes" then
+        local entries, target = dense(), dense()
+        local hole = size // 2
+        entries[hole] = nil
+        return function()
+            for _ = 1, rounds do
+                table.move(entries, 1, size, 1, target)
+            end
+            assert(rawget(target, hole) == nil)
+
+            return target[size]
+        end
+    end
+
+    local entries: Entries, sampleKey: integer
+    if caseName == "clone-dense" then
+        entries, sampleKey = dense(), size
+    elseif caseName == "clone-hash" then
+        entries, sampleKey = hashed({}), -size
+    elseif caseName == "clone-mixed" then
+        entries, sampleKey = hashed(dense()), -size
+    else
+        error("unknown table workload " .. caseName)
+    end
+
+    return function()
+        local copy: Entries = {}
+        for _ = 1, rounds do
+            copy = table.clone(entries)
+        end
+        assert(copy ~= entries)
+
+        return copy[sampleKey]
+    end
+end
+
+local run = workload()
+assert(run() == value)
+for sample = 1, 3 do
+    collectgarbage("collect")
+    local start = os.monotonic()
+    local checked = run()
+    local elapsed = os.monotonic() - start
+    assert(checked == value)
+    print(caseName, size, rounds, references, sample, elapsed)
+end

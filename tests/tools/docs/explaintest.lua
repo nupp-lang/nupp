@@ -5,6 +5,7 @@
 -- has to report its code, and every `right` is compiled and has to not.
 local explain = require("nupp.tools.explain")
 local json = require("testjson")
+local fs = require("nupp.compiler.fs")
 
 local HERE = require("helpers.paths").absoluteTests
 local incli = require("helpers.incli")
@@ -52,7 +53,7 @@ local function reportedFor(aot)
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(fs.mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     if aot then
         manifest:write(
@@ -81,7 +82,7 @@ local function reportedFor(aot)
 
     local names = {}
     for index, entry in ipairs(explain.entries) do
-        if (entry.aot and true or false) == aot then
+        if entry.code ~= "NUPP2103" and (entry.aot and true or false) == aot then
             for _, which in ipairs({"wrong", "right"}) do
                 if entry[which] then
                     local name = fileFor(index, which)
@@ -117,9 +118,44 @@ local function reportedFor(aot)
     return codes
 end
 
+-- The two examples import the same module. The manifest determines
+-- whether the client reaches it directly or only through schema.
+local function workspaceCodes(entry, which)
+    local directory = assert(os.mktempdir("nupp-explain-workspace-"))
+    local root = directory:tostring()
+    local model = [[model = {kind = "project", path = "../model"}]]
+    local schema = [[schema = {kind = "project", path = "../schema"}]]
+
+    local function writeProject(name, dependencies, path, source)
+        local base = fs.join(root, name)
+        local manifest = ('return {name = "%s", include = {"src"}, dependencies = {%s}}'):format(name, dependencies)
+        assert(fs.writeFile(fs.join(base, "nupp.lua"), manifest))
+        assert(fs.writeFile(fs.join(base, "src/" .. path), source))
+    end
+
+    writeProject("model", "", "model/shape.nupp", "module model.shape\nexport const value = 1\n")
+    writeProject("schema", model, "schema.nupp", "module schema\nexport const value = 2\n")
+    writeProject("client", which == "right" and schema .. ", " .. model or schema, "client.nupp", entry[which])
+    local diagnostics = {}
+    local result = require("nupp.tools.build.project").check(fs.join(root, "client"), {diagnostics = diagnostics})
+    directory:close()
+    local codes = {}
+    for _, diagnostic in ipairs(diagnostics) do
+        codes[diagnostic.code] = true
+    end
+    if which == "right" then
+        assert(result == 0, diagnostics[1] and diagnostics[1].msg or "declared workspace import failed")
+    end
+
+    return codes
+end
+
 --- Every code the compiler reports for one example. An AOT refusal is asked of a
 --- target that lowers, since otherwise its example would correctly report nothing.
 local function codesFor(entry, index, which)
+    if entry.code == "NUPP2103" then
+        return workspaceCodes(entry, which)
+    end
     return reportedFor(entry.aot and true or false)[fileFor(index, which)] or {}
 end
 

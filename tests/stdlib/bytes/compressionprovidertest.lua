@@ -246,13 +246,29 @@ function M.cleanupContinuesAfterProviderReleaseFailure()
     assert(released.decoder == 4 and released.source == 4)
 end
 
+function M.zstdIsAvailableOnlyOnTargetsWithNativeCompression()
+    local native = state.family("compression")
+    local codec = native("bytes").compress("zstd")
+    assert(codec.name == "zstd" and type(codec.reader) == "function" and type(codec.writer) == "function")
+
+    local load = state.instance({["nupp.compression"] = true}, {["nupp.runtime.target"] = {host = "browser"}}, {
+        ["nupp.runtime.provider.nativecompression"] = function()
+            error("loaded a native provider")
+        end
+    })
+    local facade = load("nupp.compression")
+    assert(#facade.formats() == 0)
+    local ok, reason = pcall(facade.compress, "zstd")
+    assert(not ok and tostring(reason):find("no implementation is available", 1, true), tostring(reason))
+end
+
 function M.targetBindingRetainsCatalogWithoutDiscovery()
     local load, counts = state.family("compression")
     local api = load("bytes")
     assert(counts.resolutions == 0, "loading bytes does not initialize compression")
     assert(api.compression == nil and api.compressionformats == nil, "retired factories have no aliases")
     local names = api.formats("compression")
-    assert(table.concat(names, ",") == "deflate-raw,gzip,zlib")
+    assert(table.concat(names, ",") == "deflate-raw,gzip,zlib,zstd")
     names[1] = "changed"
     assert(api.formats("compression")[1] == "deflate-raw", "format listings are independent copies")
     assert(counts.resolutions == 0, "listing formats does not load native compression")

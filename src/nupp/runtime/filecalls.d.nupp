@@ -12,8 +12,10 @@ local record filecalls
     --- gets mode 0666, or 0600 when private, less the umask.
     open: function(path: string, flags: integer): integer
 
-    --- At most `count` bytes read from `descriptor`, "" at its end.
-    read: function(descriptor: integer, count: integer): string | integer
+    --- At most the requested bytes read from `descriptor`. A count requests
+    --- a string. A checked writable storage range receives bytes in place and
+    --- returns the number read. Both forms return a negated error on failure.
+    read: function(descriptor: integer, borrows destination: integer | uint8[?]): string | integer
 
     --- Writes `text` from its byte `first` on to `descriptor`: the count
     --- written, which may be fewer.

@@ -48,8 +48,15 @@ local record Context is Digest
         if type(bytes) ~= "string" then
             error("nupp: Digest:write bytes must be a string", 2)
         end
-        local view = span.fromstring(bytes)
-        self.state:update(view)
+        local update = (
+            self.state as any
+        ).updatestring as(function(exclusive state: provider.State, bytes: string): nil)?
+        if update ~= nil then
+            update(self.state, bytes)
+        else
+            local view = span.fromstring(bytes)
+            self.state:update(view)
+        end
 
         return true, nil
     end

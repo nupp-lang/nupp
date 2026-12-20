@@ -46,6 +46,10 @@ const pages = require("nupp.runtime.core.pagemappings")
 export const OK: uint64 = 0ULL
 export const BAD_KEY: uint64 = 1ULL
 export const NO_MEMORY: uint64 = 2ULL
+export const INVALID_CAPACITY: uint64 = 3ULL
+
+-- An absent key or hash position. This NaN is never a table key.
+export const ABSENT: uint64 = 0xffffffffffffffffULL
 
 -- The packed element kinds: corestorage's UINT8 (1) through FLOAT64 (10),
 -- and booleans, one byte each.
@@ -389,6 +393,133 @@ export function createSized(h: heap.Heap*, array: uint64, hashed: uint64): uint6
     end
 
     return address
+end
+
+local function hashEntries(t: heap.ValueTable*): uint64
+    @unsafe do
+        if hashes.listed(t) then
+            return t.capacity
+        end
+
+        return t.capacity - t.capacity // 4ULL
+    end
+end
+
+-- Positive integer slots or hash-entry room in a general table.
+export function capacityOf(table: uint64, hashed: boolean): uint64
+    @unsafe do
+        local o = native.pointer(table) as heap.Header*
+        if hashed then
+            return hashEntries(hashOf(o))
+        end
+
+        return arrayOf(o).capacity
+    end
+end
+
+local function copyHashEntries(source: heap.ValueTable*, target: heap.ValueTable*): uint64
+    @unsafe do
+        local position = hashes.tableOwnedNextPosition(source, 0ULL)
+        while position ~= ABSENT do
+            local bucket = hashes.tableOwnedEntryBucket(source, position)
+            local entry = native.pointer(source.ptr + bucket * 2ULL * WORD_BYTES)
+            local key = native.load64(entry, 0)
+            local value = native.load64(entry, native.index(WORD_BYTES))
+            local status = hashes.coreinsert(target, key, value)
+            if status ~= OK then
+                return status
+            end
+            position = hashes.tableOwnedNextPosition(source, position + 1ULL)
+        end
+
+        return OK
+    end
+end
+
+local function reserveGrowing(
+    h: heap.Heap*,
+    table: uint64,
+    sequence: uint64,
+    entries: uint64,
+    growArray: boolean,
+    growHash: boolean
+): uint64
+    local nextArray = heap.ValueArray(0ULL, 0ULL, 0ULL, 0ULL)
+    local nextHash = heap.ValueTable(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local oldArray = heap.ValueArray(0ULL, 0ULL, 0ULL, 0ULL)
+    local oldHash = heap.ValueTable(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    @unsafe do
+        local o = native.pointer(table) as heap.Header*
+        local a, t = arrayOf(o), hashOf(o)
+        local freshArray = nextArray as heap.ValueArray*
+        local freshHash = nextHash as heap.ValueTable*
+        if growArray then
+            if arrays.arrayInitialize(freshArray, h, sequence) ~= OK
+                or (a.length ~= 0ULL and arrays.arrayExtend(freshArray, native.pointer(a.base), a.length) ~= OK)
+            then
+                arrays.arrayRelease(freshArray)
+                return NO_MEMORY
+            end
+        end
+        if growHash then
+            if hashes.coreinitialize(freshHash, h, entries) ~= OK or copyHashEntries(t, freshHash) ~= OK then
+                arrays.arrayRelease(freshArray)
+                hashes.tableOwnedRelease(freshHash)
+                return NO_MEMORY
+            end
+        end
+        if growArray then
+            local previous = oldArray as heap.ValueArray*
+            previous.owner = a.owner
+            previous.base = a.base
+            previous.capacity = a.capacity
+            a.owner = freshArray.owner
+            a.base = freshArray.base
+            a.length = freshArray.length
+            a.capacity = freshArray.capacity
+            mirror(o)
+            arrays.arrayRelease(previous)
+        end
+        if growHash then
+            local previous = oldHash as heap.ValueTable*
+            previous.ptr = t.ptr
+            previous.mask = t.mask
+            previous.capacity = t.capacity
+            previous.owner = t.owner
+            t.ptr = freshHash.ptr
+            t.mask = freshHash.mask
+            t.capacity = freshHash.capacity
+            t.length = freshHash.length
+            t.order = freshHash.order
+            t.rank = freshHash.rank
+            t.owner = freshHash.owner
+            hashes.tableOwnedRelease(previous)
+            -- Rehashing moves bucket positions behind the remembered cards.
+            if h.generational ~= 0ULL and (o.flags as uint64) & heap.F_OLD ~= 0ULL then
+                collector.remember(h, o)
+            end
+        end
+
+        return OK
+    end
+end
+
+-- Stage both owners before publishing either descriptor. Backing operations
+-- never enter guest code or run the collector.
+export function reserve(h: heap.Heap*, table: uint64, sequence: uint64, entries: uint64): uint64
+    if sequence > arrays.MAX_CAPACITY or (entries ~= 0ULL and hashes.tableCapacity(entries) == 0ULL) then
+        return INVALID_CAPACITY
+    end
+    @unsafe do
+        local object = native.pointer(table) as heap.Header*
+        local growArray = sequence > arrayOf(object).capacity
+        local growHash = entries > hashEntries(hashOf(object))
+        if not growArray and not growHash then
+            return OK
+        end
+
+        return reserveGrowing(h, table, sequence, entries, growArray, growHash)
+    end
 end
 
 -- A fresh empty table on `h` whose array part is packed as `kind`, with
@@ -756,10 +887,6 @@ export function set(h: heap.Heap*, table: uint64, raw: uint64, value: uint64): u
         return storeHash(h, o, t, key, value)
     end
 end
-
--- What nextKey answers for a key the table does not hold: a NaN, which no
--- table holds as a key (`true` is one).
-export const ABSENT: uint64 = 0xffffffffffffffffULL
 
 -- The key after `key` in a traversal (nil starts one): the array part in
 -- order, then the hash part in insertion order, skipping removed entries.

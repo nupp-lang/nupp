@@ -235,9 +235,22 @@ local type Writer = {
     held: integer
 }
 
-local function writeString(out: {string}, value: string): nil
-    out[#out + 1] = ("%d:"):format(#value)
+local writeString: @nosuspend function({string}, string): nil = function(out: {string}, value: string): nil
+    out[#out + 1] = string.format("%d:", #value)
     out[#out + 1] = value
+end
+
+local writeNumber: @nosuspend function({string}, number): nil = function(out: {string}, value: number): nil
+    if value ~= value then
+        out[#out + 1] = NOT_A_NUMBER
+    elseif value == math.huge then
+        out[#out + 1] = POSITIVE_INFINITY
+    elseif value == -math.huge then
+        out[#out + 1] = NEGATIVE_INFINITY
+    else
+        out[#out + 1] = NUMBER
+        writeString(out, string.format("%.17g", value))
+    end
 end
 
 local function writeValue(writer: Writer, value: any): nil
@@ -256,17 +269,7 @@ local function writeValue(writer: Writer, value: any): nil
     elseif kind == "boolean" then
         out[#out + 1] = value == true and TRUE or FALSE
     elseif kind == "number" then
-        local number = value as number
-        if number ~= number then
-            out[#out + 1] = NOT_A_NUMBER
-        elseif number == math.huge then
-            out[#out + 1] = POSITIVE_INFINITY
-        elseif number == -math.huge then
-            out[#out + 1] = NEGATIVE_INFINITY
-        else
-            out[#out + 1] = NUMBER
-            writeString(out, ("%.17g"):format(number))
-        end
+        writeNumber(out, value as number)
     elseif kind == "string" then
         out[#out + 1] = STRING
         writeString(out, value as string)
@@ -314,6 +317,36 @@ export function encode(packed: Packed, attachments: Attachments?): string
     local bytes = encodecounted(packed, attachments)
 
     return bytes
+end
+
+local writeScalar: @nosuspend function(
+    {string},
+    (string | number)?
+): nil = function(out: {string}, value: (string | number)?): nil
+    if value == nil then
+        out[#out + 1] = NIL
+    elseif type(value) == "number" then
+        writeNumber(out, value as number)
+    else
+        out[#out + 1] = STRING
+        writeString(out, value as string)
+    end
+end
+
+--- Encodes the four scalar fields of a progress report without attachment hooks.
+export const encodeProgress: @nosuspend function(
+    string?,
+    number?,
+    number?,
+    string?
+): string = function(phase: string?, completed: number?, total: number?, unit: string?): string
+    const out = {"4:"}
+    writeScalar(out, phase)
+    writeScalar(out, completed)
+    writeScalar(out, total)
+    writeScalar(out, unit)
+
+    return table.concat(out)
 end
 
 local type Cursor = {at: integer}
