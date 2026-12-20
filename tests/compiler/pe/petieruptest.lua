@@ -445,6 +445,8 @@ local function stageLibrary(dir, target)
     local library
     if target == DARWIN_X64 then
         library = assert(os.getenv("NUPP_TEST_ROSETTA_LIBFFI"), "the Rosetta bridge needs its x86-64 libffi")
+    elseif target == WINDOWS_X64 and os.getenv("NUPP_TEST_WIN64_LIBFFI") then
+        library = os.getenv("NUPP_TEST_WIN64_LIBFFI")
     elseif target then
         local runtimePath = assert(os.getenv("NUPP_CORE_RUNTIME"), "the core runtime is not installed")
         library = assert(runtimePath:match("^(.*)[/\\][^/\\]+$")) .. "/lib/" .. libffi
@@ -488,6 +490,9 @@ end
 local function x64Target()
     if os.getenv("NUPP_TEST_ROSETTA_BRIDGE") then
         return DARWIN_X64
+    end
+    if os.getenv("NUPP_TEST_WIN64_LIBFFI") then
+        return WINDOWS_X64
     end
     local target = targetlayout.hostKey()
     if target == LINUX_X64 or target == WINDOWS_X64 then
