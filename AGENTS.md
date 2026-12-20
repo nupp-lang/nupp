@@ -10,7 +10,7 @@ and its pinned formatter.
 
 ## Making changes
 
-Do changes in a worktree. When finished, merge the trunk, `core-dev`, into
+Do changes in a worktree. When finished, merge the trunk, `main`, into
 your branch, resolve conflicts, push your branch and land it through the
 merge queue (see "Verification" below). Never rebase or force push a pushed
 branch: the queue squashes each PR into one commit.
@@ -64,7 +64,7 @@ compiler cache and test timings, reuses the repository-wide toolchain cache,
 and turns the formatting hook on:
 
 ```sh
-./scripts/worktree example-task /private/tmp/nupp-example-task origin/core-dev
+./scripts/worktree example-task /private/tmp/nupp-example-task origin/main
 ```
 
 Use task-specific branch and directory names. Never replace an existing
@@ -72,7 +72,7 @@ cache path; inspect it instead. Run subsequent Nupp commands from the task
 worktree. Removing the completed worktree removes its local seeded caches, not
 the repository-wide native cache.
 
-Remove your own worktree once its work has landed on `core-dev`, and not before: a
+Remove your own worktree once its work has landed on `main`, and not before: a
 worktree still holding unmerged work is the work. Leave every other worktree
 alone, in whatever state it is in. One that looks abandoned may be a task
 somebody else has open, and uncommitted changes in a tree that is not yours are
@@ -283,13 +283,13 @@ on `PATH` or uses the executable named by `CBMC`. See
   `tests/tools/repository/cichangeclassifiertest.lua` and
   `.github/ci-coverage.json` hold the classifier, the workflow and the test
   groups to one account of what is covered.
-- Land finished work through a pull request into `core-dev`. A ruleset holds
-  `core-dev` to a merge queue, so a direct push to it is refused. Push your
+- Land finished work through a pull request into `main`. A ruleset holds
+  `main` to a merge queue, so a direct push to it is refused. Push your
   branch by name, open its PR, and queue it at once with
   `gh pr merge N --repo nupp-lang/nupp --auto`. No person reviews it, but a
   fresh review passes it and the PR gets a `review` status. The
   queue runs CI on the PR merged with everything ahead of it and merges it
-  when `required-ci` and `review` pass. A red `core-dev` is fixed forward, by whoever is
+  when `required-ci` and `review` pass. A red `main` is fixed forward, by whoever is
   holding the thread. The run you did here still comes first, which is why
   "run the suites that cover what changed" above is the part worth being
   strict about -- a queued run that fails drops the PR and delays the ones
@@ -346,17 +346,17 @@ above.
   `.agents/skills/`.
 - Every PR a session opens, a phase PR, a small PR or a red base fix,
   lands through the work loop's `land` script, which marks it ready and
-  queues it in `core-dev`'s squash merge queue, in place of the
+  queues it in `main`'s squash merge queue, in place of the
   `gh pr merge` step above. To take a moved
-  `core-dev`, merge it into the branch. Never rebase or force push a pushed branch.
+  `main`, merge it into the branch. Never rebase or force push a pushed branch.
 - CI runs on ready PRs only, not on bare branches or drafts. A draft PR
   runs the focused suites locally with `scripts/test-changed
-  origin/core-dev` before each checkpoint push; CI runs once it is marked
+  origin/main` before each checkpoint push; CI runs once it is marked
   ready.
 - Land a task once it is useful on its own and green. Don't hold it for
   the rest of its phase. A phase PR may land with some of the phase's
   tasks unticked: its review checks the tasks the PR ticks and that
-  `core-dev` works without the rest. The phase stays open, so claim it
+  `main` works without the rest. The phase stays open, so claim it
   again for what is left, after deleting the landed PR's local branch and
   review log. Tasks that are only useful together land
   together, and so do tasks too small to be worth a CI run of their own.
@@ -367,12 +367,12 @@ above.
 - Check a spec before you build a phase from it, as the work loop's
   [Check the spec](https://github.com/mtdowling/avoozl/blob/v0.7.7/skill/work-loop/SKILL.md#check-the-spec)
   says.
-- `core-dev` requires every review thread to be resolved. Once the push
+- `main` requires every review thread to be resolved. Once the push
   that fixes a finding is up, reply on its thread and resolve it.
 - A PR that touches macOS-specific paths, or that has `ci:macos`,
   runs on this repository's Mac lane, since CI runs no macOS for a branch.
   Other lanes take the rest.
-- The red base step counts only a failing `required-ci` on a `core-dev` push.
+- The red base step counts only a failing `required-ci` on a `main` push.
   A failing nightly or measurements run gets its own fix and stops no other
   work.
 

@@ -5,7 +5,8 @@
 --   scripts/author-checks [BASE] [--head COMMIT] [--body FILE] [--summary FILE]
 --       [--compiler] [--only CHECK] [--list-cases FILE] [--all-docs]
 --
--- BASE (default origin/core-dev) is the branch the change merges into. The
+-- BASE defaults to the nearer merge base with origin/main or origin/core-dev.
+-- An explicit BASE names the branch the change merges into. The
 -- change runs from its merge base to COMMIT, as the pre-push hook checks
 -- each commit it pushes, or to the working tree without --head. --body is
 -- the PR body, which only CI has. --summary appends the table to FILE as
@@ -26,7 +27,7 @@ local change = dofile("scripts/authorchecks/change.lua")
 local USAGE = "usage: scripts/author-checks [BASE] [--head COMMIT] [--body FILE] [--summary FILE]"
     .. " [--compiler] [--only CHECK] [--list-cases FILE] [--all-docs]\n"
 
-local options = {base = "origin/core-dev"}
+local options = {}
 local args = arg or {}
 local i = 1
 while i <= #args do
@@ -54,6 +55,7 @@ while i <= #args do
     i = i + 1
 end
 
+options.base = options.base or change.closestTrunk(options.head)
 local c, problem = change.fromGit(options.base, options.head)
 if not c then
     io.stderr:write("author checks: " .. problem .. "\n")
