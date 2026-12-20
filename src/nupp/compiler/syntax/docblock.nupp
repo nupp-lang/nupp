@@ -105,12 +105,12 @@ export function linesOf(node: cst.Child?): {string}
         local text = lexer.triviaText(token, index)
         local body = kind == "comment" and syntax.docComment:match(text) or nil
         if body ~= nil then
-            pending[#pending + 1] = body:gsub("\r$", "")
+            pending[#pending + 1] = body:byte(-1) == 13 and body:sub(1, -2) or body
         elseif kind == "comment" then
             pending = {}
         elseif kind == "whitespace" then
-            local _, newlines = text:gsub("\n", "")
-            if newlines > 1 then
+            local first = text:find("\n", 1, true)
+            if first and text:find("\n", first + 1, true) then
                 pending = {}
             end
         end
@@ -217,15 +217,17 @@ export function parse(lines: {string}): Doc
             body[#body + 1] = line
         end
     end
-    while #body > 0 and trim(body[1]) == "" do
-        table.remove(body, 1)
+    local first: integer = 1
+    local last = #body
+    while first <= last and syntax.blank:match(body[first]) do
+        first += 1
     end
-    while #body > 0 and trim(body[#body]) == "" do
-        table.remove(body)
+    while last >= first and syntax.blank:match(body[last]) do
+        last -= 1
     end
 
     return Doc(
-        text = table.concat(body, "\n"),
+        text = table.concat(body, "\n", first, last),
         params = params,
         returns = returns,
         raises = raises,
