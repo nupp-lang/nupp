@@ -96,6 +96,15 @@ local function quote(arg)
     return "'" .. arg:gsub("'", "'\\''") .. "'"
 end
 
+local function launcherCheckout(executable: string): string?
+    local path = tostring(executable):gsub("\\", "/")
+    if path == "bin/nupp" then
+        return "."
+    end
+
+    return path:match("^(.*)/bin/nupp$")
+end
+
 -- A compiler on the native core was started by scripts/core-cli, which names
 -- the C bridge and the compiler bundle it runs it on. A child compiler, a
 -- checkout's `bin/nupp` and its arguments, starts on that same pair rather
@@ -113,7 +122,7 @@ local function coreArgs(argv: {string}): {string}?
     if runtime == nil or runtime == "" or compiler == nil or compiler == "" then
         return nil
     end
-    local checkout = tostring(argv[1]):gsub("\\", "/"):match("^(.*)/bin/nupp$")
+    local checkout = launcherCheckout(argv[1])
     if checkout == nil then
         return nil
     end
@@ -132,17 +141,25 @@ local function coreArgs(argv: {string}): {string}?
     return launched
 end
 
-local function launchArgs(argv: {string}): {string}
-    local core = coreArgs(argv)
-    if core ~= nil then
-        return core
+local function launchArgs(argv: {string}, inheritCompiler: boolean?): {string}
+    if inheritCompiler ~= false then
+        local core = coreArgs(argv)
+        if core ~= nil then
+            return core
+        end
     end
-    local testBash = windows and (rawget(_G, "__NUPP_TEST_BASH") or process.environment.getenv("NUPP_TEST_BASH")) or nil
-    if not testBash or not tostring(argv[1]):gsub("\\", "/"):match("/bin/nupp$") then
+    if not windows or launcherCheckout(argv[1]) == nil then
+        return argv
+    end
+    local shell = rawget(_G, "__NUPP_TEST_BASH") or process.environment.getenv("NUPP_TEST_BASH")
+    if not shell or shell == "" then
+        shell = process.environment.getenv("NUPP_CORE_SHELL")
+    end
+    if not shell or shell == "" then
         return argv
     end
 
-    local launched = {testBash}
+    local launched = {shell}
     for _, arg in ipairs(argv) do
         launched[#launched + 1] = arg
     end
@@ -156,8 +173,8 @@ end
 -- child is started on those directly and the handle being timed out or
 -- cancelled is the worker itself. Without them the child goes through the
 -- launcher like any other command.
-local function isolatedArgs(argv: {string}): {string}
-    if windows and tostring(argv[1]):gsub("\\", "/"):match("/bin/nupp$") then
+local function isolatedArgs(argv: {string}, inheritCompiler: boolean?): {string}
+    if inheritCompiler ~= false and windows and launcherCheckout(argv[1]) ~= nil then
         local runtime, image = process.environment.getenv(
             "NUPP_VM_BINARY"
         ), process.environment.getenv("NUPP_VM_CLI_IMAGE")
@@ -171,7 +188,7 @@ local function isolatedArgs(argv: {string}): {string}
         end
     end
 
-    return launchArgs(argv)
+    return launchArgs(argv, inheritCompiler)
 end
 
 --- Resolves an argv for direct use by the portable process provider.
@@ -179,8 +196,10 @@ end
 --- In particular, a checkout's `bin/nupp` is a shell launcher rather than a
 --- Windows executable. Isolated compiler children bypass it for the runtime and
 --- image it selected, so the native provider can start them on every platform.
-function process.isolatedArguments(argv: {string}): {string}
-    return isolatedArgs(argv)
+--- Pass false when the command names another installation's launcher and that
+--- launcher should select its own compiler.
+function process.isolatedArguments(argv: {string}, inheritCompiler: boolean?): {string}
+    return isolatedArgs(argv, inheritCompiler)
 end
 
 -- The shell-string entry points can only say `cd` and assignments; a bound they

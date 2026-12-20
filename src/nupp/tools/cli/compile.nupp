@@ -6,8 +6,6 @@ module nupp.tools.cli.compile
 local diagnosticMod = require("nupp.compiler.diagnostics")
 local fs = require("nupp.compiler.fs")
 
-local compile = {}
-
 --- Reads, parses and checks a file, reporting every diagnostic the way the text
 --- form reports them. Returns the parse and the source it came from, or nil once
 --- what stopped it has been said: a command that inspects a checked tree rather than
@@ -17,7 +15,7 @@ local compile = {}
 ---   unreadable file included, so nothing is written to stderr
 ---
 --- @param source the file's text, when the caller has already read it
-function compile.check(
+export function check(
     path: string,
     env: table,
     opts: {[string]: any}?,
@@ -57,5 +55,3 @@ function compile.check(
 
     return result, source
 end
-
-export = compile

@@ -1534,4 +1534,5 @@ function Artifact.reportSchema(): any
     return OPERATION_SCHEMAS.artifact
 end
 
-export = {commandType = Lsp}
+@allow("private-export-type")
+export const commandType = Lsp

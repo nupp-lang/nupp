@@ -324,4 +324,5 @@ function Fmt.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Fmt}
+@allow("private-export-type")
+export const commandType = Fmt
