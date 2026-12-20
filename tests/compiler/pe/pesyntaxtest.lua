@@ -123,6 +123,49 @@ end
     test.eq(inherited.definition == base.name.definition, true)
 end
 
+function M.recordTestsUseTheCatalogsCheckedRecord()
+    local name = "pecatalogrecordtest"
+    local fixture = {
+        name = name,
+        path = "=pecatalogrecordtest.nupp",
+        text = [[
+module pecatalogrecordtest
+
+local record Token
+    value: integer
+end
+
+export function accepts(value: any): boolean
+    return value is Token
+end
+]]
+    }
+
+    local function find(root, kind)
+        if root.kind == kind then
+            return root
+        end
+        for _, node in ipairs(root) do
+            local found = find(node, kind)
+            if found then
+                return found
+            end
+        end
+    end
+
+    local previous = checkedSources({fixture})[1]
+    local current = checkedSources({fixture})[1]
+    local priorRecord = assert(find(previous.parsed.root, "recordDecl"))
+    local record = assert(find(current.parsed.root, "recordDecl"))
+    local checkedTest = assert(find(current.parsed.root, "isExpr"))
+    assert(priorRecord ~= record)
+
+    checkedTest.typeTestTarget = priorRecord.resolvedType
+    local catalog = recordfactory.describe({current}, name)
+    local resolved = assert(catalog.recordTests[checkedTest], "record test has no catalog declaration")
+    test.eq(resolved.declaration == record, true)
+end
+
 -- The catalog makes a switch's type tests, which the core form reads, so
 -- the program is described first.
 local described = recordfactory.describe(inputs, NAME)
