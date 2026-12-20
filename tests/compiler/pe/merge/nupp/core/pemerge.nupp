@@ -1,0 +1,24 @@
+module nupp.core.pemerge
+
+export function adjust(value: int64, floor: int64): int64
+    if value < floor then
+        return floor + (floor - value)
+    end
+
+    return value - floor
+end
+
+export function progress(goal: int64, bonus: int64): int64
+    local completed: int64 = 0
+    local step: int64 = 1
+    while step <= goal do
+        if step < bonus then
+            completed = completed + step * 2
+        else
+            completed = completed + step
+        end
+        step = step + 1
+    end
+
+    return completed
+end

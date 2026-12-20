@@ -382,7 +382,7 @@ graph TD
     - Exercise receiver and argument positions for both method and explicit receiver calls. Preserve the published error and resource behavior on each affected platform.
   - [ ] `zero-python` Replace obsolete Python orchestration
     - Inventory the Python drivers still invoked by the native workflows. Move needed checks to existing Nupp test commands and retire unreachable drivers after preserving the covered assertions.
-  - [ ] `docs-tools` Close remaining native tool and rock-provider gaps
+  - [x] `docs-tools` Close remaining native tool and rock-provider gaps
     - A test runs each documentation and development tool the native launcher supports, and each passes.
     - A test installs the rocks the repository requires through the pinned LuaRocks path.
 - [ ] `runtime-contracts-values` Close the value, TLS, image and task runtime gaps (**PARALLEL**) (**PHASE**)
