@@ -1,0 +1,18 @@
+--[[
+Fixed-layout vectors, matrices, quaternions, transforms, and axis-aligned
+bounds. Choose `f32` for binary32 arithmetic or `f64` for binary64 arithmetic.
+Matrices are column-major and `mul(a, b)` applies `b` first. Quaternion
+components are `(x, y, z, w)` and angles are in radians.
+
+Returned aggregates create fresh values. Their `Into` counterparts write an
+exclusive destination and borrow their inputs. A failed `try` operation
+leaves the destination unchanged. Vector `lerp` preserves both endpoints and
+extrapolates outside `[0, 1]`.
+
+A `Transform3` scales, rotates, and then translates. Composition and inversion
+produce a `Mat4` to preserve any shear. Point transformation and perspective
+division are separate operations. Bounds include their endpoints.
+]]
+module math.geometry
+
+export = {f32 = require("math.geometry.f32"), f64 = require("math.geometry.f64"),}

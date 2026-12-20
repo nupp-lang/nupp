@@ -1,0 +1,125 @@
+module transform
+
+const f32 = require("math.geometry.f32")
+const f64 = require("math.geometry.f64")
+
+local function near32(borrows value: f32.Vec3, x: number, y: number, z: number): nil
+    assert(math.abs(value.x - x) < 0.00002)
+    assert(math.abs(value.y - y) < 0.00002)
+    assert(math.abs(value.z - z) < 0.00002)
+end
+
+local function binary32Transforms(): nil
+    const T, Q, Vec, Mat = f32.Transform3, f32.Quat, f32.Vec3, f32.Mat4
+    const axis = Vec(0, 0, 1)
+    const rotation = Q.axisAngle(axis, math.pi / 2)
+    const t = T(Vec(1, 2, 3), rotation, Vec(2, 4, 8))
+    const p = Vec(1, 0, 0)
+    local out = Vec()
+    near32(T.transformPoint(t, p), 1, 4, 3)
+    T.transformPointInto(out, t, p)
+    near32(out, 1, 4, 3)
+    near32(T.transformDirection(t, p), 0, 2, 0)
+    T.transformDirectionInto(out, t, p)
+    near32(out, 0, 2, 0)
+
+    const matrix = T.toMatrix(t)
+    near32(Mat.transformPoint(matrix, p), 1, 4, 3)
+    near32(Mat.transformDirection(matrix, p), 0, 2, 0)
+    local matrixOut = Mat()
+    T.toMatrixInto(matrixOut, t)
+    Mat.transformPointInto(out, matrixOut, p)
+    near32(out, 1, 4, 3)
+    Mat.transformDirectionInto(out, matrixOut, p)
+    near32(out, 0, 2, 0)
+
+    const other = T(Vec(0, 1, 0), Q.axisAngle(axis, math.pi / 4), Vec(1, 2, 1))
+    const applied = T.transformPoint(t, T.transformPoint(other, p))
+    const combined = T.compose(t, other)
+    near32(Mat.transformPoint(combined, p), applied.x, applied.y, applied.z)
+    T.composeInto(matrixOut, t, other)
+    near32(Mat.transformPoint(matrixOut, p), applied.x, applied.y, applied.z)
+    const moved = T.transformPoint(t, p)
+    const inverse = assert(T.tryInverse(t, 0))
+    near32(Mat.transformPoint(inverse, moved), 1, 0, 0)
+    assert(T.tryInverseInto(matrixOut, t, 0))
+    near32(Mat.transformPoint(matrixOut, moved), 1, 0, 0)
+    const singular = T(Vec(), Q.identity(), Vec(0, 1, 1))
+    assert(not T.tryInverseInto(matrixOut, singular, 0))
+    near32(Mat.transformPoint(matrixOut, moved), 1, 0, 0)
+
+    const camera = assert(Mat.tryPerspective(math.pi / 2, 1, 1, 16))
+    near32(assert(Mat.tryProject(camera, Vec(0, 0, -1))), 0, 0, 0)
+    assert(Mat.tryPerspectiveInto(matrixOut, math.pi / 2, 1, 1, 16))
+    assert(Mat.tryProjectInto(out, matrixOut, Vec(0, 0, -16)))
+    near32(out, 0, 0, 1)
+    assert(not Mat.tryPerspectiveInto(matrixOut, 0, 1, 1, 16))
+    assert(Mat.tryPerspective(math.pi / 2, 1, 16, 1) == nil)
+    near32(assert(Mat.tryProject(matrixOut, Vec(0, 0, -16))), 0, 0, 1)
+    assert(not Mat.tryProjectInto(out, Mat(), p))
+    assert(Mat.tryProject(Mat(), p) == nil)
+    near32(out, 0, 0, 1)
+end
+
+local function near64(borrows value: f64.Vec3, x: number, y: number, z: number): nil
+    assert(math.abs(value.x - x) < 1e-13)
+    assert(math.abs(value.y - y) < 1e-13)
+    assert(math.abs(value.z - z) < 1e-13)
+end
+
+local function binary64Transforms(): nil
+    const T, Q, Vec, Mat = f64.Transform3, f64.Quat, f64.Vec3, f64.Mat4
+    const axis = Vec(0, 0, 1)
+    const rotation = Q.axisAngle(axis, math.pi / 2)
+    const t = T(Vec(1, 2, 3), rotation, Vec(2, 4, 8))
+    const p = Vec(1, 0, 0)
+    local out = Vec()
+    near64(T.transformPoint(t, p), 1, 4, 3)
+    T.transformPointInto(out, t, p)
+    near64(out, 1, 4, 3)
+    near64(T.transformDirection(t, p), 0, 2, 0)
+    T.transformDirectionInto(out, t, p)
+    near64(out, 0, 2, 0)
+
+    const matrix = T.toMatrix(t)
+    near64(Mat.transformPoint(matrix, p), 1, 4, 3)
+    near64(Mat.transformDirection(matrix, p), 0, 2, 0)
+    local matrixOut = Mat()
+    T.toMatrixInto(matrixOut, t)
+    Mat.transformPointInto(out, matrixOut, p)
+    near64(out, 1, 4, 3)
+    Mat.transformDirectionInto(out, matrixOut, p)
+    near64(out, 0, 2, 0)
+
+    const other = T(Vec(0, 1, 0), Q.axisAngle(axis, math.pi / 4), Vec(1, 2, 1))
+    const applied = T.transformPoint(t, T.transformPoint(other, p))
+    const combined = T.compose(t, other)
+    near64(Mat.transformPoint(combined, p), applied.x, applied.y, applied.z)
+    T.composeInto(matrixOut, t, other)
+    near64(Mat.transformPoint(matrixOut, p), applied.x, applied.y, applied.z)
+    const moved = T.transformPoint(t, p)
+    const inverse = assert(T.tryInverse(t, 0))
+    near64(Mat.transformPoint(inverse, moved), 1, 0, 0)
+    assert(T.tryInverseInto(matrixOut, t, 0))
+    near64(Mat.transformPoint(matrixOut, moved), 1, 0, 0)
+    const singular = T(Vec(), Q.identity(), Vec(0, 1, 1))
+    assert(not T.tryInverseInto(matrixOut, singular, 0))
+    near64(Mat.transformPoint(matrixOut, moved), 1, 0, 0)
+
+    const camera = assert(Mat.tryPerspective(math.pi / 2, 1, 1, 16))
+    near64(assert(Mat.tryProject(camera, Vec(0, 0, -1))), 0, 0, 0)
+    assert(Mat.tryPerspectiveInto(matrixOut, math.pi / 2, 1, 1, 16))
+    assert(Mat.tryProjectInto(out, matrixOut, Vec(0, 0, -16)))
+    near64(out, 0, 0, 1)
+    assert(not Mat.tryPerspectiveInto(matrixOut, 0, 1, 1, 16))
+    assert(Mat.tryPerspective(math.pi / 2, 1, 16, 1) == nil)
+    near64(assert(Mat.tryProject(matrixOut, Vec(0, 0, -16))), 0, 0, 1)
+    assert(not Mat.tryProjectInto(out, Mat(), p))
+    assert(Mat.tryProject(Mat(), p) == nil)
+    near64(out, 0, 0, 1)
+end
+
+export function verify(): nil
+    binary32Transforms()
+    binary64Transforms()
+end

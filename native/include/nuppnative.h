@@ -210,15 +210,6 @@ typedef struct {
 #define NUPP_NATIVE_FILES_BASE_DATA 1u
 #define NUPP_NATIVE_FILES_BASE_CACHE 2u
 
-/* nuppNativeFilesUserFolder kinds. */
-#define NUPP_NATIVE_FILES_FOLDER_HOME 0u
-#define NUPP_NATIVE_FILES_FOLDER_DOCUMENTS 1u
-#define NUPP_NATIVE_FILES_FOLDER_DOWNLOADS 2u
-#define NUPP_NATIVE_FILES_FOLDER_DESKTOP 3u
-#define NUPP_NATIVE_FILES_FOLDER_PICTURES 4u
-#define NUPP_NATIVE_FILES_FOLDER_MUSIC 5u
-#define NUPP_NATIVE_FILES_FOLDER_VIDEOS 6u
-
 /* nuppNativeFileOpen modes and nuppNativeFileSeek origins. */
 #define NUPP_NATIVE_FILE_OPEN_READ 0u
 #define NUPP_NATIVE_FILE_OPEN_WRITE 1u
@@ -245,8 +236,6 @@ NUPP_NATIVE_EXPORT int32_t nuppNativeFilesInfo (NuppNativeFilesSlice path,
                                                 NuppNativeFilesInfo *output);
 NUPP_NATIVE_EXPORT int32_t nuppNativeFilesReadLink (NuppNativeFilesSlice path,
                                                     uint64_t *output);
-NUPP_NATIVE_EXPORT int32_t nuppNativeFilesList (NuppNativeFilesSlice path,
-                                                uint64_t *output);
 
 /* Zero when the path resolves, NUPP_NATIVE_FILES_ABSENT when it does not,
  * and a failure status when the lookup cannot tell. */
@@ -267,15 +256,10 @@ NUPP_NATIVE_EXPORT int32_t nuppNativeFilesCreateTemporary (
 NUPP_NATIVE_EXPORT int32_t nuppNativeFilesCurrentDirectory (uint64_t *output);
 NUPP_NATIVE_EXPORT int32_t nuppNativeFilesApplicationBase (uint32_t kind,
                                                            uint64_t *output);
-NUPP_NATIVE_EXPORT int32_t nuppNativeFilesExecutablePath (uint64_t *output);
 NUPP_NATIVE_EXPORT int32_t
 nuppNativeFilesCanonicalize (NuppNativeFilesSlice path, uint64_t *output);
-NUPP_NATIVE_EXPORT int32_t nuppNativeFilesUserFolder (uint32_t kind,
-                                                      uint64_t *output);
 NUPP_NATIVE_EXPORT int32_t nuppNativeFilesCreateSymlink (
     NuppNativeFilesSlice target, NuppNativeFilesSlice link, int32_t directory);
-NUPP_NATIVE_EXPORT int32_t
-nuppNativeFilesSetReadOnly (NuppNativeFilesSlice path, int32_t readonly);
 NUPP_NATIVE_EXPORT int32_t
 nuppNativeFilesCreateDirectory (NuppNativeFilesSlice path);
 NUPP_NATIVE_EXPORT int32_t nuppNativeFilesRemove (NuppNativeFilesSlice path,
