@@ -234,6 +234,8 @@ function semantic.syntaxKinds(result: semantic.Parse): {[lexer.Token]: string}
             end
         elseif kind == "tconst" then
             mark(node[1], keywordType)
+        elseif kind == "functionEqualities" then
+            mark(node[1], keywordType)
         elseif kind == "funcbody" or kind == "tfunc" then
             for _, child in ipairs(node) do
                 if cst.isToken(child) and (child.text == "yields" or child.text == "resumes") then

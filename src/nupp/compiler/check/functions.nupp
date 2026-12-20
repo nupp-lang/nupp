@@ -11,6 +11,7 @@ module nupp.compiler.check.functions
 
 local T = require("nupp.compiler.types")
 local borrowResults = require("nupp.compiler.check.borrowresults")
+local typeEqualities = require("nupp.compiler.check.typeequalities")
 local relations = require("nupp.compiler.types.relations")
 local cst = require("nupp.compiler.syntax.cst")
 local apiidentity = require("nupp.compiler.apiidentity")
@@ -1271,9 +1272,17 @@ export function install(c: state.Checker): state.StatHandlers
         c.retPackStack[#c.retPackStack + 1] = body.returnPack and retPack or false
         -- A local function statement with a plain declared signature: the
         -- statements below may call it, and see this signature when they do.
+        const equalities, equalityGroups = typeEqualities.resolve(c, body.equalities)
         local selfBinding: any = (body as any).selfBinding
         if selfBinding ~= nil and body.returnPack and not retPack.tail and not retPack.alternatives then
             local provisional = T.func(params, rets, vararg, nil, nil, nil, nil, nil, nil, nil, nil, varargType)
+            if equalities ~= nil then
+                provisional = T.funcWith(provisional as T.Func, {
+                    typeParams = typeParams,
+                    typeBounds = typeBounds,
+                    equalities = equalities,
+                })
+            end
             selfBinding.t = provisional
             if selfBinding.definition then
                 selfBinding.definition.type = provisional
@@ -1445,7 +1454,16 @@ export function install(c: state.Checker): state.StatHandlers
             or false
         body.partitionResults = nil
         body.partitionReturnSeen = {}
-        c.checkBlock(body.body, true) -- scope already pushed
+        if equalityGroups ~= nil then
+            const scope = relations.assume(equalityGroups)
+            const ok, problem = pcall(c.checkBlock, body.body, true)
+            relations.restore(scope)
+            if not ok then
+                error(problem, 0)
+            end
+        else
+            c.checkBlock(body.body, true) -- scope already pushed
+        end
         restoreCapturedNarrowing()
         -- Running off the end returns nothing, which a declared result has to admit the
         -- way it would admit `return` with no values. A constructor's result is what
@@ -1843,7 +1861,8 @@ export function install(c: state.Checker): state.StatHandlers
             nil,
             explicitPreserves,
             nil,
-            borrowsResult
+            borrowsResult,
+            equalities
         ) as T.Func
         -- Published on the checked body for consumers that need the exact
         -- resolved signature rather than the type spellings which produced it.
@@ -1952,6 +1971,7 @@ export function install(c: state.Checker): state.StatHandlers
         local rets = body and body.returnPack and retPack.head or {T.any}
         local yieldPack = body and body.yieldPack and c.resolvePack(body.yieldPack) or nil
         local resumePack = body and body.resumePack and c.resolvePack(body.resumePack) or nil
+        const equalities = typeEqualities.resolve(c, body and body.equalities or nil)
         c.popScope()
 
         local preservesResults, explicitPreserves = preservationResults(
@@ -1991,7 +2011,10 @@ export function install(c: state.Checker): state.StatHandlers
             paramKinds,
             nil,
             nil,
-            explicitPreserves
+            explicitPreserves,
+            nil,
+            nil,
+            equalities
         )
         if body.foreignOverloads and #body.foreignOverloads > 0 then
             local members = {declared}

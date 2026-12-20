@@ -6,6 +6,7 @@ local testAssert = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 local fmt = require("nupp.tools.fmt")
+local semantic = require("nupp.tools.lsp.semantic")
 local program = require("program")
 local coreinspect = require("nupp.compiler.vm.coreinspect")
 local fs = require("nupp.compiler.fs")
@@ -277,17 +278,17 @@ end
 -- The record here implements nothing, so its blueprint names no associated
 -- type and nothing is left out of the comparison. Each declaration is blanked
 -- to spaces of its own length, as above.
+local function generate(src)
+    local result = parser.parse(src, "test.nupp")
+    testAssert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].msg or ""))
+    env.loaded = {}
+    local diagnostics = check.check(result, "test.nupp", env)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+
+    return program.image(result, "test")
+end
+
 function M.anInterfacesAssociatedDeclarationsLeaveTheChunkUnchanged()
-    local function generate(src)
-        local result = parser.parse(src, "test.nupp")
-        testAssert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].msg or ""))
-        env.loaded = {}
-        local diagnostics = check.check(result, "test.nupp", env)
-        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
-
-        return program.image(result, "test")
-    end
-
     local interface = {
         "local interface Reader",
         "    associated type Item",
@@ -336,6 +337,50 @@ function M.aRecordHoldingAnAssociatedDeclarationRuns()
     local diagnostics = check.check(result, "test.nupp", env)
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
     testAssert.eq(program.run(result, "test"), 2, "the record's field")
+end
+
+function M.functionSignaturesKeepProjectionEqualities()
+    local source = [[local function read<S is Source, T is Source>(source: S): S.Item
+    where S.Item == T.Item, T.Item == string
+    return source:next()
+end
+local readType: function<S is Source>(source: S): string where S.Item == string
+local function ordinary(where: function(): nil)
+    where()
+end
+]]
+    local result = roundtrip(source)
+    local first, annotation, ordinary = table.unpack(result.root.blocks[1].stats)
+    local equalities = first.body.equalities.equalities
+    testAssert.eq(#equalities, 2)
+    testAssert.eq((cst.textOf(equalities[1].left):gsub("^%s+", "")), "S.Item")
+    testAssert.eq((cst.textOf(equalities[1].right):gsub("^%s+", "")), "T.Item")
+    testAssert.eq((cst.textOf(equalities[2].right):gsub("^%s+", "")), "string")
+    testAssert.eq(#annotation.types[1].equalities.equalities, 1)
+    testAssert.eq(ordinary.body.equalities, nil)
+    local kinds = semantic.syntaxKinds(result)
+    testAssert.eq(kinds[first.body.equalities[1]], semantic.keywordType)
+    testAssert.eq(kinds[ordinary.body.params[1].name], "parameter")
+
+    local formatted, errors = fmt.format(source, "test.nupp")
+    testAssert.eq(#errors, 0)
+    roundtrip(formatted)
+    testAssert.eq(fmt.format(formatted, "test.nupp"), formatted)
+end
+
+function M.functionEqualitiesEraseFromTheRuntimeImage()
+    local withEquality = [[local interface Source
+    associated type Item
+end
+local function identity<S is Source>(source: S, value: string): string
+    where S.Item == string
+    return value
+end
+return identity
+]]
+    local clause = "    where S.Item == string"
+    local withoutEquality = withEquality:gsub(clause, string.rep(" ", #clause))
+    testAssert.eq(generate(withEquality), generate(withoutEquality), "a function equality reached the output")
 end
 
 return M

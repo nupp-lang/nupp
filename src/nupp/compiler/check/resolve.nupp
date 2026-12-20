@@ -17,6 +17,7 @@ local apiidentity = require("nupp.compiler.apiidentity")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local T = require("nupp.compiler.types")
 local borrowResults = require("nupp.compiler.check.borrowresults")
+local typeEqualities = require("nupp.compiler.check.typeequalities")
 local generics = require("nupp.compiler.types.generics")
 local consteval = require("nupp.compiler.types.consteval")
 local constrain = require("nupp.compiler.types.constrain")
@@ -2088,6 +2089,7 @@ export function install(c: state.Checker): nil
                 end
                 retPack = T.pack(rets, retPack.tail, retPack.modes)
             end
+            const equalities = typeEqualities.resolve(c, node.equalities)
             if node.generics then
                 c.popScope()
             end
@@ -2131,7 +2133,8 @@ export function install(c: state.Checker): nil
                 -- `@sendable function(...)`: the way to require a reproducible callable
                 -- where its origin is not visible here, such as a parameter or field.
                 node.sendable,
-                borrowsResult
+                borrowsResult,
+                equalities
             )
             if node.comptimeOnly then
                 c.comptimeFunctionDepth = c.comptimeFunctionDepth - 1

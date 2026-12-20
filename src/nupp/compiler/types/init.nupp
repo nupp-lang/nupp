@@ -419,6 +419,12 @@ record types.GenericAlias
     paramDefaults: {any}
 end
 
+--- A projection equality required by a generic function.
+type types.TypeEquality = {
+    left: types.Type,
+    right: types.Type
+}
+
 --- A function.
 record types.Func
     id: string = ""
@@ -487,6 +493,9 @@ record types.Func
     typeParams: {types.TypeVar}?
 
     typeBounds: {types.Type}?
+
+    --- Projection equalities checked after substituting the inferred arguments.
+    equalities: {types.TypeEquality}?
 
     --- The 1-based parameter its result borrows from. The result stays valid only while
     --- that argument does, so the argument cannot move, be dropped, or be consumed
@@ -3125,7 +3134,8 @@ function types.func(
     comptimeOnly: boolean?,
     explicitPreserves: {[integer]: boolean}?,
     sendable: boolean?,
-    borrowsResult: integer?
+    borrowsResult: integer?,
+    equalities: {types.TypeEquality}?
 ): types.Type
     -- A single declared result of `never` is a promise the call never comes back, the
     -- same promise `noreturn` records; deriving it here means a signature only has to
@@ -3277,6 +3287,14 @@ function types.func(
     if comptimeOnly then
         key = key .. "|comptime"
     end
+    if equalities ~= nil and #equalities > 0 then
+        local terms: {string} = {}
+        for index, equality in ipairs(equalities) do
+            const left, right = equality.left.id, equality.right.id
+            terms[index] = tostring(#left) .. ":" .. left .. tostring(#right) .. ":" .. right
+        end
+        key = key .. "|where(" .. table.concat(terms, ",") .. ")"
+    end
     local unlabeledId = key
     -- After `unlabeledId`, so that sendable and local-only readings of one function
     -- still merge into a single callable rather than an uncallable union of contracts.
@@ -3320,6 +3338,7 @@ function types.func(
             predicate = predicate,
             typeParams = typeParams,
             typeBounds = typeBounds,
+            equalities = equalities,
             borrowsParam = borrowsParam,
             borrowsSelf = borrowsSelf,
             borrowsParams = borrowsParams,
@@ -3380,6 +3399,7 @@ local FUNC_FIELDS: {
     "explicitPreserves",
     "sendable",
     "borrowsResult",
+    "equalities",
 }
 
 --- The same names as a set, for refusing a misspelled override.
@@ -3452,7 +3472,8 @@ function types.funcWith(fn: types.Func, overrides: {[string]: any}): types.Type
         pick(overrides, "comptimeOnly", fn.comptimeOnly),
         pick(overrides, "explicitPreserves", fn.explicitPreserves),
         pick(overrides, "sendable", fn.sendable),
-        pick(overrides, "borrowsResult", fn.borrowsResult)
+        pick(overrides, "borrowsResult", fn.borrowsResult),
+        pick(overrides, "equalities", fn.equalities)
     )
 end
 
@@ -4377,7 +4398,19 @@ function types.tostring(t: types.Type): string
         -- differ only in whether another state can reconstruct the value.
         local sendable = t.sendable and "sendable " or ""
 
-        return sendable .. "function" .. generic .. "(" .. table.concat(ps, ", ") .. ")" .. protocol .. ret
+        local constraints = ""
+        if t.equalities ~= nil and #t.equalities > 0 then
+            local terms: {string} = {}
+            for index, equality in ipairs(t.equalities) do
+                terms[index] = types.tostring(equality.left) .. " == " .. types.tostring(equality.right)
+            end
+            constraints = " where " .. table.concat(terms, ", ")
+        end
+
+        return sendable .. "function" .. generic .. "(" .. table.concat(
+            ps,
+            ", "
+        ) .. ")" .. protocol .. ret .. constraints
     elseif tag == "protocolThread" then
         return "thread<" .. types.tostringPack(
             t.startPack

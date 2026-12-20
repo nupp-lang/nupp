@@ -11,12 +11,17 @@ local envMod = require("nupp.compiler.project.env")
 local HERE = require("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function codes(source)
+local function diagnostics(source)
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
     testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
+
+    return check.check(parsed, "test.nupp", env)
+end
+
+local function codes(source)
     local out = {}
-    for j, d in ipairs(check.check(parsed, "test.nupp", env)) do
+    for j, d in ipairs(diagnostics(source)) do
         out[j] = d.code
     end
 
@@ -547,6 +552,189 @@ function M.fixedEqualityIsInterfaceOnly()
             "return Node"
         ),
         "NUPP2128"
+    )
+end
+
+local SOURCES = [[
+local interface Source
+    associated type Item
+end
+local record Lines is Source
+    associated type Item = string
+end
+local record Words is Source
+    associated type Item = string
+end
+local record Numbers is Source
+    associated type Item = integer
+end
+]]
+
+function M.projectionEqualitiesApplyInsideTheBodyAndAtCalls()
+    clean(
+        SOURCES
+        .. [[
+local function transfer<A is Source, B is Source>(a: A, b: B, value: A.Item): B.Item
+    where A.Item == B.Item
+    return value
+end
+local function read<S is Source>(source: S, value: S.Item): string where S.Item == string
+    return value
+end
+local function use(a: Lines, b: Words): string
+    return read(a, transfer(a, b, "hello"))
+end
+return use
+]]
+    )
+end
+
+function M.aProjectionEqualityIsExactAndReportsBothAnswers()
+    local issues = diagnostics(
+        SOURCES
+        .. [[
+local function transfer<A is Source, B is Source>(a: A, b: B, value: A.Item): B.Item
+    where A.Item == B.Item
+    return value
+end
+local function use(a: Lines, b: Numbers): integer
+    return transfer(a, b, "hello")
+end
+return use
+]]
+    )
+    testAssert.eq(#issues, 1)
+    testAssert.eq(issues[1].code, "NUPP2151")
+    assert(issues[1].msg:find("A.Item == B.Item", 1, true), issues[1].msg)
+    assert(issues[1].msg:find("got string and integer", 1, true), issues[1].msg)
+    reports(
+        SOURCES
+        .. [[
+local function read<S is Source>(source: S, value: S.Item): number where S.Item == number
+    return value
+end
+local function use(s: Numbers): number
+    return read(s, 42)
+end
+return use
+]],
+        "NUPP2151"
+    )
+end
+
+function M.equalitiesAreTransitiveAndDoNotEscapeTheBody()
+    clean(
+        SOURCES
+        .. [[
+local function convert<A is Source, B is Source, C is Source>(a: A, b: B, c: C, value: A.Item): string
+    where A.Item == B.Item, B.Item == C.Item, C.Item == string
+    return value
+end
+return convert
+]]
+    )
+    reports(
+        SOURCES
+        .. [[
+local function outer<A is Source, B is Source>(a: A, b: B, value: A.Item): B.Item
+    local function inner(item: A.Item): B.Item where A.Item == B.Item
+        return item
+    end
+    return value
+end
+return outer
+]],
+        "NUPP2002"
+    )
+end
+
+function M.equalProjectionsShareTheBoundsOfBothContracts()
+    clean(
+        CONTRACTS
+        .. [[
+local interface NamedSource
+    associated type Item is Named
+end
+local interface CountedSource
+    associated type Item is Counted
+end
+local function read<A is NamedSource, B is CountedSource>(a: A, b: B, item: A.Item): integer
+    where A.Item == B.Item
+    return item.count
+end
+return read
+]]
+    )
+end
+
+function M.callableAssignmentAlignsTheParametersOfMatchingEqualities()
+    clean(
+        SOURCES
+        .. [[
+local function read<S is Source>(source: S, value: S.Item): S.Item where S.Item == string
+    return "hello"
+end
+local required: function<X is Source>(source: X, value: X.Item): X.Item where X.Item == string = read
+local function use(source: Lines): string
+    return required(source, "hello")
+end
+return use
+]]
+    )
+end
+
+function M.aCallableCannotLoseItsEqualityRequirementOnAssignment()
+    reports(
+        SOURCES
+        .. [[
+local function read<S is Source>(source: S, value: S.Item): S.Item where S.Item == string
+    return "hello"
+end
+local unrestricted: function<S is Source>(source: S, value: S.Item): S.Item = read
+return unrestricted
+]],
+        "NUPP2001"
+    )
+end
+
+function M.coroutineWrappersCheckTheOriginalProjectionEquality()
+    local body = [[
+local function read<S is Source>(source: S): S.Item where S.Item == string
+    return "hello"
+end
+]]
+    clean(
+        SOURCES
+        .. body
+        .. [[
+local function use(source: Lines): thread
+    local wrapped = coroutine.wrap(read)
+    wrapped(source)
+    return coroutine.create(read, source)
+end
+return use
+]]
+    )
+    reports(
+        SOURCES
+        .. body
+        .. [[
+local function use(source: Numbers): nil
+    local wrapped = coroutine.wrap(read)
+    wrapped(source)
+end
+return use
+]],
+        "NUPP2151"
+    )
+    reports(
+        SOURCES .. body .. [[
+local function use(): thread
+    return coroutine.create(read)
+end
+return use
+]],
+        "NUPP2151"
     )
 end
 

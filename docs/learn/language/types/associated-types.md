@@ -206,6 +206,53 @@ bounds intersect, so one answer satisfies every contract. Through a
 and the answers distribute: `(A | B).Item` is `A.Item | B.Item` when both
 resolve.
 
+## Projection equality constraints
+
+A generic function can require associated types to agree with a `where` clause
+after its result types.
+
+```nupp
+local interface Source
+    associated type Item
+end
+
+local function transfer<A is Source, B is Source>(a: A, b: B, value: A.Item): B.Item
+    where A.Item == B.Item
+    return value
+end
+
+return transfer
+```
+
+The checker infers the argument types before checking the equality. The body
+can use `A.Item` and `B.Item` interchangeably. The caller must supply sources
+whose `Item` types are the same, so `integer` fails an equality with `number`.
+
+A projection can also equal a concrete type, as in `where S.Item == string`.
+Separate multiple equalities with commas. When `A.Item == B.Item` and
+`B.Item == string`, the body can use `A.Item` as `string`. The clause erases at
+runtime. `coroutine.wrap` keeps the equality requirement. Supply the start
+arguments when passing a constrained function to `coroutine.create`.
+
+Calls with a different associated type report the equality and the types it
+received.
+
+```nupp:refused
+local interface Source
+    associated type Item
+end
+local record Counts is Source
+    associated type Item = integer
+end
+local function read<S is Source>(source: S, value: S.Item): number where S.Item == number
+    return value
+end
+local function total(source: Counts): number
+    return read(source, 1) -- NUPP2151
+end
+return total
+```
+
 ## Structural values cannot answer
 
 An interface carrying associated requirements is nominal at that part. Members
