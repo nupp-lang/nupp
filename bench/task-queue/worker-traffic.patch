@@ -1,0 +1,62 @@
+--- a/native/corebridge/worker.c
++++ b/native/corebridge/worker.c
+@@ -13,6 +13,7 @@
+ #include "worker.h"
+
+ #include <errno.h>
++#include <inttypes.h>
+ #include <stdatomic.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -93,6 +94,8 @@
+ static int live[2];
+ static int running;
+ static int poolrunning;
++static atomic_uint_fast64_t requesttraffic;
++static atomic_uint_fast64_t replytraffic;
+
+ /* The worker the calling thread's instance is, or NULL in the process's own,
+  * and the notifier of the calling thread's instance. */
+@@ -102,9 +105,19 @@
+ /* Why the calling thread's last notifier could not be made. */
+ static _Thread_local int notifiererror = ENOSYS;
+
++static void reportworkertraffic (void) {
++  fprintf(stderr, "worker-traffic\t%" PRIuFAST64 "\t%" PRIuFAST64 "\n",
++          atomic_load_explicit(&requesttraffic, memory_order_relaxed),
++          atomic_load_explicit(&replytraffic, memory_order_relaxed));
++}
++
+ static void initialize (void) {
+   if (uv_mutex_init(&lock) || uv_cond_init(&changed)) {
+     abort(); /* No worker can be tracked without the lock. */
++  }
++
++  if (atexit(reportworkertraffic)) {
++    abort();
+   }
+ }
+
+@@ -411,6 +424,11 @@
+   worker->next = workers;
+   workers = worker;
+   live[isolated]++;
++
++  if (!isolated) {
++    atomic_fetch_add_explicit(&requesttraffic, bytes, memory_order_relaxed);
++  }
++
+   uv_mutex_unlock(&lock);
+
+   return (int64_t)worker->id;
+@@ -605,6 +623,10 @@
+   free(current->reply);
+   current->reply = copy;
+   current->replybytes = bytes;
++
++  if (!current->isolated) {
++    atomic_fetch_add_explicit(&replytraffic, bytes, memory_order_relaxed);
++  }
+
+   return 0;
+ }

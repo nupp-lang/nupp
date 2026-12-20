@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 function percentile(values, fraction) {
   const order = [...values].sort((left, right) => left - right);
@@ -36,10 +36,24 @@ function idleSlots(jobs, capacity) {
   return { idleSlotMs, longestGapMs };
 }
 
+function transportBytes(path) {
+  const trace = `${path}.traffic`;
+  if (!existsSync(trace)) return;
+  const rows = readFileSync(trace, "utf8").split(/\r?\n/).filter(line => line.startsWith("worker-traffic\t"));
+  if (rows.length !== 1) throw new Error(`${trace}: expected one worker traffic row`);
+  const [request, reply] = rows[0].split("\t").slice(1).map(Number);
+  if (![request, reply].every(bytes => Number.isSafeInteger(bytes) && bytes >= 0)) {
+    throw new Error(`${trace}: invalid byte counts`);
+  }
+  return { request, reply };
+}
+
 function report(path, capacity) {
   const jobs = [];
   const cancellation = {};
   let parentWindow;
+  let memory;
+  let runnableDelayMs;
   let result;
   for (const line of readFileSync(path, "utf8").trim().split(/\r?\n/)) {
     const [kind, ...fields] = line.split("\t");
@@ -62,6 +76,14 @@ function report(path, capacity) {
         parentWindow = { started, finished, wakeups };
         break;
       }
+      case "memory": {
+        const [beforeKiB, afterKiB] = fields.map(Number);
+        memory = { beforeKiB, afterKiB, deltaKiB: afterKiB - beforeKiB };
+        break;
+      }
+      case "runnable":
+        runnableDelayMs = Number(fields[0]);
+        break;
       case "sample": {
         const [scenario, parent, count, elapsed, wakeups] = fields;
         result = { scenario, parent, count: Number(count), elapsedMs: Number(elapsed), wakeups: Number(wakeups) };
@@ -71,15 +93,20 @@ function report(path, capacity) {
         throw new Error(`${path}: unknown benchmark row ${kind}`);
     }
   }
-  if (!result || !(result.elapsedMs > 0) || !(parentWindow?.started <= parentWindow?.finished)) {
-    throw new Error(`${path}: missing sample or parent interval`);
+  if (!result || !(result.elapsedMs > 0) || !(parentWindow?.started <= parentWindow?.finished)
+    || !Number.isFinite(memory?.deltaKiB) || !(runnableDelayMs >= 0)) {
+    throw new Error(`${path}: incomplete sample summary`);
   }
   const parentMs = parentWindow.finished - parentWindow.started;
+  const sample = {
+    ...result, parentMs, parentWakeups: parentWindow.wakeups, runnableDelayMs,
+    managedMemory: memory, transportBytes: transportBytes(path),
+  };
   if (result.scenario === "cancel") {
     if (!Number.isFinite(cancellation.queued) || !Number.isFinite(cancellation.running)) {
       throw new Error(`${path}: missing cancellation result`);
     }
-    return { ...result, parentMs, parentWakeups: parentWindow.wakeups, cancellationMs: cancellation };
+    return { ...sample, jobsPerSecond: (result.count - 2) / result.elapsedMs * 1000, cancellationMs: cancellation };
   }
   if (jobs.length !== result.count) throw new Error(`${path}: incomplete job records`);
 
@@ -88,9 +115,7 @@ function report(path, capacity) {
   const bodyMs = jobs.reduce((sum, job) => sum + job.finished - job.entered, 0);
   const tenants = Map.groupBy(jobs, job => job.tenant);
   return {
-    ...result,
-    parentMs,
-    parentWakeups: parentWindow.wakeups,
+    ...sample,
     jobsEnteringDuringParent: jobs.filter(job => job.entered >= parentWindow.started && job.entered < parentWindow.finished).length,
     jobsPerSecond: jobs.length / result.elapsedMs * 1000,
     queueDelayP50Ms: percentile(queueDelay, 0.5),

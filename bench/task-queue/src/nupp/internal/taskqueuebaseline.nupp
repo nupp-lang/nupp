@@ -1,7 +1,6 @@
 module nupp.internal.taskqueuebaseline
 
 const jobs = require("nupp.internal.taskqueuejobs")
-const host = require("coroutine.host")
 
 local type WakeSource = {
     descriptor: function(): integer,
@@ -9,6 +8,7 @@ local type WakeSource = {
     rearm: function(): nil
 }
 const wakes = require("nupp.runtime.provider.corewakes") as WakeSource
+const reactor = require("nupp.runtime.reactor") as {wait: function(number): integer}
 
 local type Observation = {
     tenant: integer,
@@ -37,6 +37,7 @@ local submittedJobs = 0
 local parentStarted: number = 0
 local parentFinished: number = 0
 local parentWakeups: integer = 0
+local runnableDelay: number? = nil
 local observations: {Observation} = {}
 local queuedCancellation: number? = nil
 local runningCancellation: number? = nil
@@ -51,17 +52,23 @@ wakes.listen(
     end
 )
 
-local function parentActivity(): nil
+local function observeRunnable(submitted: number): nil
+    runnableDelay = os.monotonic() - submitted
+end
+
+local function parentActivity(borrows scope: coroutine.Scope): nil
     parentStarted = os.monotonic()
     const previousWakes = wakeups
     const stop = parentStarted + activity
     local checksum: integer = 0
+    scope:spawn(parentStarted, observeRunnable)
     if parent == "park" then
         coroutine.sleep(activity)
     else
         while os.monotonic() < stop do
             if parent == "poll" then
-                host.poll()
+                reactor.wait(os.monotonic())
+                coroutine.checkpoint()
             else
                 checksum = (checksum ~ jobs.cpu(checksum, SHORT).checksum) as integer
             end
@@ -104,7 +111,7 @@ local function batch(): nil
         scope:spawn(id, tenant, iterations, runJob)
     end
     waitForSubmissions(count)
-    parentActivity()
+    parentActivity(scope)
 end
 
 local function oneRequest(id: integer): nil
@@ -126,7 +133,7 @@ local function requestScopes(): nil
         scope:spawn(id, oneRequest)
     end
     waitForSubmissions(count)
-    parentActivity()
+    parentActivity(scope)
 end
 
 local function holdSlot(): nil
@@ -137,7 +144,7 @@ local function holdSlot(): nil
 end
 
 local function stopWorkers(): nil
-    local scope = coroutine.scope()
+    local scope = coroutine.scope(nil, nil, true)
     const first = scope:work(HOLD_MS, jobs.hold)
     for _ = 2, count - 1 do
         scope:spawn(holdSlot)
@@ -146,30 +153,32 @@ local function stopWorkers(): nil
     const last = scope:work(HOLD_MS, jobs.hold)
     assert(first:status() == "running", "first worker must occupy a slot")
     assert(last:status() == "queued", "last worker must wait for a slot; increase the job count")
-    const queued = os.monotonic()
     assert(last:cancel("queue benchmark"))
-    const running = os.monotonic()
     assert(first:cancel("queue benchmark"))
-    parentActivity()
+    parentActivity(scope)
     assert(
         not pcall(function(): nil
             last:await()
         end)
     )
-    queuedCancellation = os.monotonic() - queued
     assert(
         not pcall(function(): nil
             first:await()
         end)
     )
-    runningCancellation = os.monotonic() - running
     assert(last:status() == "cancelled" and first:status() == "cancelled")
+    const queued = last:inspect()
+    const running = first:inspect()
+    queuedCancellation = assert(queued.settled) - assert(queued.cancellationTime)
+    runningCancellation = assert(running.settled) - assert(running.cancellationTime)
 end
 
 const scenarios: {
     [string]: function(): nil
 } = {mixed = batch, tenant = batch, scopes = requestScopes, cancel = stopWorkers,}
 const run = assert(scenarios[scenario], "unknown task queue scenario " .. scenario)
+collectgarbage("collect")
+const initialKiB = collectgarbage("count") as number
 const started = os.monotonic()
 run()
 const elapsed = os.monotonic() - started
@@ -195,5 +204,10 @@ if queuedCancellation ~= nil and runningCancellation ~= nil then
     print(("cancel\tqueued\t%.6f"):format(queuedCancellation as number))
     print(("cancel\trunning\t%.6f"):format(runningCancellation as number))
 end
+observations = {}
+collectgarbage("collect")
+const finalKiB = collectgarbage("count") as number
+print(("memory\t%.6f\t%.6f"):format(initialKiB, finalKiB))
+print(("runnable\t%.6f"):format(assert(runnableDelay)))
 print(("parent\t%.6f\t%.6f\t%d"):format(parentStarted, parentFinished, parentWakeups))
 print(("sample\t%s\t%s\t%d\t%.6f\t%d"):format(scenario, parent, count, elapsed, wakeups))
