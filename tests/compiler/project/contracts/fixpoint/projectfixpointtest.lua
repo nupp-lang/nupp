@@ -23,22 +23,30 @@ function M.binaryFixpointReadsThePlatformNamedHostOutput()
         ["src/main.nupp"] = "return 1\n",
     })
     local output = dir .. "/out/app.exe"
-    local oldBuild, oldRun, oldHostKey = project.build, process.run, buildPlatform.hostKey
-    project.build = function(_, opts)
-        write(output, "same stamped bytes")
-        opts.produced.artifact = output
-        return 0
+    local packager = require("nupp.tools.build.package")
+    local oldBinary, oldSuffix = packager.coreBinary, buildPlatform.hostExecutableSuffix
+    local oldRun, oldCapture = process.run, process.capture
+    buildPlatform.hostExecutableSuffix = function()
+        return ".exe"
+    end
+    packager.coreBinary = function(_, _, _, _, path)
+        testAssert.eq(path, output, "the build uses the Windows executable suffix")
+        write(path, "same stamped bytes")
+        return {[path] = true}, "", path, {}, {}
+    end
+    process.capture = function(argv)
+        testAssert.eq(argv[1], "chmod")
+        testAssert.eq(argv[3], output .. ".stage1")
+        return 0, ""
     end
     process.run = function(argv)
         testAssert.eq(argv[1], output .. ".stage1", "fixpoint executes the platform-named stage")
         write(output, "same stamped bytes")
         return 0
     end
-    buildPlatform.hostKey = function()
-        return "x86_64-pc-windows-msvc"
-    end
     local ok, status = pcall(project.binaryFixpoint, dir, {result = {}})
-    project.build, process.run, buildPlatform.hostKey = oldBuild, oldRun, oldHostKey
+    packager.coreBinary, buildPlatform.hostExecutableSuffix = oldBinary, oldSuffix
+    process.run, process.capture = oldRun, oldCapture
     remove(dir)
     assert(ok, status)
     testAssert.eq(status, 0, "the Windows executable suffix is shared with the build")
