@@ -446,4 +446,5 @@ local function newClient(options: messages.Options?): contracts.Client
     return http.Client(options)
 end
 
-export = {newclient = newClient, capabilities = http.capabilities}
+export const newclient = newClient
+export const capabilities = http.capabilities

@@ -102,4 +102,31 @@ function M.directAliasesKeepTheProviderObject()
     assert(rawequal(load(name), symbols))
 end
 
+-- base-passes: hot reload already publishes its exact module to generated code.
+function M.reloadPublishesItsOwnTable()
+    local reload = require("nupp.runtime.hotreload")
+    assert(type(reload) == "table" and rawequal(reload, _G.__nuppHotReload))
+end
+
+-- base-passes: the browser provider owns the installed handler slots.
+function M.browserInstallationRestoresItsProviderSlot()
+    local name = "nupp.runtime.browser.suspension"
+    local load = providerState.instance({[name] = true}, {["nupp.runtime.browser.effects"] = {}})
+    local provider = load(name)
+    local thread = coroutine.running()
+
+    local function current()
+        return thread == nil and provider._main or provider._installed[thread]
+    end
+
+    local original = current()
+    local outer = provider.install({})
+    local inner = load(name).install({})
+    assert(rawequal(current(), inner))
+    inner:close()
+    assert(rawequal(current(), outer))
+    outer:close()
+    assert(rawequal(current(), original))
+end
+
 return M

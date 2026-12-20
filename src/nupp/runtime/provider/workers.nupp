@@ -12,7 +12,7 @@ local coroutines = require("nupp.suspension.internal.coroutines")
 local channels = require("nupp.runtime.provider.channels") as any
 local native = require("nupp.workers.native")
 local arrays = require("nupp.array") as any
-local workers = {}
+
 local workerState = coroutines.localState("workers", function(): any
     return {live = {}}
 end) as {
@@ -106,7 +106,7 @@ function Task.cancel(self: any, reason: string?): boolean
     return self.raw:cancel(reason)
 end
 
-function workers.settle(task: any): (string, {any}?, integer, any)
+export function settle(task: any): (string, {any}?, integer, any)
     if not task:isdone() then
         suspension.suspend("worker task", function(resume: function(boolean), context: suspension.Context): function()
             context:uses(readiness())
@@ -125,7 +125,7 @@ function workers.settle(task: any): (string, {any}?, integer, any)
 end
 
 function Task.await(self: any): ...any
-    local status, values, count, problem = workers.settle(self)
+    local status, values, count, problem = settle(self)
     if status == "failed" or status == "cancelled" then
         error(problem, 0)
     end
@@ -153,18 +153,18 @@ local function cleanup(value: any, seen: {[any]: boolean}): nil
     end
 end
 
-function workers.channeldrop(value: any): nil
+export function channeldrop(value: any): nil
     cleanup(value, {})
 end
 
-function workers.cleanuparguments(...: any): nil
+export function cleanuparguments(...: any): nil
     local seen: {[any]: boolean} = {}
     for index = 1, select("#", ...) do
         cleanup((select(index, ...)), seen)
     end
 end
 
-function workers.ownsarguments(...: any): boolean
+export function ownsarguments(...: any): boolean
     for index = 1, select("#", ...) do
         if type((select(index, ...))) == "table" then
             return true
@@ -174,15 +174,15 @@ function workers.ownsarguments(...: any): boolean
     return false
 end
 
-function workers.channel(owner: any, messages: integer, bytes: integer): (any, any)
+export function channel(owner: any, messages: integer, bytes: integer): (any, any)
     return channels.create(owner, messages, bytes)
 end
 
-function workers.closechannels(owner: any): nil
+export function closechannels(owner: any): nil
     channels.closeScope(owner)
 end
 
-function workers.openscope(deadline: number?, observer: any): any
+export function openscope(deadline: number?, observer: any): any
     observer = observer or {
         created = function(_: any, _: any): nil
         end,
@@ -218,7 +218,7 @@ function workers.openscope(deadline: number?, observer: any): any
     function scope.spawn(self: any, body: any, ...: any): any
         local ok, task = pcall(self._submit, self, false, body, ...)
         if not ok then
-            workers.cleanuparguments(...)
+            cleanuparguments(...)
             error(task, 0)
         end
 
@@ -243,7 +243,7 @@ function workers.openscope(deadline: number?, observer: any): any
         poll()
         for _, task in ipairs(self.tasks) do
             if not task.done then
-                workers.settle(task)
+                settle(task)
                 return true
             end
         end
@@ -256,7 +256,7 @@ function workers.openscope(deadline: number?, observer: any): any
             return
         end
         while self.tasks[1] ~= nil do
-            workers.settle(self.tasks[1])
+            settle(self.tasks[1])
         end
         self.raw:close()
         channels.closeScope(self)
@@ -267,8 +267,6 @@ function workers.openscope(deadline: number?, observer: any): any
     return scope
 end
 
-function workers.__registered(scope: any): integer
+export function __registered(scope: any): integer
     return scope.registered as integer
 end
-
-export = workers

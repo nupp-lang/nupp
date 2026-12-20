@@ -66,41 +66,41 @@ local function fold(operation: string, identity: number, first: number, ...: num
     return answer
 end
 
-local function tobit(value: number): integer
+export function tobit(value: number): integer
     return signed(value)
 end
 
-local function band(first: number, ...: number): integer
+export function band(first: number, ...: number): integer
     return fold("and", -1, first, ...)
 end
 
-local function bor(first: number, ...: number): integer
+export function bor(first: number, ...: number): integer
     return fold("or", 0, first, ...)
 end
 
-local function bxor(first: number, ...: number): integer
+export function bxor(first: number, ...: number): integer
     return fold("xor", 0, first, ...)
 end
 
-local function bnot(value: number): integer
+export function bnot(value: number): integer
     return signed(MODULUS - 1 - unsigned(value))
 end
 
-local function lshift(value: number, count: number): integer
+export function lshift(value: number, count: number): integer
     return signed(unsigned(value) * 2 ^ (unsigned(count) % 32))
 end
 
-local function rshift(value: number, count: number): integer
+export function rshift(value: number, count: number): integer
     return signed(math.floor(unsigned(value) / 2 ^ (unsigned(count) % 32)))
 end
 
-local function arshift(value: number, count: number): integer
+export function arshift(value: number, count: number): integer
     count = unsigned(count) % 32
     value = signed(value)
     return signed(math.floor(value / 2 ^ count))
 end
 
-local function rol(value: number, count: number): integer
+export function rol(value: number, count: number): integer
     count = unsigned(count) % 32
     if count == 0 then
         return signed(value)
@@ -109,11 +109,11 @@ local function rol(value: number, count: number): integer
     return bor(lshift(value, count), rshift(value, 32 - count))
 end
 
-local function ror(value: number, count: number): integer
+export function ror(value: number, count: number): integer
     return rol(value, 32 - unsigned(count) % 32)
 end
 
-local function bswap(value: number): integer
+export function bswap(value: number): integer
     local b0 = band(value, 0xff)
     local b1 = band(rshift(value, 8), 0xff)
     local b2 = band(rshift(value, 16), 0xff)
@@ -122,7 +122,7 @@ local function bswap(value: number): integer
     return bor(lshift(b0, 24), lshift(b1, 16), lshift(b2, 8), b3)
 end
 
-local function tohex(value: number, digits: number?): string
+export function tohex(value: number, digits: number?): string
     digits = digits or 8
     local upper = digits < 0
     digits = math.min(math.abs(signed(digits)), 254)
@@ -134,18 +134,3 @@ local function tohex(value: number, digits: number?): string
 
     return upper and text:upper() or text
 end
-
-export = {
-    tobit = tobit,
-    band = band,
-    bor = bor,
-    bxor = bxor,
-    bnot = bnot,
-    lshift = lshift,
-    rshift = rshift,
-    arshift = arshift,
-    rol = rol,
-    ror = ror,
-    bswap = bswap,
-    tohex = tohex,
-}

@@ -7,5 +7,5 @@ int32_t nuppGuestCrcUpdate(uint32_t, int32_t, uint64_t *, const uint8_t *, size_
 const char *nuppGuestCrcLastError(void);
 ]]
 const C = ffi.load("/nupp/libnupp-crc.so")
-
-export = {nuppCrcUpdate = C.nuppGuestCrcUpdate, nuppCrcLastError = C.nuppGuestCrcLastError}
+export const nuppCrcUpdate = C.nuppGuestCrcUpdate
+export const nuppCrcLastError = C.nuppGuestCrcLastError

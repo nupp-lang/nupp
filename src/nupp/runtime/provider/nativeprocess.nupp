@@ -2,7 +2,7 @@ module nupp.runtime.provider.nativeprocess
 
 local host = require("nupp.vm.process")
 local shared = require("io.internal.process.types")
-local provider = {}
+
 const SIGNAL_BASE = 128
 const INT32_MIN = -2147483648
 const INT32_MAX = 2147483647
@@ -15,7 +15,7 @@ const WINDOWS_PROGRAM_NOT_FOUND = "program not found"
 
 -- Older VM hosts report a failed start by its reason alone; the core also
 -- returns the platform error code.
-function provider.spawn(_: any, options: shared.SpawnOptions): (any?, any?, any?, any?, integer, string?, integer?)
+export function spawn(_: any, options: shared.SpawnOptions): (any?, any?, any?, any?, integer, string?, integer?)
     -- Public option names stop here; the frozen host consumes this private descriptor.
     local child, input, output, errors, pid, problem, code = host.spawn({
         args = options.args,
@@ -41,7 +41,7 @@ function provider.spawn(_: any, options: shared.SpawnOptions): (any?, any?, any?
     return child, input, output, errors, pid, problem, code
 end
 
-function provider.poll(_: any, child: any): shared.Exit?
+export function poll(_: any, child: any): shared.Exit?
     local code, killed, signal = host.poll(child)
     if code ~= nil then
         -- The frozen Unix host encodes a signal as 128 plus its number.
@@ -52,32 +52,30 @@ function provider.poll(_: any, child: any): shared.Exit?
     end
 end
 
-function provider.kill(_: any, child: any, force: boolean): nil
+export function kill(_: any, child: any, force: boolean): nil
     host.kill(child, force)
 end
 
-function provider.read(_: any, stream: any, count: integer): string?
+export function read(_: any, stream: any, count: integer): string?
     return host.read(stream, count)
 end
 
-function provider.write(_: any, stream: any, bytes: string): (integer, boolean)
+export function write(_: any, stream: any, bytes: string): (integer, boolean)
     return host.write(stream, bytes)
 end
 
-function provider.closestream(_: any, stream: any): (boolean, string?)
+export function closestream(_: any, stream: any): (boolean, string?)
     return host.closeStream(stream)
 end
 
-function provider.reap(_: any, child: any): (boolean, string?)
+export function reap(_: any, child: any): (boolean, string?)
     return host.reap(child)
 end
 
-function provider.now(_: any): number
+export function now(_: any): number
     return require("nupp.vm.clock").now()
 end
 
-function provider.waitready(_: any, interest: shared.Interest, milliseconds: number): integer
+export function waitready(_: any, interest: shared.Interest, milliseconds: number): integer
     return host.waitReady(interest, milliseconds)
 end
-
-export = provider
