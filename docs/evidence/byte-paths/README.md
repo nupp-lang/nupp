@@ -131,6 +131,11 @@ The [gzip output comparison](codec-output.md) measures reused spans against a
 fresh destination lease per read at 2 KiB and 16 KiB. The codec transfer keeps
 its reusable workspace.
 
+## Digest input
+
+The [digest input comparison](digest-input.md) records the allocation change
+for strings and the span control.
+
 ## Destination bounds and retained storage
 
 The reader commits only the count it receives from the provider. A failed

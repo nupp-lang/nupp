@@ -75,7 +75,6 @@ graph TD
       - `docs/evidence/byte-paths/codec-output.md` records span-stepping vs lease output for each chunk size, and lease output is used only where it wins.
     - [x] `byte-path-digest-copies` Remove measured copies in digest updates
       - Compare string and span inputs, preserve output width and avoid retaining caller storage.
-      - Record the comparison in [digest input copies](../../../docs/evidence/byte-paths/digest-input.md).
   - [x] `byte-path-retention-audit` Audit transfer and view retention across concrete endpoints
     - Optimize only measured hot paths. Preserve public snapshot semantics for retained buffer views and readers.
     - `docs/evidence/byte-paths/README.md` lists, for the file, process, network, HTTP and codec readers, each retained buffer view and any fix made.
