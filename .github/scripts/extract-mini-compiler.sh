@@ -4,9 +4,15 @@ set -euo pipefail
 
 archive=$1
 destination=$2
+key_limit=${3:-4096}
+tar_limit=${4:-1073741824}
 case "$archive" in
+    [A-Za-z]:*) archive=$(cygpath -u "$archive") ;;
     /*) ;;
     *) archive="$PWD/$archive" ;;
+esac
+case "$destination" in
+    [A-Za-z]:*) destination=$(cygpath -u "$destination") ;;
 esac
 unset UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT
 
@@ -16,6 +22,8 @@ fail() {
 }
 
 [[ ! -e "$destination" && ! -L "$destination" ]] || fail 'the destination already exists'
+[[ "$key_limit" =~ ^[1-9][0-9]{0,3}$ ]] && ((key_limit <= 4096)) || fail 'invalid compiler key limit'
+[[ "$tar_limit" =~ ^[1-9][0-9]{0,9}$ ]] && ((tar_limit <= 1073741824)) || fail 'invalid compiler TAR limit'
 umask 077
 staging=$(mktemp -d "$(dirname -- "$destination")/.mini-handoff.XXXXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
@@ -37,7 +45,7 @@ copy_member() {
     [[ -s "$output" && $(wc -c < "$output") -le $limit ]] || fail "unexpected size for $name"
 }
 
-copy_member compiler-key 4096
-copy_member core-cli.tar "$((1024 ** 3))"
+copy_member compiler-key "$key_limit"
+copy_member core-cli.tar "$tar_limit"
 mv -- "$staging" "$destination"
 trap - EXIT
