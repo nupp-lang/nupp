@@ -221,11 +221,7 @@ function M.theSameTextAgainChecksNothing()
     assert(inc.checkFile("same.nupp") ~= first, "an edit is checked again")
 end
 
--- A record keeps its identity across a recheck, so the interface of a module that
--- returns another module's record compares equal when that record's fields change.
--- A reader of the field must be checked again all the same, though it never
--- requires the module declaring the record.
-function M.aFieldRenameTwoModulesDownRechecksTheReader()
+local function pointProject()
     local inc = incremental.new(".", {memoryOnly = true, cache = false})
     local shapes = "module shapes\n\nexport record Point\n    x: integer\n    y: integer\nend\n"
     local lib = table.concat(
@@ -244,6 +240,36 @@ function M.aFieldRenameTwoModulesDownRechecksTheReader()
     inc.openDocument("shapes.nupp", shapes)
     inc.openDocument("lib.nupp", lib)
     inc.openDocument("main.nupp", "local lib = require('lib')\nprint(lib.point().x)\n")
+
+    return inc, shapes, lib
+end
+
+function M.importingAnInterfaceKeepsItsRecordDependencies()
+    local producer = pointProject()
+    testAssert.eq(#producer.checkFile("main.nupp").diags, 0)
+    local worker = pointProject()
+    worker.importModules({
+        shapes = producer.moduleSemantic("shapes", "shapes.nupp"),
+        lib = producer.moduleSemantic("lib", "lib.nupp"),
+    })
+    testAssert.eq(#worker.checkFile("main.nupp").diags, 0)
+
+    local function dependencies(project)
+        local names = project.moduleDependencies("main.nupp")
+        table.sort(names)
+        return table.concat(names, ",")
+    end
+
+    testAssert.eq(dependencies(producer), "lib,shapes")
+    testAssert.eq(dependencies(worker), dependencies(producer))
+end
+
+-- A record keeps its identity across a recheck, so the interface of a module that
+-- returns another module's record compares equal when that record's fields change.
+-- A reader of the field must be checked again all the same, though it never
+-- requires the module declaring the record.
+function M.aFieldRenameTwoModulesDownRechecksTheReader()
+    local inc, shapes, lib = pointProject()
     testAssert.eq(#inc.checkFile("main.nupp").diags, 0, "the reader checks")
 
     inc.changeDocument("shapes.nupp", (shapes:gsub("    x: integer", "    z: integer")))
