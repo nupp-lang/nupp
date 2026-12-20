@@ -411,7 +411,7 @@ report the measurements.
       - `simd-native-route` is ticked in the [vectorization](../../compiler/vectorization.md#tasks) task list on `core-dev`, or in its copy under `specs/done/`.
       - A test runs each batch form as compiled code on ARM64 and x86-64 and shows it makes no call into the scalar lane runtime (`src/nupp/compiler/vm/scalarlanes.nupp`) for an operation and width the target selects.
       - Compiled and interpreted runs of each batch form agree bit for bit on the `geometry-batch-edge-cases` inputs, and a benchmark reports each batch form against the scalar operation applied to each element.
-  - [ ] `geometry-scalar-routes` Exercise the supported scalar library on the current native routes
+  - [x] `geometry-scalar-routes` Exercise the supported scalar library on the current native routes
     - The scalar library tests pass on the native routes.
   - [ ] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
     - Depends on spec: `gpu-kernels`

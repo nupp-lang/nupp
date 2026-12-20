@@ -20,10 +20,10 @@ the point materializes an additional vector in each transform. Caller-owned
 destinations save those two returned vectors.
 
 The numbers are from macOS ARM64 with the native Core runtime, using
-geometry sources at `135e8e1aae198dfbfb3218999aa13b616cadf2f4` and the
-[geometry correctness compiler](https://github.com/nupp-lang/nupp/pull/950#issuecomment-7880601005)
-with bundle SHA-256
-`54b3689d260decacd2be951cae80be781365c08fcdf2878729b4ddfc917f46df`.
+geometry sources at `135e8e1aae198dfbfb3218999aa13b616cadf2f4` and compiler
+bundle SHA-256 `54b3689d260decacd2be951cae80be781365c08fcdf2878729b4ddfc917f46df`.
+[Geometry correctness compiler](https://github.com/nupp-lang/nupp/pull/950#issuecomment-7880601005)
+
 Subtracting each route's zero-repetition run removes setup. The 1,024-point
 runs produced 4,096 and 2,048 storage allocations respectively, and 6,144
 views each. Allocation sites attributed all of these to the four source
@@ -56,3 +56,14 @@ Subtract the zero-repetition `obj13cnt` and `obj14cnt` counters and divide
 by 1,024 for the per-point storage and view counts. The corresponding
 `obj13req` and `obj14req` counters give the requested bytes. The
 `allocsite` rows identify the source line and allocation kind.
+
+## Scalar verification
+
+`geometryapitest` and `geometrycontrolstest` passed all 11 cases uncached
+on macOS ARM64 and Linux ARM64 against geometry sources at
+`135e8e1aae198dfbfb3218999aa13b616cadf2f4`. The Linux run reused the Core
+compiler from that commit's trunk run. Both suites also passed in the
+Windows x64 merge group for the same source.
+[Linux compiler](https://github.com/nupp-lang/nupp/actions/runs/50628122764/job/156221319888)
+[Windows API suite](https://github.com/nupp-lang/nupp/actions/runs/50621318931/job/156206865344)
+[Windows controls suite](https://github.com/nupp-lang/nupp/actions/runs/50621318931/job/156206865506)
