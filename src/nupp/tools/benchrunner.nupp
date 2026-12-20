@@ -22,7 +22,6 @@ const terminal = require("io.cli")
 local json = require("serde.json")
 
 local buildProcess = require("nupp.compiler.process")
-local files = require("io.internal.files")
 local process = require("nupp.runtime.standardio")
 local random = require("math.internal.random")
 local statistics = require("nupp.bench.internal.statistics")
@@ -157,7 +156,7 @@ end
 --- case that failed to report and the wrong one for a file that was never a case.
 local function discover(): {string}
     local found: {string} = {}
-    for _, path in ipairs(files.glob("bench/*.bench.nupp") or {}) do
+    for _, path in ipairs(os.glob("bench/*.bench.nupp") or {}) do
         found[#found + 1] = path:tostring()
     end
     table.sort(found)
@@ -273,7 +272,7 @@ local function rssWrapper(): any?
         return nil
     end
     local wrapper = RSS_WRAPPERS[tostring(system.platform)]
-    if wrapper == nil or not files.exists(wrapper.prefix[1]) then
+    if wrapper == nil or not os.exists(wrapper.prefix[1]) then
         return nil
     end
 
@@ -475,7 +474,7 @@ local function listingKey(): string?
     local parts: {string} = {fingerprint.toolFingerprint(digest)}
     local sources: {string} = {}
     for _, pattern in ipairs({"bench/**/*.nupp", "bench/**/*.lua", "bench/*.nupp", "bench/*.lua"}) do
-        for _, path in ipairs(files.glob(pattern) or {}) do
+        for _, path in ipairs(os.glob(pattern) or {}) do
             sources[#sources + 1] = path:tostring()
         end
     end
@@ -528,7 +527,7 @@ local function rememberListings(key: string?, listings: {[string]: any}): nil
         return
     end
     pcall(function(): nil
-        files.mkdir("build")
+        os.mkdir("build")
         writeFile(CASES_CACHE, json.encodevalue({key = key, files = listings}))
     end)
 end
@@ -569,7 +568,7 @@ local function casesFor(
     if #wanted == 0 then
         return answers, problems
     end
-    files.mkdir(CASES_DIR)
+    os.mkdir(CASES_DIR)
 
     local function accept(path: string, listing: string, output: string, code: integer, timedOut: boolean): nil
         if output ~= "" then
@@ -1172,7 +1171,7 @@ local function machineKey(): string?
         built[#built + 1] = letters:sub(pick, pick)
     end
     local key = table.concat(built)
-    files.mkdir(directory)
+    os.mkdir(directory)
     if not writeFile(path, key .. "\n") then
         -- Without somewhere to keep it there is no stable identity, and inventing a
         -- fresh one every run would make every comparison look cross-machine. Saying
@@ -1418,7 +1417,7 @@ export function run(options: Options): integer
                 if asJson then
                     problems[
                         #problems + 1
-                    ] = problem(files.exists(path) and "NUPP0004" or "NUPP0001", path .. ": " .. listingProblem, path)
+                    ] = problem(os.exists(path) and "NUPP0004" or "NUPP0001", path .. ": " .. listingProblem, path)
                 else
                     io.stderr:write("nupp: " .. path .. ": " .. listingProblem .. "\n")
                 end
@@ -1500,9 +1499,8 @@ export function run(options: Options): integer
         if options.gpuCostsDir == "" then
             return refuse("NUPP0001", "--gpu-costs needs an output directory")
         end
-        local uuid = require("nupp.util.internal.uuid")
-        gpuCostsDirectory = options.gpuCostsDir .. "/" .. uuid.uuid4()
-        local made, madeProblem = files.mkdir(gpuCostsDirectory)
+        gpuCostsDirectory = options.gpuCostsDir .. "/" .. os.uuid(4)
+        local made, madeProblem = os.mkdir(gpuCostsDirectory)
         if not made then
             return refuse("NUPP0001", "cannot create GPU cost directory: " .. tostring(madeProblem), gpuCostsDirectory)
         end
