@@ -1,0 +1,257 @@
+@!internal
+module math.geometry.internal.quaternion32
+
+const vectors = require("math.geometry.internal.vector32")
+const norm = require("math.geometry.internal.norm")
+
+--- A quaternion in (x, y, z, w) order, with w the scalar component.
+export struct Quat
+    x: float32
+    y: float32
+    z: float32
+    w: float32
+end
+
+function Quat.identityInto(exclusive out: Quat): nil
+    out.x, out.y, out.z, out.w = 0.0, 0.0, 0.0, 1.0
+end
+
+function Quat.identity(): Quat
+    return Quat(0.0, 0.0, 0.0, 1.0)
+end
+
+function Quat.tryNormalizeInto(exclusive out: Quat, borrows q: Quat): boolean
+    const ok, x, y, z, w = norm.normalize32(q.x, q.y, q.z, q.w)
+    if not ok then
+        return false
+    end
+    out.x, out.y, out.z, out.w = x, y, z, w
+
+    return true
+end
+
+--- Keeps the input sign. Zero and non-finite quaternions return nil.
+function Quat.tryNormalize(borrows q: Quat): Quat?
+    local out = Quat()
+    if not Quat.tryNormalizeInto(out, q) then
+        return nil
+    end
+
+    return out
+end
+
+--- Applies b first. Each component combines its four products left to right.
+function Quat.mulInto(exclusive out: Quat, borrows a: Quat, borrows b: Quat): nil
+
+    const x = math.f32.sub(
+        math.f32.add(math.f32.add(math.f32.mul(a.w, b.x), math.f32.mul(a.x, b.w)), math.f32.mul(a.y, b.z)),
+        math.f32.mul(a.z, b.y)
+    )
+
+    const y = math.f32.add(
+        math.f32.add(math.f32.sub(math.f32.mul(a.w, b.y), math.f32.mul(a.x, b.z)), math.f32.mul(a.y, b.w)),
+        math.f32.mul(a.z, b.x)
+    )
+
+    const z = math.f32.add(
+        math.f32.sub(math.f32.add(math.f32.mul(a.w, b.z), math.f32.mul(a.x, b.y)), math.f32.mul(a.y, b.x)),
+        math.f32.mul(a.z, b.w)
+    )
+
+    const w = math.f32.sub(
+        math.f32.sub(math.f32.sub(math.f32.mul(a.w, b.w), math.f32.mul(a.x, b.x)), math.f32.mul(a.y, b.y)),
+        math.f32.mul(a.z, b.z)
+    )
+
+    out.x, out.y, out.z, out.w = x, y, z, w
+
+end
+
+function Quat.mul(borrows a: Quat, borrows b: Quat): Quat
+    local out = Quat()
+    Quat.mulInto(out, a, b)
+    return out
+end
+
+function Quat.conjugateInto(exclusive out: Quat, borrows q: Quat): nil
+    out.x, out.y, out.z, out.w = math.f32.narrow(-q.x), math.f32.narrow(-q.y), math.f32.narrow(-q.z), q.w
+end
+
+function Quat.conjugate(borrows q: Quat): Quat
+    local out = Quat()
+    Quat.conjugateInto(out, q)
+    return out
+end
+
+--- Inverts a finite nonzero quaternion if its inverse has finite components.
+--- A failed inversion leaves the destination unchanged.
+function Quat.tryInverseInto(exclusive out: Quat, borrows q: Quat): boolean
+    const scale = math.f32.narrow(norm.largest(q.x, q.y, q.z, q.w))
+    if not (scale > 0.0 and scale < math.huge) then
+        return false
+    end
+    const x = math.f32.div(q.x, scale)
+    const y = math.f32.div(q.y, scale)
+    const z = math.f32.div(q.z, scale)
+    const w = math.f32.div(q.w, scale)
+    const square = math.f32.add(
+        math.f32.add(math.f32.add(math.f32.mul(x, x), math.f32.mul(y, y)), math.f32.mul(z, z)),
+        math.f32.mul(w, w)
+    )
+    const ix = math.f32.div(math.f32.div(math.f32.narrow(-x), square), scale)
+    const iy = math.f32.div(math.f32.div(math.f32.narrow(-y), square), scale)
+    const iz = math.f32.div(math.f32.div(math.f32.narrow(-z), square), scale)
+    const iw = math.f32.div(math.f32.div(w, square), scale)
+    if not (
+        math.abs(ix) < math.huge and math.abs(iy) < math.huge and math.abs(iz) < math.huge and math.abs(iw) < math.huge
+    ) then
+        return false
+    end
+    out.x, out.y, out.z, out.w = ix, iy, iz, iw
+
+    return true
+end
+
+function Quat.tryInverse(borrows q: Quat): Quat?
+    local out = Quat()
+    if not Quat.tryInverseInto(out, q) then
+        return nil
+    end
+
+    return out
+end
+
+--- Builds the rotation of angle radians about a unit axis.
+function Quat.axisAngleInto(exclusive out: Quat, borrows axis: vectors.Vec3, angle: number): nil
+    const half = math.f32.mul(math.f32.narrow(angle), 0.5)
+    const sine = math.f32.narrow(math.sin(half))
+    out.x, out.y, out.z, out.w = math.f32.mul(
+        axis.x,
+        sine
+    ), math.f32.mul(axis.y, sine), math.f32.mul(axis.z, sine), math.f32.narrow(math.cos(half))
+end
+
+function Quat.axisAngle(borrows axis: vectors.Vec3, angle: number): Quat
+    local out = Quat()
+    Quat.axisAngleInto(out, axis, angle)
+    return out
+end
+
+--- Writes the axis of a unit quaternion and returns the angle in radians.
+--- If the axis is undetermined, returns the positive x axis.
+function Quat.toAxisAngleInto(exclusive axis: vectors.Vec3, borrows q: Quat): number
+    const length = norm.length32(q.x, q.y, q.z, 0.0)
+    const angle = math.f32.mul(2.0, math.f32.narrow(math.vec2.angle(q.w, length)))
+    const ok, x, y, z = norm.normalize32(q.x, q.y, q.z, 0.0)
+    if ok then
+        axis.x, axis.y, axis.z = x, y, z
+    else
+        axis.x, axis.y, axis.z = 1.0, 0.0, 0.0
+    end
+
+    return angle
+end
+
+function Quat.toAxisAngle(borrows q: Quat): (vectors.Vec3, number)
+    local axis = vectors.Vec3()
+    const angle = Quat.toAxisAngleInto(axis, q)
+    return axis, angle
+end
+
+--- Rotates a vector by a unit quaternion.
+function Quat.rotateInto(exclusive out: vectors.Vec3, borrows q: Quat, borrows v: vectors.Vec3): nil
+
+    const tx = math.f32.mul(2.0, math.f32.sub(math.f32.mul(q.y, v.z), math.f32.mul(q.z, v.y)))
+
+    const ty = math.f32.mul(2.0, math.f32.sub(math.f32.mul(q.z, v.x), math.f32.mul(q.x, v.z)))
+
+    const tz = math.f32.mul(2.0, math.f32.sub(math.f32.mul(q.x, v.y), math.f32.mul(q.y, v.x)))
+
+    const x = math.f32.sub(
+        math.f32.add(math.f32.add(v.x, math.f32.mul(q.w, tx)), math.f32.mul(q.y, tz)),
+        math.f32.mul(q.z, ty)
+    )
+
+    const y = math.f32.sub(
+        math.f32.add(math.f32.add(v.y, math.f32.mul(q.w, ty)), math.f32.mul(q.z, tx)),
+        math.f32.mul(q.x, tz)
+    )
+
+    const z = math.f32.sub(
+        math.f32.add(math.f32.add(v.z, math.f32.mul(q.w, tz)), math.f32.mul(q.x, ty)),
+        math.f32.mul(q.y, tx)
+    )
+
+    out.x, out.y, out.z = x, y, z
+
+end
+
+function Quat.rotate(borrows q: Quat, borrows v: vectors.Vec3): vectors.Vec3
+    local out = vectors.Vec3()
+    Quat.rotateInto(out, q, v)
+    return out
+end
+
+-- Unit endpoints and a fraction in [0, 1]. The sign of b is selected first
+-- so the result follows the short arc, including at the last endpoint.
+local function interpolate(
+    exclusive out: Quat,
+    borrows a: Quat,
+    borrows b: Quat,
+    fraction: float32,
+    spherical: boolean
+): nil
+    if fraction == 0.0 then
+        out.x, out.y, out.z, out.w = a.x, a.y, a.z, a.w
+        return
+    end
+    local bx, by, bz, bw = b.x, b.y, b.z, b.w
+    local cosine = math.f32.add(
+        math.f32.add(math.f32.add(math.f32.mul(a.x, bx), math.f32.mul(a.y, by)), math.f32.mul(a.z, bz)),
+        math.f32.mul(a.w, bw)
+    )
+    if cosine < 0.0 then
+        bx, by, bz, bw, cosine = math.f32.narrow(
+            -bx
+        ), math.f32.narrow(-by), math.f32.narrow(-bz), math.f32.narrow(-bw), math.f32.narrow(-cosine)
+    end
+    local u, v = math.f32.sub(1.0, fraction), fraction
+    if spherical and cosine < math.f32.narrow(0.9995) then
+        const angle = math.f32.narrow(math.acos(cosine))
+        const inverse = math.f32.div(1.0, math.f32.narrow(math.sin(angle)))
+        u, v = math.f32.mul(
+            math.f32.narrow(math.sin(math.f32.mul(u, angle))),
+            inverse
+        ), math.f32.mul(math.f32.narrow(math.sin(math.f32.mul(v, angle))), inverse)
+    end
+    const x = math.f32.add(math.f32.mul(a.x, u), math.f32.mul(bx, v))
+    const y = math.f32.add(math.f32.mul(a.y, u), math.f32.mul(by, v))
+    const z = math.f32.add(math.f32.mul(a.z, u), math.f32.mul(bz, v))
+    const w = math.f32.add(math.f32.mul(a.w, u), math.f32.mul(bw, v))
+    const _, nx, ny, nz, nw = norm.normalize32(x, y, z, w)
+    out.x, out.y, out.z, out.w = nx, ny, nz, nw
+end
+
+--- Uses a normalized component blend along the short arc between unit rotations.
+--- The fraction is in [0, 1].
+function Quat.nlerpInto(exclusive out: Quat, borrows a: Quat, borrows b: Quat, t: number): nil
+    interpolate(out, a, b, math.f32.narrow(t), false)
+end
+
+function Quat.nlerp(borrows a: Quat, borrows b: Quat, t: number): Quat
+    local out = Quat()
+    Quat.nlerpInto(out, a, b, t)
+    return out
+end
+
+--- Uses a constant-speed spherical interpolation along the short arc between unit
+--- rotations. The fraction is in [0, 1].
+function Quat.slerpInto(exclusive out: Quat, borrows a: Quat, borrows b: Quat, t: number): nil
+    interpolate(out, a, b, math.f32.narrow(t), true)
+end
+
+function Quat.slerp(borrows a: Quat, borrows b: Quat, t: number): Quat
+    local out = Quat()
+    Quat.slerpInto(out, a, b, t)
+    return out
+end

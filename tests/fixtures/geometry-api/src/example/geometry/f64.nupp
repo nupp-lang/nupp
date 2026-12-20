@@ -1,4 +1,4 @@
-module math.geometry.f64
+module example.geometry.f64
 
 -- The f64 family of the proposed `math.geometry` API, written against today's
 -- checker to verify the everyday-geometry spec's Design: its types and

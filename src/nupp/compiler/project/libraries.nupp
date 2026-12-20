@@ -1,7 +1,6 @@
 module nupp.compiler.project.libraries
 
 local fs = require("nupp.compiler.fs")
-local files = require("io.internal.files")
 local targetLayout = require("nupp.compiler.targetlayout")
 
 export type Binding = {
@@ -96,7 +95,7 @@ local function checkoutScript(): string?
     end
     local script = fs.join(root, "scripts/c-library-paths")
 
-    return files.stat(script) == "file" and script or nil
+    return os.stat(script) == "file" and script or nil
 end
 
 local function provisionCommand(script: string, variable: string): {string}
@@ -187,7 +186,7 @@ local function standardNotices(name: string, path: string): {string}
             candidates[#candidates + 1] = fs.join(checkout as string, "notices/" .. notice)
         end
         for _, candidate in ipairs(candidates) do
-            if files.stat(candidate) == "file" then
+            if os.stat(candidate) == "file" then
                 found[#found + 1] = candidate
                 break
             end
@@ -203,7 +202,7 @@ end
 local LAZY: {[any]: string} = setmetatable({}, {__mode = "k"})
 
 local function regularFile(path: string): boolean
-    return files.stat(path) == "file"
+    return os.stat(path) == "file"
 end
 
 local function completedDependencies(root: string, outDir: string): {[string]: any}

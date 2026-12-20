@@ -1,0 +1,87 @@
+@!internal
+module math.geometry.internal.transform32
+
+const vectors = require("math.geometry.internal.vector32")
+const matrices = require("math.geometry.internal.matrix32")
+const quaternions = require("math.geometry.internal.quaternion32")
+
+--- Applies scale, unit rotation, and translation in that order.
+export struct Transform3
+    translation: vectors.Vec3
+    rotation: quaternions.Quat
+    scale: vectors.Vec3
+end
+
+function Transform3.transformDirectionInto(
+    exclusive out: vectors.Vec3,
+    borrows t: Transform3,
+    borrows d: vectors.Vec3
+): nil
+    const scale, rotation = t.scale, t.rotation
+    const scaled = vectors.Vec3(math.f32.mul(scale.x, d.x), math.f32.mul(scale.y, d.y), math.f32.mul(scale.z, d.z))
+    quaternions.Quat.rotateInto(out, rotation, scaled)
+end
+
+function Transform3.transformDirection(borrows t: Transform3, borrows d: vectors.Vec3): vectors.Vec3
+    local out = vectors.Vec3()
+    Transform3.transformDirectionInto(out, t, d)
+    return out
+end
+
+function Transform3.transformPointInto(exclusive out: vectors.Vec3, borrows t: Transform3, borrows p: vectors.Vec3): nil
+    Transform3.transformDirectionInto(out, t, p)
+    const translation = t.translation
+    vectors.Vec3.addInPlace(out, translation)
+end
+
+function Transform3.transformPoint(borrows t: Transform3, borrows p: vectors.Vec3): vectors.Vec3
+    local out = vectors.Vec3()
+    Transform3.transformPointInto(out, t, p)
+    return out
+end
+
+function Transform3.toMatrixInto(exclusive out: matrices.Mat4, borrows t: Transform3): nil
+    const scale, rotation, translation = t.scale, t.rotation, t.translation
+    local axis = vectors.Vec3(scale.x, 0.0, 0.0)
+    const x = quaternions.Quat.rotate(rotation, axis)
+    axis.x, axis.y = 0.0, scale.y
+    const y = quaternions.Quat.rotate(rotation, axis)
+    axis.y, axis.z = 0.0, scale.z
+    const z = quaternions.Quat.rotate(rotation, axis)
+    matrices.Mat4.basisInto(out, x, y, z)
+    const m = out.m
+    m[12], m[13], m[14] = translation.x, translation.y, translation.z
+end
+
+function Transform3.toMatrix(borrows t: Transform3): matrices.Mat4
+    local out = matrices.Mat4()
+    Transform3.toMatrixInto(out, t)
+    return out
+end
+
+--- Applies b first. The matrix result preserves any shear from composition.
+function Transform3.composeInto(exclusive out: matrices.Mat4, borrows a: Transform3, borrows b: Transform3): nil
+    const am, bm = Transform3.toMatrix(a), Transform3.toMatrix(b)
+    matrices.Mat4.mulInto(out, am, bm)
+end
+
+function Transform3.compose(borrows a: Transform3, borrows b: Transform3): matrices.Mat4
+    local out = matrices.Mat4()
+    Transform3.composeInto(out, a, b)
+    return out
+end
+
+--- Inverts the affine transform under the checked matrix tolerance.
+function Transform3.tryInverseInto(exclusive out: matrices.Mat4, borrows t: Transform3, tolerance: number): boolean
+    const m = Transform3.toMatrix(t)
+    return matrices.Mat4.tryInverseInto(out, m, tolerance)
+end
+
+function Transform3.tryInverse(borrows t: Transform3, tolerance: number): matrices.Mat4?
+    local out = matrices.Mat4()
+    if not Transform3.tryInverseInto(out, t, tolerance) then
+        return nil
+    end
+
+    return out
+end

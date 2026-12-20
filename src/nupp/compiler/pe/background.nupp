@@ -187,11 +187,13 @@ export function compile(text: string): string
     if graphs == nil then
         return encode({missing = true})
     end
-    local g, report = graphstage.compose(graphs, r.code, r.first, r.last, r.options)
+    local options = r.options or {}
+    options.machine = graphstage.MACHINE
+    local g, report = graphstage.compose(graphs, r.code, r.first, r.last, options)
     local code = graphstage.emit(g, {
-        machine = graphstage.MACHINE,
+        machine = options.machine,
         dispatch = r.dispatch,
-        eagerCallSaves = r.options ~= nil and r.options.reread == true
+        eagerCallSaves = options.reread == true
     })
     for _, call in ipairs(code.calls) do
         assert(r.callees[call.name] == true, "background: a call of a function the request does not name")

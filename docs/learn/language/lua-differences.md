@@ -43,7 +43,8 @@ local ok, problem = pcall(function()
     local box = {}
     return box:missing()
 end)
--- problem ends "attempt to call a nil value"
+print(ok, problem:match("attempt to call a nil value.*$"))
+--> false attempt to call a nil value
 ```
 
 Lua finds that name by reading the bytecode around the failed instruction.
@@ -86,7 +87,7 @@ not move the chunk's globals to another table, as it does in Lua:
 
 ```lua
 local chunk = load("local _ENV = {y = 7}; return y", "=chunk", "t", {y = 1})
-print(chunk())   -- 1 here; Lua prints 7
+print(chunk())   --> 1 -- Lua prints 7
 ```
 
 The native runtime resolves each global to the chunk's environment when it
@@ -121,7 +122,8 @@ Lua's `debug` library (`debug.debug`, `gethook`, `sethook`, `getlocal`,
 ```lua
 local co = coroutine.create(function() coroutine.yield() end)
 coroutine.resume(co)
-print(debug.traceback(co, "where"))   -- "where\nstack traceback:"
+print(debug.traceback(co, "where"))   --> where
+--> stack traceback:
 ```
 
 `debug.getinfo` refuses a thread argument for the same reason.
@@ -143,7 +145,7 @@ local function fill()
 end
 local count = #{fill()}         -- fill's result stays in a temporary
 collectgarbage("collect")
-print(weak[1] == nil)           -- false here; Lua prints true
+print(weak[1] == nil)           --> false -- Lua prints true
 ```
 
 Lua makes no promise either way. A test that waits for a value to go asks
@@ -161,7 +163,11 @@ methods cannot be replaced after its first value exists:
 local Point = {}
 Point.__index = Point
 local p = setmetatable({}, Point)
-Point.norm = function() end     -- raises here; Lua adds the method
+local ok, problem = pcall(function()
+    Point.norm = function() end
+end)
+print(ok, problem:match("attempt to modify a readonly table.*$"))
+--> false attempt to modify a readonly table
 ```
 
 Fill a metatable before the first `setmetatable` that uses it.
@@ -176,10 +182,10 @@ whether the process runs or not, where Lua prints `file (0x...)` and then
 
 ```lua
 local p = io.popen("true")
-print(type(p), io.type(p))      -- table  file; Lua: userdata  file
-print(tostring(p))              -- table: 0x...; Lua: file (0x...)
+print(type(p), io.type(p))      --> table file -- Lua prints userdata file
+print(tostring(p))              --> table: 0x... -- Lua prints file (0x...)
 p:close()
-print(io.type(p))               -- closed file
+print(io.type(p))               --> closed file
 ```
 
 Ask `io.type` whether a value is a file, rather than `type` or `tostring`.

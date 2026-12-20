@@ -347,7 +347,8 @@ local function compiled(s, program, options, phases)
         return nil
     end
     -- Compiled code counts no back edges: its function is compiled already.
-    local with = {check = true, entry = entry, context = {[s.templates] = 0}}
+    local destination = target(s, "compiled")
+    local with = {check = true, entry = entry, context = {[s.templates] = 0}, machine = destination.machine}
     for k, v in pairs(options or {}) do
         with[k] = v
     end
@@ -356,7 +357,7 @@ local function compiled(s, program, options, phases)
     if phases then
         phases.compose = (phases.compose or 0) + os.clock() - started
     end
-    local code = graphstage.emit(g, target(s, "compiled"), phases)
+    local code = graphstage.emit(g, destination, phases)
     code.graph, code.report = g, report
 
     return code
