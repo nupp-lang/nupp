@@ -17,7 +17,13 @@ test -s "$input/compiler.bundle"
 
 bash .github/scripts/with-windows-arm64-rust-tripwires.sh \
     sh scripts/core-self-build core "$input/runtime.exe" "$input/compiler.bundle" "$output"
-test ! -e "$output/.catalog-facts-incompatible"
+# The pin may predate a runtime operation. This pair only builds the
+# next stage, which must match its own runtime before it can be selected.
+if [ -e "$output/.catalog-facts-incompatible" ]; then
+    cat "$output/.catalog-facts-incompatible" >&2
+    [ "$1" = pin ] || exit 1
+    echo "Using the seed output only as a private builder" >&2
+fi
 test "$(head -c 8 "$output/compiler.bundle")" = NUPPCORE
 test -s "$output/catalog-facts"
 (cd "$output" && sha256sum runtime.exe compiler.bundle catalog-facts > stage.sha256)
