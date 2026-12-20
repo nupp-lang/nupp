@@ -501,8 +501,19 @@ function M.aColdBundleChecksItsAheadOfTimeEntries()
     local case = guestbuild.declareProgram(fixture)
     local source = guestbuild.guest(case, "normal", sharedcache.directory("kernels"), false, false, nil, true)
     local body = assert(bodiesFor(source, fixture, {twice = true}).twice)
-    local entries = guestaot.compile(source, {body.owner})
+    local unsupported = {owner = body.owner + 1, code = string.char(255), source = body.source, defined = body.defined}
+    local catalog = {functions = {[body.owner + 1] = body, [unsupported.owner + 1] = unsupported}}
+    local entries, refused = guestaot.compile(
+        {aotUnits = source.aotUnits, selected = source.selected, executable = catalog,},
+        {body.owner, unsupported.owner}
+    )
     test.eq(#entries, 1, "the checked body produces a native entry")
+    test.eq(#refused, 1)
+    test.eq(refused[1].owner, unsupported.owner)
+    test.eq(refused[1].source, unsupported.source)
+    test.eq(refused[1].line, unsupported.defined[1])
+    test.eq(refused[1].reason, "unsupported-entry-opcode")
+    test.eq(refused[1].detail, "255")
     local dir, tool = directory(), bridge()
     write(dir .. "/program.bundle", guestBundle(source, shim.build(source, source.selected, SCRATCH), 1))
     local expected = interpretFunction(tool, dir, {{}})[1]

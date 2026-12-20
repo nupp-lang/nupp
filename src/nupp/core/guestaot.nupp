@@ -11,6 +11,14 @@ local runtimegraphs = require("nupp.compiler.pe.runtimegraphs")
 export const VERSION = 3
 export const KEY_WORDS = 8
 
+export type Refusal = {
+    owner: integer,
+    source: string?,
+    line: integer?,
+    reason: string,
+    detail: string?
+}
+
 local OPCODES: {
     string
 } = {
@@ -36,13 +44,26 @@ local OPCODES: {
 }
 
 --- Emits a sorted set of native entries for the requested catalog owners.
---- Unsupported entries and calls the selected runtime cannot bind are
---- omitted so the guest runs those bodies from bytecode.
-export function compile(source: any, requested: {integer}): {any}
+--- Each requested body left to bytecode has a source location and a reason.
+export function compile(source: any, requested: {integer}): ({any}, {Refusal})
     local result: {any} = {}
+    local refusals: {Refusal} = {}
     if #requested == 0 then
-        return result
+        return result, refusals
     end
+
+    local function refuse(body: any, reason: string, detail: string?): nil
+        refusals[
+            #refusals + 1
+        ] = {
+            owner = body.owner,
+            source = body.source,
+            line = body.defined and body.defined[1] or nil,
+            reason = reason,
+            detail = detail,
+        }
+    end
+
     local select = runtimegraphs.open(assert(source.aotUnits))
     local runtime = select(OPCODES)
     local options = {effects = runtime.effects, reread = true, context = {[runtime.context.TEMPLATES.value] = 0}}
@@ -58,7 +79,11 @@ export function compile(source: any, requested: {integer}): {any}
         local body = assert(source.executable.functions[owner + 1], "native entry is outside the catalog")
         assert(body.owner == owner, "native entry owner differs from the catalog")
         local opcode = string.byte(body.code, 1)
-        if opcode ~= nil and runtime.graphs[opcode] ~= nil then
+        if opcode == nil then
+            refuse(body, "empty-entry", nil)
+        elseif runtime.graphs[opcode] == nil then
+            refuse(body, "unsupported-entry-opcode", tostring(opcode))
+        else
             local compiled = graphstage.compile(
                 runtime.graphs,
                 body.code,
@@ -70,6 +95,7 @@ export function compile(source: any, requested: {integer}): {any}
             local linked = true
             for _, call in ipairs(compiled.code.calls) do
                 if source.selected[call.name] == nil then
+                    refuse(body, "missing-runtime-callee", call.name)
                     linked = false
                     break
                 end
@@ -80,7 +106,7 @@ export function compile(source: any, requested: {integer}): {any}
         end
     end
 
-    return result
+    return result, refusals
 end
 
 --- Binds entries to their bytecode addresses and seals the key over the

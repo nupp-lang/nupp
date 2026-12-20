@@ -180,7 +180,24 @@ end
 
 local function bundleBytes(source: any, capacity: integer, owners: {integer}?): string
     assert(capacity == 65536 or capacity == 131072 or capacity == 1048576, "explicit guest scratch capacity")
-    local entries = owners and guestaot.compile(source, owners) or nil
+    local entries: {any}? = nil
+    if owners ~= nil then
+        local compiled, refusals = guestaot.compile(source, owners)
+        entries = compiled
+        for _, refusal in ipairs(refusals) do
+            io.stderr:write(
+                (
+                    "guest AOT fallback for owner %d at %s:%s: %s%s\n"
+                ):format(
+                    refusal.owner,
+                    refusal.source or "<unknown source>",
+                    tostring(refusal.line or "?"),
+                    refusal.reason,
+                    refusal.detail and string.format(" %q", refusal.detail) or ""
+                )
+            )
+        end
+    end
     local output = shim.build(source, source.selected, capacity, nil, entries)
     local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
     if output.aotKey then
