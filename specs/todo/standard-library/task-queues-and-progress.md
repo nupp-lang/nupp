@@ -294,7 +294,7 @@ policies run through its extension boundary, and the docs describe the
 finished queue.
 
 - [ ] `task-progress-delivery` Expose progress and test separate-state transport (**PHASE**)
-  - [ ] `task-progress-inspection` Expose inspectable task and scope state
+  - [x] `task-progress-inspection` Expose inspectable task and scope state
     - Door: one-way: adds public task and scope snapshot fields that applications showing progress read.
     - Task and scope snapshots report the fields in "Task inspection and progress" from existing names, wait descriptions and lifecycle events, and a completed task's final snapshot is kept only through its existing handle.
   - [ ] `task-progress-report-fields` Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics
