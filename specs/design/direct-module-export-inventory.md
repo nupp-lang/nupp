@@ -141,7 +141,6 @@ converting a module.
 - `src/nupp/tools/cli/build.nupp` — remaining.
 - `src/nupp/tools/cli/check.nupp` — remaining.
 - `src/nupp/tools/cli/clean.nupp` — remaining.
-- `src/nupp/tools/cli/compile.nupp` — remaining.
 - `src/nupp/tools/cli/completionscommand.nupp` — remaining.
 - `src/nupp/tools/cli/doc.nupp` — remaining.
 - `src/nupp/tools/cli/duplicates.nupp` — remaining.
@@ -150,7 +149,6 @@ converting a module.
 - `src/nupp/tools/cli/fixpoint.nupp` — remaining.
 - `src/nupp/tools/cli/fmt.nupp` — remaining.
 - `src/nupp/tools/cli/importc.nupp` — remaining.
-- `src/nupp/tools/cli/init.nupp` — remaining.
 - `src/nupp/tools/cli/initcommand.nupp` — remaining.
 - `src/nupp/tools/cli/lints.nupp` — remaining.
 - `src/nupp/tools/cli/lsp.nupp` — remaining.
@@ -160,7 +158,6 @@ converting a module.
 - `src/nupp/tools/cli/run.nupp` — remaining.
 - `src/nupp/tools/cli/task.nupp` — remaining.
 - `src/nupp/tools/cli/test.nupp` — remaining.
-- `src/nupp/tools/cli/watch.nupp` — remaining.
 - `src/nupp/tools/doc/annotationapi.nupp` — remaining.
 - `src/nupp/tools/doc/annotationprose.nupp` — remaining.
 - `src/nupp/tools/doc/assets.nupp` — remaining.

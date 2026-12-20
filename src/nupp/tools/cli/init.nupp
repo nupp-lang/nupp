@@ -18,8 +18,6 @@ const terminal = require("io.cli")
 
 local ansi = require("io.cli")
 
-local cli = {}
-
 local root = require("nupp.tools.cli.root")
 
 local APPLICATION: any? = nil
@@ -130,7 +128,7 @@ local function warnStaleDeclarations(): nil
 end
 
 --- Runs a command line and returns the process exit status.
-function cli.main(argv: {string}): integer
+export function main(argv: {string}): integer
     local name = argv[1]
     -- The flag spelling of a command, rather than a second answer beside it: everything
     -- past this point is the command, so `nupp --version --json` is the JSON the
@@ -210,19 +208,17 @@ function cli.main(argv: {string}): integer
 end
 
 --- Every command's name, for the tests that check the list is complete.
-function cli.names(): {string}
-    local names: {string} = {}
+export function names(): {string}
+    local commands: {string} = {}
     for _, subject in ipairs(root.Root.subcommands()) do
         local commandType: any = subject
-        names[#names + 1] = commandType.cliname()
+        commands[#commands + 1] = commandType.cliname()
     end
 
-    return names
+    return commands
 end
 
 --- Completion text derived from the same public command tree used for dispatch.
-function cli.completion(shell: string): string
+export function completion(shell: string): string
     return application():completion(shell)
 end
-
-export = cli
