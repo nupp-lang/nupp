@@ -246,7 +246,11 @@ function M.cleanupContinuesAfterProviderReleaseFailure()
     assert(released.decoder == 4 and released.source == 4)
 end
 
-function M.aTargetWithoutCompressionDoesNotLoadNativeFormats()
+function M.zstdIsAvailableOnlyOnTargetsWithNativeCompression()
+    local native = state.family("compression")
+    local codec = native("bytes").compress("zstd")
+    assert(codec.name == "zstd" and type(codec.reader) == "function" and type(codec.writer) == "function")
+
     local load = state.instance({["nupp.compression"] = true}, {["nupp.runtime.target"] = {host = "browser"}}, {
         ["nupp.runtime.provider.nativecompression"] = function()
             error("loaded a native provider")
