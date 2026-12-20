@@ -154,7 +154,14 @@ export function main(argv: {string}): integer
             caseName, name = guestbuild.declareProgram(fixture), base .. ".bundle"
         end
         local mode = os.getenv("NUPP_CORE_CATALOG") or ""
-        local bytes = producer.bundle(caseName, SCRATCH, aotOwners(mode:match("^bundled:(.*)$")))
+        local selection = mode:match("^bundled:(.*)$")
+        local profile = selection and selection:match("^@(.+)$") or nil
+        local bytes = producer.bundle(
+            caseName,
+            SCRATCH,
+            not profile and aotOwners(selection) or nil,
+            profile and assert(fs.readFile(profile)) or nil
+        )
         assert(fs.exists(output as string) or fs.mkdir(output as string), "cannot create " .. output)
         local path = fs.join(output, name)
         local written, why = fs.writeFile(path, bytes)

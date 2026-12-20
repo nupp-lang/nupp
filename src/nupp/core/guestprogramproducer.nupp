@@ -10,6 +10,7 @@ local shim = require("nupp.core.guestshim")
 local guestaot = require("nupp.core.guestaot")
 local guestbuild = require("nupp.core.guestbuild")
 local coretarget = require("nupp.compiler.vm.coretarget")
+local corelink = require("nupp.compiler.vm.corelink")
 local auditshim = require("nupp.core.guestauditshim")
 local writer = require("nupp.core.guestartifact")
 local sharedcache = require("nupp.core.sharedcache")
@@ -214,17 +215,31 @@ end
 --- linked and encoded as `selectUnits` does, written without its published
 --- hex. A case that loads binary chunks has none to load beside a bundle, and
 --- is refused.
-export function bundle(caseName: string, capacity: integer, aotOwners: {integer}?): string
-    local aot = aotOwners ~= nil and #aotOwners > 0
+export function bundle(caseName: string, capacity: integer, aotOwners: {integer}?, profile: string?): string
+    local names = profile and guestaot.readProfile(profile) or nil
+    local named = names ~= nil and #names > 0
+    local aot = named or aotOwners ~= nil and #aotOwners > 0
     if os.getenv("NUPP_CORE_CATALOG") == "1" then
         assert(not aot, "ahead-of-time entries require the bundled runtime")
         return catalogBytes(guestbuild.guest(caseName, "normal", nil, false, true), capacity)
     end
     local kernels = sharedcache.directory("kernels")
-    local source = guestbuild.guest(caseName, "normal", kernels, false, false, nil, aot)
+    local source = guestbuild.guest(caseName, "normal", kernels, false, false, nil, aot, named)
     assert(#source.chunks == 0, "a bundle carries no binary chunks: " .. caseName)
+    local requested = aotOwners
+    if named and names ~= nil then
+        local owners = assert(
+            corelink.profileOwners(source.executable),
+            "ahead-of-time profiles require a linked program"
+        )
+        local selected, missing = guestaot.resolveProfile(names, owners)
+        requested = selected
+        for _, name in ipairs(missing) do
+            io.stderr:write("guest AOT profile target is absent: " .. name .. "\n")
+        end
+    end
 
-    return bundleBytes(source, capacity, aotOwners)
+    return bundleBytes(source, capacity, requested)
 end
 
 export function projectBundle(

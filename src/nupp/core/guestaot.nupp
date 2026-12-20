@@ -19,6 +19,46 @@ export type Refusal = {
     detail: string?
 }
 
+--- Reads function labels from a versioned profile. Each line names the
+--- module and the definition key assigned by the piece compiler.
+export function readProfile(text: string): {string}
+    local names: {string} = {}
+    local seen: {[string]: boolean} = {}
+    local first = true
+    for line in text:gmatch("[^\r\n]+") do
+        if first then
+            assert(line == "nupp-aot-profile/1", "invalid ahead-of-time profile header")
+            first = false
+        else
+            assert(line:match("^[%w.]+\t[^\t]+$"), "invalid ahead-of-time profile entry")
+            assert(not seen[line], "duplicate ahead-of-time profile entry " .. line)
+            seen[line] = true
+            names[#names + 1] = line
+        end
+    end
+    assert(not first, "missing ahead-of-time profile header")
+
+    return names
+end
+
+--- A missing label leaves that function unselected. Every matched entry
+--- is still compiled from the current checked program.
+export function resolveProfile(names: {string}, owners: {[string]: integer}): ({integer}, {string})
+    local selected: {integer} = {}
+    local missing: {string} = {}
+    for _, name in ipairs(names) do
+        local id = owners[name]
+        if id == nil then
+            missing[#missing + 1] = name
+        else
+            selected[#selected + 1] = id
+        end
+    end
+    table.sort(selected)
+
+    return selected, missing
+end
+
 local OPCODES: {
     string
 } = {
