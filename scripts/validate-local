@@ -96,19 +96,20 @@ git diff --check "$base" "$candidate"
 for check in required-ci merge-suite-timings trunk-compiler-keys restore-pr-compiler restore-queue-artifact lens-gate; do
     script=".github/scripts/test-$check"
     found=false
-    for interpreter in sh lua py; do
+    for interpreter in sh lua mjs py; do
         [[ -f $script.$interpreter ]] || continue
         found=true
         case "$interpreter" in
             sh) bash "$script.sh" ;;
             lua) luajit "$script.lua" ;;
+            mjs) node --test "$script.mjs" ;;
             py) python3 "$script.py" ;;
         esac
     done
     $found || unavailable "missing $script"
 done
-if [[ -f .github/scripts/test-validate-local.py ]]; then
-    python3 -B .github/scripts/test-validate-local.py
+if [[ -f .github/scripts/test-validate-local.mjs ]]; then
+    node --test .github/scripts/test-validate-local.mjs
 fi
 luajit .github/scripts/validate-ci-coverage.lua
 scripts/author-checks "$base"
