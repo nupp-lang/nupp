@@ -42,6 +42,32 @@ local background = require("nupp.compiler.pe.background")
 local tierup = require("nupp.compiler.pe.tierup")
 local M = {}
 
+function M.theGuestPrefixUsesTheMeasuredCallExtent()
+    local link = require("nupp.core.link")
+    local arm = require("nupp.compiler.s0.arm64")
+    local root = {
+        frameBytes = 16,
+        words = {0},
+        fixupWord = {1},
+        fixupKind = {selector.BL26},
+        fixupName = {"callee"},
+        fixupAddend = {0},
+    }
+    local callee = {frameBytes = 32, words = {42}, fixupWord = {}, fixupKind = {}, fixupName = {}, fixupAddend = {},}
+    local functions = {callee = callee}
+    local ok, err = pcall(link.prepareTrusted, {root}, functions, 47)
+    test(not ok and tostring(err):find("core link call-chain spill extent", 1, true), "reject before emitting")
+    local extent, finish = link.prepareTrusted({root}, functions, 48)
+    test.eq(extent, 48)
+    local linked = finish({99, extent})
+    test.eq(linked.words[2], linked.callBytes)
+    test.eq(linked.offsets[1], 8)
+    test.eq(linked.named.callee, 12)
+    test.eq(linked.words[3], arm.bl(4))
+    test.eq(linked.words[4], 42)
+    test.eq(root.words[1], 0)
+end
+
 local LINUX_X64, WINDOWS_X64, DARWIN_X64 = "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "x86_64-apple-darwin"
 local MEASURE = os.getenv("NUPP_PE_MEASURE") == "1"
 local REPORT = paths.root .. "/build/pe-tierup-measure.md"
