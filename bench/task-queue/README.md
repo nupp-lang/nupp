@@ -109,3 +109,13 @@ exists beside the uninstrumented sample.
 The probe counts accepted request frames and published reply frames, including
 requests that were copied before the worker was canceled. The wakeup count
 describes notifications separately. Use the uninstrumented run for timing.
+
+The separate byte-counter run used the same macOS ARM64 executable bundle and
+bridge digest `46436b200e5d70596782a362d92fcbfc57e7536c1bb46b71fb3ea903289ce152`.
+
+| Scenario | Request bytes in each mode | Reply bytes, park | Reply bytes, poll | Reply bytes, compute |
+| --- | ---: | ---: | ---: | ---: |
+| Mixed | 4,171 | 10,908 | 10,896 | 10,919 |
+| Tenant | 4,171 | 10,896 | 10,909 | 10,904 |
+| Scopes | 4,231 | 10,905 | 10,905 | 10,909 |
+| Cancel | 4,151 | 10,627 | 10,589 | 10,610 |
