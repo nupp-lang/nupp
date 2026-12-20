@@ -268,4 +268,5 @@ function Task.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Task}
+@allow("private-export-type")
+export const commandType = Task

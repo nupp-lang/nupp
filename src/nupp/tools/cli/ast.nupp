@@ -157,4 +157,5 @@ function Ast.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Ast}
+@allow("private-export-type")
+export const commandType = Ast
