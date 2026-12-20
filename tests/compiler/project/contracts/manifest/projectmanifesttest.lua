@@ -622,7 +622,7 @@ function M.retiredManifestKeysFailAsUnknownKeys()
     )
     reject(
         'return {include = {"src"}, dependencies = {native = {kind = "rust"}}}\n',
-        'kind must be "c", "luarocks", or "types"'
+        'kind must be "c", "luarocks", "types", or "project"'
     )
     reject(
         'return {include = {"src"}, build = {targets = {site = {kind = "docs", sources = {"src"}, all = true}}}}\n',
