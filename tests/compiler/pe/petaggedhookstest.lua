@@ -1,8 +1,7 @@
 -- The tagged profile's guarded operations and library loops through the
--- partial evaluator: every function of the core guest fixture lowers a
--- construct through the profile's `loop` or `when` (table.sort's and
--- string.gsub's calls, a numeric loop's zero-step refusal, an exact integer
--- chain's fallback), and the evaluator builds each one into the tagged
+-- partial evaluator. The fixture covers table.sort's loop, calls through
+-- the pattern library, a numeric loop's zero-step refusal, an exact integer
+-- chain's fallback, and the evaluator builds each one into the tagged
 -- guest graph. The core runs the fixture (tests/core/guests/run.lua, case
 -- peTaggedHooks).
 local test = require("assert")
@@ -26,15 +25,12 @@ local M = {}
 local NAME = "nupp.core.catalogpetaggedhooks"
 local PATH = paths.tests .. "/core/catalog-pe-tagged-hooks.nupp"
 
-local function checked()
-    local file = assert(io.open(PATH, "rb"))
-    local text = file:read("a")
-    file:close()
-    local parsed = parser.parse(text, PATH)
+local function checked(name, path, text)
+    local parsed = parser.parse(text, path)
     test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
-    local diagnostics = checker.check(parsed, PATH, env, {
-        moduleName = NAME,
+    local diagnostics = checker.check(parsed, path, env, {
+        moduleName = name,
         strict = false,
         lints = {["unused-binding"] = "off"}
     })
@@ -42,13 +38,25 @@ local function checked()
         assert(diagnostic.severity ~= "error", tostring(diagnostic.line) .. ": " .. diagnostic.msg)
     end
 
-    return {name = NAME, path = PATH, parsed = parsed, diagnostics = diagnostics}
+    return {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
 end
 
-local input = checked()
+local file = assert(io.open(PATH, "rb"))
+local input = checked(NAME, PATH, file:read("a"))
+file:close()
+-- The program resolves gsub through the library table. Only the module
+-- binding is needed to build its callers. The guest runs the real library.
+local library = checked(
+    "nupp.runtime.libraryvalues",
+    "=libraryvalues.nupp",
+    [[
+module nupp.runtime.libraryvalues
+export const functions: {[string]: any} = {}
+]]
+)
 local refused = {}
 local core = coreform.desugar(input.parsed.root, PATH, refused)
-local built = program.compile(recordfactory.describe({input}, NAME), route.profile())
+local built = program.compile(recordfactory.describe({library, input}, NAME), route.profile())
 
 -- How many of graph `g`'s blocks a later block jumps back to.
 local function backEdges(g)
@@ -87,18 +95,19 @@ function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
     semantic.semantic(contracts.normalize(built, 8))
 end
 
--- A library loop goes round once for each step: its step a library call in
--- the header, its body the comparator's or replacement's call.
+-- Sort still builds a comparator loop. Substitution calls the pattern
+-- library once, passing a closure for the function replacements.
 function M.libraryLoopsGoRound()
     local graphs = graphops.named(built, NAME)
-    for _, name in ipairs({"descending", "upper", "renamed", "digits"}) do
-        test.eq(backEdges(graphs[name]), 1, name .. " back edges")
+    test.eq(backEdges(graphs.descending), 1, "sort back edge")
+    for _, name in ipairs({"upper", "renamed", "digits"}) do
+        test.eq(backEdges(graphs[name]), 0, name .. " delegates the loop to the matcher")
     end
-    graphops.hold(graphs, {"LibCall", "GetIdx", "SetIdx", "invoke"}, {
-        descending = "3 6 4 1",
-        upper = "3 2 1 1",
-        renamed = "3 6 1 0",
-        digits = "3 2 1 1"
+    graphops.hold(graphs, {"LibCall", "GetIdx", "SetIdx", "invoke", "Closure"}, {
+        descending = "3 6 4 1 1",
+        upper = "0 2 0 1 1",
+        renamed = "0 2 0 1 0",
+        digits = "0 2 0 1 1"
     })
 end
 

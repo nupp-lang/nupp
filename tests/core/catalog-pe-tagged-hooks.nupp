@@ -2,7 +2,7 @@ module nupp.core.catalogpetaggedhooks
 
 -- The tagged profile's guarded operations and library loops, built by the
 -- partial evaluator (petaggedhookstest): table.sort's comparator calls and
--- string.gsub's replacement calls, each a loop the profile builds, a
+-- string.gsub's replacement calls through the pattern library, a
 -- numeric loop whose step is unknown until it runs, refused when it is
 -- zero, and an exact integer chain with its fallback. The initializer,
 -- lowered as any other, checks each answer.
