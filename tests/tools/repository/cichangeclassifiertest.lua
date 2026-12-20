@@ -411,6 +411,7 @@ function M.prebuiltGpuProviderSelectsBothAdapters()
         "scripts/wgpu-native.pins.json",
         "src/nupp/runtime/provider/wgpu.nupp",
         "src/nupp/runtime/provider/wgpumemory.nupp",
+        "src/nupp/runtime/provider/wgpurender.nupp",
         "src/nupp/runtime/provider/gpudevice.nupp",
         "src/nupp/runtime/provider/gpucosts.nupp",
         "tests/stdlib/io/gpu/gpudevicetest.lua",
@@ -882,7 +883,7 @@ end
 function M.theValidatorRefusesABoundaryWithoutTheJobsItNeeds()
     local validator = dofile(".github/scripts/validate-ci-coverage.lua")
     local ci = classifier()
-    local claimed = {["windows-integration"] = "integration-windows", fixpoint = "fixpoint"}
+    local claimed = {["windows-integration"] = "integration-windows-arm64", fixpoint = "fixpoint"}
     local path = "src/nupp/compiler/check/callexpr.nupp"
     test.eq(
         #validator.boundaryProblems(
@@ -1219,18 +1220,19 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
 
     -- The subset is the legs marked for it, and the queue's run stays whole.
     local composer = dofile(".github/scripts/compose-integration-matrix.lua")
-    local windows
+    local platforms = {}
     for _, platform in ipairs(composer.platforms) do
-        if platform.key == "windows" then
-            windows = platform
-        end
+        platforms[platform.key] = platform
     end
+    local windows = platforms["windows-arm64"]
+    test(not platforms.windows, "the Windows matrix has no x64 entry")
     local full = composer.compose(windows, false, false)
     local subset = composer.compose(windows, false, false, true)
     local titles = {}
     test(#subset < #full + 1 and #subset > 0)
     for _, entry in ipairs(subset) do
-        titles[entry.name:gsub("^Windows x64 / ", ""):gsub(" %d+/%d+$", "")] = true
+        test.eq(entry.target, "aarch64-pc-windows-gnullvm")
+        titles[entry.name:gsub("^Windows ARM64 / ", ""):gsub(" %d+/%d+$", "")] = true
     end
     for _, title in ipairs({
         "native gates",
@@ -1243,6 +1245,7 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
         test(titles[title], "the subset runs " .. title)
     end
     for _, entry in ipairs(full) do
+        test.eq(entry.target, "aarch64-pc-windows-gnullvm")
         test(not entry.select:find("processtest", 1, true), "the queue's run has no pull-request-only leg")
     end
     for _, entry in ipairs(subset) do

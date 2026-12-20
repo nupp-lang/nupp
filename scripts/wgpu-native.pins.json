@@ -56,6 +56,17 @@
         "include/webgpu/wgpu.h": "873faa1c1b63d48e4d866000fc51a163e85d0f7c6c01425c687d3f12d073ff74",
         "wgpu-native-meta/wgpu-native-git-tag": "390263a8ff03ba3577a2d161b36b5bceb3efa9b668b9dd8aa225aa308aefd03a"
       }
+    },
+    "aarch64-pc-windows-msvc": {
+      "asset": "wgpu-windows-aarch64-msvc-release.zip",
+      "sha256": "4a876421a8c1e5fe72f849b3722214280fe485cb1c56f77f8b0c82414be5b29f",
+      "library": "lib/wgpu_native.dll",
+      "files": {
+        "lib/wgpu_native.dll": "511b4494a0104c6cba25d7974b9bd31879169377dd68c732a885153952071330",
+        "include/webgpu/webgpu.h": "2516cf5a7bec4385bf76ecc550d45015c1e3df77962211f3cef3f57507b2f2c8",
+        "include/webgpu/wgpu.h": "873faa1c1b63d48e4d866000fc51a163e85d0f7c6c01425c687d3f12d073ff74",
+        "wgpu-native-meta/wgpu-native-git-tag": "390263a8ff03ba3577a2d161b36b5bceb3efa9b668b9dd8aa225aa308aefd03a"
+      }
     }
   },
   "notices": {

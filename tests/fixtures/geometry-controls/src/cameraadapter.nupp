@@ -1,0 +1,54 @@
+const fixture = require("camera")
+const adapter = require("math.geometry.camera")
+const {Mat4, Quat, Vec3} = require("math.geometry.f64")
+
+const CAMERA_TOLERANCE = 1e-12
+
+local function matchesFixture(existing: fixture.Camera, width: number, height: number): nil
+    fixture.writeMatrices(existing, width, height)
+    local forward = Mat4()
+    local inverse = Mat4()
+    const position = Vec3(existing.x, existing.y, existing.z)
+    const orientation = Quat(existing.rotationX, existing.rotationY, existing.rotationZ, existing.rotationW)
+    assert(
+        adapter.tryMatricesInto(
+            forward,
+            inverse,
+            position,
+            orientation,
+            existing.verticalFov,
+            width / height,
+            existing.near,
+            existing.far
+        )
+    )
+    for entry = 0, 15 do
+        const clip = existing.matrix[entry] as number
+        const world = existing.inverseMatrix[entry] as number
+        assert(math.abs(forward.m[entry] - clip) <= CAMERA_TOLERANCE * math.max(1, math.abs(clip)))
+        assert(math.abs(inverse.m[entry] - world) <= CAMERA_TOLERANCE * math.max(1, math.abs(world)))
+    end
+end
+
+local function rejectsInvalidInputs(): nil
+    local forward, inverse = Mat4(), Mat4()
+    for entry = 0, 15 do
+        forward.m[entry], inverse.m[entry] = entry + 1, -(entry + 1)
+    end
+    assert(not adapter.tryMatricesInto(forward, inverse, Vec3(), Quat(0, 0, 0, 0), math.pi / 2, 1, 1, 10))
+    assert(not adapter.tryMatricesInto(forward, inverse, Vec3(), Quat.identity(), math.pi / 2, 0, 1, 10))
+    assert(not adapter.tryMatricesInto(forward, inverse, Vec3(math.huge, 0, 0), Quat.identity(), math.pi / 2, 1, 1, 10))
+    for entry = 0, 15 do
+        assert(forward.m[entry] == entry + 1 and inverse.m[entry] == -(entry + 1))
+    end
+end
+
+local a = fixture.newCamera(0, 2, 6, math.pi / 3, 0.1, 1000)
+const halfTurn = math.pi / 24
+a.rotationY, a.rotationW = math.sin(halfTurn), math.cos(halfTurn)
+matchesFixture(a, 1280, 720)
+
+local b = fixture.newCamera(-3, 1.5, 4, 75 * (math.pi / 180), 0.5, 200)
+b.rotationX, b.rotationY, b.rotationZ, b.rotationW = 0.1, 0.7, -0.2, 0.6
+matchesFixture(b, 800, 600)
+rejectsInvalidInputs()

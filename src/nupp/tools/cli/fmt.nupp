@@ -78,7 +78,11 @@ local function run(options: any): integer
     local diagnosticMod = require("nupp.compiler.diagnostics")
     local reportMod = require("nupp.tools.cli.report")
     local asJson = values.format == "json"
-    local env = envMod.new(".")
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
+    if directory == nil then
+        return usageError(tostring(rootProblem))
+    end
+    local env = envMod.new(directory)
     -- The manifest's default, unless --no-method-parens overrides it for this run;
     -- there is no flag to force it back on over a manifest that turned it off, the same
     -- one-way shape as --no-color over --color.
@@ -290,6 +294,10 @@ end
 @cli("fmt")
 @derive(cliModule.command)
 local record Fmt
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
     --- Rewrite files in place instead of writing to stdout.
     @cli(short = "w")
     write: boolean = false
@@ -324,4 +332,5 @@ function Fmt.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Fmt}
+@allow("private-export-type")
+export const commandType = Fmt

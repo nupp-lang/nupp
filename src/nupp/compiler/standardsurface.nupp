@@ -184,6 +184,8 @@ local MODULES: {[string]: {
     ["nupp.tasks"] = {kind = "common"},
     ["nupp.time"] = facility("host", "runtime.time"),
     ["nupp.workers"] = facility("host", "runtime.workers"),
+    ["nupp.workers.inspection"] = {kind = "common"},
+    ["nupp.workers.progress"] = {kind = "common"},
     ["nupp.workers.internal.support"] = {kind = "common"},
     ["nupp.workers.internal.channeltypes"] = {kind = "common"},
     ["nupp.workers.internal.valuecodec"] = {kind = "common"},

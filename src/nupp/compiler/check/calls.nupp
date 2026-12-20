@@ -384,6 +384,7 @@ local function probeArm(ft: T.Func, argPack: T.Pack, cdefCall: boolean?, control
     if #(ft.typeParams or {}) > 0
         or #(ft.packParams or {}) > 0
         or #(ft.constParams or {}) > 0
+        or ft.equalities ~= nil
         or (ft.paramPack.tail and ft.paramPack.tail.kind == "computed")
         or (ft.retPack.tail and ft.retPack.tail.kind == "computed")
     then
@@ -771,7 +772,7 @@ export function install(c: state.Checker): Ops
                 return c.fieldType(found.type, name)
             end
             local associated = require("nupp.compiler.types.associated")
-            local bound = associated.lookup((t as T.Projection).of, (t as T.Projection).name).bound
+            local bound = associated.effectiveBound(t as T.Projection)
             if not bound then
                 return nil
             end
@@ -855,7 +856,7 @@ export function install(c: state.Checker): Ops
                 return c.fieldWriteType(found.type, name)
             end
             local associated = require("nupp.compiler.types.associated")
-            local bound = associated.lookup((t as T.Projection).of, (t as T.Projection).name).bound
+            local bound = associated.effectiveBound(t as T.Projection)
             if not bound then
                 return nil
             end
@@ -1481,6 +1482,10 @@ export function install(c: state.Checker): Ops
                 end
             end
             ops.validateTypeBounds(ft.typeParams, ft.typeBounds, map, site)
+            const failure = generics.typeEqualityFailure(ft.equalities, map, c.reductionControl)
+            if failure ~= nil then
+                c.diag("NUPP2151", site, failure, nil, callDetails(site))
+            end
             local p2, r2, erasedProjections = substituteSignature(params, rets, map, c.reductionControl)
             params, rets = p2, r2
             paramPack, retPack = substPack(paramPack, map), substPack(retPack, map)
@@ -2863,6 +2868,10 @@ export function install(c: state.Checker): Ops
                 end
             end
             ops.validateTypeBounds(calleeT.typeParams, calleeT.typeBounds, map, node)
+            const failure = generics.typeEqualityFailure(calleeT.equalities, map, c.reductionControl)
+            if failure ~= nil then
+                c.diag("NUPP2151", node, failure, nil, callDetails(node))
+            end
             local _, _, erasedProjections = substituteSignature(params, rets, map, c.reductionControl)
             -- The packs are authoritative: materialized once, evaluated once, and the
             -- scalar views derived from what came back. Deriving first and evaluating

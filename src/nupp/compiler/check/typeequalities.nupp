@@ -1,0 +1,72 @@
+@!internal
+module nupp.compiler.check.typeequalities
+
+local {type Checker} = require("nupp.compiler.check.state")
+local {type FunctionEqualities} = require("nupp.compiler.syntax.cst")
+local T = require("nupp.compiler.types")
+local associated = require("nupp.compiler.types.associated")
+local equalities = require("nupp.compiler.types.equalities")
+local generics = require("nupp.compiler.types.generics")
+local relations = require("nupp.compiler.types.relations")
+
+local function isParameterProjection(term: T.Type): boolean
+    return term.tag == "projection" and term.of.tag == "typevar"
+end
+
+--- Resolves a clause in the scope of its function's generic parameters.
+export function resolve(c: Checker, clause: FunctionEqualities?): ({T.TypeEquality}?, equalities.Groups?)
+    if clause == nil then
+        return nil, nil
+    end
+    const terms: {T.TypeEquality} = {}
+    for index, written in ipairs(clause.equalities) do
+        const left = c.resolveType(written.left)
+        const right = generics.normalize(c.resolveType(written.right)).type
+        if not isParameterProjection(left) then
+            c.diag(
+                "NUPP2150",
+                written.left or written,
+                "an equality constraint must start with a type parameter projection"
+            )
+            return nil, nil
+        end
+        if not isParameterProjection(right) and (right == T.any or T.hasTypevar(right) or T.hasProjection(right)) then
+            c.diag(
+                "NUPP2150",
+                written.right or written,
+                "an equality constraint must end with a projection or a concrete type"
+            )
+            return nil, nil
+        end
+        terms[index] = {left = left, right = right}
+    end
+    const groups, conflict = equalities.extend(equalities.current(), terms)
+    if conflict ~= nil then
+        c.diag(
+            "NUPP2150",
+            clause.equalities[conflict],
+            "these projection equalities require distinct concrete types to match"
+        )
+        return nil, nil
+    end
+    for index, term in ipairs(terms) do
+        for _, operand in ipairs({term.left, term.right}) do
+            const answer = equalities.representative(groups, operand)
+            if operand.tag == "projection" and answer.tag ~= "projection" then
+                const bound = associated.lookup(operand.of, operand.name).bound
+                if bound ~= nil and not relations.isA(answer, bound) then
+                    c.diag(
+                        "NUPP2150",
+                        clause.equalities[index],
+                        (
+                            "%s cannot equal %s because it is bounded by %s"
+                        ):format(T.tostring(operand), T.tostring(answer), T.tostring(bound))
+                    )
+                    return nil, nil
+                end
+            end
+        end
+    end
+
+    return terms, groups
+end

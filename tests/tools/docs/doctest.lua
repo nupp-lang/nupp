@@ -3507,6 +3507,7 @@ function M.coroutineWorkerDocsRetainScopesAndTaskResultPacks()
         task[member.name] = member
     end
     assert(task.await and task.isdone and task.status and task.cancel, "task methods come from the actual type builder")
+    assert(task.inspect and task.inspect.type:find("TaskSnapshot", 1, true), "inspect returns the bound snapshot type")
     assert(task.await.type:find("unpackof types.results(F)", 1, true), task.await.type)
     assert(task.status.type:find('"cancelled"', 1, true), task.status.type)
     assert(items.Worker, "the sendable worker body type belongs to coroutine")

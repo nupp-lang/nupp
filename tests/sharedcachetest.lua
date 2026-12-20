@@ -27,7 +27,13 @@ function M.test_a_selection_answers_only_for_the_runtime_it_was_derived_for()
     os.remove(home)
     assert(fs.mkdir(home))
     local parts = {"case", "mode", "0", "units"}
-    local selection = {programs = {{codeHex = "00"}}, name = "case"}
+    local bytes = "\0\255\n\r\128\0"
+    local selection = {
+        programs = {{code = bytes, constants = {{kind = "string", value = bytes}}}},
+        data = bytes,
+        chunks = {{name = "chunk", bytes = bytes}},
+        name = "case"
+    }
     withVariables(
         {NUPP_CACHE_HOME = home, NUPP_CORE_SELF_BUILD_TARGET = false, NUPP_CORE_RUNTIME_FACTS = false},
         function()
@@ -35,7 +41,10 @@ function M.test_a_selection_answers_only_for_the_runtime_it_was_derived_for()
                 test.suite.skip("needs a compiler that can name itself")
             end
             local kept, extra = selectioncache.lookup(paths.root, parts)
-            test.eq(kept.programs[1].codeHex, "00")
+            test.eq(kept.programs[1].code, bytes)
+            test.eq(kept.programs[1].constants[1].value, bytes)
+            test.eq(kept.data, bytes)
+            test.eq(kept.chunks[1].bytes, bytes)
             test.eq(extra.version, 8)
             withVariables({NUPP_CORE_SELF_BUILD_TARGET = "1"}, function()
                 test.eq(selectioncache.lookup(paths.root, parts), nil, "another runtime's dispatch misses")
@@ -43,10 +52,10 @@ function M.test_a_selection_answers_only_for_the_runtime_it_was_derived_for()
             -- A runtime named only by where it is, as an installed one is.
             withVariables({NUPP_CORE_RUNTIME = home .. "/runtime"}, function()
                 test.eq(selectioncache.lookup(paths.root, parts), nil, "a runtime without facts misses")
-                assert(selectioncache.keep(paths.root, parts, {programs = {{codeHex = "01"}}}, {version = 9}))
-                test.eq(selectioncache.lookup(paths.root, parts).programs[1].codeHex, "01")
+                assert(selectioncache.keep(paths.root, parts, {programs = {{code = "\1"}}}, {version = 9}))
+                test.eq(selectioncache.lookup(paths.root, parts).programs[1].code, "\1")
             end)
-            test.eq(selectioncache.lookup(paths.root, parts).programs[1].codeHex, "00", "each has its own")
+            test.eq(selectioncache.lookup(paths.root, parts).programs[1].code, bytes, "each has its own")
         end
     )
     os.remove(home, true)
@@ -59,7 +68,7 @@ function M.test_a_selection_answers_only_for_the_libraries_it_was_made_with()
     assert(fs.mkdir(home))
     local parts = {"case", "mode", "0", "units"}
     withVariables({NUPP_CACHE_HOME = home, NUPP_ZLIB_LIBRARY = "/one/libz.dylib"}, function()
-        if not selectioncache.keep(paths.root, parts, {programs = {{codeHex = "00"}}}, {version = 8}) then
+        if not selectioncache.keep(paths.root, parts, {programs = {{code = "\0"}}}, {version = 8}) then
             test.suite.skip("needs a compiler that can name itself")
         end
         withVariables({NUPP_ZLIB_LIBRARY = "/two/libz.dylib"}, function()
@@ -71,7 +80,7 @@ function M.test_a_selection_answers_only_for_the_libraries_it_was_made_with()
         withVariables({NUPP_TOOLCHAIN_DIR = home}, function()
             test.eq(selectioncache.lookup(paths.root, parts), nil, "libraries built elsewhere miss")
         end)
-        test.eq(selectioncache.lookup(paths.root, parts).programs[1].codeHex, "00")
+        test.eq(selectioncache.lookup(paths.root, parts).programs[1].code, "\0")
     end)
     os.remove(home, true)
 end

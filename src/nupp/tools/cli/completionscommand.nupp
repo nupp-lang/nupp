@@ -25,4 +25,5 @@ local record Completions
     end
 end
 
-export = {commandType = Completions}
+@allow("private-export-type")
+export const commandType = Completions

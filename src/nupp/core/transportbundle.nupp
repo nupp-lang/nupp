@@ -17,6 +17,24 @@ local function transportWord(value: integer): string
     return table.concat(bytes)
 end
 
+-- A linked ARM64 guest repeats the same instructions across handlers.
+-- Keep each four-byte encoding for this image only. Encoding one word
+-- at a time also keeps string.char below the VM argument limit.
+export function wordBytes(words: {integer}): string
+    local encodings: {[integer]: string} = {}
+    local parts: {string} = {}
+    for index, word in ipairs(words) do
+        local bytes = encodings[word]
+        if bytes == nil then
+            bytes = string.char(word & 255, (word >> 8) & 255, (word >> 16) & 255, (word >> 24) & 255)
+            encodings[word] = bytes
+        end
+        parts[index] = bytes
+    end
+
+    return table.concat(parts)
+end
+
 -- The transport's code region holds one metadata word for a checked catalog.
 -- Zero means no worker initializer, otherwise it is a one-based ordinal.
 export function catalog(data: string, scratch: integer, outputs: integer, worker: integer): string

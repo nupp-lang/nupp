@@ -22,7 +22,7 @@ const terminal = require("io.cli")
 local json = require("serde.json")
 
 local buildProcess = require("nupp.compiler.process")
-local files = require("io.internal.files")
+local fs = require("nupp.compiler.fs")
 local process = require("nupp.runtime.standardio")
 local random = require("math.internal.random")
 local statistics = require("nupp.bench.internal.statistics")
@@ -157,7 +157,7 @@ end
 --- case that failed to report and the wrong one for a file that was never a case.
 local function discover(): {string}
     local found: {string} = {}
-    for _, path in ipairs(files.glob("bench/*.bench.nupp") or {}) do
+    for _, path in ipairs(os.glob("bench/*.bench.nupp") or {}) do
         found[#found + 1] = path:tostring()
     end
     table.sort(found)
@@ -229,7 +229,16 @@ local EXECUTABLE_VARIABLE = "NUPP_BENCH_EXECUTABLE"
 --- inheriting them would run this side's image and sources, and the comparison would
 --- measure one compiler twice. Blanked for that side; its launcher derives its own,
 --- and the compiler reads an empty value as unset.
-local LAUNCHER_PINS = {"NUPP_VM_CLI_IMAGE", "NUPP_VM_BINARY", "NUPP_VM_CLI_ENTRY", "NUPP_COMPILER_ROOT",}
+local LAUNCHER_PINS = {
+    "NUPP_COMPILER_ROOT",
+    "NUPP_CORE_RUNTIME",
+    "NUPP_CORE_COMPILER",
+    "NUPP_CORE_CHUNK_CACHE",
+    "NUPP_RUNTIME",
+    "NUPP_VM_CLI_IMAGE",
+    "NUPP_VM_BINARY",
+    "NUPP_VM_CLI_ENTRY",
+}
 
 local function childEnvironment(executable: string, foreign: boolean): {[string]: string}
     local env: {[string]: string} = {}
@@ -241,6 +250,12 @@ local function childEnvironment(executable: string, foreign: boolean): {[string]
     end
 
     return env
+end
+
+local function sameLauncher(left: string, right: string): boolean
+    left, right = fs.fromShell(left), fs.fromShell(right)
+
+    return fs.basename(left) == fs.basename(right) and fs.canonical(fs.dirname(left)) == fs.canonical(fs.dirname(right))
 end
 
 --- How a child's peak resident set is read, per platform.
@@ -273,7 +288,7 @@ local function rssWrapper(): any?
         return nil
     end
     local wrapper = RSS_WRAPPERS[tostring(system.platform)]
-    if wrapper == nil or not files.exists(wrapper.prefix[1]) then
+    if wrapper == nil or not os.exists(wrapper.prefix[1]) then
         return nil
     end
 
@@ -323,7 +338,8 @@ local function nuppRun(
     timeoutMs: integer,
     gpuCostsOut: string?,
     env: {[string]: string}?,
-    measureRss: boolean?
+    measureRss: boolean?,
+    inheritCompiler: boolean?
 ): (boolean, string?, integer?)
     local args = {executable, "run"}
     if gpuCostsOut ~= nil then
@@ -334,7 +350,7 @@ local function nuppRun(
     for _, entry in ipairs(extra) do
         args[#args + 1] = entry
     end
-    local childArgs = buildProcess.isolatedArguments(args)
+    local childArgs = buildProcess.isolatedArguments(args, inheritCompiler)
     local wrapper = measureRss and rssWrapper() or nil
     if wrapper ~= nil then
         local wrapped: {string} = {}
@@ -475,7 +491,7 @@ local function listingKey(): string?
     local parts: {string} = {fingerprint.toolFingerprint(digest)}
     local sources: {string} = {}
     for _, pattern in ipairs({"bench/**/*.nupp", "bench/**/*.lua", "bench/*.nupp", "bench/*.lua"}) do
-        for _, path in ipairs(files.glob(pattern) or {}) do
+        for _, path in ipairs(os.glob(pattern) or {}) do
             sources[#sources + 1] = path:tostring()
         end
     end
@@ -528,7 +544,7 @@ local function rememberListings(key: string?, listings: {[string]: any}): nil
         return
     end
     pcall(function(): nil
-        files.mkdir("build")
+        os.mkdir("build")
         writeFile(CASES_CACHE, json.encodevalue({key = key, files = listings}))
     end)
 end
@@ -569,7 +585,7 @@ local function casesFor(
     if #wanted == 0 then
         return answers, problems
     end
-    files.mkdir(CASES_DIR)
+    os.mkdir(CASES_DIR)
 
     local function accept(path: string, listing: string, output: string, code: integer, timedOut: boolean): nil
         if output ~= "" then
@@ -723,7 +739,7 @@ local function runCase(
     n: integer?,
     timeoutMs: integer,
     gpuCostsOut: string?,
-    env: {[string]: string}?
+    foreign: boolean
 ): (any?, string?)
     os.remove(RECORD_OUT)
     local extra = {"--case", name, "--out", RECORD_OUT, "--quiet"}
@@ -731,7 +747,16 @@ local function runCase(
         extra[#extra + 1] = "--n"
         extra[#extra + 1] = tostring(n)
     end
-    local ok, runProblem, maxRss = nuppRun(executable, path, extra, timeoutMs, gpuCostsOut, env, true)
+    local ok, runProblem, maxRss = nuppRun(
+        executable,
+        path,
+        extra,
+        timeoutMs,
+        gpuCostsOut,
+        childEnvironment(executable, foreign),
+        true,
+        not foreign
+    )
     local text = readFile(RECORD_OUT)
     if not text then
         return nil, path .. " / " .. name .. ": " .. (runProblem or "wrote no record")
@@ -1172,7 +1197,7 @@ local function machineKey(): string?
         built[#built + 1] = letters:sub(pick, pick)
     end
     local key = table.concat(built)
-    files.mkdir(directory)
+    os.mkdir(directory)
     if not writeFile(path, key .. "\n") then
         -- Without somewhere to keep it there is no stable identity, and inventing a
         -- fresh one every run would make every comparison look cross-machine. Saying
@@ -1379,6 +1404,7 @@ export function run(options: Options): integer
     local forks = pilot and PILOT_FORKS or (options.forks or 1)
     local margin = options.margin
     local against = options.against
+    local foreign = against ~= nil and not sameLauncher(against, executable)
     if timeoutMs < 1 or timeoutMs ~= math.floor(timeoutMs) then
         io.stderr:write("nupp: timeout must be a positive whole number of milliseconds\n")
 
@@ -1418,7 +1444,7 @@ export function run(options: Options): integer
                 if asJson then
                     problems[
                         #problems + 1
-                    ] = problem(files.exists(path) and "NUPP0004" or "NUPP0001", path .. ": " .. listingProblem, path)
+                    ] = problem(os.exists(path) and "NUPP0004" or "NUPP0001", path .. ": " .. listingProblem, path)
                 else
                     io.stderr:write("nupp: " .. path .. ": " .. listingProblem .. "\n")
                 end
@@ -1500,9 +1526,8 @@ export function run(options: Options): integer
         if options.gpuCostsDir == "" then
             return refuse("NUPP0001", "--gpu-costs needs an output directory")
         end
-        local uuid = require("nupp.util.internal.uuid")
-        gpuCostsDirectory = options.gpuCostsDir .. "/" .. uuid.uuid4()
-        local made, madeProblem = files.mkdir(gpuCostsDirectory)
+        gpuCostsDirectory = options.gpuCostsDir .. "/" .. os.uuid(4)
+        local made, madeProblem = os.mkdir(gpuCostsDirectory)
         if not made then
             return refuse("NUPP0001", "cannot create GPU cost directory: " .. tostring(madeProblem), gpuCostsDirectory)
         end
@@ -1572,7 +1597,7 @@ export function run(options: Options): integer
                     entry.iterations,
                     timeoutMs,
                     gpuCostStem ~= nil and gpuCostStem .. "-candidate.jsonl" or nil,
-                    childEnvironment(executable, false)
+                    false
                 )
                 local wallSec = (os.monotonic() - started) / 1000.0
                 if failure then
@@ -1617,7 +1642,7 @@ export function run(options: Options): integer
                     entry.iterations,
                     timeoutMs,
                     gpuCostStem ~= nil and gpuCostStem .. "-against.jsonl" or nil,
-                    childEnvironment(against as string, true)
+                    foreign
                 )
                 if otherFailure then
                     executionFailures[#executionFailures + 1] = "against: " .. otherFailure

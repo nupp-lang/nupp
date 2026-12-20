@@ -286,6 +286,218 @@ cdef struct WGPUQuerySetDescriptor
     count: uint32
 end
 
+cdef struct WGPUExtent3D
+    width: uint32
+    height: uint32
+    depthOrArrayLayers: uint32
+end
+
+cdef struct WGPUOrigin3D
+    x: uint32
+    y: uint32
+    z: uint32
+end
+
+cdef struct WGPUTexelCopyBufferLayout
+    offset: uint64
+    bytesPerRow: uint32
+    rowsPerImage: uint32
+end
+
+cdef struct WGPUTexelCopyTextureInfo
+    texture: voidptr?
+    mipLevel: uint32
+    origin: WGPUOrigin3D
+    aspect: uint32
+end
+
+cdef struct WGPUTexelCopyBufferInfo
+    layout: WGPUTexelCopyBufferLayout
+    buffer: voidptr?
+end
+
+cdef struct WGPUTextureDescriptor
+    nextInChain: voidptr?
+    label: WGPUStringView
+    usage: uint64
+    dimension: uint32
+    size: WGPUExtent3D
+    format: uint32
+    mipLevelCount: uint32
+    sampleCount: uint32
+    viewFormatCount: uint64
+    viewFormats: voidptr?
+end
+
+cdef struct WGPUTextureViewDescriptor
+    nextInChain: voidptr?
+    label: WGPUStringView
+    format: uint32
+    dimension: uint32
+    baseMipLevel: uint32
+    mipLevelCount: uint32
+    baseArrayLayer: uint32
+    arrayLayerCount: uint32
+    aspect: uint32
+    usage: uint64
+end
+
+cdef struct WGPUSamplerDescriptor
+    nextInChain: voidptr?
+    label: WGPUStringView
+    addressModeU: uint32
+    addressModeV: uint32
+    addressModeW: uint32
+    magFilter: uint32
+    minFilter: uint32
+    mipmapFilter: uint32
+    lodMinClamp: float32
+    lodMaxClamp: float32
+    compare: uint32
+    maxAnisotropy: uint16
+end
+
+cdef struct WGPUBlendComponent
+    operation: uint32
+    srcFactor: uint32
+    dstFactor: uint32
+end
+
+cdef struct WGPUBlendState
+    color: WGPUBlendComponent
+    alpha: WGPUBlendComponent
+end
+
+cdef struct WGPUColor
+    r: float64
+    g: float64
+    b: float64
+    a: float64
+end
+
+cdef struct WGPUColorTargetState
+    nextInChain: voidptr?
+    format: uint32
+    blend: voidptr?
+    writeMask: uint64
+end
+
+cdef struct WGPUMultisampleState
+    nextInChain: voidptr?
+    count: uint32
+    mask: uint32
+    alphaToCoverageEnabled: uint32
+end
+
+cdef struct WGPUPrimitiveState
+    nextInChain: voidptr?
+    topology: uint32
+    stripIndexFormat: uint32
+    frontFace: uint32
+    cullMode: uint32
+    unclippedDepth: uint32
+end
+
+cdef struct WGPUStencilFaceState
+    compare: uint32
+    failOp: uint32
+    depthFailOp: uint32
+    passOp: uint32
+end
+
+cdef struct WGPUDepthStencilState
+    nextInChain: voidptr?
+    format: uint32
+    depthWriteEnabled: uint32
+    depthCompare: uint32
+    stencilFront: WGPUStencilFaceState
+    stencilBack: WGPUStencilFaceState
+    stencilReadMask: uint32
+    stencilWriteMask: uint32
+    depthBias: int32
+    depthBiasSlopeScale: float32
+    depthBiasClamp: float32
+end
+
+cdef struct WGPUVertexAttribute
+    nextInChain: voidptr?
+    format: uint32
+    offset: uint64
+    shaderLocation: uint32
+end
+
+cdef struct WGPUVertexBufferLayout
+    nextInChain: voidptr?
+    stepMode: uint32
+    arrayStride: uint64
+    attributeCount: uint64
+    attributes: voidptr?
+end
+
+cdef struct WGPUVertexState
+    nextInChain: voidptr?
+    module: voidptr?
+    entryPoint: WGPUStringView
+    constantCount: uint64
+    constants: voidptr?
+    bufferCount: uint64
+    buffers: voidptr?
+end
+
+cdef struct WGPUFragmentState
+    nextInChain: voidptr?
+    module: voidptr?
+    entryPoint: WGPUStringView
+    constantCount: uint64
+    constants: voidptr?
+    targetCount: uint64
+    targets: voidptr?
+end
+
+cdef struct WGPURenderPipelineDescriptor
+    nextInChain: voidptr?
+    label: WGPUStringView
+    layout: voidptr?
+    vertex: WGPUVertexState
+    primitive: WGPUPrimitiveState
+    depthStencil: voidptr?
+    multisample: WGPUMultisampleState
+    fragment: voidptr?
+end
+
+cdef struct WGPURenderPassColorAttachment
+    nextInChain: voidptr?
+    view: voidptr?
+    depthSlice: uint32
+    resolveTarget: voidptr?
+    loadOp: uint32
+    storeOp: uint32
+    clearValue: WGPUColor
+end
+
+cdef struct WGPURenderPassDepthStencilAttachment
+    nextInChain: voidptr?
+    view: voidptr?
+    depthLoadOp: uint32
+    depthStoreOp: uint32
+    depthClearValue: float32
+    depthReadOnly: uint32
+    stencilLoadOp: uint32
+    stencilStoreOp: uint32
+    stencilClearValue: uint32
+    stencilReadOnly: uint32
+end
+
+cdef struct WGPURenderPassDescriptor
+    nextInChain: voidptr?
+    label: WGPUStringView
+    colorAttachmentCount: uint64
+    colorAttachments: voidptr?
+    depthStencilAttachment: voidptr?
+    occlusionQuerySet: voidptr?
+    timestampWrites: voidptr?
+end
+
 -- What each struct is called where it is used.
 export type StringView = WGPUStringView
 export type ChainedStruct = WGPUChainedStruct
@@ -320,6 +532,30 @@ export type CommandBufferDescriptor = WGPUCommandBufferDescriptor
 export type PassTimestampWrites = WGPUPassTimestampWrites
 export type ComputePassDescriptor = WGPUComputePassDescriptor
 export type QuerySetDescriptor = WGPUQuerySetDescriptor
+export type Extent3D = WGPUExtent3D
+export type Origin3D = WGPUOrigin3D
+export type TexelCopyBufferLayout = WGPUTexelCopyBufferLayout
+export type TexelCopyTextureInfo = WGPUTexelCopyTextureInfo
+export type TexelCopyBufferInfo = WGPUTexelCopyBufferInfo
+export type TextureDescriptor = WGPUTextureDescriptor
+export type TextureViewDescriptor = WGPUTextureViewDescriptor
+export type SamplerDescriptor = WGPUSamplerDescriptor
+export type BlendComponent = WGPUBlendComponent
+export type BlendState = WGPUBlendState
+export type Color = WGPUColor
+export type ColorTargetState = WGPUColorTargetState
+export type MultisampleState = WGPUMultisampleState
+export type PrimitiveState = WGPUPrimitiveState
+export type StencilFaceState = WGPUStencilFaceState
+export type DepthStencilState = WGPUDepthStencilState
+export type VertexAttribute = WGPUVertexAttribute
+export type VertexBufferLayout = WGPUVertexBufferLayout
+export type VertexState = WGPUVertexState
+export type FragmentState = WGPUFragmentState
+export type RenderPipelineDescriptor = WGPURenderPipelineDescriptor
+export type RenderPassColorAttachment = WGPURenderPassColorAttachment
+export type RenderPassDepthStencilAttachment = WGPURenderPassDepthStencilAttachment
+export type RenderPassDescriptor = WGPURenderPassDescriptor
 
 local storage = require("nupp.vm.storagebinding")
 
@@ -351,74 +587,66 @@ end
 
 -- A new zeroed struct of the given name.
 local function struct(name: string): any
-    if name == "WGPUStringView" then
-        return WGPUStringView()
-    elseif name == "WGPUChainedStruct" then
-        return WGPUChainedStruct()
-    elseif name == "WGPUFuture" then
-        return WGPUFuture()
-    elseif name == "WGPUCallbackInfo" then
-        return WGPUCallbackInfo()
-    elseif name == "WGPUUncapturedErrorCallbackInfo" then
-        return WGPUUncapturedErrorCallbackInfo()
-    elseif name == "WGPUNativeDisplayHandle" then
-        return WGPUNativeDisplayHandle()
-    elseif name == "WGPUInstanceExtras" then
-        return WGPUInstanceExtras()
-    elseif name == "WGPUInstanceDescriptor" then
-        return WGPUInstanceDescriptor()
-    elseif name == "WGPURequestAdapterOptions" then
-        return WGPURequestAdapterOptions()
-    elseif name == "WGPUAdapterInfo" then
-        return WGPUAdapterInfo()
-    elseif name == "WGPULimits" then
-        return WGPULimits()
-    elseif name == "WGPUQueueDescriptor" then
-        return WGPUQueueDescriptor()
-    elseif name == "WGPUDeviceDescriptor" then
-        return WGPUDeviceDescriptor()
-    elseif name == "WGPUBufferDescriptor" then
-        return WGPUBufferDescriptor()
-    elseif name == "WGPUBufferBindingLayout" then
-        return WGPUBufferBindingLayout()
-    elseif name == "WGPUSamplerBindingLayout" then
-        return WGPUSamplerBindingLayout()
-    elseif name == "WGPUTextureBindingLayout" then
-        return WGPUTextureBindingLayout()
-    elseif name == "WGPUStorageTextureBindingLayout" then
-        return WGPUStorageTextureBindingLayout()
-    elseif name == "WGPUBindGroupLayoutEntry" then
-        return WGPUBindGroupLayoutEntry()
-    elseif name == "WGPUBindGroupLayoutDescriptor" then
-        return WGPUBindGroupLayoutDescriptor()
-    elseif name == "WGPUPipelineLayoutDescriptor" then
-        return WGPUPipelineLayoutDescriptor()
-    elseif name == "WGPUShaderSourceSPIRV" then
-        return WGPUShaderSourceSPIRV()
-    elseif name == "WGPUShaderSourceWGSL" then
-        return WGPUShaderSourceWGSL()
-    elseif name == "WGPUShaderModuleDescriptor" then
-        return WGPUShaderModuleDescriptor()
-    elseif name == "WGPUComputeState" then
-        return WGPUComputeState()
-    elseif name == "WGPUComputePipelineDescriptor" then
-        return WGPUComputePipelineDescriptor()
-    elseif name == "WGPUBindGroupEntry" then
-        return WGPUBindGroupEntry()
-    elseif name == "WGPUBindGroupDescriptor" then
-        return WGPUBindGroupDescriptor()
-    elseif name == "WGPUCommandEncoderDescriptor" then
-        return WGPUCommandEncoderDescriptor()
-    elseif name == "WGPUCommandBufferDescriptor" then
-        return WGPUCommandBufferDescriptor()
-    elseif name == "WGPUPassTimestampWrites" then
-        return WGPUPassTimestampWrites()
-    elseif name == "WGPUComputePassDescriptor" then
-        return WGPUComputePassDescriptor()
-    elseif name == "WGPUQuerySetDescriptor" then
-        return WGPUQuerySetDescriptor()
+    return switch name do
+        case "WGPUStringView" -> WGPUStringView()
+        case "WGPUChainedStruct" -> WGPUChainedStruct()
+        case "WGPUFuture" -> WGPUFuture()
+        case "WGPUCallbackInfo" -> WGPUCallbackInfo()
+        case "WGPUUncapturedErrorCallbackInfo" -> WGPUUncapturedErrorCallbackInfo()
+        case "WGPUNativeDisplayHandle" -> WGPUNativeDisplayHandle()
+        case "WGPUInstanceExtras" -> WGPUInstanceExtras()
+        case "WGPUInstanceDescriptor" -> WGPUInstanceDescriptor()
+        case "WGPURequestAdapterOptions" -> WGPURequestAdapterOptions()
+        case "WGPUAdapterInfo" -> WGPUAdapterInfo()
+        case "WGPULimits" -> WGPULimits()
+        case "WGPUQueueDescriptor" -> WGPUQueueDescriptor()
+        case "WGPUDeviceDescriptor" -> WGPUDeviceDescriptor()
+        case "WGPUBufferDescriptor" -> WGPUBufferDescriptor()
+        case "WGPUBufferBindingLayout" -> WGPUBufferBindingLayout()
+        case "WGPUSamplerBindingLayout" -> WGPUSamplerBindingLayout()
+        case "WGPUTextureBindingLayout" -> WGPUTextureBindingLayout()
+        case "WGPUStorageTextureBindingLayout" -> WGPUStorageTextureBindingLayout()
+        case "WGPUBindGroupLayoutEntry" -> WGPUBindGroupLayoutEntry()
+        case "WGPUBindGroupLayoutDescriptor" -> WGPUBindGroupLayoutDescriptor()
+        case "WGPUPipelineLayoutDescriptor" -> WGPUPipelineLayoutDescriptor()
+        case "WGPUShaderSourceSPIRV" -> WGPUShaderSourceSPIRV()
+        case "WGPUShaderSourceWGSL" -> WGPUShaderSourceWGSL()
+        case "WGPUShaderModuleDescriptor" -> WGPUShaderModuleDescriptor()
+        case "WGPUComputeState" -> WGPUComputeState()
+        case "WGPUComputePipelineDescriptor" -> WGPUComputePipelineDescriptor()
+        case "WGPUBindGroupEntry" -> WGPUBindGroupEntry()
+        case "WGPUBindGroupDescriptor" -> WGPUBindGroupDescriptor()
+        case "WGPUCommandEncoderDescriptor" -> WGPUCommandEncoderDescriptor()
+        case "WGPUCommandBufferDescriptor" -> WGPUCommandBufferDescriptor()
+        case "WGPUPassTimestampWrites" -> WGPUPassTimestampWrites()
+        case "WGPUComputePassDescriptor" -> WGPUComputePassDescriptor()
+        case "WGPUQuerySetDescriptor" -> WGPUQuerySetDescriptor()
+        case "WGPUExtent3D" -> WGPUExtent3D()
+        case "WGPUOrigin3D" -> WGPUOrigin3D()
+        case "WGPUTexelCopyBufferLayout" -> WGPUTexelCopyBufferLayout()
+        case "WGPUTexelCopyTextureInfo" -> WGPUTexelCopyTextureInfo()
+        case "WGPUTexelCopyBufferInfo" -> WGPUTexelCopyBufferInfo()
+        case "WGPUTextureDescriptor" -> WGPUTextureDescriptor()
+        case "WGPUTextureViewDescriptor" -> WGPUTextureViewDescriptor()
+        case "WGPUSamplerDescriptor" -> WGPUSamplerDescriptor()
+        case "WGPUBlendComponent" -> WGPUBlendComponent()
+        case "WGPUBlendState" -> WGPUBlendState()
+        case "WGPUColor" -> WGPUColor()
+        case "WGPUColorTargetState" -> WGPUColorTargetState()
+        case "WGPUMultisampleState" -> WGPUMultisampleState()
+        case "WGPUPrimitiveState" -> WGPUPrimitiveState()
+        case "WGPUStencilFaceState" -> WGPUStencilFaceState()
+        case "WGPUDepthStencilState" -> WGPUDepthStencilState()
+        case "WGPUVertexAttribute" -> WGPUVertexAttribute()
+        case "WGPUVertexBufferLayout" -> WGPUVertexBufferLayout()
+        case "WGPUVertexState" -> WGPUVertexState()
+        case "WGPUFragmentState" -> WGPUFragmentState()
+        case "WGPURenderPipelineDescriptor" -> WGPURenderPipelineDescriptor()
+        case "WGPURenderPassColorAttachment" -> WGPURenderPassColorAttachment()
+        case "WGPURenderPassDepthStencilAttachment" -> WGPURenderPassDepthStencilAttachment()
+        case "WGPURenderPassDescriptor" -> WGPURenderPassDescriptor()
+        else -> error("unknown GPU allocation " .. name)
     end
-    error("unknown GPU allocation " .. name)
 end
 
 -- The element kinds a scalar array may hold, by its C name. A handle is a
@@ -575,6 +803,30 @@ local layouts: {
     WGPUPassTimestampWrites = types.layoutof(WGPUPassTimestampWrites),
     WGPUComputePassDescriptor = types.layoutof(WGPUComputePassDescriptor),
     WGPUQuerySetDescriptor = types.layoutof(WGPUQuerySetDescriptor),
+    WGPUExtent3D = types.layoutof(WGPUExtent3D),
+    WGPUOrigin3D = types.layoutof(WGPUOrigin3D),
+    WGPUTexelCopyBufferLayout = types.layoutof(WGPUTexelCopyBufferLayout),
+    WGPUTexelCopyTextureInfo = types.layoutof(WGPUTexelCopyTextureInfo),
+    WGPUTexelCopyBufferInfo = types.layoutof(WGPUTexelCopyBufferInfo),
+    WGPUTextureDescriptor = types.layoutof(WGPUTextureDescriptor),
+    WGPUTextureViewDescriptor = types.layoutof(WGPUTextureViewDescriptor),
+    WGPUSamplerDescriptor = types.layoutof(WGPUSamplerDescriptor),
+    WGPUBlendComponent = types.layoutof(WGPUBlendComponent),
+    WGPUBlendState = types.layoutof(WGPUBlendState),
+    WGPUColor = types.layoutof(WGPUColor),
+    WGPUColorTargetState = types.layoutof(WGPUColorTargetState),
+    WGPUMultisampleState = types.layoutof(WGPUMultisampleState),
+    WGPUPrimitiveState = types.layoutof(WGPUPrimitiveState),
+    WGPUStencilFaceState = types.layoutof(WGPUStencilFaceState),
+    WGPUDepthStencilState = types.layoutof(WGPUDepthStencilState),
+    WGPUVertexAttribute = types.layoutof(WGPUVertexAttribute),
+    WGPUVertexBufferLayout = types.layoutof(WGPUVertexBufferLayout),
+    WGPUVertexState = types.layoutof(WGPUVertexState),
+    WGPUFragmentState = types.layoutof(WGPUFragmentState),
+    WGPURenderPipelineDescriptor = types.layoutof(WGPURenderPipelineDescriptor),
+    WGPURenderPassColorAttachment = types.layoutof(WGPURenderPassColorAttachment),
+    WGPURenderPassDepthStencilAttachment = types.layoutof(WGPURenderPassDepthStencilAttachment),
+    WGPURenderPassDescriptor = types.layoutof(WGPURenderPassDescriptor),
 }
 
 --- Each struct's size, alignment and field offsets, to hold against the headers.

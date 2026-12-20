@@ -313,7 +313,7 @@ graph TD
     - [x] `collector-typed-pointers` Preserve typed pointer results across lowering
       - Carry pointer-result INTERNAL signatures, retaining checked pointee and nullability contracts through source, graph and owned sink. A machine pointer class alone must not authorize dereferencing a different physical type.
   - [ ] `collector-root-ownership` Check safepoint roots and closure code ownership
-    - [ ] `collector-safepoint-effects` Define final-core allocation/safepoint effects and root publication/recovery
+    - [x] `collector-safepoint-effects` Define final-core allocation/safepoint effects and root publication/recovery
       - A collector unit under `tests/core/units/nupp/core/` publishes roots against the final State/Frame owners, calls an allocating collector service, finds every root after it, and refuses a call whose frame ownership verification fails. Nonallocating INTERNAL leaf proofs do not establish managed-call safety. The existing VM recovery helper contract is not authority for a new core tuple; preserve frame ownership verification instead of bypassing it.
     - [ ] `collector-closure-ownership` Bind closure function identity to retained, traced code/image ownership.
       - Bind closure function identity to retained, traced code/image ownership.

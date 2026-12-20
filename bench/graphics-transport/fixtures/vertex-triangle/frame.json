@@ -1,0 +1,236 @@
+{
+  "schema": 1,
+  "scene": "Offscreen vertex-buffer triangle",
+  "source": {
+    "kind": "hand-authored"
+  },
+  "target": {
+    "width": 160,
+    "height": 90,
+    "format": "bgra8unorm-srgb"
+  },
+  "frameIndex": 1,
+  "counts": {
+    "setupResourceCreations": 5,
+    "frameResourceCreations": 0,
+    "encoderCommands": 5,
+    "queueSubmissions": 1
+  },
+  "setup": [
+    {
+      "CreateBuffer": [
+        {
+          "PointerId": [
+            1
+          ]
+        },
+        {
+          "label": "Triangle positions",
+          "size": 24,
+          "usage": "COPY_DST | VERTEX",
+          "mapped_at_creation": false
+        }
+      ]
+    },
+    {
+      "WriteBuffer": {
+        "id": {
+          "PointerId": [
+            1
+          ]
+        },
+        "data": {
+          "File": "positions.bin"
+        },
+        "offset": 0,
+        "size": 24,
+        "queued": true
+      }
+    },
+    {
+      "CreateTexture": [
+        {
+          "PointerId": [
+            2
+          ]
+        },
+        {
+          "label": "Triangle target",
+          "size": {
+            "width": 160,
+            "height": 90,
+            "depth_or_array_layers": 1
+          },
+          "mip_level_count": 1,
+          "sample_count": 1,
+          "dimension": "2d",
+          "format": "bgra8unorm-srgb",
+          "usage": "COPY_SRC | RENDER_ATTACHMENT",
+          "view_formats": []
+        }
+      ]
+    },
+    {
+      "CreateTextureView": {
+        "id": {
+          "PointerId": [
+            3
+          ]
+        },
+        "parent": {
+          "PointerId": [
+            2
+          ]
+        },
+        "desc": {
+          "label": "Triangle color attachment"
+        }
+      }
+    },
+    {
+      "CreateShaderModule": {
+        "id": {
+          "PointerId": [
+            4
+          ]
+        },
+        "desc": {
+          "label": "Triangle shader"
+        },
+        "data": {
+          "File": "triangle.wgsl"
+        }
+      }
+    },
+    {
+      "CreateGeneralRenderPipeline": {
+        "id": {
+          "PointerId": [
+            5
+          ]
+        },
+        "desc": {
+          "label": "Triangle pipeline",
+          "vertex": {
+            "Vertex": {
+              "stage": {
+                "module": {
+                  "PointerId": [
+                    4
+                  ]
+                },
+                "entry_point": "vertex_main",
+                "constants": {},
+                "zero_initialize_workgroup_memory": true
+              },
+              "buffers": [
+                {
+                  "arrayStride": 8,
+                  "stepMode": "vertex",
+                  "attributes": [
+                    {
+                      "format": "float32x2",
+                      "offset": 0,
+                      "shaderLocation": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "fragment": {
+            "stage": {
+              "module": {
+                "PointerId": [
+                  4
+                ]
+              },
+              "entry_point": "fragment_main",
+              "constants": {},
+              "zero_initialize_workgroup_memory": true
+            },
+            "targets": [
+              {
+                "format": "bgra8unorm-srgb",
+                "blend": null,
+                "writeMask": 15
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "frame": [
+    {
+      "Submit": [
+        1,
+        [
+          {
+            "RunRenderPass": {
+              "pass": {
+                "label": "Triangle pass",
+                "commands": [
+                  {
+                    "SetPipeline": {
+                      "PointerId": [
+                        5
+                      ]
+                    }
+                  },
+                  {
+                    "SetVertexBuffer": {
+                      "slot": 0,
+                      "buffer": {
+                        "PointerId": [
+                          1
+                        ]
+                      },
+                      "offset": 0,
+                      "size": 24
+                    }
+                  },
+                  {
+                    "Draw": {
+                      "vertex_count": 3,
+                      "instance_count": 1,
+                      "first_vertex": 0,
+                      "first_instance": 0
+                    }
+                  }
+                ],
+                "dynamic_offsets": [],
+                "string_data": [],
+                "immediates_data": []
+              },
+              "color_attachments": [
+                {
+                  "view": {
+                    "PointerId": [
+                      3
+                    ]
+                  },
+                  "depth_slice": null,
+                  "resolve_target": null,
+                  "load_op": {
+                    "clear": {
+                      "r": 0,
+                      "g": 0,
+                      "b": 0,
+                      "a": 1
+                    }
+                  },
+                  "store_op": "store"
+                }
+              ],
+              "depth_stencil_attachment": null,
+              "timestamp_writes": null,
+              "occlusion_query_set": null,
+              "multiview_mask": null
+            }
+          }
+        ]
+      ]
+    }
+  ]
+}
