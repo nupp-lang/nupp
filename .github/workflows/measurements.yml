@@ -16,14 +16,40 @@ env:
 
 jobs:
   suites:
-    name: Owned ${{ matrix.runner }} / scoped tier-up probe
+    name: Owned ${{ matrix.runner }} / ${{ matrix.lane }} ${{ matrix.shard }}/${{ matrix.shards }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        runner: [ubuntu-24.04, windows-2022]
+        include:
+          - {runner: ubuntu-24.04, lane: shell, shard: 1, shards: 6, batch: 8}
+          - {runner: windows-2022, lane: shell, shard: 1, shards: 6, batch: 8}
+          - {runner: ubuntu-24.04, lane: shell, shard: 2, shards: 6, batch: 8}
+          - {runner: windows-2022, lane: shell, shard: 2, shards: 6, batch: 8}
+          - {runner: ubuntu-24.04, lane: shell, shard: 3, shards: 6, batch: 8}
+          - {runner: windows-2022, lane: shell, shard: 3, shards: 6, batch: 8}
+          - {runner: ubuntu-24.04, lane: shell, shard: 4, shards: 6, batch: 8}
+          - {runner: windows-2022, lane: shell, shard: 4, shards: 6, batch: 8}
+          - {runner: ubuntu-24.04, lane: shell, shard: 5, shards: 6, batch: 8}
+          - {runner: windows-2022, lane: shell, shard: 5, shards: 6, batch: 8}
+          - {runner: ubuntu-24.04, lane: shell, shard: 6, shards: 6, batch: 8}
+          - {runner: windows-2022, lane: shell, shard: 6, shards: 6, batch: 8}
+          - {runner: ubuntu-24.04, lane: shared, shard: 1, shards: 4, batch: 30}
+          - {runner: windows-2022, lane: shared, shard: 1, shards: 4, batch: 30}
+          - {runner: ubuntu-24.04, lane: shared, shard: 2, shards: 4, batch: 30}
+          - {runner: windows-2022, lane: shared, shard: 2, shards: 4, batch: 30}
+          - {runner: ubuntu-24.04, lane: shared, shard: 3, shards: 4, batch: 30}
+          - {runner: windows-2022, lane: shared, shard: 3, shards: 4, batch: 30}
+          - {runner: ubuntu-24.04, lane: shared, shard: 4, shards: 4, batch: 30}
+          - {runner: windows-2022, lane: shared, shard: 4, shards: 4, batch: 30}
+          - {runner: ubuntu-24.04, lane: isolated, shard: 1, shards: 3, batch: 0}
+          - {runner: windows-2022, lane: isolated, shard: 1, shards: 3, batch: 0}
+          - {runner: ubuntu-24.04, lane: isolated, shard: 2, shards: 3, batch: 0}
+          - {runner: windows-2022, lane: isolated, shard: 2, shards: 3, batch: 0}
+          - {runner: ubuntu-24.04, lane: isolated, shard: 3, shards: 3, batch: 0}
+          - {runner: windows-2022, lane: isolated, shard: 3, shards: 3, batch: 0}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -90,12 +116,50 @@ jobs:
           cmp "$stage/catalog-facts" "$generation/catalog-facts"
           ./bin/nupp --version
           rm build/owned-receipts/package.tar
-      - name: Verify the unchanged publication contract
+      - name: Run this suite shard
         shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+          BATCH: ${{ matrix.batch }}
         run: |
           set -euo pipefail
           if [ "$RUNNER_OS" = Windows ]; then
-            export NUPP_TEST_BASH="$(cygpath -m "$(command -v bash)")"
-            export NUPP_TEST_SH="$(cygpath -m "$(command -v sh)")"
+            export NUPP_TOOLCHAIN_DIR="$(cygpath -u "$NUPP_TOOLCHAIN_DIR")"
           fi
-          time ./bin/nupp test --fresh --jobs=1 --case=pepublishtest/anX64TierUpRequestPublishesItsCode
+          root=$PWD
+          if [ "$RUNNER_OS" = Windows ]; then root=$(cygpath -m "$root"); fi
+          export NUPP_COMPILER_ROOT="$root" NUPP_LUA_CORPUS="$root/.ci-corpus/teal/tl.lua"
+          if [ "$LANE" = shell ]; then
+            xml=$(sh scripts/toolchain xmlts)
+            rocks=$(sh scripts/toolchain luarocks)
+            if [ "$RUNNER_OS" = Windows ]; then
+              export NUPP_XMLTS="$(cygpath -m "$xml")"
+              export NUPP_LUAROCKS="$(cygpath -m "$rocks")/luarocks.bat"
+            else
+              export NUPP_XMLTS="$xml"
+              export PATH="$rocks/bin:$PATH"
+            fi
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            bash_path=$(command -v bash)
+            export NUPP_TEST_BASH="$(cygpath -m "$bash_path")"
+            export NUPP_TEST_SH="$(cygpath -m "$(dirname "$bash_path")/sh.exe")"
+          fi
+          ./bin/nupp test --internal-runner --scope=all --lane="$LANE" --exclude-group=device --list-suites \
+            > build/owned-receipts/expected.txt
+          .github/scripts/run-suite-shard.sh "$SHARD" "$SHARDS" "$BATCH" 2 --lane="$LANE" --exclude-group=device \
+            2>&1 | tee build/owned-receipts/test.log
+          if [ "$LANE:$SHARD" = isolated:1 ]; then
+            ./bin/nupp test --internal-runner --scope=all --fresh --jobs=1 --json gamepadtest \
+              | tee build/owned-receipts/fake-gamepad.json
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x64-${{ matrix.runner }}-${{ matrix.lane }}-${{ matrix.shard }}
+          path: |
+            build/owned-receipts/*.json
+            build/owned-receipts/*.txt
+            build/owned-receipts/*.log
