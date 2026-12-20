@@ -783,8 +783,7 @@ end
     assert(terminal, "the public File terminal runs at lexical scope exit")
 end
 
--- base-passes: directory reuse must preserve the source reported by the current debug
--- hook.
+-- base-passes: the compiler already follows the current debug hook.
 function M.bundledDirectoryTracksTheCurrentSourceName()
     local bundled = require("nupp.compiler.bundled")
     local saved = debug.getinfo
