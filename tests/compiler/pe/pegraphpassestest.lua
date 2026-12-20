@@ -521,8 +521,7 @@ local function lateBitFact()
     return make.g, reader, yes
 end
 
--- base-passes: pins the preserved result when a later predecessor changes a parameter's
--- facts.
+-- base-passes: preserves late-edge propagation.
 function M.test_bits_revisits_a_block_after_a_late_edge()
     local g, reader, yes = lateBitFact()
     test.eq(ran(g, "bits"), 1)
