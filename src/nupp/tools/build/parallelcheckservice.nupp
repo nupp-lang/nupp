@@ -176,12 +176,12 @@ end
 
 -- The checker and lowering share the selected modules' live trees in this lane.
 -- The rest of the link input is represented by module headers and initializer kinds.
-local function describeCoreGroup(
+local function startDescription(
     context: any,
     checked: {[string]: any},
     kinds: {[string]: string}?,
     moved: {string}?
-): (any, integer, integer)
+): function(): (any?, integer, integer)
     local program = context.coreProgram
     local keptcatalog = require("nupp.core.keptcatalog")
     local stubmodules = require("nupp.compiler.vm.stubmodules")
@@ -237,28 +237,10 @@ local function describeCoreGroup(
         return true
     end
 
-    -- Modules another lane checked that this lane lowers: checked again here,
-    -- from the interfaces this lane holds, and lowered as its own.
-    for _, name in ipairs(moved or {}) do
-        assert(include(name), "cold lane cannot check moved module " .. name)
-        local module = support[name]
-        support[name] = nil
-        module.definitionsOnly = nil
-        checked[name] = module
-    end
-
-    -- Load foreign call targets together before describing the partition.
+    local nextGroup: (function(): boolean)? = nil
     if program.discovery then
         local graph = require("nupp.compiler.vm.programgraph")
         local wanted: {[string]: boolean} = {}
-        for _, module in pairs(checked) do
-            graph.callDeclarationFiles(module, function(filename: string): nil
-                local from = namesByPath[filename]
-                if from ~= nil then
-                    wanted[from] = true
-                end
-            end)
-        end
         -- The graph issues these factory calls after checking, so their
         -- declarations do not appear in the authored call sites above.
         wanted[require("nupp.compiler.vm.derivedrecipes").MODULE] = true
@@ -267,34 +249,54 @@ local function describeCoreGroup(
         wanted[require("nupp.compiler.vm.recordcallables").MODULE] = true
         wanted[require("nupp.compiler.vm.forwardedexports").MODULE] = true
         wanted[require("nupp.compiler.vm.scalartypeof").MODULE] = true
-        for _, module in ipairs(program.modules) do
-            if wanted[module.name] then
-                include(module.name)
+
+        local function want(filename: string): nil
+            local from = namesByPath[filename]
+            if from ~= nil then
+                wanted[from] = true
             end
         end
-    end
-    local descriptions: integer = 0
-    local catalog, problem = keptcatalog.describeRetained(
-        function(): {any}
-            descriptions += 1
-            local inputs: {any} = {}
-            for _, module in ipairs(program.modules) do
-                inputs[#inputs + 1] = checked[module.name] or support[module.name] or stubmodules.forModule(module)
+
+        nextGroup = require("nupp.tools.build.catalogsupport").steps(
+            program.modules,
+            moved or {},
+            checked,
+            support,
+            wanted,
+            include,
+            function(module: any): nil
+                graph.callDeclarationFiles(module, want)
             end
-
-            return inputs
-        end,
-        program.entry,
-        include
-    )
-    if catalog == nil then
-        -- Raised as it is, so a caller can read which tree it needed.
-        error(tostring(problem), 0)
+        )
     end
-    catalog.entryExport = program.entryExport
-    catalog.runtimeTarget = program.runtimeTarget
 
-    return catalog, descriptions, loaded
+    return function(): (any?, integer, integer)
+        if nextGroup ~= nil and not nextGroup() then
+            return nil, 0, 0
+        end
+        local descriptions: integer = 0
+        local catalog, problem = keptcatalog.describeRetained(
+            function(): {any}
+                descriptions += 1
+                local inputs: {any} = {}
+                for _, module in ipairs(program.modules) do
+                    inputs[#inputs + 1] = checked[module.name] or support[module.name] or stubmodules.forModule(module)
+                end
+
+                return inputs
+            end,
+            program.entry,
+            include
+        )
+        if catalog == nil then
+            -- Raised as it is, so a caller can read which tree it needed.
+            error(tostring(problem), 0)
+        end
+        catalog.entryExport = program.entryExport
+        catalog.runtimeTarget = program.runtimeTarget
+
+        return catalog, descriptions, loaded
+    end
 end
 
 local function lowerCoreGroup(
@@ -314,7 +316,11 @@ local function lowerCoreGroup(
     for name, kind in pairs(dependencies) do
         kinds[name] = kind
     end
-    local catalog = describeCoreGroup(context, checked, kinds)
+    local describe = startDescription(context, checked, kinds)
+    local catalog = describe()
+    while catalog == nil do
+        catalog = describe()
+    end
     for name, record in pairs(records) do
         local dynamic = catalog.dynamicModules[name]
         assert(
@@ -917,7 +923,7 @@ local function coldHeap(): number?
 end
 
 -- Use the checked trees already held here, with summaries for the other lanes.
-local function describeColdCore(context: any, request: any): (any, any)
+local function startColdCore(context: any, request: any): any
     assert(context.coreProgram.discovery)
     context.coreProgram.modules, context.coreProgram.entry = request.modules, request.entry
     local checked: {[string]: any} = {}
@@ -929,7 +935,19 @@ local function describeColdCore(context: any, request: any): (any, any)
     for _, name in ipairs(request.moved or {}) do
         assigned[name] = true
     end
-    local catalog, descriptions, support = describeCoreGroup(context, checked, nil, request.moved)
+
+    return {
+        describe = startDescription(context, checked, nil, request.moved),
+        assigned = assigned,
+        version = context.coreProgram.version,
+    }
+end
+
+local function describeColdCore(context: any): (any, any)
+    local catalog, descriptions, support = context.describe()
+    if catalog == nil then
+        return {ok = true, moreSupport = true}, context
+    end
 
     return {
         ok = true,
@@ -938,7 +956,7 @@ local function describeColdCore(context: any, request: any): (any, any)
         descriptions = descriptions,
         support = support,
         heap = coldHeap(),
-    }, {catalog = catalog, assigned = assigned, version = context.coreProgram.version}
+    }, {catalog = catalog, assigned = context.assigned, version = context.version}
 end
 
 -- Prepares the lane's modules in `lowered`. The coordinator kept pieces for
@@ -1048,12 +1066,17 @@ local function serve(request: any): any
         return lowerPendingCore()
     elseif request.kind == "lower-late" then
         return lowerLateCore()
-    elseif request.kind == "describe-core" then
-        -- The catalog holds the checked trees lowering reads. The checker
-        -- session and cached imports can go before lowering allocates graphs.
-        local answer, preparation = describeColdCore(assert(workerContext), request)
+    elseif request.kind == "describe-core" or request.kind == "continue-core" then
+        if request.kind == "describe-core" then
+            workerContext = startColdCore(assert(workerContext), request)
+        end
+        local answer, preparation = describeColdCore(assert(workerContext))
         workerContext = preparation
-        answer.catalogHeap = coldHeap()
+        if not answer.moreSupport then
+            -- The catalog owns the checked trees now. Release the checker
+            -- session before measuring the heap and preparing graphs.
+            answer.catalogHeap = coldHeap()
+        end
 
         return answer
     elseif request.kind == "prepare-core" then

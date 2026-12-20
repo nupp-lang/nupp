@@ -383,6 +383,55 @@ local function busiest(modules, place, lanes)
     return most
 end
 
+function M.coldSupportResumesWithoutRecheckingMovedTrees()
+    local modules, moved, checked, support, wanted = {}, {}, {}, {}, {}
+    for i = 1, 51 do
+        local module = {name = "m" .. i}
+        modules[i] = module
+        if i <= 17 then
+            moved[i] = module.name
+        elseif i <= 34 then
+            checked[module.name] = module
+        end
+    end
+    local included, scanned = {}, {}
+    local work = 0
+
+    local function include(name)
+        work = work + 1
+        testAssert.eq(support[name], nil)
+        testAssert.eq(checked[name], nil)
+        included[#included + 1] = name
+        support[name] = {name = name, definitionsOnly = true}
+
+        return true
+    end
+
+    local function scan(module)
+        work = work + 1
+        testAssert.eq(module.definitionsOnly, nil)
+        testAssert.eq(#included, 17)
+        scanned[#scanned + 1] = module.name
+        wanted[module.name] = true
+        wanted["m" .. (51 - ((#scanned - 1) % 17))] = true
+    end
+
+    local advance = require(
+        "nupp.tools.build.catalogsupport"
+    ).steps(modules, moved, checked, support, wanted, include, scan)
+    repeat
+        work = 0
+        local done = advance()
+        testAssert.eq(work <= 16 and (done or work > 0), true)
+    until done
+    testAssert.eq(#included, 34)
+    testAssert.eq(#scanned, 34)
+    for i = 1, 34 do
+        testAssert.eq(scanned[i], "m" .. i)
+        testAssert.eq(included[i], "m" .. (i <= 17 and i or i + 17))
+    end
+end
+
 function M.coldLoweringMovesModulesOffTheBusiestLane()
     local anywhere = {true, true, true}
     local modules = {
