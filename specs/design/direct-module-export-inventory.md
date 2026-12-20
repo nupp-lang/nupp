@@ -52,7 +52,6 @@ converting a module.
 - `src/nupp/compiler/stable.nupp` — retained, callable value. Checker and build caches invoke the memoization formatter directly. Protected by `cachestamptest.stableTextDoesNotDependOnCollidingKeyInsertionOrder`.
 - `src/nupp/compiler/syntax/filedirectives.nupp` — retained, dynamic keys. The parser looks up an arbitrary source directive by name, including unknown names. Protected by `parsertest` and `fmtwidthtest.internalInnerAnnotationStaysTightAndAtFileScope`.
 - `src/nupp/compiler/targetprofile.nupp` — remaining.
-- `src/nupp/compiler/types/init.nupp` — remaining.
 - `src/nupp/compiler/workerchannel.nupp` — remaining.
 - `src/nupp/derive.nupp` — remaining.
 - `src/nupp/digest/internal/streaming.nupp` — remaining.

@@ -27,11 +27,11 @@ record annotations.Deprecation
 end
 
 type annotations.TypeAPI = {
-    any: table,
-    nil_: table,
-    string: table,
-    boolean: table,
-    integer: table,
+    @readonly any: table,
+    @readonly nil_: table,
+    @readonly string: table,
+    @readonly boolean: table,
+    @readonly integer: table,
     @readonly array: function(element: table): table,
     @readonly map: function(key: table, value: table): table,
     @readonly union: function(values: {table}): table,
