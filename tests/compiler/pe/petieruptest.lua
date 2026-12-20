@@ -261,6 +261,8 @@ local function guestBundle(source, output, outputs)
     return transport.encode("aarch64", output.entry, wordBytes(output.words), packed.bytes, SCRATCH, outputs)
 end
 
+local x64Guest
+
 -- The program at `fixture`, a path under the checkout without its `.nupp`,
 -- as the bundle the bridge runs with the bundle runtime, and the kit its
 -- compiler needs for that runtime (nupp.compiler.pe.tierup): the handler
@@ -277,8 +279,8 @@ local function program(fixture, chunk, opcodes, target)
     -- places in it.
     local named, spilled
     if target then
-        local build = dofile(paths.tests .. "/compiler/pe/x64guestharness.lua")
-        source = build(paths.root, target, case)
+        x64Guest = x64Guest or dofile(paths.tests .. "/compiler/pe/x64guestharness.lua")
+        source = x64Guest(paths.root, target, case)
         local image, linked = source.emit()
         bundle, scopes = image, source.scopes
         dispatch, extent, named = linked.dispatch, linked.extent, linked.symbols
