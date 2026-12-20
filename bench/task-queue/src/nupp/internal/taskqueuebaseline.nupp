@@ -1,0 +1,199 @@
+module nupp.internal.taskqueuebaseline
+
+const jobs = require("nupp.internal.taskqueuejobs")
+const host = require("coroutine.host")
+
+local type WakeSource = {
+    descriptor: function(): integer,
+    listen: function(function(): boolean, function(): nil): nil,
+    rearm: function(): nil
+}
+const wakes = require("nupp.runtime.provider.corewakes") as WakeSource
+
+local type Observation = {
+    tenant: integer,
+    submitted: number,
+    observed: number,
+    timing: jobs.Timing
+}
+
+const args = io.cli.args
+const scenario = assert(args[1], "pass mixed, tenant, scopes or cancel")
+const parent = assert(args[2], "pass poll, park or compute")
+const count = assert(math.tointeger(tonumber(args[3] or "80")), "pass an integer job count")
+const activity = assert(math.tointeger(tonumber(args[4] or "20")), "pass an integer parent interval")
+const SHORT = 20000
+const LONG = 2000000
+const HOLD_MS = 2500
+
+assert(parent == "poll" or parent == "park" or parent == "compute", "unknown parent action")
+assert(count >= 2 and count <= 4096 and activity >= 0, "invalid job count or parent interval")
+assert(scenario ~= "scopes" or count % 2 == 0, "pass an even count for paired request scopes")
+assert(wakes.descriptor() >= 0, "this fixture measures the native reactor wake descriptor")
+
+local measuring = true
+local wakeups: integer = 0
+local submittedJobs = 0
+local parentStarted: number = 0
+local parentFinished: number = 0
+local parentWakeups: integer = 0
+local observations: {Observation} = {}
+local queuedCancellation: number? = nil
+local runningCancellation: number? = nil
+wakes.listen(
+    function(): boolean
+        return measuring
+    end,
+    function(): nil
+        if measuring then
+            wakeups = (wakeups + 1) as integer
+        end
+    end
+)
+
+local function parentActivity(): nil
+    parentStarted = os.monotonic()
+    const previousWakes = wakeups
+    const stop = parentStarted + activity
+    local checksum: integer = 0
+    if parent == "park" then
+        coroutine.sleep(activity)
+    else
+        while os.monotonic() < stop do
+            if parent == "poll" then
+                host.poll()
+            else
+                checksum = (checksum ~ jobs.cpu(checksum, SHORT).checksum) as integer
+            end
+        end
+    end
+    assert(checksum >= 0)
+    parentFinished = os.monotonic()
+    parentWakeups = (wakeups - previousWakes) as integer
+end
+
+local function observe(result: jobs.Timing, id: integer, tenant: integer, submitted: number): nil
+    const observed = os.monotonic()
+    assert(result.id == id and result.entered >= submitted)
+    assert(observed >= result.finished and result.finished >= result.entered)
+    observations[#observations + 1] = {tenant = tenant, submitted = submitted, observed = observed, timing = result}
+end
+
+local function waitForSubmissions(expected: integer): nil
+    const deadline = os.monotonic() + 30000
+    while submittedJobs < expected do
+        assert(os.monotonic() < deadline, "worker submissions did not reach the benchmark barrier")
+        coroutine.sleep(1)
+    end
+end
+
+local function runJob(id: integer, tenant: integer, iterations: integer): nil
+    local scope = coroutine.scope()
+    const submitted = os.monotonic()
+    const worker = scope:work(id, iterations, jobs.cpu)
+    submittedJobs = submittedJobs + 1
+    observe(worker:await(), id, tenant, submitted)
+end
+
+local function batch(): nil
+    local scope = coroutine.scope()
+    const minority = count - math.max(1, count // 5)
+    for id = 1, count do
+        const tenant = scenario == "tenant" and id > minority and 2 or 1
+        const iterations = id % 8 == 1 and LONG or SHORT
+        scope:spawn(id, tenant, iterations, runJob)
+    end
+    waitForSubmissions(count)
+    parentActivity()
+end
+
+local function oneRequest(id: integer): nil
+    local scope = coroutine.scope()
+    const firstId = id * 2 - 1
+    const secondId = id * 2
+    const firstSubmitted = os.monotonic()
+    const first = scope:work(firstId, LONG, jobs.cpu)
+    const secondSubmitted = os.monotonic()
+    const second = scope:work(secondId, SHORT, jobs.cpu)
+    submittedJobs = submittedJobs + 2
+    observe(first:await(), firstId, id, firstSubmitted)
+    observe(second:await(), secondId, id, secondSubmitted)
+end
+
+local function requestScopes(): nil
+    local scope = coroutine.scope()
+    for id = 1, count // 2 do
+        scope:spawn(id, oneRequest)
+    end
+    waitForSubmissions(count)
+    parentActivity()
+end
+
+local function holdSlot(): nil
+    local scope = coroutine.scope()
+    const worker = scope:work(HOLD_MS, jobs.hold)
+    submittedJobs = submittedJobs + 1
+    worker:await()
+end
+
+local function stopWorkers(): nil
+    local scope = coroutine.scope()
+    const first = scope:work(HOLD_MS, jobs.hold)
+    for _ = 2, count - 1 do
+        scope:spawn(holdSlot)
+    end
+    waitForSubmissions(count - 2)
+    const last = scope:work(HOLD_MS, jobs.hold)
+    assert(first:status() == "running", "first worker must occupy a slot")
+    assert(last:status() == "queued", "last worker must wait for a slot; increase the job count")
+    const queued = os.monotonic()
+    assert(last:cancel("queue benchmark"))
+    const running = os.monotonic()
+    assert(first:cancel("queue benchmark"))
+    parentActivity()
+    assert(
+        not pcall(function(): nil
+            last:await()
+        end)
+    )
+    queuedCancellation = os.monotonic() - queued
+    assert(
+        not pcall(function(): nil
+            first:await()
+        end)
+    )
+    runningCancellation = os.monotonic() - running
+    assert(last:status() == "cancelled" and first:status() == "cancelled")
+end
+
+const scenarios: {
+    [string]: function(): nil
+} = {mixed = batch, tenant = batch, scopes = requestScopes, cancel = stopWorkers,}
+const run = assert(scenarios[scenario], "unknown task queue scenario " .. scenario)
+const started = os.monotonic()
+run()
+const elapsed = os.monotonic() - started
+measuring = false
+wakes.rearm()
+for _, observation in ipairs(observations) do
+    const timing = observation.timing
+    print(
+        (
+            "job\t%d\t%d\t%.6f\t%.6f\t%.6f\t%.6f\t%d"
+        ):format(
+            timing.id,
+            observation.tenant,
+            observation.submitted,
+            timing.entered,
+            timing.finished,
+            observation.observed,
+            timing.checksum
+        )
+    )
+end
+if queuedCancellation ~= nil and runningCancellation ~= nil then
+    print(("cancel\tqueued\t%.6f"):format(queuedCancellation as number))
+    print(("cancel\trunning\t%.6f"):format(runningCancellation as number))
+end
+print(("parent\t%.6f\t%.6f\t%d"):format(parentStarted, parentFinished, parentWakeups))
+print(("sample\t%s\t%s\t%d\t%.6f\t%d"):format(scenario, parent, count, elapsed, wakeups))
