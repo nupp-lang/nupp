@@ -793,11 +793,9 @@ local function buildModules(root: string, outDir: string, config: Config, target
     local checkMs = opened.checkMs
     local foreign = workspace and workspace.visible or {}
 
-    if next(foreign) ~= nil then
-        local attached, problem = workspaceinterfaces.attach(inc, foreign)
-        if attached == nil then
-            return nil, problem
-        end
+    local importProblem = workspace and workspaceinterfaces.attach(inc, foreign) or nil
+    if importProblem ~= nil then
+        return nil, importProblem
     end
 
     -- One digest for every cache key this build writes. A native host has a compiled

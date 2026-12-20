@@ -99,7 +99,10 @@ end
 
 --- Unpacks interfaces into the importing project's nominal arena and hooks
 --- them into the existing imported-module queries.
-export function attach(inc: Inc, entries: Snapshot): (boolean?, string?)
+export function attach(inc: Inc, entries: Snapshot): string?
+    if next(entries) == nil then
+        return nil
+    end
     local names: {string} = {}
     for name in pairs(entries) do
         names[#names + 1] = name
@@ -112,14 +115,14 @@ export function attach(inc: Inc, entries: Snapshot): (boolean?, string?)
         local entry = assert(entries[name])
         local localPath = localModules[name]
         if localPath ~= nil and localPath ~= entry.path then
-            return nil, ("module %q is defined in %s and %s"):format(name, localPath, entry.path)
+            return ("module %q is defined in %s and %s"):format(name, localPath, entry.path)
         end
         local decoded, problem = interfaceimage.decode(entry.image, {
             nominals = inc.env.projectNominals,
             carried = inc.env.carriedDeclaration,
         })
         if decoded == nil or decoded[name] == nil then
-            return nil, "cannot import the checked interface for " .. name .. ": " .. tostring(problem)
+            return "cannot import the checked interface for " .. name .. ": " .. tostring(problem)
         end
         decoded[name].path, decoded[name].workspacePath = entry.path, entry.path
         semantic[name] = decoded[name]
@@ -127,5 +130,5 @@ export function attach(inc: Inc, entries: Snapshot): (boolean?, string?)
     end
     inc.importModules(semantic, headers)
 
-    return true
+    return nil
 end
