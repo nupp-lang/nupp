@@ -357,4 +357,5 @@ function Check.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Check}
+@allow("private-export-type")
+export const commandType = Check

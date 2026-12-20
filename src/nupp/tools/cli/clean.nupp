@@ -100,4 +100,5 @@ function Clean.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Clean}
+@allow("private-export-type")
+export const commandType = Clean

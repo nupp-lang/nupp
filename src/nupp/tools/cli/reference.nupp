@@ -296,4 +296,5 @@ function Reference.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Reference}
+@allow("private-export-type")
+export const commandType = Reference
