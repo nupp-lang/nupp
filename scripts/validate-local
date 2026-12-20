@@ -138,11 +138,10 @@ win64_tier() (
         ffi=$(NUPP_CC=cl sh scripts/native-libraries libffi)
         NUPP_TEST_WIN64_LIBFFI=$(cygpath -m "$ffi/lib/libnuppffi.dll")
         export NUPP_TEST_WIN64_LIBFFI
-    else
-        bridge=$(sh scripts/core-bridge)
+        NUPP_CORE_BRIDGE=$(cygpath -m "$bridge/nupp-core.exe")
+        export NUPP_CORE_BRIDGE
     fi
-    NUPP_CORE_BRIDGE=$(cygpath -m "$bridge/nupp-core.exe")
-    export NUPP_CORE_BRIDGE
+    [[ -n ${NUPP_CORE_BRIDGE:-} ]] || exit 2
     ./bin/nupp test --jobs=1 --fresh \
         --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
         --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
@@ -151,7 +150,7 @@ win64_tier() (
 # A single checkout uses the same immutable timing history for every shard.
 # Without one, the sharder uses its deterministic no-history deal throughout.
 matrix() {
-    local group platform=$1 kind shards batch workers args
+    local group platform=$1 kind shards batch workers args bridge
     export TIMINGS="$tmp/history.json"
     if [[ -s ${NUPP_LOCAL_HISTORY:-} ]]; then cp "$NUPP_LOCAL_HISTORY" "$TIMINGS"; fi
     # Collapse complete shard sets only. Keep the order of the first shard
@@ -168,7 +167,15 @@ matrix() {
         case "$kind" in
             gates)
                 if [[ $platform == windows ]]; then ./bin/nupp check; fi
-                scripts/core-bridge --test
+                # Share the tested Win64 bridge with tier-up and shell cases.
+                # An ARM64 host selects a separate x64 bridge in win64_tier.
+                if [[ "$target" == x86_64-pc-windows-msvc ]]; then
+                    bridge=$(sh scripts/core-bridge --test)
+                    NUPP_CORE_BRIDGE=$(cygpath -m "$bridge/nupp-core.exe")
+                    export NUPP_CORE_BRIDGE
+                else
+                    scripts/core-bridge --test
+                fi
                 if [[ $platform == linux ]] && surface core; then
                     export NUPP_GUEST_BRIDGE="$PWD/build/c-core-bridge/nupp-core"
                     export NUPP_GUEST_GUARD="$PWD/build/c-core-bridge/nupp-core-guard"

@@ -181,7 +181,7 @@ esac''')
         install("scripts/toolchain", 'echo "/unused"')
         install("scripts/core-bridge", 'echo "bridge $*" >> "$CALLS"; echo "/bridge"')
         install("scripts/native-libraries", 'echo "/ffi"')
-        install("bin/nupp", 'echo "$*" >> "$CALLS"')
+        install("bin/nupp", 'echo "$* bridge=${NUPP_CORE_BRIDGE:-}" >> "$CALLS"')
         for name in ("scripts/core-cli", ".github/scripts/run-suite-shard.sh",
                      ".github/scripts/test-gpu-conformance-windows.sh", "scripts/setup-win64"):
             install(name, ":")
@@ -193,8 +193,12 @@ esac''')
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         commands = calls.read_text()
         self.assertEqual(commands.count("--case=petieruptest/"), 2)
-        self.assertEqual("--win64-contracts" in commands,
-                         self.plan(candidate)["windowsTarget"].startswith("aarch64"))
+        arm = self.plan(candidate)["windowsTarget"].startswith("aarch64")
+        self.assertEqual("--win64-contracts" in commands, arm)
+        self.assertEqual(commands.count("bridge --test"), 1)
+        self.assertEqual(sum(line.startswith("bridge ") for line in commands.splitlines()), 2 if arm else 1)
+        tier = next(line for line in commands.splitlines() if "--case=petieruptest/" in line)
+        self.assertIn("bridge=/bridge/nupp-core.exe", tier)
 
     def test_host_must_finish_the_worker(self):
         host = self.prepare_host()
