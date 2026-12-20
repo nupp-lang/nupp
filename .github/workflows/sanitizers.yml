@@ -1,11 +1,11 @@
-name: Scoped macOS catalog recovery
-run-name: Scoped macOS catalog recovery at ${{ inputs.source }}
+name: Rebalanced macOS core guests
+run-name: Rebalanced macOS core guests at ${{ inputs.source }}
 
 on:
   workflow_dispatch:
     inputs:
       source:
-        description: Exact source commit shared with the catalog run
+        description: Exact source commit carrying the rebalanced catalog costs
         required: true
         type: string
       catalog_run:
@@ -23,14 +23,14 @@ env:
   SOURCE_SHA: ${{ inputs.source }}
 
 jobs:
-  missing-rows:
-    name: macOS arm64 / recover ${{ matrix.case_name }}
+  catalog:
+    name: macOS arm64 / core guests ${{ matrix.shard }}/8
     runs-on: macos-15
     timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
-        case_name: [loaddataarrays, compilerfront, compilerwarmcheck]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -93,18 +93,18 @@ jobs:
           test "$generation" = "$CATALOG_COMPILER_GENERATION"
           printf 'Catalog compiler reused: %s\nCatalog kernels cache hit: %s\n' \
             true "${KERNEL_CACHE:-false}" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Run the missing catalog case in both modes
+      - name: Run the rebalanced core guests and units
         shell: bash
         env:
-          CASE: ${{ matrix.case_name }}
+          SHARD: ${{ matrix.shard }}
         run: >-
           ./bin/nupp run tests/core/guests/acceptance.nupp --ci --target aarch64-apple-darwin
-          --jobs 1 "$CASE"
+          --part "$SHARD/8" --jobs 2 --group catalog
       - name: Upload the catalog row evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: scoped-catalog-recovery-${{ matrix.case_name }}
+          name: scoped-rebalanced-catalog-${{ matrix.shard }}
           path: |
             build/core-acceptance/costs.json
             build/core-acceptance/*.log
