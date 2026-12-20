@@ -24,17 +24,6 @@ local fingerprint = require("nupp.compiler.project.fingerprint")
 local json = require("serde.json")
 local targetlayout = require("nupp.compiler.targetlayout")
 
-local function readFile(path: string): string?
-    local file = io.open(path, "rb")
-    if not file then
-        return nil
-    end
-    local text = file:read("*a")
-    file:close()
-
-    return text
-end
-
 -- Cache keys use the build's content digest, which the CLI answers natively:
 -- SHA-256 in Nupp ran at about 75 KB/s here, and hashing the lowering's 2 MB
 -- of sources took most of every cached selection.
@@ -46,20 +35,19 @@ end
 
 -- A module's source and, transitively, the sources of the modules it requires
 -- within the build. Unrelated edits (another fixture) leave the key unchanged.
-local function moduleDigests(paths: {[string]: string}): {[string]: string}
-    local sources, requires = {}, {}
-    for name, path in pairs(paths) do
-        sources[name] = readFile(path) or ""
+local function moduleDigests(sources: {[string]: string}): {[string]: string}
+    local requires = {}
+    for name, source in pairs(sources) do
         local list = {}
-        for required in sources[name]:gmatch('require%("([%w%.]+)"%)') do
-            if paths[required] then
+        for required in source:gmatch('require%("([%w%.]+)"%)') do
+            if sources[required] then
                 list[#list + 1] = required
             end
         end
         requires[name] = list
     end
     local result = {}
-    for name in pairs(paths) do
+    for name in pairs(sources) do
         local seen, order, pending = {[name] = true}, {name}, {name}
         while #pending > 0 do
             local current = table.remove(pending)
@@ -73,7 +61,7 @@ local function moduleDigests(paths: {[string]: string}): {[string]: string}
         table.sort(order)
         local parts = {}
         for _, member in ipairs(order) do
-            parts[#parts + 1] = member .. "\0" .. sources[member]
+            parts[#parts + 1] = member .. "\0" .. assert(sources[member])
         end
         result[name] = digestOf(table.concat(parts, "\0"))
     end
@@ -180,15 +168,16 @@ export function select(
     local scoped = cleanup.profile(base)
     local resolved, owners = {}, service.owners(build.catalog)
     local byName = {}
-    local paths = {}
+    local sources: {[string]: string} = {}
     -- A function that raises records its owner id (its place in the
     -- catalog) in its code, so its key carries the id; `raises` lists every
     -- raise by id and site, for the texts the guest reports.
     local raises, ids = raiseRows(owners)
     for _, owner in ipairs(owners) do
-        local name = owner.scope.name .. "." .. owner.name
+        local moduleName = owner.scope.name
+        local name = moduleName .. "." .. owner.name
         byName[name] = owner
-        paths[owner.scope.name] = owner.scope.path
+        sources[moduleName] = sources[moduleName] or build.session.checkedSource(moduleName)
         owner.nativeABI = handlers and handlers[name] and "handler" or "leaf"
     end
     local compiler, reusable = kernelcompiler.keyed(root, build.session.cacheFingerprint)
@@ -197,9 +186,9 @@ export function select(
     end
     -- Handlers read the dispatch table through the context layout.
     if context then
-        compiler = digestOf(compiler .. "\0" .. (readFile(context.path) or ""))
+        compiler = digestOf(compiler .. "\0" .. build.session.checkedSource(context.name))
     end
-    local modules = moduleDigests(paths)
+    local modules = moduleDigests(sources)
     local codes, keys = {}, {}
     if cacheDirectory then
         local mkdir: any = (os as any).mkdir
