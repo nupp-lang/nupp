@@ -2801,6 +2801,7 @@ function checkMod.check(
         end
         c.temporaryOwners[#c.temporaryOwners] = nil
         for _, node in ipairs(temporaries) do
+            c.own.releaseSourceTemporary(node)
             if not node.temporaryConsumed and not node.temporaryReported then
                 local inferred = node.inferredType
                 local cleanups = inferred and inferred.cleanups or {}

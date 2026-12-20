@@ -2272,7 +2272,7 @@ function types.capability(t: types.Type, facts: types.CapabilityFacts?): types.C
         loans[#loans + 1] = loan
     end
     local roots = sortedFlowValues(facts.roots)
-    if t.tag == "borrowed" or #roots > 0 or facts.regionRoot then
+    if #loans == 0 and (t.tag == "borrowed" or #roots > 0 or facts.regionRoot) then
         loans[
             #loans + 1
         ] = types.Loan(

@@ -93,11 +93,18 @@ Lua worker copying or interpreted callback is silently substituted.
 
 #### Scoped loan checker checkpoint
 
-Use an affine job ticket with a consuming `join` and a terminal that joins on
-scope exit. The scoped batch body receives a borrowed batch. Submitting work
-borrows the batch and input for shared access and the output for exclusive
-access. The ticket carries each of those loans. Cancellation requests use the
-shared batch and leave every outstanding ticket live.
+The checker examples use `parallel.each` for synchronous work on one writable
+span, an explicit partition count, read input, scalar uniform, and native
+kernel. It returns one status per partition in partition order after joining.
+Preflight validates the count and every resulting region before starting work.
+
+`parallel.batch` calls a `scoped` body with a borrowed batch and returns the
+body's result and statuses in submission order. `Batch:submit` borrows the
+batch and input for shared access and the output for exclusive access. Its
+affine ticket carries each loan. `Batch:cancel` requests cancellation through
+the shared batch. The consuming `Ticket:join` and its automatic terminal wait
+for completion before releasing those loans. The terminal discards the
+individual status, which remains available in the batch result.
 
 The checker already accepts two live tickets borrowing only separate
 `splitat` children. It refuses an overlapping submission and refuses a write
@@ -106,11 +113,14 @@ also refuses returning a borrowed batch or a batch-rooted ticket from the
 scoped callback (`NUPP2608`).
 
 The full `borrows (batch, output, input)` signature needs a flow fact for each
-source. The existing single access flag marks the batch and shared input
-exclusive, and the single region path is dropped when the sources name
-different places. Keep the batch and input shared while retaining the exact
-exclusive output path. Exercise a second submission with the same input and
-another sibling, and keep both input and output loans through cancellation.
+source. Keep the batch and input shared while retaining the exact exclusive
+output path. Exercise a second submission with the same input and another
+sibling, and keep both input and output loans through cancellation.
+
+The submission eligibility check must resolve the exact native target and its
+reachable effects before these signatures can accept production calls. The
+checker examples use typed declaration fixtures to check the ownership
+contract independently of dispatch.
 
 ### Memory and effect contracts
 

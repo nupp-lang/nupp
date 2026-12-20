@@ -1036,6 +1036,9 @@ export function install(c: state.Checker): state.StatHandlers
                 for key, value in pairs(capture.facts) do
                     (facts as any)[key] = value
                 end
+                if capture.facts.loans then
+                    c.own.holdSourceLoans(entry, capture.token, capture.facts.loans)
+                end
                 facts.capturedBorrowRoots = true
             end
             if entry and entry.automaticOwner then
@@ -2055,7 +2058,15 @@ export function install(c: state.Checker): state.StatHandlers
         local checkedBody: any = body
         local borrowed = checkedBody.borrowCaptures or {}
         local takenRoots = {}
+        local takenLoans: {T.Loan}? = nil
         for _, capture in ipairs(checkedBody.takenCaptures or {}) do
+            if capture.facts and capture.facts.loans then
+                local held = takenLoans or {}
+                for _, loan in ipairs(capture.facts.loans) do
+                    held[#held + 1] = loan
+                end
+                takenLoans = held
+            end
             for _, root in ipairs(capture.facts and capture.facts.roots or {}) do
                 takenRoots[#takenRoots + 1] = root
             end
@@ -2091,6 +2102,11 @@ export function install(c: state.Checker): state.StatHandlers
                 local facts = c.own.capabilityFacts(functionEntry)
                 facts.roots = roots
                 facts.capturedBorrowRoots = true
+            end
+            if takenLoans then
+                local facts = c.own.capabilityFacts(functionEntry)
+                c.own.extendSourceLoans(facts, takenLoans)
+                c.own.holdSourceLoans(functionEntry, nameTok, facts.loans or {})
             end
         end
         if ft.tag == "affine" then

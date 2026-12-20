@@ -95,11 +95,19 @@ function expr.install(c: state.Checker): nil
         end
         local facts = c.own.capabilityFacts(node)
         local roots, seen = {}, {}
+        local loans: {T.Loan}? = nil
         for _, root in ipairs(facts.roots or {}) do
             roots[#roots + 1], seen[root] = root, true
         end
         for _, capture in ipairs(body and body.takenCaptures or {}) do
             retainInputs(node, capture.facts and capture.facts.inputDependencies or {})
+            if capture.facts and capture.facts.loans then
+                local held = loans or {}
+                for _, loan in ipairs(capture.facts.loans) do
+                    held[#held + 1] = loan
+                end
+                loans = held
+            end
             for _, root in ipairs(capture.facts and capture.facts.roots or {}) do
                 if not seen[root] then
                     roots[#roots + 1], seen[root] = root, true
@@ -108,6 +116,9 @@ function expr.install(c: state.Checker): nil
         end
         if #roots > 0 then
             facts.roots = roots
+        end
+        if loans then
+            c.own.extendSourceLoans(facts, loans)
         end
     end
 
@@ -1983,6 +1994,7 @@ function expr.install(c: state.Checker): nil
             local elems: {Type} = {}
             local expanded = false
             local aggregateMoves, aggregateRoots = {}, {}
+            local aggregateSourceLoans: {T.Loan}? = nil
             local ownsElements = false
             local computedKey = false
             local rootSeen = {}
@@ -2042,6 +2054,14 @@ function expr.install(c: state.Checker): nil
                 node.affineAggregate = true
                 if c.ownershipKind(valueT) == "affine" then
                     ownsElements = true
+                    local loans = c.own.sourceLoansOf(value, result)
+                    if loans then
+                        local held = aggregateSourceLoans or {}
+                        for _, loan in ipairs(loans) do
+                            held[#held + 1] = loan
+                        end
+                        aggregateSourceLoans = held
+                    end
                     c.moveExpression(value, valueT, "affine aggregate element", "affine")
                     if value.automaticOwnerMove then
                         aggregateMoves[#aggregateMoves + 1] = value.automaticOwnerMove
@@ -2061,6 +2081,9 @@ function expr.install(c: state.Checker): nil
 
             local function aggregateType(valueT: Type): Type
                 if ownsElements then
+                    if aggregateSourceLoans then
+                        c.own.extendSourceLoans(c.own.capabilityFacts(node), aggregateSourceLoans)
+                    end
                     return T.affine(valueT, {}, true)
                 elseif #aggregateRoots > 0 then
                     c.own.capabilityFacts(node).roots = aggregateRoots
