@@ -1,0 +1,287 @@
+@!internal
+module nupp.graphics.transport.pipelines
+
+local memory = require("nupp.runtime.provider.wgpumemory")
+local render = require("nupp.runtime.provider.wgpurender")
+local resources = require("nupp.graphics.transport.resources")
+local json = require("nupp.codec.json.provider")
+
+local value = resources.value
+local named = resources.named
+local handle = resources.handle
+local retain = resources.retain
+local optional = resources.optional
+
+local function stage(source: any): nil
+    -- Stage layouts share these fields, but each caller writes its own typed struct.
+    assert(source.zero_initialize_workgroup_memory and next(source.constants) == nil, "unsupported shader stage flags")
+end
+
+local function bindLayout(registry: resources.Registry, action: any): nil
+    local id, source = action[1], action[2]
+    local entries = carray(memory.BindGroupLayoutEntry, #source.entries)
+    for i, input in ipairs(source.entries) do
+        local entry = @unsafe entries[i - 1]
+        entry.binding = input.binding
+        entry.visibility = 0
+        for visibility in input.visibility:gmatch("[%w_]+") do
+            entry.visibility = (entry.visibility | named("shader stage", visibility)) as uint64
+        end
+        assert(value(input.count) == nil, "GPU binding arrays are outside the fixture format")
+        local kind = input.ty
+        if kind.Buffer then
+            local buffer = kind.Buffer
+            local binding = buffer.ty
+            if type(binding) == "table" then
+                binding = buffer.ty.Storage.read_only and "read-only" or "Storage"
+            end
+            entry.buffer.type = named("buffer binding", binding)
+            entry.buffer.hasDynamicOffset = buffer.has_dynamic_offset and 1 or 0
+            entry.buffer.minBindingSize = value(buffer.min_binding_size) or 0
+        elseif kind.Sampler then
+            entry.sampler.type = named("sampler binding", kind.Sampler)
+        elseif kind.Texture then
+            local texture = kind.Texture
+            local sample = texture.sample_type
+            if type(sample) == "table" then
+                sample = texture.sample_type.Float.filterable and "float" or "unfilterable"
+            else
+                sample = sample:lower()
+            end
+            entry.texture.sampleType = named("sample type", sample)
+            entry.texture.viewDimension = named("view dimension", texture.view_dimension)
+            entry.texture.multisampled = texture.multisampled and 1 or 0
+        elseif kind.StorageTexture then
+            local texture = kind.StorageTexture
+            entry.storageTexture.access = named("access", texture.access)
+            entry.storageTexture.format = named("texture format", texture.format)
+            entry.storageTexture.viewDimension = named("view dimension", texture.view_dimension)
+        else
+            error("unsupported GPU binding layout")
+        end
+    end
+    local desc: memory.BindGroupLayoutDescriptor = memory.new("WGPUBindGroupLayoutDescriptor")
+    desc.label = memory.view(value(source.label))
+    desc.entryCount = #source.entries
+    desc.entries = memory.raw(entries)
+    retain(
+        registry,
+        id,
+        "bind group layout",
+        registry.lib.wgpuDeviceCreateBindGroupLayout(registry.device, desc),
+        registry.lib.wgpuBindGroupLayoutRelease,
+        json.encode(source)
+    )
+end
+
+local function bindGroup(registry: resources.Registry, action: any): nil
+    local id, source = action[1], action[2]
+    local entries = carray(memory.BindGroupEntry, #source.entries)
+    for i, input in ipairs(source.entries) do
+        local entry = @unsafe entries[i - 1]
+        entry.binding = input.binding
+        local resource = input.resource
+        if resource.Buffer then
+            entry.buffer = handle(registry, resource.Buffer.buffer, "buffer")
+            entry.offset = resource.Buffer.offset
+            entry.size = value(resource.Buffer.size) or 0xffffffffffffffffULL
+        elseif resource.Sampler then
+            entry.sampler = handle(registry, resource.Sampler, "sampler")
+        elseif resource.TextureView then
+            entry.textureView = handle(registry, resource.TextureView, "view")
+        else
+            error("unsupported GPU bind group resource")
+        end
+    end
+    local desc: memory.BindGroupDescriptor = memory.new("WGPUBindGroupDescriptor")
+    desc.label = memory.view(value(source.label))
+    desc.layout = handle(registry, source.layout, "bind group layout")
+    desc.entryCount = #source.entries
+    desc.entries = memory.raw(entries)
+    retain(
+        registry,
+        id,
+        "bind group",
+        registry.lib.wgpuDeviceCreateBindGroup(registry.device, desc),
+        registry.lib.wgpuBindGroupRelease
+    )
+end
+
+local function pipelineLayout(registry: resources.Registry, action: any): nil
+    local id, source = action[1], action[2]
+    local count = #source.bind_group_layouts
+    local layouts = memory.new("WGPUBindGroupLayout[?]", count)
+    for i, ref in ipairs(source.bind_group_layouts) do
+        layouts[i - 1] = optional(registry, ref, "bind group layout")
+    end
+    local desc: memory.PipelineLayoutDescriptor = memory.new("WGPUPipelineLayoutDescriptor")
+    desc.label = memory.view(value(source.label))
+    desc.bindGroupLayoutCount = count
+    desc.bindGroupLayouts = memory.raw(layouts)
+    retain(
+        registry,
+        id,
+        "pipeline layout",
+        registry.lib.wgpuDeviceCreatePipelineLayout(registry.device, desc),
+        registry.lib.wgpuPipelineLayoutRelease
+    )
+end
+
+local function computePipeline(registry: resources.Registry, action: any): nil
+    local source = action.desc
+    local desc: memory.ComputePipelineDescriptor = memory.new("WGPUComputePipelineDescriptor")
+    desc.label = memory.view(value(source.label))
+    desc.layout = optional(registry, source.layout, "pipeline layout")
+    stage(source.stage)
+    desc.compute.module = handle(registry, source.stage.module, "shader")
+    desc.compute.entryPoint = memory.view(value(source.stage.entry_point))
+    retain(
+        registry,
+        action.id,
+        "compute pipeline",
+        registry.lib.wgpuDeviceCreateComputePipeline(registry.device, desc),
+        registry.lib.wgpuComputePipelineRelease
+    )
+end
+
+local function vertexBuffers(source: {any}): any
+    if #source == 0 then
+        return nil
+    end
+    local buffers = carray(memory.VertexBufferLayout, #source)
+    for i, input in ipairs(source) do
+        local layout = @unsafe buffers[i - 1]
+        layout.arrayStride = input.arrayStride
+        layout.stepMode = named("vertex step", input.stepMode)
+        local attributes = carray(memory.VertexAttribute, #input.attributes)
+        for j, inputAttr in ipairs(input.attributes) do
+            local attribute = @unsafe attributes[j - 1]
+            attribute.format = named("vertex format", inputAttr.format)
+            attribute.offset = inputAttr.offset
+            attribute.shaderLocation = inputAttr.shaderLocation
+        end
+        layout.attributeCount = #input.attributes
+        layout.attributes = memory.raw(attributes)
+    end
+
+    return buffers
+end
+
+local function blend(source: any): any
+    if value(source) == nil then
+        return nil
+    end
+    local result: memory.BlendState = memory.new("WGPUBlendState")
+    result.color.operation = named("blend operation", source.color.operation)
+    result.color.srcFactor = named("blend factor", source.color.srcFactor)
+    result.color.dstFactor = named("blend factor", source.color.dstFactor)
+    result.alpha.operation = named("blend operation", source.alpha.operation)
+    result.alpha.srcFactor = named("blend factor", source.alpha.srcFactor)
+    result.alpha.dstFactor = named("blend factor", source.alpha.dstFactor)
+
+    return result
+end
+
+local function fragment(registry: resources.Registry, source: any): any
+    if value(source) == nil then
+        return nil
+    end
+    local desc: memory.FragmentState = memory.new("WGPUFragmentState")
+    stage(source.stage)
+    desc.module = handle(registry, source.stage.module, "shader")
+    desc.entryPoint = memory.view(value(source.stage.entry_point))
+    local targets = carray(memory.ColorTargetState, #source.targets)
+    for i, input in ipairs(source.targets) do
+        local target = @unsafe targets[i - 1]
+        target.format = named("texture format", input.format)
+        target.blend = memory.raw(blend(input.blend))
+        target.writeMask = input.writeMask
+    end
+    desc.targetCount = #source.targets
+    desc.targets = memory.raw(targets)
+
+    return desc
+end
+
+local function stencil(input: any): memory.StencilFaceState
+    local face: memory.StencilFaceState = memory.new("WGPUStencilFaceState")
+    face.compare = named("compare", input.compare)
+    face.failOp = named("stencil op", input.failOp)
+    face.depthFailOp = named("stencil op", input.depthFailOp)
+    face.passOp = named("stencil op", input.passOp)
+
+    return face
+end
+
+local function depth(source: any): any
+    if value(source) == nil then
+        return nil
+    end
+    local desc: memory.DepthStencilState = memory.new("WGPUDepthStencilState")
+    desc.format = named("texture format", source.format)
+    desc.depthWriteEnabled = named("optional bool", source.depth_write_enabled and "yes" or "no")
+    desc.depthCompare = named("compare", source.depth_compare)
+    desc.stencilFront = stencil(source.stencil.front)
+    desc.stencilBack = stencil(source.stencil.back)
+    desc.stencilReadMask = source.stencil.read_mask
+    desc.stencilWriteMask = source.stencil.write_mask
+    desc.depthBias = source.bias.constant
+    desc.depthBiasSlopeScale = source.bias.slope_scale
+    desc.depthBiasClamp = source.bias.clamp
+
+    return desc
+end
+
+local function renderPipeline(registry: resources.Registry, action: any): nil
+    local source = action.desc
+    local desc: memory.RenderPipelineDescriptor = memory.new("WGPURenderPipelineDescriptor")
+    desc.label = memory.view(value(source.label))
+    desc.layout = optional(registry, source.layout, "pipeline layout")
+    local vertex = assert(source.vertex.Vertex, "GPU mesh pipelines are outside the fixture format")
+    stage(vertex.stage)
+    desc.vertex.module = handle(registry, vertex.stage.module, "shader")
+    desc.vertex.entryPoint = memory.view(value(vertex.stage.entry_point))
+    desc.vertex.bufferCount = #vertex.buffers
+    desc.vertex.buffers = memory.raw(vertexBuffers(vertex.buffers))
+    local primitive = source.primitive
+    if value(primitive) ~= nil then
+        assert(primitive.polygonMode == "fill" and not primitive.conservative, "unsupported GPU primitive raster mode")
+        desc.primitive.topology = named("primitive topology", primitive.topology)
+        desc.primitive.frontFace = named("front face", primitive.frontFace)
+        desc.primitive.cullMode = named("cull mode", primitive.cullMode)
+        desc.primitive.unclippedDepth = primitive.unclippedDepth and 1 or 0
+    else
+        desc.primitive.topology = named("primitive topology", "triangle-list")
+        desc.primitive.frontFace = named("front face", "ccw")
+    end
+    desc.depthStencil = memory.raw(depth(source.depth_stencil))
+    desc.multisample.count = value(source.multisample) == nil and 1 or source.multisample.count
+    desc.multisample.mask = value(source.multisample) == nil and 4294967295
+        or math.min(source.multisample.mask, 4294967295)
+    desc.multisample.alphaToCoverageEnabled = source.multisample and source.multisample.alphaToCoverageEnabled and 1
+        or 0
+    desc.fragment = memory.raw(fragment(registry, source.fragment))
+    retain(registry, action.id, "render pipeline", render.createpipeline(registry.device, desc), render.releasepipeline)
+end
+
+export function apply(registry: resources.Registry, kind: string, action: any): boolean
+    if kind == "CreateBindGroupLayout" then
+        bindLayout(registry, action)
+    elseif kind == "CreateBindGroup" then
+        bindGroup(registry, action)
+    elseif kind == "CreatePipelineLayout" then
+        pipelineLayout(registry, action)
+    elseif kind == "CreateComputePipeline" then
+        computePipeline(registry, action)
+    elseif kind == "CreateGeneralRenderPipeline" then
+        renderPipeline(registry, action)
+    elseif kind == "DropBindGroupLayout" then
+        resources.drop(registry, action, "bind group layout")
+    elseif kind == "DropBindGroup" then
+        resources.drop(registry, action, "bind group")
+    else
+        return false
+    end
+
+    return true
+end

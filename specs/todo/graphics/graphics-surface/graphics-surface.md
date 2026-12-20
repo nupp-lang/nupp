@@ -51,7 +51,7 @@ offscreen measurement that needs no window, so no task here waits on a
 device task, and no device task waits on `graphics-transport-decision`.
 The Tecs migration needs the device track before GG-7.
 
-- [ ] `graphics-transport-packet` Pin the fixtures and build the packet encoder and its native replayer (**PHASE**)
+- [x] `graphics-transport-packet` Pin the fixtures and build the packet encoder and its native replayer (**PHASE**)
   - [x] `graphics-transport-control` Pin the Tecs frame fixture and a vertex-buffer fixture
     - A fixture in this repository holds one named Tecs scene, the Tecs commit it was captured at, and the stored command stream of one representative frame, with its per-frame encoder command count and resource-creation call count recorded separately.
     - The fixture records which Nupp commit and runtime the Tecs control runs on at that Tecs commit.
@@ -60,7 +60,7 @@ The Tecs migration needs the device track before GG-7.
     - `src/nupp/runtime/provider/wgpurender.nupp` declares a checked `cdef` function for every wgpu-native command the two fixtures use that `src/nupp/runtime/provider/wgpu.nupp` does not already declare, and `src/nupp/runtime/provider/wgpumemory.nupp` declares the struct layouts those commands take.
     - The header ABI probe (`tests/fixtures/wgpu/abi.c`) prints every added layout, and the conformance check holds each to the pinned headers.
     - A test shows a compute-only program does not load `wgpurender.nupp`, and the existing provider tests pass unchanged.
-  - [ ] `graphics-packet-prototype` Build the versioned packet encoder and its native replayer
+  - [x] `graphics-packet-prototype` Build the versioned packet encoder and its native replayer
     - A Nupp encoder writes the fixture frames as a versioned binary packet that can be written to a file with its WGSL source and required adapter features.
     - A native replayer written in Nupp replays the packet on one offscreen target through the checked `cdef` declarations, with bounds and alignment checks, generation-checked handles and resource pinning, and records the readback hash.
     - A test shows a malformed record fails with a decode error that names it, and a test shows a stale handle is refused.

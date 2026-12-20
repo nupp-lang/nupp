@@ -61,3 +61,41 @@ little-endian float32 values.
 
 These fixtures are inputs to the later packet encoder and replayer. The
 Tecs shader material carries its [MIT notice](fixtures/tecs-shapes/LICENSE-MIT).
+
+## Encode and replay a frame
+
+Run the fixture byte comparisons without a GPU.
+
+```sh
+cd bench/graphics-transport
+../../bin/nupp run test.nupp
+```
+
+Create a packet and replay it with a pinned wgpu-native library selected by
+`NUPP_WGPU_LIBRARY`. Run the native test to replay both fixtures and check a
+stale vertex-buffer reference.
+
+```sh
+../../bin/nupp run encode.nupp fixtures/vertex-triangle triangle.packet
+../../bin/nupp run run.nupp triangle.packet
+../../bin/nupp run nativetest.nupp
+```
+
+Version 1 starts with the eight bytes `NUPPGPU\0`, a little-endian 32-bit
+version, and a little-endian 32-bit record count. Each record starts with its
+32-bit kind and byte length in the same order. Zero padding places the next
+record on a four-byte boundary. The kinds are metadata (1), setup action (2),
+frame action (3), and asset (4). Actions carry ordered command JSON with
+sorted object keys. An asset starts with its name's 32-bit byte length, then
+the name and original file bytes. A referenced `PointerId` in a packet carries
+the fixture ID and its generation. Replay refuses stale generations and
+released IDs before calling the provider.
+
+The replayer submits the captured setup and frame commands against one
+offscreen device. It waits for the readback, removes row padding, and reports
+the SHA-256 of the BGRA bytes. On Apple M5 Pro and Metal, the Tecs frame
+produced `3b16ab856e3a3b4b4879449031114f191cee8f71613c452821b7b5bcf93ffb83`
+and the vertex frame produced
+`6957656539ec4ec7f1deee62c3010a66c24cf9ba6a58f7665deddc333439f62b`.
+The native test checks the rendered content without requiring the same hash
+on every adapter.
