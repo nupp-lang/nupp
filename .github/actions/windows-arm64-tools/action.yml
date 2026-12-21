@@ -8,7 +8,16 @@ runs:
       run: |
         $bash = 'C:/msys64/usr/bin/bash.exe'
         if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
-        & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
+        # Install only the build tools. The toolchain group also unpacks the
+        # debugger, analyzer and their Python and Tcl/Tk dependencies on every
+        # test runner. Clang pulls in clang-libs, which provides libclang.dll.
+        $install = 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-lld mingw-w64-clang-aarch64-llvm mingw-w64-clang-aarch64-llvm-tools mingw-w64-clang-aarch64-compiler-rt mingw-w64-clang-aarch64-crt mingw-w64-clang-aarch64-headers mingw-w64-clang-aarch64-libc++ mingw-w64-clang-aarch64-libunwind mingw-w64-clang-aarch64-winpthreads mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
+        # Keep the Python executables used for compiler recovery and DX12
+        # conformance independent of the runner's system Python aliases.
+        if ($env:GITHUB_JOB -in 'build-windows-arm64', 'gpu-conformance-windows') {
+          $install += ' mingw-w64-clang-aarch64-python'
+        }
+        & $bash -lc $install
         if ($LASTEXITCODE -ne 0) { throw 'clangarm64 provisioning failed' }
         Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
         Add-Content $env:GITHUB_ENV 'NUPP_NATIVE_TARGET=aarch64-pc-windows-gnullvm'

@@ -486,6 +486,7 @@ jobs:
         run: |
           bash .github/scripts/test-required-ci.sh
           bash .github/scripts/test-merge-suite-timings.sh
+          bash .github/scripts/test-windows-current-compiler.sh
           bash .github/scripts/test-trunk-compiler-keys.sh
           python3 .github/scripts/test-restore-pr-compiler.py
           bash .github/scripts/test-restore-queue-artifact.sh
@@ -982,11 +983,39 @@ jobs:
     if: needs.classify.outputs.build-windows-arm64 == 'true'
     runs-on: windows-11-arm
     timeout-minutes: 150
+    outputs:
+      generation: ${{ steps.current.outputs.generation }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
 
+      # The stage-two job would discard a freshly built seed if the
+      # compiler from trunk already matches. Check before doing that work.
+      - name: Check for a current Windows ARM64 compiler on trunk
+        id: current
+        if: github.event_name == 'merge_group' && needs.classify.outputs.trunk-commits != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TRUNK_COMMITS: ${{ needs.classify.outputs.trunk-commits }}
+          CORE_PINS: ${{ hashFiles('scripts/toolchain.pins') }}
+        run: |
+          if ! bash .github/scripts/windows-current-compiler.sh "$(cygpath -u "$RUNNER_TEMP")/current"; then
+            echo "No verified compiler from trunk. Use the pinned seed."
+          fi
+
+      - name: Hand off the verified Windows ARM64 compiler
+        if: steps.current.outputs.generation != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-arm64-current
+          path: ${{ runner.temp }}/current
+          retention-days: 2
+          if-no-files-found: error
+
       - name: Identify the stage built from the pinned seed
+        if: &need-windows-seed steps.current.outputs.generation == ''
         id: stage-one-key
         shell: bash
         env:
@@ -998,6 +1027,7 @@ jobs:
         run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
       - name: Restore stage one for these compiler sources
+        if: *need-windows-seed
         id: stage-one
         uses: actions/cache@v4
         with:
@@ -1006,7 +1036,7 @@ jobs:
 
       - name: Recover stage one from the verified merge candidate
         id: stage-one-queue
-        if: steps.stage-one.outputs.cache-hit != 'true' && needs.classify.outputs.queue-run != ''
+        if: steps.current.outputs.generation == '' && steps.stage-one.outputs.cache-hit != 'true' && needs.classify.outputs.queue-run != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1018,11 +1048,13 @@ jobs:
           fi
 
       - name: Provision the native SDK
-        if: steps.stage-one.outputs.cache-hit != 'true' && steps.stage-one-queue.outputs.restored != 'true'
+        if: &build-windows-seed >-
+          steps.current.outputs.generation == '' && steps.stage-one.outputs.cache-hit != 'true'
+          && steps.stage-one-queue.outputs.restored != 'true'
         uses: ./.github/actions/windows-arm64-tools
 
       - name: Restore the compiler's toolchain
-        if: steps.stage-one.outputs.cache-hit != 'true' && steps.stage-one-queue.outputs.restored != 'true'
+        if: *build-windows-seed
         uses: actions/cache/restore@v4
         with:
           path: .nupp-cache/toolchain
@@ -1030,19 +1062,21 @@ jobs:
           restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build the compiler on the pinned Windows ARM64 core
-        if: steps.stage-one.outputs.cache-hit != 'true' && steps.stage-one-queue.outputs.restored != 'true'
+        if: *build-windows-seed
         shell: bash
         run: |
           bash .github/scripts/build-windows-arm64-compiler.sh pin build/windows-stage
           tar -cf build/windows-stage.tar -C build/windows-stage .
 
       - name: Record the seed stage's inputs
+        if: *need-windows-seed
         shell: bash
         env:
           KEY: ${{ steps.stage-one-key.outputs.key }}
         run: printf '%s\n' "$KEY" > build/stage-key
 
       - name: Hand off the native compiler built from the seed
+        if: *need-windows-seed
         uses: actions/upload-artifact@v4
         with:
           name: windows-arm64-stage-one
@@ -1071,6 +1105,7 @@ jobs:
         uses: ./.github/actions/prepare
         with:
           windows-arm64-bootstrap: "true"
+          windows-arm64-current: ${{ needs.build-windows-arm64-seed.outputs.generation }}
           save: "true"
           trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
@@ -1112,13 +1147,18 @@ jobs:
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
 
+      # The stores stamp entries with the compiler generation. Runtime or
+      # bootstrap changes can replace it without touching src. Give that
+      # generation a new immutable key even when the project is unchanged.
       - name: Restore the content-validated compiler cache
+        id: checked-project
         uses: actions/cache/restore@v4
         with:
           path: build/cache
           key: >-
             nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('src/**', 'nupp.lua', 'scripts/toolchain.pins') }}
+            hashFiles('.nupp/core-cli/current', 'src/**', 'tests/tools/test/runner/**', 'evals/lib/**',
+            'nupp.lua', 'scripts/toolchain.pins') }}
           restore-keys: |
             nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-
 
@@ -1147,19 +1187,15 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: scripts/author-checks HEAD^1 --only Duplicates --summary "$GITHUB_STEP_SUMMARY"
 
-      # Saved whatever the two steps above concluded. The entries validate
-      # their own content, so a stale one is a miss and cannot change an
-      # answer, and a run that fails the check still keeps what the next run
-      # would otherwise redo.
+      # Publish a complete cache once. A failed run must leave the key
+      # available for the next successful run.
       - name: Save the content-validated compiler cache
-        if: always()
+        if: steps.checked-project.outputs.cache-hit != 'true' && steps.checked-project.outputs.cache-primary-key != ''
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
           path: build/cache
-          key: >-
-            nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('src/**', 'nupp.lua', 'scripts/toolchain.pins') }}
+          key: ${{ steps.checked-project.outputs.cache-primary-key }}
 
   build-linux-x64:
     name: Build the compiler / Linux x64
@@ -1923,11 +1959,10 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      # An account runs five macOS jobs at once, and a nightly that holds all
-      # five leaves a merge group's smoke test waiting for an hour or more. The
-      # nightly's only other macOS job is `build-macos`, which every leg waits
-      # on, so it never adds a fifth.
-      max-parallel: ${{ github.event_name == 'schedule' && 4 || 256 }}
+      # A nightly or manual full run can occupy all five Mac runners for
+      # hours. Leave one free for merge queue smoke checks. The build that
+      # supplies this matrix has already finished when its legs start.
+      max-parallel: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 4 || 256 }}
       matrix:
         include: ${{ fromJSON(needs.classify.outputs.macos-legs) }}
     steps: *leg-steps

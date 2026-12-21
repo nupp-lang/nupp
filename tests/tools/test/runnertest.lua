@@ -1054,12 +1054,10 @@ function M.processAndSharedWorkersRunAtTheSameTime()
     local shellMarker = dir .. "/shell-ready"
     local sharedMarker = dir .. "/shared-ready"
 
-    -- Each side waits on the wall clock, and long enough for the other to start.
-    -- The shell lane joins once the Nupp workers have claimed their pieces, and
-    -- its process worker boots after that: on a loaded four-core runner the two
-    -- together have taken over five seconds. The wait ends when the marker
-    -- appears, so the bound costs nothing when the lanes overlap. `os.clock` is
-    -- CPU time across every thread of the process, not elapsed time.
+    -- Each side waits on the wall clock, and long enough for the other to start. A
+    -- worker can take several seconds to boot on a loaded machine. The wait ends when
+    -- the marker appears, so the bound costs nothing when the lanes overlap. `os.clock`
+    -- is CPU time across every thread of the process, not elapsed time.
     local function suite(marker, other, shell)
         return (
             [=[
@@ -1110,7 +1108,13 @@ return M
     test.eq(invocation.status, 0, "the overlapping run succeeded" .. evidence(invocation))
     test.eq(report.total, 3, "all three execution lanes ran")
     test.eq(report.passed, 3, "isolated work ran first and shell work overlapped")
-    test.eq(#report.shards, 6, "each execution lane reported both planned slices")
+    local workers = {shared = 0, shell = 0, isolated = 0}
+    for _, shard in ipairs(report.shards) do
+        workers[shard.executionLane] = workers[shard.executionLane] + 1
+    end
+    test.eq(workers.isolated, 2, "isolated work has both slots before the other queues start")
+    test.eq(workers.shared, 1, "a shared worker leaves room for the shell worker")
+    test.eq(workers.shell, 1, "the two overlapping queues share the two slots")
     local reportedLanes = {}
     for _, suite in ipairs(report.suites) do
         if suite.executionLane then
@@ -1118,6 +1122,31 @@ return M
         end
     end
     test(reportedLanes.isolated and reportedLanes.shared and reportedLanes.shell)
+    os.execute("rm -rf " .. string.format("%q", dir))
+end
+
+function M.fullQueuesTakeTurnsWithinTheWorkerLimit()
+    local dir = copiedRunner()
+    local suite = "return {runs = function() %s end}\n"
+    for i = 1, 2 do
+        write(dir .. "/tests/base" .. i .. "test.lua", suite:format("assert(true)"))
+        write(dir .. "/tests/shell" .. i .. "test.lua", suite:format("assert(os.execute ~= nil)"))
+    end
+    local report = decode(runJson(dir, "--jobs=2 --json --timings=0 --no-color"))
+    test.eq(report.passed, 4)
+    local lastShared, firstShell = 0, math.huge
+    local workers = {shared = 0, shell = 0}
+    for _, shard in ipairs(report.shards) do
+        workers[shard.executionLane] = workers[shard.executionLane] + 1
+        if shard.executionLane == "shared" then
+            lastShared = math.max(lastShared, shard.collectedAt)
+        else
+            firstShell = math.min(firstShell, shard.startedAt)
+        end
+    end
+    test.eq(workers.shared, 2)
+    test.eq(workers.shell, 2)
+    test(lastShared <= firstShell, "both shared workers finish before two shell workers start")
     os.execute("rm -rf " .. string.format("%q", dir))
 end
 

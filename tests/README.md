@@ -46,7 +46,10 @@ change their working directory, and `root` for the absolute repository root.
 
 `scripts/test-changed [REF]` selects the union of a batch's CI surfaces. Use
 `--list-suites` to inspect its selection and `--fresh` for an authoritative run.
-The default base is `origin/main`; working-tree and untracked files count too.
+The default base is `origin/main`. Working-tree and untracked files count too.
+On a shared machine, set `NUPP_LOCAL_TEST_JOBS=5` to pass `--jobs=5` to the
+test runner. Zero or an unset variable keeps automatic sizing. This setting
+also applies to automatically sized shards in `scripts/validate-local`.
 
 `tests/groups.lua` returns named groups and repository policy. Its scope map
 assigns every suite a coverage obligation; `--scope=NAME` selects that obligation,

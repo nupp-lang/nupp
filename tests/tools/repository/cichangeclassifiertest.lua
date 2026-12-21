@@ -10,6 +10,15 @@ local test = require("assert")
 
 local M = {}
 
+local function compilerWorkflow()
+    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
+    -- A Windows checkout translates the workflow to CRLF.
+    local workflow = file:read("*a"):gsub("\r\n", "\n")
+    file:close()
+
+    return workflow
+end
+
 local function workflowShellAvailable()
     return package.config:sub(1, 1) ~= "\\"
         and os.execute("command -v bash >/dev/null && command -v jq >/dev/null") == 0
@@ -24,6 +33,15 @@ function M.aLateDraftCannotCancelReadyChecks()
         test(group:find("github.ref", 1, true), name .. " groups runs by ref")
         test(group:find("github.event.pull_request.draft && 'draft-' || ''", 1, true), name .. " separates drafts")
     end
+end
+
+function M.aFullMacRunLeavesRoomForTheQueue()
+    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
+    local workflow = file:read("*a"):gsub("\r\n", "\n")
+    file:close()
+    local mac = assert(workflow:match("\n  integration%-macos:\n(.-)\n  %S"))
+    local limit = assert(mac:match("\n      max%-parallel: ([^\n]+)"))
+    test.eq(limit, "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 4 || 256 }}")
 end
 
 function M.queueSweeperCancelsOnlyVerifiedObsoleteCandidates()
@@ -214,10 +232,7 @@ function M.branchRunsLeaveTheFullMatrixToTheQueue()
     test(asked.jobs["macos-integration"], "a requested macOS suite stays")
     test(not asked.jobs["windows-integration"], "Windows is still left to the queue")
 
-    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
-    -- A Windows checkout translates the workflow to CRLF.
-    local workflow = file:read("*a"):gsub("\r\n", "\n")
-    file:close()
+    local workflow = compilerWorkflow()
     local expression = workflow:match("\n  NUPP_CI_PR_PROFILE: >%-\n(.-)\n  %S")
     test(expression, "the workflow sets NUPP_CI_PR_PROFILE")
     test(expression:find("github.event_name == 'pull_request'", 1, true), "pull requests use it")
@@ -230,6 +245,25 @@ function M.branchRunsLeaveTheFullMatrixToTheQueue()
     for _, event in ipairs({"merge_group", "schedule", "workflow_dispatch"}) do
         test(not expression:find(event, 1, true), event .. " keeps the matrix")
     end
+end
+
+function M.fastChecksKeyTheCacheByTheSelectedCompiler()
+    local job = assert(compilerWorkflow():match("\n  fast%-checks:\n(.-)\n  [^ ]"))
+    local restore = assert(job:match("Restore the content%-validated compiler cache(.-)\n      %- name:"))
+    local key = assert(restore:match("\n          key: (.-)\n          restore%-keys:"))
+    test(key:find("'.nupp/core-cli/current'", 1, true), "a new compiler can refresh stale entries on trunk")
+    for _, input in ipairs({"src/**", "tests/tools/test/runner/**", "evals/lib/**", "nupp.lua"}) do
+        test(key:find("'" .. input .. "'", 1, true), "fast checks cover " .. input)
+    end
+    local id = assert(restore:match("id: ([%w%-]+)"))
+    local save = assert(job:match("Save the content%-validated compiler cache(.*)"))
+    local outputs = "steps." .. id .. ".outputs."
+    test.eq(
+        save:match("\n        if: ([^\n]+)"),
+        outputs .. "cache-hit != 'true' && " .. outputs .. "cache-primary-key != ''",
+        "only a successful run can fill an unused cache key"
+    )
+    test(save:find("key: ${{ " .. outputs .. "cache-primary-key }}", 1, true))
 end
 
 -- A trunk push of a commit the merge queue passed keeps the fast checks and
@@ -252,9 +286,7 @@ function M.aQueueCoveredPushKeepsOnlyWhatSavesTheTrunksCaches()
     local docs = classifier().forQueueCovered(classifier().classify({"docs/index.md"}))
     test.eq(table.concat(docs.builds, " "), "linux")
 
-    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
-    local workflow = file:read("*a"):gsub("\r\n", "\n")
-    file:close()
+    local workflow = compilerWorkflow()
     test(
         workflow:find("NUPP_CI_QUEUE_COVERED: ${{ steps.queue-run.outputs.url != '' }}", 1, true),
         "the classifier hears when the queue covered the push"
@@ -1160,9 +1192,7 @@ function M.aSuiteOnlyChangeRunsItsSuitesBesideTheGates()
         filter and filter:find("--*) filters+=", 1, true) and filter:find("*) ;;", 1, true),
         "run-suite-shard.sh keeps only options as filters"
     )
-    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
-    local workflow = file:read("*a"):gsub("\r\n", "\n")
-    file:close()
+    local workflow = compilerWorkflow()
     test(
         workflow:find("SELECTED_SUITES: ${{ steps.changed-suites.outputs.suites }}", 1, true),
         "the matrix hears which suites a suite-only change reaches"
