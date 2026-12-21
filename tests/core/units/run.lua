@@ -467,12 +467,13 @@ UNITS[#UNITS + 1] = {
     modules = {"rootretirementunits", "unitentry"},
     entries = {
         {"rootretirementunits", "rootKinds", 1},
+        {"rootretirementunits", "frameSafepoint", 0},
         {"rootretirementunits", "pressure", 3},
         {"rootretirementunits", "independentProgress", 2},
         {"rootretirementunits", "retirement", 3}
     },
     cases = function()
-        local cases = {}
+        local cases = {{"frameSafepoint", {}, 0}}
         -- Five root kinds hold one node each; dropping a kind retires its node.
         for drop = 0, 7 do
             local live = 5
@@ -979,6 +980,8 @@ UNITS[#UNITS + 1] = {
     modules = {"tableunits", "unitentry", "nupp.runtime.core.coretables"},
     paths = {["nupp.runtime.core.coretables"] = ROOT .. "/src/nupp/runtime/core/coretables.nupp"},
     entries = {
+        {"tableunits", "reserveKeepsEntries", 0},
+        {"tableunits", "reserveRollsBack", 0},
         {"tableunits", "sequence", 1},
         {"tableunits", "migrate", 1},
         {"tableunits", "removal", 1},
@@ -991,7 +994,7 @@ UNITS[#UNITS + 1] = {
         {"tableunits", "packedboxes", 2}
     },
     cases = function()
-        local cases = {}
+        local cases = {{"reserveKeepsEntries", {}, 0}, {"reserveRollsBack", {}, 0}}
         for _, n in ipairs({1, 4, 5, 1000, 20000}) do
             cases[#cases + 1] = {"sequence", {n}, n * (n + 1) + n * 1000000000}
             cases[#cases + 1] = {"migrate", {n}, 2 * n * 1000000000 + n * (2 * n + 1)}

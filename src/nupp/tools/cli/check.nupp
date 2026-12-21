@@ -85,6 +85,10 @@ local function run(options: any): integer
         return usageError("--target and --platform cannot be combined with source files")
     end
     local asJson = values.format == "json"
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
+    if directory == nil then
+        return usageError(tostring(rootProblem))
+    end
     local lints = require("nupp.compiler.lints")
     local deny: {string} = values.deny
     for _, key in ipairs(deny) do
@@ -113,7 +117,7 @@ local function run(options: any): integer
     if #paths == 0 then
         local project = require("nupp.tools.build.project")
         local produced: {[string]: any} = {}
-        local code = project.check(".", {
+        local code = project.check(directory, {
             target = target,
             platform = values.platform,
             diagnostics = asJson and diagnostics or nil,
@@ -149,7 +153,8 @@ local function run(options: any): integer
     -- module with no source, which is indistinguishable from a module that is simply
     -- fine.
     local readable: {string}, sources = {}, {}
-    for _, path in ipairs(paths) do
+    for _, argument in ipairs(paths) do
+        local path = directory == "." and argument or fs.absolute(argument)
         local source, err = fs.readFile(path)
         if source then
             readable[#readable + 1] = path
@@ -180,18 +185,17 @@ local function run(options: any): integer
     -- checked on its own. A manifest that exists and cannot be loaded is not, since a
     -- file checked without it would be checked the wrong way and say it was fine.
     local config: any = nil
-    if #readable > 0 and fs.exists("nupp.lua") then
-        local loaded, loadErr = require("nupp.tools.build.manifest").load(".")
+    if #readable > 0 and fs.exists(fs.join(directory, "nupp.lua")) then
+        local loaded, loadErr, problem = require("nupp.tools.build.manifest").load(directory)
         if not loaded then
             if asJson then
-                diagnostics[
-                    #diagnostics + 1
-                ] = reportMod.runDiagnostic(
-                    reportMod.MANIFEST,
-                    tostring(loadErr),
-                    "fix the manifest, or check the file from a directory without one",
-                    "nupp.lua"
-                )
+                diagnostics[#diagnostics + 1] = problem
+                    or reportMod.runDiagnostic(
+                        reportMod.MANIFEST,
+                        tostring(loadErr),
+                        "fix the manifest, or check the file from a directory without one",
+                        "nupp.lua"
+                    )
                 writeJson(false)
             else
                 io.stderr:write(tostring(loadErr) .. "\n")
@@ -203,7 +207,7 @@ local function run(options: any): integer
     end
     if config then
         local envMod = require("nupp.compiler.project.env")
-        local roots = envMod.projectRoots(".", config as {[string]: any})
+        local roots = envMod.projectRoots(directory, config as {[string]: any})
         local mine: {string} = {}
         for _, path in ipairs(readable) do
             if envMod.moduleNameInRoots(roots, path) then
@@ -217,7 +221,7 @@ local function run(options: any): integer
             local project = require("nupp.tools.build.project")
             local unchecked: {string} = {}
             local produced: {[string]: any} = {}
-            local code = project.check(".", {
+            local code = project.check(directory, {
                 paths = mine,
                 unchecked = unchecked,
                 diagnostics = asJson and diagnostics or nil,
@@ -254,7 +258,7 @@ local function run(options: any): integer
         return failed and 1 or 0
     end
 
-    local env = require("nupp.compiler.project.env").new(".")
+    local env = require("nupp.compiler.project.env").new(directory)
     for _, path in ipairs(remaining) do
         timing.compiledModules = timing.compiledModules + 1
         local fileStarted = progress.now()
@@ -314,6 +318,9 @@ end
 @cli("check")
 @derive(cliModule.command)
 local record Check
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
 
     --- Check a named manifest target.
     @cli(value = "NAME")

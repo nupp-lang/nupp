@@ -15,6 +15,17 @@ local function workflowShellAvailable()
         and os.execute("command -v bash >/dev/null && command -v jq >/dev/null") == 0
 end
 
+function M.aLateDraftCannotCancelReadyChecks()
+    for _, name in ipairs({"compiler", "c-libraries", "measurements"}) do
+        local file = assert(io.open(".github/workflows/" .. name .. ".yml", "rb"))
+        local workflow = file:read("*a"):gsub("\r\n", "\n")
+        file:close()
+        local group = assert(workflow:match("\nconcurrency:\n  group: ([^\n]+)"))
+        test(group:find("github.ref", 1, true), name .. " groups runs by ref")
+        test(group:find("github.event.pull_request.draft && 'draft-' || ''", 1, true), name .. " separates drafts")
+    end
+end
+
 function M.queueSweeperCancelsOnlyVerifiedObsoleteCandidates()
     if workflowShellAvailable() then
         test.eq(os.execute("bash .github/scripts/test-prune-merge-queue-runs.sh"), 0)
@@ -712,6 +723,29 @@ function M.avoozlMetadataDoesNotBuildTheCompiler()
     test(jobsFor(metadata, ".github/workflows/compiler.yml").fixpoint)
 end
 
+function M.localValidationChecksTheDriverWithoutBuildingTheCompiler()
+    local policy = dofile("scripts/test-selection.lua")
+    for _, path in ipairs({"scripts/validate-local", ".github/scripts/test-validate-local.mjs"}) do
+        local selection = classifier().classify({path})
+        test(selection.surfaces["local-validation"])
+        test(next(selection.jobs) == nil)
+        local focused = policy.select({path})
+        test(focused.validator and not focused.all and not focused.fixpoint)
+        for _, other in ipairs({
+            "scripts/local-bootstrap-fixpoint",
+            "scripts/validate-local-backup",
+            ".github/scripts/test-validate-local.sh",
+            ".github/workflows/compiler.yml",
+            "src/nupp/compiler/check/callexpr.nupp",
+        }) do
+            local together = policy.select({path, other})
+            test(together.validator and together.all and together.fixpoint, other)
+            local jobs = jobsFor(path, other)
+            test(jobs.fixpoint and jobs["linux-integration"] and jobs["windows-integration"], other)
+        end
+    end
+end
+
 function M.theScheduledCacheVerifierDoesNotBuildTheCompiler()
     local workflow = ".github/workflows/compile-cache-verify.yml"
     local selection = classifier().classify({workflow})
@@ -883,7 +917,7 @@ end
 function M.theValidatorRefusesABoundaryWithoutTheJobsItNeeds()
     local validator = dofile(".github/scripts/validate-ci-coverage.lua")
     local ci = classifier()
-    local claimed = {["windows-integration"] = "integration-windows", fixpoint = "fixpoint"}
+    local claimed = {["windows-integration"] = "integration-windows-arm64", fixpoint = "fixpoint"}
     local path = "src/nupp/compiler/check/callexpr.nupp"
     test.eq(
         #validator.boundaryProblems(
@@ -1220,18 +1254,19 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
 
     -- The subset is the legs marked for it, and the queue's run stays whole.
     local composer = dofile(".github/scripts/compose-integration-matrix.lua")
-    local windows
+    local platforms = {}
     for _, platform in ipairs(composer.platforms) do
-        if platform.key == "windows" then
-            windows = platform
-        end
+        platforms[platform.key] = platform
     end
+    local windows = platforms["windows-arm64"]
+    test(not platforms.windows, "the Windows matrix has no x64 entry")
     local full = composer.compose(windows, false, false)
     local subset = composer.compose(windows, false, false, true)
     local titles = {}
     test(#subset < #full + 1 and #subset > 0)
     for _, entry in ipairs(subset) do
-        titles[entry.name:gsub("^Windows x64 / ", ""):gsub(" %d+/%d+$", "")] = true
+        test.eq(entry.target, "aarch64-pc-windows-gnullvm")
+        titles[entry.name:gsub("^Windows ARM64 / ", ""):gsub(" %d+/%d+$", "")] = true
     end
     for _, title in ipairs({
         "native gates",
@@ -1244,6 +1279,7 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
         test(titles[title], "the subset runs " .. title)
     end
     for _, entry in ipairs(full) do
+        test.eq(entry.target, "aarch64-pc-windows-gnullvm")
         test(not entry.select:find("processtest", 1, true), "the queue's run has no pull-request-only leg")
     end
     for _, entry in ipairs(subset) do

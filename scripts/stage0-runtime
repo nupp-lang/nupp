@@ -1,9 +1,9 @@
 #!/bin/sh
 # Prints the host's runtime or, with --host, its core seed target.
 set -eu
-ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+case "$0" in */*) dir=${0%/*} ;; *) dir=. ;; esac
 
-case "$(sh "$ROOT/scripts/host-machine")" in
+case "$(. "$dir/host-machine")" in
     Darwin:arm64) host=aarch64-apple-darwin ;;
     Linux:aarch64 | Linux:arm64) host=aarch64-unknown-linux-gnu ;;
     Linux:x86_64) host=x86_64-unknown-linux-gnu ;;

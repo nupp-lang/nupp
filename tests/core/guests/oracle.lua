@@ -63,18 +63,12 @@ local function u32(value)
     return table.concat(out)
 end
 
-local function fromHex(text)
-    return (text:gsub("..", function(pair)
-        return string.char(tonumber(pair, 16))
-    end))
-end
-
 local function bundleOf(selected)
     local words = {}
     for index, word in ipairs(selected.words) do
         words[index] = u32(word)
     end
-    local code, data = table.concat(words), fromHex(selected.dataHex)
+    local code, data = table.concat(words), selected.data
 
     return "NUPPCORE" .. u64(
         1
@@ -103,11 +97,13 @@ local function reference(path)
     return 0x7FFF000000000000 | (value & 0xFFFFFFFFFFFF)
 end
 
-local count = tonumber(arg[1] or "50")
-local first = tonumber(arg[2] or "1")
-os.execute("mkdir -p " .. quote(OUT) .. " " .. quote(STAGED))
+local count = assert(math.tointeger(tonumber(arg[1] or "50")), "expected an integer count")
+local first = assert(math.tointeger(tonumber(arg[2] or "1")), "expected an integer seed")
+assert(os.mkdir(OUT))
+assert(os.mkdir(STAGED))
 local agreed, failed, started = 0, 0, os.time()
-for seed = first, first + count - 1 do
+for index = 0, count - 1 do
+    local seed = first + index
     local name = "generated" .. seed
     local nupp, lua = generate.program(seed, 10 + seed % 12)
     write(OUT .. "/" .. name .. ".nupp", nupp)

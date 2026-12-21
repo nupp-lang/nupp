@@ -314,13 +314,15 @@ export function diagnosticValues(diagnostics: {any}): {any}
         for _, fix in ipairs(e.fixes or {}) do
             local edits: {any} = {}
             for _, edit in ipairs(fix.edits or {}) do
+                local filename = edit.filename or e.filename
+                local editSource = filename == e.filename and source or read(filename)
                 edits[
                     #edits + 1
                 ] = {
-                    file = e.filename,
+                    file = filename,
                     range = {
-                        start = positionAtByte(source, edit.offset),
-                        ["end"] = positionAtByte(source, edit.offset + edit.length)
+                        start = positionAtByte(editSource, edit.offset),
+                        ["end"] = positionAtByte(editSource, edit.offset + edit.length)
                     },
                     newText = edit.newText,
                 }

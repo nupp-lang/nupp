@@ -13,6 +13,17 @@ local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntime
 
 local M = {}
 
+function M.projectFixturesWriteNestedPathsLiterally()
+    local name = "reader's files/nested/input.bin"
+    local dir = tempProject({[name] = "a\0b", ["reader's files/empty"] = ""})
+    testAssert.eq(read(dir .. "/" .. name), "a\0b")
+    testAssert.eq(read(dir .. "/reader's files/empty"), "")
+    write(dir .. "/" .. name, "new")
+    testAssert.eq(read(dir .. "/" .. name), "new")
+    remove(dir)
+    testAssert.eq(fs.exists(dir), false)
+end
+
 function M.canonicalPathsFollowLinksAndKeepMissingOnesObservable()
     local dir = tempProject({["real/file.txt"] = "x\n"})
     local real = fs.canonical(dir .. "/real/file.txt")
@@ -44,6 +55,20 @@ function M.lexicalRootsRemainAbsolute()
     testAssert.eq(fs.join("ignored", "C:/"), "C:/", "a joined drive root replaces its left side")
     testAssert.eq(fs.absolute("C:/"), "C:/", "a drive root remains absolute")
     testAssert.eq(fs.dirname("C:/file"), "C:/", "a file directly under a drive root has that root as its parent")
+end
+
+-- base-passes: the allocation shortcut must keep the lexical path rules.
+function M.cleanPathsAndDotComponentsKeepTheirMeaning()
+    for _, path in ipairs({"/a/file.nupp", "D:/foo/a.b", "/a/.hidden/...", "c:/a/b.c/..extension"}) do
+        testAssert.eq(fs.normalize(path), path)
+        testAssert.eq(fs.absolute(path), path)
+    end
+    testAssert.eq(fs.normalize("a\\b//./c/"), "a/b/c")
+    testAssert.eq(fs.normalize("./a/../b"), "a/../b")
+    testAssert.eq(fs.absolute("/a/b/.."), "/a")
+    testAssert.eq(fs.absolute("D:/a/../b/."), "D:/b")
+    testAssert.eq(fs.absolute("/../a"), "/a")
+    testAssert.eq(fs.absolute("./a//b/../c"), fs.absolute("a/c"))
 end
 
 function M.fileWalksStopAtSymbolicLinkCycles()

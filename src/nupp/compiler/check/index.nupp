@@ -11,6 +11,8 @@ answer of nil rather than a diagnostic -- so they are the same handler.
 ]]
 module nupp.compiler.check.index
 
+const moduleaccess = require("nupp.compiler.check.moduleaccess")
+
 local apiidentity = require("nupp.compiler.apiidentity")
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
@@ -136,10 +138,9 @@ export function install(c: state.Checker): state.ExprHandlers
                 local shipped = c.env.bundled[candidate]
                 declared = shipped ~= nil and shipped ~= false and shipped.declared == true
             end
-            if declared then
-                local access = c.env.moduleAccess and c.env.moduleAccess(c.env, c.result.moduleName, candidate)
-                if access and not c.opts.generatedSource then
-                    c.diag("NUPP2144", node.name or node, access)
+            local workspace = c.env.workspaceImport and c.env.workspaceImport(candidate)
+            if declared or workspace ~= nil then
+                if moduleaccess.refuse(c, candidate, node.name or node) then
                     return T.any
                 end
                 local moduleType = c.env.resolveModule and c.env.resolveModule(c.env, candidate) or nil

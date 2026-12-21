@@ -7,7 +7,9 @@ local test = require("assert")
 local M = {}
 
 local function writerOptions(name: string, workspace: integer?): CompressionWriterOptions
-    if name == "gzip" then
+    if name == "zstd" then
+        return {workspacebytes = workspace, zstd = {level = 3}}
+    elseif name == "gzip" then
         return {workspacebytes = workspace, gzip = {level = 6}}
     elseif name == "zlib" then
         return {workspacebytes = workspace, zlib = {level = 6}}
@@ -25,7 +27,7 @@ function M.rootNamespaceRetainsFactoryReferences(): nil
 end
 
 function M.builtinFormatsRoundTripBinaryInput(): nil
-    test(table.concat(byteapi.formats("compression"), ",") == "deflate-raw,gzip,zlib")
+    test(table.concat(byteapi.formats("compression"), ",") == "deflate-raw,gzip,zlib,zstd")
     local bytes = string.rep("abc\0\255", 2000)
     for _, name in ipairs(byteapi.formats("compression")) do
         local format = byteapi.compress(name)
@@ -42,6 +44,71 @@ function M.emptyStreamsRoundTripAtOneByteBoundaries(): nil
         local compressed = format:compress("", writerOptions(name, 1))
         test(format:decompress(compressed, {workspacebytes = 1}) == "")
     end
+end
+
+-- printf 'Nupp\000zstd\377' | zstd -q --no-content-size -c
+const ZSTD_FRAME = "\40\181\47\253\4\88\81\0\0Nupp\0zstd\255\85\245\34\38"
+
+function M.zstdReadsIndependentFramesAndRejectsInvalidInput(): nil
+    local zstd = byteapi.compress("zstd")
+    test(zstd:decompress(ZSTD_FRAME, {workspacebytes = 1}) == "Nupp\0zstd\255")
+    test.raises(
+        function(): nil
+            zstd:decompress(ZSTD_FRAME:sub(1, -2))
+        end,
+        "before its trailer"
+    )
+    test.raises(
+        function(): nil
+            zstd:decompress(ZSTD_FRAME:sub(1, -2) .. "\0")
+        end,
+        "zstd:"
+    )
+    test.raises(
+        function(): nil
+            zstd:decompress(ZSTD_FRAME .. ZSTD_FRAME, {workspacebytes = 1})
+        end,
+        "trailing bytes"
+    )
+    -- A window descriptor of 112 requests a 16 MiB history.
+    test.raises(
+        function(): nil
+            zstd:decompress(ZSTD_FRAME:sub(1, 5) .. "\112" .. ZSTD_FRAME:sub(7), {workspacebytes = 1})
+        end,
+        "zstd:"
+    )
+    test.raises(
+        function(): nil
+            zstd:decompress(ZSTD_FRAME, {maxoutputbytes = 9})
+        end,
+        "maxoutputbytes"
+    )
+    test.raises(
+        function(): nil
+            zstd:compress("text", {zstd = {level = 0}})
+        end,
+        "zstd level"
+    )
+    test.raises(
+        function(): nil
+            zstd:compress("text", {gzip = {level = 6}})
+        end,
+        "cannot configure zstd"
+    )
+end
+
+function M.zstdFlushDrainsWithOneByteOfRoom(): nil
+    local zstd = byteapi.compress("zstd")
+    local encoded = byteapi.Buffer.create()
+    local writer = zstd:writer(encoded:writer(), {workspacebytes = 1})
+    test(writer:write("one"))
+    test(writer:flush())
+    test(writer:write("two"))
+    test(writer:finish())
+    local frame = encoded:tostring()
+    encoded:close()
+    test(frame:sub(1, 4) == "\40\181\47\253")
+    test(zstd:decompress(frame, {workspacebytes = 1}) == "onetwo")
 end
 
 function M.gzipUsesTheStandardWrapper(): nil

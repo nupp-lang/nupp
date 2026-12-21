@@ -37,7 +37,7 @@ const io = require("nupp.io")
 local scalarAdapters = require("nupp.io.internal.scalars")
 const {type Reader} = require("nupp.io")
 const {type Writer} = require("nupp.io")
-const {type Buffer} = require("nupp.io.internal.bytes")
+const {type Buffer, copyStringToSpan} = require("nupp.io.internal.bytes")
 const {type Path} = require("io.internal.files.path")
 
 local suspension = require("nupp.suspension")
@@ -309,10 +309,7 @@ local function readSpanOnce(
         if chunk == nil then
             return nil, why
         end
-        local input = span.fromstring(chunk)
-        for index = 1, #chunk do
-            destination[index] = input[index]
-        end
+        copyStringToSpan(destination, chunk)
         return #chunk
     end
     local landed: integer = 0

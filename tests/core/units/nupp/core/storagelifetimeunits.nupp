@@ -312,7 +312,7 @@ export function typed(kind: uint64): uint64
                 )
             answer = answer
                 | bit(
-                    corestorage.readelement(h, owner, 3ULL) == values.TRUE
+                    corestorage.readelement(h, owner, 3ULL) == corestorage.READ_ERROR
                     and corestorage.writeelement(view, 1ULL, 0ULL) == 1ULL,
                     16ULL
                 )

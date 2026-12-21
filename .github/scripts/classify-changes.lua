@@ -282,6 +282,11 @@ local rules = {
     {"^src/nupp/tools/build/package%.nupp$", {"bootstrap"}},
     {"^src/nupp/core/guestbuild%.nupp$", {"bootstrap"}},
 
+    -- Only the local coordinator and its contract tests are independent of
+    -- the compiler. The bootstrap driver still selects the full matrix.
+    {"^scripts/validate%-local$", {"local-validation"}},
+    {"^%.github/scripts/test%-validate%-local%.mjs$", {"local-validation"}},
+
     -- Avoozl reads this for task coordination. The compiler matrix only
     -- consumes the source and CI files reached by the tasks it queues.
     {"^%.github/avoozl%-toolkit%.json$", {"automation"}},
@@ -308,13 +313,18 @@ local rules = {
             [".github/workflows/lens-gate.yml"] = true,
             [".github/workflows/spec-status.yml"] = true,
             [".github/scripts/test-lens-gate.lua"] = true,
+            [".github/scripts/test-validate-local.mjs"] = true,
             [".github/scripts/wgpu-conformance.lua"] = true,
             [".github/scripts/test-wgpu-conformance.py"] = true
         }
     },
     {"^%.githooks/", {"everything"}},
     {"^scripts/toolchain", {"everything"}},
-    {"^scripts/", {"everything"}, {["scripts/wgpu-native"] = true, ["scripts/wgpu-native.pins.json"] = true}},
+    {
+        "^scripts/",
+        {"everything"},
+        {["scripts/validate-local"] = true, ["scripts/wgpu-native"] = true, ["scripts/wgpu-native.pins.json"] = true}
+    },
     {"^nupp%.lua$", {"everything"}},
 }
 

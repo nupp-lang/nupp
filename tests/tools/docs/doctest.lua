@@ -1723,7 +1723,7 @@ function M.documentsAnnotationsAndParameterModes()
     assert(markdown:find("`takes self` - [", 1, true), "the parameter mode is not rendered")
     local rendered = {}
     renderMarkdownItem(rendered, handle)
-    assert(table.concat(rendered):find('class="nuppdoc-annotation">@deprecated', 1, true))
+    assert(table.concat(rendered):find('class="nuppdoc-annotation" data-annotation="deprecated">@deprecated', 1, true))
 end
 
 function M.documentsBorrowedResultsWithoutRepeatingTheirSources()
@@ -3507,6 +3507,7 @@ function M.coroutineWorkerDocsRetainScopesAndTaskResultPacks()
         task[member.name] = member
     end
     assert(task.await and task.isdone and task.status and task.cancel, "task methods come from the actual type builder")
+    assert(task.inspect and task.inspect.type:find("TaskSnapshot", 1, true), "inspect returns the bound snapshot type")
     assert(task.await.type:find("unpackof types.results(F)", 1, true), task.await.type)
     assert(task.status.type:find('"cancelled"', 1, true), task.status.type)
     assert(items.Worker, "the sendable worker body type belongs to coroutine")

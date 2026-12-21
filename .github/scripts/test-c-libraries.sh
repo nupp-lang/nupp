@@ -19,12 +19,13 @@ case "$(sh scripts/host-machine)" in
 esac
 began=$(date +%s)
 zlib=$(./scripts/toolchain zlib)
+zstd=$(./scripts/toolchain zstd)
 openssl=$(./scripts/toolchain openssl)
 libcurl=$(./scripts/toolchain libcurl)
 provision=$(( $(date +%s) - began ))
 began=$(date +%s)
-for component in zlib openssl libcurl; do
-    case "$component" in zlib) prefix=$zlib ;; openssl) prefix=$openssl ;; libcurl) prefix=$libcurl ;; esac
+for component in zlib zstd openssl libcurl; do
+    case "$component" in zlib) prefix=$zlib ;; zstd) prefix=$zstd ;; openssl) prefix=$openssl ;; libcurl) prefix=$libcurl ;; esac
     reused=$(./scripts/toolchain "$component" 2> "$OUT/reuse.log")
     [ "$reused" = "$prefix" ] && [ ! -s "$OUT/reuse.log" ] || { echo 'warm reuse rebuilt or changed an artifact' >&2; exit 1; }
 done
@@ -40,8 +41,8 @@ cmake --build "$OUT/probe" --config Release --parallel 2
 program="$OUT/probe/c-library-probe"
 if [ -f "$OUT/probe/Release/c-library-probe.exe" ]; then program="$OUT/probe/Release/c-library-probe.exe"; fi
 PATH="$libcurl/bin:$openssl/bin:$zlib/bin:$PATH" "$program" > "$OUT/abi.json"
-for component in zlib openssl libcurl; do
-    case "$component" in zlib) prefix=$zlib ;; openssl) prefix=$openssl ;; libcurl) prefix=$libcurl ;; esac
+for component in zlib zstd openssl libcurl; do
+    case "$component" in zlib) prefix=$zlib ;; zstd) prefix=$zstd ;; openssl) prefix=$openssl ;; libcurl) prefix=$libcurl ;; esac
     # Identities contain only public source/configuration digests and target,
     # never local paths, environment dumps, credentials or transcripts.
     cp "$prefix/identity" "$OUT/$component.identity"

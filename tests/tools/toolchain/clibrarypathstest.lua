@@ -57,7 +57,9 @@ local function checkout()
     run("mkdir -p " .. quote(directory .. "/scripts"))
     run("cp " .. quote(ROOT .. "/scripts/c-library-paths") .. " " .. quote(directory .. "/scripts/c-library-paths"))
     write(directory .. "/scripts/toolchain.pins", "ZLIB_VERSION=test\nISAL_VERSION=test\nOTHER_VERSION=test\n")
-    write(directory .. "/scripts/toolchain", [[#!/bin/sh
+    write(
+        directory .. "/scripts/toolchain",
+        [[#!/bin/sh
 set -eu
 here=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 printf '%s\n' "$1" >> "$here/calls"
@@ -67,13 +69,14 @@ if grep -qx "$1" "$here/failing" 2>/dev/null; then
 fi
 prefix="$here/artifacts/$1"
 mkdir -p "$prefix/lib" "$prefix/notices"
-for base in z nupp_crc nupp_yaml nupp_sqlite; do
+for base in z zstd nupp_crc nupp_yaml nupp_sqlite; do
     : > "$prefix/lib/lib$base.dylib"
     : > "$prefix/lib/lib$base.so"
 done
 : > "$prefix/notices/zlib-LICENSE.txt"
 printf '%s\n' "$prefix"
-]])
+]]
+    )
     run("chmod +x " .. quote(directory .. "/scripts/toolchain"))
 
     return directory
@@ -114,10 +117,16 @@ function M.noVariableKeepsPrintingEveryLibrary()
     end
     local directory = checkout()
     local text = capture("sh " .. quote(directory .. "/scripts/c-library-paths"))
-    for _, variable in ipairs({"NUPP_ZLIB_LIBRARY=", "NUPP_CRC_LIBRARY=", "NUPP_YAML_LIBRARY=", "NUPP_SQLITE_LIBRARY="}) do
+    for _, variable in ipairs({
+        "NUPP_ZLIB_LIBRARY=",
+        "NUPP_ZSTD_LIBRARY=",
+        "NUPP_CRC_LIBRARY=",
+        "NUPP_YAML_LIBRARY=",
+        "NUPP_SQLITE_LIBRARY="
+    }) do
         assert(text:find(variable, 1, true), text)
     end
-    assert(calls(directory) == "zlib,isal,libyaml,sqlite", calls(directory))
+    assert(calls(directory) == "zlib,zstd,isal,libyaml,sqlite", calls(directory))
     run("rm -rf " .. quote(directory))
 end
 
@@ -126,7 +135,9 @@ function M.anUnknownVariableIsRefused()
         return require("assert").suite.skip(POSIX_ONLY)
     end
     local directory = checkout()
-    local text = capture("(sh " .. quote(directory .. "/scripts/c-library-paths") .. " NUPP_NONE_LIBRARY 2>&1 || echo refused)")
+    local text = capture(
+        "(sh " .. quote(directory .. "/scripts/c-library-paths") .. " NUPP_NONE_LIBRARY 2>&1 || echo refused)"
+    )
     assert(text:find("no pinned library is named NUPP_NONE_LIBRARY", 1, true) and text:find("refused", 1, true), text)
     assert(calls(directory) == "", calls(directory))
     run("rm -rf " .. quote(directory))

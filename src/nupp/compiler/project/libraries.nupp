@@ -62,6 +62,7 @@ export const STANDARD: {[string]: {
     notices: {string}
 }} = {
     nuppzlib = {name = "z", env = "NUPP_ZLIB_LIBRARY", pins = {"ZLIB_"}, notices = {"zlib-LICENSE.txt"}},
+    nuppzstd = {name = "zstd", env = "NUPP_ZSTD_LIBRARY", pins = {"ZSTD_"}, notices = {"zstd-LICENSE.txt"}},
     nuppcrc = {
         name = "nupp_crc",
         env = "NUPP_CRC_LIBRARY",
