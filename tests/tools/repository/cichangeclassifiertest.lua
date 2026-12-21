@@ -259,6 +259,19 @@ function M.branchRunsLeaveTheFullMatrixToTheQueue()
     end
 end
 
+function M.theSeedPieceCacheCannotReplaceFixpointVerification()
+    local job = assert(compilerWorkflow():match("\n  fixpoint:\n(.-)\n  [^ ]"))
+    local restore = assert(job:match("id: seed%-pieces\n(.-)\n      %- name:"))
+    local key = assert(restore:match("\n          key: (.-)\n          restore%-keys:"))
+    test(key:find("steps.seed.outputs.digest", 1, true))
+    test(key:find("steps.fixpoint-inputs.outputs.key || github.sha", 1, true))
+    local stage = assert(job:match("id: seed%-stage\n(.-)\n        continue%-on%-error:"))
+    test(stage:find("steps.seed-pieces-mode.outputs.mode == 'keep'", 1, true))
+    test(stage:find("steps.seed-pieces.outputs.cache-hit != 'true'", 1, true))
+    local verify = assert(job:match("Verify the self%-hosting fixpoint\n        if: ([^\n]+)"))
+    test.eq(verify, "steps.check-fixpoint-receipt.outputs.hit != 'true'")
+end
+
 function M.fastChecksKeyTheCacheByTheSelectedCompiler()
     local job = assert(compilerWorkflow():match("\n  fast%-checks:\n(.-)\n  [^ ]"))
     local restore = assert(job:match("Restore the content%-validated compiler cache(.-)\n      %- name:"))
