@@ -253,7 +253,7 @@ graph TD
   - Each change main made to every other path, including `tests/stdlib/`, `tests/integration/`, `native/`, `host/`, `editors/`, `.github/`, `docs/`, `bench/`, `CONTRIBUTING.md` and `.gitattributes` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
   - A main change to a file core-dev removed with the Rust VM is checked for a core-dev equivalent, including the Windows hostevents, browser channel and macOS shell-lane fixes.
   - Required core-dev CI passes on the phase PR's head.
-- [ ] `core-main-delivery` Validate and promote the native core (**PHASE**)
+- [x] `core-main-delivery` Validate and promote the native core (**PHASE**)
   - [x] `core-main-readiness` Collect promotion evidence (**PARALLEL**)
     - [x] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
       - Run every configured catalog and compiler-workload shard on one exact source revision, including normal and spill coverage. Resolve failures and timeouts and retain the expected-case inventory.
@@ -261,10 +261,10 @@ graph TD
     - [x] `core-main-candidate` Record the native core promotion candidate
       - Merge current main into core-dev in a candidate revision, resolving each conflict to the ported core-dev side. A main commit that the port phases did not cover is ported in this merge or listed in `specs/done/runtime/native-core-landing.md` the same way.
       - `specs/done/runtime/native-core-landing.md` records the candidate SHA, its required CI run and its native bootstrap evidence.
-  - [ ] `core-main-promotion` Promote the accepted native core to Nupp main (**MANUAL**)
+  - [x] `core-main-promotion` Promote the accepted native core to Nupp main (**MANUAL**)
     - Door: one-way: advancing main replaces the Rust workspace that main's users build with the native core.
     - Review both results. If the candidate changes inputs covered by the catalog receipt, rerun the affected shards on the candidate before promotion.
     - Record the approved candidate and advance Nupp main to that revision.
 - [ ] `rewrite-nupp-runtime` Deliver the remaining native runtime work (**PHASE**)
   - Depends on spec: `nupp-native-runtime`
-  - `specs/done/runtime/nupp-native-runtime/nupp-native-runtime.md` exists on `core-dev`.
+  - `specs/done/runtime/nupp-native-runtime/nupp-native-runtime.md` exists on `main`.

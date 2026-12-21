@@ -460,6 +460,12 @@ including the two merges with resolutions on those paths.
 
 ## Native core promotion candidate
 
+On December 21, 2026 the owner approved
+[`f788fe6ee`](https://github.com/nupp-lang/nupp/commit/f788fe6eeaafd8aa17398cb9cdcacb56807a700d)
+after the checks below passed. We fast-forwarded `main` to that revision,
+enabled the merge queue and made `main` the default branch. The previous
+`main` remains on `luajit`. We froze `core-dev` at `81d44a4e9`.
+
 [`f788fe6eeaafd8aa17398cb9cdcacb56807a700d`](https://github.com/nupp-lang/nupp/commit/f788fe6eeaafd8aa17398cb9cdcacb56807a700d) contains the native trunk at `81d44a4e9` and the
 prior main at `07a2b3160`, preserved as `luajit`.
 [Required CI](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156665022203) passed on the candidate. The
