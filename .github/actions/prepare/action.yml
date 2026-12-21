@@ -17,6 +17,9 @@ inputs:
   windows-arm64-bootstrap:
     description: Rebuild on Windows ARM64 from stage one when no exact stage-two compiler was restored.
     default: "false"
+  windows-arm64-current:
+    description: Generation verified by the Windows ARM64 seed job for this merge candidate.
+    default: ""
 outputs:
   runtime:
     description: The runtime selected by the host's stage-zero pin.
@@ -222,14 +225,8 @@ runs:
         COMPILER_ARTIFACT: ${{ steps.keys.outputs.artifact }}
         COMPILER_CACHE_KEY: ${{ steps.keys.outputs.corecli }}
       run: |
-        interpreter=python3
-        temp="$RUNNER_TEMP"
-        if [ "$RUNNER_OS" = Windows ]; then
-          interpreter=python
-          temp=$(cygpath -u "$temp")
-        fi
-        "$interpreter" .github/scripts/restore-pr-compiler.py "$COMPILER_ARTIFACT" \
-          "$temp/nupp-compiler-handoff" "$COMPILER_CACHE_KEY-stage-0"
+        node .github/scripts/restore-pr-compiler.mjs "$COMPILER_ARTIFACT" \
+          "$RUNNER_TEMP/nupp-compiler-handoff" "$COMPILER_CACHE_KEY-stage-0"
 
     - name: Recover a compiler after cache eviction
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.mode == 'full' && steps.corecli.outputs.cache-matched-key == ''
@@ -319,19 +316,26 @@ runs:
         fi
         ./scripts/toolchain luarocks
 
-    - name: Download the compiler built from the Windows ARM64 seed
+    - name: Download the Windows ARM64 seed job result
       if: inputs.windows-arm64-bootstrap == 'true' && steps.corecli.outputs.cache-hit != 'true'
       uses: actions/download-artifact@v4
       with:
-        name: windows-arm64-stage-one
-        path: build
+        name: ${{ inputs.windows-arm64-current != '' && 'windows-arm64-current' || 'windows-arm64-stage-one' }}
+        path: ${{ runner.temp }}/windows-arm64
 
     - name: Rebuild the Windows ARM64 compiler with stage one
       if: inputs.windows-arm64-bootstrap == 'true' && steps.corecli.outputs.cache-hit != 'true'
       shell: bash
       env:
         NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
+        EXPECTED: ${{ inputs.windows-arm64-current }}
+        CORE_PINS: ${{ hashFiles('scripts/toolchain.pins') }}
       run: |
+        handoff="$(cygpath -u "$RUNNER_TEMP")/windows-arm64"
+        if [ -n "$EXPECTED" ]; then
+          bash .github/scripts/windows-current-compiler.sh "$handoff" "$EXPECTED"
+          exit 0
+        fi
         # An exact compiler from the queue may have replaced the older cache.
         generation=$(cat .nupp/core-cli/current 2>/dev/null || true)
         if [ -n "$generation" ] && [ -s ".nupp/core-cli/$generation/source" ] && sh scripts/core-cli current; then
@@ -339,7 +343,7 @@ runs:
         fi
         stage="$PWD/build/windows-stage-one"
         mkdir -p "$stage"
-        tar -xf build/windows-stage.tar -C "$stage"
+        tar -xf "$handoff/windows-stage.tar" -C "$stage"
         (cd "$stage" && sha256sum -c stage.sha256)
         # The seed may have lowered the compiler with an older runtime
         # contract. Never select the intermediate pair for tests.

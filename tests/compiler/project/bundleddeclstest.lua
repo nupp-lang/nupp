@@ -805,6 +805,36 @@ function M.bundledDirectoryTracksTheCurrentSourceName()
     assert(ok, err)
 end
 
+function M.compilerRootDoesNotNeedAProjectToFindTheCheckout()
+    local bundled = require("nupp.compiler.bundled")
+    local getinfo, getenv = debug.getinfo, os.getenv
+    local source = "@C:\\tree\\src\\nupp\\compiler\\bundled.nupp"
+    local root = "/active"
+    debug.getinfo = function()
+        return {source = source}
+    end
+    os.getenv = function(key)
+        if key == "NUPP_COMPILER_ROOT" then
+            return root
+        end
+
+        return getenv(key)
+    end
+    local ok, err = pcall(function()
+        testAssert.eq(bundled.compilerRoot(), root)
+        testAssert.eq(envMod.compilerRoot(), root)
+        root = ""
+        testAssert.eq(bundled.compilerRoot(), "C:/tree")
+        root, source = nil, "@/checkout/src/nupp/compiler/bundled.nupp"
+        testAssert.eq(bundled.compilerRoot(), "/checkout")
+        source = "=embedded"
+        testAssert.eq(bundled.compilerRoot(), nil)
+        testAssert.eq(envMod.compilerRoot(), nil)
+    end)
+    debug.getinfo, os.getenv = getinfo, getenv
+    assert(ok, err)
+end
+
 function M.runnerResourceMapsToItsManifestSource()
     local bundled = require("nupp.compiler.bundled")
     local saved = debug.getinfo

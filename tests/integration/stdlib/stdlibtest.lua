@@ -2482,6 +2482,7 @@ local UTF8_SHAPES = {
     {"\xed\x9f\xbf", true, "the scalar just below the surrogates"},
     {"\xee\x80\x80", true, "the scalar just above the surrogates"},
     {"\xf4\x8f\xbf\xbf", true, "the highest scalar"},
+    {"abcd\xe2\x82\xacB", true, "an ASCII block before a scalar"},
     {"say \"\xe2\x82\xac\"\n", true, "escapes beside a scalar", '"say \\"\xe2\x82\xac\\"\\n"'},
     {"\x80", false, "a continuation byte alone"},
     {"\xbf", false, "the last continuation byte alone"},
@@ -2499,6 +2500,7 @@ local UTF8_SHAPES = {
     {"\xf5\x80\x80\x80", false, "a lead byte no scalar starts with"},
     {"\xf0\x9f\x8d", false, "a four-byte sequence the string ends inside"},
     {"\xff", false, "a byte UTF-8 never uses"},
+    {"abcd\xe2\x82\xacB\xff", false, "a malformed byte after an ASCII block and a scalar"},
 }
 
 function M.jsonEncodingRefusesEveryMalformedUtf8Shape()

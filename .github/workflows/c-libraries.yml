@@ -14,6 +14,7 @@ on:
     paths: &inputs
       - '.github/workflows/c-libraries.yml'
       - '.github/actions/c-assembler/**'
+      - '.github/actions/windows-arm64-tools/**'
       - '.github/scripts/select-msvc-x64.ps1'
       - '.github/scripts/test-c-libraries.sh'
       - '.github/scripts/test-libuv.sh'
@@ -189,19 +190,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
-      - name: Provision MSYS2's clangarm64 toolchain
-        shell: pwsh
-        run: |
-          $bash = 'C:/msys64/usr/bin/bash.exe'
-          if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
-          # The compiler, linker and LLVM tools only. The whole toolchain group
-          # also brings lldb, clang-tools-extra and the analyzer, and with them
-          # Python, Tcl/Tk and ncurses, which took most of this step's minutes
-          # to unpack and which nothing here runs. The download itself is
-          # seconds, so caching the packages would save nothing.
-          & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-lld mingw-w64-clang-aarch64-llvm mingw-w64-clang-aarch64-llvm-tools mingw-w64-clang-aarch64-compiler-rt mingw-w64-clang-aarch64-crt mingw-w64-clang-aarch64-headers mingw-w64-clang-aarch64-libc++ mingw-w64-clang-aarch64-libunwind mingw-w64-clang-aarch64-winpthreads mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
-          if ($LASTEXITCODE) { throw 'clangarm64 provisioning failed' }
-          Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
+      - uses: ./.github/actions/windows-arm64-tools
       - id: cache
         uses: actions/cache/restore@v4
         with:

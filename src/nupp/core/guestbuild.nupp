@@ -919,7 +919,8 @@ end
 -- carry `nupp.runtime.luawarn`, which gives both their Nupp side. A word
 -- anywhere counts; carrying it needlessly costs a module that loads first.
 local function readswarn(source: string): boolean
-    return source:find("__gc", 1, true) ~= nil or source:find("%f[%w_]warn%f[^%w_]") ~= nil
+    return source:find("__gc", 1, true) ~= nil
+        or source:find("warn", 1, true) ~= nil and source:find("%f[%w_]warn%f[^%w_]") ~= nil
 end
 
 -- Lua's loaders, which `nupp.runtime.luaload` carries.

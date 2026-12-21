@@ -12,4 +12,4 @@ if [ "${NUPP_NATIVE_TARGET:-}" = aarch64-pc-windows-gnullvm ]; then
 fi
 
 # The installed native compiler checks its provider.
-python3 .github/scripts/test-wgpu-conformance.py
+node .github/scripts/test-wgpu-conformance.mjs

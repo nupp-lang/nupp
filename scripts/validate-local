@@ -14,6 +14,10 @@
 # their MSVC x64 SDK only inside the Win64 tier test subprocess.
 # Set NUPP_LOCAL_TEST_JOBS on a memory-constrained host to replace the
 # runner's automatic worker count. Explicit matrix counts still apply.
+# A Linux ARM64 host with room for two groups of workers can set
+# NUPP_LOCAL_LINUX_LANES=2. Each group has its own checkout and build tree.
+# Windows ARM64 hosts can set NUPP_LOCAL_WINDOWS_ARM64_LANES=2 for
+# the groups after the native gates. Both settings default to 1.
 # Hosts sharing limited RAM can set NUPP_LOCAL_BUILD_LOCK to the same
 # absolute path and provide flock to serialize compiler bootstraps and fixpoint builds.
 #
@@ -98,7 +102,7 @@ jq -es --arg tier "$tier" --argjson jobs "$selection" --arg proofs "$proofs" '
 if $plan; then cat "$work/plan"; exit; fi
 [[ $(git rev-parse HEAD) == "$candidate" && -z $(git status --porcelain) ]] || unavailable "expected a clean candidate"
 git diff --check "$base" "$candidate"
-for check in required-ci merge-suite-timings trunk-compiler-keys restore-pr-compiler restore-queue-artifact lens-gate; do
+for check in required-ci merge-suite-timings windows-current-compiler trunk-compiler-keys restore-pr-compiler restore-queue-artifact lens-gate; do
     script=".github/scripts/test-$check"
     found=false
     for interpreter in sh lua mjs py; do
@@ -175,11 +179,62 @@ win64_tier() (
         --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
 )
 
-# A single checkout uses the same immutable timing history for every shard.
+# Dispatch whole groups. Each still checks its full deal and runs every shard.
+run_lane() {
+    local shards=$1 batch=$2 workers=$3 args=$4
+    local filters
+    if [[ $workers == 0 ]]; then workers=$automatic; fi
+    read -r -a filters <<< "$args"
+    .github/scripts/run-suite-shard.sh all "$shards" "$batch" "$workers" "${filters[@]}"
+}
+
+# Keep the compiler and timings fixed while the two lanes write independently.
+parallel_lanes() {
+    local other="$tmp/second" first second rc=0
+    git clone --quiet --no-local --no-checkout . "$other" || exit 2
+    git -C "$other" checkout --quiet --detach "$candidate" || exit 2
+    # The core runner stages its launcher here before running any cases.
+    mkdir -p "$other/build" || exit 2
+    cp -a .nupp "$other/" || exit 2
+    (
+        cd "$other"
+        sh scripts/core-cli current || exit 2
+        run_lane_list "$tmp/lane1"
+        git diff --exit-code HEAD
+        [[ $(git rev-parse HEAD) == "$candidate" ]]
+    ) > "$tmp/second.log" 2>&1 &
+    second=$!
+    run_lane_list "$tmp/lane0" &
+    first=$!
+    wait "$first" || rc=$?
+    wait "$second" || rc=$?
+    cat "$tmp/second.log"
+    return "$rc"
+}
+
+run_lane_list() {
+    local shards batch workers args
+    while IFS=$'\t' read -r shards batch workers args <&3; do
+        run_lane "$shards" "$batch" "$workers" "$args" || return $?
+    done 3< "$1"
+}
+
+# Both checkouts use the same immutable timing history for every shard.
 # Without one, the sharder uses its deterministic no-history deal throughout.
 matrix() {
     local group platform=$1 kind shards batch workers args bridge
-    local automatic=${NUPP_LOCAL_TEST_JOBS-0}
+    local windows_lanes=1 lane loads=(0 0)
+    local automatic=${NUPP_LOCAL_TEST_JOBS-0} lanes=1 n=0
+    if [[ $platform == linux ]]; then
+        lanes=${NUPP_LOCAL_LINUX_LANES-1}
+        [[ $lanes == 1 || $lanes == 2 ]] || { echo "invalid NUPP_LOCAL_LINUX_LANES" >&2; exit 2; }
+    elif [[ $target == aarch64-pc-windows-gnullvm ]]; then
+        windows_lanes=${NUPP_LOCAL_WINDOWS_ARM64_LANES-1}
+        [[ $windows_lanes == 1 || $windows_lanes == 2 ]] || {
+            echo "invalid NUPP_LOCAL_WINDOWS_ARM64_LANES" >&2
+            exit 2
+        }
+    fi
     if [[ ! $automatic =~ ^(0|[1-9][0-9]*)$ ]]; then
         echo "invalid NUPP_LOCAL_TEST_JOBS: $automatic" >&2
         exit 2
@@ -199,6 +254,8 @@ matrix() {
     while IFS=$'\t' read -r kind shards batch workers args <&3; do
         case "$kind" in
             gates)
+                # Gates are a barrier. Never move one across a pending group.
+                (( n == 0 )) || exit 2
                 if [[ $platform == windows ]]; then ./bin/nupp check; fi
                 # Share the tested Win64 bridge with tier-up and shell cases.
                 # An ARM64 host selects a separate x64 bridge in win64_tier.
@@ -234,15 +291,28 @@ matrix() {
                 elif jq -e '.tierGroup as $g | .jobs.surfaces | index($g) != null' "$planfile" >/dev/null; then
                     win64_tier "$target"
                 fi
+                if [[ $platform == windows ]]; then lanes=$windows_lanes; fi
                 ;;
             lane|native-core)
-                if [[ $workers == 0 ]]; then workers=$automatic; fi
-                read -r -a filters <<< "$args"
-                .github/scripts/run-suite-shard.sh all "$shards" "$batch" "$workers" "${filters[@]}"
+                if [[ $lanes == 2 ]]; then
+                    lane=$((n % 2))
+                    if [[ $platform == windows ]]; then
+                        # Keep the largest shared and isolated groups apart.
+                        lane=$((loads[0] > loads[1]))
+                        loads[lane]=$((loads[lane] + shards))
+                    fi
+                    printf '%s\t%s\t%s\t%s\n' "$shards" "$batch" "$workers" "$args" >> "$tmp/lane$lane"
+                    n=$((n+1))
+                else
+                    run_lane "$shards" "$batch" "$workers" "$args"
+                fi
                 ;;
             *) echo "unknown local leg $kind" >&2; exit 2 ;;
         esac
     done 3< "$tmp/legs"
+    if (( n == 1 )); then run_lane_list "$tmp/lane0"
+    elif (( n > 1 )); then parallel_lanes
+    fi
 }
 
 backend() {
@@ -340,9 +410,16 @@ worker() {
             ;;
         aarch64-unknown-linux-gnu)
             if selected fast-checks; then
-                ./bin/nupp fmt --write
-                git diff --exit-code HEAD
-                ./bin/nupp check --deny inline-module-path
+                # Reuse the compiler's content-keyed stores across fresh checkouts.
+                # Keep test fixtures, docs and bootstrap on their own caches.
+                (
+                    if [[ -n ${NUPP_LOCAL_CHECK_CACHE:-} ]]; then
+                        export NUPP_CACHE_DIR="$NUPP_LOCAL_CHECK_CACHE"
+                    fi
+                    ./bin/nupp fmt --write
+                    git diff --exit-code HEAD
+                    ./bin/nupp check --deny inline-module-path
+                )
                 scripts/author-checks "$base" --only Duplicates
             fi
             git diff --name-only "$base" HEAD > "$tmp/changed"
@@ -388,7 +465,7 @@ for target in "${targets[@]}"; do
     {
         echo 'set -eu; tmp=$(mktemp -d); planfile=$tmp/plan'
         echo "trap 'rm -rf \"\$tmp\"' EXIT"
-        declare -f selected surface compiler_slot bootstrap strength win64_tier matrix backend cold_fixpoint worker
+        declare -f selected surface compiler_slot bootstrap strength win64_tier run_lane run_lane_list parallel_lanes matrix backend cold_fixpoint worker
         if [[ "$target" == aarch64-unknown-linux-gnu && -s "$work/cases" ]]; then
             printf 'printf "%%s\\n" %q > "$tmp/cases"\n' "$(cat "$work/cases")"
         fi
