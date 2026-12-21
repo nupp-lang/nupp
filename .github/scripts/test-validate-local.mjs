@@ -184,9 +184,17 @@ esac`);
                         '.github/scripts/test-gpu-conformance-windows.sh', 'scripts/setup-win64']) {
         install(name, ':');
     }
+    install('.github/scripts/run-suite-shard.sh', 'echo "$*" >> .git/shards');
     const head = commit('.ci-corpus/teal/tl.lua', 'tests/compiler/pe/petieruptest.lua');
     env.NUPP_LOCAL_WIN64_SETUP = file('scripts/setup-win64');
+    env.NUPP_LOCAL_TEST_JOBS = '3';
     run(validator, [base, head]);
+    const expected = plan(head).windows.filter(leg =>
+        leg.shard === 1 && ['lane', 'native-core'].includes(leg.kind));
+    assert.ok(expected.some(leg => leg.jobs === 0));
+    assert.ok(expected.some(leg => leg.jobs === 1));
+    assert.deepEqual(read('.git/shards').trim().split('\n'), expected.map(leg =>
+        ['all', leg.shards, leg.batch, leg.jobs || 3, leg.select].join(' ').trim()));
     assert.equal(read('.git/restore-checked'), 'yes');
     const calls = read('.git/calls');
     const arm = plan(head).windowsTarget.startsWith('aarch64');
@@ -196,6 +204,31 @@ esac`);
     assert.equal(calls.match(/^bridge /gm).length, arm ? 2 : 1);
     assert.match(calls, /--case=petieruptest\/.*bridge=\/bridge\/nupp-core.exe/);
 });
+
+test('Linux x64 runs both tier-up fixtures together and checks their result', t => {
+    const {install, read, commit, run, base} = host(t);
+    install('scripts/nupp-validation-host', `case "$1" in
+    x86_64-unknown-linux-gnu) bash ;;
+    *) cat >/dev/null; echo "validated $1 $3" ;;
+esac`);
+    install('scripts/stage0-runtime', 'echo x86_64-unknown-linux-gnu');
+    install('scripts/core-cli', ':');
+    install('bin/nupp', `echo "$*" >> "$CALLS"
+case "$*" in *hotLoopsTierUp*) exit "$HOT_STATUS" ;; esac`);
+    const head = commit('tests/compiler/pe/petieruptest.lua');
+    run(validator, [base, head], 0, {HOT_STATUS: '0'});
+    const calls = read('.git/calls').trim().split('\n');
+    assert.deepEqual(calls.filter(line => line.includes('--case=petieruptest/')), [
+        'test --jobs=1 --fresh --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter ' +
+        '--case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter'
+    ]);
+    assert.deepEqual(calls.filter(line => line.includes('--case=pepublishtest/')), [
+        'test --jobs=1 --fresh --case=pepublishtest/anX64GuestRunsACheckedProgram ' +
+        '--case=pepublishtest/anX64TierUpRequestPublishesItsCode'
+    ]);
+    run(validator, [base, head], 1, {HOT_STATUS: '1'});
+});
+
 
 test('Linux checks new cases on the base and rejects a failed bootstrap', t => {
     const {install, commit, run, file, read, git} = host(t);
@@ -244,6 +277,31 @@ cat "$1" > "$CALLS"`);
     assert.equal(read('.git/calls'), 'example/first\nexample/second\n');
 });
 
+test('a fixpoint shares the compiler lock and propagates the compiler exit code', t => {
+    const {install, commit, run, read, write, base} = host(t);
+    install('scripts/nupp-validation-host', `if [ "$1" != aarch64-unknown-linux-gnu ]; then
+    cat >/dev/null
+    echo "validated $1 $3"
+    exit 0
+fi
+export NUPP_LOCAL_BUILD_LOCK=/shared/slot
+bash`);
+    install('scripts/stage0-runtime', 'echo aarch64-unknown-linux-gnu');
+    install('scripts/core-cli', 'test "$1" = current');
+    write('tests/tools/packaging/pages-current.test.mjs');
+    install('scripts/flock', `test "$5" = /shared/slot
+shift 5
+echo "$*" >> "$CALLS"
+exec "$@"`);
+    install('bin/nupp', 'if [ "$1" = fixpoint ]; then exit "$RESULT"; fi');
+    const head = commit('src/nupp/compiler/vm/nativeunit.nupp');
+    for (const status of [1, 2]) {
+        write('.git/calls');
+        run(validator, [base, head], status, {RESULT: String(status)});
+        assert.equal(read('.git/calls'), './bin/nupp --version\n./bin/nupp fixpoint\n');
+    }
+});
+
 test('a successful host must finish its worker', t => {
     const {install, commit, base, run, read, plan} = host(t, existsSync(join(scripts, 'test-restore-pr-compiler.py')) ? 'py' : 'mjs');
     install('scripts/nupp-validation-host', 'bash -n || exit 1\nexit 0');
@@ -253,4 +311,59 @@ test('a successful host must finish its worker', t => {
     for (const target of ['x86_64-unknown-linux-gnu', plan(head).windowsTarget]) {
         assert.ok(result.stderr.includes('Validation incomplete on ' + target + ' (host exit 0)'));
     }
+});
+
+test('only a cold Linux compiler can satisfy a selected fixpoint during bootstrap', t => {
+    const {env, install, commit, run, read, write, file, git} = host(t);
+    install('scripts/nupp-validation-host', `case "$1" in
+    aarch64-unknown-linux-gnu) bash ;;
+    *) cat >/dev/null; echo "validated $1 $3" ;;
+esac`);
+    install('scripts/stage0-runtime', 'echo aarch64-unknown-linux-gnu');
+    install('scripts/core-cli', 'test "$1" = current && test "$WARM" = yes');
+    write('.git/info/exclude', '.nupp/\n');
+    install('scripts/local-bootstrap-fixpoint', `echo combined >> "$CALLS"
+mkdir -p .nupp/core-cli
+echo selected > .nupp/core-cli/current
+exit "$RESULT"`);
+    install('bin/nupp', 'case "$1" in --version|fmt|fixpoint) echo "$1" >> "$CALLS" ;; esac');
+    write('tests/tools/packaging/pages-current.test.mjs');
+    write('.ci-corpus/teal/tl.lua', 'corpus');
+    write('tests/core/guests/run.lua');
+    install('scripts/core-bridge', ':');
+    install('scripts/toolchain', 'echo /corpus');
+    install('.github/scripts/run-suite-shard.sh', ':');
+    install('.github/scripts/test-gpu-conformance.sh', ':');
+    const base = commit();
+    const head = commit('src/nupp/compiler/vm/nativeunit.nupp');
+    env.NUPP_LOCAL_BOOTSTRAP_FIXPOINT = '1';
+    env.WARM = 'no';
+    function check(candidate, result, status, expected) {
+        write('.git/calls');
+        run(validator, [base, candidate], status, {RESULT: String(result)});
+        assert.equal(read('.git/calls'), expected);
+        assert.equal(existsSync(file('.nupp/core-cli/current')), false);
+    }
+    check(head, 2, 2, 'combined\n');
+    check(head, 1, 1, 'combined\n');
+    check(head, 0, 0, 'combined\nfmt\n');
+    env.WARM = 'yes';
+    check(head, 0, 0, '--version\nfmt\nfixpoint\n');
+    env.WARM = 'no';
+    const key = 'a'.repeat(64);
+    write('.nupp/core-cli/current', key);
+    write('.nupp/core-cli/' + key + '/source', '\n');
+    const interrupted = run(validator, [base, head], 2);
+    assert.match(interrupted.stdout, /Unverified Linux compiler selection/);
+    assert.equal(read('.nupp/core-cli/current'), key);
+    rmSync(file('.nupp/core-cli/current'));
+    write('.nupp/core-cli/stamp', 'older');
+    check(head, 0, 2, '--version\n');
+    assert.equal(read('.nupp/core-cli/stamp'), 'older');
+    rmSync(file('.nupp/core-cli/stamp'));
+    const bridge = commit('scripts/core-bridge');
+    check(bridge, 0, 2, '--version\n');
+    git('checkout', head, '--', 'scripts/core-bridge');
+    const changed = commit('scripts/local-bootstrap-fixpoint');
+    check(changed, 0, 2, '--version\n');
 });

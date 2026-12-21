@@ -249,7 +249,7 @@ graph TD
 - [x] `core-main-port-tools` Port main's tooling and test runner changes to core-dev (**PHASE**)
   - Each change main made to `src/nupp/tools/`, `tests/tools/`, `tests/run.lua`, `tests/cache.lua`, `tests/groups.lua`, `tests/helpers/`, `tests/fixtures/`, `bin/` and `scripts/` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
   - Required core-dev CI passes on the phase PR's head.
-- [ ] `core-main-port-platform-ci` Port main's platform, CI and docs changes to core-dev (**PHASE**)
+- [x] `core-main-port-platform-ci` Port main's platform, CI and docs changes to core-dev (**PHASE**)
   - Each change main made to every other path, including `tests/stdlib/`, `tests/integration/`, `native/`, `host/`, `editors/`, `.github/`, `docs/`, `bench/`, `CONTRIBUTING.md` and `.gitattributes` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
   - A main change to a file core-dev removed with the Rust VM is checked for a core-dev equivalent, including the Windows hostevents, browser channel and macOS shell-lane fixes.
   - Required core-dev CI passes on the phase PR's head.

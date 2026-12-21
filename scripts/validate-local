@@ -12,8 +12,13 @@
 # a stable checkout path so retained compiler pieces can match. Windows
 # ARM64 hosts provide NUPP_LOCAL_WIN64_SETUP, a shell fragment selecting
 # their MSVC x64 SDK only inside the Win64 tier test subprocess.
+# Set NUPP_LOCAL_TEST_JOBS on a memory-constrained host to replace the
+# runner's automatic worker count. Explicit matrix counts still apply.
 # Hosts sharing limited RAM can set NUPP_LOCAL_BUILD_LOCK to the same
-# absolute path and provide flock to serialize compiler bootstraps only.
+# absolute path and provide flock to serialize compiler bootstraps and fixpoint builds.
+#
+# A Linux ARM64 host can set NUPP_LOCAL_BOOTSTRAP_FIXPOINT=1 to build its
+# compiler as part of a selected fixpoint when no matching compiler exists.
 #
 # This pilot covers ordinary merge groups. Keep GitHub responsible for
 # landing until every required platform has matching validation evidence.
@@ -114,14 +119,18 @@ fi
 luajit .github/scripts/validate-ci-coverage.lua
 scripts/author-checks "$base"
 scripts/author-checks "$base" --only "Test strength,Diff coverage" --list-cases "$work/cases"
+compiler_slot() {
+    if [[ -n ${NUPP_LOCAL_BUILD_LOCK:-} ]]; then
+        [[ $NUPP_LOCAL_BUILD_LOCK == /* ]] && command -v flock >/dev/null || return 2
+        flock -w 10800 -E 2 "$NUPP_LOCAL_BUILD_LOCK" "$@"
+    else
+        "$@"
+    fi
+}
+
 bootstrap() (
     unset NUPP_CORE_AUTO_REBUILD
-    if [[ -n ${NUPP_LOCAL_BUILD_LOCK:-} ]]; then
-        [[ $NUPP_LOCAL_BUILD_LOCK == /* ]] && command -v flock >/dev/null || exit 2
-        flock -w 10800 -E 2 "$NUPP_LOCAL_BUILD_LOCK" ./bin/nupp --version || exit 2
-    else
-        ./bin/nupp --version || exit 2
-    fi
+    compiler_slot ./bin/nupp --version || exit 2
     sh scripts/core-cli current || exit 2
 )
 
@@ -170,6 +179,11 @@ win64_tier() (
 # Without one, the sharder uses its deterministic no-history deal throughout.
 matrix() {
     local group platform=$1 kind shards batch workers args bridge
+    local automatic=${NUPP_LOCAL_TEST_JOBS-0}
+    if [[ ! $automatic =~ ^(0|[1-9][0-9]*)$ ]]; then
+        echo "invalid NUPP_LOCAL_TEST_JOBS: $automatic" >&2
+        exit 2
+    fi
     export TIMINGS="$tmp/history.json"
     if [[ -s ${NUPP_LOCAL_HISTORY:-} ]]; then cp "$NUPP_LOCAL_HISTORY" "$TIMINGS"; fi
     # Collapse complete shard sets only. Keep the order of the first shard
@@ -222,6 +236,7 @@ matrix() {
                 fi
                 ;;
             lane|native-core)
+                if [[ $workers == 0 ]]; then workers=$automatic; fi
                 read -r -a filters <<< "$args"
                 .github/scripts/run-suite-shard.sh all "$shards" "$batch" "$workers" "${filters[@]}"
                 ;;
@@ -242,9 +257,29 @@ backend() {
         --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice
     ./bin/nupp test --jobs=1 --fresh \
         --case=pepublishtest/anX64GuestRunsACheckedProgram \
-        --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
         --case=pepublishtest/anX64TierUpRequestPublishesItsCode
-    ./bin/nupp test --jobs=1 --fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
+    # Both tier-up fixtures can share the suite's checked x64 runtime.
+    ./bin/nupp test --jobs=1 --fresh \
+        --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
+        --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
+}
+
+# The driver is read from the trusted base. Keep the ordinary path when
+# checking bootstrap changes, or when a warm compiler can run fixpoint.
+cold_fixpoint() {
+    [[ ${NUPP_LOCAL_BOOTSTRAP_FIXPOINT:-0} == 1 && $target == aarch64-unknown-linux-gnu ]] || return 1
+    selected fixpoint || return 1
+    surface bootstrap && return 1
+    # An install without a fingerprint must never replace a prior selection.
+    local path
+    for path in .nupp/core-cli/{current,stamp,builder}; do
+        [[ ! -e $path && ! -L $path ]] || return 1
+    done
+    git diff --quiet "$base" "$candidate" -- nupp.lua scripts/core-cli scripts/core-self-build \
+        scripts/toolchain scripts/toolchain.pins scripts/local-bootstrap-fixpoint \
+        src/nupp/tools/{cli,vm}/fixpoint.nupp || return 1
+    git show "$base:scripts/local-bootstrap-fixpoint" > "$tmp/bootstrap" || return 1
+    [[ -s $tmp/bootstrap ]] && ! sh scripts/core-cli current && ! sh scripts/core-cli select
 }
 
 worker() {
@@ -263,9 +298,31 @@ worker() {
         fi
     fi
     export CI=true NUPP_CORE_SECOND_STAGE=1 NUPP_CI_PR_PROFILE=false
-    if [[ $target == aarch64-unknown-linux-gnu ]]; then strength "$base"; fi
+    if [[ $target == aarch64-unknown-linux-gnu ]]; then
+        # A killed worker may have left a manually installed pair. It
+        # cannot prove what sources it came from, even in a clean checkout.
+        if [[ -f .nupp/core-cli/current ]]; then
+            local key
+            key=$(cat .nupp/core-cli/current)
+            [[ $key =~ ^[0-9a-f]{64}$ && -s .nupp/core-cli/$key/source ]] &&
+                grep -q '[^[:space:]]' ".nupp/core-cli/$key/source" || {
+                echo 'Unverified Linux compiler selection. Use a fresh checkout.' >&2
+                exit 2
+            }
+        fi
+        strength "$base"
+    fi
     unset NUPP_CORE_AUTO_REBUILD
-    if [[ "$target" != aarch64-apple-darwin ]] || surface packaging || surface bootstrap; then
+    local verified=false
+    if cold_fixpoint; then
+        # Only this worker owns the newly selected pair. Clear its pointer
+        # on every exit, including a failure after the driver installs it.
+        selector=$PWD/.nupp/core-cli/current
+        trap 'rm -f "$selector"; rm -rf "$tmp"' EXIT
+        compiler_slot bash "$tmp/bootstrap"
+        verified=true
+        export NUPP_CORE_AUTO_REBUILD=0
+    elif [[ "$target" != aarch64-apple-darwin ]] || surface packaging || surface bootstrap; then
         bootstrap
         export NUPP_CORE_AUTO_REBUILD=0
     fi
@@ -299,7 +356,7 @@ worker() {
                     ./bin/nupp test --internal-runner --fresh --scope=all --group=docs
                 fi
             fi
-            if selected fixpoint; then ./bin/nupp fixpoint; fi
+            if ! "$verified" && selected fixpoint; then compiler_slot ./bin/nupp fixpoint; fi
             if selected gpu-linux; then .github/scripts/test-gpu-conformance.sh; fi
             if selected proofs; then
                 read -r -a names <<< "$(jq -r .proofs "$planfile")"
@@ -331,7 +388,7 @@ for target in "${targets[@]}"; do
     {
         echo 'set -eu; tmp=$(mktemp -d); planfile=$tmp/plan'
         echo "trap 'rm -rf \"\$tmp\"' EXIT"
-        declare -f selected surface bootstrap strength win64_tier matrix backend worker
+        declare -f selected surface compiler_slot bootstrap strength win64_tier matrix backend cold_fixpoint worker
         if [[ "$target" == aarch64-unknown-linux-gnu && -s "$work/cases" ]]; then
             printf 'printf "%%s\\n" %q > "$tmp/cases"\n' "$(cat "$work/cases")"
         fi

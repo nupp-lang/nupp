@@ -610,7 +610,7 @@ end
 -- the seed lowered, by its older sources' lowering, and the installed
 -- compiler is the second stage. The first stays the builder. The build is a
 -- stand-in that names its builder.
-local function buildASecondStage(pinned)
+local function buildASecondStage(pinned, handoff)
     coreHost()
     local dir = os.tmpname()
     os.remove(dir)
@@ -650,6 +650,8 @@ local function buildASecondStage(pinned)
                 "#!/bin/sh",
                 "set -eu",
                 'out=$4; mkdir -p "$out"',
+                'if [ -e "$2.refuse" ]; then echo "bad catalog" > "$out/.catalog-facts-incompatible"; fi',
+                'if [ ! -e "$2.omit" ]; then echo "facts" > "$out/catalog-facts"; fi',
                 ('printf "%%s\\n" "$3" >> %q'):format(dir .. "/builders"),
                 'printf "NUPPCORE built by %s" "$(cat "$3")" > "$out/compiler.bundle"',
                 ("cp '%s' \"$out/%s\""):format(runtime, RUNTIME_FILE),
@@ -667,6 +669,34 @@ local function buildASecondStage(pinned)
         local environment = ("%s NUPP_CORE_CLI_STORE= NUPP_CACHE_HOME='%s/cache'"):format(NO_VM_CLI, dir)
         local seed = dir .. "/seed/compiler.bundle"
         local out
+        if handoff then
+            -- A seed-built compiler may be missing a new operation. Let it
+            -- build its replacement without ever selecting it for programs.
+            plant("seed/.catalog-facts-incompatible", "old catalog")
+            local command = (
+                "%s sh '%s/scripts/core-cli' build-from '%s' '%s' 2>&1"
+            ):format(environment, checkout, runtime, seed)
+            plant("seed/" .. RUNTIME_FILE .. ".refuse", "1")
+            local refused, success = capture(command)
+            assert(not success and refused:find("bad catalog", 1, true), refused)
+            assert(readFile(cli .. "/current") == nil, "an incompatible compiler was selected")
+            assert(os.remove(runtime .. ".refuse"))
+            plant("seed/" .. RUNTIME_FILE .. ".omit", "1")
+            local missing, installed = capture(command)
+            assert(not installed and missing:find("missing catalog facts", 1, true), missing)
+            assert(readFile(cli .. "/current") == nil, "a compiler without facts was selected")
+            assert(os.remove(runtime .. ".omit"))
+            local result, accepted = capture(command)
+            assert(accepted, result)
+            local generation = cli .. "/" .. assert(readFile(cli .. "/current")):match("%x+")
+            assert(readFile(generation .. "/compiler.bundle") == "NUPPCORE built by NUPPCORE seed")
+            local digest = require("nupp.compiler.hash").sha256
+            assert(readFile(generation .. "/builder") == "core " .. digest(readFile(runtime) .. readFile(seed)) .. "\n")
+            local _, count = assert(readFile(dir .. "/builders")):gsub("\n", "")
+            assert(count == 3, "each handoff builds exactly one stage")
+
+            return
+        end
         if pinned then
             out = capture(("%s sh '%s/bin/nupp' version 2>&1"):format(environment, checkout))
             assert(out:find("building one from the pinned core seed", 1, true), out)
@@ -812,6 +842,10 @@ function M.aFlippedHostsStageZeroIsNeverTheVmSeed()
     assert(not ok, "a flipped host with no core seed pinned found a stage zero: " .. out)
     assert(out:find("no core seed is pinned", 1, true), out)
     os.execute("rm -rf '" .. dir .. "'")
+end
+
+function M.anExternalBuilderOnlySelectsACompatibleResult()
+    buildASecondStage(true, true)
 end
 
 function M.aColdCoreBootstrapBuildsASecondStage()

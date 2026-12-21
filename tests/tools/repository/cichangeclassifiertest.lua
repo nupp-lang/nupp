@@ -15,6 +15,17 @@ local function workflowShellAvailable()
         and os.execute("command -v bash >/dev/null && command -v jq >/dev/null") == 0
 end
 
+function M.aLateDraftCannotCancelReadyChecks()
+    for _, name in ipairs({"compiler", "c-libraries", "measurements"}) do
+        local file = assert(io.open(".github/workflows/" .. name .. ".yml", "rb"))
+        local workflow = file:read("*a"):gsub("\r\n", "\n")
+        file:close()
+        local group = assert(workflow:match("\nconcurrency:\n  group: ([^\n]+)"))
+        test(group:find("github.ref", 1, true), name .. " groups runs by ref")
+        test(group:find("github.event.pull_request.draft && 'draft-' || ''", 1, true), name .. " separates drafts")
+    end
+end
+
 function M.queueSweeperCancelsOnlyVerifiedObsoleteCandidates()
     if workflowShellAvailable() then
         test.eq(os.execute("bash .github/scripts/test-prune-merge-queue-runs.sh"), 0)
@@ -714,6 +725,29 @@ function M.avoozlMetadataDoesNotBuildTheCompiler()
     test(selection.surfaces.automation)
     test(next(selection.jobs) == nil, "task coordination does not select compiler jobs")
     test(jobsFor(metadata, ".github/workflows/compiler.yml").fixpoint)
+end
+
+function M.localValidationChecksTheDriverWithoutBuildingTheCompiler()
+    local policy = dofile("scripts/test-selection.lua")
+    for _, path in ipairs({"scripts/validate-local", ".github/scripts/test-validate-local.mjs"}) do
+        local selection = classifier().classify({path})
+        test(selection.surfaces["local-validation"])
+        test(next(selection.jobs) == nil)
+        local focused = policy.select({path})
+        test(focused.validator and not focused.all and not focused.fixpoint)
+        for _, other in ipairs({
+            "scripts/local-bootstrap-fixpoint",
+            "scripts/validate-local-backup",
+            ".github/scripts/test-validate-local.sh",
+            ".github/workflows/compiler.yml",
+            "src/nupp/compiler/check/callexpr.nupp",
+        }) do
+            local together = policy.select({path, other})
+            test(together.validator and together.all and together.fixpoint, other)
+            local jobs = jobsFor(path, other)
+            test(jobs.fixpoint and jobs["linux-integration"] and jobs["windows-integration"], other)
+        end
+    end
 end
 
 function M.theScheduledCacheVerifierDoesNotBuildTheCompiler()
