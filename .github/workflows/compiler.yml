@@ -239,11 +239,7 @@ jobs:
             if usable "$HEAD_SHA^1"; then
               git diff --name-only --no-renames "$HEAD_SHA^1" "$HEAD_SHA" > own-paths.txt
               separate=$(luajit -e '
-                local paths = {}
-                for line in io.lines("own-paths.txt") do
-                  if line ~= "" then paths[#paths + 1] = line end
-                end
-                io.write(dofile(".github/scripts/classify-changes.lua").queueEntryOnly(paths) and "yes" or "no")') || separate=no
+                io.write(dofile(".github/scripts/classify-changes.lua").queueEntryFile("own-paths.txt") and "yes" or "no")') || separate=no
               if [ "$separate" = yes ]; then
                 base=$(git rev-parse "$HEAD_SHA^1")
                 echo "This entry runs its own documentation, spec or validator checks. The preceding entry checks the code." >> "$GITHUB_STEP_SUMMARY"
@@ -377,21 +373,14 @@ jobs:
           GREEN_BASE: ${{ steps.changed.outputs.base }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          # A docs-only or validator-only tip did not run the code checks.
-          # Require a verified chain back to the compiler run.
-          git diff --name-only --no-renames "$HEAD_SHA^1" "$HEAD_SHA" > own-paths.txt 2>/dev/null || : > own-paths.txt
-          narrowed=$(luajit -e '
-            local function read(name)
-              local paths = {}
-              for line in io.lines(name) do
-                if line ~= "" then paths[#paths + 1] = line end
-              end
-              return paths
-            end
-            local classifier = dofile(".github/scripts/classify-changes.lua")
-            io.write(classifier.queueEntryOnly(read("own-paths.txt")) and not classifier.queueEntryOnly(read("changed-paths.txt"))
-              and "yes" or "no")') || narrowed=no
-          if [ "$narrowed" = yes ]; then
+          # A focused tip covers only its parent-to-tip diff. A revert
+          # can leave a different set of jobs on the cumulative push.
+          parent=$(git rev-parse --verify "$HEAD_SHA^1") || exit 0
+          git diff --name-only --no-renames "$parent" "$HEAD_SHA" > own-paths.txt || exit 0
+          separate=$(luajit -e '
+            io.write(dofile(".github/scripts/classify-changes.lua").queueEntryFile("own-paths.txt") and "yes" or "no")') || exit 0
+          [ "$separate" = yes ] || [ "$separate" = no ] || exit 0
+          if [ "$separate" = yes ] && [ "$parent" != "$GREEN_BASE" ]; then
             if producer=$(bash .github/scripts/queue-specs.sh "$GREEN_BASE" "$PUSH_BEFORE" "$HEAD_SHA"); then
               url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$producer"
               echo "id=$producer" >> "$GITHUB_OUTPUT"

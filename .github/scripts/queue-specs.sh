@@ -17,9 +17,13 @@ while read -r sha previous extra; do
             ':(glob)src/**/*.nupp' .github/workflows/compiler.yml)
         [[ -n $sources ]] || exit 1
     else
-        git diff --quiet --no-renames "$parent" "$sha" -- . \
-            ':(exclude,glob)specs/**/*.md' ':(exclude)scripts/validate-local' \
-            ':(exclude).github/scripts/test-validate-local.mjs'
+        paths=$(git diff --name-only --no-renames "$parent" "$sha")
+        while IFS= read -r path; do
+            case "$path" in
+                specs/*.md|scripts/validate-local|.github/scripts/test-validate-local.mjs) ;;
+                *) exit 1 ;;
+            esac
+        done <<< "$paths"
     fi
     run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs" \
         -f event=merge_group -f head_sha="$sha" -f status=success -F per_page=5 |

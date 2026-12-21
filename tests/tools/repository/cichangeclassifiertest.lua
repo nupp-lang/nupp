@@ -927,9 +927,8 @@ function M.theLocalValidatorCanRunItsOwnChecksBehindAnotherQueueEntry()
         test(not ci.queueEntryOnly({driver, other}), other)
     end
     local workflow = compilerWorkflow()
-    test(workflow:find('.queueEntryOnly(paths)', 1, true))
-    test(workflow:find('classifier.queueEntryOnly(read("own-paths.txt"))', 1, true))
-    test(workflow:find('not classifier.queueEntryOnly(read("changed-paths.txt"))', 1, true))
+    local _, uses = workflow:gsub('%.queueEntryFile%("own%-paths%.txt"%)', "")
+    test.eq(uses, 2, "merge group and push agree on entry coverage")
 end
 
 function M.onlyDocumentationAndSpecsAreDocsOnly()

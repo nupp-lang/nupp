@@ -87,3 +87,47 @@ expect "$last" "$workflow" "$fixtureTest" miss
 expect "$workflow" "$workflow" "$fixtureTest" miss
 mv "$fixture/$validator" "$fixture/saved"
 expect "$last" "$last" "$fixtureTest" miss
+
+# Replay the workflow's actual push lookup. A validator-only revert
+# leaves a docs-only push, which the validator's receipt cannot cover.
+awk '/^        id: queue-run$/ { step=1 }
+    step && /^        run: \|$/ { body=1; next }
+    body && /^        [^ ]|^      [^ ]/ { exit }
+    body { sub(/^          /, ""); print }' \
+    "$(dirname "$driver")/../workflows/compiler.yml" > "$root/lookup"
+echo update >> scripts/validate-local
+mixed=$(commit docs/index.md)
+git restore --source="$unrelated" scripts/validate-local
+git commit -qam 'Revert driver'
+cp "$driver" .github/scripts/
+cp "$(dirname "$driver")/classify-changes.lua" .github/scripts/
+HEAD_SHA=$(git rev-parse HEAD)
+export HEAD_SHA GREEN_BASE=$unrelated PUSH_BEFORE=$unrelated
+export GITHUB_OUTPUT=$root/out GITHUB_STEP_SUMMARY=$root/summary
+git diff --name-only "$GREEN_BASE" "$HEAD_SHA" > changed-paths.txt
+gh() {
+    # Only the tip has a successful run.
+    [[ "$*" = *"--jq "* && "$*" = *"head_sha=$HEAD_SHA "* ]] || return 1
+    echo "25 https://example.invalid/25"
+}
+export -f gh
+lookup() {
+    : > "$GITHUB_OUTPUT"
+    bash -e "$root/lookup"
+    [[ "$(grep '^id=' "$GITHUB_OUTPUT" || :)" = "$1" ]]
+}
+if command -v luajit >/dev/null; then
+    lookup ''
+    git diff --name-only "$mixed" "$HEAD_SHA" > changed-paths.txt
+    GREEN_BASE=$mixed PUSH_BEFORE=$mixed lookup id=25
+fi
+luajit() { return 1; }
+export -f luajit
+lookup ''
+unset -f luajit
+git() {
+    if [[ $1 = diff ]]; then return 128; fi
+    command git "$@"
+}
+export -f git
+lookup ''

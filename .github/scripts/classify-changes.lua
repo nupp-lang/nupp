@@ -399,6 +399,18 @@ function classifier.queueEntryOnly(paths)
     return classifier.docsOnly(paths) or onlySurfaces(paths, {["local-validation"] = true})
 end
 
+--- Both the merge group and the push must agree on the tip's coverage.
+function classifier.queueEntryFile(name)
+    local paths = {}
+    for line in io.lines(name) do
+        if line ~= "" then
+            paths[#paths + 1] = line
+        end
+    end
+
+    return classifier.queueEntryOnly(paths)
+end
+
 local function select(jobs, name, why, reasons)
     if not jobs[name] then
         jobs[name], reasons[name] = true, why
