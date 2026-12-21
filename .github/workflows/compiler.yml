@@ -159,9 +159,6 @@ jobs:
       macos-legs: ${{ steps.matrix.outputs.macos-legs }}
       windows-arm64-legs: ${{ steps.matrix.outputs.windows-arm64-legs }}
       build-linux: ${{ steps.matrix.outputs.build-linux }}
-      # Preserve the queue's x64 compiler on the default branch. The
-      # backend matrix below still depends on linux-integration alone.
-      build-linux-x64: ${{ steps.classify.outputs.linux-integration == 'true' || contains(steps.classify.outputs.queue-builds, 'linux-x64') }}
       build-macos: ${{ steps.matrix.outputs.build-macos }}
       build-windows-arm64: ${{ steps.matrix.outputs.build-windows-arm64 }}
       selection: ${{ steps.classify.outputs.selection }}
@@ -1241,7 +1238,7 @@ jobs:
   build-linux-x64:
     name: Build the compiler / Linux x64
     needs: classify
-    if: needs.classify.outputs.build-linux-x64 == 'true'
+    if: needs.classify.outputs.linux-integration == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
