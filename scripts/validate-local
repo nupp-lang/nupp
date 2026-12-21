@@ -341,9 +341,10 @@ backend() {
         --case=pegraphstagetest/test_the_emitted_interpreter_agrees_with_the_shipped_handlers \
         --case=pegraphstagetest/aFunctionCanExitAtEveryInstructionBoundary \
         --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice
-    ./bin/nupp test --jobs=1 --fresh \
-        --case=pepublishtest/anX64GuestRunsACheckedProgram \
-        --case=pepublishtest/anX64TierUpRequestPublishesItsCode
+    # Publication starts a compiler with a ten-minute deadline. Run it
+    # before the checked guest builds a full runtime in the parent process.
+    ./bin/nupp test --jobs=1 --fresh --case=pepublishtest/anX64TierUpRequestPublishesItsCode
+    ./bin/nupp test --jobs=1 --fresh --case=pepublishtest/anX64GuestRunsACheckedProgram
     # Both tier-up fixtures can share the suite's checked x64 runtime.
     ./bin/nupp test --jobs=1 --fresh \
         --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
