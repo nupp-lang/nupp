@@ -65,7 +65,7 @@ test('changed tests honor the local worker budget without changing selection', t
 if [ "$1" = run ]; then
     printf '%s\\n' suite=firsttest suite=secondtest fixpoint
 else
-    echo "$*" >> .git/calls
+    printf '%s\\n' "$@" >> .git/calls
 fi`);
     delete env.NUPP_LOCAL_TEST_JOBS;
     function check(value, extra, expected) {
@@ -75,9 +75,9 @@ fi`);
         assert.equal(read('.git/calls').trim(), expected);
         if (!expected) assert.match(result.stderr, /invalid NUPP_LOCAL_TEST_JOBS/);
     }
-    const tests = 'test --internal-runner firsttest secondtest';
-    check('5', ['--fresh'], tests + ' --fresh --jobs=5\nfixpoint');
-    check('3', ['--list-suites'], tests + ' --list-suites --jobs=3');
+    const tests = 'test\n--internal-runner\nfirsttest\nsecondtest';
+    check('5', ['--fresh'], tests + '\n--fresh\n--jobs=5\nfixpoint');
+    check('3', ['--list-suites'], tests + '\n--list-suites\n--jobs=3');
     for (const value of [undefined, '0']) check(value, [], tests + '\nfixpoint');
     for (const value of ['', '00', '-1', '2 --fresh', '1a']) check(value, [], '');
 });
