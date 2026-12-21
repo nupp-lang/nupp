@@ -374,6 +374,13 @@ worker() {
     command -v jq >/dev/null || exit 2
     [[ $(git rev-parse HEAD) == "$candidate" && $(sh scripts/stage0-runtime --host) == "$target" ]] || exit 2
     git merge-base --is-ancestor "$base" "$candidate" || exit 2
+    if [[ $split_tier == true && $target == x86_64-pc-windows-msvc ]]; then
+        # Git Bash on ARM can also target x64 under emulation.
+        case "$(sh scripts/host-machine)" in
+            MINGW*:x86_64|MSYS*:x86_64|CYGWIN*:x86_64) ;;
+            *) exit 2 ;;
+        esac
+    fi
     git diff --exit-code HEAD
     # A fixed checkout can use the selected LuaRocks for all CLI calls.
     if [[ "$target" == *-pc-windows-* ]]; then

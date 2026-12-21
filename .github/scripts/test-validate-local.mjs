@@ -279,6 +279,7 @@ test('a separate Windows x64 host runs only the two tier cases and must report s
     const p = host(t);
     mockWindows(p);
     const {install, read, commit, run, plan} = p;
+    install('scripts/host-machine', 'if [ "$MODE" = emulated ]; then echo MSYS_NT:aarch64; else echo MINGW64_NT:x86_64; fi');
     install('scripts/nupp-validation-host-win64', `test "$1" = x86_64-pc-windows-msvc
 echo dispatch >> "$CALLS"
 if [ "$MODE" = missing ]; then cat >/dev/null; exit 0; fi
@@ -310,6 +311,7 @@ esac`);
     run(validator, [docs, head], 1, {MODE: 'fail'});
     run(validator, [docs, head], 2, {MODE: 'missing'});
     run(validator, [docs, head], 2, {MODE: 'skip'});
+    run(validator, [docs, head], 2, {MODE: 'emulated'});
 });
 
 const waitForBoth = `: > "$CALLS.$lane"
