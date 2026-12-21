@@ -210,7 +210,8 @@ test('local strength needs a result for every case', t => {
 
 function host(t, restoreExtension = 'mjs') {
     const p = project(t);
-    for (const name of ['required-ci.sh', 'merge-suite-timings.sh', 'trunk-compiler-keys.sh',
+    for (const name of ['required-ci.sh', 'merge-suite-timings.sh', 'windows-current-compiler.sh',
+                        'trunk-compiler-keys.sh',
                         'restore-queue-artifact.sh', 'lens-gate.lua']) {
         p.write('.github/scripts/test-' + name);
     }
@@ -224,6 +225,13 @@ function host(t, restoreExtension = 'mjs') {
     p.env.CALLS = p.file('.git/calls');
     return p;
 }
+
+test('local preflight propagates a failed Windows compiler probe before dispatch', t => {
+    const {base, commit, write, run} = host(t);
+    write('.github/scripts/test-windows-current-compiler.sh', 'exit 37\n');
+    const head = commit('specs/todo/compiler/another.md');
+    run(validator, [base, head], 37);
+});
 
 function mockWindows({install}) {
     install('scripts/nupp-validation-host', `case "$1" in
