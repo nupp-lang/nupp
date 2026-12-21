@@ -263,8 +263,12 @@ if [ "$lane" = second ] && [ "$FAIL" = yes ]; then exit 1; fi`);
     const after = lines.slice(gate + 1);
     assert.deepEqual(after.map(line => line.replace(/^(first|second) /, '')).sort(),
                      groups.slice(gate + 1).map(args).sort());
-    const lane = name => after.find(line => line.includes(' --lane=' + name + ' ')).split(' ')[0];
-    assert.notEqual(lane('shared'), lane('isolated'));
+    const loads = {first: 0, second: 0};
+    for (const leg of groups.slice(gate + 1)) {
+        const lane = after.find(line => line.endsWith(' ' + args(leg))).split(' ')[0];
+        assert.equal(loads[lane], Math.min(loads.first, loads.second), leg.id);
+        loads[lane] += leg.shards;
+    }
     run(validator, [base, head], 1, {...env, FAIL: 'yes'});
     run(validator, [base, head], 2, {...env, NUPP_LOCAL_WINDOWS_ARM64_LANES: '3'});
 });
