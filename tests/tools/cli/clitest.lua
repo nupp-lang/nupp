@@ -386,6 +386,9 @@ function M.tableBuilderRejectsIncompleteRowsBeforeWritingAndCanBeReused()
         end,
         "define columns before rows"
     )
+    local first = output:tostring()
+    assert(first:find("very long name", 1, true))
+    assert(output:tostring() == first, "rendering twice does not append stale parts")
     assert(output:clear() == output)
     assert(output:tostring() == "", "clear removes rows and their old output")
     output:headings(false):indent("  "):gap(" | "):row():cell("x"):cell("y")
