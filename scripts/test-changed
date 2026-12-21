@@ -6,6 +6,12 @@ cd "$root"
 base=origin/main
 fresh=
 listing=
+# Use the local validator's worker setting on shared build hosts, too.
+case ${NUPP_LOCAL_TEST_JOBS-0} in
+    0) jobs= ;;
+    ''|0*|*[!0-9]*) echo "invalid NUPP_LOCAL_TEST_JOBS" >&2; exit 2 ;;
+    *) jobs=--jobs=$NUPP_LOCAL_TEST_JOBS ;;
+esac
 seen_ref=no
 for argument in "$@"; do
     case "$argument" in
@@ -56,7 +62,7 @@ while IFS= read -r obligation; do
     esac
 done < "$selection"
 if [ "$#" -gt 0 ]; then
-    # Optional flags expand to zero or one fixed argument, never user text.
-    ./bin/nupp test --internal-runner "$@" ${fresh:+"$fresh"} ${listing:+"$listing"}
+    # Keep each optional flag a single argument.
+    ./bin/nupp test --internal-runner "$@" ${fresh:+"$fresh"} ${listing:+"$listing"} ${jobs:+"$jobs"}
 fi
 if [ "$fixpoint" = yes ] && [ -z "$listing" ]; then ./bin/nupp fixpoint; fi

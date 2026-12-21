@@ -56,6 +56,32 @@ function project(t) {
     return {...f, git, commit, base, plan};
 }
 
+test('changed tests honor the local worker budget without changing selection', t => {
+    const {install, read, run, write, base, env} = project(t);
+    const changed = 'scripts/test-changed';
+    write(changed, readFileSync(join(scripts, '../..', changed)));
+    write('scripts/test-selection.lua', 'print("suite=firsttest")\nprint("suite=secondtest")\nprint("fixpoint")\n');
+    install('bin/nupp', `
+if [ "$1" = run ]; then
+    printf '%s\\n' suite=firsttest suite=secondtest fixpoint
+else
+    echo "$*" >> .git/calls
+fi`);
+    delete env.NUPP_LOCAL_TEST_JOBS;
+    function check(value, extra, expected) {
+        write('.git/calls');
+        const options = value === undefined ? {} : {NUPP_LOCAL_TEST_JOBS: value};
+        const result = run('sh', [changed, base, ...extra], expected ? 0 : 2, options);
+        assert.equal(read('.git/calls').trim(), expected);
+        if (!expected) assert.match(result.stderr, /invalid NUPP_LOCAL_TEST_JOBS/);
+    }
+    const tests = 'test --internal-runner firsttest secondtest';
+    check('5', ['--fresh'], tests + ' --fresh --jobs=5\nfixpoint');
+    check('3', ['--list-suites'], tests + ' --list-suites --jobs=3');
+    for (const value of [undefined, '0']) check(value, [], tests + '\nfixpoint');
+    for (const value of ['', '00', '-1', '2 --fresh', '1a']) check(value, [], '');
+});
+
 test('grouping shards shares discovery and preserves every invocation', t => {
     const {file, write, read, run} = fixture(t);
     write('tests/deal.lua', readFileSync(join(scripts, '../../tests/deal.lua')));
