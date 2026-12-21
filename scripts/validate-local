@@ -17,7 +17,7 @@
 # A Linux ARM64 host with room for two groups of workers can set
 # NUPP_LOCAL_LINUX_LANES=2. Each group has its own checkout and build tree.
 # Windows ARM64 hosts can set NUPP_LOCAL_WINDOWS_ARM64_LANES=2 for
-# the groups after the native gates. Both settings default to 1.
+# independent groups on either side of the native gates. Both default to 1.
 # Hosts sharing limited RAM can set NUPP_LOCAL_BUILD_LOCK to the same
 # absolute path and provide flock to serialize compiler bootstraps and fixpoint builds.
 #
@@ -219,18 +219,24 @@ run_lane_list() {
     done 3< "$1"
 }
 
+run_queued_lanes() {
+    if (( $1 == 1 )); then run_lane_list "$tmp/lane0"
+    elif (( $1 > 1 )); then parallel_lanes
+    fi
+}
+
 # Both checkouts use the same immutable timing history for every shard.
 # Without one, the sharder uses its deterministic no-history deal throughout.
 matrix() {
     local group platform=$1 kind shards batch workers args bridge
-    local windows_lanes=1 lane loads=(0 0)
+    local lane loads=(0 0)
     local automatic=${NUPP_LOCAL_TEST_JOBS-0} lanes=1 n=0
     if [[ $platform == linux ]]; then
         lanes=${NUPP_LOCAL_LINUX_LANES-1}
         [[ $lanes == 1 || $lanes == 2 ]] || { echo "invalid NUPP_LOCAL_LINUX_LANES" >&2; exit 2; }
     elif [[ $target == aarch64-pc-windows-gnullvm ]]; then
-        windows_lanes=${NUPP_LOCAL_WINDOWS_ARM64_LANES-1}
-        [[ $windows_lanes == 1 || $windows_lanes == 2 ]] || {
+        lanes=${NUPP_LOCAL_WINDOWS_ARM64_LANES-1}
+        [[ $lanes == 1 || $lanes == 2 ]] || {
             echo "invalid NUPP_LOCAL_WINDOWS_ARM64_LANES" >&2
             exit 2
         }
@@ -254,8 +260,16 @@ matrix() {
     while IFS=$'\t' read -r kind shards batch workers args <&3; do
         case "$kind" in
             gates)
-                # Gates are a barrier. Never move one across a pending group.
-                (( n == 0 )) || exit 2
+                # Both Windows shell groups must finish before the native
+                # checks. Later groups start with a fresh second checkout.
+                if (( n > 0 )); then
+                    [[ $platform == windows ]] || exit 2
+                    run_queued_lanes "$n"
+                    rm -rf "$tmp/second"
+                    rm -f "$tmp/lane0" "$tmp/lane1"
+                    n=0
+                    loads=(0 0)
+                fi
                 if [[ $platform == windows ]]; then ./bin/nupp check; fi
                 # Share the tested Win64 bridge with tier-up and shell cases.
                 # An ARM64 host selects a separate x64 bridge in win64_tier.
@@ -291,7 +305,6 @@ matrix() {
                 elif jq -e '.tierGroup as $g | .jobs.surfaces | index($g) != null' "$planfile" >/dev/null; then
                     win64_tier "$target"
                 fi
-                if [[ $platform == windows ]]; then lanes=$windows_lanes; fi
                 ;;
             lane|native-core)
                 if [[ $lanes == 2 ]]; then
@@ -310,9 +323,7 @@ matrix() {
             *) echo "unknown local leg $kind" >&2; exit 2 ;;
         esac
     done 3< "$tmp/legs"
-    if (( n == 1 )); then run_lane_list "$tmp/lane0"
-    elif (( n > 1 )); then parallel_lanes
-    fi
+    run_queued_lanes "$n"
 }
 
 backend() {
@@ -465,7 +476,7 @@ for target in "${targets[@]}"; do
     {
         echo 'set -eu; tmp=$(mktemp -d); planfile=$tmp/plan'
         echo "trap 'rm -rf \"\$tmp\"' EXIT"
-        declare -f selected surface compiler_slot bootstrap strength win64_tier run_lane run_lane_list parallel_lanes matrix backend cold_fixpoint worker
+        declare -f selected surface compiler_slot bootstrap strength win64_tier run_lane run_lane_list parallel_lanes run_queued_lanes matrix backend cold_fixpoint worker
         if [[ "$target" == aarch64-unknown-linux-gnu && -s "$work/cases" ]]; then
             printf 'printf "%%s\\n" %q > "$tmp/cases"\n' "$(cat "$work/cases")"
         fi

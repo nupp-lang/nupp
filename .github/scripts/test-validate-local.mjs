@@ -275,7 +275,15 @@ test('Windows worker runs both Win64 cases on the selected bridge', t => {
     assert.match(calls, /--case=petieruptest\/.*bridge=\/bridge\/nupp-core.exe/);
 });
 
-test('Windows ARM64 keeps the shell groups before the gate and splits later groups', t => {
+const waitForBoth = `: > "$CALLS.$lane"
+    remaining=100
+    while [ ! -f "$CALLS.first" ] || [ ! -f "$CALLS.second" ]; do
+        [ "$remaining" -gt 0 ] || { echo "lanes did not overlap" >&2; exit 1; }
+        remaining=$((remaining-1))
+        sleep 0.05
+    done`;
+
+test('Windows ARM64 overlaps both shell groups and waits for them before native checks', t => {
     const p = host(t);
     mockWindows(p);
     const {install, write, file, read, commit, run, base, plan} = p;
@@ -289,7 +297,14 @@ esac`);
     install('.github/scripts/run-suite-shard.sh', `if [ "$PWD" -ef "$PRIMARY" ]; then lane=first; else lane=second; fi
 if [ "$lane" = second ]; then : > build/runner; fi
 echo "$lane $*" >> "$CALLS.log"
-if [ "$lane" = second ] && [ "$FAIL" = yes ]; then exit 1; fi`);
+if grep -qx gate "$CALLS.log"; then
+    if [ "$lane" = second ] && [ "$FAIL" = after ]; then exit 1; fi
+else
+    if [ "$FAIL" = no ] && [ "$NUPP_LOCAL_WINDOWS_ARM64_LANES" = 2 ]; then
+        ${waitForBoth}
+    fi
+    if [ "$FAIL" = "$lane" ]; then exit 1; fi
+fi`);
     const head = commit('.ci-corpus/teal/tl.lua', 'src/nupp/compiler/example.nupp');
     const groups = plan(head).windows.filter(leg => leg.shard === 1);
     const gate = groups.findIndex(leg => leg.kind === 'gates');
@@ -298,7 +313,8 @@ if [ "$lane" = second ] && [ "$FAIL" = yes ]; then exit 1; fi`);
     run(validator, [base, head], 0, env);
     const lines = read('.git/calls.log').trim().split('\n');
     const args = leg => ['all', leg.shards, leg.batch, leg.jobs || 3, leg.select].join(' ').trim();
-    assert.deepEqual(lines.slice(0, gate), groups.slice(0, gate).map(leg => 'first ' + args(leg)));
+    assert.equal(gate, 2);
+    assert.deepEqual(lines.slice(0, gate).sort(), ['first ' + args(groups[0]), 'second ' + args(groups[1])]);
     assert.equal(lines[gate], 'gate');
     const after = lines.slice(gate + 1);
     assert.deepEqual(after.map(line => line.replace(/^(first|second) /, '')).sort(),
@@ -309,7 +325,15 @@ if [ "$lane" = second ] && [ "$FAIL" = yes ]; then exit 1; fi`);
         assert.equal(loads[lane], Math.min(loads.first, loads.second), leg.id);
         loads[lane] += leg.shards;
     }
-    run(validator, [base, head], 1, {...env, FAIL: 'yes'});
+    for (const FAIL of ['first', 'second', 'after']) {
+        write('.git/calls.log');
+        run(validator, [base, head], 1, {...env, FAIL});
+        assert.equal(read('.git/calls.log').split('\n').includes('gate'), FAIL === 'after');
+    }
+    write('.git/calls.log');
+    run(validator, [base, head], 0, {...env, NUPP_LOCAL_WINDOWS_ARM64_LANES: '1'});
+    assert.deepEqual(read('.git/calls.log').trim().split('\n'),
+                     groups.map(leg => leg.kind === 'gates' ? 'gate' : 'first ' + args(leg)));
     run(validator, [base, head], 2, {...env, NUPP_LOCAL_WINDOWS_ARM64_LANES: '3'});
 });
 
@@ -332,13 +356,7 @@ test "$NUPP_CORE_AUTO_REBUILD" = 0
 if [ "$PWD" -ef "$PRIMARY" ]; then lane=first; else lane=second; fi
 echo "$lane $*" >> "$CALLS"
 if [ "$NUPP_LOCAL_LINUX_LANES" = 2 ] && [ -z "$FAIL" ]; then
-    : > "$CALLS.$lane"
-    remaining=100
-    while [ ! -f "$CALLS.first" ] || [ ! -f "$CALLS.second" ]; do
-        [ "$remaining" -gt 0 ] || { echo "lanes did not overlap" >&2; exit 1; }
-        remaining=$((remaining-1))
-        sleep 0.05
-    done
+    ${waitForBoth}
 fi
 if [ "$FAIL" = "$lane" ]; then exit 1; fi
 if [ "$FAIL" = dirty ] && [ "$lane" = second ]; then echo changed >> .gitignore; fi`);
