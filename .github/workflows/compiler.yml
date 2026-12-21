@@ -365,8 +365,10 @@ jobs:
       # (`classifier.forQueueCovered`). The nightly run still runs everything.
       - name: Find the merge queue's run of this commit
         id: queue-run
+        # Merge groups run a smoke check. Honor a full macOS push request.
         if: >-
           steps.changed.outputs.trunk-run == '' && github.event_name == 'push'
+          && env.NUPP_CI_MACOS_MODE != 'full'
           && (github.ref_name == 'main' || github.ref_name == 'core-dev'
             || github.ref_name == github.event.repository.default_branch)
         env:

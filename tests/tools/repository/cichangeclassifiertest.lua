@@ -267,6 +267,10 @@ function M.aQueueCoveredPushKeepsOnlyWhatSavesTheTrunksCaches()
 end
 
 function M.queueCoverageRequiresEverySquashThroughTheSpecTip()
+    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
+    local lookup = assert(file:read("*a"):gsub("\r\n", "\n"):match("id: queue%-run\n(.-)\n        env:"))
+    file:close()
+    test(lookup:find("&& env.NUPP_CI_MACOS_MODE != 'full'", 1, true), "queue smoke cannot stand in for full macOS")
     if workflowShellAvailable() then
         test.eq(os.execute("bash .github/scripts/test-queue-specs.sh"), 0)
     end
