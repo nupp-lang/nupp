@@ -11,7 +11,7 @@ import { HandoffUnavailable, MAX_TAR_BYTES, requireSelfHosted } from './verify-c
 const MAX_DOWNLOAD = 64 * 1024 * 1024;
 const DOWNLOAD_SECONDS = 45;
 const OBJECT_ID = /^[0-9a-f]{40}$/;
-const QUEUE_REF = /^refs\/heads\/gh-readonly-queue\/(.+)\/pr-([1-9][0-9]*)-[0-9a-f]{40}$/;
+const QUEUE_REF = /^refs\/heads\/gh-readonly-queue\/(.+)\/pr-([1-9][0-9]*)-([0-9a-f]{40})$/;
 const WORKFLOW = '.github/workflows/compiler.yml';
 
 function api(path, ...fields) {
@@ -30,7 +30,7 @@ export function currentTree(revision) {
     return tree;
 }
 
-function* prRuns(request, repo, base, number, tree) {
+function* prRuns(request, repo, base, number, parent, tree) {
     const pull = request(`${repo}/pulls/${number}`);
     const head = pull.head;
     const name = repo.slice('repos/'.length);
@@ -46,12 +46,17 @@ function* prRuns(request, repo, base, number, tree) {
     if (commit.sha !== revision || commit.tree.sha !== tree) {
         throw new HandoffUnavailable('PR tree differs from the merge candidate');
     }
+    // Task branches run only through ready PRs. Their jobs check out a
+    // synthetic merge, so also bind the run to this PR and queue parent.
     const runs = request(`${repo}/actions/workflows/compiler.yml/runs`,
-        '-f', `head_sha=${revision}`, '-f', `branch=${branch}`, '-f', 'event=push', '-f', 'status=success', '-F', 'per_page=3');
+        '-f', `head_sha=${revision}`, '-f', `branch=${branch}`, '-f', 'event=pull_request', '-f', 'status=success', '-F', 'per_page=3');
     for (const run of runs.workflow_runs) {
-        if (Number.isSafeInteger(run.id) && run.id > 0 && run.path === WORKFLOW && run.event === 'push'
+        if (Number.isSafeInteger(run.id) && run.id > 0 && run.path === WORKFLOW && run.event === 'pull_request'
             && run.status === 'completed' && run.conclusion === 'success'
-            && run.head_repository?.full_name === name && run.head_branch === branch && run.head_sha === revision) {
+            && run.head_repository?.full_name === name && run.head_branch === branch && run.head_sha === revision
+            && run.pull_requests?.some(pr => pr.number === Number(number)
+                && pr.base?.ref === base && pr.base.sha === parent
+                && pr.head?.ref === branch && pr.head.sha === revision)) {
             yield run.id;
         }
     }
@@ -133,11 +138,11 @@ export async function restore(name, destination, receipt, options = {}) {
     } = options;
     const ref = QUEUE_REF.exec(environment.GITHUB_REF ?? '');
     if (environment.GITHUB_EVENT_NAME !== 'merge_group' || !ref || existsSync(join(destination, 'core-cli.tar'))) return;
-    const [, base, number] = ref;
+    const [, base, number, parent] = ref;
     const repo = `repos/${environment.GITHUB_REPOSITORY}`;
     const tree = findTree(environment.GITHUB_SHA);
     const suffix = environment.RUNNER_OS === 'Windows' ? '.exe' : '';
-    for (const run of prRuns(request, repo, base, number, tree)) {
+    for (const run of prRuns(request, repo, base, number, parent, tree)) {
         const result = request(`${repo}/actions/runs/${run}/artifacts`, '-f', `name=${name}`);
         for (const artifact of result.artifacts) {
             if (artifact.name !== name || artifact.expired !== false) continue;
