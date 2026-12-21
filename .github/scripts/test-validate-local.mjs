@@ -275,6 +275,43 @@ test('Windows worker runs both Win64 cases on the selected bridge', t => {
     assert.match(calls, /--case=petieruptest\/.*bridge=\/bridge\/nupp-core.exe/);
 });
 
+test('a separate Windows x64 host runs only the two tier cases and must report success', t => {
+    const p = host(t);
+    mockWindows(p);
+    const {install, read, commit, run, plan} = p;
+    install('scripts/nupp-validation-host-win64', `test "$1" = x86_64-pc-windows-msvc
+echo dispatch >> "$CALLS"
+if [ "$MODE" = missing ]; then cat >/dev/null; exit 0; fi
+export MOCK_TARGET="$1"
+bash`);
+    install('bin/nupp', `echo "$MOCK_TARGET $*" >> "$CALLS"
+case "$*" in
+    *--case=petieruptest/*)
+        test "$NUPP_TEST_WIN64_LIBFFI" = /ffi/lib/libnuppffi.dll
+        test "$NUPP_CORE_BRIDGE" = /bridge/nupp-core.exe
+        if [ "$MODE" = fail ]; then exit 19; fi
+        if [ "$MODE" = skip ]; then echo "2 tests, 1 passed, 1 skipped, 0 failed (10ms)"; exit 0; fi
+        echo "2 tests, 2 passed, 0 skipped, 0 failed (10ms)" ;;
+esac`);
+    const fixtures = commit('.ci-corpus/teal/tl.lua');
+    const docs = commit('specs/todo/compiler/no-host.md');
+    run(validator, [fixtures, docs]);
+    const head = commit('tests/compiler/pe/petieruptest.lua');
+    if (!plan(head).windowsTarget.startsWith('aarch64')) return;
+    run(validator, [docs, head], 0, {MODE: 'pass'});
+    const calls = read('.git/calls');
+    assert.equal(calls.match(/^dispatch$/gm).length, 1);
+    assert.equal(calls.match(/^bridge --test$/gm).length, 1);
+    assert.equal(calls.match(/^bridge --win64-contracts$/gm).length, 1);
+    assert.match(calls, /^aarch64-pc-windows-gnullvm check$/m);
+    assert.equal(calls.match(/--case=petieruptest\//g).length, 2);
+    assert.match(calls, /^x86_64-pc-windows-msvc test --jobs=1 --fresh --case=petieruptest\//m);
+    assert.doesNotMatch(calls, /^x86_64-pc-windows-msvc (check|.*--group=)/m);
+    run(validator, [docs, head], 1, {MODE: 'fail'});
+    run(validator, [docs, head], 2, {MODE: 'missing'});
+    run(validator, [docs, head], 2, {MODE: 'skip'});
+});
+
 const waitForBoth = `: > "$CALLS.$lane"
     remaining=100
     while [ ! -f "$CALLS.first" ] || [ ! -f "$CALLS.second" ]; do
