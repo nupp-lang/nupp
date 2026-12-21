@@ -1,10 +1,10 @@
 name: Pinned C libraries
 on:
   workflow_dispatch:
-  # Only core-dev saves the built libraries, and a ref reads only its own
-  # caches and core-dev's. GitHub evicts an entry nobody has read for a week,
+  # Only the default branch saves the built libraries, and a ref reads
+  # its own caches and the default branch's. GitHub evicts an entry nobody has read for a week,
   # or sooner when the repository's caches are over quota, and only a change
-  # to the inputs pushes core-dev. This run keeps core-dev's entries read, and
+  # to the inputs pushes the default branch. This run keeps those entries read, and
   # rebuilds them once a day at most when they were evicted anyway.
   schedule:
     - cron: '23 9 * * *'
@@ -44,15 +44,14 @@ on:
 permissions:
   contents: read
 env:
-  # Every other ref restores core-dev's entries and saves none of its own.
-  SAVE_CACHE: ${{ github.ref == 'refs/heads/core-dev' }}
+  # Every other ref restores the default branch's entries.
+  SAVE_CACHE: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 # A draft push can arrive after ready_for_review for the same ref.
 # Keep its skipped run from canceling the checks that just started.
 concurrency:
   group: ${{ github.event.pull_request.draft && 'draft-' || '' }}c-libraries-${{ github.ref }}
-  # A cancelled core-dev run saves nothing, so a busy day left core-dev with
-  # no entry at all. Its next run waits instead.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/core-dev' }}
+  # The default branch waits for its previous run to save the cache.
+  cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
 jobs:
   conformance:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft

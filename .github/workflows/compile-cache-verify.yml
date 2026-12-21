@@ -40,7 +40,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v5
         with:
-          ref: core-dev
+          ref: ${{ github.event.repository.default_branch }}
 
       - name: Build the compiler
         uses: ./.github/actions/prepare

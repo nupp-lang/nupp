@@ -2007,7 +2007,7 @@ jobs:
 
       # Stage one's pieces are the pinned seed's lowering of each module, keyed
       # by the seed and that module's own inputs, as a local `nupp fixpoint`
-      # reuses them. A core-dev push builds stage one alone into a store of its
+      # reuses them. A trunk push builds stage one alone into a store of its
       # own and saves it, where every queue branch can read it; nothing from
       # stages two and three, new compilers every time, goes with it. The
       # nightly run and a dispatch start cold, as a fresh checkout does.
@@ -2017,7 +2017,7 @@ jobs:
         run: |
           case "${{ github.event_name }}:${{ github.ref_name }}" in
             schedule:* | workflow_dispatch:*) mode=cold ;;
-            push:core-dev) mode=keep ;;
+            push:main | push:core-dev) mode=keep ;;
             *) mode=read ;;
           esac
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
