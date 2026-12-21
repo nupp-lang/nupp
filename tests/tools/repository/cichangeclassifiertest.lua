@@ -35,6 +35,18 @@ function M.aLateDraftCannotCancelReadyChecks()
     end
 end
 
+function M.onlyContendedPullRequestsAndFullBackgroundRunsLimitLinuxShards()
+    local workflow = compilerWorkflow()
+    local linux = assert(workflow:match("\n  integration%-linux:\n(.-)\n  %S"))
+    local limit = assert(linux:match("\n      max%-parallel: ([^\n]+)"))
+    test.eq(
+        limit,
+        "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 8 || "
+        .. "(github.event_name == 'pull_request' && needs.classify.outputs.busy == 'true') && 12 || 256 }}"
+    )
+    test(workflow:find("busy: ${{ steps.capacity.outputs.busy }}", 1, true))
+end
+
 function M.aFullMacRunLeavesRoomForTheQueue()
     local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
     local workflow = file:read("*a"):gsub("\r\n", "\n")
