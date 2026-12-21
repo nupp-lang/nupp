@@ -367,3 +367,42 @@ exit "$RESULT"`);
     const changed = commit('scripts/local-bootstrap-fixpoint');
     check(changed, 0, 2, '--version\n');
 });
+
+test('only local Linux formatting and checking use the host check cache', t => {
+    const {install, commit, run, read, write, file, base, env} = host(t);
+    install('scripts/nupp-validation-host', `if [ "$1" != aarch64-unknown-linux-gnu ]; then
+    cat >/dev/null
+    echo "validated $1 $3"
+    exit 0
+fi
+bash`);
+    install('scripts/stage0-runtime', 'echo aarch64-unknown-linux-gnu');
+    install('scripts/core-cli', 'test "$1" = current');
+    write('tests/tools/packaging/pages-current.test.mjs');
+    install('bin/nupp', `echo "$* @$NUPP_CACHE_DIR" >> "$CALLS"
+if [ "$1" = "$FAIL" ]; then exit 1; fi
+if [ "$1" = fixpoint ]; then exit 2; fi`);
+    const head = commit('src/nupp/compiler/vm/nativeunit.nupp');
+    const cache = file('.git/check cache');
+    const original = file('.git/other');
+    env.NUPP_CACHE_DIR = original;
+    delete env.NUPP_LOCAL_CHECK_CACHE;
+    for (const named of [undefined, cache]) {
+        write('.git/calls');
+        run(validator, [base, head], 2, named ? {NUPP_LOCAL_CHECK_CACHE: named, FAIL: ''} : {FAIL: ''});
+        const calls = read('.git/calls').trim().split('\n');
+        assert.deepEqual(calls.filter(line => /^(fmt|check) /.test(line)), [
+            'fmt --write @' + (named || original),
+            'check --deny inline-module-path @' + (named || original),
+        ]);
+        assert.ok(calls.includes('fixpoint @' + original));
+        for (const line of calls) {
+            if (!/^(fmt|check) /.test(line)) assert.ok(line.endsWith('@' + original), line);
+        }
+    }
+    for (const FAIL of ['fmt', 'check']) {
+        write('.git/calls');
+        run(validator, [base, head], 1, {NUPP_LOCAL_CHECK_CACHE: cache, FAIL});
+        assert.ok(read('.git/calls').trim().split('\n').at(-1).startsWith(FAIL + ' '));
+    }
+});

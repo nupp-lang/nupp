@@ -340,9 +340,16 @@ worker() {
             ;;
         aarch64-unknown-linux-gnu)
             if selected fast-checks; then
-                ./bin/nupp fmt --write
-                git diff --exit-code HEAD
-                ./bin/nupp check --deny inline-module-path
+                # Reuse the compiler's content-keyed stores across fresh checkouts.
+                # Keep test fixtures, docs and bootstrap on their own caches.
+                (
+                    if [[ -n ${NUPP_LOCAL_CHECK_CACHE:-} ]]; then
+                        export NUPP_CACHE_DIR="$NUPP_LOCAL_CHECK_CACHE"
+                    fi
+                    ./bin/nupp fmt --write
+                    git diff --exit-code HEAD
+                    ./bin/nupp check --deny inline-module-path
+                )
                 scripts/author-checks "$base" --only Duplicates
             fi
             git diff --name-only "$base" HEAD > "$tmp/changed"
