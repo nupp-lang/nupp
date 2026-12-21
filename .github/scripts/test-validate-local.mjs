@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 const scripts = import.meta.dirname;
@@ -97,6 +97,32 @@ esac
     for (const bad of ['1 one\n2 two', '1 one\n2 two\n5 three', '1 one\n2 two\n2 two']) {
         assert.equal(check(['all'], '--group=native-runtime', 'no', bad), '');
     }
+});
+
+test('batch paths keep reverted work and merge edits without importing trunk history', t => {
+    const {env, git, commit, write, install, read, run, file} = project(t);
+    const driver = 'scripts/test-changed';
+    write(driver, readFileSync(join(scripts, '../..', driver)));
+    install('scripts/luajit', 'cat "$2" > .git/selected');
+    env.PATH = file('scripts') + delimiter + env.PATH;
+    const fork = commit('original.lua', 'working.lua');
+    const base = commit('trunk only.nupp');
+    git('checkout', '-qb', 'topic', fork);
+    commit('topic.lua', 'temporary.lua');
+    git('rm', '-q', 'temporary.lua');
+    commit();
+    git('merge', '--no-ff', '--no-commit', base);
+    commit('merge edit.lua');
+    git('rm', '-q', 'merge edit.lua');
+    commit();
+    git('mv', 'original.lua', 'renamed.lua');
+    write('working.lua', 'edited\n');
+    write('untracked.lua');
+    run('sh', [driver, base, '--list-suites']);
+    const paths = read('.git/selected').split('\0').filter(Boolean);
+    assert.deepEqual([...new Set(paths)].sort(), [
+        'merge edit.lua', 'original.lua', 'renamed.lua', 'temporary.lua', 'topic.lua', 'untracked.lua', 'working.lua',
+    ]);
 });
 
 test('spec edits need no platform', t => {

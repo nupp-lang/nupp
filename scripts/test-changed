@@ -21,7 +21,10 @@ paths=$(mktemp)
 selection=$(mktemp)
 trap 'rm -f "$paths" "$selection"' EXIT HUP INT TERM
 git diff --name-only -z --no-renames "$base" HEAD > "$paths"
-git log -m --format= --name-only -z --no-renames "$base..HEAD" >> "$paths"
+# Keep intermediate edits even if the batch reverts them. For a merge,
+# -c lists paths that differ from every parent. The other paths already
+# came from an ordinary commit in this range or from the base itself.
+git log -c --format= --name-only -z --no-renames "$base..HEAD" >> "$paths"
 git diff --name-only -z --no-renames >> "$paths"
 git diff --cached --name-only -z --no-renames >> "$paths"
 git ls-files --others --exclude-standard -z >> "$paths"
