@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# A queue can push one compiler change followed by several spec squashes.
+# Return the run that exercised the code only if the push started on the
+# last green trunk and every commit has its own matching queue result.
+set -euo pipefail
+base=$1 before=$2 head=$3
+[[ $base =~ ^[0-9a-f]{40}$ && $before == "$base" && $head =~ ^[0-9a-f]{40}$ ]] || exit 1
+history=$(git rev-list --first-parent --parents --reverse --max-count=5 "$base..$head")
+parent=$base
+count=0
+while read -r sha previous extra; do
+    count=$((count+1))
+    [[ $count -le 4 && $previous == "$parent" && -z $extra ]] || exit 1
+    if [[ $count == 1 ]]; then
+        # A compiler change selects full lanes even without the spec paths.
+        sources=$(git diff --name-only --no-renames "$parent" "$sha" -- ':(glob)src/**/*.nupp')
+        [[ -n $sources ]] || exit 1
+    else
+        git diff --quiet --no-renames "$parent" "$sha" -- . ':(exclude,glob)specs/**/*.md'
+    fi
+    run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs" \
+        -f event=merge_group -f head_sha="$sha" -f status=success -F per_page=5 |
+        jq -er --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" \
+            --arg prefix "gh-readonly-queue/$GITHUB_REF_NAME/pr-" --arg parent "$parent" '
+            first(.workflow_runs[] | select(
+                .path == ".github/workflows/compiler.yml" and .event == "merge_group" and
+                .head_repository.full_name == $repo and .head_sha == $sha and .conclusion == "success" and
+                (.head_branch | startswith($prefix) and (ltrimstr($prefix) | test("^[0-9]+-" + $parent + "$")))
+            ) | .id)')
+    [[ $run =~ ^[1-9][0-9]*$ ]] || exit 1
+    if [[ $count == 1 ]]; then producer=$run; fi
+    parent=$sha
+done <<< "$history"
+[[ $count -ge 2 && $parent == "$head" ]] || exit 1
+echo "$producer"
