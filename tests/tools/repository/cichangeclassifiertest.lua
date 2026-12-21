@@ -325,6 +325,17 @@ function M.aQueueCoveredPushKeepsOnlyWhatSavesTheTrunksCaches()
         workflow:find("-f event=merge_group -f head_sha=\"$HEAD_SHA\" -f status=success", 1, true),
         "only a successful queue run of the same commit covers it"
     )
+    test(workflow:find('bash .github/scripts/queue-specs.sh "$GREEN_BASE" "$PUSH_BEFORE" "$HEAD_SHA"', 1, true))
+end
+
+function M.queueCoverageRequiresEverySquashThroughTheSpecTip()
+    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
+    local lookup = assert(file:read("*a"):gsub("\r\n", "\n"):match("id: queue%-run\n(.-)\n        env:"))
+    file:close()
+    test(lookup:find("&& env.NUPP_CI_MACOS_MODE != 'full'", 1, true), "queue smoke cannot stand in for full macOS")
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-queue-specs.sh"), 0)
+    end
 end
 
 function M.linuxOnlyDropsEveryNonLinuxJob()

@@ -326,6 +326,7 @@ jobs:
           # which the classifier decides rather than this shell.
           if usable "$base"; then
             echo "comparing against $base"
+            echo "base=$base" >> "$GITHUB_OUTPUT"
             git diff --name-only --no-renames "$base" "$HEAD_SHA" > changed-paths.txt
           else
             : > changed-paths.txt
@@ -364,18 +365,20 @@ jobs:
       # (`classifier.forQueueCovered`). The nightly run still runs everything.
       - name: Find the merge queue's run of this commit
         id: queue-run
+        # Merge groups run a smoke check. Honor a full macOS push request.
         if: >-
           steps.changed.outputs.trunk-run == '' && github.event_name == 'push'
+          && env.NUPP_CI_MACOS_MODE != 'full'
           && (github.ref_name == 'main' || github.ref_name == 'core-dev'
             || github.ref_name == github.event.repository.default_branch)
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.sha }}
+          GREEN_BASE: ${{ steps.changed.outputs.base }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          # A docs-only entry's queue run ran only what its own paths select
-          # (see "Name the changed paths"). When the queue landed it on top of
-          # code in the same push, that run holds none of the code's legs,
-          # timings or builds, so this push runs as an uncovered one does.
+          # A docs-only tip did not run the code checks. Look for the
+          # preceding compiler run only in a verified chain of spec PRs.
           git diff --name-only --no-renames "$HEAD_SHA^1" "$HEAD_SHA" > own-paths.txt 2>/dev/null || : > own-paths.txt
           narrowed=$(luajit -e '
             local function read(name)
@@ -389,7 +392,14 @@ jobs:
             io.write(classifier.docsOnly(read("own-paths.txt")) and not classifier.docsOnly(read("changed-paths.txt"))
               and "yes" or "no")') || narrowed=no
           if [ "$narrowed" = yes ]; then
-            echo "The merge queue ran only this commit's documentation; the code it landed with runs here." >> "$GITHUB_STEP_SUMMARY"
+            if producer=$(bash .github/scripts/queue-specs.sh "$GREEN_BASE" "$PUSH_BEFORE" "$HEAD_SHA"); then
+              url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$producer"
+              echo "id=$producer" >> "$GITHUB_OUTPUT"
+              echo "url=$url" >> "$GITHUB_OUTPUT"
+              echo "The [compiler run]($url) and each subsequent spec entry passed in the queue." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "The code below this documentation change runs here." >> "$GITHUB_STEP_SUMMARY"
+            fi
             exit 0
           fi
           found=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs" \
