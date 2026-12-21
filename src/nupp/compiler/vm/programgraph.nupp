@@ -955,6 +955,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     }
     local moduleNames, topLevel, sourcePaths = {}, {}, {}
     local callTargetsByPosition: {[string]: any} = {}
+    local interfacesByPosition: {[string]: any} = {}
 
     local function declarationPosition(definition: any): string?
         local token = definition and definition.token
@@ -1321,6 +1322,12 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             p.assignedFunctions[base.definition] = true
         end
         if node.kind == "recordDecl" and node.name then
+            if node.declKind == "interface" then
+                local position = declarationPosition(node.name.definition)
+                if position ~= nil then
+                    interfacesByPosition[position] = node.name.definition
+                end
+            end
             for _, entry in ipairs(node.entries or {}) do
                 if entry.kind == "inlineMethod" or entry.kind == "constructorDecl" then
                     inlineRecords[entry] = node
@@ -2048,15 +2055,15 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         then
             local origin = taggedvalues.recordOrigin(node.typeTestTarget)
             local declaration = origin and origin.deriveDeclaration
-            if declaration == nil and origin and origin.runtimeDeclarationKey ~= nil then
+            if origin and not p.recordDecls[declaration] and origin.runtimeDeclarationKey ~= nil then
                 local foreign = moduleNames[origin.moduleName]
                 if foreign then
-                    -- An imported interface carries the declaration's key. A
-                    -- retained catalog can recover its class from the producer tree.
+                    -- A published or previously checked type can name its class
+                    -- by key after the producer's declaration tree was replaced.
                     if not owner.scope.definitionsOnly then
                         stubmodules.demand(p, foreign.name)
                     end
-                    declaration = witnessDeclarations[origin.runtimeDeclarationKey]
+                    declaration = witnessDeclarations[origin.runtimeDeclarationKey] or declaration
                 end
             end
             if declaration and p.recordDecls[declaration] then
@@ -2494,6 +2501,12 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                     -- as main's `require(...).Interface` is read.
                     tokens[super.interfaceName] = {chunkModule = origin.moduleName, inheritFrom = member}
                 elseif definition and definition.filename == owner.scope.path then
+                    -- A retained supertype can name the same interface from
+                    -- an earlier check. Bind the read to this catalog's tree.
+                    if p.byDefinition[definition] == nil then
+                        local position = declarationPosition(definition)
+                        definition = position and interfacesByPosition[position] or definition
+                    end
                     local token: any = {
                         kind = "name",
                         text = declaration.name.text,
@@ -3642,7 +3655,7 @@ export function verify(p: any): boolean
     for node, item in pairs(p.recordTests) do
         local origin, declaration = item.origin, item.declaration
         local sameDeclaration = origin.deriveDeclaration == declaration
-        if not sameDeclaration and origin.deriveDeclaration == nil and origin.runtimeDeclarationKey ~= nil then
+        if not sameDeclaration and origin.runtimeDeclarationKey ~= nil then
             local declared = taggedvalues.recordOrigin(declaration.resolvedType or declaration.hoistedType)
             sameDeclaration = declared ~= nil
                 and declared.moduleName == origin.moduleName

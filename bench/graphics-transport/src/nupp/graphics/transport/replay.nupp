@@ -14,6 +14,32 @@ local named = resources.named
 local handle = resources.handle
 local optional = resources.optional
 
+local type CallCount = {
+    active: boolean,
+    total: integer,
+    byName: {[string]: integer}
+}
+
+local function counted(source: any, meter: CallCount): {[string]: any}
+    local result: {[string]: any} = {}
+    for name, value in pairs(source) do
+        if type(value) == "function" then
+            result[name] = function(...: any): ...any
+                if meter.active then
+                    meter.total = meter.total + 1
+                    meter.byName[name] = (meter.byName[name] or 0) + 1
+                end
+
+                return value(...)
+            end
+        else
+            result[name] = value
+        end
+    end
+
+    return result
+end
+
 local function unsigned(input: any): uint32
     local count = math.tointeger(input)
     assert(count ~= nil and count >= 0 and count <= 0xffffffff, "GPU command requires a uint32 argument")
@@ -95,7 +121,7 @@ local function opendevice(context: any, requested: string): nil
     context.queue = assert(lib.wgpuDeviceGetQueue(context.device))
 end
 
-local function open(assets: {[string]: string}, requested: string): (resources.Registry, any)
+local function open(assets: {[string]: string}, requested: string, meter: CallCount?): (resources.Registry, any)
     render.open()
     local context: any = {lib = wgpu.library()}
     local ok, problem = pcall(opendevice, context, requested)
@@ -106,7 +132,8 @@ local function open(assets: {[string]: string}, requested: string): (resources.R
 
     return {
         device = context.device,
-        lib = context.lib,
+        lib = meter and counted(context.lib, meter) or context.lib,
+        render = meter and counted(render, meter) or render,
         queue = context.queue,
         assets = assets,
         views = {},
@@ -117,9 +144,11 @@ end
 
 local function record(action: any): (string, any)
     assert(type(action) == "table", "expected an object GPU record")
-    local name, body = next(action)
+    -- The parentheses select the one-result form on the Core.
+    local name = (next(action))
     assert(type(name) == "string" and next(action, name) == nil, "expected exactly one GPU record name")
-    return name as string, body
+
+    return name as string, action[name]
 end
 
 local function offsets(values: {any}, first: integer, count: integer): (any, integer)
@@ -202,6 +231,7 @@ local function depthAttachment(registry: resources.Registry, source: any): any
 end
 
 local function renderPass(registry: resources.Registry, encoder: any, command: any): any
+    local render = registry.render
     local desc: memory.RenderPassDescriptor = memory.new("WGPURenderPassDescriptor")
     desc.label = memory.view(value(command.pass.label))
     desc.colorAttachmentCount = #command.color_attachments
@@ -255,7 +285,13 @@ local function renderPass(registry: resources.Registry, encoder: any, command: a
     return command.color_attachments[1].view
 end
 
-local function submit(registry: resources.Registry, commands: {any}): any
+local type SubmitTiming = {
+    started: number,
+    finished: number,
+    submissions: integer
+}
+
+local function submit(registry: resources.Registry, commands: {any}, timing: SubmitTiming?): any
     local lib = registry.lib
     local encoder = assert(lib.wgpuDeviceCreateCommandEncoder(registry.device, nil))
     local encoderLease = resources.hold(registry, encoder, lib.wgpuCommandEncoderRelease)
@@ -271,7 +307,15 @@ local function submit(registry: resources.Registry, commands: {any}): any
         end
     end
     local finished = assert(lib.wgpuCommandEncoderFinish(encoder, nil))
-    lib.wgpuQueueSubmit(registry.queue, 1, memory.new("WGPUCommandBuffer[1]", finished))
+    local buffers = memory.new("WGPUCommandBuffer[1]", finished)
+    if timing then
+        timing.started = os.monotonic()
+    end
+    lib.wgpuQueueSubmit(registry.queue, 1, buffers)
+    if timing then
+        timing.finished = os.monotonic()
+        timing.submissions = timing.submissions + 1
+    end
     lib.wgpuCommandBufferRelease(finished)
     resources.releaseone(encoderLease)
 
@@ -299,7 +343,7 @@ local function readback(registry: resources.Registry, reference: any, width: int
     local extent = resources.dimensions({width = width, height = height, depthOrArrayLayers = 1})
     local encoder = assert(lib.wgpuDeviceCreateCommandEncoder(registry.device, nil))
     local encoderLease = resources.hold(registry, encoder, lib.wgpuCommandEncoderRelease)
-    render.copytexturetobuffer(encoder, src, dst, extent)
+    registry.render.copytexturetobuffer(encoder, src, dst, extent)
     local commands = assert(lib.wgpuCommandEncoderFinish(encoder, nil))
     lib.wgpuQueueSubmit(registry.queue, 1, memory.new("WGPUCommandBuffer[1]", commands))
     lib.wgpuCommandBufferRelease(commands)
@@ -321,12 +365,12 @@ local function readback(registry: resources.Registry, reference: any, width: int
     return table.concat(rows)
 end
 
-local function execute(registry: resources.Registry, input: {any}): any
+local function execute(registry: resources.Registry, input: {any}, timing: SubmitTiming?): any
     local output: any = nil
     for _, action in ipairs(input) do
         local name, body = record(action)
         if name == "Submit" then
-            output = submit(registry, body[2])
+            output = submit(registry, body[2], timing)
         elseif name ~= "Init" then
             local ok = resources.apply(registry, name, body) or pipelines.apply(registry, name, body)
             assert(ok, "unsupported GPU resource record " .. name)
@@ -339,22 +383,18 @@ local function execute(registry: resources.Registry, input: {any}): any
     return output
 end
 
-export function replay(input: packet.Packet): string
+local function prepared(
+    input: packet.Packet,
+    operation: function(registry: resources.Registry): any,
+    meter: CallCount?
+): any
     local first = input.setup[1]
     local features = first and first.Init and first.Init.desc.required_features or ""
-    local registry, context = open(input.assets, features)
+    local registry, context = open(input.assets, features, meter)
     local ok, result = xpcall(
-        function(): string
+        function(): any
             execute(registry, input.setup)
-            local output = assert(execute(registry, input.frame), "GPU frame did not submit a render pass")
-            local target = input.metadata.target
-            local width, height = unsigned(target.width), unsigned(target.height)
-            assert(
-                target.format == "bgra8unorm-srgb" and width > 0 and width <= 4096 and height > 0 and height <= 4096,
-                "unsupported graphics readback target"
-            )
-
-            return readback(registry, output, width as integer, height as integer)
+            return operation(registry)
         end,
         function(problem: any): string
             return debug.traceback(tostring(problem), 2)
@@ -369,4 +409,92 @@ export function replay(input: packet.Packet): string
     assert(#faults == 0, table.concat(faults, "\n"))
 
     return result
+end
+
+local function pixels(registry: resources.Registry, output: any, target: any): string
+    local width, height = unsigned(target.width), unsigned(target.height)
+    assert(
+        target.format == "bgra8unorm-srgb" and width > 0 and width <= 4096 and height > 0 and height <= 4096,
+        "unsupported graphics readback target"
+    )
+
+    return readback(registry, output, width as integer, height as integer)
+end
+
+export function replay(input: packet.Packet): string
+    return prepared(input, function(registry: resources.Registry): string
+        local output = assert(execute(registry, input.frame), "GPU frame did not submit a render pass")
+        return pixels(registry, output, input.metadata.target)
+    end)
+end
+
+export type FrameMeasurement = {
+    pixels: string,
+    buildMilliseconds: number,
+    decodeMilliseconds: number,
+    replayMilliseconds: number,
+    submitMilliseconds: number,
+    cpuFrameMilliseconds: number,
+    queueCompletionMilliseconds: number,
+    packetBytes: integer,
+    submissions: integer,
+    crossings: integer?,
+    crossingCalls: {[string]: integer}?
+}
+
+-- The fixture's setup includes a warmup frame. Complete it before measuring.
+-- Count crossings separately so the wrappers stay out of the timing run.
+export function measure(input: packet.Packet, encode: (function(): string)?, countCalls: boolean): FrameMeasurement
+    local meter: CallCount? = countCalls and {active = false, total = 0, byName = {}} or nil
+
+    return prepared(
+        input,
+        function(registry: resources.Registry): FrameMeasurement
+            registry.lib.wgpuDevicePoll(registry.device, 1, nil)
+            local timing: SubmitTiming = {started = 0, finished = 0, submissions = 0}
+            local started = os.monotonic()
+            local payload = encode and encode()
+            local built = os.monotonic()
+            local frame = payload and packet.decode(payload) or input
+            local decoded = os.monotonic()
+            registry.assets = frame.assets
+            if meter then
+                meter.active = true
+            end
+            local output = assert(execute(registry, frame.frame, timing), "GPU frame did not submit a render pass")
+            if meter then
+                meter.active = false
+            end
+            assert(timing.submissions == 1, "graphics transport fixture must submit one frame")
+            registry.lib.wgpuDevicePoll(registry.device, 1, nil)
+            local completed = os.monotonic()
+
+            return {
+                pixels = pixels(registry, output, input.metadata.target),
+                buildMilliseconds = built - started,
+                decodeMilliseconds = decoded - built,
+                replayMilliseconds = timing.started - decoded,
+                submitMilliseconds = timing.finished - timing.started,
+                cpuFrameMilliseconds = timing.finished - started,
+                queueCompletionMilliseconds = completed - timing.finished,
+                packetBytes = payload and #payload or 0,
+                submissions = timing.submissions,
+                crossings = meter and meter.total,
+                crossingCalls = meter and meter.byName
+            }
+        end,
+        meter
+    )
+end
+
+export function allocationProbe(input: packet.Packet, build: function(): packet.Packet, runFrame: boolean): nil
+    prepared(input, function(registry: resources.Registry): nil
+        registry.lib.wgpuDevicePoll(registry.device, 1, nil)
+        if runFrame then
+            local frame = build()
+            registry.assets = frame.assets
+            assert(execute(registry, frame.frame), "GPU frame did not submit a render pass")
+            registry.lib.wgpuDevicePoll(registry.device, 1, nil)
+        end
+    end)
 end

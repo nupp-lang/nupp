@@ -231,9 +231,7 @@ local record Builder is Table
         for index = 1, size do
             self._cells[index] = nil
         end
-        for index = 1, #self._parts do
-            self._parts[index] = nil
-        end
+        table.clear(self._parts)
         for index = 1, self._columncount do
             local slot = ((index - 1) * COLUMN) as integer
             self._columns[slot + 5] = self._columns[slot + 4]
@@ -249,9 +247,7 @@ local record Builder is Table
             error("io.cli.table: complete the current row before rendering", 2)
         end
         local parts = self._parts
-        for index = 1, #parts do
-            parts[index] = nil
-        end
+        table.clear(parts)
         if self._rowcount == 0 then
             return ""
         end

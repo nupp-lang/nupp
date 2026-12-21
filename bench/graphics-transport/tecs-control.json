@@ -1,0 +1,238 @@
+{
+  "source": {
+    "Tecs": "282df34a181e18b45eef17aadd3c3c2e6b9a1f90",
+    "Nupp": "e9b4f25d144a1dc717a7b29b16f94890e3c6963c"
+  },
+  "platform": {
+    "architecture": "arm64",
+    "device": "Apple M5 Pro",
+    "backend": "Metal"
+  },
+  "executionTier": "LuaJIT guest in Rust host",
+  "callMechanism": "Nupp embedding C ABI",
+  "crossingsPerFrame": 1,
+  "submissionsPerFrame": 1,
+  "renderPacketAllocations": [
+    {
+      "handle": 22,
+      "packetBytes": 1344,
+      "freshAllocations": 160,
+      "reallocationCalls": 0,
+      "requestedBytes": 9545
+    },
+    {
+      "handle": 22,
+      "packetBytes": 1344,
+      "freshAllocations": 143,
+      "reallocationCalls": 1,
+      "requestedBytes": 11587
+    }
+  ],
+  "rustMallocPerFrame": {
+    "extractPacket": 10,
+    "render": 416,
+    "completion": 4
+  },
+  "tecsBenchmark": {
+    "gpu_drawn_instances": 64,
+    "instance_upload_bytes_per_frame": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "instances": 64,
+    "measurement": "serial completed offscreen GPU frames; render includes validation, uploads, command recording and GPU execution; excludes swapchain and desktop presentation",
+    "motion": "static",
+    "packet_bytes": 1344,
+    "samples": 12,
+    "samples_ms": [
+      [
+        0.49279100000000003,
+        1.524459,
+        2.936541,
+        4.953791000000001
+      ],
+      [
+        0.38620899999999997,
+        1.1039999999999999,
+        1.711708,
+        3.201917
+      ],
+      [
+        0.113375,
+        0.288541,
+        3.052584,
+        3.4545
+      ],
+      [
+        0.5315829999999999,
+        1.249542,
+        2.259833,
+        4.040958
+      ],
+      [
+        0.137791,
+        0.280542,
+        1.443417,
+        1.86175
+      ],
+      [
+        0.077875,
+        0.446,
+        1.484833,
+        2.008708
+      ],
+      [
+        0.176208,
+        0.717792,
+        2.2672909999999997,
+        3.161291
+      ],
+      [
+        0.134083,
+        0.7864169999999999,
+        1.735083,
+        2.655583
+      ],
+      [
+        0.49041700000000005,
+        0.09641699999999999,
+        1.3175000000000001,
+        1.9043340000000002
+      ],
+      [
+        0.336542,
+        0.5241659999999999,
+        1.964834,
+        2.825542
+      ],
+      [
+        0.222417,
+        0.154833,
+        1.472834,
+        1.8500839999999998
+      ],
+      [
+        0.046958,
+        1.1167079999999998,
+        2.222042,
+        3.385708
+      ]
+    ],
+    "shape": "rectangle",
+    "stages": [
+      {
+        "max_ms": 0.5315829999999999,
+        "mean_ms": 0.2621874166666667,
+        "name": "update",
+        "p50_ms": 0.176208,
+        "p95_ms": 0.5315829999999999,
+        "p99_ms": 0.5315829999999999
+      },
+      {
+        "max_ms": 1.524459,
+        "mean_ms": 0.6907847500000001,
+        "name": "extract",
+        "p50_ms": 0.5241659999999999,
+        "p95_ms": 1.524459,
+        "p99_ms": 1.524459
+      },
+      {
+        "max_ms": 3.052584,
+        "mean_ms": 1.9890416666666668,
+        "name": "render_and_gpu_wait",
+        "p50_ms": 1.735083,
+        "p95_ms": 3.052584,
+        "p99_ms": 3.052584
+      },
+      {
+        "max_ms": 4.953791000000001,
+        "mean_ms": 2.9420138333333337,
+        "name": "completed_frame",
+        "p50_ms": 2.825542,
+        "p95_ms": 4.953791000000001,
+        "p99_ms": 4.953791000000001
+      }
+    ],
+    "target_pixels": [
+      160.0,
+      90.0
+    ],
+    "warmup": 1
+  },
+  "probeBenchmark": {
+    "gpu_drawn_instances": 64,
+    "instance_upload_bytes_per_frame": [
+      0,
+      0
+    ],
+    "instances": 64,
+    "measurement": "serial completed offscreen GPU frames; render includes validation, uploads, command recording and GPU execution; excludes swapchain and desktop presentation",
+    "motion": "static",
+    "packet_bytes": 1344,
+    "samples": 2,
+    "samples_ms": [
+      [
+        0.412208,
+        1.420625,
+        2.7517090000000004,
+        4.584542000000001
+      ],
+      [
+        0.20325000000000001,
+        1.373917,
+        2.584625,
+        4.161792
+      ]
+    ],
+    "shape": "rectangle",
+    "stages": [
+      {
+        "max_ms": 0.412208,
+        "mean_ms": 0.30772900000000003,
+        "name": "update",
+        "p50_ms": 0.20325000000000001,
+        "p95_ms": 0.412208,
+        "p99_ms": 0.412208
+      },
+      {
+        "max_ms": 1.420625,
+        "mean_ms": 1.397271,
+        "name": "extract",
+        "p50_ms": 1.373917,
+        "p95_ms": 1.420625,
+        "p99_ms": 1.420625
+      },
+      {
+        "max_ms": 2.7517090000000004,
+        "mean_ms": 2.6681670000000004,
+        "name": "render_and_gpu_wait",
+        "p50_ms": 2.584625,
+        "p95_ms": 2.7517090000000004,
+        "p99_ms": 2.7517090000000004
+      },
+      {
+        "max_ms": 4.584542000000001,
+        "mean_ms": 4.3731670000000005,
+        "name": "completed_frame",
+        "p50_ms": 4.161792,
+        "p95_ms": 4.584542000000001,
+        "p99_ms": 4.584542000000001
+      }
+    ],
+    "target_pixels": [
+      160.0,
+      90.0
+    ],
+    "warmup": 1
+  }
+}
