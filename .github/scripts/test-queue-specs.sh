@@ -71,3 +71,19 @@ for sha in "$one" "$code" "$two"; do
     done
     mv "$fixture/saved" "$fixture/$sha"
 done
+
+mkdir -p .github/workflows .github/scripts scripts
+workflow=$(commit .github/workflows/compiler.yml)
+validator=$(commit scripts/validate-local)
+fixtureTest=$(commit .github/scripts/test-validate-local.mjs)
+unrelated=$(commit scripts/validate-local-backup)
+receipt "$workflow" 21
+receipt "$validator" 22
+receipt "$fixtureTest" 23
+receipt "$unrelated" 24
+expect "$last" "$last" "$fixtureTest" 21
+expect "$last" "$last" "$unrelated" miss
+expect "$last" "$workflow" "$fixtureTest" miss
+expect "$workflow" "$workflow" "$fixtureTest" miss
+mv "$fixture/$validator" "$fixture/saved"
+expect "$last" "$last" "$fixtureTest" miss

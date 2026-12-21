@@ -376,19 +376,27 @@ function classifier.surfacesOf(path)
     return found
 end
 
---- Whether every path is documentation or a design spec, and there is one.
---- A merge queue entry whose own change is that runs only what those paths
---- select: its tree's code is the entry ahead's, which runs its own checks.
-function classifier.docsOnly(paths)
+local function onlySurfaces(paths, allowed)
     for _, path in ipairs(paths) do
         for surface in pairs(classifier.surfacesOf(path)) do
-            if surface ~= "docs" and surface ~= "specs" then
+            if not allowed[surface] then
                 return false
             end
         end
     end
 
     return #paths > 0
+end
+
+--- Whether every path is documentation or a design spec, and there is one.
+function classifier.docsOnly(paths)
+    return onlySurfaces(paths, {docs = true, specs = true})
+end
+
+--- The local validator has its own contract checks in the classifier job.
+--- A mixed change still uses the whole queue diff.
+function classifier.queueEntryOnly(paths)
+    return classifier.docsOnly(paths) or onlySurfaces(paths, {["local-validation"] = true})
 end
 
 local function select(jobs, name, why, reasons)

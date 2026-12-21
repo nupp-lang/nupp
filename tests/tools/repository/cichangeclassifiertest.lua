@@ -909,8 +909,29 @@ function M.theCoverageMapAgreesWithTheWorkflow()
     test(jobs > 0, "the workflow should define at least one job")
 end
 
--- A merge queue entry runs only what its own paths select when they are all
--- documentation or specs; anything else, or nothing, keeps the whole diff.
+function M.theLocalValidatorCanRunItsOwnChecksBehindAnotherQueueEntry()
+    local ci = classifier()
+    local driver = "scripts/validate-local"
+    local fixture = ".github/scripts/test-validate-local.mjs"
+    test(ci.queueEntryOnly({driver, fixture}))
+    test(ci.queueEntryOnly({fixture}))
+    test(ci.queueEntryOnly({"specs/todo/ci.md"}))
+    test(not ci.queueEntryOnly({}))
+    for _, other in ipairs({
+        "scripts/validate-local-backup",
+        "scripts/local-bootstrap-fixpoint",
+        ".github/workflows/compiler.yml",
+        "src/nupp/compiler/check.nupp",
+        "docs/index.md",
+    }) do
+        test(not ci.queueEntryOnly({driver, other}), other)
+    end
+    local workflow = compilerWorkflow()
+    test(workflow:find('.queueEntryOnly(paths)', 1, true))
+    test(workflow:find('classifier.queueEntryOnly(read("own-paths.txt"))', 1, true))
+    test(workflow:find('not classifier.queueEntryOnly(read("changed-paths.txt"))', 1, true))
+end
+
 function M.onlyDocumentationAndSpecsAreDocsOnly()
     local classifier = dofile(".github/scripts/classify-changes.lua")
     test.eq(classifier.docsOnly({"specs/todo/testing/ci-reliability-and-speed.md", "docs/guide.md"}), true)
