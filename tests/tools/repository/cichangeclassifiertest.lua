@@ -308,6 +308,17 @@ function M.windowsChecksReachTrunkAfterAQueueRun()
     test(gate:find("name: *windows-check-key", 1, true))
 end
 
+function M.aCoveredPushChecksForACurrentWindowsCompilerBeforeBuildingFromTheSeed()
+    local workflow = compilerWorkflow()
+    local ancestors = assert(workflow:match("id: trunk%-commits\n(.-)\n        env:"))
+    test(ancestors:find("steps.queue-run.outputs.id != ''", 1, true), "a covered push must name its ancestors")
+    local seed = assert(workflow:match("\n  build%-windows%-arm64%-seed:\n(.-)\n  %S"))
+    local probe = assert(seed:match("id: current\n(.-)\n        shell:"))
+    test(probe:find("(github.event_name == 'merge_group' || needs.classify.outputs.queue-run != '')", 1, true))
+    test(probe:find("&& needs.classify.outputs.trunk-commits != ''", 1, true))
+    test(seed:find("if: &need-windows-seed steps.current.outputs.generation == ''", 1, true))
+end
+
 -- A trunk push of a commit the merge queue passed keeps the fast checks and
 -- the builds that save the trunk's caches, and nothing the queue already ran.
 function M.aQueueCoveredPushKeepsOnlyWhatSavesTheTrunksCaches()

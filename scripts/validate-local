@@ -105,7 +105,7 @@ jq -es --arg tier "$tier" --argjson jobs "$selection" --arg proofs "$proofs" '
 if $plan; then cat "$work/plan"; exit; fi
 [[ $(git rev-parse HEAD) == "$candidate" && -z $(git status --porcelain) ]] || unavailable "expected a clean candidate"
 git diff --check "$base" "$candidate"
-for check in required-ci merge-suite-timings windows-current-compiler trunk-compiler-keys restore-pr-compiler restore-queue-artifact lens-gate; do
+for check in required-ci merge-suite-timings stage-leg-caches windows-current-compiler trunk-compiler-keys restore-pr-compiler restore-queue-artifact lens-gate; do
     script=".github/scripts/test-$check"
     found=false
     for interpreter in sh lua mjs py; do

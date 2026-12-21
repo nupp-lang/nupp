@@ -210,7 +210,7 @@ test('local strength needs a result for every case', t => {
 
 function host(t, restoreExtension = 'mjs') {
     const p = project(t);
-    for (const name of ['required-ci.sh', 'merge-suite-timings.sh', 'windows-current-compiler.sh',
+    for (const name of ['required-ci.sh', 'merge-suite-timings.sh', 'stage-leg-caches.sh', 'windows-current-compiler.sh',
                         'trunk-compiler-keys.sh',
                         'restore-queue-artifact.sh', 'lens-gate.lua']) {
         p.write('.github/scripts/test-' + name);
@@ -225,6 +225,13 @@ function host(t, restoreExtension = 'mjs') {
     p.env.CALLS = p.file('.git/calls');
     return p;
 }
+
+test('local preflight rejects a broken cache staging fixture before dispatch', t => {
+    const {base, commit, write, run} = host(t);
+    write('.github/scripts/test-stage-leg-caches.sh', 'exit 38\n');
+    const head = commit('specs/todo/compiler/staging.md');
+    run(validator, [base, head], 38);
+});
 
 test('local preflight propagates a failed Windows compiler probe before dispatch', t => {
     const {base, commit, write, run} = host(t);
