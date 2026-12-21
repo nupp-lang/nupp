@@ -16,7 +16,7 @@ function fixture(t) {
     const cwd = mkdtempSync(join(tmpdir(), 'validate-local-'));
     t.after(() => rmSync(cwd, {force: true, recursive: true}));
     const env = {...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'};
-    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'NODE_TEST_CONTEXT']) delete env[key];
+    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'NODE_TEST_CONTEXT', 'NUPP_LOCAL_LINUX_LANES']) delete env[key];
     const file = name => join(cwd, name);
     const read = name => readFileSync(file(name), 'utf8');
     function write(name, body = '') {
@@ -223,6 +223,15 @@ bash`);
 test "$NUPP_CORE_AUTO_REBUILD" = 0
 if [ "$PWD" -ef "$PRIMARY" ]; then lane=first; else lane=second; fi
 echo "$lane $*" >> "$CALLS"
+if [ "$NUPP_LOCAL_LINUX_LANES" = 2 ] && [ -z "$FAIL" ]; then
+    : > "$CALLS.$lane"
+    remaining=100
+    while [ ! -f "$CALLS.first" ] || [ ! -f "$CALLS.second" ]; do
+        [ "$remaining" -gt 0 ] || { echo "lanes did not overlap" >&2; exit 1; }
+        remaining=$((remaining-1))
+        sleep 0.05
+    done
+fi
 if [ "$FAIL" = "$lane" ]; then exit 1; fi
 if [ "$FAIL" = dirty ] && [ "$lane" = second ]; then echo changed >> .gitignore; fi`);
     const base = commit('.ci-corpus/teal/tl.lua');
