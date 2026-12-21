@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 const scripts = import.meta.dirname;
@@ -16,7 +16,7 @@ function fixture(t) {
     const cwd = mkdtempSync(join(tmpdir(), 'validate-local-'));
     t.after(() => rmSync(cwd, {force: true, recursive: true}));
     const env = {...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'};
-    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'NODE_TEST_CONTEXT']) delete env[key];
+    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'NODE_TEST_CONTEXT', 'NUPP_LOCAL_LINUX_LANES', 'NUPP_LOCAL_WINDOWS_ARM64_LANES']) delete env[key];
     const file = name => join(cwd, name);
     const read = name => readFileSync(file(name), 'utf8');
     function write(name, body = '') {
@@ -55,6 +55,32 @@ function project(t) {
     const plan = head => JSON.parse(f.run(validator, ['--plan', base, head]).stdout);
     return {...f, git, commit, base, plan};
 }
+
+test('changed tests honor the local worker budget without changing selection', t => {
+    const {install, read, run, write, base, env} = project(t);
+    const changed = 'scripts/test-changed';
+    write(changed, readFileSync(join(scripts, '../..', changed)));
+    write('scripts/test-selection.lua', 'print("suite=firsttest")\nprint("suite=secondtest")\nprint("fixpoint")\n');
+    install('bin/nupp', `
+if [ "$1" = run ]; then
+    printf '%s\\n' suite=firsttest suite=secondtest fixpoint
+else
+    printf '%s\\n' "$@" >> .git/calls
+fi`);
+    delete env.NUPP_LOCAL_TEST_JOBS;
+    function check(value, extra, expected) {
+        write('.git/calls');
+        const options = value === undefined ? {} : {NUPP_LOCAL_TEST_JOBS: value};
+        const result = run('sh', [changed, base, ...extra], expected ? 0 : 2, options);
+        assert.equal(read('.git/calls').trim(), expected);
+        if (!expected) assert.match(result.stderr, /invalid NUPP_LOCAL_TEST_JOBS/);
+    }
+    const tests = 'test\n--internal-runner\nfirsttest\nsecondtest';
+    check('5', ['--fresh'], tests + '\n--fresh\n--jobs=5\nfixpoint');
+    check('3', ['--list-suites'], tests + '\n--list-suites\n--jobs=3');
+    for (const value of [undefined, '0']) check(value, [], tests + '\nfixpoint');
+    for (const value of ['', '00', '-1', '2 --fresh', '1a']) check(value, [], '');
+});
 
 test('grouping shards shares discovery and preserves every invocation', t => {
     const {file, write, read, run} = fixture(t);
@@ -97,6 +123,37 @@ esac
     for (const bad of ['1 one\n2 two', '1 one\n2 two\n5 three', '1 one\n2 two\n2 two']) {
         assert.equal(check(['all'], '--group=native-runtime', 'no', bad), '');
     }
+});
+
+test('batch paths keep reverted work and merge edits without importing trunk history', t => {
+    const {env, git, commit, write, install, read, run, file} = project(t);
+    const driver = 'scripts/test-changed';
+    write(driver, readFileSync(join(scripts, '../..', driver)));
+    install('scripts/luajit', 'cat "$2" > .git/selected');
+    env.PATH = file('scripts') + delimiter + env.PATH;
+    const fork = commit('original.lua', 'working.lua');
+    const base = commit('trunk only.nupp');
+    git('checkout', '-qb', 'topic', fork);
+    commit('topic.lua', 'temporary.lua');
+    git('rm', '-q', 'temporary.lua');
+    commit();
+    git('merge', '--no-ff', '--no-commit', base);
+    commit('merge edit.lua');
+    // Revert only in a merge so the ordinary commits and tip diff miss it.
+    git('checkout', '-qb', 'another', base);
+    commit('other.lua');
+    git('checkout', 'topic');
+    git('merge', '--no-ff', '--no-commit', 'another');
+    git('rm', '-q', 'merge edit.lua');
+    commit();
+    git('mv', 'original.lua', 'renamed.lua');
+    write('working.lua', 'edited\n');
+    write('untracked.lua');
+    run('sh', [driver, base, '--list-suites']);
+    const paths = read('.git/selected').split('\0').filter(Boolean);
+    assert.deepEqual([...new Set(paths)].sort(), [
+        'merge edit.lua', 'original.lua', 'other.lua', 'renamed.lua', 'temporary.lua', 'topic.lua', 'untracked.lua', 'working.lua',
+    ]);
 });
 
 test('spec edits need no platform', t => {
@@ -153,7 +210,8 @@ test('local strength needs a result for every case', t => {
 
 function host(t, restoreExtension = 'mjs') {
     const p = project(t);
-    for (const name of ['required-ci.sh', 'merge-suite-timings.sh', 'trunk-compiler-keys.sh',
+    for (const name of ['required-ci.sh', 'merge-suite-timings.sh', 'windows-current-compiler.sh',
+                        'trunk-compiler-keys.sh',
                         'restore-queue-artifact.sh', 'lens-gate.lua']) {
         p.write('.github/scripts/test-' + name);
     }
@@ -168,8 +226,14 @@ function host(t, restoreExtension = 'mjs') {
     return p;
 }
 
-test('Windows worker runs both Win64 cases on the selected bridge', t => {
-    const {install, env, file, read, commit, run, base, plan} = host(t);
+test('local preflight propagates a failed Windows compiler probe before dispatch', t => {
+    const {base, commit, write, run} = host(t);
+    write('.github/scripts/test-windows-current-compiler.sh', 'exit 37\n');
+    const head = commit('specs/todo/compiler/another.md');
+    run(validator, [base, head], 37);
+});
+
+function mockWindows({install}) {
     install('scripts/nupp-validation-host', `case "$1" in
     *-pc-windows-*) export MOCK_TARGET="$1"; bash ;;
     *) cat >/dev/null; echo "validated $1 $3" ;;
@@ -184,6 +248,12 @@ esac`);
                         '.github/scripts/test-gpu-conformance-windows.sh', 'scripts/setup-win64']) {
         install(name, ':');
     }
+}
+
+test('Windows worker runs both Win64 cases on the selected bridge', t => {
+    const p = host(t);
+    mockWindows(p);
+    const {install, env, file, read, commit, run, base, plan} = p;
     install('.github/scripts/run-suite-shard.sh', 'echo "$*" >> .git/shards');
     const head = commit('.ci-corpus/teal/tl.lua', 'tests/compiler/pe/petieruptest.lua');
     env.NUPP_LOCAL_WIN64_SETUP = file('scripts/setup-win64');
@@ -203,6 +273,94 @@ esac`);
     assert.equal(calls.match(/^bridge --test/gm).length, 1);
     assert.equal(calls.match(/^bridge /gm).length, arm ? 2 : 1);
     assert.match(calls, /--case=petieruptest\/.*bridge=\/bridge\/nupp-core.exe/);
+});
+
+test('Windows ARM64 keeps the shell groups before the gate and splits later groups', t => {
+    const p = host(t);
+    mockWindows(p);
+    const {install, write, file, read, commit, run, base, plan} = p;
+    write('.gitignore', '.nupp/\n');
+    install('scripts/core-cli', 'test "$1" = current && test "$(cat .nupp/version)" = "$(git rev-parse HEAD)"');
+    install('bin/nupp', `mkdir -p .nupp
+git rev-parse HEAD > .nupp/version
+case "$*" in
+    *--group=external-corpus*) echo gate >> "$CALLS.log" ;;
+esac`);
+    install('.github/scripts/run-suite-shard.sh', `if [ "$PWD" -ef "$PRIMARY" ]; then lane=first; else lane=second; fi
+if [ "$lane" = second ]; then : > build/runner; fi
+echo "$lane $*" >> "$CALLS.log"
+if [ "$lane" = second ] && [ "$FAIL" = yes ]; then exit 1; fi`);
+    const head = commit('.ci-corpus/teal/tl.lua', 'src/nupp/compiler/example.nupp');
+    const groups = plan(head).windows.filter(leg => leg.shard === 1);
+    const gate = groups.findIndex(leg => leg.kind === 'gates');
+    assert.ok(gate > 0 && gate < groups.length - 2);
+    const env = {PRIMARY: file(''), NUPP_LOCAL_TEST_JOBS: '3', NUPP_LOCAL_WINDOWS_ARM64_LANES: '2', FAIL: 'no'};
+    run(validator, [base, head], 0, env);
+    const lines = read('.git/calls.log').trim().split('\n');
+    const args = leg => ['all', leg.shards, leg.batch, leg.jobs || 3, leg.select].join(' ').trim();
+    assert.deepEqual(lines.slice(0, gate), groups.slice(0, gate).map(leg => 'first ' + args(leg)));
+    assert.equal(lines[gate], 'gate');
+    const after = lines.slice(gate + 1);
+    assert.deepEqual(after.map(line => line.replace(/^(first|second) /, '')).sort(),
+                     groups.slice(gate + 1).map(args).sort());
+    const loads = {first: 0, second: 0};
+    for (const leg of groups.slice(gate + 1)) {
+        const lane = after.find(line => line.endsWith(' ' + args(leg))).split(' ')[0];
+        assert.equal(loads[lane], Math.min(loads.first, loads.second), leg.id);
+        loads[lane] += leg.shards;
+    }
+    run(validator, [base, head], 1, {...env, FAIL: 'yes'});
+    run(validator, [base, head], 2, {...env, NUPP_LOCAL_WINDOWS_ARM64_LANES: '3'});
+});
+
+test('two Linux lanes run the same groups in separate checkouts and report either failure', t => {
+    const {install, commit, write, file, read, run, plan} = host(t);
+    install('scripts/nupp-validation-host', `if [ "$1" != aarch64-unknown-linux-gnu ]; then
+    cat >/dev/null
+    echo "validated $1 $3"
+    exit 0
+fi
+bash`);
+    install('scripts/stage0-runtime', 'echo aarch64-unknown-linux-gnu');
+    install('scripts/core-bridge', ':');
+    install('scripts/toolchain', 'echo /unused');
+    install('scripts/core-cli', 'test "$1" = current && test "$(cat .nupp/version)" = "$(git rev-parse HEAD)"');
+    install('bin/nupp', 'mkdir -p .nupp; git rev-parse HEAD > .nupp/version');
+    write('.gitignore', '.nupp/\n');
+    install('.github/scripts/run-suite-shard.sh', `test "$(cat "$TIMINGS")" = snapshot
+test "$NUPP_CORE_AUTO_REBUILD" = 0
+if [ "$PWD" -ef "$PRIMARY" ]; then lane=first; else lane=second; fi
+echo "$lane $*" >> "$CALLS"
+if [ "$NUPP_LOCAL_LINUX_LANES" = 2 ] && [ -z "$FAIL" ]; then
+    : > "$CALLS.$lane"
+    remaining=100
+    while [ ! -f "$CALLS.first" ] || [ ! -f "$CALLS.second" ]; do
+        [ "$remaining" -gt 0 ] || { echo "lanes did not overlap" >&2; exit 1; }
+        remaining=$((remaining-1))
+        sleep 0.05
+    done
+fi
+if [ "$FAIL" = "$lane" ]; then exit 1; fi
+if [ "$FAIL" = dirty ] && [ "$lane" = second ]; then echo changed >> .gitignore; fi`);
+    const base = commit('.ci-corpus/teal/tl.lua');
+    const head = commit('tests/new case.lua');
+    write('.git/history', 'snapshot\n');
+    const env = {PRIMARY: file(''), NUPP_LOCAL_TEST_JOBS: '3', NUPP_LOCAL_HISTORY: file('.git/history')};
+    const groups = plan(head).linux.filter(leg => leg.shard === 1 && leg.kind !== 'gates');
+    assert.ok(groups.length > 1);
+    for (const lanes of ['1', '2']) {
+        write('.git/calls');
+        run(validator, [base, head], 0, {...env, NUPP_LOCAL_LINUX_LANES: lanes, FAIL: ''});
+        const expected = groups.map((leg, index) => [
+            lanes === '2' && index % 2 ? 'second' : 'first',
+            'all', leg.shards, leg.batch, leg.jobs || 3, leg.select
+        ].join(' ').trim());
+        assert.deepEqual(read('.git/calls').trim().split('\n').sort(), expected.sort());
+    }
+    for (const FAIL of ['first', 'second', 'dirty']) {
+        run(validator, [base, head], 1, {...env, NUPP_LOCAL_LINUX_LANES: '2', FAIL});
+    }
+    run(validator, [base, head], 2, {...env, NUPP_LOCAL_LINUX_LANES: '0'});
 });
 
 test('Linux x64 runs both tier-up fixtures together and checks their result', t => {
@@ -366,4 +524,43 @@ exit "$RESULT"`);
     git('checkout', head, '--', 'scripts/core-bridge');
     const changed = commit('scripts/local-bootstrap-fixpoint');
     check(changed, 0, 2, '--version\n');
+});
+
+test('only local Linux formatting and checking use the host check cache', t => {
+    const {install, commit, run, read, write, file, base, env} = host(t);
+    install('scripts/nupp-validation-host', `if [ "$1" != aarch64-unknown-linux-gnu ]; then
+    cat >/dev/null
+    echo "validated $1 $3"
+    exit 0
+fi
+bash`);
+    install('scripts/stage0-runtime', 'echo aarch64-unknown-linux-gnu');
+    install('scripts/core-cli', 'test "$1" = current');
+    write('tests/tools/packaging/pages-current.test.mjs');
+    install('bin/nupp', `echo "$* @$NUPP_CACHE_DIR" >> "$CALLS"
+if [ "$1" = "$FAIL" ]; then exit 1; fi
+if [ "$1" = fixpoint ]; then exit 2; fi`);
+    const head = commit('src/nupp/compiler/vm/nativeunit.nupp');
+    const cache = file('.git/check cache');
+    const original = file('.git/other');
+    env.NUPP_CACHE_DIR = original;
+    delete env.NUPP_LOCAL_CHECK_CACHE;
+    for (const named of [undefined, cache]) {
+        write('.git/calls');
+        run(validator, [base, head], 2, named ? {NUPP_LOCAL_CHECK_CACHE: named, FAIL: ''} : {FAIL: ''});
+        const calls = read('.git/calls').trim().split('\n');
+        assert.deepEqual(calls.filter(line => /^(fmt|check) /.test(line)), [
+            'fmt --write @' + (named || original),
+            'check --deny inline-module-path @' + (named || original),
+        ]);
+        assert.ok(calls.includes('fixpoint @' + original));
+        for (const line of calls) {
+            if (!/^(fmt|check) /.test(line)) assert.ok(line.endsWith('@' + original), line);
+        }
+    }
+    for (const FAIL of ['fmt', 'check']) {
+        write('.git/calls');
+        run(validator, [base, head], 1, {NUPP_LOCAL_CHECK_CACHE: cache, FAIL});
+        assert.ok(read('.git/calls').trim().split('\n').at(-1).startsWith(FAIL + ' '));
+    }
 });
