@@ -113,6 +113,11 @@ test('batch paths keep reverted work and merge edits without importing trunk his
     commit();
     git('merge', '--no-ff', '--no-commit', base);
     commit('merge edit.lua');
+    // Revert only in a merge so the ordinary commits and tip diff miss it.
+    git('checkout', '-qb', 'another', base);
+    commit('other.lua');
+    git('checkout', 'topic');
+    git('merge', '--no-ff', '--no-commit', 'another');
     git('rm', '-q', 'merge edit.lua');
     commit();
     git('mv', 'original.lua', 'renamed.lua');
@@ -121,7 +126,7 @@ test('batch paths keep reverted work and merge edits without importing trunk his
     run('sh', [driver, base, '--list-suites']);
     const paths = read('.git/selected').split('\0').filter(Boolean);
     assert.deepEqual([...new Set(paths)].sort(), [
-        'merge edit.lua', 'original.lua', 'renamed.lua', 'temporary.lua', 'topic.lua', 'untracked.lua', 'working.lua',
+        'merge edit.lua', 'original.lua', 'other.lua', 'renamed.lua', 'temporary.lua', 'topic.lua', 'untracked.lua', 'working.lua',
     ]);
 });
 
