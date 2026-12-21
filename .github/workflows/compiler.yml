@@ -1958,11 +1958,10 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      # An account runs five macOS jobs at once, and a nightly that holds all
-      # five leaves a merge group's smoke test waiting for an hour or more. The
-      # nightly's only other macOS job is `build-macos`, which every leg waits
-      # on, so it never adds a fifth.
-      max-parallel: ${{ github.event_name == 'schedule' && 4 || 256 }}
+      # A nightly or manual full run can occupy all five Mac runners for
+      # hours. Leave one free for merge queue smoke checks. The build that
+      # supplies this matrix has already finished when its legs start.
+      max-parallel: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 4 || 256 }}
       matrix:
         include: ${{ fromJSON(needs.classify.outputs.macos-legs) }}
     steps: *leg-steps

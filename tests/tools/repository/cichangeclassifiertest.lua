@@ -26,6 +26,15 @@ function M.aLateDraftCannotCancelReadyChecks()
     end
 end
 
+function M.aFullMacRunLeavesRoomForTheQueue()
+    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
+    local workflow = file:read("*a"):gsub("\r\n", "\n")
+    file:close()
+    local mac = assert(workflow:match("\n  integration%-macos:\n(.-)\n  %S"))
+    local limit = assert(mac:match("\n      max%-parallel: ([^\n]+)"))
+    test.eq(limit, "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 4 || 256 }}")
+end
+
 function M.queueSweeperCancelsOnlyVerifiedObsoleteCandidates()
     if workflowShellAvailable() then
         test.eq(os.execute("bash .github/scripts/test-prune-merge-queue-runs.sh"), 0)
