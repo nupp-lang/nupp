@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { currentTree, restore } from './restore-pr-compiler.mjs';
 
 const repository = 'example/nupp';
+const parent = 'a'.repeat(40);
 const producer = 'b'.repeat(40);
 const tree = 'c'.repeat(40);
 const selected = '3'.repeat(64);
@@ -62,7 +63,12 @@ function fixture(context, { windows = false, key = receipt, overrides = {} } = {
     const run = {
         id: 10,
         path: '.github/workflows/compiler.yml',
-        event: 'push',
+        event: 'pull_request',
+        pull_requests: [{
+            number: 28,
+            base: { ref: pull.base.ref, sha: parent },
+            head: { ref: head.ref, sha: producer },
+        }],
         status: 'completed',
         conclusion: 'success',
         head_repository: { full_name: repository },
@@ -80,11 +86,15 @@ function fixture(context, { windows = false, key = receipt, overrides = {} } = {
     const options = {
         environment: {
             GITHUB_REPOSITORY: repository,
-            GITHUB_REF: `refs/heads/gh-readonly-queue/core-dev/pr-28-${'a'.repeat(40)}`,
+            GITHUB_REF: `refs/heads/gh-readonly-queue/core-dev/pr-28-${parent}`,
             GITHUB_EVENT_NAME: 'merge_group',
             RUNNER_OS: windows ? 'Windows' : 'Linux',
         },
-        request(path) {
+        request(path, ...fields) {
+            if (path.endsWith('/compiler.yml/runs')) {
+                assert.ok(fields.includes('event=pull_request'));
+                assert.ok(fields.includes('head_sha=' + producer));
+            }
             assert(Object.hasOwn(destinations, path), `unexpected request ${path}`);
             return destinations[path];
         },
@@ -109,6 +119,25 @@ test('restores a self-hosted compiler with POSIX and Windows runtime names', asy
         await setup.restore();
         assert.deepEqual(setup.attempts, [11]);
     }
+});
+
+test('only an associated ready PR run on the queue parent can supply the compiler', async context => {
+    const setup = fixture(context);
+    const [association] = setup.run.pull_requests;
+    for (const unrelated of [
+        [],
+        [{ ...association, number: 29 }],
+        [{ ...association, base: { ...association.base, ref: 'other' } }],
+        [{ ...association, base: { ...association.base, sha: 'd'.repeat(40) } }],
+        [{ ...association, head: { ...association.head, sha: 'e'.repeat(40) } }],
+    ]) {
+        setup.run.pull_requests = unrelated;
+        await assert.rejects(setup.restore(), /matching completed PR compiler archive is missing/);
+    }
+    setup.run.pull_requests = [association];
+    setup.run.event = 'push';
+    await assert.rejects(setup.restore(), /matching completed PR compiler archive is missing/);
+    assert.deepEqual(setup.attempts, []);
 });
 
 test('refuses a fork, different tree, or unrelated workflow before downloading', async context => {
