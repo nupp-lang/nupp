@@ -267,4 +267,4 @@ graph TD
     - Record the approved candidate and advance Nupp main to that revision.
 - [ ] `rewrite-nupp-runtime` Deliver the remaining native runtime work (**PHASE**)
   - Depends on spec: `nupp-native-runtime`
-  - `specs/done/runtime/nupp-native-runtime/nupp-native-runtime.md` exists on `main`.
+  - `specs/done/runtime/nupp-native-runtime/nupp-native-runtime.md` exists on `core-dev`.
