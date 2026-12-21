@@ -604,6 +604,7 @@ end
 -- runs when the queue covered it: the build saves the trunk's caches.
 classifier.buildsFor = {
     linux = {"docs-site", "fast-checks", "linux-integration", "gpu-linux", "proofs", "fixpoint"},
+    ["linux-x64"] = {"linux-integration"},
     windows = {"windows-integration", "gpu-windows"},
 }
 
@@ -619,7 +620,7 @@ classifier.queueCoveredJobs = {["fast-checks"] = true, fixpoint = true}
 
 function classifier.forQueueCovered(selection)
     selection.builds = {}
-    for _, platform in ipairs({"linux", "windows"}) do
+    for _, platform in ipairs({"linux", "linux-x64", "windows"}) do
         for _, name in ipairs(classifier.buildsFor[platform]) do
             if selection.jobs[name] then
                 selection.builds[#selection.builds + 1] = platform

@@ -296,6 +296,26 @@ function M.windowsChecksReachTrunkAfterAQueueRun()
     test(gate:find("name: *windows-check-key", 1, true))
 end
 
+function M.aCoveredPushSavesTheLinuxX64CompilerWithoutRepeatingBackendTests()
+    local ci = classifier()
+    local selection = ci.forQueueCovered(ci.classify({"src/nupp/compiler/check/callexpr.nupp"}))
+    test(table.concat(selection.builds, " "):find("linux-x64", 1, true))
+    test(not selection.jobs["linux-integration"])
+    local workflow = compilerWorkflow()
+    local builder = assert(workflow:match("\n  build%-linux%-x64:\n(.-)\n  %S"))
+    local backend = assert(workflow:match("\n  owned%-backend%-linux%-x64:\n(.-)\n  %S"))
+    test(
+        workflow:find(
+            "build-linux-x64: ${{ steps.classify.outputs.linux-integration == 'true' || contains(steps.classify.outputs.queue-builds, 'linux-x64') }}",
+            1,
+            true
+        )
+    )
+    test(builder:find("if: needs.classify.outputs.build-linux-x64 == 'true'", 1, true))
+    test(builder:find('save: "true"', 1, true))
+    test.eq(backend:match("\n    if: ([^\n]+)"), "needs.classify.outputs.linux-integration == 'true'")
+end
+
 -- A trunk push of a commit the merge queue passed keeps the fast checks and
 -- the builds that save the trunk's caches, and nothing the queue already ran.
 function M.aQueueCoveredPushKeepsOnlyWhatSavesTheTrunksCaches()
@@ -312,7 +332,7 @@ function M.aQueueCoveredPushKeepsOnlyWhatSavesTheTrunksCaches()
             end
         end
     end
-    test.eq(table.concat(covered.builds, " "), "linux windows")
+    test.eq(table.concat(covered.builds, " "), "linux linux-x64 windows")
     local docs = classifier().forQueueCovered(classifier().classify({"docs/index.md"}))
     test.eq(table.concat(docs.builds, " "), "linux")
 
