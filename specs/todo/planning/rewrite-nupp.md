@@ -254,11 +254,11 @@ graph TD
   - A main change to a file core-dev removed with the Rust VM is checked for a core-dev equivalent, including the Windows hostevents, browser channel and macOS shell-lane fixes.
   - Required core-dev CI passes on the phase PR's head.
 - [ ] `core-main-delivery` Validate and promote the native core (**PHASE**)
-  - [ ] `core-main-readiness` Collect promotion evidence (**PARALLEL**)
-    - [ ] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
+  - [x] `core-main-readiness` Collect promotion evidence (**PARALLEL**)
+    - [x] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
       - Run every configured catalog and compiler-workload shard on one exact source revision, including normal and spill coverage. Resolve failures and timeouts and retain the expected-case inventory.
       - The [Native core CI follow-up](../../done/testing/ci-reliability-and-speed.md#native-core-ci-follow-up) section records the workflow run, covered revision, shard durations and cache reuse.
-    - [ ] `core-main-candidate` Record the native core promotion candidate
+    - [x] `core-main-candidate` Record the native core promotion candidate
       - Merge current main into core-dev in a candidate revision, resolving each conflict to the ported core-dev side. A main commit that the port phases did not cover is ported in this merge or listed in `specs/done/runtime/native-core-landing.md` the same way.
       - `specs/done/runtime/native-core-landing.md` records the candidate SHA, its required CI run and its native bootstrap evidence.
   - [ ] `core-main-promotion` Promote the accepted native core to Nupp main (**MANUAL**)

@@ -458,6 +458,27 @@ including the two merges with resolutions on those paths.
 | [`8ebbf1d07`](https://github.com/nupp-lang/nupp/commit/8ebbf1d07c502a56a0456e79add365768100e1b9), [`07a2b3160`](https://github.com/nupp-lang/nupp/commit/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6) | The documentation changes and their revert leave the same source and test files. |
 | [`872c73c2e`](https://github.com/nupp-lang/nupp/commit/872c73c2e5de18d2a875e13f7de8c969b6bd76c0), [`9cc0d1d47`](https://github.com/nupp-lang/nupp/commit/9cc0d1d47f021d755bd420ef8c4aee4f8789e936) | Their merge resolutions affect the removed SIMD driver and the self-contained log sink covered above. |
 
+## Native core promotion candidate
+
+[`f788fe6eeaafd8aa17398cb9cdcacb56807a700d`](https://github.com/nupp-lang/nupp/commit/f788fe6eeaafd8aa17398cb9cdcacb56807a700d) contains the native trunk at `81d44a4e9` and the
+prior main at `07a2b3160`, preserved as `luajit`.
+[Required CI](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156665022203) passed on the candidate. The
+[macOS results](../testing/ci-reliability-and-speed.md#native-core-ci-follow-up)
+cover the same revision.
+
+| Native check | Job time |
+| --- | ---: |
+| [Build from the pinned seed / Windows ARM64](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156496960894) | 17m04s |
+| [Build the compiler / Linux arm64](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156496961500) | 0m31s |
+| [Build the compiler / Linux x64](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156496960898) | 15m15s |
+| [Build the compiler / Windows ARM64](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156502917921) | 3m40s |
+| [Build the compiler / macOS arm64](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156496961640) | 48m19s |
+| [Self-hosting fixpoint](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156497168258) | 15m33s |
+
+The pinned core seed built stage one. Stage three reproduced the stage
+two compiler and runtime outputs byte for byte. The compiler bundle's
+SHA-256 was `9b684862c4fe4a2c86656956c9c5867003090744845b4a4007e8ae63192d97ae`.
+
 ## Tasks
 
 - [x] `combined-acceptance` Whole-core acceptance (**MANUAL**)
