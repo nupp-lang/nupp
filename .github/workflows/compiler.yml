@@ -1112,13 +1112,18 @@ jobs:
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
 
+      # The stores stamp entries with the compiler generation. Runtime or
+      # bootstrap changes can replace it without touching src. Give that
+      # generation a new immutable key even when the project is unchanged.
       - name: Restore the content-validated compiler cache
+        id: checked-project
         uses: actions/cache/restore@v4
         with:
           path: build/cache
           key: >-
             nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('src/**', 'nupp.lua', 'scripts/toolchain.pins') }}
+            hashFiles('.nupp/core-cli/current', 'src/**', 'tests/tools/test/runner/**', 'evals/lib/**',
+            'nupp.lua', 'scripts/toolchain.pins') }}
           restore-keys: |
             nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-
 
@@ -1147,19 +1152,15 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: scripts/author-checks HEAD^1 --only Duplicates --summary "$GITHUB_STEP_SUMMARY"
 
-      # Saved whatever the two steps above concluded. The entries validate
-      # their own content, so a stale one is a miss and cannot change an
-      # answer, and a run that fails the check still keeps what the next run
-      # would otherwise redo.
+      # Publish a complete cache once. A failed run must leave the key
+      # available for the next successful run.
       - name: Save the content-validated compiler cache
-        if: always()
+        if: steps.checked-project.outputs.cache-hit != 'true' && steps.checked-project.outputs.cache-primary-key != ''
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
           path: build/cache
-          key: >-
-            nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('src/**', 'nupp.lua', 'scripts/toolchain.pins') }}
+          key: ${{ steps.checked-project.outputs.cache-primary-key }}
 
   build-linux-x64:
     name: Build the compiler / Linux x64
