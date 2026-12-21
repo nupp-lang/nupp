@@ -8,7 +8,7 @@ projected: true
 ## Requirements
 
 Nupp uses a runtime written in Nupp and a C bridge. The Rust VM and
-Cranelift are removed on `core-dev`, and generated C is the default for all
+Cranelift are gone from `main`. Generated C is the default for all
 five native bootstrap targets until the owned backend builds the runtime.
 The owner accepted the flip at
 [`e0b815c24`](https://github.com/nupp-lang/nupp/commit/e0b815c24bc79777a6c373be17a758d300dd89b2).
@@ -28,13 +28,14 @@ and the specs split from it retire each (`owned-runtime` and
 
 The [native runtime plan](../runtime/nupp-native-runtime/nupp-native-runtime.md#design)
 records the accepted scope and the current architecture.
-[Required CI](https://github.com/nupp-lang/nupp/actions/runs/47197511688)
-passed on core-dev at b0b437c80. At the reviewed revision, Nupp main still
-contains the Rust workspace. Main's changes since its merge base with
-core-dev reach core-dev first, one reviewable area per phase, so the
-candidate merge resolves each conflict to the core-dev side. Run the repaired hosted macOS catalog while
-preparing the promotion candidate. Both results inform the owner's
-promotion decision. Explicit SIMD operations stay in the source; the
+The native core became the default on `main` at
+[`f788fe6ee`](https://github.com/nupp-lang/nupp/commit/f788fe6eeaafd8aa17398cb9cdcacb56807a700d).
+The [promotion checks](https://github.com/nupp-lang/nupp/actions/runs/50715757129)
+covered that revision, including the hosted macOS catalog. The previous
+Rust workspace remains on `luajit`. The port phases below refer to
+`core-dev`, the integration branch before promotion.
+
+Explicit SIMD operations stay in the source. The
 vector work's `graph-vectorize` adds automatic
 vectorization beside them.
 
@@ -90,7 +91,7 @@ work lands them.
 | Design record | Owned by | Role in the rewrite |
 | --- | --- | --- |
 | [nupp-owned-backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design) | partial-evaluation-compiler | Machine IR, selection, allocation and encoding for all compiled code, ahead of time and at run time, held to `clang -O2` on the same graph. |
-| [nupp-runtime-contracts](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design) | nupp-native-runtime | Value, object, bytecode, collector, execution and suspension contracts. `core-dev` code cites its section numbers. |
+| [nupp-runtime-contracts](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design) | nupp-native-runtime | Value, object, bytecode, collector, execution and suspension contracts. The runtime code cites its section numbers. |
 | [core-design-tables-and-objects](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) | nupp-native-runtime | Tables, records and object layout. |
 | [core-design-suspension](../../design/runtime/nupp-native-runtime/core-design-suspension.md#design) | nupp-native-runtime | Suspension model. |
 | [vm-snapshots-rewind-tecs](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design) | nupp-native-runtime | Snapshots, replacement, rewind and the Tecs migration. |
@@ -267,4 +268,4 @@ graph TD
     - Record the approved candidate and advance Nupp main to that revision.
 - [ ] `rewrite-nupp-runtime` Deliver the remaining native runtime work (**PHASE**)
   - Depends on spec: `nupp-native-runtime`
-  - `specs/done/runtime/nupp-native-runtime/nupp-native-runtime.md` exists on `core-dev`.
+  - `specs/done/runtime/nupp-native-runtime/nupp-native-runtime.md` exists on `main`.
