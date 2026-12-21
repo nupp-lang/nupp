@@ -275,7 +275,54 @@ test('Windows worker runs both Win64 cases on the selected bridge', t => {
     assert.match(calls, /--case=petieruptest\/.*bridge=\/bridge\/nupp-core.exe/);
 });
 
-test('Windows ARM64 keeps the shell groups before the gate and splits later groups', t => {
+test('a separate Windows x64 host runs only the two tier cases and must report success', t => {
+    const p = host(t);
+    mockWindows(p);
+    const {install, read, commit, run, plan} = p;
+    install('scripts/host-machine', 'if [ "$MODE" = emulated ]; then echo MSYS_NT:aarch64; else echo MINGW64_NT:x86_64; fi');
+    install('scripts/nupp-validation-host-win64', `test "$1" = x86_64-pc-windows-msvc
+echo dispatch >> "$CALLS"
+if [ "$MODE" = missing ]; then cat >/dev/null; exit 0; fi
+export MOCK_TARGET="$1"
+bash`);
+    install('bin/nupp', `echo "$MOCK_TARGET $*" >> "$CALLS"
+case "$*" in
+    *--case=petieruptest/*)
+        test "$NUPP_TEST_WIN64_LIBFFI" = /ffi/lib/libnuppffi.dll
+        test "$NUPP_CORE_BRIDGE" = /bridge/nupp-core.exe
+        if [ "$MODE" = fail ]; then exit 19; fi
+        if [ "$MODE" = skip ]; then echo "2 tests, 1 passed, 1 skipped, 0 failed (10ms)"; exit 0; fi
+        echo "2 tests, 2 passed, 0 skipped, 0 failed (10ms)" ;;
+esac`);
+    const fixtures = commit('.ci-corpus/teal/tl.lua');
+    const docs = commit('specs/todo/compiler/no-host.md');
+    run(validator, [fixtures, docs]);
+    const head = commit('tests/compiler/pe/petieruptest.lua');
+    if (!plan(head).windowsTarget.startsWith('aarch64')) return;
+    run(validator, [docs, head], 0, {MODE: 'pass'});
+    const calls = read('.git/calls');
+    assert.equal(calls.match(/^dispatch$/gm).length, 1);
+    assert.equal(calls.match(/^bridge --test$/gm).length, 1);
+    assert.equal(calls.match(/^bridge --win64-contracts$/gm).length, 1);
+    assert.match(calls, /^aarch64-pc-windows-gnullvm check$/m);
+    assert.equal(calls.match(/--case=petieruptest\//g).length, 2);
+    assert.match(calls, /^x86_64-pc-windows-msvc test --jobs=1 --fresh --case=petieruptest\//m);
+    assert.doesNotMatch(calls, /^x86_64-pc-windows-msvc (check|.*--group=)/m);
+    run(validator, [docs, head], 1, {MODE: 'fail'});
+    run(validator, [docs, head], 2, {MODE: 'missing'});
+    run(validator, [docs, head], 2, {MODE: 'skip'});
+    run(validator, [docs, head], 2, {MODE: 'emulated'});
+});
+
+const waitForBoth = `: > "$CALLS.$lane"
+    remaining=100
+    while [ ! -f "$CALLS.first" ] || [ ! -f "$CALLS.second" ]; do
+        [ "$remaining" -gt 0 ] || { echo "lanes did not overlap" >&2; exit 1; }
+        remaining=$((remaining-1))
+        sleep 0.05
+    done`;
+
+test('Windows ARM64 overlaps both shell groups and waits for them before native checks', t => {
     const p = host(t);
     mockWindows(p);
     const {install, write, file, read, commit, run, base, plan} = p;
@@ -289,7 +336,14 @@ esac`);
     install('.github/scripts/run-suite-shard.sh', `if [ "$PWD" -ef "$PRIMARY" ]; then lane=first; else lane=second; fi
 if [ "$lane" = second ]; then : > build/runner; fi
 echo "$lane $*" >> "$CALLS.log"
-if [ "$lane" = second ] && [ "$FAIL" = yes ]; then exit 1; fi`);
+if grep -qx gate "$CALLS.log"; then
+    if [ "$lane" = second ] && [ "$FAIL" = after ]; then exit 1; fi
+else
+    if [ "$FAIL" = no ] && [ "$NUPP_LOCAL_WINDOWS_ARM64_LANES" = 2 ]; then
+        ${waitForBoth}
+    fi
+    if [ "$FAIL" = "$lane" ]; then exit 1; fi
+fi`);
     const head = commit('.ci-corpus/teal/tl.lua', 'src/nupp/compiler/example.nupp');
     const groups = plan(head).windows.filter(leg => leg.shard === 1);
     const gate = groups.findIndex(leg => leg.kind === 'gates');
@@ -298,7 +352,8 @@ if [ "$lane" = second ] && [ "$FAIL" = yes ]; then exit 1; fi`);
     run(validator, [base, head], 0, env);
     const lines = read('.git/calls.log').trim().split('\n');
     const args = leg => ['all', leg.shards, leg.batch, leg.jobs || 3, leg.select].join(' ').trim();
-    assert.deepEqual(lines.slice(0, gate), groups.slice(0, gate).map(leg => 'first ' + args(leg)));
+    assert.equal(gate, 2);
+    assert.deepEqual(lines.slice(0, gate).sort(), ['first ' + args(groups[0]), 'second ' + args(groups[1])]);
     assert.equal(lines[gate], 'gate');
     const after = lines.slice(gate + 1);
     assert.deepEqual(after.map(line => line.replace(/^(first|second) /, '')).sort(),
@@ -309,7 +364,15 @@ if [ "$lane" = second ] && [ "$FAIL" = yes ]; then exit 1; fi`);
         assert.equal(loads[lane], Math.min(loads.first, loads.second), leg.id);
         loads[lane] += leg.shards;
     }
-    run(validator, [base, head], 1, {...env, FAIL: 'yes'});
+    for (const FAIL of ['first', 'second', 'after']) {
+        write('.git/calls.log');
+        run(validator, [base, head], 1, {...env, FAIL});
+        assert.equal(read('.git/calls.log').split('\n').includes('gate'), FAIL === 'after');
+    }
+    write('.git/calls.log');
+    run(validator, [base, head], 0, {...env, NUPP_LOCAL_WINDOWS_ARM64_LANES: '1'});
+    assert.deepEqual(read('.git/calls.log').trim().split('\n'),
+                     groups.map(leg => leg.kind === 'gates' ? 'gate' : 'first ' + args(leg)));
     run(validator, [base, head], 2, {...env, NUPP_LOCAL_WINDOWS_ARM64_LANES: '3'});
 });
 
@@ -332,13 +395,7 @@ test "$NUPP_CORE_AUTO_REBUILD" = 0
 if [ "$PWD" -ef "$PRIMARY" ]; then lane=first; else lane=second; fi
 echo "$lane $*" >> "$CALLS"
 if [ "$NUPP_LOCAL_LINUX_LANES" = 2 ] && [ -z "$FAIL" ]; then
-    : > "$CALLS.$lane"
-    remaining=100
-    while [ ! -f "$CALLS.first" ] || [ ! -f "$CALLS.second" ]; do
-        [ "$remaining" -gt 0 ] || { echo "lanes did not overlap" >&2; exit 1; }
-        remaining=$((remaining-1))
-        sleep 0.05
-    done
+    ${waitForBoth}
 fi
 if [ "$FAIL" = "$lane" ]; then exit 1; fi
 if [ "$FAIL" = dirty ] && [ "$lane" = second ]; then echo changed >> .gitignore; fi`);
