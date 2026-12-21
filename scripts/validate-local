@@ -193,6 +193,8 @@ parallel_lanes() {
     local other="$tmp/second" first second rc=0
     git clone --quiet --no-local --no-checkout . "$other" || exit 2
     git -C "$other" checkout --quiet --detach "$candidate" || exit 2
+    # The core runner stages its launcher here before running any cases.
+    mkdir -p "$other/build" || exit 2
     cp -a .nupp "$other/" || exit 2
     (
         cd "$other"

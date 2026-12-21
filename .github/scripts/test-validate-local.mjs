@@ -248,6 +248,7 @@ case "$*" in
     *--group=external-corpus*) echo gate >> "$CALLS.log" ;;
 esac`);
     install('.github/scripts/run-suite-shard.sh', `if [ "$PWD" -ef "$PRIMARY" ]; then lane=first; else lane=second; fi
+if [ "$lane" = second ]; then : > build/runner; fi
 echo "$lane $*" >> "$CALLS.log"
 if [ "$lane" = second ] && [ "$FAIL" = yes ]; then exit 1; fi`);
     const head = commit('.ci-corpus/teal/tl.lua', 'src/nupp/compiler/example.nupp');
