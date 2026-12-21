@@ -139,6 +139,7 @@ jobs:
       contents: read
       actions: read
     outputs:
+      busy: ${{ steps.capacity.outputs.busy }}
       trunk-run: ${{ steps.changed.outputs.trunk-run }}
       queue-run: ${{ steps.queue-run.outputs.id }}
       trunk-commits: ${{ steps.trunk-commits.outputs.commits }}
@@ -504,6 +505,23 @@ jobs:
       # pass lenses that never ran.
       - name: Check the lens gate runs only in the merge queue
         run: luajit .github/scripts/test-lens-gate.lua
+
+      # A burst of PRs can put hundreds of shards ahead of required-ci.
+      # Count competing compiler runs once, after the local classification.
+      # A stale count or an unavailable API changes only concurrency.
+      - name: Check for competing compiler runs
+        id: capacity
+        if: github.event_name == 'pull_request' && steps.classify.outputs.linux-integration == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if timeout 8s gh api "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs?per_page=30" |
+              jq -e --arg self "$GITHUB_RUN_ID" '
+                [.workflow_runs[] | select((.id | tostring) != $self)
+                  | select(.status == "queued" or .status == "in_progress")] | length >= 2' >/dev/null; then
+            echo "busy=true" >> "$GITHUB_OUTPUT"
+          fi
 
       # Each platform's legs as data, and which platforms need a compiler built.
       - name: Compose the integration matrices
@@ -1360,6 +1378,9 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
+      # Keep every shard. Limit background runs and competing PRs, leaving
+      # the queue, pushes and a lone PR free to use all available runners.
+      max-parallel: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 8 || (github.event_name == 'pull_request' && needs.classify.outputs.busy == 'true') && 12 || 256 }}
       matrix:
         include: ${{ fromJSON(needs.classify.outputs.linux-legs) }}
     steps: &leg-steps
