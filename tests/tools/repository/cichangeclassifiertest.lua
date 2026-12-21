@@ -266,6 +266,36 @@ function M.fastChecksKeyTheCacheByTheSelectedCompiler()
     test(save:find("key: ${{ " .. outputs .. "cache-primary-key }}", 1, true))
 end
 
+function M.windowsChecksReachTrunkAfterAQueueRun()
+    local workflow = compilerWorkflow()
+    local build = assert(workflow:match("\n  build%-windows%-arm64:\n(.-)\n  [^ ]"))
+    local collect = assert(build:match("id: collect%-windows%-check(.-)\n      %- name:"))
+    test(collect:find("if: needs.classify.outputs.queue-run != ''", 1, true))
+    test(collect:find("QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}", 1, true))
+    test(collect:find('gh run download "$QUEUE_RUN"', 1, true))
+    test(collect:find('--name "$CHECK_KEY"', 1, true))
+    local key = assert(collect:match("CHECK_KEY: &windows%-check%-key (.-)\n        run:"))
+    for _, input in ipairs({
+        ".nupp/core-cli/current",
+        "nupp.lua",
+        "src/**",
+        "tests/tools/test/runner/**",
+        "evals/lib/**"
+    }) do
+        test(key:find("'" .. input .. "'", 1, true), "Windows checks cover " .. input)
+    end
+    test(build:find("if: steps.collect-windows-check.outputs.ready == 'true'", 1, true))
+    test(build:find("key: *windows-check-key", 1, true))
+    local gate = assert(workflow:match("id: windows%-check\n(.-)\n      %- name: Run the native platform"))
+    test(gate:find("key: *windows-check-key", 1, true))
+    test(gate:find("path: *windows-check-files", 1, true))
+    local send = assert(gate:match("run: ./bin/nupp check\n(.-)uses: actions/upload%-artifact@v4"))
+    test(send:find("github.event_name == 'merge_group' && steps.windows-check.outcome == 'success'", 1, true))
+    test(send:find("steps.windows-check.outputs.cache-hit != 'true'", 1, true))
+    test(not send:find("always()", 1, true))
+    test(gate:find("name: *windows-check-key", 1, true))
+end
+
 -- A trunk push of a commit the merge queue passed keeps the fast checks and
 -- the builds that save the trunk's caches, and nothing the queue already ran.
 function M.aQueueCoveredPushKeepsOnlyWhatSavesTheTrunksCaches()
