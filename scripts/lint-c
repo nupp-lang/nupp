@@ -154,7 +154,7 @@ libyaml() {
 
 # The pinned WebGPU headers, as the GPU conformance job fetches them.
 wgpu() {
-    library=$(python3 "$ROOT/scripts/wgpu-native") || die 'cannot fetch wgpu-native'
+    library=$(node "$ROOT/scripts/wgpu-native.mjs") || die 'cannot fetch wgpu-native'
     printf '%s/include/webgpu\n' "$(dirname "$(dirname "$library")")"
 }
 
