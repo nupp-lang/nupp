@@ -429,7 +429,11 @@ esac`);
     install('scripts/stage0-runtime', 'echo x86_64-unknown-linux-gnu');
     install('scripts/core-cli', ':');
     install('bin/nupp', `echo "$*" >> "$CALLS"
-case "$*" in *hotLoopsTierUp*) exit "$HOT_STATUS" ;; esac`);
+case "$*" in
+    *anX64TierUpRequest*) exit "\${PUBLISH_STATUS:-0}" ;;
+    *anX64GuestRuns*) exit "\${GUEST_STATUS:-0}" ;;
+    *hotLoopsTierUp*) exit "$HOT_STATUS" ;;
+esac`);
     const head = commit('tests/compiler/pe/petieruptest.lua');
     run(validator, [base, head], 0, {HOT_STATUS: '0'});
     const calls = read('.git/calls').trim().split('\n');
@@ -438,10 +442,12 @@ case "$*" in *hotLoopsTierUp*) exit "$HOT_STATUS" ;; esac`);
         '--case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter'
     ]);
     assert.deepEqual(calls.filter(line => line.includes('--case=pepublishtest/')), [
-        'test --jobs=1 --fresh --case=pepublishtest/anX64GuestRunsACheckedProgram ' +
-        '--case=pepublishtest/anX64TierUpRequestPublishesItsCode'
+        'test --jobs=1 --fresh --case=pepublishtest/anX64TierUpRequestPublishesItsCode',
+        'test --jobs=1 --fresh --case=pepublishtest/anX64GuestRunsACheckedProgram'
     ]);
-    run(validator, [base, head], 1, {HOT_STATUS: '1'});
+    for (const name of ['PUBLISH_STATUS', 'GUEST_STATUS', 'HOT_STATUS']) {
+        run(validator, [base, head], 1, {HOT_STATUS: '0', [name]: '1'});
+    }
 });
 
 
