@@ -248,7 +248,13 @@ function M.fastChecksKeyTheCacheByTheSelectedCompiler()
     end
     local id = assert(restore:match("id: ([%w%-]+)"))
     local save = assert(job:match("Save the content%-validated compiler cache(.*)"))
-    test(save:find("key: ${{ steps." .. id .. ".outputs.cache-primary-key }}", 1, true))
+    local outputs = "steps." .. id .. ".outputs."
+    test.eq(
+        save:match("\n        if: ([^\n]+)"),
+        outputs .. "cache-hit != 'true' && " .. outputs .. "cache-primary-key != ''",
+        "only a successful run can fill an unused cache key"
+    )
+    test(save:find("key: ${{ " .. outputs .. "cache-primary-key }}", 1, true))
 end
 
 -- A trunk push of a commit the merge queue passed keeps the fast checks and
