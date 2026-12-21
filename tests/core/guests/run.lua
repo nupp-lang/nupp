@@ -1774,7 +1774,9 @@ local function prepareSourceLoads()
 
     -- Exercise source compilation through the installed core once, before
     -- both bridge modes check the resulting chunks with their own heaps.
-    write(project .. "/nupp.lua", 'return {include = {"src"}}\n')
+    -- The scratch project under build/core-guests/loadsource-check also
+    -- needs the checkout's declarations for nupp.runtime.luaload.
+    write(project .. "/nupp.lua", 'return {include = {"src", "../../../src"}}\n')
     write(modules .. "/catalogloadsource.nupp", assert(read(TESTS .. "/catalog-load-source.nupp")))
     write(modules .. "/catalogloadhelper.nupp", assert(read(TESTS .. "/catalog-load-helper.nupp")))
     write(
