@@ -486,8 +486,8 @@ jobs:
         run: |
           bash .github/scripts/test-required-ci.sh
           bash .github/scripts/test-merge-suite-timings.sh
-          bash .github/scripts/test-trunk-compiler-keys.sh
           bash .github/scripts/test-windows-current-compiler.sh
+          bash .github/scripts/test-trunk-compiler-keys.sh
           python3 .github/scripts/test-restore-pr-compiler.py
           bash .github/scripts/test-restore-queue-artifact.sh
 
