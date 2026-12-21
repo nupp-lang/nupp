@@ -489,7 +489,7 @@ jobs:
           bash .github/scripts/test-merge-suite-timings.sh
           bash .github/scripts/test-windows-current-compiler.sh
           bash .github/scripts/test-trunk-compiler-keys.sh
-          python3 .github/scripts/test-restore-pr-compiler.py
+          node --test .github/scripts/test-restore-pr-compiler.mjs
           bash .github/scripts/test-restore-queue-artifact.sh
 
       - name: Check the local validation driver

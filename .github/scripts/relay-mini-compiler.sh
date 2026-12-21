@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Only the protected default-branch workflow has the private repo deploy key.
 set -euo pipefail
+scripts=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 [[ $PR =~ ^[1-9][0-9]*$ && $RUN =~ ^[1-9][0-9]*$ && $ATTEMPT =~ ^[1-9][0-9]*$ ]]
 [[ $MERGE =~ ^[0-9a-f]{40}$ && $PLATFORM =~ ^(linux|macos)$ ]]
 repo=repos/nupp-lang/nupp
@@ -56,20 +57,7 @@ echo "::add-mask::$url"
 # The archive is PR output. Copy only the two expected regular files to a
 # fixed directory. Nothing from the worker runs with the relay credential.
 curl --fail --silent --show-error --proto '=https' "$url" -o "$dir/compiler.zip"
-python3 - "$dir/compiler.zip" "$RUNNER_TEMP/mini-handoff" <<'PY'
-import pathlib, shutil, sys, zipfile
-out = pathlib.Path(sys.argv[2])
-out.mkdir()
-with zipfile.ZipFile(sys.argv[1]) as archive:
-    if sorted(archive.namelist()) != ["compiler-key", "core-cli.tar"]:
-        raise SystemExit("unexpected compiler archive members")
-    for name, limit in [("compiler-key", 4096), ("core-cli.tar", 1024**3)]:
-        info = archive.getinfo(name)
-        if not 0 < info.file_size <= limit:
-            raise SystemExit("unexpected compiler archive size")
-        with archive.open(info) as source, (out / name).open("xb") as target:
-            shutil.copyfileobj(source, target)
-PY
+bash "$scripts/extract-mini-compiler.sh" "$dir/compiler.zip" "$RUNNER_TEMP/mini-handoff"
 private_run=$(jq -er .private_run <<< "$message")
 [[ $private_run =~ ^[1-9][0-9]*$ ]]
 {

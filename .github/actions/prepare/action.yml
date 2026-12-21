@@ -225,14 +225,8 @@ runs:
         COMPILER_ARTIFACT: ${{ steps.keys.outputs.artifact }}
         COMPILER_CACHE_KEY: ${{ steps.keys.outputs.corecli }}
       run: |
-        interpreter=python3
-        temp="$RUNNER_TEMP"
-        if [ "$RUNNER_OS" = Windows ]; then
-          interpreter=python
-          temp=$(cygpath -u "$temp")
-        fi
-        "$interpreter" .github/scripts/restore-pr-compiler.py "$COMPILER_ARTIFACT" \
-          "$temp/nupp-compiler-handoff" "$COMPILER_CACHE_KEY-stage-0"
+        node .github/scripts/restore-pr-compiler.mjs "$COMPILER_ARTIFACT" \
+          "$RUNNER_TEMP/nupp-compiler-handoff" "$COMPILER_CACHE_KEY-stage-0"
 
     - name: Recover a compiler after cache eviction
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.mode == 'full' && steps.corecli.outputs.cache-matched-key == ''

@@ -493,6 +493,7 @@ end
 function M.prebuiltGpuProviderSelectsBothAdapters()
     for _, path in ipairs({
         "scripts/wgpu-native",
+        "scripts/wgpu-native.mjs",
         "scripts/wgpu-native.pins.json",
         "src/nupp/runtime/provider/wgpu.nupp",
         "src/nupp/runtime/provider/wgpumemory.nupp",
@@ -500,10 +501,13 @@ function M.prebuiltGpuProviderSelectsBothAdapters()
         "src/nupp/runtime/provider/gpudevice.nupp",
         "src/nupp/runtime/provider/gpucosts.nupp",
         "tests/stdlib/io/gpu/gpudevicetest.lua",
+        "tests/tools/toolchain/wgpunativepintest.mjs",
         "tests/fixtures/wgpu/abi.c",
         "tests/fixtures/naga-panic.spv",
         ".github/scripts/wgpu-conformance.lua",
-        ".github/scripts/test-wgpu-conformance.py"
+        ".github/scripts/test-gpu-conformance.sh",
+        ".github/scripts/test-gpu-conformance-windows.sh",
+        ".github/scripts/test-wgpu-conformance.mjs"
     }) do
         selects(path, {"gpu-linux", "gpu-windows", "fast-checks", "linux-integration"})
         doesNotSelect(path, {"docs-site", "macos-integration", "windows-integration"})
