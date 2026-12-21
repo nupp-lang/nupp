@@ -1125,6 +1125,7 @@ return M
     os.execute("rm -rf " .. string.format("%q", dir))
 end
 
+-- base-passes: test strength copies the new scheduler in tests/run.lua over the base.
 function M.fullQueuesTakeTurnsWithinTheWorkerLimit()
     local dir = copiedRunner()
     local suite = "return {runs = function() %s end}\n"
