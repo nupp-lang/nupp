@@ -11,7 +11,7 @@ describe the window, input, gamepad and audio modules, which are built on
 SDL3. This spec holds the tasks of the device design's
 [device track](../../design/graphics/graphics-surface/device-surface.md#milestones).
 DS-1, DS-2, DS-6 and DS-7's push `Output` have tasks here. The
-[graphics surface](graphics-surface/graphics-surface.md) spec holds the
+[graphics surface](../../done/graphics/graphics-surface/graphics-surface.md) spec holds the
 GPU design's GG-1 tasks, and neither spec waits on the other.
 
 <!-- task-graph -->
