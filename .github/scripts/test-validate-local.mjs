@@ -16,7 +16,7 @@ function fixture(t) {
     const cwd = mkdtempSync(join(tmpdir(), 'validate-local-'));
     t.after(() => rmSync(cwd, {force: true, recursive: true}));
     const env = {...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'};
-    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'NODE_TEST_CONTEXT', 'NUPP_LOCAL_LINUX_LANES']) delete env[key];
+    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'NODE_TEST_CONTEXT', 'NUPP_LOCAL_LINUX_LANES', 'NUPP_LOCAL_WINDOWS_ARM64_LANES']) delete env[key];
     const file = name => join(cwd, name);
     const read = name => readFileSync(file(name), 'utf8');
     function write(name, body = '') {
@@ -194,8 +194,7 @@ function host(t, restoreExtension = 'mjs') {
     return p;
 }
 
-test('Windows worker runs both Win64 cases on the selected bridge', t => {
-    const {install, env, file, read, commit, run, base, plan} = host(t);
+function mockWindows({install}) {
     install('scripts/nupp-validation-host', `case "$1" in
     *-pc-windows-*) export MOCK_TARGET="$1"; bash ;;
     *) cat >/dev/null; echo "validated $1 $3" ;;
@@ -210,6 +209,12 @@ esac`);
                         '.github/scripts/test-gpu-conformance-windows.sh', 'scripts/setup-win64']) {
         install(name, ':');
     }
+}
+
+test('Windows worker runs both Win64 cases on the selected bridge', t => {
+    const p = host(t);
+    mockWindows(p);
+    const {install, env, file, read, commit, run, base, plan} = p;
     install('.github/scripts/run-suite-shard.sh', 'echo "$*" >> .git/shards');
     const head = commit('.ci-corpus/teal/tl.lua', 'tests/compiler/pe/petieruptest.lua');
     env.NUPP_LOCAL_WIN64_SETUP = file('scripts/setup-win64');
@@ -229,6 +234,39 @@ esac`);
     assert.equal(calls.match(/^bridge --test/gm).length, 1);
     assert.equal(calls.match(/^bridge /gm).length, arm ? 2 : 1);
     assert.match(calls, /--case=petieruptest\/.*bridge=\/bridge\/nupp-core.exe/);
+});
+
+test('Windows ARM64 keeps the shell groups before the gate and splits later groups', t => {
+    const p = host(t);
+    mockWindows(p);
+    const {install, write, file, read, commit, run, base, plan} = p;
+    write('.gitignore', '.nupp/\n');
+    install('scripts/core-cli', 'test "$1" = current && test "$(cat .nupp/version)" = "$(git rev-parse HEAD)"');
+    install('bin/nupp', `mkdir -p .nupp
+git rev-parse HEAD > .nupp/version
+case "$*" in
+    *--group=external-corpus*) echo gate >> "$CALLS.log" ;;
+esac`);
+    install('.github/scripts/run-suite-shard.sh', `if [ "$PWD" -ef "$PRIMARY" ]; then lane=first; else lane=second; fi
+echo "$lane $*" >> "$CALLS.log"
+if [ "$lane" = second ] && [ "$FAIL" = yes ]; then exit 1; fi`);
+    const head = commit('.ci-corpus/teal/tl.lua', 'src/nupp/compiler/example.nupp');
+    const groups = plan(head).windows.filter(leg => leg.shard === 1);
+    const gate = groups.findIndex(leg => leg.kind === 'gates');
+    assert.ok(gate > 0 && gate < groups.length - 2);
+    const env = {PRIMARY: file(''), NUPP_LOCAL_TEST_JOBS: '3', NUPP_LOCAL_WINDOWS_ARM64_LANES: '2', FAIL: 'no'};
+    run(validator, [base, head], 0, env);
+    const lines = read('.git/calls.log').trim().split('\n');
+    const args = leg => ['all', leg.shards, leg.batch, leg.jobs || 3, leg.select].join(' ').trim();
+    assert.deepEqual(lines.slice(0, gate), groups.slice(0, gate).map(leg => 'first ' + args(leg)));
+    assert.equal(lines[gate], 'gate');
+    const after = lines.slice(gate + 1);
+    assert.deepEqual(after.map(line => line.replace(/^(first|second) /, '')).sort(),
+                     groups.slice(gate + 1).map(args).sort());
+    const lane = name => after.find(line => line.includes(' --lane=' + name + ' ')).split(' ')[0];
+    assert.notEqual(lane('shared'), lane('isolated'));
+    run(validator, [base, head], 1, {...env, FAIL: 'yes'});
+    run(validator, [base, head], 2, {...env, NUPP_LOCAL_WINDOWS_ARM64_LANES: '3'});
 });
 
 test('two Linux lanes run the same groups in separate checkouts and report either failure', t => {

@@ -16,6 +16,8 @@
 # runner's automatic worker count. Explicit matrix counts still apply.
 # A Linux ARM64 host with room for two groups of workers can set
 # NUPP_LOCAL_LINUX_LANES=2. Each group has its own checkout and build tree.
+# Windows ARM64 hosts can set NUPP_LOCAL_WINDOWS_ARM64_LANES=2 for
+# the groups after the native gates. Both settings default to 1.
 # Hosts sharing limited RAM can set NUPP_LOCAL_BUILD_LOCK to the same
 # absolute path and provide flock to serialize compiler bootstraps and fixpoint builds.
 #
@@ -187,7 +189,7 @@ run_lane() {
 }
 
 # Keep the compiler and timings fixed while the two lanes write independently.
-linux_lanes() {
+parallel_lanes() {
     local other="$tmp/second" first second rc=0
     git clone --quiet --no-local --no-checkout . "$other" || exit 2
     git -C "$other" checkout --quiet --detach "$candidate" || exit 2
@@ -219,10 +221,17 @@ run_lane_list() {
 # Without one, the sharder uses its deterministic no-history deal throughout.
 matrix() {
     local group platform=$1 kind shards batch workers args bridge
+    local windows_lanes=1 lane loads=(0 0)
     local automatic=${NUPP_LOCAL_TEST_JOBS-0} lanes=1 n=0
     if [[ $platform == linux ]]; then
         lanes=${NUPP_LOCAL_LINUX_LANES-1}
         [[ $lanes == 1 || $lanes == 2 ]] || { echo "invalid NUPP_LOCAL_LINUX_LANES" >&2; exit 2; }
+    elif [[ $target == aarch64-pc-windows-gnullvm ]]; then
+        windows_lanes=${NUPP_LOCAL_WINDOWS_ARM64_LANES-1}
+        [[ $windows_lanes == 1 || $windows_lanes == 2 ]] || {
+            echo "invalid NUPP_LOCAL_WINDOWS_ARM64_LANES" >&2
+            exit 2
+        }
     fi
     if [[ ! $automatic =~ ^(0|[1-9][0-9]*)$ ]]; then
         echo "invalid NUPP_LOCAL_TEST_JOBS: $automatic" >&2
@@ -280,10 +289,17 @@ matrix() {
                 elif jq -e '.tierGroup as $g | .jobs.surfaces | index($g) != null' "$planfile" >/dev/null; then
                     win64_tier "$target"
                 fi
+                if [[ $platform == windows ]]; then lanes=$windows_lanes; fi
                 ;;
             lane|native-core)
                 if [[ $lanes == 2 ]]; then
-                    printf '%s\t%s\t%s\t%s\n' "$shards" "$batch" "$workers" "$args" >> "$tmp/lane$((n % 2))"
+                    lane=$((n % 2))
+                    if [[ $platform == windows ]]; then
+                        # Keep the largest shared and isolated groups apart.
+                        lane=$((loads[0] > loads[1]))
+                        loads[lane]=$((loads[lane] + shards))
+                    fi
+                    printf '%s\t%s\t%s\t%s\n' "$shards" "$batch" "$workers" "$args" >> "$tmp/lane$lane"
                     n=$((n+1))
                 else
                     run_lane "$shards" "$batch" "$workers" "$args"
@@ -293,7 +309,7 @@ matrix() {
         esac
     done 3< "$tmp/legs"
     if (( n == 1 )); then run_lane_list "$tmp/lane0"
-    elif (( n > 1 )); then linux_lanes
+    elif (( n > 1 )); then parallel_lanes
     fi
 }
 
@@ -440,7 +456,7 @@ for target in "${targets[@]}"; do
     {
         echo 'set -eu; tmp=$(mktemp -d); planfile=$tmp/plan'
         echo "trap 'rm -rf \"\$tmp\"' EXIT"
-        declare -f selected surface compiler_slot bootstrap strength win64_tier run_lane run_lane_list linux_lanes matrix backend cold_fixpoint worker
+        declare -f selected surface compiler_slot bootstrap strength win64_tier run_lane run_lane_list parallel_lanes matrix backend cold_fixpoint worker
         if [[ "$target" == aarch64-unknown-linux-gnu && -s "$work/cases" ]]; then
             printf 'printf "%%s\\n" %q > "$tmp/cases"\n' "$(cat "$work/cases")"
         fi
