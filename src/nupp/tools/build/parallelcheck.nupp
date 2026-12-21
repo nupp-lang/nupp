@@ -423,40 +423,6 @@ local function lowerColdProgram(
     end
 end
 
---- Validate the scan before making its headers available to check workers.
-function parallelcheck.prepareHeaders(
-    inc: any,
-    objects: {any},
-    sources: {[string]: any},
-    retained: boolean
-): ({any}?, string?)
-    local headers: {any} = {}
-    for _, object in ipairs(objects) do
-        if type(object.header) ~= "table"
-            or object.header.path ~= object.path
-            or type(object.sourceHash) ~= "string"
-            or not inc.rememberHeader(object.header, object.sourceHash)
-        then
-            return nil, "source changed during the parallel scan: " .. tostring(object.path)
-        end
-        local source = sources[object.path]
-        if source ~= nil then
-            source.hash = object.sourceHash
-            source.syntaxRequests = object.syntaxRequests
-        end
-        headers[#headers + 1] = {header = object.header, sourceHash = object.sourceHash}
-    end
-    if retained then
-        -- Planning a retained build has already indexed the whole project.
-        -- Only queued modules travel in headerBytes. Save the other headers
-        -- before workers open their read-only stores, or each worker parses
-        -- the rest of the project to resolve its first saved interface.
-        inc.persist()
-    end
-
-    return headers, nil
-end
-
 --- Checks, or builds, a cold project in dependency-ready components.
 ---
 --- `input` carries `queue` (the build's `{name, path}` work list), `inc` (the
@@ -845,7 +811,7 @@ function parallelcheck.run(input: any): (any?, string?)
     table.sort(objects, function(left, right): boolean
         return left.path < right.path
     end)
-    local headers, changed = parallelcheck.prepareHeaders(inc, objects, sources, input.coreCatalog ~= nil)
+    local headers, changed = moduleobject.prepareHeaders(inc, objects, sources, input.coreCatalog ~= nil)
     if headers == nil then
         return abandon(changed)
     end

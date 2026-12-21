@@ -764,6 +764,7 @@ end
 end
 
 function M.retainedWorkersSeeUnqueuedHeadersBeforeChecking()
+    local moduleobject = require("nupp.tools.build.moduleobject")
     local temporary = require("helpers.tempproject")
     local incremental = require("nupp.compiler.project.incremental")
     local digest = fingerprint.contentDigest(true)
@@ -788,10 +789,10 @@ function M.retainedWorkersSeeUnqueuedHeadersBeforeChecking()
         local object = {path = edited, sourceHash = digest(source), header = coordinator.projectHeader(edited)}
         local sources = {[edited] = {}}
         local stale = {path = edited, sourceHash = digest("stale"), header = object.header}
-        local rejected = parallelcheck.prepareHeaders(coordinator, {stale}, sources, true)
+        local rejected = moduleobject.prepareHeaders(coordinator, {stale}, sources, true)
         testAssert.eq(rejected, nil)
         testAssert.eq(session(true).cachedHeader(other), nil, "a failed scan publishes nothing")
-        local sent = assert(parallelcheck.prepareHeaders(coordinator, {object}, sources, true))
+        local sent = assert(moduleobject.prepareHeaders(coordinator, {object}, sources, true))
         testAssert.eq(#sent, 1, "only the queued module crosses the worker channel")
         testAssert.eq(sources[edited].hash, digest(source))
 
