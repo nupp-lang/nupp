@@ -16,8 +16,14 @@ fi
 [[ $(sh scripts/stage0-runtime --host) == "$target" ]] || exit 1
 [[ -s $dir/core-cli.tar && -s $dir/compiler-key ]] || exit 1
 receipt=$(cat "$dir/compiler-key")
-prefix="$family$ImageVersion-"
-[[ $receipt == "$prefix"* && ${receipt#"$prefix"} =~ ^[0-9a-f]{64}-stage-self$ ]] || exit 1
+# Only the probe selects a trunk build. During an image rollout the
+# next runner can verify the selected generation on a newer image.
+[[ $receipt == "$family"* ]] || exit 1
+revision=${receipt#"$family"}
+[[ $revision =~ ^[[:alnum:]._-]+-[0-9a-f]{64}-stage-self$ ]] || exit 1
+if [[ -z $expected ]]; then
+    [[ ${revision%-*-stage-self} == "$ImageVersion" ]] || exit 1
+fi
 
 staged=$(mktemp -d)
 cleanup() {

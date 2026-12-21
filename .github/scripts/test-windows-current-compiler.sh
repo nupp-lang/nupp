@@ -21,7 +21,8 @@ cat > scripts/core-cli <<'STUB'
 set -eu
 cd .nupp/core-cli
 test "$1" = current
-test ! -e stamp && test ! -e failed
+test ! -e stamp
+test ! -e failed
 test "$(cat "$(cat current)/source")" = "$CORE_PINS"
 STUB
 cat > bin/nupp <<'STUB'
@@ -87,5 +88,5 @@ rm broken
 run
 [[ $(cat output) == "generation=$gen" && $(cat .nupp/core-cli/current) == old ]] || exit 1
 if bash "$driver" handoff "$CORE_PINS"; then exit 1; fi
-bash "$driver" handoff "$gen"
+ImageVersion=456 bash "$driver" handoff "$gen"
 [[ $(cat .nupp/core-cli/current) == "$gen" ]] || exit 1
