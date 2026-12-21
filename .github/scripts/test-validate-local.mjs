@@ -205,6 +205,47 @@ esac`);
     assert.match(calls, /--case=petieruptest\/.*bridge=\/bridge\/nupp-core.exe/);
 });
 
+test('two Linux lanes run the same groups in separate checkouts and report either failure', t => {
+    const {install, commit, write, file, read, run, plan} = host(t);
+    install('scripts/nupp-validation-host', `if [ "$1" != aarch64-unknown-linux-gnu ]; then
+    cat >/dev/null
+    echo "validated $1 $3"
+    exit 0
+fi
+bash`);
+    install('scripts/stage0-runtime', 'echo aarch64-unknown-linux-gnu');
+    install('scripts/core-bridge', ':');
+    install('scripts/toolchain', 'echo /unused');
+    install('scripts/core-cli', 'test "$1" = current && test "$(cat .nupp/version)" = "$(git rev-parse HEAD)"');
+    install('bin/nupp', 'mkdir -p .nupp; git rev-parse HEAD > .nupp/version');
+    write('.gitignore', '.nupp/\n');
+    install('.github/scripts/run-suite-shard.sh', `test "$(cat "$TIMINGS")" = snapshot
+test "$NUPP_CORE_AUTO_REBUILD" = 0
+if [ "$PWD" -ef "$PRIMARY" ]; then lane=first; else lane=second; fi
+echo "$lane $*" >> "$CALLS"
+if [ "$FAIL" = "$lane" ]; then exit 1; fi
+if [ "$FAIL" = dirty ] && [ "$lane" = second ]; then echo changed >> .gitignore; fi`);
+    const base = commit('.ci-corpus/teal/tl.lua');
+    const head = commit('tests/new case.lua');
+    write('.git/history', 'snapshot\n');
+    const env = {PRIMARY: file(''), NUPP_LOCAL_TEST_JOBS: '3', NUPP_LOCAL_HISTORY: file('.git/history')};
+    const groups = plan(head).linux.filter(leg => leg.shard === 1 && leg.kind !== 'gates');
+    assert.ok(groups.length > 1);
+    for (const lanes of ['1', '2']) {
+        write('.git/calls');
+        run(validator, [base, head], 0, {...env, NUPP_LOCAL_LINUX_LANES: lanes, FAIL: ''});
+        const expected = groups.map((leg, index) => [
+            lanes === '2' && index % 2 ? 'second' : 'first',
+            'all', leg.shards, leg.batch, leg.jobs || 3, leg.select
+        ].join(' ').trim());
+        assert.deepEqual(read('.git/calls').trim().split('\n').sort(), expected.sort());
+    }
+    for (const FAIL of ['first', 'second', 'dirty']) {
+        run(validator, [base, head], 1, {...env, NUPP_LOCAL_LINUX_LANES: '2', FAIL});
+    }
+    run(validator, [base, head], 2, {...env, NUPP_LOCAL_LINUX_LANES: '0'});
+});
+
 test('Linux x64 runs both tier-up fixtures together and checks their result', t => {
     const {install, read, commit, run, base} = host(t);
     install('scripts/nupp-validation-host', `case "$1" in
