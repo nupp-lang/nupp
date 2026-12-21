@@ -10,7 +10,9 @@ on:
 permissions: {}
 jobs:
   relay:
-    if: github.repository == 'nupp-lang/nupp' && github.ref == 'refs/heads/core-dev'
+    if: >-
+      github.repository == 'nupp-lang/nupp' && github.ref_type == 'branch' && github.ref_protected
+      && (github.ref_name == github.event.repository.default_branch || github.ref_name == 'core-dev')
     runs-on: ubuntu-latest
     timeout-minutes: 50
     environment: nupp-mini-results

@@ -776,8 +776,10 @@ local SETUP = {
     -- The C library catalog-ffi-aggregates calls, built where each run finds it.
     -- The VM's C declaration answers catalog-core-cdecl compares its own
     -- with, recorded in the directory it then runs in.
+    -- Keep the scratch directory as the root so the CLI does not report
+    -- the enclosing project on the guest output stream.
     corecdecl = (
-        "d=$(mktemp -d '%s/cdecl.XXXXXX') && cd \"$d\" && NUPP_VM_AUTO_REBUILD=0 '%s/bin/nupp' run "
+        "d=$(mktemp -d '%s/cdecl.XXXXXX') && cd \"$d\" && NUPP_VM_AUTO_REBUILD=0 '%s/bin/nupp' run --root . "
         .. "'%s/tests/core/core-cdecl-record.lua' \"$d/recorded\" > /dev/null "
         .. "&& export CDECL_DIFF=\"$d/recorded\"; "
     ):format(OUT, ROOT, ROOT),
@@ -1774,7 +1776,9 @@ local function prepareSourceLoads()
 
     -- Exercise source compilation through the installed core once, before
     -- both bridge modes check the resulting chunks with their own heaps.
-    write(project .. "/nupp.lua", 'return {include = {"src"}}\n')
+    -- The scratch project under build/core-guests/loadsource-check also
+    -- needs the checkout's declarations for nupp.runtime.luaload.
+    write(project .. "/nupp.lua", 'return {include = {"src", "../../../src"}}\n')
     write(modules .. "/catalogloadsource.nupp", assert(read(TESTS .. "/catalog-load-source.nupp")))
     write(modules .. "/catalogloadhelper.nupp", assert(read(TESTS .. "/catalog-load-helper.nupp")))
     write(
