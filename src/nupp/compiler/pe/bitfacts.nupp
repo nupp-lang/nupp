@@ -72,6 +72,9 @@ export function collect(g: any): Facts?
     local guards: {[integer]: Guard} = {}
     local due: Words = {}
 
+    -- Record each read on the first visit. A definition already seen by
+    -- this read needs no notification. A later write, including a loop
+    -- back edge, schedules the reader as soon as the value changes.
     local function watch(block: integer, value: integer): nil
         if value <= PARAMS then
             return
@@ -83,33 +86,6 @@ export function collect(g: any): Facts?
         end
         if uses[#uses] ~= block then
             uses[#uses + 1] = block
-        end
-    end
-
-    for bi, block in ipairs(g.blocks) do
-        due[bi] = 1
-        for at, op in ipairs(block.op) do
-            local args = block.args[at]
-            if op == "IAnd" or op == "IOr" then
-                watch(bi, args[1])
-                watch(bi, args[2])
-            elseif op == "NativeSelect" then
-                watch(bi, args[2])
-                watch(bi, args[3])
-            elseif op == "NativeWordCast" or op == "NativeAsWord" then
-                watch(bi, args[1])
-            end
-        end
-        local guard = guardOf(block)
-        if guard ~= nil then
-            guards[bi] = guard
-            watch(bi, guard.literal)
-            watch(bi, guard.mask)
-        end
-        for _, edge in ipairs(block.term.edges or {}) do
-            for _, value in ipairs(edge.args) do
-                watch(bi, value)
-            end
         end
     end
 
@@ -135,6 +111,12 @@ export function collect(g: any): Facts?
     end
 
     local function join(value: integer, op: string, x: integer, y: integer): nil
+        if round == 1 then
+            watch(current, x)
+            if y ~= x then
+                watch(current, y)
+            end
+        end
         local xo, xz, yo, yz = ones[x], zeros[x], ones[y], zeros[y]
         if xo ~= nil and xz ~= nil and yo ~= nil and yz ~= nil then
             if op == "IAnd" then
@@ -144,8 +126,6 @@ export function collect(g: any): Facts?
             else
                 set(value, xo & yo, xz & yz)
             end
-        elseif x == 0 and ones[value] == nil then
-            set(value, 0, 0)
         end
     end
 
@@ -168,12 +148,25 @@ export function collect(g: any): Facts?
                 case "IAnd", "IOr" -> join(value, op, args[1], args[2])
                 case "NativeSelect" -> join(value, op, args[2], args[3])
                 case "NativeWordCast", "NativeAsWord" -> join(value, op, args[1], args[1])
-                else -> join(value, op, 0, 0)
+                else -> do
+                    if ones[value] == nil then
+                        set(value, 0, 0)
+                    end
+                    yield nil
+                end
             end
         end
 
         local subject, holds, setBits, clearBits = 0, 0, 0, 0
         local branch = guards[current]
+        if round == 1 then
+            branch = guardOf(block)
+            if branch ~= nil then
+                guards[current] = branch
+                watch(current, branch.literal)
+                watch(current, branch.mask)
+            end
+        end
         if branch ~= nil then
             local literal = exactBits(ones, zeros, branch.literal)
             if literal ~= nil then
@@ -187,6 +180,9 @@ export function collect(g: any): Facts?
         for ei, edge in ipairs(block.term.edges or {}) do
             for i, param in ipairs(g.blocks[edge.target].params) do
                 local sent = edge.args[i]
+                if round == 1 then
+                    watch(current, sent)
+                end
                 local one, zero = ones[sent], zeros[sent]
                 if one ~= nil and zero ~= nil then
                     if ei == holds and sent == subject then
@@ -205,7 +201,7 @@ export function collect(g: any): Facts?
     while round < ROUND_LIMIT do
         round, changed = round + 1, false
         for bi, block in ipairs(g.blocks) do
-            if due[bi] == round then
+            if round == 1 or due[bi] == round then
                 due[bi] = nil
                 current = bi
                 propagate(block)
