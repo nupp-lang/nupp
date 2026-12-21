@@ -36,3 +36,30 @@ STATUS=in_progress check linux=false macos=true
 MODE=api-failure check linux=false macos=false
 LINUX=false check macos=true
 USE_MINI=true AGE=15 check linux=true macos=true
+
+# The request job has actions:write and must not check out a PR to get
+# its polling code. Exercise the inline loop with a simulated clock.
+request="$(dirname "$0")/../workflows/request-mini-compiler.yml"
+poll=$(sed -n '/# Dispatch can return/,/^          done$/p' "$request")
+[[ $poll == *'gh api'* && $poll == *'done' ]]
+wait_for_relay() (
+  api=actions relay=123
+  states=("$@")
+  index=0
+  SECONDS=0
+  gh() {
+    [[ $1 == api && $2 == actions/runs/123 ]] || exit 1
+    echo "${states[index]}"
+  }
+  sleep() {
+    index=$((index+1))
+    if (( index >= ${#states[@]} )); then exit 9; fi
+    SECONDS=$((SECONDS+60))
+  }
+  eval "$poll"
+)
+wait_for_relay queued in_progress in_progress success
+wait_for_relay requested success
+status=0
+message=$(wait_for_relay queued pending queued 2>&1) || status=$?
+[[ $status == 1 && $message == *'hosted compiler'* ]]

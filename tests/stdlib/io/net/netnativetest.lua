@@ -76,6 +76,46 @@ function M.aHalfCloseIsTheEndInOneDirectionOnly()
     listener:close()
 end
 
+-- base-passes: ports the pending read check to the existing native socket provider.
+function M.aQuietStreamParksUntilItsPeerWrites()
+    local listener, client, served = pair()
+    local suspensionHost = require("coroutine.host")
+    local wrote = false
+    local installation = suspensionHost.install({
+        canpark = function()
+            return true
+        end,
+        shutdown = function()
+        end,
+        park = function(_, waiting, cancel)
+            local started = os.clock()
+            if not wrote then
+                assert(not waiting:ready(), "the read is pending before the peer writes")
+                wrote = true
+                assert(client:write("ping"))
+            end
+            while not waiting:ready() do
+                suspensionHost.poll()
+                if os.clock() - started > 5 then
+                    cancel()
+                    error("the loopback read did not become ready", 0)
+                end
+            end
+        end,
+    })
+    local ok, data = pcall(function()
+        return assert(served:read(4))
+    end)
+    installation:close()
+    served:close()
+    client:close()
+    listener:close()
+
+    assert(ok, data)
+    assert(wrote, "the peer wrote from inside the park")
+    testAssert.eq(data, "ping")
+end
+
 function M.aLargeValueCrossesInPieces()
     -- Larger than the send bound and larger than one read, so both the write
     -- loop and the read loop have to come back for the rest.

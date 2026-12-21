@@ -64,6 +64,36 @@ esac
   return {directory, write, env, args, run, success};
 }
 
+test('Linux ARM64 selects Clang for zstd without changing other libraries or explicit compilers', t => {
+  const f = fixture(t);
+  for (const name of ['lib/header', 'build/cmake/CMakeLists.txt', 'build/VS2010/libzstd-dll/libzstd-dll.rc', 'LICENSE']) {
+    f.write('source/zstd-fixture/' + name, 'test notice\n');
+  }
+  const archive = 'archives/zstd-fixture.tar.gz';
+  const packed = spawnSync('tar', ['-czf', archive, '-C', 'source', 'zstd-fixture'], {cwd: f.directory, encoding: 'utf8'});
+  assert.equal(packed.status, 0, packed.stderr);
+  fs.appendFileSync(path.join(f.directory, 'scripts/toolchain.pins'),
+    `ZSTD_VERSION=fixture\nZSTD_SHA256=${digest(path.join(f.directory, archive))}\nZSTD_URL=https://invalid.example/zstd.tar.gz\n`);
+  f.write('scripts/c-libraries/zstd.sh', fs.readFileSync(path.join(root, 'scripts/c-libraries/zstd.sh')));
+  f.write('notices/zstd-LICENSE.txt', 'test notice\n');
+  f.write('tools/uname', '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo aarch64 ;; esac\n', 0o755);
+  f.write('tools/clang', '#!/bin/sh\necho clang-1\n', 0o755);
+  const arm = {NUPP_NATIVE_TARGET: 'aarch64-unknown-linux-gnu', NUPP_CC: ''};
+  f.args.push('zstd');
+  const both = f.run(arm);
+  assert.equal(both.status, 0, both.stderr);
+  const commands = fs.readFileSync(f.env.TEST_BUILD_CALLS, 'utf8').split('\n').filter(line => line.startsWith('-S '));
+  assert.equal(commands.length, 2);
+  assert.match(commands[0], /-DCMAKE_C_COMPILER=cc /);
+  assert.match(commands[1], /-DCMAKE_C_COMPILER=clang /);
+  f.args.splice(1, 1);
+  const prefix = f.success(f.run(arm));
+  assert.equal(prefix, nativePath(both.stdout.trim().split('\n').pop()));
+  assert.notEqual(f.success(f.run({...arm, NUPP_CC: 'cc'})), prefix);
+  f.write('tools/clang', '#!/bin/sh\necho clang-2\n', 0o755);
+  assert.notEqual(f.success(f.run(arm)), prefix);
+});
+
 test('verified cold and offline warm reuse performs no build', t => {
   const f = fixture(t), prefix = f.success(f.run());
   const calls = fs.readFileSync(f.env.TEST_BUILD_CALLS, 'utf8');

@@ -27,3 +27,5 @@ check "$a $b $c $d" "${family}1-a"$'\n'"${family}1-b"$'\n'"${family}1-c" \
   "$marker$a-1-a" "$marker$b-1-b" "$marker$c-1-c" "$marker$d-1-d"
 other=nupp-corecli-at-v1-nupp-corecli-v3-Windows-X64-pin-x86_64-pc-windows-msvc-win22-
 check "$a" '' "$other$a-1-x"
+
+bash "$(dirname "$0")/test-archive-core-cli.sh"

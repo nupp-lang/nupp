@@ -77,6 +77,10 @@
           "guarantees": ["a selected correctness job cannot pass by being skipped or absent"]
         },
         {
+          "name": "Check the local validation driver",
+          "guarantees": ["changes to the local coordinator exercise its selection and failure handling"]
+        },
+        {
           "name": "Validate the workflow against the classifier",
           "guarantees": ["the classifier, this map and the workflow name the same jobs"]
         },
@@ -202,6 +206,16 @@
         {
           "name": "Run the compiler's author checks",
           "guarantees": ["the repetition a change adds is listed for its review"]
+        }
+      ]
+    },
+    "build-linux-x64": {
+      "platforms": ["linux"],
+      "selectedBy": "linux-integration",
+      "steps": [
+        {
+          "name": "Build the compiler",
+          "guarantees": ["the Linux x64 backend checks share one compiler built from these sources"]
         }
       ]
     },

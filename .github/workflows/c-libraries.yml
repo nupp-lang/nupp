@@ -46,8 +46,10 @@ permissions:
 env:
   # Every other ref restores core-dev's entries and saves none of its own.
   SAVE_CACHE: ${{ github.ref == 'refs/heads/core-dev' }}
+# A draft push can arrive after ready_for_review for the same ref.
+# Keep its skipped run from canceling the checks that just started.
 concurrency:
-  group: c-libraries-${{ github.ref }}
+  group: ${{ github.event.pull_request.draft && 'draft-' || '' }}c-libraries-${{ github.ref }}
   # A cancelled core-dev run saves nothing, so a busy day left core-dev with
   # no entry at all. Its next run waits instead.
   cancel-in-progress: ${{ github.ref != 'refs/heads/core-dev' }}
