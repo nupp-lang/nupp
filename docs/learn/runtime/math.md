@@ -5,8 +5,9 @@ two-dimensional vector operations.
 
 ```nupp
 assert(math.lerp(10, 20, 0.25) == 12.5)
-local turn = math.dtangle(math.rad(350), math.rad(10))
-assert(math.abs(math.deg(turn) - 20) < 0.000001)
+local degree = math.pi / 180
+local turn = math.dtangle(350 * degree, 10 * degree)
+assert(math.abs(turn / degree - 20) < 0.000001)
 ```
 
 ## Scalar operations

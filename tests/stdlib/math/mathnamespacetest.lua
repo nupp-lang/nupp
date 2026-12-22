@@ -21,6 +21,21 @@ local function compile(source)
     end
 end
 
+function M.unsupportedMathMembersAreRejectedAsCallsAndValues()
+    local names = {"cosh", "deg", "frexp", "ldexp", "modf", "rad", "sinh", "tanh"}
+    for _, name in ipairs(names) do
+        local field = "math." .. name
+        local args = name == "ldexp" and "(0.5, 2)" or "(0.5)"
+        for _, source in ipairs({"return " .. field .. args, "return " .. field}) do
+            local parsed = parser.parse(source, "math-namespace.nupp")
+            test.eq(#parsed.errors, 0)
+            local diagnostics = check.check(parsed, "math-namespace.nupp", env)
+            test.eq(#diagnostics, 1, source)
+            test.eq(diagnostics[1].code, "NUPP2004", source)
+        end
+    end
+end
+
 function M.finalMathCallsKeepTheExistingNumericContracts()
     local parsed, code = compile(
         [[
@@ -68,12 +83,27 @@ local function libraryForm(form, aot)
             :gsub("CALLED", table.concat(passed, ", "))
             :gsub("PLAIN", (table.concat(passed, ", "):gsub("same%((a%d)%)", "%1")))
         local source = "local function same(x: number): number\n    return x\nend\n"
-            .. "local alias = math." .. case.name .. "\n"
-            .. (aot and "@aot\n" or "")
-            .. "local function probe(" .. table.concat(params, ", ") .. "): number\n"
-            .. "    return " .. expression .. "\n"
+            .. "local alias = math."
+            .. case.name
+            .. "\n"
+            .. (
+                aot and "@aot\n" or ""
+            ) .. "local function probe(" .. table.concat(
+                params,
+                ", "
+            )
+            .. "): number\n"
+            .. "    return "
+            .. expression
+            .. "\n"
             .. "end\n"
-            .. "return probe(" .. case.args .. "), math." .. case.name .. "(" .. case.args .. ")\n"
+            .. "return probe("
+            .. case.args
+            .. "), math."
+            .. case.name
+            .. "("
+            .. case.args
+            .. ")\n"
         local _, code = compile(source)
         local got, want = code()
         test.eq(got, want, form .. " for math." .. case.name .. (aot and " in @aot" or ""))

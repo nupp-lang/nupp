@@ -1062,13 +1062,6 @@ local math: {
     --- @return the remainder
     fmod: @nosuspend function(x: number, y: number): number,
 
-    --- Splits `x` into its integral and fractional parts, both keeping the sign of `x`.
-    ---
-    --- @param x the number to split
-    --- @return the integral part
-    --- @return the fractional part
-    modf: @nosuspend function(x: number): (number, float),
-
     --- Returns the sine of `x`, which is in radians.
     ---
     --- @param x the angle in radians
@@ -1113,36 +1106,6 @@ local math: {
     --- @return the angle in radians
     atan2: @nosuspend function(y: number, x: number): float,
 
-    --- Returns the hyperbolic sine of `x`.
-    ---
-    --- @param x the argument
-    --- @return the hyperbolic sine
-    sinh: @nosuspend function(x: number): float,
-
-    --- Returns the hyperbolic cosine of `x`.
-    ---
-    --- @param x the argument
-    --- @return the hyperbolic cosine
-    cosh: @nosuspend function(x: number): float,
-
-    --- Returns the hyperbolic tangent of `x`.
-    ---
-    --- @param x the argument
-    --- @return the hyperbolic tangent
-    tanh: @nosuspend function(x: number): float,
-
-    --- Converts the angle `r` from radians to degrees.
-    ---
-    --- @param r the angle in radians
-    --- @return the angle in degrees
-    deg: @nosuspend function(r: number): float,
-
-    --- Converts the angle `d` from degrees to radians.
-    ---
-    --- @param d the angle in degrees
-    --- @return the angle in radians
-    rad: @nosuspend function(d: number): float,
-
     --- Returns the smallest of its arguments. Comparing integers gives an integer back,
     --- so a bound taken this way stays usable as an index.
     ---
@@ -1174,21 +1137,6 @@ local math: {
     ---
     --- @param seed the seed to start from
     randomseed: @nosuspend function(seed: number),
-
-    --- Splits `x` into a fraction in [0.5,1) and an exponent, such that `x` equals the
-    --- fraction times 2 raised to the exponent.
-    ---
-    --- @param x the number to split
-    --- @return the fraction
-    --- @return the exponent
-    frexp: @nosuspend function(x: number): (float, integer),
-
-    --- Returns `m` times 2 raised to the power `e`.
-    ---
-    --- @param m the mantissa
-    --- @param e the exponent
-    --- @return the result
-    ldexp: @nosuspend function(m: number, e: number): float,
 
     --- The ratio of a circle's circumference to its diameter.
     pi: float,

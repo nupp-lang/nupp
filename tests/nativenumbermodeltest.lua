@@ -147,8 +147,8 @@ local whole: number = math.floor(7)
 local above: number = math.ceil(7)
 local absolute: number = math.abs(-2147483648 as int32)
 local real: number = math.abs(-1.5)
-local part: number, fraction: float = math.modf(1.5)
-local mantissa: float, exponent: integer = math.frexp(1.5)
+local remainder: number = math.fmod(1.5, 1)
+local root: float = math.sqrt(1.5)
 local randomReal: float = math.random()
 local randomWhole: integer = math.random(10)
 local randomRange: integer = math.random(-10, 10)
@@ -156,7 +156,7 @@ local narrowed = math.tointeger(rounded(1.5))
 if narrowed ~= nil then
     local index: integer = narrowed
 end
-return whole, above, absolute, real, part, fraction, mantissa, exponent,
+return whole, above, absolute, real, remainder, root,
        randomReal, randomWhole, randomRange, ceiling(1.5)
 ]]
     )

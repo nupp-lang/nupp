@@ -23,10 +23,6 @@ is a namespace whose three children have their own entries.
 - **Change** the public contract as described below.
 - **Retire** the public name after migrating callers. Omit it immediately
   if it exists only as an unused declaration.
-- **Verify** marks a declaration without a clear implementation on both
-  call paths. Require a Nupp caller or documented use case, direct and
-  first-class calls and tests for each supported target before keeping it.
-  Otherwise remove it during the math audit.
 
 These are migration decisions. A row does not establish runtime support.
 The checked module owns the signature. Keep this inventory in sync while
@@ -73,7 +69,7 @@ the migration is open, then use the generated reference for the living API.
 At `74a608ea0` the reference model has 60 modules and 2,753 distinct item
 and member paths. Exclude one private namespace backing value and add
 366 public paths from source. The 3,118 resulting names include 1,881
-operations to retain or change, eight to verify, 80 to retire and 1,149
+operations to retain or change, 88 to retire and 1,149
 types, fields and values. Count renamed operations once under the new name.
 The three proposed compiler calls are additional.
 
@@ -576,20 +572,22 @@ the methods on its exported types.
 | `debug.reload` | Keep | `generation`, `poll` | `ReloadPoll` |
 | `debug.reload.ReloadPoll` | Keep |  | `basegeneration`, `diagnostics`, `generation`, `kind`, `patch`, `reason` |
 
-## Pending public decisions
-
-These public declarations need evidence before inclusion in the target API.
-
-| Owner | Decision | Operations | Types, fields and values |
-| --- | --- | --- | --- |
-| `math` | Verify | `cosh`, `deg`, `frexp`, `ldexp`, `modf`, `rad`, `sinh`, `tanh` |  |
-
 ## Migration of retired public names
 
 These names are outside the target API. Use this list to find callers
 of formerly public declarations, including ones that never had a VM
 implementation. Move `math.Xoshiro128` callers to `math.Random` as
 described in [random sequences](../../todo/language/nupp-language-contract.md#random-sequences).
+
+At `abcc55b29` the checker accepted `math.cosh`, `deg`, `frexp`, `ldexp`, `modf`,
+`rad`, `sinh` and `tanh`. None had a direct core call, a function value or
+a portable implementation. The compiler splits positive finite numbers
+privately. Only a checker fixture called `math.frexp` and `math.modf`.
+The compile-time environment copied the missing `math.modf` field.
+For the [angle example](../../../docs/learn/runtime/math.md), multiply
+degrees by `math.pi / 180` and radians by `180 / math.pi`. The remaining
+names had no callers. Require a Nupp use case and tests of both call forms
+on each supported target before adding any of these operations.
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
@@ -605,7 +603,7 @@ described in [random sequences](../../todo/language/nupp-language-contract.md#ra
 | `jit.vmdef` | Retire |  | `bcnames`, `ffnames`, `ircall`, `irfield`, `irfpm`, `irnames`, `traceerr` |
 | `jit.zone` | Retire | `__call`, `flush`, `get` | `Zone` |
 | `jit.zone.Zone` | Retire | `__call`, `flush`, `get` |  |
-| `math` | Retire | `atan2`, `pow` |  |
+| `math` | Retire | `atan2`, `cosh`, `deg`, `frexp`, `ldexp`, `modf`, `pow`, `rad`, `sinh`, `tanh` |  |
 | `package` | Retire | `loadlib` | `config`, `cpath`, `loaded`, `loaders`, `path`, `preload`, `searchers` |
 | `string` | Retire | `dump` |  |
 | `table` | Retire | `maxn` |  |
