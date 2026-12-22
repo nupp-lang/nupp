@@ -2947,6 +2947,20 @@ function M.hostExtensionPagesKeepTheirContractsAndClockLinks()
     os.execute("rm -rf " .. string.format("%q", dir))
 end
 
+function M.mathDocumentsRandomWithoutItsBackingTable()
+    local path = "src/nupp/runtime/standardmath.nupp"
+    local source = readFile(HERE .. "/../" .. path)
+    local module, errors, projections = doc.extract(source, path, "nupp.runtime.standardmath")
+    assert(module, errors and errors[1] and errors[1].msg)
+    assert(#projections == 1 and projections[1].name == "math")
+    local names = {}
+    for _, item in ipairs(projections[1].items) do
+        names[item.path] = true
+    end
+    assert(names["math.Random"], "the math namespace lost its random generator")
+    assert(not names["math.value"], "the host table is private")
+end
+
 function M.standardMathApiHasCompleteDocumentation()
     local source = readFile(HERE .. "/../src/nupp/compiler/decls/prelude.d.nupp")
     local module, errors, extra = doc.extract(
