@@ -1155,6 +1155,10 @@ jobs:
           key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
           restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
 
+      - name: Restore the pinned C libraries for the seed build
+        if: *build-windows-seed
+        uses: ./.github/actions/restore-c-libraries
+
       # A hit only supplies module inputs. The seed validates each piece
       # and still builds the stage from this checkout. Keep the store apart
       # from the pieces produced by the second build.
@@ -1571,55 +1575,9 @@ jobs:
         id: compiler
         uses: ./.github/actions/prepare
 
-      # The pinned C libraries the `Pinned C libraries` workflow builds and
-      # saves on core-dev. The toolchain cache holds only what a compiler
-      # build provisioned, so without these every Windows leg that builds a
-      # bundle built OpenSSL from source first: 685 s in
-      # https://github.com/nupp-lang/nupp/actions/runs/48282354938, inside the
-      # first such case. Each entry is checked against its own inputs before
-      # use, so one built for another toolchain is a miss.
       - name: Restore the pinned C libraries
-        if: runner.os == 'Linux'
-        uses: actions/cache/restore@v4
-        continue-on-error: true
-        with:
-          path: .nupp-c-library-cache
-          key: >-
-            c-libraries-aarch64-unknown-linux-gnu-${{
-            hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/c-libraries/**', 'native/markdown/**',
-            'native/sqlite/**', 'notices/cmark-gfm-LICENSE.txt', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
-          restore-keys: c-libraries-aarch64-unknown-linux-gnu-
-
-      - name: Restore the pinned Windows ARM64 C libraries
-        if: runner.os == 'Windows' && runner.arch == 'ARM64'
-        uses: actions/cache/restore@v4
-        continue-on-error: true
-        with:
-          path: .nupp-c-library-cache
-          key: >-
-            c-libraries-aarch64-pc-windows-gnullvm-${{ hashFiles('scripts/toolchain.pins', 'scripts/native-libraries',
-            'scripts/host-machine', 'scripts/c-libraries/**', 'native/crc/**', 'native/markdown/**', 'native/yaml/**',
-            'native/sqlite/**', 'notices/*LICENSE*', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
-          restore-keys: c-libraries-aarch64-pc-windows-gnullvm-
-
-      - name: Place the pinned C libraries
         if: runner.os != 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          from=.nupp-c-library-cache/c-libraries
-          to=.nupp-cache/toolchain/c-libraries
-          [ -d "$from" ] || exit 0
-          for entry in "$from"/*/*; do
-            case "$entry" in *.lock) continue ;; esac
-            [ -d "$entry" ] || continue
-            target="$to/${entry#"$from"/}"
-            if [ ! -e "$target" ]; then
-              mkdir -p "$(dirname "$target")"
-              cp -R "$entry" "$target"
-              echo "placed ${entry#"$from"/}"
-            fi
-          done
+        uses: ./.github/actions/restore-c-libraries
 
       - name: Restore the suite timing snapshot
         id: suite-timing-snapshot
@@ -1940,19 +1898,22 @@ jobs:
             build/core-guests/jobs*/pool.log
           if-no-files-found: ignore
 
-      # Each shard keeps the module pieces its fixture builds produced. Other
-      # shards can seed a new cache when they ran the same compiler generation.
+      # The trunk's leg cache already carries the common project pieces.
+      # Overlay just this shard's additions to the same compiler generation.
       - name: Restore project module pieces
         id: project-pieces
         if: matrix.kind == 'lane'
         uses: actions/cache/restore@v4
+        continue-on-error: true
         with:
-          path: ~/.cache/nupp/project-pieces
-          key: project-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            project-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-${{ github.sha }}-
-            project-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-
-            project-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-
+          path: .nupp-cache/project-delta
+          key: project-delta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-${{ github.sha }}
+          restore-keys: project-delta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-
+
+      - name: Overlay the shard's project pieces
+        if: matrix.kind == 'lane' && steps.project-pieces.outputs.cache-matched-key != ''
+        shell: bash
+        run: bash .github/scripts/stage-leg-caches.sh --restore-project
 
       # One shard of one lane. `core_pattern` already pipes to systemd-coredump
       # on the Linux image, but the soft limit is zero, so the kernel writes
@@ -2011,7 +1972,8 @@ jobs:
           path: ${{ runner.temp }}/build-report.json
           retention-days: 7
 
-      - name: Save new project module pieces
+      - name: Stage new project module pieces
+        id: stage-project
         continue-on-error: true
         # A failed assertion still leaves complete, content-validated pieces.
         # Only the default branch saves: a queue or task ref's cache is
@@ -2021,9 +1983,15 @@ jobs:
           && steps.project-pieces.outputs.cache-hit != 'true'
           && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
           && (github.event_name == 'push' || github.event_name == 'schedule') }}
+        shell: bash
+        run: bash .github/scripts/stage-leg-caches.sh --project-only
+
+      - name: Save new project module pieces
+        if: ${{ !cancelled() && steps.stage-project.outcome == 'success' && steps.stage-project.outputs.staged == 'true' }}
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
-          path: ~/.cache/nupp/project-pieces
+          path: .nupp-cache/project-delta
           key: ${{ steps.project-pieces.outputs.cache-primary-key }}
 
       # The entries this leg added, for the trunk push of this commit to merge
