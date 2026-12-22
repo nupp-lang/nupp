@@ -328,41 +328,12 @@ local loadstring: function(s: string, name: string?): (any, string?)
 --- @return the load error, when there was one
 local loadfile: function(path: string?, mode: string?, env: table?): (any, string?)
 
---- Sets the environment a function sees as its globals. `f` is the function itself, or
---- a stack level: 1 is the caller, 0 the running thread.
----
---- @param f the function whose globals are being replaced, or a stack level
---- @param env the table to use as that function's globals
---- @return `f`, when it was a function
-local setfenv: function(f: any, env: table): any
-
---- Returns the environment a function sees as its globals, addressed the way `setfenv`
---- addresses one.
----
---- @param f the function to ask about, or a stack level
---- @return that function's globals
-local getfenv: function(f: any?): table
-
 --- Loads and runs the file at `path`, or standard input when it is omitted. Errors from
 --- the chunk propagate to the caller.
 ---
 --- @param path the file to run, or nil for standard input
 --- @return whatever the chunk returns
 local dofile: function(path: string?): any
-
---- Returns the amount of memory in use, in kilobytes. Superseded by
---- `collectgarbage("count")`.
----
---- @return the kilobytes currently allocated
-local gcinfo: function(): integer
-
---- Creates a userdata with a fresh empty metatable, with no metatable, or sharing the
---- metatable of an existing proxy.
----
---- @param mt true for a new metatable, false or nil for none, or a proxy to
----     share a metatable with
---- @return the new userdata
-local newproxy: function(mt: any?): userdata
 
 --- The global environment table, in which `_G._G` is `_G` itself.
 local _G: table
@@ -680,19 +651,6 @@ local string: {
     --- @return the assembled string
     char: @nosuspend function(...: number): string,
 
-    --- Returns a binary representation of a Lua function that has no upvalues, in a
-    --- form `loadstring` accepts.
-    ---
-    --- LuaJIT also accepts a mode string in place of the boolean: `s` discards debug
-    --- information as `true` does, and `d` writes the entries of a template table in
-    --- sorted order rather than in the order its keys hash, which is what makes two
-    --- dumps of a function compare equal across processes.
-    ---
-    --- @param f the function to dump
-    --- @param strip whether to discard debug information, or a LuaJIT mode string
-    --- @return the bytecode string
-    dump: @nosuspend function(f: any, strip: (boolean | string)?): string,
-
     --- Finds the first match of pattern `pat` in `s`, at or after `init`. Any captures
     --- the pattern has follow the two returned indices.
     ---
@@ -892,13 +850,6 @@ const table: {
         [integer]: any
     },
 
-    --- Returns the largest positive numeric key of `t`, or 0 when it has none.
-    --- Deprecated, and unlike `#t` it also sees keys past a hole.
-    ---
-    --- @param t the table to scan
-    --- @return the largest positive numeric key
-    maxn: @nosuspend function(t: table): number,
-
     -- LuaJIT extensions
 
     --- Creates a table preallocated for `narray` array slots and `nhash` hash slots, so
@@ -1048,26 +999,12 @@ local math: {
     --- @return the logarithm
     log: @nosuspend function(x: number, base: number?): float,
 
-    --- Returns `x` raised to the power `y`, the same as `x ^ y`.
-    ---
-    --- @param x the base
-    --- @param y the exponent
-    --- @return the result
-    pow: @nosuspend function(x: number, y: number): float,
-
     --- Returns the remainder of `x / y`, keeping the sign of `x`.
     ---
     --- @param x the dividend
     --- @param y the divisor
     --- @return the remainder
     fmod: @nosuspend function(x: number, y: number): number,
-
-    --- Splits `x` into its integral and fractional parts, both keeping the sign of `x`.
-    ---
-    --- @param x the number to split
-    --- @return the integral part
-    --- @return the fractional part
-    modf: @nosuspend function(x: number): (number, float),
 
     --- Returns the sine of `x`, which is in radians.
     ---
@@ -1099,49 +1036,12 @@ local math: {
     --- @return the angle in radians
     acos: @nosuspend function(x: number): float,
 
-    --- Returns the arc tangent of `x`, in radians.
+    --- Returns the arc tangent in radians.
     ---
-    --- @param x the tangent to invert
-    --- @return the angle in radians
-    atan: @nosuspend function(x: number): float,
-
-    --- Returns the arc tangent of `y / x`, using the sign of both arguments to place
-    --- the result in the right quadrant.
-    ---
-    --- @param y the numerator
-    --- @param x the denominator
-    --- @return the angle in radians
-    atan2: @nosuspend function(y: number, x: number): float,
-
-    --- Returns the hyperbolic sine of `x`.
-    ---
-    --- @param x the argument
-    --- @return the hyperbolic sine
-    sinh: @nosuspend function(x: number): float,
-
-    --- Returns the hyperbolic cosine of `x`.
-    ---
-    --- @param x the argument
-    --- @return the hyperbolic cosine
-    cosh: @nosuspend function(x: number): float,
-
-    --- Returns the hyperbolic tangent of `x`.
-    ---
-    --- @param x the argument
-    --- @return the hyperbolic tangent
-    tanh: @nosuspend function(x: number): float,
-
-    --- Converts the angle `r` from radians to degrees.
-    ---
-    --- @param r the angle in radians
-    --- @return the angle in degrees
-    deg: @nosuspend function(r: number): float,
-
-    --- Converts the angle `d` from degrees to radians.
-    ---
-    --- @param d the angle in degrees
-    --- @return the angle in radians
-    rad: @nosuspend function(d: number): float,
+    --- With one argument, returns the angle whose tangent is `x`. With two,
+    --- uses both signs to place the angle of the vector `(x, y)` in the
+    --- correct quadrant, including when either coordinate is signed zero.
+    atan: (@nosuspend function(x: number): float) & (@nosuspend function(y: number, x: number): float),
 
     --- Returns the smallest of its arguments. Comparing integers gives an integer back,
     --- so a bound taken this way stays usable as an index.
@@ -1174,21 +1074,6 @@ local math: {
     ---
     --- @param seed the seed to start from
     randomseed: @nosuspend function(seed: number),
-
-    --- Splits `x` into a fraction in [0.5,1) and an exponent, such that `x` equals the
-    --- fraction times 2 raised to the exponent.
-    ---
-    --- @param x the number to split
-    --- @return the fraction
-    --- @return the exponent
-    frexp: @nosuspend function(x: number): (float, integer),
-
-    --- Returns `m` times 2 raised to the power `e`.
-    ---
-    --- @param m the mantissa
-    --- @param e the exponent
-    --- @return the result
-    ldexp: @nosuspend function(m: number, e: number): float,
 
     --- The ratio of a circle's circumference to its diameter.
     pi: float,
@@ -1388,13 +1273,8 @@ local package: {
     --- Writing an entry makes that name resolve without a search.
     loaded: {[string]: any},
 
-    --- Opens a shared object and returns the named C entry point, or nil and
-    --- why when it could not be opened.
-    loadlib: function(path: string, symbol: string): (any, string?),
-
-    --- Lua 5.1 and Lua 5.2 names for the module-loader chain.
-    loaders: {function(string): any},
-    searchers: {function(string): any}?
+    --- Module loaders on hosts that provide a loader chain.
+    loaders: {function(string): any}
 }
 
 ----------------------------------------------------------------------------
@@ -1639,194 +1519,6 @@ local coroutine: {
 -- loudly, because the C frame underneath raises.
 
 ----------------------------------------------------------------------------
--- bit
-----------------------------------------------------------------------------
-
---- Nupp provides access to LuaJIT's BitOp library, which every target has.
----
---- ```nupp
----
---- -- No operator spells these, so the module does.
---- print(bit.tohex(bit.bswap(0x11223344))) -- 44332211
---- print(bit.rol(0xFF, 8))                 -- 65280
----
---- -- These have one, so write the operator and let it lower per target.
---- print(0xF0 & 0x3C)                      -- 48
---- ```
-local bit: {
-    --- Normalizes `x` into the signed 32-bit integer range, wrapping around.
-    ---
-    --- @param x the number to normalize
-    --- @return the normalized value
-    tobit: @nosuspend function(x: number): integer,
-
-    --- Returns `x` in hexadecimal, using `n` digits.
-    ---
-    --- @param x the number to convert
-    --- @param n how many digits to print, 8 by default; a negative count
-    ---     prints uppercase digits
-    --- @return the hexadecimal text
-    tohex: @nosuspend function(x: number, n: number?): string,
-
-    --- Returns the bitwise complement of `x`.
-    ---
-    --- @param x the number to complement
-    --- @return the complement
-    bnot: @nosuspend function(x: number): integer,
-
-    --- Returns the bitwise and of `x` and every remaining argument.
-    ---
-    --- @param x the first number to combine
-    --- @param ... the remaining numbers to combine
-    --- @return the combined value
-    band: @nosuspend function(x: number, ...: number): integer,
-
-    --- Returns the bitwise or of `x` and every remaining argument.
-    ---
-    --- @param x the first number to combine
-    --- @param ... the remaining numbers to combine
-    --- @return the combined value
-    bor: @nosuspend function(x: number, ...: number): integer,
-
-    --- Returns the bitwise exclusive or of `x` and every remaining argument.
-    ---
-    --- @param x the first number to combine
-    --- @param ... the remaining numbers to combine
-    --- @return the combined value
-    bxor: @nosuspend function(x: number, ...: number): integer,
-
-    --- Shifts `x` left by `n` bits, filling with zeros.
-    ---
-    --- @param x the number to shift
-    --- @param n how many bits to shift by, taken modulo 32
-    --- @return the shifted value
-    lshift: @nosuspend function(x: number, n: number): integer,
-
-    --- Shifts `x` right by `n` bits without sign extension.
-    ---
-    --- @param x the number to shift
-    --- @param n how many bits to shift by, taken modulo 32
-    --- @return the shifted value
-    rshift: @nosuspend function(x: number, n: number): integer,
-
-    --- Shifts `x` right by `n` bits, copying the sign bit down.
-    ---
-    --- @param x the number to shift
-    --- @param n how many bits to shift by, taken modulo 32
-    --- @return the shifted value
-    arshift: @nosuspend function(x: number, n: number): integer,
-
-    --- Rotates `x` left by `n` bits.
-    ---
-    --- @param x the number to rotate
-    --- @param n how many bits to rotate by, taken modulo 32
-    --- @return the rotated value
-    rol: @nosuspend function(x: number, n: number): integer,
-
-    --- Rotates `x` right by `n` bits.
-    ---
-    --- @param x the number to rotate
-    --- @param n how many bits to rotate by, taken modulo 32
-    --- @return the rotated value
-    ror: @nosuspend function(x: number, n: number): integer,
-
-    --- Swaps the byte order of `x`, converting between endiannesses.
-    ---
-    --- @param x the number to byte-swap
-    --- @return the swapped value
-    bswap: @nosuspend function(x: number): integer
-}
-
---- Control and introspection for the JIT compiler itself.
-
-----------------------------------------------------------------------------
--- jit
-----------------------------------------------------------------------------
-
-local jit: {
-    --- The LuaJIT version string, such as "LuaJIT 2.1.0".
-    version: string,
-
-    --- The LuaJIT version as a number, where 2.1.0 reads as 20100.
-    version_num: number,
-
-    --- The operating system, such as "Linux", "OSX" or "Windows".
-    os: string,
-
-    --- The target architecture, such as "x64" or "arm64".
-    arch: string,
-
-    --- Reports whether the compiler is enabled.
-    ---
-    --- @return whether compilation is currently on
-    --- @return the optimization flags in force, one per result
-    status: function(): (boolean, any),
-
-    --- Turns compilation on for `f`, or for the whole VM when it is omitted.
-    ---
-    --- @param f the function to enable, or nil for the whole VM
-    --- @param recursive whether to apply the change to nested functions too
-    on: function(f: any?, recursive: boolean?),
-
-    --- Turns compilation off for `f`, or for the whole VM when it is omitted, leaving
-    --- already compiled code in place.
-    ---
-    --- @param f the function to disable, or nil for the whole VM
-    --- @param recursive whether to apply the change to nested functions too
-    off: function(f: any?, recursive: boolean?),
-
-    --- Flushes compiled code, for `f` or for the whole cache when it is omitted, so the
-    --- affected code is traced again from scratch. A trace number flushes that one
-    --- trace.
-    ---
-    --- @param f the function to flush, a trace number, or nil for the whole
-    ---     cache
-    --- @param recursive whether to flush nested functions too
-    flush: function(f: any?, recursive: boolean?),
-
-    --- Adds or removes a handler for a compiler event, so a program can watch the JIT
-    --- as it works. Omitting `event` removes the handler.
-    ---
-    --- The handler's own signature is decided by the event, which is why this one is
-    --- variadic:
-    ---
-    --- * `"bc"`: `(func)`, once per function the VM records bytecode for. * `"trace"`:
-    --- `(what, tr, func, pc, otr, oex)`, where `what` is
-    ---     `"start"`, `"stop"`, `"abort"`, `"flush"` or `"free"`. On
-    ---     `"abort"`, `otr` is an error code to look up in
-    ---     `require("jit.vmdef").traceerr` and `oex` is its argument; on
-    ---     `"start"` for a side trace they are the parent trace and its exit.
-    --- * `"record"`: `(tr, func, pc, depth)`, per bytecode recorded. * `"texit"`:
-    --- `(tr, ex, ngpr, nfpr)`, per trace exit.
-    ---
-    --- A handler runs inside the compiler, so it must not allocate heavily, raise, or
-    --- re-enter the VM in ways that would trigger further compilation. Dropping the
-    --- last reference to a handler does not detach it: hold onto it and pass it back
-    --- with no `event` to remove it.
-    ---
-    --- @param callback the handler to add, or the one to remove
-    --- @param event which event to attach to, or nil to detach
-    attach: function(callback: function(...: any), event: string?),
-
-    --- The optimization submodule. `jit.opt.start` takes flags such as `"hotloop=10"`
-    --- or `"-fold"`, each as its own argument.
-    opt: {start: function(...: any)},
-
-    --- Reports how the VM was built for a security-relevant parameter, such as `"prng"`
-    --- or `"strhash"`.
-    ---
-    --- @param param the parameter to report on
-    --- @return the setting in force
-    security: function(param: string): any
-}
-
--- `jit.util` is deliberately absent: LuaJIT registers it under package.loaded only, so
--- `jit.util` is nil at runtime and reaching through it is a nil index rather than
--- introspection. It is declared as the bundled `jit.util` module instead, alongside
--- `jit.profile`, `jit.zone` and `jit.vmdef`, which are require()-only for the same
--- reason.
-
-----------------------------------------------------------------------------
 -- debug
 ----------------------------------------------------------------------------
 
@@ -1875,9 +1567,7 @@ record debug.reload
     poll: function(): ReloadPoll
 end
 
---- The debug interface: stack inspection, hooks, locals and upvalues. Using it costs
---- performance and voids assumptions the compiler would rather make.
-
+--- Source information, stack traces and cooperative reload.
 local debug: {
     --- Cooperatively reloads compatible source changes in watch mode.
     ---
@@ -1897,76 +1587,7 @@ local debug: {
     --- @param msg the message to prepend, returned as-is when not a string
     --- @param level the stack level to start at, 1 by default
     --- @return the traceback text
-    traceback: function(msg: any?, level: number?): string,
-
-    --- Installs a debug hook: a function, a mask built from "c", "r" and "l", and an
-    --- optional instruction count.
-    ---
-    --- @param ... the hook function, its mask, and the count
-    sethook: function(...: any),
-
-    --- Returns the hook currently installed.
-    ---
-    --- @return the hook function, its mask and its count
-    gethook: function(): any,
-
-    --- Reads local variable `idx` of the function at a stack level.
-    ---
-    --- @param level the stack level, or a function to inspect
-    --- @param idx the 1-based index of the local
-    --- @return the variable's name, or nil past the last one
-    --- @return its current value
-    getlocal: function(level: any, idx: number): (string?, any),
-
-    --- Assigns `v` to local variable `idx` at a stack level.
-    ---
-    --- @param level the stack level to write into
-    --- @param idx the 1-based index of the local
-    --- @param v the value to store
-    --- @return the variable's name, or nil past the last one
-    setlocal: function(level: any, idx: number, v: any): string?,
-
-    --- Reads upvalue `idx` of the function `f`.
-    ---
-    --- @param f the function to inspect
-    --- @param idx the 1-based index of the upvalue
-    --- @return the upvalue's name, or nil past the last one
-    --- @return its current value
-    getupvalue: function(f: any, idx: number): (string?, any),
-
-    --- Assigns `v` to upvalue `idx` of the function `f`.
-    ---
-    --- @param f the function to modify
-    --- @param idx the 1-based index of the upvalue
-    --- @param v the value to store
-    --- @return the upvalue's name, or nil past the last one
-    setupvalue: function(f: any, idx: number, v: any): string?,
-
-    --- Makes a function's upvalue refer to the same lexical cell as another's.
-    ---
-    --- @param f the function whose upvalue is replaced
-    --- @param idx its 1-based upvalue index
-    --- @param source the function providing the cell
-    --- @param sourceidx its 1-based upvalue index
-    upvaluejoin: function(f: any, idx: number, source: any, sourceidx: number),
-
-    --- Returns the metatable of `v`, ignoring any `__metatable` field.
-    ---
-    --- @param v the value to inspect
-    --- @return the metatable, or nil when there is none
-    getmetatable: function(v: any): table?,
-
-    --- Sets `v`'s metatable, ignoring any `__metatable` field.
-    ---
-    --- @param v the value to change
-    --- @param mt the new metatable, or nil to remove the current one
-    --- @return `v`
-    setmetatable: function(v: any, mt: table?): any,
-
-    --- Returns the registry, the table where C code anchors its references.
-    ---
-    --- @return the registry table
-    getregistry: function(): table
+    traceback: function(msg: any?, level: number?): string
 }
 
 --- Joins its messages and routes a warning through the shared log sink.

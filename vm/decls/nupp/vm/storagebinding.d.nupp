@@ -1,3 +1,0 @@
-const {type CstorageProvider} = require("nupp.runtime.contracts")
-
-return CstorageProvider

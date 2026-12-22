@@ -12,8 +12,8 @@ Native AOT implementation of the `data.json` API 2 contract.
 Eager, projected, and serde decoders use generated native parser entries. The
 remaining JSON surface is implemented here: markers, encoding, verified
 fragments, buffered writing, and schema preparation. This module requires the
-packaged native parser artifacts, native bit operations, and the shared buffer
-facade; portable payloads must select a compatible codec instead.
+packaged native parser artifacts and the shared buffer facade. Portable
+payloads must select a compatible codec instead.
 
 Marker objects and schema state belong to this provider instance. `asarray` and
 `asobject` preserve table identity and ownership. Malformed input raises a
@@ -30,7 +30,6 @@ local eagerDecoder = require("nupp.codec.json.internal.decoder.eager")
 local pullDecoder = require("nupp.codec.json.internal.decode")
 local serdeDecoder = require("nupp.codec.json.internal.decoder.serde")
 local newBuffer = require("nupp.io.internal.bytes").newBuffer
-local bit = require("bit")
 local contracts = require("serde.json.internal.contracts")
 
 local json = {}
@@ -393,16 +392,12 @@ local function word32(value: number): string
     return string.char(a, b, c, value % 256)
 end
 
+-- FNV-1a over the key bytes, modulo 2^32.
 local function keyHash(value: string): number
-    local hash = -2128831035
+    local hash = math.i32.wrap(0x811c9dc5)
     for index = 1, #value do
-        hash = bit.bxor(hash, value:byte(index))
-        hash = bit.tobit(
-            hash + bit.lshift(
-                hash,
-                1
-            ) + bit.lshift(hash, 4) + bit.lshift(hash, 7) + bit.lshift(hash, 8) + bit.lshift(hash, 24)
-        )
+        local byte = math.i32.wrap(value:byte(index))
+        hash = math.i32.mul(math.i32.xorbits(hash, byte), 0x01000193)
     end
 
     return hash

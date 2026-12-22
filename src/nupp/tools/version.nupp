@@ -25,9 +25,8 @@ export function line(): string
     return "nupp " .. VERSION
 end
 
---- The LuaJIT interpreter underneath. Only `--json` reports it, being the part
---- of "which nupp is this" that a person answering a bug report wants and a
---- packager does not.
+--- The host runtime reported in JSON bug reports.
 export function runtime(): string
-    return jit and tostring(jit.version) or _VERSION
+    local host: any = rawget(_G, "jit")
+    return host and tostring(host.version) or _VERSION
 end

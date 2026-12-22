@@ -205,6 +205,7 @@ function reuse.input(
             settings[name] = value
         end
     end
+    local host: any = rawget(_G, "jit")
     local parts = {
         state.compilerHash or "",
         state.moduleCompilerHash or "",
@@ -213,8 +214,8 @@ function reuse.input(
         stable(state.generators),
         buildLibraries.input(config._nativeLibraryBindings or {}, state.nativeLibraries or {}, digest, portable),
         environment,
-        tostring(jit and jit.os),
-        tostring(jit and jit.arch)
+        tostring(host and host.os),
+        tostring(host and host.arch)
     }
     local seen: {[string]: boolean} = {}
     local output = fs.absolute(fs.join(root, outDir))

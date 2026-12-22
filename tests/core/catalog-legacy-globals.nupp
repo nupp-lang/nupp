@@ -1,11 +1,11 @@
 module nupp.core.cataloglegacyglobals
 
--- LuaJIT's globals as values: `unpack` is `table.unpack`, and `jit` and
--- `setfenv`, which the core does not have, read nil, as on a Lua without them.
+-- The global unpack alias still expands a sequence. Legacy host
+-- capabilities are absent from the core, even through dynamic lookup.
 local unpackAny = unpack as function(table, integer?, integer?): ...any
 local a, b, c = unpackAny({1, 2, 3})
-local platform = tostring(jit and jit.os)
-local environment = setfenv as any
+local platform = tostring(rawget(_G, "jit"))
+local environment = rawget(_G, "setfenv")
 
 export const result = (
     a as integer

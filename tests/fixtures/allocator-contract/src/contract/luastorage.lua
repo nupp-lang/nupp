@@ -14,14 +14,13 @@ local function close(self)
     self.data = nil
 end
 
-local function allocate(self, bytes, alignment)
-    assert(alignment == 1)
+local function allocate(self, bytes)
     local data = array.scalar(array.uint8, bytes)
     self.counters.allocated = self.counters.allocated + 1
 
     return {
         size = bytes,
-        alignment = alignment,
+        alignment = 1,
         data = data,
         counters = self.counters,
         read = read,

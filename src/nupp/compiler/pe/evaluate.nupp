@@ -2420,7 +2420,7 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     -- arguments, as Lua reads it, so the requires it makes come in the order of
     -- their checked sites.
     local library = node.runtimeLoader ~= nil or graph.coreLibraryCall(node) ~= nil or node.ownershipIntrinsic ~= nil
-    -- A member of another module the catalog declares (`random.Xoshiro128`) is
+    -- A member of another module the catalog declares (`random.Random`) is
     -- the profile's to compose with.
     local declared = ev.p.callByNode and ev.p.callByNode[node]
     if e.callee.kind == "member"

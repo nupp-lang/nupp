@@ -1,3 +1,0 @@
-const {type EntropyProvider as Provider} = require("nupp.runtime.contracts")
-
-return Provider

@@ -1,10 +1,10 @@
 @!internal
 
 --[[Independent random sequences live beside the host math functions.
-Each Xoshiro128 owns its seed and state; math.random keeps the original host function.
+Each `math.Random` has its own state. `math.random` uses the default sequence.
 
 ```nupp
-local dice = math.Xoshiro128(42)
+local dice = math.Random(42)
 print(dice:integer(20))
 ```
 ]]
@@ -14,11 +14,13 @@ module nupp.runtime.standardmath
 
 local implementation = require("math.internal.random")
 
---- An independent deterministic xoshiro128** sequence.
-export type Xoshiro128 = implementation.Xoshiro128
+--- Generates an independent deterministic sequence.
+export type Random = implementation.Random
 
-export const Xoshiro128 = implementation.Xoshiro128
+export const Random = implementation.Random
 
 local host = rawget(_G, "math") as table
-rawset(host, "Xoshiro128", Xoshiro128)
+rawset(host, "Random", Random)
+
+--- @internal
 export const value: table = host
