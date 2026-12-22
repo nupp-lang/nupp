@@ -218,6 +218,7 @@ runs:
         env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true'
         && steps.keys.outputs.mode != 'cold' && steps.corecli.outputs.cache-hit != 'true'
         && env.NUPP_CORE_SECOND_STAGE != '0' && github.event_name == 'merge_group'
+        && inputs.windows-arm64-current == ''
       shell: bash
       continue-on-error: true
       env:
@@ -329,6 +330,7 @@ runs:
       env:
         NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
         EXPECTED: ${{ inputs.windows-arm64-current }}
+        CORE_INPUTS: ${{ steps.keys.outputs.inputs }}
         CORE_PINS: ${{ hashFiles('scripts/toolchain.pins') }}
       run: |
         handoff="$(cygpath -u "$RUNNER_TEMP")/windows-arm64"

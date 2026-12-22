@@ -90,3 +90,25 @@ run
 if bash "$driver" handoff "$CORE_PINS"; then exit 1; fi
 ImageVersion=456 bash "$driver" handoff "$gen"
 [[ $(cat .nupp/core-cli/current) == "$gen" ]] || exit 1
+
+# Only an exact queue candidate with both verified PR artifacts can
+# supply a stage-0 receipt. A trunk probe may never accept that receipt.
+echo old > .nupp/core-cli/current
+export CORE_INPUTS="$gen" WINDOWS_STAGE_KEY="nupp-windows-arm64-stage-one-v1-$CORE_PINS"
+export GITHUB_EVENT_NAME=merge_group
+echo "$family$ImageVersion-$CORE_INPUTS-stage-0" > compiler-key
+miss unverified_pr
+node() {
+    [[ $1 == .github/scripts/restore-pr-compiler.mjs && $2 == "nupp-compiler-v1-$family" ]]
+    [[ $4 == "$(cat compiler-key)" && $5 == "$WINDOWS_STAGE_KEY" ]]
+    mkdir "$3"
+    cp compiler-key core-cli.tar "$3/"
+}
+export -f node
+GH_TOKEN=probe bash "$driver" verified "" pr
+[[ $(cat output) == "generation=$gen" && $(cat .nupp/core-cli/current) == old ]]
+if GITHUB_EVENT_NAME=push bash "$driver" verified "$gen"; then exit 1; fi
+if CORE_INPUTS=$CORE_PINS bash "$driver" verified "$gen"; then exit 1; fi
+if bash "$driver" verified "$CORE_PINS"; then exit 1; fi
+ImageVersion=456 bash "$driver" verified "$gen"
+[[ $(cat .nupp/core-cli/current) == "$gen" ]]

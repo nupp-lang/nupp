@@ -1023,9 +1023,24 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           TRUNK_COMMITS: ${{ needs.classify.outputs.trunk-commits }}
           CORE_PINS: ${{ hashFiles('scripts/toolchain.pins') }}
+          CORE_INPUTS: >-
+            ${{ hashFiles('src/**', 'templates/**', 'native/**', 'vm/**', 'runtime/**', 'scripts/**', 'bin/**',
+            'nupp.lua', 'notices/**', 'tests/run.lua') }}
+          WINDOWS_STAGE_KEY: &windows-stage-key >-
+            nupp-windows-arm64-stage-one-v1-${{ hashFiles('src/**', 'templates/**', 'native/**',
+            'vm/**', 'runtime/**', 'scripts/**', 'bin/**', 'nupp.lua', 'notices/**', 'tests/run.lua',
+            '.github/scripts/build-windows-arm64-compiler.sh', '.github/scripts/with-windows-arm64-rust-tripwires.sh',
+            '.github/actions/windows-arm64-tools/action.yml') }}
         run: |
-          if ! bash .github/scripts/windows-current-compiler.sh "$(cygpath -u "$RUNNER_TEMP")/current"; then
-            echo "No verified compiler from trunk. Use the pinned seed."
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          if bash .github/scripts/windows-current-compiler.sh "$temp/current"; then
+            exit 0
+          fi
+          if [[ $GITHUB_EVENT_NAME == merge_group ]] &&
+             bash .github/scripts/windows-current-compiler.sh "$temp/pr-current" "" pr; then
+            echo "pr=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No verified Windows compiler. Use the pinned seed."
           fi
 
       - name: Hand off the verified Windows ARM64 compiler
@@ -1033,7 +1048,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-arm64-current
-          path: ${{ runner.temp }}/current
+          path: ${{ runner.temp }}/${{ steps.current.outputs.pr == 'true' && 'pr-current' || 'current' }}
           retention-days: 2
           if-no-files-found: error
 
@@ -1042,11 +1057,7 @@ jobs:
         id: stage-one-key
         shell: bash
         env:
-          KEY: >-
-            nupp-windows-arm64-stage-one-v1-${{ hashFiles('src/**', 'templates/**', 'native/**',
-            'vm/**', 'runtime/**', 'scripts/**', 'bin/**', 'nupp.lua', 'notices/**', 'tests/run.lua',
-            '.github/scripts/build-windows-arm64-compiler.sh', '.github/scripts/with-windows-arm64-rust-tripwires.sh',
-            '.github/actions/windows-arm64-tools/action.yml') }}
+          KEY: *windows-stage-key
         run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
       # Most trunk pushes recover a verified stage from the queue. If the

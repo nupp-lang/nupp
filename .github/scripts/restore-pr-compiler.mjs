@@ -99,33 +99,51 @@ async function download(repo, artifact, path, limit) {
     }
 }
 
-async function restoreArtifact(fetch, repo, artifact, destination, receipt, suffix, downloadLimit, tarLimit) {
+function findArtifact(request, repo, run, name, limit) {
+    const result = request(`${repo}/actions/runs/${run}/artifacts`, '-f', `name=${name}`);
+    const artifact = result.artifacts.find(item => item.name === name && item.expired === false);
+    if (!artifact) return;
+    if (!Number.isSafeInteger(artifact.id) || artifact.id <= 0 || !Number.isSafeInteger(artifact.size_in_bytes)
+        || artifact.size_in_bytes <= 0 || artifact.size_in_bytes > limit) {
+        throw new HandoffUnavailable('compiler artifact metadata exceeds the download limit or is invalid');
+    }
+    return artifact;
+}
+
+async function unpack(workspace, kind, artifact, receipt, { fetch, repo, downloadLimit, tarLimit }) {
+    const seed = kind === 'windows-stage';
+    const transport = join(workspace, kind + '.zip');
+    const extracted = join(workspace, kind);
+    await fetch(repo, artifact, transport, downloadLimit);
+    const zipBytes = statSync(transport).size;
+    if (zipBytes <= 0 || zipBytes > downloadLimit) {
+        throw new HandoffUnavailable('compiler archive exceeds its size limit');
+    }
+    try {
+        execFileSync('bash', ['.github/scripts/extract-mini-compiler.sh', transport, extracted, '1024', String(tarLimit), kind], {
+            stdio: 'ignore', timeout: DOWNLOAD_SECONDS * 1000,
+        });
+    } catch {
+        throw new HandoffUnavailable('unexpected compiler handoff archive or member size');
+    }
+    const key = readFileSync(join(extracted, seed ? 'stage-key' : 'compiler-key'));
+    if (key.some(byte => byte > 127 || byte === 0) || key.toString('ascii').trim() !== receipt) {
+        throw new HandoffUnavailable('compiler receipt differs from this build');
+    }
+    const raw = join(extracted, seed ? 'windows-stage.tar' : 'core-cli.tar');
+    return { raw, zipBytes, tarBytes: statSync(raw).size };
+}
+
+async function restoreArtifact(destination, artifact, receipt, suffix, options) {
     const workspace = mkdtempSync(join(dirname(destination), '.nupp-pr-compiler.'));
     try {
-        const transport = join(workspace, 'compiler.zip');
-        const extracted = join(workspace, 'extracted');
-        await fetch(repo, artifact, transport, downloadLimit);
-        const zipBytes = statSync(transport).size;
-        if (zipBytes <= 0 || zipBytes > downloadLimit) {
-            throw new HandoffUnavailable('compiler archive exceeds its size limit');
-        }
-        try {
-            execFileSync('bash', ['.github/scripts/extract-mini-compiler.sh', transport, extracted, '1024', String(tarLimit)], {
-                stdio: 'ignore', timeout: DOWNLOAD_SECONDS * 1000,
-            });
-        } catch {
-            throw new HandoffUnavailable('unexpected compiler handoff archive or member size');
-        }
-        const key = readFileSync(join(extracted, 'compiler-key'));
-        if (key.some(byte => byte > 127 || byte === 0) || key.toString('ascii').trim() !== receipt) {
-            throw new HandoffUnavailable('compiler receipt differs from this build');
-        }
-        const raw = join(extracted, 'core-cli.tar');
-        const tarBytes = statSync(raw).size;
-        requireSelfHosted(raw, suffix);
+        const { raw, zipBytes, tarBytes } = await unpack(workspace, 'compiler', artifact, receipt, options);
+        const stage = options.seed && await unpack(workspace, 'windows-stage', options.seed, options.windowsStageKey, options);
+        requireSelfHosted(raw, suffix, stage?.raw);
         mkdirSync(destination, { recursive: true });
+        if (stage) renameSync(join(workspace, 'compiler', 'compiler-key'), join(destination, 'compiler-key'));
         renameSync(raw, join(destination, 'core-cli.tar'));
-        return { zipBytes, tarBytes };
+        return { zipBytes: zipBytes + (stage?.zipBytes ?? 0), tarBytes: tarBytes + (stage?.tarBytes ?? 0) };
     } finally {
         rmSync(workspace, { recursive: true, force: true });
     }
@@ -134,7 +152,7 @@ async function restoreArtifact(fetch, repo, artifact, destination, receipt, suff
 export async function restore(name, destination, receipt, options = {}) {
     const {
         environment = process.env, request = api, findTree = currentTree, fetch = download,
-        downloadLimit = MAX_DOWNLOAD, tarLimit = MAX_TAR_BYTES,
+        downloadLimit = MAX_DOWNLOAD, tarLimit = MAX_TAR_BYTES, windowsStageKey,
     } = options;
     const ref = QUEUE_REF.exec(environment.GITHUB_REF ?? '');
     if (environment.GITHUB_EVENT_NAME !== 'merge_group' || !ref || existsSync(join(destination, 'core-cli.tar'))) return;
@@ -142,29 +160,28 @@ export async function restore(name, destination, receipt, options = {}) {
     const repo = `repos/${environment.GITHUB_REPOSITORY}`;
     const tree = findTree(environment.GITHUB_SHA);
     const suffix = environment.RUNNER_OS === 'Windows' ? '.exe' : '';
+    if (windowsStageKey !== undefined && (suffix !== '.exe' || environment.RUNNER_ARCH !== 'ARM64' || !windowsStageKey)) {
+        throw new HandoffUnavailable('only Windows ARM64 can supply a separate seed');
+    }
     for (const run of prRuns(request, repo, base, number, parent, tree)) {
-        const result = request(`${repo}/actions/runs/${run}/artifacts`, '-f', `name=${name}`);
-        for (const artifact of result.artifacts) {
-            if (artifact.name !== name || artifact.expired !== false) continue;
-            if (!Number.isSafeInteger(artifact.id) || artifact.id <= 0 || !Number.isSafeInteger(artifact.size_in_bytes)
-                || artifact.size_in_bytes <= 0 || artifact.size_in_bytes > downloadLimit) {
-                throw new HandoffUnavailable('compiler artifact metadata exceeds the download limit or is invalid');
-            }
-            const started = performance.now();
-            const { zipBytes, tarBytes } = await restoreArtifact(fetch, repo, artifact, destination,
-                receipt, suffix, downloadLimit, tarLimit);
-            const seconds = ((performance.now() - started) / 1000).toFixed(2);
-            process.stdout.write(`Restored self-hosted compiler from PR #${number} run ${run} for tree ${tree} in ${seconds}s (${zipBytes} ZIP bytes, ${tarBytes} TAR bytes).\n`);
-            return;
-        }
+        const artifact = findArtifact(request, repo, run, name, downloadLimit);
+        if (!artifact) continue;
+        const seed = windowsStageKey && findArtifact(request, repo, run, 'windows-arm64-stage-one', downloadLimit);
+        if (windowsStageKey && !seed) continue;
+        const started = performance.now();
+        const { zipBytes, tarBytes } = await restoreArtifact(destination, artifact, receipt, suffix,
+            { fetch, repo, downloadLimit, tarLimit, seed, windowsStageKey });
+        const seconds = ((performance.now() - started) / 1000).toFixed(2);
+        process.stdout.write(`Restored self-hosted compiler from PR #${number} run ${run} for tree ${tree} in ${seconds}s (${zipBytes} ZIP bytes, ${tarBytes} TAR bytes).\n`);
+        return;
     }
     throw new HandoffUnavailable('matching completed PR compiler archive is missing');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     try {
-        const [name, destination, receipt] = process.argv.slice(2);
-        await restore(name, resolve(destination), receipt);
+        const [name, destination, receipt, windowsStageKey] = process.argv.slice(2);
+        await restore(name, resolve(destination), receipt, { windowsStageKey });
     } catch (problem) {
         const reason = problem instanceof HandoffUnavailable ? problem.message : problem.name;
         process.stdout.write(`Exact PR compiler unavailable (${reason}). Preparing the compiler normally.\n`);

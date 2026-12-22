@@ -62,7 +62,7 @@ function validPath(name) {
         segment !== '.' && segment !== '..' && /^[A-Za-z0-9_ .+@-]+$/.test(segment) && !/[ .]$/.test(segment));
 }
 
-function membersOf(fd) {
+function membersOf(fd, seed = false) {
     const length = fstatSync(fd).size;
     if (length <= 0 || length > MAX_TAR_BYTES || length % BLOCK_BYTES !== 0) {
         throw new HandoffUnavailable('compiler TAR is empty or exceeds its size limit');
@@ -90,7 +90,12 @@ function membersOf(fd) {
         }
         const rawName = longName ?? entry.name;
         longName = undefined;
-        const name = entry.type === '5' ? rawName.replace(/\/$/, '') : rawName;
+        // The seed job archives ".". Normalize its paths for inspection
+        // only. Its private builder is never unpacked or installed.
+        const path = seed ? rawName.replace(/^\.\//, '') : rawName;
+        const relative = entry.type === '5' ? path.replace(/\/$/, '') : path;
+        if (seed && entry.type === '5' && (relative === '' || relative === '.')) continue;
+        const name = seed ? `core-cli/${relative}` : relative;
         const folded = name.toLowerCase();
         if (!validPath(name) || names.has(folded) || members.size >= MAX_MEMBERS) {
             throw new HandoffUnavailable('unexpected compiler archive member');
@@ -108,48 +113,77 @@ function membersOf(fd) {
     throw new HandoffUnavailable('truncated compiler archive');
 }
 
-export function requireSelfHosted(path, suffix) {
+function regular(table, name, limit = MAX_TAR_BYTES) {
+    const entry = table.get(`core-cli/${name}`);
+    if (!entry || (entry.type !== '0' && entry.type !== '\x00') || entry.size <= 0 || entry.size > limit) {
+        throw new HandoffUnavailable('missing or oversized compiler archive record');
+    }
+    return entry;
+}
+
+function pairDigest(fd, table, prefix, suffix) {
+    const digest = createHash('sha256');
+    for (const file of [`runtime${suffix}`, 'compiler.bundle']) {
+        const { offset, size } = regular(table, prefix + file);
+        const chunk = 1024 * 1024;
+        for (let at = 0; at < size; at += chunk) digest.update(readAt(fd, offset + at, Math.min(chunk, size - at)));
+    }
+    return digest.digest('hex');
+}
+
+function windowsProducer(stage) {
+    const fd = openSync(stage, 'r');
+    try {
+        return pairDigest(fd, membersOf(fd, true), '', '.exe');
+    } finally {
+        closeSync(fd);
+    }
+}
+
+export function requireSelfHosted(path, suffix, windowsStage) {
     const fd = openSync(path, 'r');
     try {
         const table = membersOf(fd);
-        function member(name, limit = MAX_TAR_BYTES) {
-            const entry = table.get(`core-cli/${name}`);
-            if (!entry || (entry.type !== '0' && entry.type !== '\x00') || entry.size <= 0 || entry.size > limit) {
-                throw new HandoffUnavailable('missing or oversized compiler archive record');
-            }
-            return entry;
-        }
-
         function record(name) {
-            const entry = member(name, 256);
+            const entry = regular(table, name, 256);
             const bytes = readAt(fd, entry.offset, entry.size);
             if (bytes.some(byte => byte > 127 || byte === 0)) throw new HandoffUnavailable('invalid compiler archive record');
             return bytes.toString('ascii').trim();
         }
 
         const selected = record('current');
-        const builder = record('builder').split(/\s+/);
-        const [pin, anchor] = builder;
-        if (builder.length !== 2 || ![selected, pin, anchor].every(value => GENERATION.test(value)) || selected === anchor) {
-            throw new HandoffUnavailable('missing distinct compiler builder');
-        }
-        for (const identity of ['source', 'lowering']) {
-            const value = record(`${selected}/${identity}`);
-            if (!GENERATION.test(value) || value !== record(`${anchor}/${identity}`)) {
-                throw new HandoffUnavailable('compiler builder came from different sources');
-            }
-        }
-        if ([selected, anchor].some(key => record(`${key}/format`) !== 'nupp-core-cli-1')) {
+        if (!GENERATION.test(selected) || record(`${selected}/format`) !== 'nupp-core-cli-1') {
             throw new HandoffUnavailable('unknown compiler generation format');
         }
-        const digest = createHash('sha256');
-        for (const binary of [`runtime${suffix}`, 'compiler.bundle']) {
-            const { offset, size } = member(`${anchor}/${binary}`);
-            const chunk = 1024 * 1024;
-            for (let at = 0; at < size; at += chunk) digest.update(readAt(fd, offset + at, Math.min(chunk, size - at)));
-            member(`${selected}/${binary}`);
+        regular(table, `${selected}/runtime${suffix}`);
+        regular(table, `${selected}/compiler.bundle`);
+        let producer;
+        if (windowsStage) {
+            // build-from records the producer digest without installing
+            // the private seed. Its own receipt binds it to these inputs.
+            if (suffix !== '.exe' || !GENERATION.test(record(`${selected}/source`))
+                || !GENERATION.test(record(`${selected}/lowering`))) {
+                throw new HandoffUnavailable('invalid Windows compiler records');
+            }
+            producer = windowsProducer(windowsStage);
+        } else {
+            const builder = record('builder').split(/\s+/);
+            const [pin, anchor] = builder;
+            if (builder.length !== 2 || !GENERATION.test(pin) || !GENERATION.test(anchor) || selected === anchor) {
+                throw new HandoffUnavailable('missing distinct compiler builder');
+            }
+            for (const identity of ['source', 'lowering']) {
+                const value = record(`${selected}/${identity}`);
+                if (!GENERATION.test(value) || value !== record(`${anchor}/${identity}`)) {
+                    throw new HandoffUnavailable('compiler builder came from different sources');
+                }
+            }
+            if (record(`${anchor}/format`) !== 'nupp-core-cli-1') {
+                throw new HandoffUnavailable('unknown compiler generation format');
+            }
+            producer = pairDigest(fd, table, `${anchor}/`, suffix);
         }
-        if (record(`${selected}/builder`) !== `core ${digest.digest('hex')}`) {
+        if (record(`${selected}/builder`) !== `core ${producer}`) {
             throw new HandoffUnavailable('compiler builder digest differs from its current-source builder');
         }
     } finally {
