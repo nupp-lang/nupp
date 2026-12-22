@@ -147,10 +147,10 @@ local plugin = assert(compiler.load<Plugin>(path, interfaces)):run(modules)
 `integer`. The `language-units` task settles its spelling.
 
 A unit is the compiled, checked result: a reusable entry with a result
-contract and declared imports. Source text remains a chunk. A unit's
-`diagnostics` holds the warnings of a successful compilation. The `err`
-of a failed one is a typed compile error whose `diagnostics` holds every
-diagnostic, errors and warnings alike. Its `__tostring` renders them, so
+contract and declared imports. Source text remains a chunk. On success,
+`unit.diagnostics` holds warnings and notes. On failure, the typed
+compile error `err` carries all errors, warnings and notes in
+`err.diagnostics`. Its `__tostring` renders them, so
 `assert(compiler.compile(...))` raises with the full report and a
 protected caller can still read each span. A missing compiler
 capability, an unreadable file and a refused permission also fail
@@ -218,7 +218,7 @@ export record compiler.Fix
 end
 
 export record compiler.Diagnostic
-    severity: "error" | "warning"
+    severity: "error" | "warning" | "note"
     code: string
     message: string
     span: compiler.Span
@@ -261,8 +261,9 @@ Retire the checker's open `Diagnostic` table type in
 [check state](../../../src/nupp/compiler/check/state.nupp), its loose
 `line` and `col` fields and its `{any}` related locations and fixes.
 A raise site that knows only a line and column takes the offset and
-length of the token it already holds. Severities stay `error` and
-`warning`. Add a severity only with a use case and its renderers.
+length of the token it already holds. Keep the existing severities
+`error`, `warning` and `note`. A lint set to `off` emits no diagnostic.
+Add a severity only with a use case and its renderers.
 
 ### Introspection and lifetime
 
@@ -400,11 +401,11 @@ graph TD
 - [ ] `language-evaluation` Compile and run checked Nupp at run time (**PHASE**)
   - [ ] `language-diagnostics` Report every diagnostic as one offset record
     - Door: one-way: `compiler.Diagnostic` becomes the public record embedded programs and tools read.
-    - The checker, lints, text report, `--json` and language server produce and render the record in [diagnostics](#diagnostics). No raise site stores a line or column. In-process tests cover positions from offsets across multibyte text, rangeless diagnostics, related spans in another file, fix edits applied as byte splices, `__tostring` of one diagnostic and of a list, and a cached diagnostic read back unchanged. The text report and `--json` output are byte-identical before and after.
+    - The checker, lints, text report, `--json` and language server produce and render the record in [diagnostics](#diagnostics). No raise site stores a line or column. In-process tests cover positions from offsets across multibyte text, rangeless diagnostics, related spans in another file, fix edits applied as byte splices, `__tostring` of one diagnostic and of a list, and a cached diagnostic read back unchanged. Compare the text report and the `diagnostics` array in `--json` byte for byte before and after. Exclude timing data. Cover `NUPP2107` configured as `note` in both renderers.
   - [ ] `language-units` Compile text and files to reusable units
     - Door: one-way: the public compiler entry points define the result and diagnostic contracts for embedded programs.
     - In-process tests cover expression and function results, module exports, unknown results, wrong imports and results, source positions, permission refusal and a package without the compiler. Compilation runs no application initializer.
-    - A successful unit carries its warnings in `unit.diagnostics`. A failure returns `nil, err`, and `assert` on that pair raises the rendered report with every diagnostic still readable from the caught error. A raise inside `unit:run` stays a raised error.
+    - A successful unit carries warnings and notes in `unit.diagnostics`. A failure returns `nil, err` with errors, warnings and notes in `err.diagnostics`, and `assert` on that pair raises the rendered report with every diagnostic still readable from the caught error. A raise inside `unit:run` stays a raised error.
   - [ ] `language-instances` Bind imports and execute independent instances
     - Run a cached unit twice with isolated state. Cover cycles, failed initialization, cancellation, suspension, retained closures, stale imports and snapshot restoration. Compare results with the same checked build-time module.
     - Exercise the runtime tiering and reload rules when enabled. Keep execution correct without a JIT.
