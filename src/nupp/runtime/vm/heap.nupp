@@ -1254,16 +1254,17 @@ export function destroy(h: Heap*): nil
         h.stringIndex.base = 0ULL
         h.integerIndex.base = 0ULL
         releaseLarge(h)
+        -- Counts a failed `enableIdentity` mapped are released here too.
         local i: uint64 = 0
+        while i < h.chunks.count do
+            local chunk = native.pointer(wordAt(h.chunks, i)) as ChunkHeader*
+            unmapAt(chunk.counts, (chunk.slotCount as uint64) * 4ULL)
+            i = i + 1
+        end
+        i = 0
         local identity = h.identity
         if identity ~= nil then
-            while i < h.chunks.count do
-                local chunk = native.pointer(wordAt(h.chunks, i)) as ChunkHeader*
-                unmapAt(chunk.counts, (chunk.slotCount as uint64) * 4ULL)
-                i = i + 1
-            end
             wordsRelease(identity.largeSerials)
-            i = 0
         end
         while i < h.regions.count do
             unmapAt(wordAt(h.regions, i), wordAt(h.regions, i + 1))
@@ -1334,9 +1335,12 @@ local function carveChunk(h: Heap*): uint64
 end
 
 --- Maps a chunk's reuse counts, all zero: no capture has named its slots.
+--- A chunk that kept counts from a failed `enableIdentity` keeps them.
 local function mapCounts(chunk: ChunkHeader*): nil
     @unsafe do
-        chunk.counts = mapOrFail((chunk.slotCount as uint64) * 4ULL)
+        if chunk.counts == 0ULL then
+            chunk.counts = mapOrFail((chunk.slotCount as uint64) * 4ULL)
+        end
     end
 end
 
