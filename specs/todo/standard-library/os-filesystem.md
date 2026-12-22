@@ -58,8 +58,8 @@ Types: `os.Path` (union alias), `os.AppPath`, `os.TemporaryPath`,
   does at the call site.
 - `os.list` types as `function(): (string?, os.FileKind)`, matching how `pairs`
   reads, because the generic `for` narrows only its first variable.
-- A loop that breaks out of `os.list` leaves the directory to the collector
-  (`ffi.gc` on the handle box), as an unfinished `io.lines` leaves its file.
+- Close directory and file handles when iteration ends. Reclaim abandoned
+  `os.list` and `io.lines` handles internally without application callbacks.
   Abandoning 2,000 listings exhausts nothing in the suite.
 - `exists` uses a dedicated native call (`Path::try_exists`) with no output
   buffer; absence returns `NUPP_NATIVE_FILES_ABSENT`, failure a status.

@@ -26,6 +26,12 @@ another argument or printing a different error creates no work for Nupp.
   coroutines, dynamic values and protected calls. Preserve short names such
   as `string.find`, `table.move`, `io.open` and `require`. Use typed arguments,
   results, effects and ownership where the operation calls for them.
+- Use one ordinary `.nupp` module for an implementation and its checked
+  exports. Drop `.d.nupp` and the separate declaration-file mode.
+- Use the [library inventory](../../design/standard-library/nupp-library-inventory.md)
+  for public names only. Exclude private helpers, private runtime services and
+  provider implementations. Separate retired public names from the target
+  API. Update the inventory when a decision changes.
 - Support compiling and evaluating Nupp source at run time, including
   expressions, functions and modules. Keep ordinary bindings stable across
   evaluations. Give hot reload an explicit way to replace code.
@@ -40,7 +46,7 @@ and the repository's packaged programs working throughout the migration.
 
 ### Source and tooling
 
-`.nupp` is the language input and `.d.nupp` describes external interfaces.
+`.nupp` is the sole source format for new modules.
 A program can use familiar syntax without promising that every Lua program
 parses, checks or runs. Reserve names when a Nupp feature needs them. Give
 existing Nupp callers a diagnostic and a migration for a breaking change.
@@ -57,6 +63,35 @@ discovery, vendored modules and the annotation importer usable during the
 transition. Move a consumer when it needs a retired behavior. Avoid a bulk
 test rewrite or a second compiler. Keep tests of Nupp syntax, diagnostics
 and round trips even when their input also happens to be Lua.
+
+### One interface per module
+
+A source module defines its own public interface. For example, the library
+template exports `greet` with its argument and result types in the function
+definition. Its consumer, the editor and the documentation generator read
+the same checked exports. Changing the result type changes the interface
+fingerprint. An edit confined to the body preserves the interface, subject
+to the usual dependencies on compile-time evaluation and inlining.
+
+Resolve a module once. Never prefer or merge a companion declaration.
+Reject the retired `.d.nupp` suffix at discovery and on explicit input with
+a diagnostic pointing to the ordinary module and the migration. Reject
+duplicate providers for one module. Do not interpret `widget.d.nupp` as
+`widget.d` or silently run a former declaration as code.
+
+Use ordinary interfaces for injected dependencies and checked adapters
+for dynamic providers. Check values at the boundary before admitting them.
+A package distributed without source can carry interface metadata derived
+from its checked build. Verify the metadata against the artifact, compiler
+format and target. Never ask authors to maintain a second signature list.
+
+Use `cdef function` for a C symbol in an ordinary module. For a VM operation
+with no Nupp body, bind a checked declaration to a compiler-registered
+operation in the owning module. Match module identity, operation, signature,
+effects, ownership and target ABI before granting intrinsic behavior. Check
+provider availability at link time. A matching path or name alone grants
+nothing. Keep normal checking active for the whole file. Empty bodies and
+placeholder values cannot stand in for implementations.
 
 ### Stable bindings
 
@@ -163,13 +198,29 @@ value, native implementation and portable fallback. Keep one public form
 for equivalent behavior. Remove unused declarations and migrate callers of
 redundant aliases. Keep a fallback only for a supported target that needs it.
 Use `math.atan(y)` for one argument and `math.atan(y, x)` for a quadrant.
-Align the [declarations](../../../src/nupp/compiler/decls/lua.d.nupp),
+Align the checked exports,
 [core calls](../../../src/nupp/compiler/vm/corelibrary.nupp) and
 [function values](../../../src/nupp/runtime/libraryvalues.nupp). Migrate
 `math.atan2` callers before dropping the alias. Share the operation with
 [vector angles](../../../src/nupp/compiler/runtime/math.nupp) while
 preserving the zero vector's angle of zero. Test signed zeros, all four
 quadrants, infinities and NaNs.
+
+### Random sequences
+
+Use `math.Random(seed)` for an independent sequence. Keep `math.random`
+and `math.randomseed` for the default sequence in each instance. Drawing
+from one sequence never advances another. Preserve `next`, `integer`,
+`range`, `shuffle` and `reseed` on the generator. The same seed and calls
+replay within a release across supported targets. A new release may change
+the algorithm. Record the release with the seed in reproducible test runs.
+
+Keep the algorithm and state layout private.
+Let `state()` return an opaque versioned checkpoint. `setstate` restores a
+compatible checkpoint or fails without advancing the generator. Keep exact
+sequence and state vectors in implementation tests. Provide a migration
+for existing checkpoints before removing the old public generator type.
+Use `os.randombytes` for host entropy.
 
 ### Delivery
 
@@ -203,6 +254,11 @@ graph TD
     language_cleanup["language-cleanup Retire application finalizers"]
     language_migration["language-migration Verify the remaining source boundary"]
   end
+  subgraph phase_language_modules["language-modules Retire declaration files"]
+    language_interfaces["language-interfaces Derive interfaces from checked modules"]
+    language_providers["language-providers Move prelude and provider contracts into modules"]
+    language_source_only["language-source-only Remove declaration-file resolution and checking"]
+  end
   language_inventory --> language_prelude
   language_prelude --> language_math
   language_math --> language_units
@@ -212,6 +268,9 @@ graph TD
   language_seal --> language_gc
   language_gc --> language_cleanup
   language_cleanup --> language_migration
+  language_migration --> language_interfaces
+  language_interfaces --> language_providers
+  language_providers --> language_source_only
 ```
 <!-- /task-graph -->
 
@@ -219,14 +278,16 @@ graph TD
 
 - [ ] `language-surface` Set the public Nupp contract (**PHASE**)
   - [ ] `language-inventory` Identify the consumers of each legacy entry
+    - Compare the inventory with public checked exports, globals, instance methods and public intrinsics. Account for every difference, including aliases and overloads. Keep private implementation details out of the public reference.
     - Record the actual callers and replacement for each retired facility, including manifests, test doubles, CLI loaders, packaged programs and native providers. Distinguish unsupported declarations from running code.
     - The language overview, file guide and reference describe Nupp's supported inputs. Replace universal Lua acceptance checks with named Nupp cases while retaining regressions for existing users.
   - [ ] `language-prelude` Match declarations to the native runtime
     - Door: one-way: removing unsupported globals and debug members changes which programs check.
     - In-process checks reject unavailable APIs and cover retained source information, stack traces, logging and reload. Migrate tooling that probes hooks or closure cells before removing declarations.
 - [ ] `language-math` Simplify the math namespace (**PHASE**)
-  - Door: one-way: callers of removed aliases must use the retained operation.
+  - Door: one-way: replace `math.Xoshiro128` with `math.Random`, version its checkpoints and remove `math.atan2` and `math.pow`. Callers and saved state need migration.
   - Reconcile the angle operations and audit the remaining scalar and width-specific entries. Document distinct semantics, migrate duplicate calls and remove unsupported names. Direct and aliased calls agree on each supported route.
+  - Migrate the test runner, benchmarks and generator callers to `math.Random`. Test independent streams, replay, reseeding, range bounds, shuffling and checkpoint round trips. Reject incompatible checkpoints without changing the next draw.
   - Test the numeric cases above in ordinary and compiled code, including integers on either side of 2^53 and a fused result that differs from separate operations. Preserve geometry results and its stated tolerances.
 - [ ] `language-evaluation` Compile and run checked Nupp at run time (**PHASE**)
   - [ ] `language-units` Compile text and files to reusable units
@@ -237,6 +298,8 @@ graph TD
     - Exercise the runtime tiering and reload rules when enabled. Keep execution correct without a JIT.
 - [ ] `language-bindings` Publish stable namespaces and imports (**PHASE**)
   - [ ] `language-loader` Move consumers to explicit imports and host services
+    - Door: one-way: retiring the public `bit` and `ffi` namespaces changes native and bitwise callers.
+    - Migrate `bit` and public `ffi` callers using the inventory. Exercise signed shifts, byte order, formatting, callback lifetimes and provider failures before removing those namespaces.
     - Migrate runner fixtures, module caches, templates and watch mode. Verify two test instances can supply different dependencies without changing a live program. Retain instruction budgets and checked binary admission.
   - [ ] `language-seal` Close global and module replacement paths
     - Door: one-way: public environment mutation, registry writes and Lua loaders cease to be Nupp APIs.
@@ -250,3 +313,15 @@ graph TD
     - Prove exactly-once cleanup on success, error, cancellation and abandonment before removing finalizers. Exercise weak cycles, pending operations and shutdown under collection pressure.
   - [ ] `language-migration` Verify the remaining source boundary
     - Check mixed projects, suite discovery, seed bootstrap and packaged execution. Document migrations for every removed public operation and remove obsolete compatibility checks. No Lua parity gate remains.
+- [ ] `language-modules` Retire declaration files (**PHASE**)
+  - [ ] `language-interfaces` Derive interfaces from checked modules
+    - Door: one-way: new libraries expose their interface through a single source module in the generated template.
+    - Generate the library template with a single module. Check that importers, completion, definition lookup, reference generation and packaged builds agree on its exports and invalidate stale results after a signature change.
+    - Exercise a typed adapter, a C binding and a registered VM operation. Reject a forged provider, a signature or effect mismatch, an unresolved implementation and a stale package interface. Test ordinary checking beside each binding.
+  - [ ] `language-providers` Move prelude and provider contracts into modules
+    - Migrate the retained builtins, compiler prelude, runtime calls, worker bindings, VM declarations and fixtures. Remove obsolete entries. Check direct and aliased calls against the same interface.
+    - Verify that the pinned seed already supports each binding before using it in self-hosted sources. Leave seed publication to the release process. Verify the pinned build, fixpoint, image loading and packaged programs at each transition.
+  - [ ] `language-source-only` Remove declaration-file resolution and checking
+    - Door: one-way: projects with companion declarations must migrate their interfaces into modules.
+    - Remove suffix search, overlays, special checker exemptions and separate cache entries. Test obsolete inputs alone and beside implementations, duplicate identities, source discovery, runtime compilation and editor diagnostics.
+    - Verify that only rejection fixtures mention the suffix as an input. Check a new library end to end and publish migration examples for source, native and dynamic dependencies.

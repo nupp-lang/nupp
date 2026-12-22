@@ -23,6 +23,7 @@ scopes and workers. The completed records use the names from each migration.
 ### Admission rule
 
 Use the [Nupp language contract](../language/nupp-language-contract.md#requirements).
+Check each change against the [library inventory](../../design/standard-library/nupp-library-inventory.md).
 Require a Nupp use case for each public entry. Keep familiar names when
 semantics fit and consolidate equivalent aliases. Test documented Nupp
 results, errors and resource lifetimes. A missing Lua entry creates no task.
