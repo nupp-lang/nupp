@@ -613,14 +613,16 @@ Full keyframes plus forward deltas:
 
   The side arrays exist only while history or a start-up base is enabled.
   A chunk allocated before that starts its counts at zero, which is correct
-  because no earlier capture named its objects. Without history the cost is
-  nothing.
+  because no earlier capture in this epoch named its objects. With both
+  features disabled, no counters are maintained.
 
-  A slot is reused at most once per collection cycle or arena reset, because
-  it must be freed between uses, so a 32-bit count outlasts any retained
-  history. If a count would wrap, the capture takes a keyframe and resets
-  the chunk's counts. A capture writes IDs as local references in its own
-  encoding; the full ID only identifies objects across captures.
+  Keep a large allocation's count outside its mapping so release and remap
+  at the same address cannot repeat an ID. Before a count wraps, signal
+  rollover and start a fresh identity epoch. The next capture establishes a
+  keyframe in that epoch before another delta can refer to its IDs. Never
+  compare a reset count with IDs from a retained branch or start-up base
+  without its epoch. A capture writes IDs as local references in its own
+  encoding. The full ID identifies objects across captures.
 
   The header-word alternative costs 8 bytes per object, 25% of the smallest
   object, and a store on every allocation whether history is on or not.
@@ -636,7 +638,7 @@ Full keyframes plus forward deltas:
 - Record new, changed and deleted objects, changed roots, scheduler state and
   changed task frames.
 - **Dirty tracking, cheapest first:**
-  1. Small objects: a "changed since keyframe" mark. The header's `flags` byte
+  1. Small objects: a "changed since last capture" mark. The header's `flags` byte
      has no free bit: all eight are used (`F_INTERNED`, `F_TOMBSTONE`,
      `F_SURVIVAL`, `F_OLD`, `F_TOUCHED`, `F_CARDS`, `F_FROZEN`, `F_LISTED`).
      **Inferred:** the generational barrier, which already records old objects
@@ -644,8 +646,11 @@ Full keyframes plus forward deltas:
      large old tables, is the place to add it, but it sees
      only reference stores. Typed numeric slot writes need a measured store or
      must treat such records as always changed.
-  2. Numeric columns and moderate storage: compare against the previous
-     keyframe's bytes. The 10,000-entity column fixture is about 320 KB. Tecs
+  2. Numeric columns and moderate storage: compare against the preceding
+     accepted capture on the same branch. Compare bytes so returning to
+     the keyframe value also emits a change. Keep the previous baseline
+     and dirty marks if a capture fails.
+     The 10,000-entity column fixture is about 320 KB. Tecs
      archetypes already keep per-component dirty flags
      (`markComponentDirty` in `src/tecs/internal/archetype.nupp`);
      **Inferred:** they can be reported to the capture instead of
@@ -668,11 +673,11 @@ Full keyframes plus forward deltas:
   kilobytes, and seeking costs replay time. A history object keeps deltas
   near the present for scrubbing and inputs further back, within the byte
   budget.
-- **Keyframes off the game thread.** Only the first keyframe walks the heap.
-  Each later keyframe is the previous keyframe with its deltas applied,
-  built on a background thread, so the game thread only ever pays for
-  deltas. Encoding and compression of deltas also run off the game thread;
-  the game thread only copies dirty objects at the safe point.
+- **Keyframes off the game thread.** The first keyframe in an identity
+  epoch walks the heap. A background thread builds each later keyframe in
+  that epoch by applying the deltas to the preceding keyframe. It also
+  encodes and compresses deltas. For a delta, the game thread copies only
+  dirty objects, changed roots, task frames and scheduler state.
 - An explicit history byte budget. Evict old history and rebase retained chains
   within it. Rebasing is a load and a save over immutable bytes, so it runs off
   the game thread. A capture that cannot fit after eviction is rejected and
