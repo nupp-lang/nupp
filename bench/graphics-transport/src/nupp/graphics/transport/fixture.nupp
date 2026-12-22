@@ -35,6 +35,17 @@ export function encode(root: string): string
     return packet.encode(source, files)
 end
 
+export function frameInput(root: string): packet.Packet
+    local metadata = json.decode(read(root .. "/frame.json"))
+    assert(metadata.schema == 1 and json.isarray(metadata.frame), "invalid graphics fixture")
+    local frame: {any} = metadata.frame
+    metadata.setup, metadata.frame = nil, nil
+    local files: {[string]: string} = {}
+    assets(frame, root, files)
+
+    return {metadata = metadata, setup = {}, frame = frame, assets = files}
+end
+
 -- A captured reference starts at its first generation before commands run.
 local function initialGenerations(value: any): nil
     if type(value) ~= "table" or value == json.NULL then

@@ -72,15 +72,8 @@ local function recordError(index: integer, message: string): never
     error("graphics packet record " .. tostring(index) .. ": " .. message, 0)
 end
 
-export function encode(fixture: string, assets: {[string]: string}): string
-    local document = json.decode(fixture)
-    assert(
-        document.schema == 1 and json.isarray(document.setup) and json.isarray(document.frame),
-        "invalid graphics fixture"
-    )
-    local setup: {any}, frame: {any} = document.setup, document.frame
-    document.setup, document.frame = nil, nil
-    local records: {string} = {record(METADATA, stablejson(document))}
+local function encodeRecords(metadata: any, setup: {any}, frame: {any}, assets: {[string]: string}): string
+    local records: {string} = {record(METADATA, stablejson(metadata))}
     for _, action in ipairs(setup) do
         records[#records + 1] = record(SETUP, stablejson(action))
     end
@@ -100,6 +93,22 @@ export function encode(fixture: string, assets: {[string]: string}): string
     assert(#result <= MAX_PACKET, "graphics packet is too large")
 
     return result
+end
+
+export function encode(fixture: string, assets: {[string]: string}): string
+    local document = json.decode(fixture)
+    assert(
+        document.schema == 1 and json.isarray(document.setup) and json.isarray(document.frame),
+        "invalid graphics fixture"
+    )
+    local setup: {any}, frame: {any} = document.setup, document.frame
+    document.setup, document.frame = nil, nil
+
+    return encodeRecords(document, setup, frame, assets)
+end
+
+export function encodeFrame(input: Packet): string
+    return encodeRecords(input.metadata, {}, input.frame, input.assets)
 end
 
 local function decodeAction(payload: string, index: integer): any

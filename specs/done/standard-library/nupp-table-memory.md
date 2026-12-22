@@ -11,12 +11,12 @@ Status: proposed. The native core will implement these operations on the storage
 
 Improve table allocation, copying, and reuse through constant range filling,
 explicit reservation, and capacity inspection. Follow the
-[Nupp language contract](../language/nupp-language-contract.md#stable-bindings)
+[Nupp language contract](../../todo/language/nupp-language-contract.md#stable-bindings)
 and use one operation per purpose.
 
 Related plans:
 
-- [Public API admission](nupp-api-on-main.md#admission-rule).
+- [Public API admission](../../todo/standard-library/nupp-api-on-main.md#admission-rule).
 - [Core tables and objects](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design), which owns
   physical table storage, growth, tracing, and bulk-write enforcement.
 
@@ -194,7 +194,7 @@ capacity unless measurements justify an explicit policy.
 ### Implementation
 
 The public contract follows the
-[main admission rule](nupp-api-on-main.md#admission-rule). The core
+[main admission rule](../../todo/standard-library/nupp-api-on-main.md#admission-rule). The core
 will implement it on its Nupp-owned array/hash descriptors and their
 transactional growth, tracing, weak-table and type-enforcement machinery.
 General tables remain tagged mappings; these APIs do not promise packed
@@ -264,10 +264,10 @@ graph TD
       - T3: Optimize move/clone only where measurements show useful improvements. Cover both overlap directions, self-copy, distinct destinations, holes, metatables, weak entries, and collection stress where supported.
       - `bench/table-memory/README.md` records a before and after measurement of `table.move` and `table.clone` for each listed case, and each kept move or clone change shows a measured improvement there.
       - Every listed move and clone case has a behavior test that passes.
-- [ ] `table-adoption` Measure and integrate the table operations (**PHASE**)
-  - [ ] `table-workload-measurements` T4: Measure table workloads before and after the new operations
+- [x] `table-adoption` Measure and integrate the table operations (**PHASE**)
+  - [x] `table-workload-measurements` T4: Measure table workloads before and after the new operations
     - T4: Measure equivalent workloads before and after: repeated fill, range clearing, clear/refill, growing versus reserved construction, overlapping move, copying into a reusable destination, and dense/hash/mixed clones.
     - `bench/table-memory/README.md` records elapsed time, allocations and copied bytes for each listed workload, before and after, on the core.
-  - [ ] `table-integration` Integrate the table operations with docs and tests
+  - [x] `table-integration` Integrate the table operations with docs and tests
     - The table tests pass on each supported runtime.
     - `docs/learn/runtime/data/standard-library.md` documents `table.fill`, `table.reserve` and `table.capacity`, their range arithmetic, the capacity units and the unsupported targets.

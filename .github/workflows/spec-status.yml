@@ -6,10 +6,10 @@
 name: Spec status
 on:
   push:
-    branches: [core-dev]
+    branches: [main, core-dev]
   pull_request:
     types: [labeled, unlabeled]
-    branches: [core-dev]
+    branches: [main, core-dev]
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: core-dev
+          ref: ${{ github.event.repository.default_branch }}
       - uses: actions/checkout@v4
         with:
           repository: mtdowling/avoozl
@@ -46,4 +46,5 @@ jobs:
       - name: Rebuild the issue
         env:
           GH_TOKEN: ${{ github.token }}
-        run: sh .avoozl/skill/scripts/internal/status --publish "$GITHUB_REPOSITORY" core-dev
+          TRUNK: ${{ github.event.repository.default_branch }}
+        run: sh .avoozl/skill/scripts/internal/status --publish "$GITHUB_REPOSITORY" "$TRUNK"

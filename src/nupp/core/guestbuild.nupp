@@ -137,13 +137,16 @@ local function buildextras(): {string}
     return list
 end
 
--- What the compiler the core runs carries beside what `nupp build` needs:
--- the CLIF graph emitter, which nothing in the compiler requires but the
--- native lowering suites do. Carried, no test process compiles it from
--- source (about 70 s on the core, nupp.runtime.luaload).
+-- Native lowering, tier-up and the x64 guest harness also load modules
+-- outside the CLI's dependency graph. Carry them in the compiler so a
+-- fresh test process can use the image. The worker service stays on disk
+-- for the source admission tests.
 local function compilerextras(): {string}
     local list = buildextras()
     list[#list + 1] = "src/nupp/compiler/clif/graph"
+    list[#list + 1] = "src/nupp/compiler/pe/tierup"
+    list[#list + 1] = "src/nupp/compiler/s0/x64entry"
+    list[#list + 1] = "src/nupp/core/x64runtime"
 
     return list
 end
@@ -919,7 +922,8 @@ end
 -- carry `nupp.runtime.luawarn`, which gives both their Nupp side. A word
 -- anywhere counts; carrying it needlessly costs a module that loads first.
 local function readswarn(source: string): boolean
-    return source:find("__gc", 1, true) ~= nil or source:find("%f[%w_]warn%f[^%w_]") ~= nil
+    return source:find("__gc", 1, true) ~= nil
+        or source:find("warn", 1, true) ~= nil and source:find("%f[%w_]warn%f[^%w_]") ~= nil
 end
 
 -- Lua's loaders, which `nupp.runtime.luaload` carries.

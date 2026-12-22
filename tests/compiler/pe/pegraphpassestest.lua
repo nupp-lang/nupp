@@ -8,6 +8,7 @@
 local test = require("assert")
 local paths = require("helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
+local bitfacts = require("nupp.compiler.pe.bitfacts")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local graphrun = dofile(paths.tests .. "/compiler/pe/graphrun.lua")
 local checkMerge = dofile(paths.tests .. "/compiler/pe/mergecheck.lua")
@@ -695,6 +696,45 @@ function M.test_bits_revisits_a_block_after_a_late_edge()
     test.eq(reader.term.kind, "jump")
     test.eq(reader.term.edges[1].target, yes.id)
     same(g, lateBitFact(), {{[INPUT] = 0}, {[INPUT] = -1}}, "bits through a late edge")
+end
+
+-- base-passes: the back edge must weaken an initially exact value.
+function M.test_bits_revisits_reads_when_a_self_edge_weakens_a_fact()
+    local make = builder()
+    local entry, loop, done = make.block(0), make.block(1), make.block(1)
+    make.jump(entry, loop, {make.literal(entry, 3)})
+    local low = make.emit(loop, "IAnd", {loop.params[1], make.literal(loop, 1)}, "int64")
+    local again = make.emit(loop, "NativeICmp", {make.load(loop, INPUT), make.literal(loop, 0), "~="}, "boolean")
+    make.branch(loop, again, loop, {make.literal(loop, 2)}, done, {low})
+    make.answer(done, done.params[1])
+    graph.verify(make.g)
+    local facts = assert(bitfacts.collect(make.g))
+    test.eq(facts.ones[loop.params[1]], 2)
+    test.eq(facts.ones[low], 0)
+    test.eq(facts.zeros[low], -2)
+    test.eq(facts.ones[done.params[1]], 0)
+end
+
+-- base-passes: the last round must show no change before using the facts.
+function M.test_bits_observes_the_round_limit_for_backward_edges()
+    local function chain(length)
+        local make = builder()
+        local entry, reader = make.block(0), make.block(1)
+        make.answer(reader, reader.params[1])
+        local target = reader
+        for _ = 2, length do
+            local sender = make.block(1)
+            make.jump(sender, target, {sender.params[1]})
+            target = sender
+        end
+        make.jump(entry, target, {make.literal(entry, 42)})
+        graph.verify(make.g)
+
+        return bitfacts.collect(make.g)
+    end
+
+    test.eq(chain(64) ~= nil, true)
+    test.eq(chain(65), nil)
 end
 
 -- A block that writes value-window slot 1, calls `callee` with the context

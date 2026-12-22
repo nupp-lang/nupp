@@ -122,11 +122,13 @@ local rules = {
     {"^src/nupp/runtime/provider/gpucosts%.nupp$", {"gpu"}},
     {"^src/nupp/runtime/provider/nativegpu%.nupp$", {"gpu"}},
     {"^tests/stdlib/io/gpu/", {"gpu"}},
-    {"^tests/tools/toolchain/wgpunativepintest%.py$", {"gpu"}},
+    {"^tests/tools/toolchain/wgpunativepintest%.mjs$", {"gpu"}},
     {"^tests/fixtures/wgpu/", {"gpu"}},
     {"^tests/fixtures/naga%-panic%.spv$", {"gpu"}},
     {"^%.github/scripts/wgpu%-conformance%.lua$", {"gpu"}},
-    {"^%.github/scripts/test%-wgpu%-conformance%.py$", {"gpu"}},
+    {"^%.github/scripts/test%-gpu%-conformance%.sh$", {"gpu"}},
+    {"^%.github/scripts/test%-gpu%-conformance%-windows%.sh$", {"gpu"}},
+    {"^%.github/scripts/test%-wgpu%-conformance%.mjs$", {"gpu"}},
     {"^src/nupp/gpu/", {"library", "gpu"}},
     {"^src/nupp/compiler/gpu/", {"gpu"}},
     {"^bench/wgpu%-spike/typed/counted%.nupp$", {"gpu"}},
@@ -261,7 +263,7 @@ local rules = {
         {
             ["tests/tools/packaging/pages-current.test.mjs"] = true,
             ["tests/stdlib/io/gpu/gpudevicetest.lua"] = true,
-            ["tests/tools/toolchain/wgpunativepintest.py"] = true,
+            ["tests/tools/toolchain/wgpunativepintest.mjs"] = true,
             ["tests/fixtures/wgpu/abi.c"] = true,
             ["tests/fixtures/naga-panic.spv"] = true
         }
@@ -315,7 +317,9 @@ local rules = {
             [".github/scripts/test-lens-gate.lua"] = true,
             [".github/scripts/test-validate-local.mjs"] = true,
             [".github/scripts/wgpu-conformance.lua"] = true,
-            [".github/scripts/test-wgpu-conformance.py"] = true
+            [".github/scripts/test-gpu-conformance.sh"] = true,
+            [".github/scripts/test-gpu-conformance-windows.sh"] = true,
+            [".github/scripts/test-wgpu-conformance.mjs"] = true,
         }
     },
     {"^%.githooks/", {"everything"}},
@@ -323,7 +327,12 @@ local rules = {
     {
         "^scripts/",
         {"everything"},
-        {["scripts/validate-local"] = true, ["scripts/wgpu-native"] = true, ["scripts/wgpu-native.pins.json"] = true}
+        {
+            ["scripts/validate-local"] = true,
+            ["scripts/wgpu-native"] = true,
+            ["scripts/wgpu-native.mjs"] = true,
+            ["scripts/wgpu-native.pins.json"] = true
+        }
     },
     {"^nupp%.lua$", {"everything"}},
 }
@@ -367,19 +376,39 @@ function classifier.surfacesOf(path)
     return found
 end
 
---- Whether every path is documentation or a design spec, and there is one.
---- A merge queue entry whose own change is that runs only what those paths
---- select: its tree's code is the entry ahead's, which runs its own checks.
-function classifier.docsOnly(paths)
+local function onlySurfaces(paths, allowed)
     for _, path in ipairs(paths) do
         for surface in pairs(classifier.surfacesOf(path)) do
-            if surface ~= "docs" and surface ~= "specs" then
+            if not allowed[surface] then
                 return false
             end
         end
     end
 
     return #paths > 0
+end
+
+--- Whether every path is documentation or a design spec, and there is one.
+function classifier.docsOnly(paths)
+    return onlySurfaces(paths, {docs = true, specs = true})
+end
+
+--- The local validator has its own contract checks in the classifier job.
+--- A mixed change still uses the whole queue diff.
+function classifier.queueEntryOnly(paths)
+    return classifier.docsOnly(paths) or onlySurfaces(paths, {["local-validation"] = true})
+end
+
+--- Both the merge group and the push must agree on the tip's coverage.
+function classifier.queueEntryFile(name)
+    local paths = {}
+    for line in io.lines(name) do
+        if line ~= "" then
+            paths[#paths + 1] = line
+        end
+    end
+
+    return classifier.queueEntryOnly(paths)
 end
 
 local function select(jobs, name, why, reasons)

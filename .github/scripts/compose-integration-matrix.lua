@@ -292,23 +292,9 @@ composer.platforms = {
                     prOnly = true
                 })
             ),
-            -- A changed compiler took 37 minutes to build on this runner.
-            -- The three lanes then took 102, 79 and 79 runner-minutes. Deal
-            -- those suites across jobs targeting 15-18 minutes of work each.
-            -- In merge group 48328177264 the shared, shared case, isolated and
-            -- shell legs ran up to 16.5, 17.2, 13.5 and 11.7 minutes; these
-            -- counts bring each near ten, the longest single case.
-            deadline(35, lane("shared", GROUPED .. ",windows-preflight", 18, 32, 0, false, SHARED_CASES)),
-            deadline(35, caseLeg("shared cases", SHARED_CASES, 12)),
-            {
-                kind = "lane",
-                title = "isolated",
-                select = "--lane=isolated --exclude-group=" .. GROUPED .. ",windows-preflight --exclude=bundletest",
-                shards = 10,
-                timeout = 30
-            },
-            -- The isolated bundle suite once occupied two workers for over
-            -- an hour. Its cases each own their fixtures and can run apart.
+            -- Bundle cases finished last in six consecutive full queue
+            -- runs through 50889122200. Start them ahead of the shorter
+            -- shared shards so the final wave has less work to do.
             deadline(
                 60,
                 pr({
@@ -319,6 +305,15 @@ composer.platforms = {
                     jobs = 2
                 })
             ),
+            deadline(35, caseLeg("shared cases", SHARED_CASES, 12)),
+            {
+                kind = "lane",
+                title = "isolated",
+                select = "--lane=isolated --exclude-group=" .. GROUPED .. ",windows-preflight --exclude=bundletest",
+                shards = 10,
+                timeout = 30
+            },
+            deadline(35, lane("shared", GROUPED .. ",windows-preflight", 18, 32, 0, false, SHARED_CASES)),
         },
     },
 }

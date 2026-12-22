@@ -3838,7 +3838,7 @@ then
         -- the end of the Nupp queue without involving process-global suites.
         local workerCount = singleSuiteWorkers or jobs or defaultJobs()
 
-        local function prepareQueue(list, isolated, executionLane)
+        local function prepareQueue(list, isolated, executionLane, limit)
             if #list == 0 then
                 return nil
             end
@@ -3847,7 +3847,7 @@ then
             -- The plan starts from suite concurrency, then may split a heavy suite
             -- into several runnable pieces. Those pieces are real parallel work, so
             -- the worker pool is capped by the plan rather than by the suite count.
-            local runnable = math.min(workerCount, #order)
+            local runnable = math.min(limit, #order)
             prediction.lanes = runnable
             prediction.floor = math.max(
                 runnable > 0 and prediction.planned / runnable or prediction.planned,
@@ -3923,9 +3923,19 @@ then
             end
         end
 
-        local isolatedQueue = prepareQueue(alone, true, "isolated")
-        local sharedQueue = prepareQueue(shareable, false, "shared")
-        local shellQueue = prepareQueue(shelling, true, "shell")
+        -- Claiming a piece does not free its worker. Starting a second full
+        -- pool when the first has claimed its last pieces can double the
+        -- worker count. Overlap the queues only when both fit, reserving
+        -- one slot per shell suite before allocating extra slices.
+        local join = #shareable > 0 and #shelling > 0 and #shareable + #shelling <= workerCount
+        local isolatedQueue = prepareQueue(alone, true, "isolated", workerCount)
+        local sharedQueue = prepareQueue(shareable, false, "shared", join and workerCount - #shelling or workerCount)
+        local shellQueue = prepareQueue(
+            shelling,
+            true,
+            "shell",
+            join and workerCount - #sharedQueue.lanes or workerCount
+        )
         if isolatedQueue then
             beginPhase(("%d isolated suites across %d process workers"):format(#alone, #isolatedQueue.lanes))
         elseif sharedQueue then
@@ -3937,7 +3947,7 @@ then
 
         -- Process-global suites go first: profiler and runtime-provider state must
         -- be exercised before worker threads have existed in this process. After
-        -- that, shell users can safely overlap the tail of the Nupp worker queue.
+        -- that, the shared and shell queues may use separate slots concurrently.
         if isolatedQueue then
             collectQueue(isolatedQueue, startFanOut(isolatedQueue.lanes, true, true, "isolated"))
         end
@@ -3947,23 +3957,7 @@ then
         local collectShared = sharedQueue and startFanOut(sharedQueue.lanes, true, false, "shared") or nil
         local collectShell
         if shellQueue then
-            if sharedQueue and pauseBriefly then
-                local waiting = true
-                local tail = math.max(1, math.floor(#sharedQueue.lanes / 4))
-                while waiting do
-                    local pieces = 0
-                    for index = 1, #sharedQueue.order do
-                        local piece = io.open(("%s/piece-%d"):format(sharedQueue.path, index), "rb")
-                        if piece then
-                            piece:close()
-                            pieces = pieces + 1
-                        end
-                    end
-                    waiting = pieces > tail
-                    if waiting then
-                        pauseBriefly()
-                    end
-                end
+            if join then
                 beginPhase(("%d shell suites joining across %d process workers"):format(#shelling, #shellQueue.lanes))
             elseif sharedQueue then
                 collectQueue(sharedQueue, collectShared)

@@ -139,6 +139,7 @@ jobs:
       contents: read
       actions: read
     outputs:
+      busy: ${{ steps.capacity.outputs.busy }}
       trunk-run: ${{ steps.changed.outputs.trunk-run }}
       queue-run: ${{ steps.queue-run.outputs.id }}
       trunk-commits: ${{ steps.trunk-commits.outputs.commits }}
@@ -232,21 +233,16 @@ jobs:
                 base=$(git merge-base "$target" "$HEAD_SHA" 2>/dev/null || true)
                 ;;
             esac
-            # An entry whose own change, against the entry ahead of it, is
-            # documentation or specs alone has that entry's code, and that
-            # entry runs its own checks; if it fails, GitHub rebuilds this one
-            # without it. So this entry runs only what its own paths select.
+            # The preceding entry checks its code. A docs-only or
+            # validator-only entry runs its own checks on the combined
+            # checkout. GitHub rebuilds it if the preceding entry fails.
             if usable "$HEAD_SHA^1"; then
               git diff --name-only --no-renames "$HEAD_SHA^1" "$HEAD_SHA" > own-paths.txt
-              docs=$(luajit -e '
-                local paths = {}
-                for line in io.lines("own-paths.txt") do
-                  if line ~= "" then paths[#paths + 1] = line end
-                end
-                io.write(dofile(".github/scripts/classify-changes.lua").docsOnly(paths) and "yes" or "no")') || docs=no
-              if [ "$docs" = yes ]; then
+              separate=$(luajit -e '
+                io.write(dofile(".github/scripts/classify-changes.lua").queueEntryFile("own-paths.txt") and "yes" or "no")') || separate=no
+              if [ "$separate" = yes ]; then
                 base=$(git rev-parse "$HEAD_SHA^1")
-                echo "This entry changes only documentation or specs; it runs what those select, and the entry ahead runs the rest." >> "$GITHUB_STEP_SUMMARY"
+                echo "This entry runs its own documentation, spec or validator checks. The preceding entry checks the code." >> "$GITHUB_STEP_SUMMARY"
               fi
             fi
           elif [ "$EVENT" = push ] && [ "$trunk" = true ]; then
@@ -326,6 +322,7 @@ jobs:
           # which the classifier decides rather than this shell.
           if usable "$base"; then
             echo "comparing against $base"
+            echo "base=$base" >> "$GITHUB_OUTPUT"
             git diff --name-only --no-renames "$base" "$HEAD_SHA" > changed-paths.txt
           else
             : > changed-paths.txt
@@ -364,32 +361,34 @@ jobs:
       # (`classifier.forQueueCovered`). The nightly run still runs everything.
       - name: Find the merge queue's run of this commit
         id: queue-run
+        # Merge groups run a smoke check. Honor a full macOS push request.
         if: >-
           steps.changed.outputs.trunk-run == '' && github.event_name == 'push'
+          && env.NUPP_CI_MACOS_MODE != 'full'
           && (github.ref_name == 'main' || github.ref_name == 'core-dev'
             || github.ref_name == github.event.repository.default_branch)
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.sha }}
+          GREEN_BASE: ${{ steps.changed.outputs.base }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          # A docs-only entry's queue run ran only what its own paths select
-          # (see "Name the changed paths"). When the queue landed it on top of
-          # code in the same push, that run holds none of the code's legs,
-          # timings or builds, so this push runs as an uncovered one does.
-          git diff --name-only --no-renames "$HEAD_SHA^1" "$HEAD_SHA" > own-paths.txt 2>/dev/null || : > own-paths.txt
-          narrowed=$(luajit -e '
-            local function read(name)
-              local paths = {}
-              for line in io.lines(name) do
-                if line ~= "" then paths[#paths + 1] = line end
-              end
-              return paths
-            end
-            local classifier = dofile(".github/scripts/classify-changes.lua")
-            io.write(classifier.docsOnly(read("own-paths.txt")) and not classifier.docsOnly(read("changed-paths.txt"))
-              and "yes" or "no")') || narrowed=no
-          if [ "$narrowed" = yes ]; then
-            echo "The merge queue ran only this commit's documentation; the code it landed with runs here." >> "$GITHUB_STEP_SUMMARY"
+          # A focused tip covers only its parent-to-tip diff. A revert
+          # can leave a different set of jobs on the cumulative push.
+          parent=$(git rev-parse --verify "$HEAD_SHA^1") || exit 0
+          git diff --name-only --no-renames "$parent" "$HEAD_SHA" > own-paths.txt || exit 0
+          separate=$(luajit -e '
+            io.write(dofile(".github/scripts/classify-changes.lua").queueEntryFile("own-paths.txt") and "yes" or "no")') || exit 0
+          [ "$separate" = yes ] || [ "$separate" = no ] || exit 0
+          if [ "$separate" = yes ] && [ "$parent" != "$GREEN_BASE" ]; then
+            if producer=$(bash .github/scripts/queue-specs.sh "$GREEN_BASE" "$PUSH_BEFORE" "$HEAD_SHA"); then
+              url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$producer"
+              echo "id=$producer" >> "$GITHUB_OUTPUT"
+              echo "url=$url" >> "$GITHUB_OUTPUT"
+              echo "The [compiler run]($url) and each subsequent spec or validator entry passed in the queue." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "No matching chain of queue runs. Run the combined checks here." >> "$GITHUB_STEP_SUMMARY"
+            fi
             exit 0
           fi
           found=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs" \
@@ -405,10 +404,14 @@ jobs:
       # Off the default branch a build job may start only from a compiler the
       # default branch built from one of this commit's own ancestors
       # (`.github/actions/prepare`). These are the nearest of them, newest
-      # first, along the default branch's first parents.
+      # first, along the default branch's first parents. A queue-covered
+      # push also needs this list for the Windows compiler probe.
       - name: Name the trunk commits this one contains
         id: trunk-commits
-        if: steps.changed.outputs.trunk-run == '' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+        if: >-
+          steps.changed.outputs.trunk-run == ''
+          && (steps.queue-run.outputs.id != ''
+            || github.ref != format('refs/heads/{0}', github.event.repository.default_branch))
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           HEAD_SHA: ${{ github.sha }}
@@ -486,8 +489,10 @@ jobs:
         run: |
           bash .github/scripts/test-required-ci.sh
           bash .github/scripts/test-merge-suite-timings.sh
+          bash .github/scripts/test-stage-leg-caches.sh
+          bash .github/scripts/test-windows-current-compiler.sh
           bash .github/scripts/test-trunk-compiler-keys.sh
-          python3 .github/scripts/test-restore-pr-compiler.py
+          node --test .github/scripts/test-restore-pr-compiler.mjs
           bash .github/scripts/test-restore-queue-artifact.sh
 
       - name: Check the local validation driver
@@ -503,6 +508,23 @@ jobs:
       # pass lenses that never ran.
       - name: Check the lens gate runs only in the merge queue
         run: luajit .github/scripts/test-lens-gate.lua
+
+      # A burst of PRs can put hundreds of shards ahead of required-ci.
+      # Count competing compiler runs once, after the local classification.
+      # A stale count or an unavailable API changes only concurrency.
+      - name: Check for competing compiler runs
+        id: capacity
+        if: github.event_name == 'pull_request' && steps.classify.outputs.linux-integration == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if timeout 8s gh api "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs?per_page=30" |
+              jq -e --arg self "$GITHUB_RUN_ID" '
+                [.workflow_runs[] | select((.id | tostring) != $self)
+                  | select(.status == "queued" or .status == "in_progress")] | length >= 2' >/dev/null; then
+            echo "busy=true" >> "$GITHUB_OUTPUT"
+          fi
 
       # Each platform's legs as data, and which platforms need a compiler built.
       - name: Compose the integration matrices
@@ -982,22 +1004,64 @@ jobs:
     if: needs.classify.outputs.build-windows-arm64 == 'true'
     runs-on: windows-11-arm
     timeout-minutes: 150
+    outputs:
+      generation: ${{ steps.current.outputs.generation }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
 
-      - name: Identify the stage built from the pinned seed
-        id: stage-one-key
+      # The stage-two job would discard a freshly built seed if the
+      # compiler from trunk already matches. Check before doing that work.
+      - name: Check for a current Windows ARM64 compiler on trunk
+        id: current
+        if: >-
+          (github.event_name == 'merge_group' || needs.classify.outputs.queue-run != '')
+          && needs.classify.outputs.trunk-commits != ''
         shell: bash
         env:
-          KEY: >-
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TRUNK_COMMITS: ${{ needs.classify.outputs.trunk-commits }}
+          CORE_PINS: ${{ hashFiles('scripts/toolchain.pins') }}
+          CORE_INPUTS: >-
+            ${{ hashFiles('src/**', 'templates/**', 'native/**', 'vm/**', 'runtime/**', 'scripts/**', 'bin/**',
+            'nupp.lua', 'notices/**', 'tests/run.lua') }}
+          WINDOWS_STAGE_KEY: &windows-stage-key >-
             nupp-windows-arm64-stage-one-v1-${{ hashFiles('src/**', 'templates/**', 'native/**',
             'vm/**', 'runtime/**', 'scripts/**', 'bin/**', 'nupp.lua', 'notices/**', 'tests/run.lua',
             '.github/scripts/build-windows-arm64-compiler.sh', '.github/scripts/with-windows-arm64-rust-tripwires.sh',
             '.github/actions/windows-arm64-tools/action.yml') }}
+        run: |
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          if bash .github/scripts/windows-current-compiler.sh "$temp/current"; then
+            exit 0
+          fi
+          if [[ $GITHUB_EVENT_NAME == merge_group ]] &&
+             bash .github/scripts/windows-current-compiler.sh "$temp/pr-current" "" pr; then
+            echo "pr=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No verified Windows compiler. Use the pinned seed."
+          fi
+
+      - name: Hand off the verified Windows ARM64 compiler
+        if: steps.current.outputs.generation != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-arm64-current
+          path: ${{ runner.temp }}/${{ steps.current.outputs.pr == 'true' && 'pr-current' || 'current' }}
+          retention-days: 2
+          if-no-files-found: error
+
+      - name: Identify the stage built from the pinned seed
+        if: &need-windows-seed steps.current.outputs.generation == ''
+        id: stage-one-key
+        shell: bash
+        env:
+          KEY: *windows-stage-key
         run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
       - name: Restore stage one for these compiler sources
+        if: *need-windows-seed
         id: stage-one
         uses: actions/cache@v4
         with:
@@ -1006,7 +1070,7 @@ jobs:
 
       - name: Recover stage one from the verified merge candidate
         id: stage-one-queue
-        if: steps.stage-one.outputs.cache-hit != 'true' && needs.classify.outputs.queue-run != ''
+        if: steps.current.outputs.generation == '' && steps.stage-one.outputs.cache-hit != 'true' && needs.classify.outputs.queue-run != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1018,11 +1082,13 @@ jobs:
           fi
 
       - name: Provision the native SDK
-        if: steps.stage-one.outputs.cache-hit != 'true' && steps.stage-one-queue.outputs.restored != 'true'
+        if: &build-windows-seed >-
+          steps.current.outputs.generation == '' && steps.stage-one.outputs.cache-hit != 'true'
+          && steps.stage-one-queue.outputs.restored != 'true'
         uses: ./.github/actions/windows-arm64-tools
 
       - name: Restore the compiler's toolchain
-        if: steps.stage-one.outputs.cache-hit != 'true' && steps.stage-one-queue.outputs.restored != 'true'
+        if: *build-windows-seed
         uses: actions/cache/restore@v4
         with:
           path: .nupp-cache/toolchain
@@ -1030,19 +1096,21 @@ jobs:
           restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build the compiler on the pinned Windows ARM64 core
-        if: steps.stage-one.outputs.cache-hit != 'true' && steps.stage-one-queue.outputs.restored != 'true'
+        if: *build-windows-seed
         shell: bash
         run: |
           bash .github/scripts/build-windows-arm64-compiler.sh pin build/windows-stage
           tar -cf build/windows-stage.tar -C build/windows-stage .
 
       - name: Record the seed stage's inputs
+        if: *need-windows-seed
         shell: bash
         env:
           KEY: ${{ steps.stage-one-key.outputs.key }}
         run: printf '%s\n' "$KEY" > build/stage-key
 
       - name: Hand off the native compiler built from the seed
+        if: *need-windows-seed
         uses: actions/upload-artifact@v4
         with:
           name: windows-arm64-stage-one
@@ -1071,6 +1139,7 @@ jobs:
         uses: ./.github/actions/prepare
         with:
           windows-arm64-bootstrap: "true"
+          windows-arm64-current: ${{ needs.build-windows-arm64-seed.outputs.generation }}
           save: "true"
           trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
@@ -1079,6 +1148,44 @@ jobs:
         uses: ./.github/actions/test-node
         with:
           save: "true"
+
+      # A queue ref's cache is invisible to the next queue entry. Only the
+      # trunk push for that same successful merge group can publish its work.
+      - name: Collect the Windows checker records from the queue
+        id: collect-windows-check
+        if: needs.classify.outputs.queue-run != ''
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}
+          CHECK_KEY: &windows-check-key >-
+            nupp-windows-check-v2-${{ hashFiles('.nupp/core-cli/current', 'src/**', 'tests/tools/test/runner/**',
+            'evals/lib/**', 'nupp.lua', 'scripts/toolchain.pins') }}
+        run: |
+          set -euo pipefail
+          # An exact hit has no artifact. Keep the records separate from
+          # the leg caches that every Windows test runner downloads.
+          dir="$RUNNER_TEMP/windows-check"
+          if gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --name "$CHECK_KEY" --dir "$dir" &&
+             [ -s "$dir/checks.buf" ]; then
+            mkdir -p build/cache
+            for record in checks.buf headers.buf type-functions.buf; do
+              if [ -s "$dir/$record" ]; then cp "$dir/$record" build/cache/; fi
+            done
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save the queue's Windows checker records on trunk
+        if: steps.collect-windows-check.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: &windows-check-files |
+            build/cache/checks.buf
+            build/cache/headers.buf
+            build/cache/type-functions.buf
+          key: *windows-check-key
 
       - *restore-trunk-leg-caches
       - *collect-queue-leg-caches
@@ -1112,13 +1219,18 @@ jobs:
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
 
+      # The stores stamp entries with the compiler generation. Runtime or
+      # bootstrap changes can replace it without touching src. Give that
+      # generation a new immutable key even when the project is unchanged.
       - name: Restore the content-validated compiler cache
+        id: checked-project
         uses: actions/cache/restore@v4
         with:
           path: build/cache
           key: >-
             nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('src/**', 'nupp.lua', 'scripts/toolchain.pins') }}
+            hashFiles('.nupp/core-cli/current', 'src/**', 'tests/tools/test/runner/**', 'evals/lib/**',
+            'nupp.lua', 'scripts/toolchain.pins') }}
           restore-keys: |
             nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-
 
@@ -1147,19 +1259,15 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: scripts/author-checks HEAD^1 --only Duplicates --summary "$GITHUB_STEP_SUMMARY"
 
-      # Saved whatever the two steps above concluded. The entries validate
-      # their own content, so a stale one is a miss and cannot change an
-      # answer, and a run that fails the check still keeps what the next run
-      # would otherwise redo.
+      # Publish a complete cache once. A failed run must leave the key
+      # available for the next successful run.
       - name: Save the content-validated compiler cache
-        if: always()
+        if: steps.checked-project.outputs.cache-hit != 'true' && steps.checked-project.outputs.cache-primary-key != ''
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
           path: build/cache
-          key: >-
-            nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('src/**', 'nupp.lua', 'scripts/toolchain.pins') }}
+          key: ${{ steps.checked-project.outputs.cache-primary-key }}
 
   build-linux-x64:
     name: Build the compiler / Linux x64
@@ -1286,6 +1394,9 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
+      # Keep every shard. Limit background runs and competing PRs, leaving
+      # the queue, pushes and a lone PR free to use all available runners.
+      max-parallel: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 8 || (github.event_name == 'pull_request' && needs.classify.outputs.busy == 'true') && 12 || 256 }}
       matrix:
         include: ${{ fromJSON(needs.classify.outputs.linux-legs) }}
     steps: &leg-steps
@@ -1469,13 +1580,14 @@ jobs:
             echo "NUPP_TEST_AOT_ARTIFACTS=$(cygpath -w "$dumps")"
           } >> "$GITHUB_ENV"
 
-      - name: Cache the Windows checker's work
+      - name: Restore the Windows checker's work
+        id: windows-check
         if: matrix.kind == 'gates' && runner.os == 'Windows'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
-          path: build/cache
-          key: nupp-windows-check-v1-${{ hashFiles('.nupp/core-cli/current', 'nupp.lua', 'src/**') }}
-          restore-keys: nupp-windows-check-v1-
+          path: *windows-check-files
+          key: *windows-check-key
+          restore-keys: nupp-windows-check-v2-
 
       # Linux checks the compiler in fast-checks. The other platforms run
       # the same check alongside the native contracts on one runner.
@@ -1483,6 +1595,27 @@ jobs:
         if: matrix.kind == 'gates' && runner.os != 'Linux'
         shell: bash
         run: ./bin/nupp check
+
+      - name: Hand off the Windows checker's work to trunk
+        if: >-
+          github.event_name == 'merge_group' && steps.windows-check.outcome == 'success'
+          && steps.windows-check.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: *windows-check-key
+          path: *windows-check-files
+          retention-days: 2
+
+      - name: Save Windows checker records on the default branch
+        if: >-
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+          && steps.windows-check.outcome == 'success' && steps.windows-check.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: *windows-check-files
+          key: *windows-check-key
 
       - name: Run the native platform bridge contracts
         if: matrix.kind == 'gates'
@@ -1761,23 +1894,7 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/leg-caches-out"
-          mkdir -p "$out"
-          stage() {
-            [ -d "$1" ] || return 0
-            (cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort -k3) | LC_ALL=C sort | LC_ALL=C comm -13 <(LC_ALL=C sort "$3") - \
-              | cut -d' ' -f3- | while IFS= read -r file; do
-              mkdir -p "$out/$2/$(dirname "$file")"
-              cp -p "$1/$file" "$out/$2/$file"
-            done
-          }
-          stage "$HOME/.cache/nupp/project-pieces" pieces "$RUNNER_TEMP/leg-pieces-placed"
-          stage build/test-runner/.nupp-test-cache/modules modules "$RUNNER_TEMP/leg-modules-placed"
-          stage build/cache/modules checkout-modules "$RUNNER_TEMP/leg-checkout-modules-placed"
-          if [ -n "$(find "$out" -type f -print -quit)" ]; then
-            echo "staged=true" >> "$GITHUB_OUTPUT"
-          fi
+          bash .github/scripts/stage-leg-caches.sh
 
       - name: Publish this leg's new cache entries
         if: ${{ !cancelled() && steps.new-leg-caches.outputs.staged == 'true' }}
@@ -1923,11 +2040,10 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      # An account runs five macOS jobs at once, and a nightly that holds all
-      # five leaves a merge group's smoke test waiting for an hour or more. The
-      # nightly's only other macOS job is `build-macos`, which every leg waits
-      # on, so it never adds a fifth.
-      max-parallel: ${{ github.event_name == 'schedule' && 4 || 256 }}
+      # A nightly or manual full run can occupy all five Mac runners for
+      # hours. Leave one free for merge queue smoke checks. The build that
+      # supplies this matrix has already finished when its legs start.
+      max-parallel: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 4 || 256 }}
       matrix:
         include: ${{ fromJSON(needs.classify.outputs.macos-legs) }}
     steps: *leg-steps
@@ -2007,7 +2123,7 @@ jobs:
 
       # Stage one's pieces are the pinned seed's lowering of each module, keyed
       # by the seed and that module's own inputs, as a local `nupp fixpoint`
-      # reuses them. A core-dev push builds stage one alone into a store of its
+      # reuses them. A trunk push builds stage one alone into a store of its
       # own and saves it, where every queue branch can read it; nothing from
       # stages two and three, new compilers every time, goes with it. The
       # nightly run and a dispatch start cold, as a fresh checkout does.
@@ -2017,7 +2133,7 @@ jobs:
         run: |
           case "${{ github.event_name }}:${{ github.ref_name }}" in
             schedule:* | workflow_dispatch:*) mode=cold ;;
-            push:core-dev) mode=keep ;;
+            push:main | push:core-dev) mode=keep ;;
             *) mode=read ;;
           esac
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
@@ -2043,13 +2159,17 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/fixpoint-seed-cache/pieces
-          key: nupp-fixpoint-seed-pieces-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.seed.outputs.digest }}-${{ github.sha }}
+          key: nupp-fixpoint-seed-pieces-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.seed.outputs.digest }}-${{ steps.fixpoint-inputs.outputs.key || github.sha }}
           restore-keys: nupp-fixpoint-seed-pieces-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.seed.outputs.digest }}-
 
       # The fixpoint's stage one, as runCore runs it, into the store saved below.
       - name: Build stage one for the seed's pieces
         id: seed-stage
-        if: steps.seed-pieces-mode.outputs.mode == 'keep' && steps.seed.outputs.digest != ''
+        # An exact hit already holds the pieces this step would save.
+        # Only a verified receipt can skip the fixpoint below.
+        if: >-
+          steps.seed-pieces-mode.outputs.mode == 'keep' && steps.seed.outputs.digest != ''
+          && steps.seed-pieces.outputs.cache-hit != 'true'
         # A failure here costs only the next queue run's head start; the
         # fixpoint below, when it runs, reports it as its own.
         continue-on-error: true

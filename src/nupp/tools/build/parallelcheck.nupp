@@ -811,21 +811,9 @@ function parallelcheck.run(input: any): (any?, string?)
     table.sort(objects, function(left, right): boolean
         return left.path < right.path
     end)
-    local headers: {any} = {}
-    for _, object in ipairs(objects) do
-        if type(object.header) ~= "table"
-            or object.header.path ~= object.path
-            or type(object.sourceHash) ~= "string"
-            or not inc.rememberHeader(object.header, object.sourceHash)
-        then
-            return abandon("source changed during the parallel scan: " .. tostring(object.path))
-        end
-        local source = sources[object.path]
-        if source ~= nil then
-            source.hash = object.sourceHash
-            source.syntaxRequests = object.syntaxRequests
-        end
-        headers[#headers + 1] = {header = object.header, sourceHash = object.sourceHash}
+    local headers, changed = moduleobject.prepareHeaders(inc, objects, sources, input.coreCatalog ~= nil)
+    if headers == nil then
+        return abandon(changed)
     end
     if onlyHeaders then
         closeChildren(false)

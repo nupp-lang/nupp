@@ -23,7 +23,7 @@ export function portableKey(key: string?): string?
         return nil
     end
     if compilerPrefix == nil then
-        local root = require("nupp.compiler.project.env").compilerRoot()
+        local root = require("nupp.compiler.bundled").compilerRoot()
         compilerPrefix = root and (require("nupp.compiler.fs").normalize(root) .. "/") or ""
     end
     local prefix = compilerPrefix as string

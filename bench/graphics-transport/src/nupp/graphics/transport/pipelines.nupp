@@ -2,7 +2,6 @@
 module nupp.graphics.transport.pipelines
 
 local memory = require("nupp.runtime.provider.wgpumemory")
-local render = require("nupp.runtime.provider.wgpurender")
 local resources = require("nupp.graphics.transport.resources")
 local json = require("nupp.codec.json.provider")
 
@@ -261,6 +260,7 @@ local function renderPipeline(registry: resources.Registry, action: any): nil
     desc.multisample.alphaToCoverageEnabled = source.multisample and source.multisample.alphaToCoverageEnabled and 1
         or 0
     desc.fragment = memory.raw(fragment(registry, source.fragment))
+    local render = registry.render
     retain(registry, action.id, "render pipeline", render.createpipeline(registry.device, desc), render.releasepipeline)
 end
 

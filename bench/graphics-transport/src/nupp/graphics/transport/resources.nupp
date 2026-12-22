@@ -2,7 +2,6 @@
 module nupp.graphics.transport.resources
 
 local memory = require("nupp.runtime.provider.wgpumemory")
-local render = require("nupp.runtime.provider.wgpurender")
 local wgpu = require("nupp.runtime.provider.wgpu")
 local json = require("nupp.codec.json.provider")
 
@@ -12,6 +11,7 @@ export type Registry = {
     device: any,
     queue: any,
     lib: any,
+    render: any,
     assets: {[string]: string},
     views: {[integer]: any},
     handles: {[integer]: any},
@@ -169,6 +169,7 @@ local function createTexture(registry: Registry, action: any): nil
         end
         desc.viewFormats = memory.raw(array)
     end
+    local render = registry.render
     retain(registry, ref, "texture", render.createtexture(registry.device, desc), render.releasetexture)
 end
 
@@ -186,6 +187,7 @@ local function createView(registry: Registry, action: any): nil
     desc.aspect = named("texture aspect", value(range.aspect) or "all")
     desc.usage = value(source.usage) == nil and 0 or flags("texture usage", source.usage)
     local texture = handle(registry, action.parent, "texture")
+    local render = registry.render
     retain(registry, action.id, "view", render.createtextureview(texture, desc), render.releasetextureview)
 end
 
@@ -203,6 +205,7 @@ local function createSampler(registry: Registry, action: any): nil
     desc.lodMaxClamp = source.lod_max_clamp
     desc.compare = named("compare", source.compare)
     desc.maxAnisotropy = source.anisotropy_clamp
+    local render = registry.render
     retain(registry, ref, "sampler", render.createsampler(registry.device, desc), render.releasesampler)
 end
 
@@ -247,7 +250,14 @@ local function writeTexture(registry: Registry, action: any): nil
     layout.offset = action.layout.offset
     layout.bytesPerRow = action.layout.bytes_per_row
     layout.rowsPerImage = action.layout.rows_per_image
-    render.writetexture(registry.queue, target, memory.raw(source), #source as uint64, layout, dimensions(action.size))
+    registry.render.writetexture(
+        registry.queue,
+        target,
+        memory.raw(source),
+        #source as uint64,
+        layout,
+        dimensions(action.size)
+    )
 end
 
 export function apply(registry: Registry, kind: string, action: any): boolean
