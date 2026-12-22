@@ -673,6 +673,34 @@ function M.workerChannelDeliveryRunsInDedicatedLegsOnEveryPlatform()
     end
 end
 
+function M.xmlSuitesShareOneWorkerAcrossTheFullLinuxAndWindowsLanes()
+    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    for _, platform in ipairs(composer.platforms) do
+        if platform.key ~= "macos" then
+            local shared, xml = {}, {}
+            for _, leg in ipairs(composer.compose(platform, true, true)) do
+                if leg.select:match("^%-%-lane=shared ") then
+                    shared[#shared + 1] = assert(leg.select:match("%-%-exclude=(%S+)"))
+                elseif leg.id == platform.key .. "-xml-1" then
+                    test.eq(leg.jobs, 1)
+                    test.eq(leg.shards, 1)
+                    for name in leg.select:gmatch("%S+") do
+                        test(name:match("^xml%w+test$") and not xml[name])
+                        xml[name] = true
+                    end
+                end
+            end
+            test(xml.xmlreadertest and xml.xmlwritertest and not xml.xmlconformancetest)
+            test(#shared > 0)
+            for _, omitted in ipairs(shared) do
+                for name in pairs(xml) do
+                    test(("," .. omitted .. ","):find("," .. name .. ",", 1, true))
+                end
+            end
+        end
+    end
+end
+
 function M.balancedShellCasesExcludeTheSameSuitesFromTheShellLane()
     local composer = dofile(".github/scripts/compose-integration-matrix.lua")
     local expected = {
