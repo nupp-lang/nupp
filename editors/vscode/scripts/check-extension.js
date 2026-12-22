@@ -36,7 +36,7 @@ const luacase = nuppSpelling?.ignoreRegExpList?.map((pattern) => {
   return new RegExp(source, flags);
 });
 if (!luacase?.some((pattern) => "allocatorcontract".replace(pattern, "") === "")
-  || luacase.some((pattern) => "allocatorContract".replace(pattern, "") === "")) {
+  || luacase.some((pattern) => "allocatorContract".replace(pattern, "") !== "allocatorContract")) {
   throw new Error("cSpell must skip luacase names in Nupp but still check camelCase");
 }
 if (manifest.icon !== "icon.png") {
