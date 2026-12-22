@@ -673,6 +673,27 @@ function M.workerChannelDeliveryRunsInDedicatedLegsOnEveryPlatform()
     end
 end
 
+function M.linuxX64BackendCasesHaveSeparateRunners()
+    local job = assert(compilerWorkflow():match("\n  owned%-backend%-linux%-x64:(.-)\n  differential:"))
+    local matrix = assert(job:match("check: %[(.-)%]"))
+    local expected = {
+        guest = "pepublishtest/anX64GuestRunsACheckedProgram",
+        recovery = "petieruptest/aCheckedFunctionCanResumeInTheInterpreter",
+        publication = "pepublishtest/anX64TierUpRequestPublishesItsCode",
+        ["hot-loops"] = "petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter"
+    }
+    for name, case in pairs(expected) do
+        test((", " .. matrix .. ", "):find(", " .. name .. ", ", 1, true))
+        local invocation = "if: matrix.check == '"
+            .. name
+            .. "'\n        run: ./bin/nupp test --jobs=1 --fresh --case="
+            .. case
+        test(job:find(invocation, 1, true), name)
+        local _, count = job:gsub("%-%-case=" .. case, "")
+        test.eq(count, 1)
+    end
+end
+
 function M.xmlSuitesShareOneWorkerAcrossTheFullLinuxAndWindowsLanes()
     local composer = dofile(".github/scripts/compose-integration-matrix.lua")
     for _, platform in ipairs(composer.platforms) do

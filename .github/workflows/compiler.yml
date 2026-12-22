@@ -1299,7 +1299,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [graphs, recovery, hot-loops]
+        check: [graphs, guest, recovery, publication, hot-loops]
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -1323,13 +1323,17 @@ jobs:
             --case=pegraphstagetest/aFunctionCanExitAtEveryInstructionBoundary \
             --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice
 
-      - name: Run x86-64 guest publication and recovery
+      - name: Run the x86-64 checked guest
+        if: matrix.check == 'guest'
+        run: ./bin/nupp test --jobs=1 --fresh --case=pepublishtest/anX64GuestRunsACheckedProgram
+
+      - name: Run x86-64 interpreter recovery
         if: matrix.check == 'recovery'
-        run: |
-          ./bin/nupp test --jobs=1 --fresh \
-            --case=pepublishtest/anX64GuestRunsACheckedProgram \
-            --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
-            --case=pepublishtest/anX64TierUpRequestPublishesItsCode
+        run: ./bin/nupp test --jobs=1 --fresh --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter
+
+      - name: Run x86-64 code publication
+        if: matrix.check == 'publication'
+        run: ./bin/nupp test --jobs=1 --fresh --case=pepublishtest/anX64TierUpRequestPublishesItsCode
 
       - name: Run x86-64 checked hot loops
         if: matrix.check == 'hot-loops'
