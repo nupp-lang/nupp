@@ -49,7 +49,8 @@ and [encoding and size](../../design/runtime/nupp-native-runtime/vm-snapshots-re
 This spec builds them on the snapshot coverage the
 [native runtime plan](nupp-native-runtime/nupp-native-runtime.md#tasks)
 extends in `graph-snapshots` and `event-loop-restore`. Bounded history and
-rewind stay in that plan's `snapshot-history`.
+rewind stay in that plan's `snapshot-history`. Both plans depend on
+[stable snapshot identity](snapshot-identity.md#design).
 
 Each policy, report and diagnostic lands with the generated reference and
 the [library inventory](../../design/standard-library/nupp-library-inventory.md)
@@ -60,7 +61,6 @@ seed understands it.
 ```mermaid
 graph TD
   subgraph phase_snapshot_policy_model["snapshot-policy-model Check captures against restore policies"]
-    snapshot_object_ids["snapshot-object-ids Decide stable snapshot object IDs"]
     snapshot_policy_declarations["snapshot-policy-declarations Resolve restore policies apart from their types"]
     snapshot_capturability["snapshot-capturability Refuse captures no policy covers"]
     snapshot_prepare_effects["snapshot-prepare-effects Hold preparation to reversible effects"]
@@ -79,7 +79,7 @@ graph TD
     snapshot_startup_base["snapshot-startup-base Save only what changed since start-up"]
     snapshot_size_report["snapshot-size-report Report where a save's bytes go"]
   end
-  snapshot_object_ids --> snapshot_policy_declarations
+  spec_snapshot_identity[["spec snapshot-identity"]]
   snapshot_policy_declarations --> snapshot_capturability
   snapshot_capturability --> snapshot_prepare_effects
   snapshot_prepare_effects --> snapshot_host_resources
@@ -92,35 +92,36 @@ graph TD
   snapshot_restore_modes --> snapshot_typed_encoding
   snapshot_typed_encoding --> snapshot_startup_base
   snapshot_startup_base --> snapshot_size_report
+  spec_snapshot_identity --> snapshot_policy_declarations
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
 - [ ] `snapshot-policy-model` Check captures against restore policies (**PHASE**)
-  - [ ] `snapshot-object-ids` Decide stable snapshot object IDs
-    - Door: one-way: the choice fixes the object header or adds a side table every allocation pays for.
-    - The runtime contracts record the choice between a header word and a side table with a serial, measured on the parser and checker workloads. A test shows reused addresses after collection never confuse two objects.
   - [ ] `snapshot-policy-declarations` Resolve restore policies apart from their types
-    - Door: one-way: `nupp.snapshot.policy` becomes the public form every resource provider writes.
+    - Depends on spec: `snapshot-identity`
+    - Door: one-way: providers write `nupp.snapshot.policy` with a public `nupp.snapshot.RestoreContext`.
     - The checker resolves a policy by type identity, refuses a second policy and a policy outside the type's package or binding package, and orders preparation by descriptor references. In-process tests cover a policy for a standard and a user type, both refusals, and a descriptor captured as ordinary data.
   - [ ] `snapshot-capturability` Refuse captures no policy covers
-    - Door: one-way: captures that fail at run time today stop compiling.
+    - Door: one-way: uncovered captures stop compiling and the checker adds the `snapshot-field-override` lint.
     - A capture reaching an uncovered type reports its field path, type and owning package. The same capture through `any` fails at save time with the same path. The `snapshot-field-override` lint reports a field-level override. Plain records, closures, coroutines and known-layout `cdef` values need no code.
   - [ ] `snapshot-prepare-effects` Hold preparation to reversible effects
-    - A policy whose `prepare` writes a file, sends a request or spawns a process fails its effect contract. Opening, reading and allocating pass. A host refers to a game by named roots, and a test shows a retired game's objects are unusable after publication.
+    - A policy whose `prepare` writes a file, sends a request or spawns a process fails its effect contract. A proven non-truncating reopen, reading and allocating pass. Opens in truncating or unknown modes and calls with unknown external effects fail. A host refers to a game by named roots, and a test shows a retired game's objects are unusable after publication.
 - [ ] `snapshot-provider-policies` Ship the standard library's policies (**PARALLEL**) (**PHASE**)
   - [ ] `snapshot-host-resources` Move files, timers and processes onto policies
-    - Files reopen without truncation and check identity, timers re-arm from their deadlines, and processes fail or respawn as their policy says, all through `nupp.snapshot.policy`. Existing graph snapshot coverage passes unchanged.
+    - Files reopen without truncation and check identity, timers re-arm from their deadlines, and processes fail or respawn as their policy says, all through `nupp.snapshot.policy`. An idle socket fails on first use after restore without reconnecting. Existing graph snapshot coverage passes unchanged.
   - [ ] `snapshot-gpu-origins` Rebuild GPU resources from recorded origins
+    - Door: one-way: `nupp.snapshot.recompute`, `nupp.snapshot.readback` and `nupp.snapshot.lose` choose a public per-value policy.
     - The GPU provider records an asset or source value per buffer, texture and shader at creation. `nupp.snapshot.recompute`, `readback` and `lose` choose per value. A storage buffer defaults to readback. Tests restore each origin and strategy, and a recipe reads another restored buffer.
   - [ ] `snapshot-foreign-data` Capture native data by layout
     - Owned allocations copy by layout and remap typed pointer fields. An untyped pointer or opaque handle is refused unless its binding declares a policy. The SQLite binding restores through `sqlite3_serialize`.
 - [ ] `snapshot-live-operations` Drain operations and fork safely (**PHASE**)
   - [ ] `snapshot-drain` Drain external operations within a deadline
-    - Door: one-way: `drain`, `ontimeout` and `nupp.snapshot.atomic` become public capture options.
-    - New external operations park while a capture drains. Local file operations always complete. At the deadline `"abort"` captures nothing and reports each request with where it started, and `"capture"` fails each caller with "interrupted by restore" after a restore. No test observes a request sent twice. A capture waits for `nupp.snapshot.atomic` to return. History captures do not drain.
+    - Door: one-way: `nupp.snapshot.capture`, its `drain` and `ontimeout` options and `nupp.snapshot.atomic` become public.
+    - New external operations outside an admitted atomic section park while a capture drains. Local file operations must finish before capture. At the deadline `"abort"` captures nothing and reports each request with where it started, and `"capture"` fails each caller with "interrupted by restore" after a restore. No test observes a request sent twice. A drain between two writes in `nupp.snapshot.atomic` lets the second write finish. If the section or a file operation misses the deadline, neither timeout mode takes a snapshot, and parked callers resume. History captures do not drain.
   - [ ] `snapshot-restore-modes` Resume or fork a captured game
+    - Door: one-way: resume and fork expose different identity and clock guarantees.
     - A resume restores `math.Random` streams and identities exactly. A fork reseeds cryptographic randomness, drops TLS session state and regenerates identity generators, and a provider that cannot regenerate refuses it. Both report the wall-clock jump and changed host facts.
 - [ ] `snapshot-compact-saves` Keep durable saves small and accounted for (**PHASE**)
   - [ ] `snapshot-typed-encoding` Encode saves by schema and type
@@ -129,4 +130,5 @@ graph TD
   - [ ] `snapshot-startup-base` Save only what changed since start-up
     - A save references objects unchanged since start-up instead of storing them, and restores in a fresh process of the same build. A world mostly unchanged since start-up saves only its changed objects.
   - [ ] `snapshot-size-report` Report where a save's bytes go
+    - Door: one-way: expose `nupp.snapshot.SizeReport` and `nupp snapshot inspect FILE`.
     - Every capture returns sizes by root, type and field path, `nupp snapshot inspect FILE` prints them, and a test holds a fixture save to a byte budget. A durable type whose recorded fingerprint changes without a `serde.Migration` fails the build.

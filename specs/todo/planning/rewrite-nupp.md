@@ -66,6 +66,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [ci-reliability-and-speed](../../done/testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
 | [cheap-to-change](../../done/testing/cheap-to-change.md#design) | done | Test cost budgets and shared test infrastructure. |
 | [nupp-language-contract](../language/nupp-language-contract.md#design) | 2 | Stable bindings, runtime Nupp evaluation, math, diagnostics and cleanup. |
+| [snapshot-identity](../runtime/snapshot-identity.md#design) | 2 | Stable object IDs for history and compact saves. |
 | [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. |
 | [core-design-values](../../done/runtime/core-design-values.md#design) | done | Value representation. |
 | [core-design-frames-and-calls](../../done/runtime/core-design-frames-and-calls.md#design) | done | Frames and calling convention. |
@@ -128,6 +129,8 @@ spec, so a spec that others wait on stays small. These are the waits
 between specs. Tasks that need a browser runtime, which no spec builds
 yet, start with a manual task instead.
 
+- `snapshot-history-branches` and `snapshot-policy-declarations` wait on
+  `snapshot-identity` so they identify objects the same way after collection.
 - `graph-background-jit` in compiled-tiers, `owned-x86-64`,
   `owned-runtime-arm64` and `graph-vectorize` need graph-stage, whose code
   has to beat the interpreter before they start.

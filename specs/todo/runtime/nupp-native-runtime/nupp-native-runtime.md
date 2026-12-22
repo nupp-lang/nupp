@@ -160,6 +160,7 @@ graph TD
     target_parity["target-parity Verify browser, Wasm, GPU and target-specific delivery"]
   end
   spec_compiled_tiers[["spec compiled-tiers"]]
+  spec_snapshot_identity[["spec snapshot-identity"]]
   spec_nupp_allocation_elimination[["spec nupp-allocation-elimination"]]
   spec_owned_runtime[["spec owned-runtime"]]
   spec_vectorization[["spec vectorization"]]
@@ -346,6 +347,7 @@ graph TD
   spec_compiled_tiers --> hot_reload
   spec_compiled_tiers --> graph_optimizations
   spec_compiled_tiers --> result_destinations
+  spec_snapshot_identity --> snapshot_history_branches
   spec_nupp_allocation_elimination --> frame_layouts
   spec_nupp_allocation_elimination --> result_destinations
   spec_owned_runtime --> backend_quality
@@ -434,6 +436,7 @@ graph TD
     - Verify invalidation of inlined bodies, layout refusal or migration, and pending task/schema behavior. Retain published safe-point replacement coverage.
   - [ ] `snapshot-history` Build bounded snapshot history and rewind
     - [ ] `snapshot-history-branches` Keep a bounded history of independent branches
+      - Depends on spec: `snapshot-identity`
       - Door: one-way: adds the public history object the Tecs snapshot plan names, whose API doesn't exist yet.
       - Following the Tecs snapshot plan, tests rewind to any retained snapshot on each of two independent branches, and the oldest snapshot past the retention bound is dropped.
       - A segment kept as recorded inputs between keyframes seeks to the same state as a delta segment over the same ticks, within the same byte budget.

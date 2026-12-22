@@ -227,11 +227,13 @@ Preparation failure, or discarding the prepared game, disposes the candidate
 and resumes the old game. The old game stays paused while a candidate is
 prepared; branches that advance on their own use fork.
 
-Preparation must be reversible or isolated. A policy's `prepare` may open,
-read and allocate. It may not write externally: no truncation, no network
-request, no process spawn. The checker holds `prepare` to that with the
-existing [effect contracts](../../../../docs/learn/language/effects.md), so a
-policy that cannot meet it fails to compile, not to restore. A host holds
+Preparation must be reversible or isolated. A policy's `prepare` may read,
+allocate and reopen an existing file without creating or truncating it.
+The [effect contracts](../../../../docs/learn/language/effects.md) mark
+opaque external effects. That flag alone cannot distinguish reopening a file
+from truncating it. Require a trusted provider operation with a proven
+reversible mode. Reject unknown modes, unclassified external calls, writes,
+network requests and process creation at compile time. A host holds
 named roots of a game, never its objects, because publication invalidates
 every object of the retired game.
 
@@ -461,12 +463,19 @@ if not image then
 end
 ```
 
-While a capture drains, the game keeps running and a task that starts a new
-external operation parks until the capture ends, so the drain converges.
+At the start of a drain, park new atomic sections and new external operations
+until capture succeeds or aborts. Tasks already inside `nupp.snapshot.atomic`
+may finish the section, including its remaining operations and nested calls.
+Otherwise a drain between two writes would park the second write while
+waiting for the section to return.
+
+If a section or local file operation is still running at the deadline,
+abort capture in either timeout mode and release the parked tasks.
+The network timeout choice applies only once those prerequisites hold.
 
 | Operation | During the drain | At the deadline |
 | --- | --- | --- |
-| Local file and disk operations | Always awaited | Never left pending |
+| Local file and disk operations | Always awaited | Abort capture if still pending |
 | Network requests: HTTP, uploads, DNS, message sends | Awaited | `"abort"` (the default) captures nothing and reports each pending request with where it started. `"capture"` takes the snapshot, and after restore each awaiting caller fails with "interrupted by restore" |
 | Streams: socket reads, device streams | Not awaited | Fail on next use |
 
