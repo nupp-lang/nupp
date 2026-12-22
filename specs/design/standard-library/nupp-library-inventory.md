@@ -605,6 +605,30 @@ identify a legacy host, select library paths, key test builds or limit
 template execution probe the host privately. The toolchain still installs
 LuaJIT's own modules for external scripts.
 
+### Callers to migrate
+
+The native host also returns `nil` for `getfenv`, `setfenv`, `newproxy`,
+`string.dump` and `package.searchers`. Checked code can no longer name
+those globals and fields. The [file adapter](../../../src/io/internal/portablefile.nupp),
+[process adapter](../../../src/io/internal/process/init.nupp) and
+[buffer adapter](../../../src/nupp/io/internal/bytes.nupp) still probe
+for a private proxy on older hosts. Keep their cleanup paths until
+ownership and `defer` cover errors, cancellation and abandonment.
+
+| Facility | Where it still runs | Migration |
+| --- | --- | --- |
+| `load`, `loadstring`, `loadfile`, `dofile` | The [CLI](../../../src/nupp/tools/cli/run.nupp), [manifest reader](../../../src/nupp/tools/build/manifest.nupp), [templates](../../../src/nupp/tools/template.nupp) and [test runner](../../../src/nupp/tools/cli/testrunner.nupp) evaluate code. The [project reader](../../../src/nupp/compiler/project/header.nupp) also evaluates literals. | Parse literals directly. Use checked units for source once available. Preserve manifest restrictions, the pinned seed and private loading of verified images. |
+| `_G`, `_VERSION`, mutable `package` fields | The [instance loader](../../../src/nupp/runtime/luaload.nupp) aliases `package.loaded`. [Worker startup](../../../src/nupp/runtime/provider/coreworkers.nupp) looks up modules. [Version reporting](../../../src/nupp/tools/version.nupp) and [test caching](../../../tests/cache.lua) inspect the host. | Give each instance a private registry. Preserve cycles and initialization order. Pass host metadata and search paths explicitly. |
+| Global `unpack` | The [legacy loader](../../../src/nupp/compiler/runtime/init.nupp), [CLI](../../../src/nupp/tools/cli/run.nupp) and [browser workers](../../../src/nupp/runtime/browser/workers.nupp) can run on hosts without `table.unpack`. | Use `table.unpack` for checked calls, including tuple slices. Keep a fallback inside adapters that still need it. |
+| `bit` | The [runtime adapter](../../../src/nupp/runtime/bitops.nupp) and [compiler adapter](../../../src/nupp/compiler/bitops.nupp) still serve constant evaluation and library fallbacks. | Use typed operators for integer inputs. Check signed wrapping, rotation counts and variadic folds. Preserve the legacy conversion of fractional inputs where callers rely on it. |
+| `ffi` | [Native storage](../../../src/nupp/runtime/provider/nativestorage.nupp) allocates and copies buffers. [Packaged views](../../../tests/core/nupp/core/catalogsharedbytes.nupp) use the compiler's [scalar type witnesses](../../../src/nupp/compiler/vm/scalartypeof.nupp). | Use checked C bindings and typed views. Keep alignment and allocator selection. The external Lua host uses `errno` in [the runner](../../../tests/run.lua) and `metatype` in [the benchmark](../../../bench/reification.lua). The checked interface also drops unused `typeinfo` and `offsetof`. |
+| Collector controls and finalizers | [Benchmarks](../../../src/debug/bench.nupp) and [tiering](../../../src/nupp/compiler/pe/tierup.nupp) pause collection. [Guest tests](../../../tests/core/catalog-gc-options.nupp) cover modes and parameters. | Keep collection and counting public. Move tuning and mode checks behind the private runtime interface. Use owned resources for cleanup. |
+
+Scripts executed by a separate Lua host, including the
+[CI coverage check](../../../.github/scripts/validate-ci-coverage.lua),
+can still load Lua files. The [provider test double](../../../tests/helpers/providerstate.lua)
+can still supply an environment to its host interpreter.
+
 ### Math operations
 
 At `abcc55b29` the checker accepted `math.cosh`, `deg`, `frexp`, `ldexp`, `modf`,

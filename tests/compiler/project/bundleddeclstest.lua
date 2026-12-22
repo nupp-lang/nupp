@@ -99,6 +99,27 @@ print(debug.reload.generation())
     )
 end
 
+function M.ffiImportsExposeOnlyTheRemainingHostOperations()
+    local imports = 'local ffi = require("ffi")\nlocal alias = ffi\n'
+    for _, name in ipairs({"typeinfo", "offsetof", "metatype", "errno"}) do
+        local reads = "print(ffi." .. name .. ")\nprint(alias." .. name .. ")"
+        testAssert.eq(diagsUnderPrelude(imports .. reads), "NUPP2004:3 NUPP2004:4", name)
+        testAssert.eq(diagsUnderPrelude('local {' .. name .. '} = require("ffi")'), "NUPP2004:1", name)
+    end
+    testAssert.eq(
+        diagsUnderPrelude(
+            imports
+            .. [[
+local witness: ctype<uint8> = ffi.typeof<uint8>()
+local alignment: integer = alias.alignof("int")
+local little: boolean = alias.abi("le")
+print(witness, alignment, little)
+]]
+        ),
+        ""
+    )
+end
+
 function M.tlsOverviewExampleChecksAgainstItsPublicApi()
     local source = assert(require("nupp.compiler.bundled").source("/io/net/init.nupp"))
     local example = assert(source:match("## TLS.-```nupp\n(.-)\n```"))
@@ -249,15 +270,54 @@ function M.retiredVmServicesHaveNoCheckedExports()
     end
 end
 
+local function carriedSources()
+    local manifest = assert(loadfile(ROOT .. "/nupp.lua"))()
+    local resources = {}
+    for _, resource in ipairs(manifest.build.targets.dist.resources) do
+        if type(resource) == "table" then
+            resources[resource.output] = resource.source
+        end
+    end
+
+    return resources
+end
+
 function M.vmSourcesAndPackagedProvidersUseTheSameModule()
     local env = envMod.new(ROOT, {config = {include = {"vm/decls", "vm/lib", "src"}}})
-    for _, name in ipairs({"nupp.cli.internal.terminalhost", "nupp.runtime.provider.nativestorage"}) do
+    local packaged = envMod.new("/private/tmp/nupp-vm-provider-consumer", {cache = false, typeRoots = {}})
+    local resources = carriedSources()
+    for _, name in ipairs({
+        "nupp.cli.internal.terminalhost",
+        "nupp.compiler.hostpid",
+        "nupp.compiler.nativehash",
+        "nupp.runtime.provider.nativestorage",
+        "nupp.digest.internal.sha256",
+        "nupp.vm.cryptobinding",
+        "nupp.vm.storagebinding",
+        "nupp.vm.systembinding",
+    }) do
         local path = "/" .. name:gsub("%.", "/") .. ".nupp"
         local source = assert(envMod.findModulePath(env, name))
-        testAssert.eq(source:sub(-#path), path, name)
-        testAssert.eq(env.bundledImplementation(name), path, name)
-        local loaded = assert(env.loadBundledModule(name))
+        local origin = "/src" .. path
+        testAssert.eq(source:sub(-#origin), origin, name)
+        testAssert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
+        testAssert.eq(packaged.bundledImplementation(name), path, name)
+        testAssert.eq(packaged.bundledInternal(name), true, name)
+        local loaded = assert(packaged.loadBundledModule(name), name)
         testAssert(loaded.declared and not loaded.declarationOnly, name)
+    end
+end
+
+function M.vmAdaptersExportTheirDeclaredProviderTypes()
+    local env = envMod.new("/private/tmp/nupp-vm-adapter-consumer", {cache = false, typeRoots = {}})
+    local contracts = assert(env.resolveModuleExports(env, "nupp.runtime.contracts"))
+    for name, contract in pairs({
+        ["nupp.vm.cryptobinding"] = "EntropyProvider",
+        ["nupp.vm.storagebinding"] = "CstorageProvider",
+        ["nupp.vm.systembinding"] = "SystemProvider",
+    }) do
+        local actual = assert(env.resolveModule(env, name), name)
+        testAssert.eq(actual, assert(contracts.types[contract]), name)
     end
 end
 
@@ -280,13 +340,7 @@ function M.reIsNotACompilerProvidedModule()
 end
 
 function M.compilerCarriesEveryFeatureRuntimeSource()
-    local manifest = assert(loadfile(ROOT .. "/nupp.lua"))()
-    local resources = {}
-    for _, resource in ipairs(manifest.build.targets.dist.resources) do
-        if type(resource) == "table" then
-            resources[resource.output] = true
-        end
-    end
+    local resources = carriedSources()
     local native = require("nupp.compiler.native")
     for _, effect in ipairs(native.effectNames()) do
         local feature = native.feature(effect)
