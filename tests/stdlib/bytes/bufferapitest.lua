@@ -75,14 +75,14 @@ function M.nativeAndFallbackAgreeOnRandomFifoSequences()
     local fallback = isolated({["nupp.io.internal.bytes"] = true, ["nupp.io.internal.bufferstate"] = true}, {
         ["nupp.io.internal.nativebuffer"] = {},
     })("nupp.io.internal.bytes").Buffer
-    local bit = require("bit")
+    local word = math.u32
     local state = 20260928
 
     local function draw(n)
-        state = bit.bxor(state, bit.lshift(state, 13))
-        state = bit.bxor(state, bit.rshift(state, 17))
-        state = bit.bxor(state, bit.lshift(state, 5))
-        return (state % 4294967296) % n
+        state = word.xorbits(state, word.shiftleft(state, 13))
+        state = word.xorbits(state, word.shiftrightlogical(state, 17))
+        state = word.xorbits(state, word.shiftleft(state, 5))
+        return state % n
     end
 
     local values = {"", "a", "hello", "\0\255", 0, -1, 1.5, 1e100, 2 ^ 53}

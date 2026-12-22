@@ -699,18 +699,18 @@ end
 return CRC
 ]]
     local got = run("comptimetest.matchesAnIndependentComputationOfTheSameTable", src)
-    local bit = require("bit")
+    local word = math.u32
     local want = {}
     for byte = 0, 255 do
         local acc = byte
         for _ = 1, 8 do
-            if bit.band(acc, 1) ~= 0 then
-                acc = bit.bxor(0xedb88320, bit.rshift(acc, 1))
+            if acc % 2 ~= 0 then
+                acc = word.xorbits(0xedb88320, word.shiftrightlogical(acc, 1))
             else
-                acc = bit.rshift(acc, 1)
+                acc = word.shiftrightlogical(acc, 1)
             end
         end
-        want[byte + 1] = acc
+        want[byte + 1] = word.toi32(acc)
     end
     testAssert.eq(#got, 256, "entry count")
     for index = 1, 256 do
