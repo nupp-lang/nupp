@@ -297,11 +297,11 @@ signatures, nominal shape identities, and dependency digests. Cross-image
 function values identify both image and function, rather than treating a local
 index as process-global. An incompatible or missing import is a load error;
 it cannot silently become an `any` call. Source-only plugins are checked and
-compiled to this same image format before loading. Loading a plugin
-invalidates compiled code whose call-target assumptions it breaks (5.3). A
-typed plugin's code tiers up like the program's own; code compiled from Lua
-source at run time, a Lua plugin's or a `load` chunk's, runs only in the
-interpreter.
+compiled to this same image format before loading. Resolve imports for
+each instance before publishing its bindings. Installing an independent
+instance leaves linked imports intact. Explicit replacement invalidates
+dependent code (5.3). See the [runtime evaluation rules](../../../todo/language/nupp-language-contract.md#runtime-evaluation)
+for source units, imports and diagnostics.
 
 3.2 Register classes: value, integer, float, vector-by-species. An operand
 names a class by the opcode and an index within the class. The verifier
@@ -603,10 +603,10 @@ store only into pages it mapped and has not yet write-protected or freed,
 and into the request records the compiler took.
 Compiled code speculates on call
 targets and hot paths in typed code, never on the tag, shape or metamethods
-of an `any` value. Loading code that breaks a call target compiled code
-assumed invalidates that code, and frames running it leave through its
-exits. Bytecode compiled from Lua source at run time never tiers up
-(amended 2026-12-13, partial-evaluation compiler D15 and D16).
+of an `any` value. Checked Nupp functions loaded at run time follow the
+same tiering rules as bundled functions. Replacing a recorded call target
+at a safe point invalidates dependent code. Active frames leave through
+its exits. Loading unrelated code leaves those assumptions intact.
 
 5.4 Typed registers in compiled code are machine registers and spill slots;
 their values enter the interpreter's frame record only at a park (5.6) or a

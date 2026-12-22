@@ -20,7 +20,10 @@ explicit arithmetic precision and predictable allocation behavior.
 Begin as an ordinary Nupp library. Add compiler support for concrete aggregate,
 call, or representation blockers demonstrated by that library; do not start by
 inventing a second vector language or making every geometry type an ISA vector.
-The library uses the public names below.
+Use the [numeric operations](../../language/nupp-language-contract.md#numeric-operations)
+for scalar work. Share quadrant handling and fixed-width arithmetic where
+rounding and edge cases agree. Preserve distinct geometry conventions,
+including the angle of a zero vector.
 
 ### Existing capability and the remaining boundary
 
