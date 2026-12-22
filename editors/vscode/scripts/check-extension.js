@@ -29,6 +29,16 @@ const manifest = require(path.join(root, "package.json"));
 if (manifest.contributes.configurationDefaults?.["[nupp]"]?.["editor.semanticHighlighting.enabled"] !== false) {
   throw new Error("NUPP must use grammar highlighting by default");
 }
+const nuppSpelling = manifest.contributes.configurationDefaults?.["cSpell.languageSettings"]
+  ?.find((setting) => setting.languageId === "nupp");
+const luacase = nuppSpelling?.ignoreRegExpList?.map((pattern) => {
+  const [, source, flags] = pattern.match(/^\/(.*)\/([a-z]*)$/);
+  return new RegExp(source, flags);
+});
+if (!luacase?.some((pattern) => "allocatorcontract".replace(pattern, "") === "")
+  || luacase.some((pattern) => "allocatorContract".replace(pattern, "") === "")) {
+  throw new Error("cSpell must skip luacase names in NUPP but still check camelCase");
+}
 if (manifest.icon !== "icon.png") {
   throw new Error("extension icon must be icon.png");
 }
