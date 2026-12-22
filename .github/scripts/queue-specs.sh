@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A queue can push one compiler change followed by several spec squashes.
+# A queue can push a full check followed by spec or validator squashes.
 # Return the run that exercised the code only if the push started on the
 # last green trunk and every commit has its own matching queue result.
 set -euo pipefail
@@ -12,11 +12,18 @@ while read -r sha previous extra; do
     count=$((count+1))
     [[ $count -le 4 && $previous == "$parent" && -z $extra ]] || exit 1
     if [[ $count == 1 ]]; then
-        # A compiler change selects full lanes even without the spec paths.
-        sources=$(git diff --name-only --no-renames "$parent" "$sha" -- ':(glob)src/**/*.nupp')
+        # Both the compiler sources and its workflow select full lanes.
+        sources=$(git diff --name-only --no-renames "$parent" "$sha" -- \
+            ':(glob)src/**/*.nupp' .github/workflows/compiler.yml)
         [[ -n $sources ]] || exit 1
     else
-        git diff --quiet --no-renames "$parent" "$sha" -- . ':(exclude,glob)specs/**/*.md'
+        paths=$(git diff --name-only --no-renames "$parent" "$sha")
+        while IFS= read -r path; do
+            case "$path" in
+                specs/*.md|scripts/validate-local|.github/scripts/test-validate-local.mjs) ;;
+                *) exit 1 ;;
+            esac
+        done <<< "$paths"
     fi
     run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs" \
         -f event=merge_group -f head_sha="$sha" -f status=success -F per_page=5 |
