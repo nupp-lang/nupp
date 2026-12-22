@@ -1,15 +1,55 @@
+--[[
+`require("bit")` provides signed 32-bit operations. Shift and rotation
+counts use the low five bits. See
+[libraries.md](docs/learn/projects/portability/libraries.md) for imports.
+
+```nupp
+local bit = require("bit")
+print(bit.tohex(bit.bswap(0x11223344))) -- 44332211
+```
+]]
+
 local record bit
+
+    --- Rounds `value` to the nearest integer and wraps it to a signed word.
+    ---
+    --- Ties round to even. Nonfinite values become zero.
     tobit: @nosuspend function(value: number): integer
+
+    --- Formats `value` in hexadecimal with eight digits by default.
+    ---
+    --- A negative width selects uppercase letters. Widths above 254 digits
+    --- stop at 254. A width of zero returns the empty string.
     tohex: @nosuspend function(value: number, digits: number?): string
+
+    --- Returns the bitwise complement of `value`.
     bnot: @nosuspend function(value: number): integer
+
+    --- Returns the bitwise AND of all arguments.
     band: @nosuspend function(value: number, ...: number): integer
+
+    --- Returns the bitwise OR of all arguments.
     bor: @nosuspend function(value: number, ...: number): integer
+
+    --- Returns the bitwise XOR of all arguments.
     bxor: @nosuspend function(value: number, ...: number): integer
+
+    --- Shifts `value` left, filling with zeros.
     lshift: @nosuspend function(value: number, count: number): integer
+
+    --- Shifts `value` right, filling with zeros.
     rshift: @nosuspend function(value: number, count: number): integer
+
+    --- Shifts `value` right, copying the sign bit.
     arshift: @nosuspend function(value: number, count: number): integer
+
+    --- Rotates `value` left.
     rol: @nosuspend function(value: number, count: number): integer
+
+    --- Rotates `value` right.
     ror: @nosuspend function(value: number, count: number): integer
+
+    --- Reverses the four bytes of `value`.
     bswap: @nosuspend function(value: number): integer
 end
 

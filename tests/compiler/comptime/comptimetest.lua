@@ -699,9 +699,7 @@ end
 return CRC
 ]]
     local got = run("comptimetest.matchesAnIndependentComputationOfTheSameTable", src)
-    -- The BitOp library the evaluator's operators answer as: a global on
-    -- LuaJIT and the VM, a module on the core.
-    local bit = rawget(_G, "bit") or require("bit")
+    local bit = require("bit")
     local want = {}
     for byte = 0, 255 do
         local acc = byte
@@ -752,6 +750,7 @@ end
 
 function M.reachesNoAmbientLibrary()
     for _, name in ipairs({
+        "bit",
         "io",
         "os",
         "package",
@@ -804,12 +803,9 @@ function M.reachesTheAllowlistedLibraries()
         "table.clone"
     )
     testAssert.eq(
-        run(
-            "comptimetest.reachesTheAllowlistedLibraries.fragment_5",
-            "return comptime do return bit.band(0xff, 0x0f) end"
-        ),
+        run("comptimetest.reachesTheAllowlistedLibraries.fragment_5", "return comptime do return 0xff & 0x0f end"),
         15,
-        "bit.band"
+        "bitwise AND"
     )
     testAssert.eq(
         run("comptimetest.reachesTheAllowlistedLibraries.fragment_6", 'return comptime do return ("x"):upper() end'),

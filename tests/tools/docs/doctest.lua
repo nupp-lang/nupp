@@ -6029,6 +6029,7 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
     for _, library in ipairs(shapes) do
         assert(libraries[library.name], "missing library " .. library.name)
     end
+    assert(libraries.bit, "missing required builtin bit")
     assert(libraries.ffi, "missing required builtin ffi")
     for _, name in ipairs({"jit", "jit.util", "jit.profile", "jit.zone", "jit.vmdef"}) do
         assert(not libraries[name], "host module in the public reference: " .. name)
@@ -6065,7 +6066,7 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
     }) do
         assert(globals[name], "lost a callable, array, value or function global: " .. name)
     end
-    for _, name in ipairs({"gcinfo", "getfenv", "setfenv", "newproxy"}) do
+    for _, name in ipairs({"bit", "gcinfo", "getfenv", "setfenv", "newproxy"}) do
         assert(not globals[name], "unavailable global in the reference: " .. name)
     end
     assert(not globals.arg, "raw host argv became a checked public global")
@@ -6326,6 +6327,8 @@ return zone
         assertText:find("[`assert`](#assert)", 1, true) < assertText:find("[`equal`](#assert.equal)", 1, true),
         "functions are not sorted"
     )
+    local bit = readFile(dir .. "/site/modules/bit/index.html")
+    assert(bit:find('id="bit.band"', 1, true), "the imported bit library lost its operations")
     local ffi = readFile(dir .. "/site/modules/ffi/index.html")
     assert(ffi:find('id="ffi.new"', 1, true), "returned record was not projected into the library")
     assert(not ffi:find('id="ffi.ffi"', 1, true), "private returned wrapper became public")
