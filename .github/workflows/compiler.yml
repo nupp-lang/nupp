@@ -1187,10 +1187,46 @@ jobs:
           bash .github/scripts/build-windows-arm64-compiler.sh pin build/windows-stage
           tar -cf build/windows-stage.tar -C build/windows-stage .
 
+      # Queue caches are private to their ref. Send a cold build's pieces
+      # separately so stage two never downloads them with the compiler.
+      - name: Hand off fresh Windows seed modules to trunk
+        id: send-seed-modules
+        if: >-
+          github.event_name == 'merge_group' && steps.build-seed.outcome == 'success'
+          && steps.seed-modules.outputs.cache-hit != 'true'
+          && hashFiles('.nupp-cache/windows-seed/pieces/*.record') != ''
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: *windows-seed-key
+          path: *windows-seed-path
+          retention-days: 2
+          include-hidden-files: true
+
+      # Only the push that recovered this stage may publish its pieces.
+      # A warm queue build has no artifact. Leave the nightly fallback intact.
+      - name: Collect the queue's Windows seed modules
+        id: collect-seed-modules
+        if: >-
+          steps.stage-one-queue.outputs.restored == 'true'
+          && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}
+          SEED_KEY: *windows-seed-key
+          PIECES: *windows-seed-path
+        run: |
+          if gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --name "$SEED_KEY" --dir "$PIECES"; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Save Windows seed modules for future changes
         id: save-seed-modules
         if: >-
-          steps.build-seed.outcome == 'success' && steps.seed-modules.outputs.cache-hit != 'true'
+          ((steps.build-seed.outcome == 'success' && steps.seed-modules.outputs.cache-hit != 'true')
+          || steps.collect-seed-modules.outputs.ready == 'true')
           && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
           && hashFiles('.nupp-cache/windows-seed/pieces/*.record') != ''
         uses: actions/cache/save@v4
