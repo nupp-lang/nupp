@@ -129,8 +129,9 @@ spec, so a spec that others wait on stays small. These are the waits
 between specs. Tasks that need a browser runtime, which no spec builds
 yet, start with a manual task instead.
 
-- `snapshot-history-branches` and `snapshot-policy-declarations` wait on
-  `snapshot-identity` so they identify objects the same way after collection.
+- `snapshot-history-branches`, `snapshot-policy-declarations` and
+  `snapshot-dirty-tracking` wait on `snapshot-identity` so they identify
+  objects the same way after collection.
 - `graph-background-jit` in compiled-tiers, `owned-x86-64`,
   `owned-runtime-arm64` and `graph-vectorize` need graph-stage, whose code
   has to beat the interpreter before they start.

@@ -601,6 +601,38 @@ Full keyframes plus forward deltas:
   measured on the parser and checker workloads. Deltas, the
   [start-up base](#encoding-and-size) and history from inputs all wait on
   it.
+
+  **Proposed: slot address plus a per-slot reuse count.** Objects never move,
+  so an address names one object for its whole life and only reuse can
+  confuse it. A chunk is 256 KiB aligned to itself, so an address finds its
+  chunk and slot index by masking. Each chunk gets a side array of one
+  `uint32` reuse count per slot, and each large object page one count. An
+  object's ID is its slot address and that count. The allocator increments
+  the count when it hands out a freed slot, one store beside the header it
+  already writes. The header stays 32 bytes.
+
+  The side arrays exist only while history or a start-up base is enabled.
+  A chunk allocated before that starts its counts at zero, which is correct
+  because no earlier capture named its objects. Without history the cost is
+  nothing.
+
+  A slot is reused at most once per collection cycle or arena reset, because
+  it must be freed between uses, so a 32-bit count outlasts any retained
+  history. If a count would wrap, the capture takes a keyframe and resets
+  the chunk's counts. A capture writes IDs as local references in its own
+  encoding; the full ID only identifies objects across captures.
+
+  The header-word alternative costs 8 bytes per object, 25% of the smallest
+  object, and a store on every allocation whether history is on or not.
+  Measure both before deciding.
+- **IDs are per heap.** Every worker owns its heap, and heap boundaries pass
+  serialized values, never references, so no ID crosses a heap. A
+  coordinated checkpoint is one delta per heap, taken at one coordinated
+  safe point and each on its own worker's thread, so capture work scales
+  with workers. A heap is named by its worker's stable identity, which the
+  supervisor assigns and restore keeps. Shared channel queues keep their
+  identity through the checkpoint group's registry (runtime contracts
+  10.10).
 - Record new, changed and deleted objects, changed roots, scheduler state and
   changed task frames.
 - **Dirty tracking, cheapest first:**
@@ -636,6 +668,11 @@ Full keyframes plus forward deltas:
   kilobytes, and seeking costs replay time. A history object keeps deltas
   near the present for scrubbing and inputs further back, within the byte
   budget.
+- **Keyframes off the game thread.** Only the first keyframe walks the heap.
+  Each later keyframe is the previous keyframe with its deltas applied,
+  built on a background thread, so the game thread only ever pays for
+  deltas. Encoding and compression of deltas also run off the game thread;
+  the game thread only copies dirty objects at the safe point.
 - An explicit history byte budget. Evict old history and rebase retained chains
   within it. Rebasing is a load and a save over immutable bytes, so it runs off
   the game thread. A capture that cannot fit after eviction is rejected and
