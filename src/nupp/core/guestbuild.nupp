@@ -137,13 +137,14 @@ local function buildextras(): {string}
     return list
 end
 
--- What the compiler the core runs carries beside what `nupp build` needs:
--- the CLIF graph emitter, which nothing in the compiler requires but the
--- native lowering suites do. Carried, no test process compiles it from
--- source (about 70 s on the core, nupp.runtime.luaload).
+-- The native lowering and tier-up suites require these modules outside
+-- the CLI's dependency graph. Carry them in the compiler so each fresh
+-- test process can load them from the image. Tier-up brings its request
+-- codec. Leave the worker service on disk for the source admission tests.
 local function compilerextras(): {string}
     local list = buildextras()
     list[#list + 1] = "src/nupp/compiler/clif/graph"
+    list[#list + 1] = "src/nupp/compiler/pe/tierup"
 
     return list
 end
