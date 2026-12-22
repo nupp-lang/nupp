@@ -321,6 +321,42 @@ function M.windowsChecksReachTrunkAfterAQueueRun()
     test(gate:find("name: *windows-check-key", 1, true))
 end
 
+function M.temporaryRefsPassCompilerPiecesToTrunkWithoutSavingPrivateCopies()
+    local file = assert(io.open(".github/actions/prepare/action.yml", "rb"))
+    local action = file:read("*a"):gsub("\r\n", "\n")
+    file:close()
+    local store = assert(action:match("\n    %- name: Save reusable compiler pieces\n(.-)\n    %- "))
+    test(store:find("steps.keys.outputs.mode == 'full'", 1, true))
+    test(store:find("key: pieces-v2-", 1, true))
+    local publish = assert(action:match("id: archive%-pieces\n(.-)\n    %- name: Upload the failed"))
+    test(publish:find("github.event_name == 'merge_group'", 1, true))
+    test(publish:find("uses: actions/upload-artifact@", 1, true))
+    test(publish:find("name: ${{ steps.keys.outputs.pieces-artifact }}", 1, true))
+end
+
+function M.windowsOnlyReusesPiecesForThePinnedSeedBuild()
+    local job = assert(compilerWorkflow():match("\n  build%-windows%-arm64%-seed:\n(.-)\n  %S"))
+    local probe = assert(job:match("id: seed%-inventory\n(.-)\n      %- name:"))
+    test(probe:find("github.event_name == 'schedule'", 1, true))
+    test(probe:find("lookup-only: true", 1, true))
+    test(probe:find("hashFiles('scripts/toolchain.pins')", 1, true))
+    local stage = assert(job:match("id: stage%-one\n(.-)\n      %- name:"))
+    test(stage:find("steps.current.outputs.generation == ''", 1, true))
+    test(stage:find("steps.seed-inventory.outputs.cache-hit == 'true'", 1, true))
+    local restore = assert(job:match("id: seed%-modules\n(.-)\n      %- name:"))
+    test(restore:find("if: *build-windows-seed", 1, true))
+    test(restore:find("key: *windows-seed-key", 1, true))
+    local build = assert(job:match("id: build%-seed\n(.-)\n      %- name:"))
+    test(build:find("if: *build-windows-seed", 1, true))
+    test(build:find("NUPP_CACHE_HOME:", 1, true))
+    test(build:find("build-windows-arm64-compiler.sh pin", 1, true))
+    local save = assert(job:match("id: save%-seed%-modules\n(.-)\n      %- name:"))
+    test(save:find("steps.build-seed.outcome == 'success'", 1, true))
+    test(save:find("github.ref_name == github.event.repository.default_branch", 1, true))
+    test(save:find("steps.seed-modules.outputs.cache-hit != 'true'", 1, true))
+    test(save:find("key: *windows-seed-key", 1, true))
+end
+
 function M.aCoveredPushChecksForACurrentWindowsCompilerBeforeBuildingFromTheSeed()
     local workflow = compilerWorkflow()
     local ancestors = assert(workflow:match("id: trunk%-commits\n(.-)\n        env:"))
@@ -670,6 +706,81 @@ function M.workerChannelDeliveryRunsInDedicatedLegsOnEveryPlatform()
             end
         end
         test.eq(count, expected)
+    end
+end
+
+function M.testStrengthWaitsForAnExplicitEmptyCaseList()
+    local workflow = compilerWorkflow()
+    local author = assert(workflow:match("\n  author%-checks:(.-)\n  test%-strength:"))
+    local strength = assert(workflow:match("\n  test%-strength:(.-)\n  build%-linux:"))
+    test(author:find('--list-cases "$RUNNER_TEMP/cases.txt"', 1, true))
+    test(author:find('[[ -f "$RUNNER_TEMP/cases.txt" && ! -s "$RUNNER_TEMP/cases.txt" ]]', 1, true))
+    test(author:find('echo "empty=true" >> "$GITHUB_OUTPUT"', 1, true))
+    test(author:find('empty: ${{ steps.author.outputs.empty }}', 1, true))
+    test(strength:find("needs: author-checks", 1, true))
+    test(strength:find("needs.author-checks.outputs.empty != 'true'", 1, true))
+    test(strength:find('sh "$RUNNER_TEMP/test-strength" "$RUNNER_TEMP/cases.txt"', 1, true))
+end
+
+function M.linuxX64HotLoopsStillExecuteWithRestoredGuestPieces()
+    local workflow = compilerWorkflow()
+    local job = assert(workflow:match("\n  owned%-backend%-linux%-x64:(.-)\n  differential:"))
+    local build = assert(workflow:match("\n  build%-linux:(.-)\n  build%-macos:"))
+    local check = assert(job:match("name: Run x86%-64 checked hot loops(.-)\n      %- name:"))
+    test(check:find("if: matrix.check == 'hot-loops'\n", 1, true))
+    test(check:find("--fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter", 1, true))
+    test(job:find("hashFiles('.nupp/core-cli/current', 'tests/compiler/pe/tierup/**')", 1, true))
+    test(job:find("steps.guest-pieces.outputs.cache-hit != 'true'", 1, true))
+    test(build:find('gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --name linux-x64-hot-pieces', 1, true))
+    test(build:find("steps.hot-pieces.outputs.key", 1, true))
+end
+
+function M.linuxX64BackendCasesHaveSeparateRunners()
+    local job = assert(compilerWorkflow():match("\n  owned%-backend%-linux%-x64:(.-)\n  differential:"))
+    local matrix = assert(job:match("check: %[(.-)%]"))
+    local expected = {
+        guest = "pepublishtest/anX64GuestRunsACheckedProgram",
+        recovery = "petieruptest/aCheckedFunctionCanResumeInTheInterpreter",
+        publication = "pepublishtest/anX64TierUpRequestPublishesItsCode",
+        ["hot-loops"] = "petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter"
+    }
+    for name, case in pairs(expected) do
+        test((", " .. matrix .. ", "):find(", " .. name .. ", ", 1, true))
+        local invocation = "if: matrix.check == '"
+            .. name
+            .. "'\n        run: ./bin/nupp test --jobs=1 --fresh --case="
+            .. case
+        test(job:find(invocation, 1, true), name)
+        local _, count = job:gsub("%-%-case=" .. case, "")
+        test.eq(count, 1)
+    end
+end
+
+function M.xmlSuitesShareOneWorkerAcrossTheFullLinuxAndWindowsLanes()
+    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    for _, platform in ipairs(composer.platforms) do
+        if platform.key ~= "macos" then
+            local shared, xml = {}, {}
+            for _, leg in ipairs(composer.compose(platform, true, true)) do
+                if leg.select:match("^%-%-lane=shared ") then
+                    shared[#shared + 1] = assert(leg.select:match("%-%-exclude=(%S+)"))
+                elseif leg.id == platform.key .. "-xml-1" then
+                    test.eq(leg.jobs, 1)
+                    test.eq(leg.shards, 1)
+                    for name in leg.select:gmatch("%S+") do
+                        test(name:match("^xml%w+test$") and not xml[name])
+                        xml[name] = true
+                    end
+                end
+            end
+            test(xml.xmlreadertest and xml.xmlwritertest and not xml.xmlconformancetest)
+            test(#shared > 0)
+            for _, omitted in ipairs(shared) do
+                for name in pairs(xml) do
+                    test(("," .. omitted .. ","):find("," .. name .. ",", 1, true))
+                end
+            end
+        end
     end
 end
 
