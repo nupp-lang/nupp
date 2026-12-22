@@ -5996,8 +5996,9 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
     for _, library in ipairs(shapes) do
         assert(libraries[library.name], "missing library " .. library.name)
     end
-    for _, name in ipairs({"ffi", "jit.util", "jit.profile", "jit.zone", "jit.vmdef"}) do
-        assert(libraries[name], "missing required builtin " .. name)
+    assert(libraries.ffi, "missing required builtin ffi")
+    for _, name in ipairs({"jit", "jit.util", "jit.profile", "jit.zone", "jit.vmdef"}) do
+        assert(not libraries[name], "host module in the public reference: " .. name)
     end
     for _, name in ipairs({
         "print",
@@ -6103,7 +6104,7 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
     )
     local api = assert(sidebar:match('>API reference</a></summary>(.*)'))
     assert(api:find('data-module="io"><details open>', 1, true), "the current module's parent must be open")
-    assert(api:find('data-module="jit"><details>', 1, true), "an unrelated module branch starts open")
+    assert(api:find('data-module="example"><details>', 1, true), "an unrelated module branch starts open")
     local rootPage = readFile(dir .. "/site/modules/io/index.html")
     assert(rootPage:find('data-module="io"><details open>', 1, true), "the current module must show its children")
     local deepPage = readFile(dir .. "/site/modules/example/tools/widget/index.html")
@@ -6121,7 +6122,6 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
         "table",
         "coroutine",
         "bit",
-        "jit",
         "debug",
         "package",
         "ffi"
@@ -6129,9 +6129,7 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
         local _, count = api:gsub('data%-module="' .. name .. '"', '')
         assert(count == 1, name .. " has " .. count .. " roots")
     end
-    for _, name in ipairs({"jit.util", "jit.profile", "jit.zone", "jit.vmdef"}) do
-        assert(api:find('data-module="' .. name .. '"', 1, true), "missing nested builtin " .. name)
-    end
+    assert(not api:find('data-module="jit', 1, true), "retired host module in the sidebar")
     assert(api:find('>functions</a>', 1, true), "global functions need their own group")
     assert(api:find('>globals</a>', 1, true), "global variables need their own group")
     assert(
@@ -6226,8 +6224,8 @@ function warn.emit(): nil end
 return warn
 ]=],
         [
-            "src/jit/zone.nupp"
-        ] = [=[module jit.zone
+            "src/debug/zone.nupp"
+        ] = [=[module debug.zone
 --[[Describes profiler zones.]]
 record Zone
     --- A user extension.
@@ -6240,7 +6238,26 @@ end
     local original, extractions = stdlib.page, 0
     stdlib.page = function(...)
         extractions = extractions + 1
-        return original(...)
+        local page = original(...)
+        -- Exercise projection and merging without exposing a host-only module.
+        local zone = assert(
+            doc.extract(
+                [[
+record Zone
+    metamethod __call: function(z: Zone, name: string?): string?
+    get: function(z: Zone): string?
+end
+local zone: Zone
+return zone
+]],
+                "zone.nupp",
+                "debug.zone",
+                {returnedAsModule = true}
+            )
+        )
+        page.modules[#page.modules + 1] = zone
+
+        return page
     end
     local ok, result = pcall(doc.build, dir, {include = {"src"}}, settings, {format = "both", output = "site"})
     stdlib.page = original
@@ -6280,21 +6297,19 @@ end
     local ffi = readFile(dir .. "/site/modules/ffi/index.html")
     assert(ffi:find('id="ffi.new"', 1, true), "returned record was not projected into the library")
     assert(not ffi:find('id="ffi.ffi"', 1, true), "private returned wrapper became public")
-    local util = readFile(dir .. "/site/modules/jit/util/index.html")
-    assert(util:find('id="jit.util.funcinfo"', 1, true), "typed returned binding was not projected")
-    local zone = readFile(dir .. "/site/modules/jit/zone/index.html")
-    for _, anchor in ipairs({"jit.zone.__call", "jit.zone.Zone", "jit.zone.Zone.extra", "jit.zone.Zone.get"}) do
+    local zone = readFile(dir .. "/site/modules/debug/zone/index.html")
+    for _, anchor in ipairs({"debug.zone.__call", "debug.zone.Zone", "debug.zone.Zone.extra", "debug.zone.Zone.get"}) do
         assert(zone:find('id="' .. anchor .. '"', 1, true), "lost a returned callable/type member: " .. anchor)
     end
-    local zoneText = readFile(dir .. "/site/modules/jit/zone/llms.txt")
+    local zoneText = readFile(dir .. "/site/modules/debug/zone/llms.txt")
     assert(zoneText:find("### `zone` _function_", 1, true), "module call was not promoted")
     assert(zoneText:find("function(name: string?): string?", 1, true), "module call retained its receiver")
     assert(not zoneText:find("### `__call` _function_", 1, true), "metamethod leaked into module functions")
-    local jitText = readFile(dir .. "/site/modules/jit/llms.txt")
-    assert(jitText:find("[`zone`](#jit.zone.__call)", 1, true), "parent module is missing the callable")
+    local debugText = readFile(dir .. "/site/modules/debug/llms.txt")
+    assert(debugText:find("[`zone`](#debug.zone.__call)", 1, true), "parent module is missing the callable")
     local index = readFile(dir .. "/site/reference/lua/llms.txt")
     assert(not index:find('<a id="ffi.ffi.new"></a>', 1, true), "obsolete wrapper anchor retained")
-    for _, name in ipairs({"io", "debug.bench", "string.extension", "assert", "io.cli", "ffi", "jit.util"}) do
+    for _, name in ipairs({"io", "debug.bench", "string.extension", "assert", "io.cli", "ffi"}) do
         assert(index:find("[`" .. name .. "`](", 1, true), "index misses module " .. name)
     end
     assert(not index:find("```nupp\nlocal open:", 1, true), "index duplicates library signatures")
@@ -6347,7 +6362,7 @@ end
     end
     assert(globalAssert and globalAssert.lua, "callable globals with named function types need Lua identity")
 
-    assert(modules.ffi and not modules["string.buffer"] and modules["jit.vmdef"])
+    assert(modules.ffi and not modules["string.buffer"] and not modules.jit and not modules["jit.vmdef"])
     assert(not modules.re and not modules.lpeg and not modules.number)
     os.execute("rm -rf '" .. dir .. "'")
 end

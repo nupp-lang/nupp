@@ -12,16 +12,11 @@ module nupp.compiler.project.carried
 -- Bundled module declarations (require("ffi") etc.). One relative path
 -- reaches them whether they are on disk beside the compiled modules or carried
 -- inside the stage-0 bundle.
-export const declarations: {[string]: string} = {
+export const declarations: {
+    [string]: string
+} = {
     ["bit"] = "/decls/bit.d.nupp",
     ["ffi"] = "/decls/ffi.d.nupp",
-    -- The jit.* submodules are require()-only: LuaJIT registers them under
-    -- package.loaded without putting them on the `jit` table, so they are modules
-    -- here rather than fields in the prelude.
-    ["jit.util"] = "/decls/jit/util.d.nupp",
-    ["jit.profile"] = "/decls/jit/profile.d.nupp",
-    ["jit.zone"] = "/decls/jit/zone.d.nupp",
-    ["jit.vmdef"] = "/decls/jit/vmdef.d.nupp",
     ["nupp.workers.native"] = "/nupp/workers/native.d.nupp",
 }
 

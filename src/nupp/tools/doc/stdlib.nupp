@@ -65,16 +65,11 @@ end
 -- The compiler's own declarations, in reading order. Paths are the ones
 -- [](nupp.compiler.bundled.source) answers to, so a stamped binary renders the same
 -- page as a checkout without either knowing which it is.
-local SOURCES: {
-    Source
-} = {
+local SOURCES: {Source} = {
     Source(file = "/decls/lua.d.nupp"),
     Source(file = "/decls/prelude.d.nupp"),
     Source(file = "/decls/ffi.d.nupp", required = "ffi"),
-    Source(file = "/decls/jit/util.d.nupp", required = "jit.util"),
-    Source(file = "/decls/jit/profile.d.nupp", required = "jit.profile"),
-    Source(file = "/decls/jit/zone.d.nupp", required = "jit.zone"),
-    Source(file = "/decls/jit/vmdef.d.nupp", required = "jit.vmdef"),
+
 }
 
 -- Lua standard-library names from the Lua 5.1 through 5.5 manual indexes.

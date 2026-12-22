@@ -161,7 +161,6 @@ local RESOURCES = {
     {source = "src/nupp/gpu/types.nupp", output = "nupp/compiler/nupp/gpu/types.nupp"},
     {source = "src/nupp/gpu/operations.nupp", output = "nupp/compiler/nupp/gpu/operations.nupp"},
     "src/nupp/compiler/decls/*.d.nupp",
-    "src/nupp/compiler/decls/jit/*.d.nupp",
     {source = "tests/run.lua", output = "nupp/compiler/nupp/test/runner.lua"},
     {source = "tests/cache.lua", output = "nupp/compiler/nupp/test/cache.lua"},
     {source = "tests/deal.lua", output = "nupp/compiler/nupp/test/deal.lua"},

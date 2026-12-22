@@ -413,8 +413,9 @@ local function loadSandboxed(text: string, where: string): any?, string?
     -- the JIT off for this chunk and everything it defines keeps it interpreted,
     -- which is where the hook is honoured. Guarded because a build without the
     -- JIT still has to load templates.
-    if jit then
-        jit.off(chunk, true)
+    local hostJit: any = rawget(_G, "jit")
+    if hostJit then
+        hostJit.off(chunk, true)
     end
     local hostDebug: any = debug
     if hostDebug == nil or hostDebug.sethook == nil then
