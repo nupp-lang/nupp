@@ -2948,17 +2948,38 @@ function M.hostExtensionPagesKeepTheirContractsAndClockLinks()
 end
 
 function M.mathDocumentsRandomWithoutItsBackingTable()
-    local path = "src/nupp/runtime/standardmath.nupp"
-    local source = readFile(HERE .. "/../" .. path)
-    local module, errors, projections = doc.extract(source, path, "nupp.runtime.standardmath")
-    assert(module, errors and errors[1] and errors[1].msg)
-    assert(#projections == 1 and projections[1].name == "math")
-    local names = {}
-    for _, item in ipairs(projections[1].items) do
-        names[item.path] = true
+    local sources = {
+        "src/nupp/compiler/decls/prelude.d.nupp",
+        "src/math/internal/random.nupp",
+        "src/nupp/runtime/standardmath.nupp"
+    }
+    local output = os.tmpname()
+    local options = {format = "json", output = output}
+    assert(doc.build(HERE .. "/..", {include = {"src"}}, {sources = sources}, options) == 0)
+    local model = require("testjson").decode(readFile(output))
+    os.remove(output)
+
+    local random
+    for _, module in ipairs(model.modules) do
+        assert(module.name ~= "math.internal.random")
+        for _, item in ipairs(module.items) do
+            assert(item.path ~= "math.value", "the host table is private")
+            if item.path == "math.Random" then
+                random = item
+            end
+        end
     end
-    assert(names["math.Random"], "the math namespace lost its random generator")
-    assert(not names["math.value"], "the host table is private")
+    assert(random, "the math namespace lost its random generator")
+    local methods = {}
+    for _, member in ipairs(random.members) do
+        assert(member.path == "math.Random." .. member.name)
+        methods[member.name] = true
+    end
+    for _, name in ipairs({"constructor", "integer", "next", "range", "reseed", "setstate", "shuffle", "state"}) do
+        assert(methods[name], "missing math.Random member: " .. name)
+        methods[name] = nil
+    end
+    assert(not next(methods), "the generator state is private")
 end
 
 function M.standardMathApiHasCompleteDocumentation()
