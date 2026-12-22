@@ -21,6 +21,22 @@ local function compile(source)
     end
 end
 
+function M.unsupportedMathMembersAreRejectedAsCallsAndValues()
+    local names = {"atan2", "cosh", "deg", "frexp", "ldexp", "modf", "pow", "rad", "sinh", "tanh"}
+    for _, name in ipairs(names) do
+        local field = "math." .. name
+        local binary = name == "ldexp" or name == "atan2" or name == "pow"
+        local args = binary and "(0.5, 2)" or "(0.5)"
+        for _, source in ipairs({"return " .. field .. args, "return " .. field}) do
+            local parsed = parser.parse(source, "math-namespace.nupp")
+            test.eq(#parsed.errors, 0)
+            local diagnostics = check.check(parsed, "math-namespace.nupp", env)
+            test.eq(#diagnostics, 1, source)
+            test.eq(diagnostics[1].code, "NUPP2004", source)
+        end
+    end
+end
+
 function M.finalMathCallsKeepTheExistingNumericContracts()
     local parsed, code = compile(
         [[
@@ -47,6 +63,7 @@ local LIBRARY_MATH = {
     {name = "asin", args = "0.5"},
     {name = "acos", args = "0.5"},
     {name = "atan", args = "0.5"},
+    {name = "atan", args = "1.0, -1.0"},
     {name = "exp", args = "0.5"},
     {name = "log", args = "8.0"},
     {name = "log", args = "8.0, 2.0"},
@@ -67,13 +84,26 @@ local function libraryForm(form, aot)
         local expression = form:gsub("NAME", case.name)
             :gsub("CALLED", table.concat(passed, ", "))
             :gsub("PLAIN", (table.concat(passed, ", "):gsub("same%((a%d)%)", "%1")))
-        local source = "local function same(x: number): number\n    return x\nend\n"
-            .. "local alias = math." .. case.name .. "\n"
-            .. (aot and "@aot\n" or "")
-            .. "local function probe(" .. table.concat(params, ", ") .. "): number\n"
-            .. "    return " .. expression .. "\n"
-            .. "end\n"
-            .. "return probe(" .. case.args .. "), math." .. case.name .. "(" .. case.args .. ")\n"
+        local source = (
+            [[
+local function same(x: number): number
+    return x
+end
+local alias = math.%s
+%slocal function probe(%s): number
+    return %s
+end
+return probe(%s), math.%s(%s)
+]]
+        ):format(
+            case.name,
+            aot and "@aot\n" or "",
+            table.concat(params, ", "),
+            expression,
+            case.args,
+            case.name,
+            case.args
+        )
         local _, code = compile(source)
         local got, want = code()
         test.eq(got, want, form .. " for math." .. case.name .. (aot and " in @aot" or ""))
@@ -97,6 +127,70 @@ end
 function M.libraryMathFunctionsTakeACallArgument()
     libraryForm("math.NAME(CALLED)", false)
     libraryForm("math.NAME(CALLED)", true)
+end
+
+-- A table entry calls the function value even when the compiler would
+-- replace a local alias with the direct core operation.
+function M.atanKeepsTheQuadrantThroughAFunctionValue()
+    for _, prefix in ipairs({"", "@aot\n"}) do
+        local _, code = compile(
+            prefix
+            .. [[
+local function verify(y: number, x: number, expected: number): nil
+    local ops = {angle = math.atan}
+    local direct: float = math.atan(y, x)
+    local stored: float = ops.angle(y, x)
+    if expected ~= expected then
+        assert(direct ~= direct and stored ~= stored)
+    elseif expected == 0 then
+        assert(1 / direct == 1 / expected and 1 / stored == 1 / expected)
+    else
+        assert(math.abs(direct - expected) < 1e-14 and stored == direct)
+    end
+end
+local quarter = math.pi / 4
+local inf, nan = math.huge, 0.0 / 0.0
+verify(1, 1, quarter)
+verify(1, -1, 3 * quarter)
+verify(-1, -1, -3 * quarter)
+verify(-1, 1, -quarter)
+verify(0.0, 0.0, 0.0)
+verify(-0.0, 0.0, -0.0)
+verify(0.0, -0.0, math.pi)
+verify(-0.0, -0.0, -math.pi)
+verify(inf, -inf, 3 * quarter)
+verify(-inf, inf, -quarter)
+verify(nan, 1, nan)
+verify(1, nan, nan)
+local ops = {angle = math.atan}
+assert(ops.angle(1) == math.atan(1))
+assert(math.vec2.angle(-0.0, 0.0) == 0)
+return true
+]]
+        )
+        test.eq(code(), true)
+    end
+end
+
+function M.powerConvertsBothOperandsToFloat()
+    for _, prefix in ipairs({"", "@aot\n"}) do
+        local _, code = compile(
+            prefix
+            .. [[
+local function power(base: number, exponent: number): float
+    return base ^ exponent
+end
+assert(math.type(power(2, 3)) == "float")
+assert(1 / power(-0.0, 3) == -math.huge)
+assert(power(9007199254740991, 1) == 9007199254740991)
+assert(power(9007199254740993, 1) == 9007199254740992)
+assert(power(-1, 9007199254740993) == 1)
+local nan = power(-1, 0.5)
+return nan ~= nan
+]]
+        )
+        test.eq(code(), true)
+    end
 end
 
 function M.shadowedMathCallsRemainOrdinaryCalls()

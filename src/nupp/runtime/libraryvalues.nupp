@@ -367,8 +367,12 @@ export const functions: {[string]: any} = {
     ["math.acos"] = function(x: number): number
         return math.acos(x)
     end,
-    ["math.atan"] = function(x: number): number
-        return math.atan(x)
+    ["math.atan"] = function(y: number, x: number?): number
+        if x == nil then
+            return math.atan(y)
+        end
+
+        return math.atan(y, x)
     end,
     ["math.fmod"] = function(a: number, b: number): number
         return math.fmod(a, b)

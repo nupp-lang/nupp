@@ -5,11 +5,21 @@ two-dimensional vector operations.
 
 ```nupp
 assert(math.lerp(10, 20, 0.25) == 12.5)
-local turn = math.dtangle(math.rad(350), math.rad(10))
-assert(math.abs(math.deg(turn) - 20) < 0.000001)
+local degree = math.pi / 180
+local turn = math.dtangle(350 * degree, 10 * degree)
+assert(math.abs(turn / degree - 20) < 0.000001)
 ```
 
 ## Scalar operations
+
+`math.atan(y)` returns the arc tangent of `y` in radians. Use
+`math.atan(y, x)` to keep the quadrant. For example, `math.atan(1, -1)`
+returns `3 * math.pi / 4`. On the negative horizontal axis, `0.0` and
+`-0.0` for `y` give `math.pi` and `-math.pi` respectively.
+
+`x ^ y` raises `x` to the power `y`. It converts both operands to binary64
+and returns a `float`. For example, `9007199254740993 ^ 1` rounds the base
+to `9007199254740992`.
 
 `lerp(from, to, t)` interpolates linearly without clamping `t`, so
 factors outside `[0, 1]` extrapolate. It returns `from` exactly at zero

@@ -515,7 +515,6 @@ local function buildEnvironment(state)
         fmod = math.fmod,
         max = math.max,
         min = math.min,
-        modf = math.modf,
         sqrt = math.sqrt,
         huge = math.huge,
         pi = math.pi,
