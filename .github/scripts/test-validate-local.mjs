@@ -288,6 +288,31 @@ function host(t, restoreExtension = 'mjs') {
     return p;
 }
 
+test('suite-only validation runs the selected workers without repeating the driver tests', t => {
+    const {install, write, read, file, commit, run} = host(t);
+    for (const path of ['scripts/test-selection.lua', 'tests/groups.lua']) {
+        write(path, readFileSync(join(scripts, '../..', path)));
+    }
+    install('scripts/nupp-validation-host', 'cat >/dev/null; echo "$1" >> "$CALLS"; echo "validated $1 $3"');
+    write('.github/scripts/test-validate-local.mjs',
+        "import {writeFileSync} from 'node:fs'; writeFileSync('.git/driver-checked','yes');\n");
+    const base = commit('tests/a/leaftest.lua');
+    write('tests/a/leaftest.lua', 'return {}\n');
+    const head = commit();
+    run(validator, [base, head]);
+    assert.equal(existsSync(file('.git/driver-checked')), false);
+    assert.equal(read('.git/restore-checked'), 'yes');
+    const targets = read('.git/calls').trim().split('\n');
+    assert.ok(targets.includes('aarch64-unknown-linux-gnu'));
+    assert.ok(targets.some(t => t.includes('-pc-windows-')));
+    assert.ok(!targets.includes('x86_64-unknown-linux-gnu'));
+
+    const mixed = commit('scripts/validate-local');
+    run(validator, [base, mixed]);
+    assert.equal(read('.git/driver-checked'), 'yes');
+    assert.match(read('.git/calls'), /^x86_64-unknown-linux-gnu$/m);
+});
+
 test('local preflight rejects a broken cache staging fixture before dispatch', t => {
     const {base, commit, write, run} = host(t);
     write('.github/scripts/test-stage-leg-caches.sh', 'exit 38\n');

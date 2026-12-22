@@ -161,7 +161,10 @@ for check in required-ci merge-suite-timings stage-leg-caches windows-current-co
     done
     $found || unavailable "missing $script"
 done
-if [[ -f .github/scripts/test-validate-local.mjs ]]; then
+# A focused change contains only suite files. The driver tests use their
+# own fixture suites, so none of their inputs changed. Mixed changes,
+# missing selectors and changes to the driver still exercise it here.
+if [[ -z "$suites" && -f .github/scripts/test-validate-local.mjs ]]; then
     node --test .github/scripts/test-validate-local.mjs
 fi
 luajit .github/scripts/validate-ci-coverage.lua
