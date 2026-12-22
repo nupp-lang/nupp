@@ -120,6 +120,22 @@ define these additions. `unit` and `err` denote the returned values.
 | `unit` | `diagnostics` |
 | `err` | `diagnostics` |
 
+The [snapshot design](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#restore-policies)
+adds these to `nupp.snapshot`.
+
+| Public call | Purpose |
+| --- | --- |
+| `nupp.snapshot.policy<T, D>` | Declare a type's restore policy in its own package. |
+| `nupp.snapshot.capture` | Capture a game, with the `drain` deadline and `ontimeout` choice. |
+| `nupp.snapshot.atomic` | Delay a capture until a function returns. |
+| `nupp.snapshot.recompute` | Rebuild one value from a captured recipe on restore. |
+| `nupp.snapshot.readback` | Copy one value's contents at capture. |
+| `nupp.snapshot.lose` | Make one value fail on use after restore. |
+
+| Owner | Types, fields and values |
+| --- | --- |
+| `nupp.snapshot` | `RestoreContext`, `SizeReport` |
+
 ## Globals and assertions
 
 | Owner | Decision | Operations | Types, fields and values |

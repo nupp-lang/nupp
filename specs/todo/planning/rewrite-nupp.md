@@ -82,6 +82,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [workers-and-channels](../standard-library/workers-and-channels.md#design) | 3 | Worker and channel contracts the core adopts. |
 | [task-queues-and-progress](../standard-library/task-queues-and-progress.md#design) | 3 | `coroutine.queue` and `coroutine.report`. |
 | [parallel-game-storage](../runtime/parallel-game-storage.md#design) | 3 | Checked partitions and VM-free jobs on the core's worker lanes. |
+| [snapshot-policies](../runtime/snapshot-policies.md#design) | 3 | Restore policies apart from types, operation drains, restore modes and compact saves. |
 | [copy-reduction](../performance/copy-reduction.md#design) | 3 | Fewer copies on the native byte paths. |
 | [graphics-surface](../../done/graphics/graphics-surface/graphics-surface.md) | 3 | Native graphics command transport. |
 | [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, the minimal `io.window`, and `io.gamepad` with the windowless pump. |
@@ -114,7 +115,7 @@ the waits its own spec names are met, and nothing waits for a whole stage.
 | --- | --- | --- |
 | 1 | partial-evaluation-compiler, graph-stage, compiled-tiers, owned-backend-x86-64, owned-runtime, vectorization, gpu-kernels, shared-incremental-compiler, ci-reliability-and-speed | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
 | 2 | nupp-language-contract, nupp-native-runtime, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune the core that every program runs on. |
-| 3 | The fourteen language, library, concurrency, graphics, tooling and test pack specs | No stage 1 or 2 work needs them. |
+| 3 | The fifteen language, library, concurrency, graphics, runtime, tooling and test pack specs | No stage 1 or 2 work needs them. |
 
 The rollout tasks below, device-track, device-pads-audio, author-checks and
 compiler-checks have no stage.
