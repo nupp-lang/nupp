@@ -246,7 +246,8 @@ Root a pointer field's target through its holder. Test it with the target reacha
 through the holder, separately from testing that a retained handle outlives
 its holder.
 
-Postfix `*` remains valid in `cdef`, `extern`, `.d.nupp` and `@unsafe`.
+Postfix `*` remains valid in `cdef`, registered VM bindings and `@unsafe`.
+A filename cannot grant permission to use raw addresses.
 `NUPP2624` reports other written uses, initially as a migration warning.
 Enforce unsafe operations when a raw address arrives through inference or
 an alias too. Ordinary replacements include managed references, spans,

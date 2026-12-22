@@ -363,7 +363,7 @@ acceptance under each task.
 - **`patterns-parser-ast` Shared parser and AST.** One Nupp parser for
   both byte and UTF-8 matching, with immutable nodes, source maps,
   capture metadata, capability class and conservative analysis facts. It
-  replaces the capture scanner in `lua.d.nupp`.
+  replaces the capture scanner in the string declarations.
 - **`patterns-matcher` The matcher.** One Nupp matcher over the AST. The
   regular subset runs a priority-preserving tagged automaton over the AST's
   states, or another algorithm with a stated bound, preserving

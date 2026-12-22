@@ -1,0 +1,608 @@
+---
+category: Standard library
+---
+
+# Nupp standard library inventory
+
+Use this table to decide what to do with a library name during the
+[language migration](../../todo/language/nupp-language-contract.md#design).
+For example, `math.u32.rotateleft` stays, `bit.rol` goes away and the
+generator named after its algorithm becomes `math.Random`.
+
+## Reading the tables
+
+Combine the owner with each name in its row. `Global` has no prefix.
+Rows include functions, explicit constructors, methods, metamethods and
+compile-time operations. The last column includes types, constants, fields
+and callback slots. Overloads share a name. Inherited members appear on the
+declaring type. `assert` and `warn` are callable globals. `math.geometry`
+is a namespace whose three children have their own entries.
+
+- **Keep** the operation for its Nupp use case. Preserve its checked
+  semantics, including effects, lifetimes and target availability.
+- **Change** the public contract as described below.
+- **Retire** the public name after migrating callers. Omit it immediately
+  if it exists only as an unused declaration.
+- **Internal** means a runtime detail should stay private.
+- **Verify** marks a declaration without a clear implementation on both
+  call paths. Require a Nupp caller or documented use case, direct and
+  first-class calls and tests for each supported target before keeping it.
+  Otherwise remove it during the math audit.
+
+These are migration decisions. A row does not establish runtime support.
+The checked module owns the signature. Keep this inventory in sync while
+the migration is open, then use the generated reference for the living API.
+
+## Changes and replacements
+
+- Compile text with `compiler.compile<T>` and files with `compiler.load<T>`.
+  Evaluate with `unit.run(imports)`. Retire binary dumping and loading.
+  Keep `require` for stable imports. Replace environment and `package`
+  mutation with instance configuration. Remove Lua version probes and
+  use explicit host capabilities where needed.
+- Let `getmetatable` observe protected behavior. Freeze the metatable at
+  installation with `setmetatable`. Enforce that freeze, ownership and
+  field types through `rawset` and all other writes.
+- Restrict `debug.getinfo` to read-only function and source metadata.
+  Keep `debug.traceback` and the logging, benchmark and reload modules.
+  Use runtime tooling for instrumentation and compiler metadata for
+  captures. Do not expose LuaJIT controls or stack mutation.
+- Keep `collectgarbage()`, `collect` and `count`. Use `count` in place
+  of `gcinfo`. Keep `stop`, `restart` and `isrunning` internal. Retire
+  `step`, `incremental`, `generational` and `param` including `minormul`,
+  `majorminor`, `minormajor`, `pause`, `stepmul` and `stepsize`.
+  Use owned resources and `defer` in place of proxies and finalizers.
+- Use `table.unpack` for `unpack`. Replace `table.maxn` with explicit
+  iteration for sparse numeric keys. Sequence length answers a different
+  question.
+- Use `math.atan(y, x)` for `math.atan2(y, x)` and `x ^ y` for
+  `math.pow(x, y)` after checking the numeric conversions and edge cases.
+  Keep `math.random` and `math.randomseed` local to an instance.
+  Move the constructor and all generator methods to
+  [`math.Random`](../../todo/language/nupp-language-contract.md#random-sequences).
+  Checkpoints hide the state layout.
+- Replace `bit` calls with typed operators and `math.i32` or `math.u32`.
+  Check signed results, rotations, shift counts and variadic folds.
+  Migrate byte swaps and hex formatting explicitly with byte operations
+  and formatting. Preserve width, order, padding and case.
+- Use checked `cdef` bindings, `types` layout queries, owned buffers and
+  registered providers for native access. Private host adapters may use
+  an older host's `ffi` while migrating. Keep callback lifetimes explicit.
+
+## Coverage
+
+At `74a608ea0` the reference model has 60 modules and 2,753 distinct item
+and member paths. This inventory adds 436 names from source, for 3,189
+distinct paths including 2,000 operations. To reproduce the starting model
+at that revision, run the following from the repository root.
+
+```sh
+./bin/nupp doc --target docs --kind json -o build/library.json src
+```
+
+Walk each module's `items` and recursively visit `members`. Deduplicate by
+`path`. Include globals and `Set` from the prelude, `jit.opt.start`,
+the assigned exports of `io.cli` and `simd`, the `simd.reducer` signatures,
+`debug.bench.FrameSession` methods and the methods on the re-exported
+geometry and generator types. Count callable aliases as operations.
+Include the three runtime services below explicitly. Exclude language
+annotations, compiler helpers, private modules, generated helpers and
+provider implementations behind public interfaces.
+
+## Globals and assertions
+
+| Owner | Decision | Operations | Types, fields and values |
+| --- | --- | --- | --- |
+| Global | Keep | `assert`, `error`, `ipairs`, `next`, `pairs`, `pcall`, `print`, `rawequal`, `rawget`, `rawlen`, `select`, `tonumber`, `tostring`, `type` | `Set` |
+| Global | Keep | `warn`, `xpcall` |  |
+| Global | Change | `collectgarbage`, `getmetatable`, `rawset`, `require`, `setmetatable` |  |
+| Global | Retire | `dofile`, `gcinfo`, `getfenv`, `load`, `loadfile`, `loadstring`, `newproxy`, `setfenv`, `unpack` | `_G`, `_VERSION` |
+| `assert` | Keep | `contains`, `deepeq`, `eq`, `fail`, `falsy`, `ge`, `gt`, `isnil`, `istype`, `le`, `lt`, `matches`, `ne`, `near` |  |
+| `assert` | Keep | `notcontains`, `notmatches`, `notnil`, `raises`, `truthy` |  |
+| `assert.suite` | Keep | `cases`, `fact`, `fixture`, `isnotexecuted`, `isskip`, `metric`, `notexecuted`, `notexecutedreason`, `requirecapability`, `skip`, `skipreason`, `work` |  |
+| `Set` | Keep | `__len` |  |
+
+## Collections and text
+
+| Owner | Decision | Operations | Types, fields and values |
+| --- | --- | --- | --- |
+| `string` | Keep | `byte`, `char`, `find`, `format`, `gmatch`, `gsub`, `len`, `lower`, `match`, `rep`, `reverse`, `sub`, `upper` |  |
+| `string` | Retire | `dump` |  |
+| `table` | Keep | `capacity`, `clear`, `clone`, `concat`, `contains`, `createset`, `fill`, `freeze`, `insert`, `isfrozen`, `keyset`, `move`, `new`, `newhashset` | `Array`, `Pool`, `Set` |
+| `table` | Keep | `pack`, `remove`, `reserve`, `setintersect`, `setsubtract`, `setunion`, `sort`, `unpack` |  |
+| `table` | Retire | `maxn` |  |
+| `table.Array` | Keep | `alloc`, `bytes`, `destroy`, `layoutof`, `newarray`, `read`, `scalar`, `write` | `count`, `FieldLayout`, `fingerprint`, `float`, `InstanceLayout`, `int16`, `int32`, `int64`, `int8`, `Layout`, `number`, `Scalar`, `SegmentLayout`, `storagekind` |
+| `table.Array` | Keep |  | `Token`, `uint16`, `uint32`, `uint64`, `uint8` |
+| `table.Array.FieldLayout` | Keep |  | `alignment`, `ctype`, `elementsize`, `identity`, `name`, `ordinal` |
+| `table.Array.InstanceLayout` | Keep |  | `bytesize`, `count`, `segments` |
+| `table.Array.Layout` | Keep | `forcount` | `alignment`, `fields`, `fingerprint`, `name` |
+| `table.Array.SegmentLayout` | Keep |  | `bytecount`, `field`, `offset` |
+| `table.Pool` | Keep | `acquire`, `constructor`, `free`, `live`, `pages`, `release`, `reserve`, `reset`, `used` | `capacity` |
+| `utf8` | Keep | `decodeat`, `decodebefore`, `encode`, `isvalid`, `len`, `truncate`, `validprefixlen` |  |
+
+## Math and geometry
+
+`math.geometry` groups `f32`, `f64` and `camera`. Each precision owns
+the methods on its exported types. The generator rows use the old
+name so callers can find the migration to `math.Random`.
+
+| Owner | Decision | Operations | Types, fields and values |
+| --- | --- | --- | --- |
+| `math` | Keep | `abs`, `acos`, `asin`, `ceil`, `cos`, `dtangle`, `exp`, `floor`, `fmod`, `lerp`, `log`, `max`, `min`, `sin` | `huge`, `maxinteger`, `mininteger`, `pi` |
+| `math` | Keep | `sqrt`, `tan`, `tointeger`, `type`, `wrapangle` |  |
+| `math` | Change | `atan`, `random`, `randomseed` | `Xoshiro128` |
+| `math` | Verify | `cosh`, `deg`, `frexp`, `ldexp`, `modf`, `rad`, `sinh`, `tanh` |  |
+| `math` | Internal |  | `value` |
+| `math` | Retire | `atan2`, `pow` |  |
+| `math.f32` | Keep | `add`, `div`, `exp`, `fma`, `frombf16bits`, `frombits`, `fromf16bits`, `max`, `min`, `mul`, `narrow`, `round`, `sqrt`, `sub` |  |
+| `math.f32` | Keep | `tobf16bits`, `tobits`, `tof16bits` |  |
+| `math.geometry.camera` | Keep | `tryMatricesInto` |  |
+| `math.geometry.f32` | Keep |  | `Aabb2`, `Aabb3`, `Mat3`, `Mat4`, `Quat`, `Transform3`, `Vec2`, `Vec3`, `Vec4` |
+| `math.geometry.f32.Aabb2` | Keep | `contains`, `empty`, `expand`, `expandInto`, `isValid`, `merge`, `mergeInto`, `overlaps`, `tryTransform`, `tryTransformInto` | `max`, `min` |
+| `math.geometry.f32.Aabb3` | Keep | `contains`, `empty`, `expand`, `expandInto`, `isValid`, `merge`, `mergeInto`, `overlaps`, `tryTransform`, `tryTransformInto` | `max`, `min` |
+| `math.geometry.f32.Mat3` | Keep | `basis`, `basisInto`, `identity`, `identityInto`, `mul`, `mulInto`, `scale`, `scaleInto`, `translation`, `translationInto`, `transpose`, `transposeInto`, `tryInverse`, `tryInverseInto` | `m` |
+| `math.geometry.f32.Mat4` | Keep | `basis`, `basisInto`, `identity`, `identityInto`, `mul`, `mulInto`, `scale`, `scaleInto`, `transformDirection`, `transformDirectionInto`, `transformPoint`, `transformPointInto`, `translation`, `translationInto` | `m` |
+| `math.geometry.f32.Mat4` | Keep | `transpose`, `transposeInto`, `tryInverse`, `tryInverseInto`, `tryPerspective`, `tryPerspectiveInto`, `tryProject`, `tryProjectInto` |  |
+| `math.geometry.f32.Quat` | Keep | `axisAngle`, `axisAngleInto`, `conjugate`, `conjugateInto`, `identity`, `identityInto`, `mul`, `mulInto`, `nlerp`, `nlerpInto`, `rotate`, `rotateInto`, `slerp`, `slerpInto` | `w`, `x`, `y`, `z` |
+| `math.geometry.f32.Quat` | Keep | `toAxisAngle`, `toAxisAngleInto`, `tryInverse`, `tryInverseInto`, `tryNormalize`, `tryNormalizeInto` |  |
+| `math.geometry.f32.Transform3` | Keep | `compose`, `composeInto`, `toMatrix`, `toMatrixInto`, `transformDirection`, `transformDirectionInto`, `transformPoint`, `transformPointInto`, `tryInverse`, `tryInverseInto` | `rotation`, `scale`, `translation` |
+| `math.geometry.f32.Vec2` | Keep | `add`, `addInPlace`, `addInto`, `copy`, `copyInto`, `dot`, `length`, `lerp`, `lerpInto`, `mul`, `mulInto`, `narrow`, `narrowInto`, `scale` | `x`, `y` |
+| `math.geometry.f32.Vec2` | Keep | `scaleInto`, `sub`, `subInto`, `tryNormalize`, `tryNormalizeInto`, `widen`, `widenInto` |  |
+| `math.geometry.f32.Vec3` | Keep | `add`, `addInPlace`, `addInto`, `copy`, `copyInto`, `cross`, `crossInto`, `dot`, `length`, `lerp`, `lerpInto`, `mul`, `mulInto`, `narrow` | `x`, `y`, `z` |
+| `math.geometry.f32.Vec3` | Keep | `narrowInto`, `scale`, `scaleInto`, `sub`, `subInto`, `tryNormalize`, `tryNormalizeInto`, `widen`, `widenInto` |  |
+| `math.geometry.f32.Vec4` | Keep | `add`, `addInPlace`, `addInto`, `copy`, `copyInto`, `dot`, `length`, `lerp`, `lerpInto`, `mul`, `mulInto`, `narrow`, `narrowInto`, `scale` | `w`, `x`, `y`, `z` |
+| `math.geometry.f32.Vec4` | Keep | `scaleInto`, `sub`, `subInto`, `tryNormalize`, `tryNormalizeInto`, `widen`, `widenInto` |  |
+| `math.geometry.f64` | Keep |  | `Aabb2`, `Aabb3`, `Mat3`, `Mat4`, `Quat`, `Transform3`, `Vec2`, `Vec3`, `Vec4` |
+| `math.geometry.f64.Aabb2` | Keep | `contains`, `empty`, `expand`, `expandInto`, `isValid`, `merge`, `mergeInto`, `overlaps`, `tryTransform`, `tryTransformInto` | `max`, `min` |
+| `math.geometry.f64.Aabb3` | Keep | `contains`, `empty`, `expand`, `expandInto`, `isValid`, `merge`, `mergeInto`, `overlaps`, `tryTransform`, `tryTransformInto` | `max`, `min` |
+| `math.geometry.f64.Mat3` | Keep | `basis`, `basisInto`, `identity`, `identityInto`, `mul`, `mulInto`, `scale`, `scaleInto`, `translation`, `translationInto`, `transpose`, `transposeInto`, `tryInverse`, `tryInverseInto` | `m` |
+| `math.geometry.f64.Mat4` | Keep | `basis`, `basisInto`, `identity`, `identityInto`, `mul`, `mulInto`, `scale`, `scaleInto`, `transformDirection`, `transformDirectionInto`, `transformPoint`, `transformPointInto`, `translation`, `translationInto` | `m` |
+| `math.geometry.f64.Mat4` | Keep | `transpose`, `transposeInto`, `tryInverse`, `tryInverseInto`, `tryPerspective`, `tryPerspectiveInto`, `tryProject`, `tryProjectInto` |  |
+| `math.geometry.f64.Quat` | Keep | `axisAngle`, `axisAngleInto`, `conjugate`, `conjugateInto`, `identity`, `identityInto`, `mul`, `mulInto`, `nlerp`, `nlerpInto`, `rotate`, `rotateInto`, `slerp`, `slerpInto` | `w`, `x`, `y`, `z` |
+| `math.geometry.f64.Quat` | Keep | `toAxisAngle`, `toAxisAngleInto`, `tryInverse`, `tryInverseInto`, `tryNormalize`, `tryNormalizeInto` |  |
+| `math.geometry.f64.Transform3` | Keep | `compose`, `composeInto`, `toMatrix`, `toMatrixInto`, `transformDirection`, `transformDirectionInto`, `transformPoint`, `transformPointInto`, `tryInverse`, `tryInverseInto` | `rotation`, `scale`, `translation` |
+| `math.geometry.f64.Vec2` | Keep | `add`, `addInPlace`, `addInto`, `copy`, `copyInto`, `dot`, `length`, `lerp`, `lerpInto`, `mul`, `mulInto`, `scale`, `scaleInto`, `sub` | `x`, `y` |
+| `math.geometry.f64.Vec2` | Keep | `subInto`, `tryNormalize`, `tryNormalizeInto` |  |
+| `math.geometry.f64.Vec3` | Keep | `add`, `addInPlace`, `addInto`, `copy`, `copyInto`, `cross`, `crossInto`, `dot`, `length`, `lerp`, `lerpInto`, `mul`, `mulInto`, `scale` | `x`, `y`, `z` |
+| `math.geometry.f64.Vec3` | Keep | `scaleInto`, `sub`, `subInto`, `tryNormalize`, `tryNormalizeInto` |  |
+| `math.geometry.f64.Vec4` | Keep | `add`, `addInPlace`, `addInto`, `copy`, `copyInto`, `dot`, `length`, `lerp`, `lerpInto`, `mul`, `mulInto`, `scale`, `scaleInto`, `sub` | `w`, `x`, `y`, `z` |
+| `math.geometry.f64.Vec4` | Keep | `subInto`, `tryNormalize`, `tryNormalizeInto` |  |
+| `math.i32` | Keep | `add`, `andbits`, `fromu32`, `lessorequal`, `lessthan`, `mul`, `notbits`, `orbits`, `rotateleft`, `rotateright`, `shiftleft`, `shiftrightarithmetic`, `sub`, `tou32` |  |
+| `math.i32` | Keep | `wrap`, `xorbits` |  |
+| `math.quat` | Keep | `add`, `basis`, `conjugate`, `dot`, `fromaxisangle`, `fromto`, `identity`, `inverse`, `len`, `lengthsquared`, `mul`, `nlerp`, `normalize`, `rotate` |  |
+| `math.quat` | Keep | `scale`, `slerp`, `sub`, `toaxisangle`, `tomatrix` |  |
+| `math.u32` | Keep | `add`, `andbits`, `div`, `fromi32`, `leadingzeros`, `lessorequal`, `lessthan`, `mod`, `mul`, `notbits`, `orbits`, `popcount`, `rotateleft`, `rotateright` |  |
+| `math.u32` | Keep | `shiftleft`, `shiftrightlogical`, `sub`, `toi32`, `trailingzeros`, `wrap`, `xorbits` |  |
+| `math.u64` | Keep | `andbits`, `leadingzeros`, `popcount`, `prefixxor`, `rotateleft`, `rotateright`, `sub`, `trailingzeros` |  |
+| `math.vec2` | Keep | `add`, `angle`, `anglebetween`, `cross`, `dist`, `distancesquared`, `dot`, `len`, `lengthsquared`, `lerp`, `movetowards`, `normalize`, `project`, `reflect` |  |
+| `math.vec2` | Keep | `rotate`, `scale`, `signedanglebetween`, `sub` |  |
+| `math.Xoshiro128` | Change | `constructor`, `integer`, `next`, `range`, `reseed`, `setstate`, `shuffle`, `state` |  |
+
+## Vector operations
+
+| Owner | Decision | Operations | Types, fields and values |
+| --- | --- | --- | --- |
+| `simd` | Keep | `species`, `transpose`, `vectors` | `AlgebraicDot`, `AlgebraicProduct`, `AlgebraicSum`, `All`, `AndBits`, `Any`, `CompensatedSum`, `Count`, `Fixed`, `horizontal`, `IntegerArgMax`, `IntegerArgMin`, `IntegerMax`, `IntegerMin` |
+| `simd` | Keep |  | `lane`, `Mask`, `NumberArgMax`, `NumberArgMin`, `NumberMax`, `NumberMin`, `OrBits`, `OrderedDot`, `OrderedProduct`, `OrderedSum`, `PairwiseDot`, `PairwiseProduct`, `PairwiseSum`, `Preferred` |
+| `simd` | Keep |  | `PropagatingArgMax`, `PropagatingArgMin`, `PropagatingMax`, `PropagatingMin`, `Reducer`, `reducer`, `Species`, `Vector`, `WrappingProduct`, `WrappingSum`, `XorBits` |
+| `simd.AlgebraicDot` | Keep | `add`, `value` |  |
+| `simd.AlgebraicProduct` | Keep | `add`, `value` |  |
+| `simd.AlgebraicSum` | Keep | `add`, `value` |  |
+| `simd.All` | Keep | `add`, `value` |  |
+| `simd.AndBits` | Keep | `add`, `value` |  |
+| `simd.Any` | Keep | `add`, `value` |  |
+| `simd.CompensatedSum` | Keep | `add`, `value` |  |
+| `simd.Count` | Keep | `add`, `value` |  |
+| `simd.horizontal` | Keep | `algebraicdot`, `algebraicproduct`, `algebraicsum`, `andbits`, `integermax`, `integermin`, `numberargmax`, `numberargmin`, `numbermax`, `numbermin`, `orbits`, `ordereddot`, `orderedproduct`, `orderedsum` |  |
+| `simd.horizontal` | Keep | `pairwisedot`, `pairwiseproduct`, `pairwisesum`, `propagatingargmax`, `propagatingargmin`, `propagatingmax`, `propagatingmin`, `wrappingproduct`, `wrappingsum`, `xorbits` |  |
+| `simd.IntegerArgMax` | Keep | `add`, `value` |  |
+| `simd.IntegerArgMin` | Keep | `add`, `value` |  |
+| `simd.IntegerMax` | Keep | `add`, `value` |  |
+| `simd.IntegerMin` | Keep | `add`, `value` |  |
+| `simd.lane` | Keep | `binary`, `fromstorage`, `intostorage`, `method`, `unary` |  |
+| `simd.Mask` | Keep | `__eq`, `__unm`, `all`, `any`, `bits`, `count`, `first`, `select` |  |
+| `simd.NumberArgMax` | Keep | `add`, `value` |  |
+| `simd.NumberArgMin` | Keep | `add`, `value` |  |
+| `simd.NumberMax` | Keep | `add`, `value` |  |
+| `simd.NumberMin` | Keep | `add`, `value` |  |
+| `simd.OrBits` | Keep | `add`, `value` |  |
+| `simd.OrderedDot` | Keep | `add`, `value` |  |
+| `simd.OrderedProduct` | Keep | `add`, `value` |  |
+| `simd.OrderedSum` | Keep | `add`, `value` |  |
+| `simd.PairwiseDot` | Keep | `add`, `value` |  |
+| `simd.PairwiseProduct` | Keep | `add`, `value` |  |
+| `simd.PairwiseSum` | Keep | `add`, `value` |  |
+| `simd.PropagatingArgMax` | Keep | `add`, `value` |  |
+| `simd.PropagatingArgMin` | Keep | `add`, `value` |  |
+| `simd.PropagatingMax` | Keep | `add`, `value` |  |
+| `simd.PropagatingMin` | Keep | `add`, `value` |  |
+| `simd.Reducer` | Keep | `add`, `value` |  |
+| `simd.reducer` | Keep | `algebraicdot`, `algebraicproduct`, `algebraicsum`, `all`, `andbits`, `any`, `compensatedsum`, `count`, `integerargmax`, `integerargmin`, `integermax`, `integermin`, `numberargmax`, `numberargmin` |  |
+| `simd.reducer` | Keep | `numbermax`, `numbermin`, `orbits`, `ordereddot`, `orderedproduct`, `orderedsum`, `pairwisedot`, `pairwiseproduct`, `pairwisesum`, `propagatingargmax`, `propagatingargmin`, `propagatingmax`, `propagatingmin`, `wrappingproduct` |  |
+| `simd.reducer` | Keep | `wrappingsum`, `xorbits` |  |
+| `simd.Species` | Keep | `convert`, `gather`, `iota`, `load`, `loadpairs`, `loadquads`, `loadtriples`, `map`, `mask`, `narrow`, `over`, `reinterpret`, `scatter`, `scatterunchecked` | `lanes` |
+| `simd.Species` | Keep | `splat`, `store`, `storepairs`, `storequads`, `storetriples`, `tail`, `widen` |  |
+| `simd.Vector` | Keep | `__add`, `__div`, `__eq`, `__le`, `__lt`, `__mod`, `__mul`, `__sub`, `__unm`, `align`, `compress`, `deinterleave`, `expand`, `extract` |  |
+| `simd.Vector` | Keep | `fma`, `insert`, `interleave`, `mulhigh`, `numbermax`, `numbermin`, `orderedprefixsum`, `popcount`, `prefixxor`, `propagatingmax`, `propagatingmin`, `reverse`, `rotateleft`, `rotateright` |  |
+| `simd.Vector` | Keep | `saturatingadd`, `saturatingsub`, `swizzle` |  |
+| `simd.WrappingProduct` | Keep | `add`, `value` |  |
+| `simd.WrappingSum` | Keep | `add`, `value` |  |
+| `simd.XorBits` | Keep | `add`, `value` |  |
+
+## Bytes and storage
+
+| Owner | Decision | Operations | Types, fields and values |
+| --- | --- | --- | --- |
+| `bytes` | Keep | `base64decode`, `base64encode`, `checksum`, `compress`, `digest`, `fnv1a64`, `formats`, `hexdecode`, `hexencode`, `mac` | `Bitset`, `Buffer`, `BufferWriteLease`, `Checksum`, `ChecksumFormat`, `CompressionFormat`, `CompressionReaderOptions`, `CompressionWriter`, `CompressionWriterOptions`, `DeflateRawWriterOptions`, `Digest`, `DigestFormat`, `FormatKind`, `GzipReaderOptions` |
+| `bytes` | Keep |  | `GzipWriterOptions`, `Mac`, `MacFormat`, `SharedBytes`, `ZlibWriterOptions` |
+| `bytes.allocator` | Keep | `arena`, `limit` | `Allocator`, `Arena`, `Block`, `system` |
+| `bytes.allocator.Allocator` | Keep | `allocate` |  |
+| `bytes.allocator.Arena` | Keep | `allocate`, `close`, `reset` |  |
+| `bytes.allocator.Block` | Keep | `close`, `read`, `write` | `alignment`, `size` |
+| `bytes.Bitset` | Keep | `andnotwith`, `andwith`, `clear`, `clearall`, `constructor`, `containsall`, `copyfrom`, `count`, `disjoint`, `get`, `isempty`, `nextsetbit`, `orwith`, `overlaps` |  |
+| `bytes.Bitset` | Keep | `positionsinto`, `reserve`, `set`, `setonly`, `setrange`, `wordat`, `wordcount`, `xorwith` |  |
+| `bytes.Buffer` | Keep | `__len`, `__tostring`, `capacity`, `close`, `copy`, `create`, `ensure`, `fill`, `freeze`, `get`, `isreleased`, `len`, `put`, `putf` |  |
+| `bytes.Buffer` | Keep | `readbits`, `reader`, `readf32`, `readf32be`, `readf64`, `readf64be`, `readi16`, `readi16be`, `readi32`, `readi32be`, `readi64`, `readi64be`, `readi8`, `readstring` |  |
+| `bytes.Buffer` | Keep | `readu16`, `readu16be`, `readu32`, `readu32be`, `readu64`, `readu64be`, `readu8`, `reserve`, `reset`, `resize`, `skip`, `span`, `tostring`, `writebits` |  |
+| `bytes.Buffer` | Keep | `writef32`, `writef32be`, `writef64`, `writef64be`, `writei16`, `writei16be`, `writei32`, `writei32be`, `writei64`, `writei64be`, `writei8`, `writer`, `writestring`, `writeu16` |  |
+| `bytes.Buffer` | Keep | `writeu16be`, `writeu32`, `writeu32be`, `writeu64`, `writeu64be`, `writeu8` |  |
+| `bytes.BufferWriteLease` | Keep | `commit`, `drop`, `span` |  |
+| `bytes.Checksum` | Keep | `algorithm`, `close`, `scalar`, `value`, `width` |  |
+| `bytes.ChecksumFormat` | Keep | `compute`, `create` | `name`, `width` |
+| `bytes.CompressionFormat` | Keep | `compress`, `decompress`, `reader`, `writer` | `name` |
+| `bytes.CompressionReaderOptions` | Keep |  | `gzip`, `maxexpansionratio`, `maxoutputbytes`, `unbounded`, `workspacebytes` |
+| `bytes.CompressionWriter` | Keep | `close`, `finish` |  |
+| `bytes.CompressionWriterOptions` | Keep |  | `deflateraw`, `gzip`, `workspacebytes`, `zlib`, `zstd` |
+| `bytes.DeflateRawWriterOptions` | Keep |  | `level` |
+| `bytes.Digest` | Keep | `algorithm`, `close`, `digest`, `digestsize`, `hexdigest`, `scalar` |  |
+| `bytes.DigestFormat` | Keep | `compute`, `computehex`, `create` | `digestsize`, `name` |
+| `bytes.GzipReaderOptions` | Keep |  | `concatenatedmembers` |
+| `bytes.GzipWriterOptions` | Keep |  | `level` |
+| `bytes.Mac` | Keep | `algorithm`, `close`, `digest`, `digestsize`, `hexdigest`, `scalar` |  |
+| `bytes.MacFormat` | Keep | `compute`, `computehex`, `create` | `digestsize`, `name` |
+| `bytes.SharedBytes` | Keep | `copy`, `len`, `readfile`, `slice`, `tostring`, `view`, `viewas` |  |
+| `bytes.span` | Keep | `destroywritespan`, `fromcarray`, `fromfixedcarray`, `fromstring`, `range`, `writecarray`, `writefixedcarray` | `ByteWriteSpan`, `FixedSpan`, `FixedWritable`, `FixedWriteSpan`, `Range`, `Span`, `Writable`, `WriteSpan`, `WriteSplit`, `WriteToken` |
+| `bytes.span.ByteWriteSpan` | Keep | `__index`, `__len`, `__newindex`, `copyfrom`, `drop`, `ref`, `shared`, `slice`, `splitat` | `storagekind` |
+| `bytes.span.FixedSpan` | Keep | `__len` |  |
+| `bytes.span.FixedWriteSpan` | Keep | `__len`, `shared` |  |
+| `bytes.span.Range` | Keep |  | `first`, `last` |
+| `bytes.span.Span` | Keep | `__index`, `__len`, `ref`, `slice` | `storagekind` |
+| `bytes.span.WriteSpan` | Keep | `__index`, `__len`, `__newindex`, `copyfrom`, `drop`, `ref`, `shared`, `slice`, `splitat` | `storagekind` |
+| `bytes.span.WriteSplit` | Keep |  | `left`, `right` |
+| `bytes.span.WriteToken` | Keep | `drop` |  |
+| `bytes.ZlibWriterOptions` | Keep |  | `level` |
+
+## Tasks and events
+
+| Owner | Decision | Operations | Types, fields and values |
+| --- | --- | --- | --- |
+| `coroutine` | Keep | `cansuspend`, `ChannelLimits`, `checkpoint`, `close`, `create`, `deadline`, `gather`, `iscancellation`, `iscancelled`, `isyieldable`, `MessageArguments`, `newcancellation`, `Parameters`, `race` | `Cancellation`, `Context`, `Nullary`, `ProgressReport`, `Receiver`, `Scope`, `ScopeSnapshot`, `Sender`, `Source`, `Status`, `Task`, `TaskSnapshot`, `Worker` |
+| `coroutine` | Keep | `report`, `resume`, `run`, `running`, `scope`, `sleep`, `sleepuntil`, `source`, `status`, `Submitted`, `suspend`, `wakeat`, `wrap`, `yield` |  |
+| `coroutine.Cancellation` | Keep |  | `operation`, `reason` |
+| `coroutine.Context` | Keep | `source`, `uses` |  |
+| `coroutine.host` | Keep | `consumeturn`, `deferturn`, `delegatedcanpark`, `delegatedpark`, `derive`, `install`, `installdriver`, `poll`, `turnavailable` | `Handler`, `Installed`, `Waiting` |
+| `coroutine.host.Handler` | Keep | `canpark`, `park`, `shutdown` |  |
+| `coroutine.host.Installed` | Keep | `close` | `handler` |
+| `coroutine.host.Waiting` | Keep | `onresume`, `ready` | `operation` |
+| `coroutine.ProgressReport` | Keep |  | `completed`, `observed`, `percentage`, `phase`, `total`, `unit` |
+| `coroutine.Receiver` | Keep | `close`, `receive`, `tryreceive` |  |
+| `coroutine.Scope` | Keep | `cancel`, `channel`, `close`, `inspect`, `spawn`, `work`, `worker` |  |
+| `coroutine.ScopeSnapshot` | Keep |  | `active`, `admission`, `captured`, `id` |
+| `coroutine.Sender` | Keep | `close`, `send`, `trysend` |  |
+| `coroutine.Source` | Keep | `release` | `active`, `name`, `order`, `wait` |
+| `coroutine.Task` | Keep | `await`, `cancel`, `inspect`, `isdone`, `status` |  |
+| `coroutine.TaskSnapshot` | Keep |  | `cancellationReason`, `cancellationRequested`, `cancellationTime`, `captured`, `enqueued`, `id`, `name`, `observed`, `report`, `scope`, `settled`, `started`, `status`, `wait` |
+| `events` | Keep | `event`, `id`, `name` | `Allocator`, `Emittable`, `MessageBus`, `Observer` |
+| `events.Allocator` | Keep | `acquire`, `release` |  |
+| `events.MessageBus` | Keep | `clear`, `constructor`, `contains`, `count`, `deliver`, `emit`, `observe`, `once`, `reset`, `setallocator`, `stop` |  |
+
+## Files, processes and devices
+
+| Owner | Decision | Operations | Types, fields and values |
+| --- | --- | --- | --- |
+| `io` | Keep | `close`, `cwd`, `input`, `lines`, `open`, `output`, `popen`, `read`, `sep`, `tmpfile`, `type`, `validateuri`, `write` | `Error`, `File`, `Lines`, `Path`, `Process`, `Reader`, `ScalarReader`, `ScalarStream`, `ScalarWriter`, `stderr`, `stdin`, `stdout`, `URI`, `Writer` |
+| `io.cli` | Keep | `application`, `arguments`, `colorenabled`, `columns`, `command`, `descriptor`, `getopt`, `isterminal`, `optparser`, `parse`, `schema`, `setcolormode`, `severity`, `style` | `Application`, `ApplicationOptions`, `args`, `argument`, `ArgumentRecord`, `attachedonly`, `ColorMode`, `CommandType`, `Completer`, `CompletionCandidate`, `CompletionRequest`, `DecodeError`, `Invocation`, `longoption` |
+| `io.cli` | Keep | `table`, `withcolormode` | `none`, `optionalattached`, `OptParser`, `OptParserConfig`, `Pattern`, `required`, `Runnable`, `shortoption`, `Style`, `SyntaxError`, `Table`, `terminator`, `TokenKind`, `ValueArity` |
+| `io.cli.Application` | Keep | `commandhelp`, `complete`, `completion`, `help`, `main`, `resolve` |  |
+| `io.cli.ApplicationOptions` | Keep |  | `cwd`, `environment`, `indent`, `labellimit`, `name`, `stderr`, `stdout`, `version`, `width` |
+| `io.cli.Completer` | Keep | `complete` |  |
+| `io.cli.CompletionCandidate` | Keep |  | `description`, `kind`, `value` |
+| `io.cli.CompletionRequest` | Keep |  | `argv`, `commandpath`, `cwd`, `environment`, `field`, `prefix`, `wordindex` |
+| `io.cli.DecodeError` | Keep |  | `destination`, `field`, `index`, `kind`, `message`, `option`, `raw` |
+| `io.cli.Invocation` | Keep |  | `argv`, `commandpath`, `commandtype`, `options` |
+| `io.cli.OptParser` | Keep | `attached`, `index`, `key`, `kind`, `next`, `original`, `pattern`, `raw`, `remaining`, `value` |  |
+| `io.cli.OptParserConfig` | Keep |  | `arity`, `exposeterminator`, `patterns`, `stopatfirstargument` |
+| `io.cli.Pattern` | Keep |  | `key`, `pattern` |
+| `io.cli.Runnable` | Keep | `run` |  |
+| `io.cli.Style` | Keep | `blue`, `cyan`, `faint`, `gray`, `green`, `gutter`, `heading`, `magenta`, `path`, `red`, `strong`, `white`, `yellow` | `severity` |
+| `io.cli.SyntaxError` | Keep |  | `index`, `key`, `kind`, `message`, `raw` |
+| `io.cli.Table` | Keep | `cell`, `clear`, `column`, `gap`, `headings`, `indent`, `row`, `style`, `tostring`, `width`, `write` |  |
+| `io.Error` | Keep | `__concat`, `__tostring` | `Kind`, `kind`, `message`, `Mode` |
+| `io.File` | Keep | `close`, `flush`, `lines`, `read`, `reader`, `seek`, `setvbuf`, `write`, `writer` |  |
+| `io.gamepad` | Keep | `open` | `Axis`, `AxisMoved`, `Button`, `ButtonDown`, `ButtonUp`, `Connected`, `Disconnected`, `Pad`, `Pads` |
+| `io.gamepad.AxisMoved` | Keep |  | `axis`, `slot`, `value` |
+| `io.gamepad.ButtonDown` | Keep |  | `button`, `slot` |
+| `io.gamepad.ButtonUp` | Keep |  | `button`, `slot` |
+| `io.gamepad.Connected` | Keep |  | `name`, `slot` |
+| `io.gamepad.Disconnected` | Keep |  | `slot` |
+| `io.gamepad.Pad` | Keep | `axis`, `button` | `name`, `slot` |
+| `io.gamepad.Pads` | Keep | `close`, `get`, `slots` | `events` |
+| `io.gpu` | Keep | `available`, `open`, `workgroups` | `Buffer`, `Context`, `Layout`, `Phases`, `portablescratchbytes`, `portableworkgroupthreads`, `Shared` |
+| `io.gpu.Buffer` | Keep | `close`, `dimensions`, `isdense`, `isinjective`, `layout`, `strides`, `subview`, `view` | `count` |
+| `io.gpu.Context` | Keep | `buffer`, `close`, `download`, `driver`, `enqueuedownload`, `readdownloaded`, `synchronize`, `tensor`, `upload` |  |
+| `io.gpu.Layout` | Keep | `asstrided`, `broadcast`, `constructor`, `dimensions`, `extent`, `isdense`, `isinjective`, `offset`, `strides`, `subview`, `transpose` | `count` |
+| `io.gpu.Phases` | Keep | `inclusivescan`, `reducesum`, `run`, `scratch` |  |
+| `io.gpu.Shared` | Keep | `__index`, `__len`, `__newindex` | `count` |
+| `io.http` | Keep | `capabilities`, `file`, `reader` | `Capabilities`, `Client`, `FileBody`, `Options`, `ReaderBody`, `Request`, `RequestBody`, `Response`, `Version` |
+| `io.http.Capabilities` | Keep |  | `connectionpolicy`, `protocolversion`, `streamingrequest`, `streamingresponse`, `transportpolicy` |
+| `io.http.Client` | Keep | `create`, `pending`, `pump`, `send` |  |
+| `io.http.FileBody` | Keep |  | `contenttype`, `path` |
+| `io.http.Options` | Keep |  | `compressed`, `connecttimeoutms`, `headers`, `insecurehosts`, `maxbytes`, `maxconnections`, `maxconnectionsperhost`, `maxpendingrequests`, `maxredirects`, `noproxy`, `proxy`, `proxycredentials`, `stalltimeoutms`, `timeoutms` |
+| `io.http.Options` | Keep |  | `useragent` |
+| `io.http.ReaderBody` | Keep | `close` | `contenttype`, `len`, `reader` |
+| `io.http.Request` | Keep | `close` | `body`, `headers`, `maxbytes`, `method`, `stalltimeoutms`, `timeoutms`, `url` |
+| `io.http.Response` | Keep | `header`, `headers`, `headervalues`, `ok` | `body`, `status`, `url`, `version` |
+| `io.Lines` | Keep | `close`, `isreleased`, `read` |  |
+| `io.net` | Keep | `bind`, `connect`, `listen`, `pump`, `tlsclient`, `tlsserver` | `Address`, `ConnectOptions`, `Datagram`, `DatagramOptions`, `DirectionView`, `Listener`, `ListenOptions`, `Message`, `Stream`, `TlsClientOptions`, `TlsServerOptions`, `TlsSession` |
+| `io.net.Address` | Keep |  | `host`, `port` |
+| `io.net.ConnectOptions` | Keep |  | `host`, `path`, `port`, `sendhighwater`, `timeoutms` |
+| `io.net.Datagram` | Keep | `close`, `isreleased`, `joinmulticast`, `leavemulticast`, `port`, `receivefrom`, `sendto`, `setbroadcast`, `setmulticastloop`, `setmulticastttl` |  |
+| `io.net.DatagramOptions` | Keep |  | `host`, `port`, `reuseport` |
+| `io.net.DirectionView` | Keep | `close`, `flush`, `read`, `readspan`, `scalar`, `write`, `writespan` |  |
+| `io.net.Listener` | Keep | `accept`, `close`, `isreleased`, `port` |  |
+| `io.net.ListenOptions` | Keep |  | `backlog`, `host`, `path`, `port`, `reuseport` |
+| `io.net.Message` | Keep |  | `address`, `len`, `truncated` |
+| `io.net.Stream` | Keep | `asreader`, `aswriter`, `close`, `flush`, `isended`, `isreleased`, `localaddress`, `peeraddress`, `pending`, `read`, `readspan`, `scalar`, `setkeepalive`, `setnodelay` |  |
+| `io.net.Stream` | Keep | `shutdownwrite`, `write`, `writespan` |  |
+| `io.net.TlsClientOptions` | Keep |  | `authority`, `hostname`, `protocols`, `verify` |
+| `io.net.TlsServerOptions` | Keep |  | `certificate`, `privatekey`, `protocols` |
+| `io.net.TlsSession` | Keep | `close`, `flush`, `handshake`, `isconnected`, `isended`, `isready`, `isreleased`, `isresumed`, `isverified`, `protocol`, `read`, `readspan`, `scalar`, `step` |  |
+| `io.net.TlsSession` | Keep | `write`, `writespan` |  |
+| `io.Path` | Keep | `__eq`, `__tostring`, `absolute`, `canonicalize`, `extension`, `filename`, `isabsolute`, `isrelative`, `join`, `normalize`, `of`, `parent`, `relativeto`, `resolve` |  |
+| `io.Path` | Keep | `stem`, `tostring`, `withextension`, `withfilename` |  |
+| `io.Process` | Keep | `close`, `communicate`, `flush`, `isrunning`, `kill`, `lines`, `read`, `reader`, `seek`, `setvbuf`, `wait`, `write`, `writer` | `CommunicateOptions`, `Exit`, `Interest`, `Options`, `pid`, `Provider`, `Reader`, `Result`, `stderr`, `stdin`, `stdout`, `StreamMode`, `Writer` |
+| `io.Process.CommunicateOptions` | Keep |  | `input`, `maxoutputbytes` |
+| `io.Process.Exit` | Keep |  | `exitcode`, `killed`, `signal`, `timedout` |
+| `io.Process.Interest` | Keep |  | `child`, `read`, `write` |
+| `io.Process.Options` | Keep |  | `clearenv`, `cwd`, `env`, `mode`, `stderr`, `stdin`, `stdout`, `timeoutms` |
+| `io.Process.Provider` | Keep | `closestream`, `kill`, `now`, `poll`, `read`, `reap`, `spawn`, `waitready`, `write` | `readspan`, `writespan` |
+| `io.Process.Reader` | Keep | `asreader`, `close`, `isended`, `isreleased`, `poll`, `read`, `readspan` |  |
+| `io.Process.Result` | Keep | `succeeded` | `erroroutput`, `exit`, `output` |
+| `io.Process.Writer` | Keep | `aswriter`, `close`, `flush`, `isended`, `isreleased`, `offer`, `send`, `write`, `writespan` |  |
+| `io.Reader` | Keep | `lines`, `of`, `read`, `readall`, `readinto`, `readspan`, `scalar`, `transferto` |  |
+| `io.ScalarReader` | Keep | `atend`, `close`, `readbytes`, `readfloat32`, `readfloat64`, `readint16`, `readint32`, `readint64`, `readint8`, `readuint16`, `readuint32`, `readuint64`, `readuint8`, `remaining` |  |
+| `io.ScalarReader` | Keep | `skip` |  |
+| `io.ScalarStream` | Keep | `close` |  |
+| `io.ScalarWriter` | Keep | `close`, `flush`, `writebytes`, `writefloat32`, `writefloat64`, `writeint16`, `writeint32`, `writeint64`, `writeint8`, `writeuint16`, `writeuint32`, `writeuint64`, `writeuint8` |  |
+| `io.URI` | Keep | `__eq`, `__tostring`, `authority`, `concatpath`, `fragment`, `host`, `of`, `password`, `path`, `port`, `query`, `resolve`, `scheme`, `tostring` | `Components` |
+| `io.URI` | Keep | `userinfo`, `username`, `withendpoint`, `withfragment`, `withhost`, `withpath`, `withport`, `withquery`, `withscheme`, `withuserinfo` |  |
+| `io.URI.Components` | Keep |  | `fragment`, `host`, `path`, `port`, `query`, `scheme`, `userinfo` |
+| `io.window` | Keep | `close`, `open` | `OpenOptions`, `Window` |
+| `io.window.OpenOptions` | Keep |  | `height`, `title`, `tracksContainer`, `userResizable`, `width` |
+| `io.window.Window` | Keep | `frames`, `nextFrame` | `closed`, `height`, `pixelHeight`, `pixelWidth`, `revision`, `scale`, `width` |
+| `io.Writer` | Keep | `flush`, `of`, `scalar`, `write`, `writespan` |  |
+| `os` | Keep | `appdir`, `appid`, `clock`, `copy`, `date`, `difftime`, `execute`, `exists`, `exit`, `getenv`, `glob`, `info`, `list`, `mkdir` | `AppDir`, `DateFields`, `FileKind`, `FsCaps`, `Info`, `Path`, `TemporaryPath` |
+| `os` | Keep | `mktemp`, `mktempdir`, `monotonic`, `persiststorage`, `randombytes`, `readlink`, `remove`, `rename`, `setappid`, `stat`, `symlink`, `time`, `tmpname`, `uuid` |  |
+| `os` | Keep | `walltime`, `writeatomic` |  |
+| `os.DateFields` | Keep |  | `day`, `hour`, `isdst`, `min`, `month`, `sec`, `wday`, `yday`, `year` |
+| `os.FsCaps` | Keep |  | `arbitrarypaths`, `atomicwrite`, `available`, `concurrentopenhandles`, `cwd`, `glob`, `persist`, `rename`, `symlinks`, `tmppaths` |
+| `os.host` | Keep | `attached`, `bind`, `bindpost`, `bindsend`, `call`, `post`, `route`, `send` | `Late`, `Policy`, `Pump`, `Route` |
+| `os.host.Pump` | Keep | `cancel`, `constructor`, `parked`, `poll`, `start` | `State` |
+| `os.host.Route` | Keep | `close`, `dropped` |  |
+| `os.Info` | Keep | `__index` | `arch`, `endianness`, `fs`, `parallelism`, `platform`, `pointerbits` |
+| `os.TemporaryPath` | Keep | `close`, `isreleased`, `path`, `persist`, `tostring` |  |
+
+## Serialization
+
+| Owner | Decision | Operations | Types, fields and values |
+| --- | --- | --- | --- |
+| `serde` | Keep | `access`, `binding` | `Access`, `Adapter`, `Atom`, `Binding`, `Bound`, `Child`, `Consumer`, `Context`, `Decimal`, `Description`, `Direction`, `Discard`, `DocumentAdapter`, `DocumentElement` |
+| `serde` | Keep |  | `DocumentEntry`, `DocumentMember`, `DocumentReader`, `ElementConsumer`, `EntryConsumer`, `Error`, `ErrorCode`, `FieldOptions`, `FieldView`, `Float`, `Integer`, `IntoConsumer`, `iso8601seconds`, `Kind` |
+| `serde` | Keep |  | `Member`, `MemberConsumer`, `Members`, `Options`, `OwnedBound`, `Presence`, `Reader`, `ScalarKind`, `Timestamp`, `UnknownConsumer`, `UnknownReader`, `WireField`, `Writer` |
+| `serde.Access` | Keep | `begin`, `constructionerror`, `finish`, `get`, `nested` | `fields`, `info`, `parameters`, `typeindex` |
+| `serde.Adapter` | Keep | `describe`, `read`, `write` |  |
+| `serde.adapters` | Keep | `atom`, `biginteger`, `bool`, `borrowedget`, `bytes`, `convert`, `copiedget`, `decimal`, `document`, `field`, `float`, `inspect`, `integer`, `layout` | `BorrowGet`, `Construction`, `Conversion`, `CopyGet`, `Field`, `FieldConsumer`, `Get`, `Has`, `IndexedValue`, `Layout`, `Set`, `Slot`, `StructureConsumer` |
+| `serde.adapters` | Keep | `list`, `structure`, `text`, `timestamp` |  |
+| `serde.adapters.Construction` | Keep | `begin`, `finish` |  |
+| `serde.adapters.Conversion` | Keep | `project`, `restore` |  |
+| `serde.adapters.Field` | Keep | `accept`, `read`, `write` |  |
+| `serde.adapters.FieldConsumer` | Keep | `apply` |  |
+| `serde.adapters.IndexedValue` | Keep | `get`, `has`, `remove`, `set` |  |
+| `serde.adapters.Layout` | Keep | `add`, `adddefault`, `binding`, `value` |  |
+| `serde.adapters.StructureConsumer` | Keep | `apply` |  |
+| `serde.Atom` | Keep | `snapshot` | `family` |
+| `serde.Binding` | Keep | `accept`, `acceptinto` |  |
+| `serde.Bound` | Keep | `accept`, `acceptinto`, `discard` | `adapter` |
+| `serde.Child` | Keep | `describe` | `hasdefault`, `member`, `required` |
+| `serde.codec` | Keep | `contextbuilder`, `discardfailed`, `float`, `formatdatetime`, `formatepoch`, `integer`, `parsedatetime`, `parseepoch`, `prefixerror`, `wraperror` | `ContextBuilder` |
+| `serde.codec.ContextBuilder` | Keep | `freeze`, `set` |  |
+| `serde.Consumer` | Keep | `apply` |  |
+| `serde.Context` | Keep | `get` | `codec`, `parent`, `profile` |
+| `serde.debug` | Keep | `binding`, `derived`, `render`, `renderer`, `write` | `Renderer` |
+| `serde.debug.Renderer` | Keep | `cachedbindings`, `clear`, `render`, `write` |  |
+| `serde.Decimal` | Keep |  | `coefficient`, `exponent` |
+| `serde.Description` | Keep |  | `canread`, `children`, `kind`, `member`, `nullable`, `signed`, `width` |
+| `serde.Discard` | Keep | `discard` |  |
+| `serde.document` | Keep | `adapter`, `atom`, `biginteger`, `bool`, `boundary`, `bytes`, `cachedbindings`, `clear`, `decimal`, `decoder`, `float`, `from`, `integer`, `into` | `Decoder`, `Document`, `Entry`, `MapEntry`, `Migration`, `StoreEntry`, `StoreRegistry`, `StoreSnapshot`, `View` |
+| `serde.document` | Keep | `list`, `map`, `null`, `numbertoken`, `object`, `reader`, `snapshot`, `storebinding`, `storeregistry`, `string`, `timestamp`, `tuple`, `union`, `view` |  |
+| `serde.document` | Keep | `viewadapter`, `withcontext` |  |
+| `serde.document.Decoder` | Keep | `read` |  |
+| `serde.document.Document` | Keep | `at`, `atom`, `biginteger`, `bool`, `bytes`, `context`, `decimal`, `document`, `entry`, `field`, `float`, `get`, `integer`, `numbertoken` | `kind` |
+| `serde.document.Document` | Keep | `size`, `string`, `timestamp` |  |
+| `serde.document.Entry` | Keep |  | `name`, `value` |
+| `serde.document.MapEntry` | Keep |  | `key`, `value` |
+| `serde.document.Migration` | Keep | `apply` |  |
+| `serde.document.StoreEntry` | Keep |  | `name`, `value`, `version` |
+| `serde.document.StoreRegistry` | Keep | `load`, `register`, `save` |  |
+| `serde.document.StoreSnapshot` | Keep |  | `entries`, `format` |
+| `serde.document.View` | Keep | `context`, `document`, `snapshot` | `binding` |
+| `serde.DocumentAdapter` | Keep | `contents`, `context`, `readcontents` |  |
+| `serde.DocumentElement` | Keep | `apply` |  |
+| `serde.DocumentEntry` | Keep | `apply` |  |
+| `serde.DocumentMember` | Keep | `apply` |  |
+| `serde.DocumentReader` | Keep | `context`, `kind`, `readatom`, `readbiginteger`, `readbool`, `readbytes`, `readdecimal`, `readdocument`, `readfloat`, `readinteger`, `readlist`, `readmap`, `readnull`, `readnumbertoken` |  |
+| `serde.DocumentReader` | Keep | `readstring`, `readstruct`, `readtimestamp`, `readtuple`, `readunion` |  |
+| `serde.ElementConsumer` | Keep | `apply` |  |
+| `serde.EntryConsumer` | Keep | `apply` |  |
+| `serde.Error` | Keep | `__tostring` | `byte`, `cause`, `code`, `column`, `line`, `message`, `path`, `rule`, `suppressed` |
+| `serde.FieldOptions` | Keep |  | `name`, `omitempty`, `representation` |
+| `serde.FieldView` | Keep | `resolve` |  |
+| `serde.Float` | Keep |  | `value`, `width` |
+| `serde.Integer` | Keep |  | `decimal`, `signed`, `width` |
+| `serde.IntoConsumer` | Keep | `apply` |  |
+| `serde.json` | Keep | `arrayof`, `asarray`, `asobject`, `codec`, `decode`, `decodebuffer`, `decodedocument`, `decodevalue`, `documentpolicy`, `encode`, `encoded`, `encodedocument`, `encodedstring`, `encodeinto` | `Codec`, `defaultpolicy`, `EMPTY_ARRAY`, `EMPTY_OBJECT`, `EncodedString`, `EncodedValue`, `FieldName`, `identity`, `JSONEncodable`, `membernamepolicy`, `NULL`, `Policy`, `PolicyFactory`, `Selection` |
+| `serde.json` | Keep | `encodevalue`, `fieldname`, `isarray`, `numbertoken`, `pull`, `verified`, `verifiedstring`, `writevalue` | `Writer` |
+| `serde.json.Codec` | Keep | `cachedbindings`, `clear`, `decode`, `decodebuffer`, `decodedocument`, `encode`, `encodedocument`, `encodeinto`, `writevalue` |  |
+| `serde.json.FieldName` | Keep | `diagnosticlabel` | `name` |
+| `serde.json.JSONEncodable` | Keep | `writejson` |  |
+| `serde.json.Policy` | Keep | `name`, `parsetimestamp`, `select`, `timestamp` |  |
+| `serde.json.PolicyFactory` | Keep | `policy` |  |
+| `serde.json.Writer` | Keep | `abort`, `close`, `endarray`, `endobject`, `flush`, `key`, `null`, `of`, `startarray`, `startobject`, `write` |  |
+| `serde.Member` | Keep |  | `index`, `name` |
+| `serde.MemberConsumer` | Keep | `apply` |  |
+| `serde.Members` | Keep | `apply` |  |
+| `serde.native` | Keep | `codec`, `decode`, `decodedocument`, `decodevalue`, `decodevaluefrom`, `encode`, `encodedocument`, `encodevalue`, `encodevalueinto` | `Codec`, `identity` |
+| `serde.native.Codec` | Keep | `cachedbindings`, `clear`, `decode`, `decodedocument`, `encode`, `encodedocument` |  |
+| `serde.Options` | Keep |  | `fields`, `naming`, `unknownmembers`, `view` |
+| `serde.OwnedBound` | Keep | `accept`, `acceptinto`, `discard`, `drop` | `adapter` |
+| `serde.Reader` | Keep | `containersize`, `context`, `isnull`, `readatom`, `readbiginteger`, `readbool`, `readbytes`, `readdecimal`, `readdocument`, `readfloat`, `readinteger`, `readlist`, `readmap`, `readnull` |  |
+| `serde.Reader` | Keep | `readnumbertoken`, `readstring`, `readstruct`, `readtimestamp`, `readtuple`, `readunion` |  |
+| `serde.Timestamp` | Keep |  | `nanos`, `seconds` |
+| `serde.UnknownConsumer` | Keep | `apply` |  |
+| `serde.UnknownReader` | Keep | `capturevalue`, `skipvalue` |  |
+| `serde.valuebuilder` | Keep | `bool`, `byte`, `byteat`, `bytes`, `close`, `count`, `decimal64`, `depth`, `finish`, `integer64`, `integerslice`, `key`, `keyscratch`, `kind` |  |
+| `serde.valuebuilder` | Keep | `len`, `new`, `newbytescratch`, `newfixedbytescratch`, `newfixedwordscratch`, `newsized`, `newwordscratch`, `null`, `number`, `numberslice`, `openarray`, `openobject`, `resetbytescratch`, `scratchbyte` |  |
+| `serde.valuebuilder` | Keep | `scratchlen`, `scratchword`, `setscratchbyte`, `setscratchbytes4`, `setscratchword`, `state`, `string`, `stringscratch`, `word` |  |
+| `serde.WireField` | Keep | `diagnosticlabel` |  |
+| `serde.Writer` | Keep | `include`, `writeatom`, `writebiginteger`, `writebool`, `writebytes`, `writedecimal`, `writedocument`, `writeentry`, `writefloat`, `writeinteger`, `writelist`, `writemap`, `writenull`, `writenumbertoken` |  |
+| `serde.Writer` | Keep | `writestring`, `writestruct`, `writetimestamp`, `writetuple`, `writeunion`, `writeunknown` |  |
+| `serde.xml` | Keep | `codec`, `decode`, `encode`, `escapeattribute`, `escapetext`, `isname`, `parse`, `reader`, `writer` | `Attribute`, `Chunks`, `Codec`, `CodecOptions`, `COMMENT`, `DOCTYPE`, `Element`, `END`, `FieldOptions`, `PI`, `Reader`, `ReaderOptions`, `START`, `TEXT` |
+| `serde.xml` | Keep |  | `Writer` |
+| `serde.xml.Attribute` | Keep |  | `localname`, `name`, `space`, `value` |
+| `serde.xml.Codec` | Keep | `decode`, `decodefrom`, `encode` |  |
+| `serde.xml.CodecOptions` | Keep |  | `anyroot`, `declarations`, `encoding`, `fields`, `maxdepth`, `name`, `namespace`, `namespaces`, `records`, `serde`, `strict`, `unknownmembers`, `wrappers` |
+| `serde.xml.Element` | Keep | `attr`, `check`, `child`, `children`, `find`, `text` | `attributes`, `localname`, `name`, `nodes`, `space` |
+| `serde.xml.FieldOptions` | Keep |  | `attribute`, `base64`, `entry`, `flattened`, `key`, `member`, `name`, `namespace`, `omitempty`, `representation`, `timestamp`, `value` |
+| `serde.xml.Reader` | Keep | `attr`, `attributes`, `childtext`, `depth`, `elementtext`, `kind`, `localname`, `name`, `nameis`, `next`, `offset`, `prefix`, `skip`, `space` |  |
+| `serde.xml.Reader` | Keep | `text` |  |
+| `serde.xml.ReaderOptions` | Keep |  | `comments`, `encoding`, `maxdepth`, `maxtokenbytes`, `namespaces`, `pis`, `strict` |
+| `serde.xml.Writer` | Keep | `attribute`, `cdata`, `closeStart`, `comment`, `element`, `finish`, `finishelement`, `flush`, `pi`, `put`, `ready`, `start`, `text` |  |
+| `serde.yaml` | Keep | `asarray`, `asobject`, `decode`, `decodeall`, `decodevalue`, `encode`, `encodevalue`, `isarray` | `DecodeOptions`, `NULL` |
+| `serde.yaml.DecodeOptions` | Keep |  | `maxbytes`, `maxdepth`, `maxnodes` |
+
+## Database
+
+| Owner | Decision | Operations | Types, fields and values |
+| --- | --- | --- | --- |
+| `sqlite` | Keep | `blob`, `open`, `version` | `ABORT`, `AUTH`, `Blob`, `BUSY`, `CANTOPEN`, `Column`, `Connection`, `CONSTRAINT`, `CORRUPT`, `EMPTY`, `Error`, `ERROR`, `FORMAT`, `FULL` |
+| `sqlite` | Keep |  | `INTERNAL`, `INTERRUPT`, `IOERR`, `LOCKED`, `MISMATCH`, `MISUSE`, `Mode`, `NOLFS`, `NOMEM`, `NOTADB`, `NOTFOUND`, `NOTICE`, `OpenOptions`, `PERM` |
+| `sqlite` | Keep |  | `PROTOCOL`, `RANGE`, `READONLY`, `Row`, `Rows`, `SCHEMA`, `Statement`, `StorageClass`, `TOOBIG`, `Value`, `WARNING` |
+| `sqlite.Blob` | Keep |  | `bytes` |
+| `sqlite.Connection` | Keep | `changes`, `close`, `exec`, `first`, `firstas`, `lastrowid`, `prepare`, `rows`, `rowsas`, `run`, `totalchanges`, `transaction` |  |
+| `sqlite.Error` | Keep | `__tostring` | `code`, `message`, `name`, `offset`, `primary`, `sql`, `suppressed` |
+| `sqlite.OpenOptions` | Keep |  | `busytimeout`, `create`, `foreignkeys`, `journal`, `readonly` |
+| `sqlite.Rows` | Keep | `advance`, `close`, `current`, `currentas` |  |
+| `sqlite.Statement` | Keep | `bind`, `bindall`, `bindrecord`, `clearbindings`, `close`, `column`, `columns`, `columntype`, `reset`, `row`, `step` | `sql` |
+
+## Types and ownership
+
+| Owner | Decision | Operations | Types, fields and values |
+| --- | --- | --- | --- |
+| `own` | Keep | `adopt`, `attemptall`, `borrow`, `borrowfrom`, `drop`, `manage`, `partition`, `pin`, `recoveralias`, `region`, `release` | `Affine`, `Alias`, `AliasError`, `Closeable`, `Copyable`, `Managed`, `SelfContained` |
+| `own.AliasError` | Keep |  | `code`, `message` |
+| `own.Closeable` | Keep | `close` |  |
+| `types` | Keep | `admit`, `affine`, `alignof`, `arguments`, `array`, `borrowed`, `carray`, `constof`, `construction`, `debug`, `describe`, `elements`, `error`, `fields` | `any`, `bool`, `cdata`, `cstring`, `Debug`, `derive`, `float`, `int16`, `int32`, `int64`, `int8`, `integer`, `Key`, `Layout` |
+| `types` | Keep | `formatarguments`, `functiontype`, `indexer`, `intersection`, `kind`, `layoutof`, `len`, `literal`, `map`, `nonexhaustive`, `offsetof`, `optional`, `pack`, `parameters` | `never`, `niltype`, `number`, `reflect`, `Store`, `string`, `tabletype`, `thread`, `uint16`, `uint32`, `uint64`, `uint8`, `unknown`, `userdata` |
+| `types` | Keep | `pinned`, `pointer`, `range`, `readat`, `readkeys`, `results`, `samenominal`, `shape`, `sizeof`, `tuple`, `union`, `writeat`, `writekeys` | `voidptr` |
+| `types.Debug` | Keep | `debug` |  |
+| `types.derive` | Keep | `annotationtype`, `argument`, `array`, `claims`, `constant`, `entry`, `error`, `field`, `file`, `forward`, `helper`, `implement`, `member`, `receiver` | `Argument`, `DebugOptions`, `EventOptions`, `Field`, `Forward`, `Info`, `Member`, `Provider`, `Reference`, `Result`, `RuntimeHelper` |
+| `types.derive` | Keep | `witness` |  |
+| `types.derive.DebugOptions` | Keep |  | `redact`, `skip` |
+| `types.derive.EventOptions` | Keep |  | `name` |
+| `types.derive.Field` | Keep |  | `annotations`, `defaultvalue`, `documentation`, `hasdefault`, `name`, `readable`, `readtype`, `reference`, `writable`, `writetype` |
+| `types.derive.Info` | Keep |  | `annotations`, `documentation`, `fields`, `fingerprint`, `hasconstructor`, `interfacetype`, `kind`, `name`, `owneridentity`, `ownertype`, `provideridentity`, `qualifiedname`, `reference`, `schema` |
+| `types.derive.Info` | Keep |  | `visibility` |
+| `types.Key` | Keep | `constructor`, `find`, `registered` | `id`, `name`, `Step` |
+| `types.Layout` | Keep |  | `alignment`, `Field`, `fields`, `fingerprint`, `name`, `size` |
+| `types.Layout.Field` | Keep |  | `alignment`, `ctype`, `name`, `offset`, `padding`, `size` |
+| `types.reflect` | Keep | `__call`, `declarations`, `derived`, `extensionkey`, `fieldcodec`, `initializer`, `runtime`, `runtimetype` | `Annotation`, `AnnotationArgument`, `Entry`, `ExtensionKey`, `Field`, `FieldCodec`, `FieldCodecBlueprint`, `Info`, `Initializer`, `Node`, `SoAField`, `SoAInfo` |
+| `types.reflect.Annotation` | Keep |  | `arguments`, `name` |
+| `types.reflect.AnnotationArgument` | Keep |  | `kind`, `name`, `type`, `value` |
+| `types.reflect.Entry` | Keep |  | `annotations`, `answer`, `bound`, `default`, `defaultvalue`, `hasdefault`, `mode`, `name`, `read`, `readable`, `stored`, `type`, `writable`, `write` |
+| `types.reflect.ExtensionKey` | Keep |  | `id`, `name` |
+| `types.reflect.Field` | Keep |  | `annotations`, `defaultvalue`, `hasdefault`, `kind`, `name`, `readable`, `stored`, `type`, `typename`, `writable` |
+| `types.reflect.FieldCodec` | Keep | `decode`, `encode` | `fingerprint` |
+| `types.reflect.Info` | Keep |  | `annotations`, `fields`, `fingerprint`, `kind`, `name`, `qualifiedname`, `root`, `schema`, `soa`, `types` |
+| `types.reflect.Node` | Keep |  | `annotations`, `arrayof`, `associatedtypes`, `body`, `borrowedfrom`, `borrowedfrommany`, `borrowedresult`, `cleanups`, `constarguments`, `constparameters`, `construction`, `copyable`, `countterm`, `derivekey` |
+| `types.reflect.Node` | Keep |  | `element`, `fields`, `index`, `kind`, `members`, `metamethods`, `modulename`, `name`, `nestedtypes`, `nominal`, `noreturn`, `noyield`, `of`, `origin` |
+| `types.reflect.Node` | Keep |  | `packarguments`, `packparameters`, `parameterkinds`, `parameterpack`, `parameters`, `readkey`, `readvalue`, `resultkind`, `resumepack`, `returnpack`, `returns`, `startpack`, `staticfields`, `supertypes` |
+| `types.reflect.Node` | Keep |  | `transferonly`, `typearguments`, `typebounds`, `typeparameters`, `varargtype`, `writekey`, `writevalue`, `yieldpack` |
+| `types.reflect.SoAField` | Keep |  | `ctype`, `eligible`, `identity`, `name`, `ordinal`, `type` |
+| `types.reflect.SoAInfo` | Keep |  | `eligible`, `fields`, `reason`, `schema` |
+| `types.Store` | Keep | `clear`, `create`, `entries`, `get`, `remove`, `set` | `Step` |
+
+## Diagnostics and tools
+
+| Owner | Decision | Operations | Types, fields and values |
+| --- | --- | --- | --- |
+| `debug` | Keep | `traceback` |  |
+| `debug` | Change | `getinfo` |  |
+| `debug` | Retire | `gethook`, `getlocal`, `getmetatable`, `getregistry`, `getupvalue`, `sethook`, `setlocal`, `setmetatable`, `setupvalue`, `upvaluejoin` |  |
+| `debug.bench` | Keep | `case`, `checksumtext`, `compare`, `compilerchange`, `decode`, `format`, `frames`, `keep`, `report`, `suite` | `Case`, `FormatOptions`, `FrameSession`, `Invocation`, `Measurement`, `oldest`, `schema`, `SuiteCase`, `SuiteOptions`, `Variant` |
+| `debug.bench.Case` | Keep |  | `checksum`, `n`, `name` |
+| `debug.bench.FormatOptions` | Keep |  | `forks`, `geomean`, `notes` |
+| `debug.bench.FrameSession` | Keep | `begin`, `finish`, `more`, `report` | `budgetms`, `done`, `name`, `samples`, `started`, `wanted` |
+| `debug.bench.Invocation` | Keep |  | `data`, `name`, `parameters` |
+| `debug.bench.Measurement` | Keep |  | `allocatedkb`, `baseline`, `batch`, `casename`, `checksum`, `concentration`, `coverage`, `fastest`, `forkcount`, `forksms`, `frames`, `intervalhighms`, `intervallowms`, `iqrms` |
+| `debug.bench.Measurement` | Keep |  | `kind`, `maxms`, `maxsamples`, `meanms`, `medianms`, `minms`, `minsamples`, `n`, `name`, `opspercall`, `outliercount`, `outliermax`, `overbudget`, `p25ms` |
+| `debug.bench.Measurement` | Keep |  | `p50ms`, `p75ms`, `p90ms`, `p999ms`, `p99ms`, `parameters`, `retainedkb`, `rounds`, `samplesms`, `stdevms`, `suite`, `trend`, `trenddrift`, `trendpvalue` |
+| `debug.bench.Measurement` | Keep |  | `trendtau`, `variant`, `warmup`, `withheld` |
+| `debug.bench.SuiteCase` | Keep |  | `data`, `name`, `operations`, `parameters` |
+| `debug.bench.SuiteOptions` | Keep |  | `baseline`, `batch`, `cases`, `maxms`, `maxsamples`, `minms`, `minsamples`, `name`, `variants`, `warmup` |
+| `debug.bench.Variant` | Keep | `run` | `name`, `setup`, `teardown` |
+| `debug.log` | Keep | `callback`, `debug`, `enabled`, `error`, `info`, `level`, `levelname`, `modulelevel`, `named`, `setlevel`, `setmodulelevel`, `setsink`, `settimestampformat`, `timestamp` | `Formatter`, `Level`, `LevelOverride`, `Logger`, `Severity`, `Sink`, `SinkCallback` |
+| `debug.log` | Keep | `timestampformat`, `warn`, `writersink` |  |
+| `debug.log.Logger` | Keep | `debug`, `enabled`, `error`, `info`, `warn` | `name` |
+| `debug.log.Sink` | Keep | `emit` |  |
+| `debug.reload` | Keep | `generation`, `poll` | `ReloadPoll` |
+| `debug.reload.ReloadPoll` | Keep |  | `basegeneration`, `diagnostics`, `generation`, `kind`, `patch`, `reason` |
+
+## Runtime services
+
+These three runtime entry points live under the private `nupp` package.
+`Game` and `PreparedVm` label returned handles. A handle name here
+does not imply an exported constructor.
+
+| Owner | Decision | Operations | Types, fields and values |
+| --- | --- | --- | --- |
+| `nupp.foreign` | Keep | `rebind`, `release`, `retain` |  |
+| `nupp.snapshot` | Keep | `durable`, `fileStrategy`, `inspect`, `load`, `loadData`, `loadDurable`, `loadInto`, `prepare`, `prepareDurable`, `save`, `saveData`, `section`, `track`, `untrack` | `DurableLoad`, `DurableOptions`, `FileStrategy`, `Header`, `Options`, `Policy`, `Prepared`, `Resource` |
+| `nupp.snapshot` | Keep | `writableFileStrategy` |  |
+| `nupp.snapshot.DurableLoad` | Keep |  | `application`, `policies`, `resources`, `shape`, `validate`, `version` |
+| `nupp.snapshot.DurableOptions` | Keep |  | `application`, `metadata`, `path`, `policies`, `resources`, `sections`, `select`, `version` |
+| `nupp.snapshot.Header` | Keep |  | `application`, `metadata`, `sections`, `version` |
+| `nupp.snapshot.Options` | Keep |  | `policies`, `resources`, `shape`, `validate` |
+| `nupp.snapshot.Policy` | Keep |  | `afterLoad`, `beforeSave`, `name`, `shape`, `transient` |
+| `nupp.snapshot.Prepared` | Keep | `close`, `publish`, `value` |  |
+| `nupp.snapshot.Resource` | Keep |  | `capture`, `discard`, `kind`, `restore` |
+| `nupp.vm` | Keep | `spawn` |  |
+| `nupp.vm.Game` | Keep | `capture`, `close`, `fork`, `generation`, `poll`, `prepareRestore`, `replace`, `step` |  |
+| `nupp.vm.PreparedVm` | Keep | `close` |  |
+
+## Compatibility modules
+
+Retire each of these namespaces after moving its callers.
+
+| Owner | Decision | Operations | Types, fields and values |
+| --- | --- | --- | --- |
+| `bit` | Retire | `arshift`, `band`, `bnot`, `bor`, `bswap`, `bxor`, `lshift`, `rol`, `ror`, `rshift`, `tobit`, `tohex` |  |
+| `ffi` | Retire | `abi`, `alignof`, `cast`, `cdef`, `copy`, `errno`, `fill`, `gc`, `istype`, `load`, `metatype`, `new`, `offsetof`, `sizeof` | `arch`, `C`, `os` |
+| `ffi` | Retire | `string`, `typeinfo`, `typeof` |  |
+| `jit` | Retire | `attach`, `flush`, `off`, `on`, `security`, `status` | `arch`, `opt`, `os`, `version`, `version_num` |
+| `jit.opt` | Retire | `start` |  |
+| `jit.profile` | Retire | `dumpstack`, `start`, `stop` |  |
+| `jit.util` | Retire | `funcbc`, `funcinfo`, `funck`, `funcuvname`, `ircalladdr`, `traceexitstub`, `traceinfo`, `traceir`, `tracek`, `tracemc`, `tracesnap` |  |
+| `jit.vmdef` | Retire |  | `bcnames`, `ffnames`, `ircall`, `irfield`, `irfpm`, `irnames`, `traceerr` |
+| `jit.zone` | Retire | `__call`, `flush`, `get` | `Zone` |
+| `jit.zone.Zone` | Retire | `__call`, `flush`, `get` |  |
+| `package` | Retire | `loadlib` | `config`, `cpath`, `loaded`, `loaders`, `path`, `preload`, `searchers` |
