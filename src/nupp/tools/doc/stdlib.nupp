@@ -79,7 +79,6 @@ local SOURCES: {
 
 -- Lua standard-library names from the Lua 5.1 through 5.5 manual indexes.
 -- https://www.lua.org/manual/5.5/contents.html (and the 5.1 through 5.4 editions).
--- https://www.lua.org/manual/5.0/manual.html#5.1 documents gcinfo;
 -- https://www.lua.org/source/5.1/lbaselib.c.html installs newproxy. The public
 -- path identifies the API even when its implementation belongs to Nupp.
 local LUA_NAMES = {
@@ -121,25 +120,14 @@ local LUA_NAMES = {
     ["coroutine.yield"] = true,
     ["debug.debug"] = true,
     ["debug.getfenv"] = true,
-    ["debug.gethook"] = true,
     ["debug.getinfo"] = true,
-    ["debug.getlocal"] = true,
-    ["debug.getmetatable"] = true,
-    ["debug.getregistry"] = true,
-    ["debug.getupvalue"] = true,
     ["debug.getuservalue"] = true,
     ["debug.setfenv"] = true,
-    ["debug.sethook"] = true,
-    ["debug.setlocal"] = true,
-    ["debug.setmetatable"] = true,
-    ["debug.setupvalue"] = true,
     ["debug.setuservalue"] = true,
     ["debug.traceback"] = true,
     ["debug.upvalueid"] = true,
-    ["debug.upvaluejoin"] = true,
     ["dofile"] = true,
     ["error"] = true,
-    ["gcinfo"] = true,
     ["getfenv"] = true,
     ["getmetatable"] = true,
     ["io.close"] = true,
@@ -202,7 +190,6 @@ local LUA_NAMES = {
     ["os.setlocale"] = true,
     ["os.time"] = true,
     ["os.tmpname"] = true,
-    ["package.loadlib"] = true,
     ["package.searchpath"] = true,
     ["package.seeall"] = true,
     ["pairs"] = true,
@@ -236,7 +223,6 @@ local LUA_NAMES = {
     ["table.concat"] = true,
     ["table.create"] = true,
     ["table.insert"] = true,
-    ["table.maxn"] = true,
     ["table.move"] = true,
     ["table.pack"] = true,
     ["table.remove"] = true,

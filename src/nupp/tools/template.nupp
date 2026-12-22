@@ -431,8 +431,8 @@ local function loadSandboxed(text: string, where: string): any?, string?
     local hooked = false
     -- The host may have a hook of its own -- a coverage run does -- so it is put
     -- back afterwards rather than cleared.
-    local hostHook, hostMask, hostCount = (debug.gethook as function(): (any, string?, integer?))()
-    debug.sethook(
+    local hostHook, hostMask, hostCount = (hostDebug.gethook as function(): (any, string?, integer?))()
+    hostDebug.sethook(
         function()
             hooked = true
             error(where .. " did not finish loading", 0)
@@ -441,7 +441,7 @@ local function loadSandboxed(text: string, where: string): any?, string?
         INSTRUCTION_BUDGET
     )
     local ok, result = pcall(chunk)
-    debug.sethook(hostHook, hostMask, hostCount)
+    hostDebug.sethook(hostHook, hostMask, hostCount)
     if not ok then
         if hooked then
             return nil, where .. " runs too long to be a data literal"

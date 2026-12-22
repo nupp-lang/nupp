@@ -67,6 +67,38 @@ end
 
 local M = {}
 
+function M.onlyImplementedInspectionAndLibraryCallsAreDeclared()
+    testAssert.eq(diagsUnderPrelude("print(gcinfo)"), "NUPP2105:1")
+    for _, name in ipairs({
+        "debug.gethook",
+        "debug.sethook",
+        "debug.getlocal",
+        "debug.setlocal",
+        "debug.getupvalue",
+        "debug.setupvalue",
+        "debug.upvaluejoin",
+        "debug.getmetatable",
+        "debug.setmetatable",
+        "debug.getregistry",
+        "table.maxn",
+        "package.loadlib"
+    }) do
+        testAssert.eq(diagsUnderPrelude("print(" .. name .. ")"), "NUPP2004:1", name)
+    end
+    testAssert.eq(
+        diagsUnderPrelude(
+            [[
+local info = debug.getinfo
+local trace = debug.traceback
+print(info(1, "S"), trace("here"), collectgarbage("count"))
+debug.log.info("ready")
+print(debug.reload.generation())
+]]
+        ),
+        ""
+    )
+end
+
 function M.tlsOverviewExampleChecksAgainstItsPublicApi()
     local source = assert(require("nupp.compiler.bundled").source("/io/net/init.nupp"))
     local example = assert(source:match("## TLS.-```nupp\n(.-)\n```"))

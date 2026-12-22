@@ -584,6 +584,19 @@ These public declarations need evidence before inclusion in the target API.
 | --- | --- | --- | --- |
 | `math` | Verify | `cosh`, `deg`, `frexp`, `ldexp`, `modf`, `rad`, `sinh`, `tanh` |  |
 
+### Retired host operations
+
+The native runtime supplies `debug.getinfo` and `debug.traceback`.
+It has no public hook, stack-local, closure-cell, registry or metatable
+override functions. Template loading and the legacy watch adapter use
+their host's hooks and closure cells privately. The Lua differential
+runner and thread-method fixture still use their external interpreter.
+
+The native runtime also has no `gcinfo`, `package.loadlib` or `table.maxn`.
+Use `collectgarbage("count")` for allocated kilobytes, a checked `cdef`
+binding for a native symbol and explicit iteration for a sparse table's
+largest positive numeric key.
+
 ## Migration of retired public names
 
 These names are outside the target API. Use this list to find callers

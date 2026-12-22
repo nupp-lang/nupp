@@ -350,12 +350,6 @@ local getfenv: function(f: any?): table
 --- @return whatever the chunk returns
 local dofile: function(path: string?): any
 
---- Returns the amount of memory in use, in kilobytes. Superseded by
---- `collectgarbage("count")`.
----
---- @return the kilobytes currently allocated
-local gcinfo: function(): integer
-
 --- Creates a userdata with a fresh empty metatable, with no metatable, or sharing the
 --- metatable of an existing proxy.
 ---
@@ -892,13 +886,6 @@ const table: {
         [integer]: any
     },
 
-    --- Returns the largest positive numeric key of `t`, or 0 when it has none.
-    --- Deprecated, and unlike `#t` it also sees keys past a hole.
-    ---
-    --- @param t the table to scan
-    --- @return the largest positive numeric key
-    maxn: @nosuspend function(t: table): number,
-
     -- LuaJIT extensions
 
     --- Creates a table preallocated for `narray` array slots and `nhash` hash slots, so
@@ -1388,10 +1375,6 @@ local package: {
     --- Writing an entry makes that name resolve without a search.
     loaded: {[string]: any},
 
-    --- Opens a shared object and returns the named C entry point, or nil and
-    --- why when it could not be opened.
-    loadlib: function(path: string, symbol: string): (any, string?),
-
     --- Lua 5.1 and Lua 5.2 names for the module-loader chain.
     loaders: {function(string): any},
     searchers: {function(string): any}?
@@ -1875,9 +1858,7 @@ record debug.reload
     poll: function(): ReloadPoll
 end
 
---- The debug interface: stack inspection, hooks, locals and upvalues. Using it costs
---- performance and voids assumptions the compiler would rather make.
-
+--- Source information, stack traces and cooperative reload.
 local debug: {
     --- Cooperatively reloads compatible source changes in watch mode.
     ---
@@ -1897,76 +1878,7 @@ local debug: {
     --- @param msg the message to prepend, returned as-is when not a string
     --- @param level the stack level to start at, 1 by default
     --- @return the traceback text
-    traceback: function(msg: any?, level: number?): string,
-
-    --- Installs a debug hook: a function, a mask built from "c", "r" and "l", and an
-    --- optional instruction count.
-    ---
-    --- @param ... the hook function, its mask, and the count
-    sethook: function(...: any),
-
-    --- Returns the hook currently installed.
-    ---
-    --- @return the hook function, its mask and its count
-    gethook: function(): any,
-
-    --- Reads local variable `idx` of the function at a stack level.
-    ---
-    --- @param level the stack level, or a function to inspect
-    --- @param idx the 1-based index of the local
-    --- @return the variable's name, or nil past the last one
-    --- @return its current value
-    getlocal: function(level: any, idx: number): (string?, any),
-
-    --- Assigns `v` to local variable `idx` at a stack level.
-    ---
-    --- @param level the stack level to write into
-    --- @param idx the 1-based index of the local
-    --- @param v the value to store
-    --- @return the variable's name, or nil past the last one
-    setlocal: function(level: any, idx: number, v: any): string?,
-
-    --- Reads upvalue `idx` of the function `f`.
-    ---
-    --- @param f the function to inspect
-    --- @param idx the 1-based index of the upvalue
-    --- @return the upvalue's name, or nil past the last one
-    --- @return its current value
-    getupvalue: function(f: any, idx: number): (string?, any),
-
-    --- Assigns `v` to upvalue `idx` of the function `f`.
-    ---
-    --- @param f the function to modify
-    --- @param idx the 1-based index of the upvalue
-    --- @param v the value to store
-    --- @return the upvalue's name, or nil past the last one
-    setupvalue: function(f: any, idx: number, v: any): string?,
-
-    --- Makes a function's upvalue refer to the same lexical cell as another's.
-    ---
-    --- @param f the function whose upvalue is replaced
-    --- @param idx its 1-based upvalue index
-    --- @param source the function providing the cell
-    --- @param sourceidx its 1-based upvalue index
-    upvaluejoin: function(f: any, idx: number, source: any, sourceidx: number),
-
-    --- Returns the metatable of `v`, ignoring any `__metatable` field.
-    ---
-    --- @param v the value to inspect
-    --- @return the metatable, or nil when there is none
-    getmetatable: function(v: any): table?,
-
-    --- Sets `v`'s metatable, ignoring any `__metatable` field.
-    ---
-    --- @param v the value to change
-    --- @param mt the new metatable, or nil to remove the current one
-    --- @return `v`
-    setmetatable: function(v: any, mt: table?): any,
-
-    --- Returns the registry, the table where C code anchors its references.
-    ---
-    --- @return the registry table
-    getregistry: function(): table
+    traceback: function(msg: any?, level: number?): string
 }
 
 --- Joins its messages and routes a warning through the shared log sink.

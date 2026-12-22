@@ -5901,13 +5901,11 @@ function M.stdlibIndexIsWrittenWhereTheManifestAsked()
     local markdown = readFile(dir .. "/site/reference/luajit/llms.txt")
     assert(markdown:find("### `dofile`", 1, true), "the Markdown reference lost dofile")
     local stringPage = readFile(dir .. "/site/modules/string/index.html")
-    assert(stringPage:find('id="string.format"', 1, true), "the module page rendered without its declarations")
+    local format = assert(stringPage:match('<section class="nuppdoc%-api%-item" id="string%.format">(.-)</section>'))
+    assert(not format:find("keyword%-local"), "string.format is not a local binding")
+    assert(not format:find("Read%-only binding"), "string.format is not declared read-only")
     local packagePage = readFile(dir .. "/site/modules/package/index.html")
-    local loadlib = assert(
-        packagePage:match('<section class="nuppdoc%-api%-item" id="package%.loadlib">(.-)</section>')
-    )
-    assert(not loadlib:find("keyword%-local"), "package.loadlib is not a local binding")
-    assert(not loadlib:find("Read%-only binding"), "package.loadlib is not declared read-only")
+    assert(not packagePage:find('id="package.loadlib"', 1, true), "host loader leaked into the reference")
     local sidebar = assert(page:match('<aside class="nuppdoc%-sidebar".-</aside>'), "the page has a sidebar")
     assert(
         sidebar:find(
@@ -6027,7 +6025,6 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
         "setfenv",
         "getfenv",
         "dofile",
-        "gcinfo",
         "newproxy",
         "_G",
         "_VERSION",
@@ -6035,6 +6032,7 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
     }) do
         assert(globals[name], "lost a callable, array, value or function global: " .. name)
     end
+    assert(not globals.gcinfo, "obsolete memory query in the reference")
     assert(not globals.arg, "raw host argv became a checked public global")
     assert(not globals.__nuppCloseFile, "compiler helper became a public global")
     assert(not libraries.number and not libraries.int32, "primitive types became runtime namespaces")
