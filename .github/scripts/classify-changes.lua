@@ -345,6 +345,7 @@ classifier.jobs = {
     "docs-site",
     "fast-checks",
     "linux-integration",
+    "linux-x64",
     "macos-integration",
     "macos-smoke",
     "windows-integration",
@@ -417,13 +418,44 @@ local function select(jobs, name, why, reasons)
     end
 end
 
+-- The Linux x64 backend runs these suites independently of the ARM matrix.
+-- Only a complete suite-only selection can prove that none of them changed.
+local backendSuites = {
+    pegraphemittest = true,
+    pegraphstagetest = true,
+    pesafepointtest = true,
+    pepublishtest = true,
+    petieruptest = true,
+}
+
+local function needsBackend(paths, suites)
+    if not suites or suites == "" then
+        return true
+    end
+    local reached = {}
+    for name in suites:gmatch("%S+") do
+        if backendSuites[name] then
+            return true
+        end
+        reached[name] = true
+    end
+    for _, path in ipairs(paths) do
+        local name = path:match("/([%w_]+test)%.lua$") or path:match("/([%w_]+test)%.nupp$")
+        if not path:match("^tests/") or not reached[name] then
+            return true
+        end
+    end
+
+    return false
+end
+
 --- The selection for a whole change.
 ---
 --- `jobs` is a set of job names, `surfaces` the union of the surfaces the paths
 --- reached, and `reasons` says which surface selected each job, so a run can
 --- print why it is doing what it is doing. `proofs` lists the selected CBMC
 --- task arguments in a stable order.
-function classifier.classify(paths)
+function classifier.classify(paths, suites)
     local surfaces, jobs, reasons = {}, {}, {}
     local changedC = {}
     for _, path in ipairs(paths) do
@@ -497,6 +529,9 @@ function classifier.classify(paths)
     if broadSource then
         select(jobs, "fast-checks", "source changed", reasons)
         select(jobs, "linux-integration", "source changed", reasons)
+        if needsBackend(paths, suites) then
+            select(jobs, "linux-x64", "the Linux x64 backend can observe this change", reasons)
+        end
     end
 
     -- Shared compiler and runtime code, platform code, packaging and test
@@ -580,7 +615,7 @@ end
 -- that catch most mistakes within the first hour. The merge queue runs the
 -- whole selection on the commit it would land, so nothing dropped here goes
 -- unrun before the trunk has it.
-classifier.pullRequestJobs = {"docs-site", "fast-checks", "linux-integration", "gpu-linux", "proofs"}
+classifier.pullRequestJobs = {"docs-site", "fast-checks", "linux-integration", "linux-x64", "gpu-linux", "proofs"}
 
 --- Narrow a selection to the pull request profile, in place.
 ---
@@ -696,7 +731,7 @@ if invokedDirectly then
         end
     end
 
-    local selection = classifier.classify(paths)
+    local selection = classifier.classify(paths, os.getenv("NUPP_CI_SUITES"))
     local macos = os.getenv("NUPP_CI_MACOS_MODE")
     if macos == "smoke" then
         classifier.withMacosSmoke(selection, #paths == 0)
