@@ -828,6 +828,40 @@ jobs:
         with:
           save: "true"
 
+      # On a covered push the x64 job does not run. Carry just its guest
+      # pieces through this Linux job, under the producing x64 compiler key.
+      - name: Collect the queue's x64 hot loop pieces
+        id: hot-pieces
+        if: >-
+          needs.classify.outputs.queue-run != ''
+          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}
+        run: |
+          set -euo pipefail
+          dir=build/x64-hot
+          mkdir -p build
+          mkdir "$dir"
+          # A queue cache hit produces no artifact.
+          if ! gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --name linux-x64-hot-pieces --dir "$dir"; then
+            exit 0
+          fi
+          key=$(cat "$dir/key")
+          [[ "$key" =~ ^nupp-linux-x64-hot-v1-[0-9a-f]{64}$ ]]
+          compgen -G "$dir/pieces/*.record" > /dev/null
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Save the queue's x64 hot loop pieces
+        if: steps.hot-pieces.outcome == 'success' && steps.hot-pieces.outputs.key != ''
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: &hot-pieces-path build/x64-hot/pieces
+          key: ${{ steps.hot-pieces.outputs.key }}
+
       # A trunk push the merge queue covered runs no legs, so it takes the
       # entries the queue's legs added and saves them for every ref to read.
       - &restore-trunk-leg-caches
@@ -1335,9 +1369,60 @@ jobs:
         if: matrix.check == 'publication'
         run: ./bin/nupp test --jobs=1 --fresh --case=pepublishtest/anX64TierUpRequestPublishesItsCode
 
+      # This guest imports the tier-up compiler. Reuse checked modules,
+      # never a test result. The compiler validates each piece on read.
+      - name: Prepare the x64 guest cache
+        if: matrix.check == 'hot-loops'
+        run: mkdir -p build/x64-hot
+
+      - name: Restore x64 hot loop pieces
+        id: guest-pieces
+        if: matrix.check == 'hot-loops'
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: *hot-pieces-path
+          key: &hot-pieces-key nupp-linux-x64-hot-v1-${{ hashFiles('.nupp/core-cli/current', 'tests/compiler/pe/tierup/**') }}
+
       - name: Run x86-64 checked hot loops
         if: matrix.check == 'hot-loops'
         run: ./bin/nupp test --jobs=1 --fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
+        env:
+          NUPP_CACHE_HOME: ${{ github.workspace }}/build/x64-hot
+
+      - name: Identify newly compiled x64 guest pieces
+        id: new-guest
+        if: >-
+          matrix.check == 'hot-loops' && steps.guest-pieces.outputs.cache-hit != 'true'
+          && (github.event_name == 'merge_group' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+          && hashFiles('build/x64-hot/pieces/*.record') != ''
+        continue-on-error: true
+        env:
+          KEY: *hot-pieces-key
+        run: printf '%s\n' "$KEY" > build/x64-hot/key
+
+      - name: Publish x64 hot loop pieces for the trunk push
+        if: steps.new-guest.outcome == 'success' && github.event_name == 'merge_group'
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: linux-x64-hot-pieces
+          path: |
+            build/x64-hot/key
+            build/x64-hot/pieces/*.bin
+            build/x64-hot/pieces/*.interface
+            build/x64-hot/pieces/*.record
+          retention-days: 1
+
+      - name: Save x64 hot loop pieces on the default branch
+        if: >-
+          steps.new-guest.outcome == 'success'
+          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: *hot-pieces-path
+          key: *hot-pieces-key
 
   # The differential with no skip list (pecappeddifferentialtest): each
   # chunk and module instance against its recorded answer, and each

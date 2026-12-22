@@ -673,6 +673,19 @@ function M.workerChannelDeliveryRunsInDedicatedLegsOnEveryPlatform()
     end
 end
 
+function M.linuxX64HotLoopsStillExecuteWithRestoredGuestPieces()
+    local workflow = compilerWorkflow()
+    local job = assert(workflow:match("\n  owned%-backend%-linux%-x64:(.-)\n  differential:"))
+    local build = assert(workflow:match("\n  build%-linux:(.-)\n  build%-macos:"))
+    local check = assert(job:match("name: Run x86%-64 checked hot loops(.-)\n      %- name:"))
+    test(check:find("if: matrix.check == 'hot-loops'\n", 1, true))
+    test(check:find("--fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter", 1, true))
+    test(job:find("hashFiles('.nupp/core-cli/current', 'tests/compiler/pe/tierup/**')", 1, true))
+    test(job:find("steps.guest-pieces.outputs.cache-hit != 'true'", 1, true))
+    test(build:find('gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --name linux-x64-hot-pieces', 1, true))
+    test(build:find("steps.hot-pieces.outputs.key", 1, true))
+end
+
 function M.linuxX64BackendCasesHaveSeparateRunners()
     local job = assert(compilerWorkflow():match("\n  owned%-backend%-linux%-x64:(.-)\n  differential:"))
     local matrix = assert(job:match("check: %[(.-)%]"))
