@@ -15,6 +15,7 @@ on:
       - '.github/workflows/c-libraries.yml'
       - '.github/actions/c-assembler/**'
       - '.github/actions/windows-arm64-tools/**'
+      - '.github/actions/restore-c-libraries/**'
       - '.github/scripts/select-msvc-x64.ps1'
       - '.github/scripts/test-c-libraries.sh'
       - '.github/scripts/test-libuv.sh'
@@ -195,7 +196,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .nupp-c-library-cache
-          key: c-libraries-aarch64-pc-windows-gnullvm-${{ hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/host-machine', 'scripts/c-libraries/**', 'native/crc/**', 'native/markdown/**', 'native/yaml/**', 'native/sqlite/**', 'notices/*LICENSE*', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
+          key: c-libraries-aarch64-pc-windows-gnullvm-${{ hashFiles('.github/actions/windows-arm64-tools/action.yml', 'scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/host-machine', 'scripts/c-libraries/**', 'native/crc/**', 'native/markdown/**', 'native/yaml/**', 'native/sqlite/**', 'notices/*LICENSE*', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
           restore-keys: |
             c-libraries-aarch64-pc-windows-gnullvm-
       - name: Build the pinned libraries and the core bridge without Rust

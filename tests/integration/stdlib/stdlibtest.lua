@@ -1423,12 +1423,9 @@ function M.mathAndBit()
     assertClean("local n: number = math.max(1, 2, 3)")
     testAssert.eq((diagsOf("math.floor('x')")), "NUPP2006:1")
 
-    local import = 'local bit = require("bit")\n'
-    assertClean(import .. "local i: integer = bit.band(0xFF, 0x0F)")
-    assertClean(import .. "local a, b, c = bit.band(1), bit.bor(1), bit.bxor(1)")
-    for _, name in ipairs({"band", "bor", "bxor"}) do
-        testAssert.eq((diagsOf(import .. "bit." .. name .. "()")), "NUPP2006:2", name)
-    end
+    assertClean("local i: integer = 0xFF & 0x0F")
+    assertClean("local a: int32 = math.i32.andbits(-1, 0x0F)")
+    testAssert.eq((diagsOf("math.i32.andbits(1)")), "NUPP2006:1")
 end
 
 function M.mathRandomOverloadsRequireIntegerBounds()

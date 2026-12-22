@@ -6029,7 +6029,7 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
     for _, library in ipairs(shapes) do
         assert(libraries[library.name], "missing library " .. library.name)
     end
-    assert(libraries.bit, "missing required builtin bit")
+    assert(not libraries.bit, "private bit operations in the public reference")
     assert(libraries.ffi, "missing required builtin ffi")
     for _, name in ipairs({"jit", "jit.util", "jit.profile", "jit.zone", "jit.vmdef"}) do
         assert(not libraries[name], "host module in the public reference: " .. name)
@@ -6154,7 +6154,6 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
         "string",
         "table",
         "coroutine",
-        "bit",
         "debug",
         "package",
         "ffi"
@@ -6163,6 +6162,7 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
         assert(count == 1, name .. " has " .. count .. " roots")
     end
     assert(not api:find('data-module="jit', 1, true), "retired host module in the sidebar")
+    assert(not api:find('data-module="bit"', 1, true), "retired bit module in the sidebar")
     assert(api:find('>functions</a>', 1, true), "global functions need their own group")
     assert(api:find('>globals</a>', 1, true), "global variables need their own group")
     assert(
@@ -6327,8 +6327,6 @@ return zone
         assertText:find("[`assert`](#assert)", 1, true) < assertText:find("[`equal`](#assert.equal)", 1, true),
         "functions are not sorted"
     )
-    local bit = readFile(dir .. "/site/modules/bit/index.html")
-    assert(bit:find('id="bit.band"', 1, true), "the imported bit library lost its operations")
     local ffi = readFile(dir .. "/site/modules/ffi/index.html")
     assert(ffi:find('id="ffi.new"', 1, true), "returned record was not projected into the library")
     assert(not ffi:find('id="ffi.ffi"', 1, true), "private returned wrapper became public")

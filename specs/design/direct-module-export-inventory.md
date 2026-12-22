@@ -84,7 +84,7 @@ converting a module.
 - `src/nupp/runtime/bindings/http.nupp` — retained, true alias. `nupp.io.http` uses the selected HTTP transport by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
 - `src/nupp/runtime/bindings/suspension.nupp` — retained, true alias. `nupp.suspension.selected` shares the selected provider with the suspension facade and host API by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
 - `src/nupp/runtime/bindings/system.nupp` — retained, true alias. `nupp.runtime.system` uses the selected system provider by identity. Protected by `providerconformancetest.targetBindingsReturnTheSelectedProviderByIdentity`.
-- `src/nupp/runtime/bitops.nupp` — retained, true alias. Compiler and standard library consumers use the built-in `bit` table directly. Protected by `providerconformancetest.directAliasesKeepTheProviderObject`.
+- `src/nupp/runtime/bitops.nupp` — remaining.
 - `src/nupp/runtime/browser/crc.nupp` — remaining.
 - `src/nupp/runtime/browser/crypto.nupp` — remaining.
 - `src/nupp/runtime/browser/effects.nupp` — remaining.
@@ -118,7 +118,6 @@ converting a module.
 - `src/nupp/runtime/provider/nativetime.nupp` — retained, mutable value. The scheduler and core-clock facade share one timer provider instance, including its pending wakeups. Protected by `timerstest.timeSelectsTheRustBaseProvider`.
 - `src/nupp/runtime/provider/nativetls.nupp` — remaining.
 - `src/nupp/runtime/provider/nativeuri.nupp` — remaining.
-- `src/nupp/runtime/provider/scalarbitops.nupp` — remaining.
 - `src/nupp/runtime/provider/suspension.nupp` — retained, true alias. The native suspension binding reuses the internal provider and its handler registrations. Protected by `providerconformancetest.directAliasesKeepTheProviderObject`.
 - `src/nupp/runtime/provider/workers.nupp` — remaining.
 - `src/nupp/runtime/structvalue.nupp` — retained, true alias. Struct lowering uses the selected memory representation's exact struct constructor table. Protected by `providerconformancetest.directAliasesKeepTheProviderObject`.

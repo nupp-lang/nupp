@@ -17,6 +17,7 @@ const librarytexts = require("nupp.runtime.core.librarytexts")
 const tables = require("nupp.runtime.core.coretables")
 const clock = require("nupp.runtime.core.hostclock")
 const numbers = require("nupp.runtime.core.hostnumbers")
+const guestarith = require("nupp.runtime.core.guestarith")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const librarycalls = require("nupp.runtime.core.librarycalls")
 const bitlibrary = require("nupp.runtime.core.bitlibrary")
@@ -81,13 +82,14 @@ export function mathCeil(ctx: voidptr, a: uint64): uint64
     return ceiled
 end
 
--- a < b for two numbers: exact between integers, through floats otherwise.
+-- Both arguments passed numarg. Use the interpreter's exact comparison
+-- whenever an integer could lose precision on conversion to binary64.
 local function numberLess(a: uint64, b: uint64): boolean
-    if ints.isInteger(a) and ints.isInteger(b) then
-        return native.index(ints.bitsOf(a)) < native.index(ints.bitsOf(b))
+    if guestvalues.isfloat(a) and guestvalues.isfloat(b) then
+        return native.fromBits(a) < native.fromBits(b)
     end
 
-    return native.fromBits(guestvalues.floatof(a)) < native.fromBits(guestvalues.floatof(b))
+    return guestarith.wideorder(false, a, b) == 1ULL
 end
 
 -- math.max and math.min over one to four numbers: the first extreme one, as

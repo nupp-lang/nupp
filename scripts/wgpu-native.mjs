@@ -90,7 +90,17 @@ function extractFile(archive, name, destination) {
     mkdirSync(dirname(output), { recursive: true });
     const descriptor = openSync(output, 'wx');
     try {
-        command('unzip', ['-p', archive, name], ['ignore', descriptor, 'inherit']);
+        const stdio = ['ignore', descriptor, 'inherit'];
+        if (process.platform === 'win32') {
+            // The Windows runner lacks unzip. Git Bash's tar cannot read ZIP,
+            // so stream the pinned member with the system copy of bsdtar.
+            // Worker threads read environment keys case-sensitively.
+            const windows = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:/Windows';
+            const tar = join(windows, 'System32', 'tar.exe');
+            command(tar, ['-xOf', archive, '--', name], stdio);
+        } else {
+            command('unzip', ['-p', archive, name], stdio);
+        }
     } finally {
         closeSync(descriptor);
     }

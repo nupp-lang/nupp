@@ -70,7 +70,6 @@ local SOURCES: {
 } = {
     Source(file = "/decls/lua.d.nupp"),
     Source(file = "/decls/prelude.d.nupp"),
-    Source(file = "/decls/bit.d.nupp", required = "bit"),
     Source(file = "/decls/ffi.d.nupp", required = "ffi"),
 }
 

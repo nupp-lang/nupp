@@ -1,0 +1,49 @@
+name: Restore pinned C libraries
+description: Reuse installed libraries from the Pinned C libraries workflow.
+runs:
+  using: composite
+  steps:
+    # A toolchain hit can contain just the seed. Each installed library has
+    # its own input key and file checksums, verified by scripts/native-libraries.
+    - name: Restore the pinned C libraries
+      if: runner.os == 'Linux'
+      uses: actions/cache/restore@v4
+      continue-on-error: true
+      with:
+        path: .nupp-c-library-cache
+        key: >-
+          c-libraries-aarch64-unknown-linux-gnu-${{
+          hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/c-libraries/**', 'native/markdown/**',
+          'native/sqlite/**', 'notices/cmark-gfm-LICENSE.txt', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
+        restore-keys: c-libraries-aarch64-unknown-linux-gnu-
+
+    - name: Restore the pinned Windows ARM64 C libraries
+      if: runner.os == 'Windows' && runner.arch == 'ARM64'
+      uses: actions/cache/restore@v4
+      continue-on-error: true
+      with:
+        path: .nupp-c-library-cache
+        key: >-
+          c-libraries-aarch64-pc-windows-gnullvm-${{ hashFiles('.github/actions/windows-arm64-tools/action.yml',
+          'scripts/toolchain.pins', 'scripts/native-libraries',
+          'scripts/host-machine', 'scripts/c-libraries/**', 'native/crc/**', 'native/markdown/**', 'native/yaml/**',
+          'native/sqlite/**', 'notices/*LICENSE*', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
+        restore-keys: c-libraries-aarch64-pc-windows-gnullvm-
+
+    - name: Place the pinned C libraries
+      shell: bash
+      run: |
+        set -euo pipefail
+        from=.nupp-c-library-cache/c-libraries
+        to=.nupp-cache/toolchain/c-libraries
+        [ -d "$from" ] || exit 0
+        for entry in "$from"/*/*; do
+          case "$entry" in *.lock) continue ;; esac
+          [ -d "$entry" ] || continue
+          target="$to/${entry#"$from"/}"
+          if [ ! -e "$target" ]; then
+            mkdir -p "$(dirname "$target")"
+            cp -R "$entry" "$target"
+            echo "placed ${entry#"$from"/}"
+          fi
+        done
