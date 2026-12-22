@@ -523,7 +523,7 @@ end
     assert(text:find("preparing Log spawns a process", 1, true), text)
 end
 
-function M.preparationNamedByReferenceIsFollowed()
+function M.aHelperPreparationCallsIsWalked()
     local source = prepareWith("", [[
 
 local function reopen(path: string): nil
@@ -553,6 +553,70 @@ function M.preparationMayNotPassALastingFunctionOrAppend()
     testAssert.eq(#found, 2, text)
     assert(text:find("passes os.execute, which spawns a process", 1, true), text)
     assert(text:find("a mode that can create or truncate it", 1, true), text)
+end
+
+local WIPE = [[
+
+local function wipe(path: string): nil
+    local file = assert(io.open(path, "w"))
+    file:close()
+end
+]]
+
+function M.aLocalFunctionPassedAsAValueIsWalked()
+    local found
+    project({["game/log.nupp"] = prepareWith("        pcall(wipe, state.path)", WIPE)}, function(dir)
+        local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
+        found = diags
+    end)
+    testAssert.eq(#found, 1, "a function pcall runs is judged as called")
+    assert(found[1].msg:find("can create or truncate", 1, true), found[1].msg)
+end
+
+local function namedPrepare(helpers, name)
+    return (prepareWith("", helpers):gsub(
+        "prepare = function%(state: LogState, _: snapshot.RestoreContext%): Log\n\n        return Log%(path = state.path, offset = state.offset%)\n    end,",
+        "prepare = " .. name .. ",",
+        1
+    ))
+end
+
+function M.aPrepareNamedByReferenceIsWalked()
+    local helpers = [[
+
+local function rebuild(state: LogState, _: snapshot.RestoreContext): Log
+    local file = assert(io.open(state.path, "w"))
+    file:close()
+    return Log(path = state.path, offset = state.offset)
+end
+]]
+    local source = namedPrepare(helpers, "rebuild")
+    assert(source:find("prepare = rebuild,", 1, true), source)
+    local found
+    project({["game/log.nupp"] = source}, function(dir)
+        local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
+        found = diags
+    end)
+    testAssert.eq(#found, 1, "the named prepare is walked")
+    assert(found[1].msg:find("preparing Log opens a file", 1, true), found[1].msg)
+end
+
+function M.aPrepareTheCheckerCannotSeeIsRefused()
+    local helpers = [[
+
+local helpers = require("game.helpers")
+]]
+    local source = namedPrepare(helpers, "helpers.rebuild")
+    local found
+    project({
+        ["game/log.nupp"] = source,
+        ["game/helpers.nupp"] = "module game.helpers\n\nexport function rebuild(state: any, _: any): any\n    return state\nend\n",
+    }, function(dir)
+        local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
+        found = diags
+    end)
+    testAssert.eq(#found, 1, "a prepare named from another module")
+    assert(found[1].msg:find("names a function whose body the checker cannot see", 1, true), found[1].msg)
 end
 
 function M.aPolicySpelledThroughAnotherNameIsRefused()

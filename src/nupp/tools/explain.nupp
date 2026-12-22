@@ -1391,7 +1391,8 @@ return use
         summary = "A restore policy is not declared as an exported constant",
         rule = "The checker finds a type's restore policy by the type, among the constants "
         .. "its package exports, so `nupp.snapshot.policy<T, D>(...)` is the initializer "
-        .. "of an exported module constant and writes both its type and its descriptor.",
+        .. "of an exported module constant, calls `policy` by that name and writes both its "
+        .. "type and its descriptor.",
         wrong = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
         .. "export record Channel\n    name: string\nend\n\n"
         .. "local function make()\n    return snapshot.policy<Channel, string>({\n"
@@ -1509,10 +1510,10 @@ return use
         code = "NUPP2836",
         summary = "A restore policy's prepare has an effect an abandoned restore cannot undo",
         rule = "A restore prepares every resource before it publishes anything, and abandons "
-        .. "the candidate when any step fails. `prepare` may therefore only reopen without "
-        .. "truncating, read and allocate. A file write, a request, a spawned process, an "
-        .. "open in a truncating or unproven mode and a call whose external effects nothing "
-        .. "proves are refused; do them once the restore is published.",
+        .. "the candidate when any step fails. `prepare` may therefore only reopen in a read "
+        .. "mode, read and allocate. A file write, a request, a spawned process, an open in "
+        .. "any other mode, a call whose external effects nothing proves and a `prepare` the "
+        .. "checker cannot see are refused; do them once the restore is published.",
         wrong = "module demo.log\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Log\n    path: string\nend\n\nexport const log = snapshot.policy<Log, string>({\n    capture = function(value: Log): string\n        return value.path\n    end,\n    prepare = function(path: string, _: snapshot.RestoreContext): Log\n        local file = assert(io.open(path, \"w\"))\n        file:close()\n        return Log(path = path)\n    end,\n})\n",
         right = "module demo.log\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Log\n    path: string\nend\n\nexport const log = snapshot.policy<Log, string>({\n    capture = function(value: Log): string\n        return value.path\n    end,\n    prepare = function(path: string, _: snapshot.RestoreContext): Log\n        local file = assert(io.open(path, \"r\"))\n        file:close()\n        return Log(path = path)\n    end,\n})\n",
         related = {"NUPP2830"},

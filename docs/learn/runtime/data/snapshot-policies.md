@@ -68,7 +68,8 @@ The checker finds a type's policy by the type's identity. No registry exists at
 run time. That is why a policy has a fixed form:
 
 - It is the initializer of an exported module constant. A call anywhere else
-  is `NUPP2830`, and so is one that leaves out the type or the descriptor.
+  is `NUPP2830`, and so is one that leaves out the type or the descriptor, or
+  calls `policy` through another name.
 - It covers a declared type: a record, struct, interface or `cdef` type
   (`NUPP2831`).
 - It is declared in the package that declares the type. For a `cdef` handle,
@@ -87,10 +88,10 @@ other have no order, which is `NUPP2834`.
 
 A restore prepares every resource before it publishes anything, and abandons
 the candidate when any step fails. Abandoning is only safe if preparation left
-nothing behind, so `prepare` may reopen a file without truncating it, read and
+nothing behind, so `prepare` may reopen a file in a read mode, read and
 allocate, and nothing else. A file write, a request, a spawned process, an open
-in a truncating mode or one nothing proves, and a call whose external effects
-nothing proves are `NUPP2836`:
+in any mode that does not start with `r` or one nothing proves, and a call whose
+external effects nothing proves are `NUPP2836`:
 
 ```nupp
 module game.journal
@@ -121,8 +122,12 @@ export const policy = snapshot.policy<Journal, JournalState>({
 })
 ```
 
-A call to a function the checker analyzed is admitted when its effect summary
-has no external effect. Writes belong after the restore is published.
+A function of the same module, whether `prepare` calls it, passes it to `pcall`
+or names it as `prepare` itself, is held to the same rule. A function of another
+module is admitted when its effect summary has no external effect. A `prepare`
+the checker cannot see, one neither written in the policy's table nor named as
+a function of the module, is refused too. Writes belong after the restore is
+published.
 
 A host that supervises a game never holds an object inside it. It holds the
 game's handle and the generation it is routing to, and publishing a restore

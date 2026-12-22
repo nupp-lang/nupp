@@ -4,14 +4,16 @@ What a restore policy's `prepare` may do.
 A restore prepares every resource before it publishes anything, and abandons the
 candidate when any step fails. Preparation is only safe to abandon if it changed
 nothing outside the process, so `prepare` is held to effects a discarded candidate
-leaves no trace of: reopening without truncating, reading, and allocating. A write
-to a file, a request, a spawned process, and a call whose external effects nothing
-proves are refused where `prepare` makes them.
+leaves no trace of: reopening for reading, reading, and allocating. A write to a
+file, an open in any mode but a read mode, a request, a spawned process, and a call
+whose external effects nothing proves are refused where `prepare` makes them.
 
-The judgment is about calls. A call the checker resolved to a body it analyzed is
-admitted when that body's effect summary has no external effect; a library call
-is admitted when it is one this module knows reads or allocates; anything else is
-unknown and refused.
+The judgment is about calls. A function of this module, called or passed as a value,
+is walked and held to the same rule; another module's function is admitted when its
+effect summary has no external effect; a library call is admitted when it is one
+this module knows reads or allocates; anything else is unknown and refused. So is a
+`prepare` that is neither written in the policy's table nor a function of this
+module.
 See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md#preparation).
 ]]
 module nupp.compiler.check.snapshotprepare
@@ -329,6 +331,11 @@ export function check(c: state.Checker, queries: any, call: any, label: string):
         if not callee and (kind == "name" or kind == "dotIndex") then
             -- A function passed as a value runs wherever it is called, so it is
             -- judged as if it were called here.
+            local known = kind == "name" and queries and queries.known(node.token) or nil
+            if known and known.body and owned(known.body) then
+                visitBody(known.body)
+                return
+            end
             local identity = apiidentity.expression(c, node)
             local effect = identity and knownLasting(identity) or nil
             if effect then
