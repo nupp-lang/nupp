@@ -64,7 +64,9 @@ end
 local M = {}
 
 function M.onlyImplementedInspectionAndLibraryCallsAreDeclared()
-    testAssert.eq(diagsUnderPrelude("print(gcinfo)"), "NUPP2105:1")
+    for _, name in ipairs({"gcinfo", "getfenv", "setfenv", "newproxy"}) do
+        testAssert.eq(diagsUnderPrelude("print(" .. name .. ")"), "NUPP2105:1", name)
+    end
     for _, name in ipairs({
         "debug.gethook",
         "debug.sethook",
@@ -77,7 +79,9 @@ function M.onlyImplementedInspectionAndLibraryCallsAreDeclared()
         "debug.setmetatable",
         "debug.getregistry",
         "table.maxn",
-        "package.loadlib"
+        "package.loadlib",
+        "package.searchers",
+        "string.dump"
     }) do
         testAssert.eq(diagsUnderPrelude("print(" .. name .. ")"), "NUPP2004:1", name)
     end

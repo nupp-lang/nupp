@@ -6058,17 +6058,16 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
         "load",
         "loadstring",
         "loadfile",
-        "setfenv",
-        "getfenv",
         "dofile",
-        "newproxy",
         "_G",
         "_VERSION",
         "warn"
     }) do
         assert(globals[name], "lost a callable, array, value or function global: " .. name)
     end
-    assert(not globals.gcinfo, "obsolete memory query in the reference")
+    for _, name in ipairs({"gcinfo", "getfenv", "setfenv", "newproxy"}) do
+        assert(not globals[name], "unavailable global in the reference: " .. name)
+    end
     assert(not globals.arg, "raw host argv became a checked public global")
     assert(not globals.__nuppCloseFile, "compiler helper became a public global")
     assert(not libraries.number and not libraries.int32, "primitive types became runtime namespaces")
