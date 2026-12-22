@@ -324,6 +324,12 @@ runs:
         name: ${{ inputs.windows-arm64-current != '' && 'windows-arm64-current' || 'windows-arm64-stage-one' }}
         path: ${{ runner.temp }}/windows-arm64
 
+    - name: Restore the pinned C libraries for the Windows rebuild
+      if: >-
+        inputs.windows-arm64-bootstrap == 'true' && inputs.windows-arm64-current == ''
+        && steps.corecli.outputs.cache-hit != 'true'
+      uses: ./.github/actions/restore-c-libraries
+
     - name: Rebuild the Windows ARM64 compiler with stage one
       if: inputs.windows-arm64-bootstrap == 'true' && steps.corecli.outputs.cache-hit != 'true'
       shell: bash

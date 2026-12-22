@@ -1153,6 +1153,10 @@ jobs:
           key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
           restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
 
+      - name: Restore the pinned C libraries for the seed build
+        if: *build-windows-seed
+        uses: ./.github/actions/restore-c-libraries
+
       # A hit only supplies module inputs. The seed validates each piece
       # and still builds the stage from this checkout. Keep the store apart
       # from the pieces produced by the second build.
@@ -1569,55 +1573,9 @@ jobs:
         id: compiler
         uses: ./.github/actions/prepare
 
-      # The pinned C libraries the `Pinned C libraries` workflow builds and
-      # saves on core-dev. The toolchain cache holds only what a compiler
-      # build provisioned, so without these every Windows leg that builds a
-      # bundle built OpenSSL from source first: 685 s in
-      # https://github.com/nupp-lang/nupp/actions/runs/48282354938, inside the
-      # first such case. Each entry is checked against its own inputs before
-      # use, so one built for another toolchain is a miss.
       - name: Restore the pinned C libraries
-        if: runner.os == 'Linux'
-        uses: actions/cache/restore@v4
-        continue-on-error: true
-        with:
-          path: .nupp-c-library-cache
-          key: >-
-            c-libraries-aarch64-unknown-linux-gnu-${{
-            hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/c-libraries/**', 'native/markdown/**',
-            'native/sqlite/**', 'notices/cmark-gfm-LICENSE.txt', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
-          restore-keys: c-libraries-aarch64-unknown-linux-gnu-
-
-      - name: Restore the pinned Windows ARM64 C libraries
-        if: runner.os == 'Windows' && runner.arch == 'ARM64'
-        uses: actions/cache/restore@v4
-        continue-on-error: true
-        with:
-          path: .nupp-c-library-cache
-          key: >-
-            c-libraries-aarch64-pc-windows-gnullvm-${{ hashFiles('scripts/toolchain.pins', 'scripts/native-libraries',
-            'scripts/host-machine', 'scripts/c-libraries/**', 'native/crc/**', 'native/markdown/**', 'native/yaml/**',
-            'native/sqlite/**', 'notices/*LICENSE*', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
-          restore-keys: c-libraries-aarch64-pc-windows-gnullvm-
-
-      - name: Place the pinned C libraries
         if: runner.os != 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          from=.nupp-c-library-cache/c-libraries
-          to=.nupp-cache/toolchain/c-libraries
-          [ -d "$from" ] || exit 0
-          for entry in "$from"/*/*; do
-            case "$entry" in *.lock) continue ;; esac
-            [ -d "$entry" ] || continue
-            target="$to/${entry#"$from"/}"
-            if [ ! -e "$target" ]; then
-              mkdir -p "$(dirname "$target")"
-              cp -R "$entry" "$target"
-              echo "placed ${entry#"$from"/}"
-            fi
-          done
+        uses: ./.github/actions/restore-c-libraries
 
       - name: Restore the suite timing snapshot
         id: suite-timing-snapshot

@@ -10,13 +10,17 @@ local test = require("assert")
 
 local M = {}
 
-local function compilerWorkflow()
-    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
+local function workflowText(path)
+    local file = assert(io.open(path, "rb"))
     -- A Windows checkout translates the workflow to CRLF.
     local workflow = file:read("*a"):gsub("\r\n", "\n")
     file:close()
 
     return workflow
+end
+
+local function compilerWorkflow()
+    return workflowText(".github/workflows/compiler.yml")
 end
 
 local function workflowShellAvailable()
@@ -26,9 +30,7 @@ end
 
 function M.aLateDraftCannotCancelReadyChecks()
     for _, name in ipairs({"compiler", "c-libraries", "measurements"}) do
-        local file = assert(io.open(".github/workflows/" .. name .. ".yml", "rb"))
-        local workflow = file:read("*a"):gsub("\r\n", "\n")
-        file:close()
+        local workflow = workflowText(".github/workflows/" .. name .. ".yml")
         local group = assert(workflow:match("\nconcurrency:\n  group: ([^\n]+)"))
         test(group:find("github.ref", 1, true), name .. " groups runs by ref")
         test(group:find("github.event.pull_request.draft && 'draft-' || ''", 1, true), name .. " separates drafts")
@@ -322,9 +324,7 @@ function M.windowsChecksReachTrunkAfterAQueueRun()
 end
 
 function M.temporaryRefsPassCompilerPiecesToTrunkWithoutSavingPrivateCopies()
-    local file = assert(io.open(".github/actions/prepare/action.yml", "rb"))
-    local action = file:read("*a"):gsub("\r\n", "\n")
-    file:close()
+    local action = workflowText(".github/actions/prepare/action.yml")
     local store = assert(action:match("\n    %- name: Save reusable compiler pieces\n(.-)\n    %- "))
     test(store:find("steps.keys.outputs.mode == 'full'", 1, true))
     test(store:find("key: pieces-v2-", 1, true))
@@ -332,6 +332,28 @@ function M.temporaryRefsPassCompilerPiecesToTrunkWithoutSavingPrivateCopies()
     test(publish:find("github.event_name == 'merge_group'", 1, true))
     test(publish:find("uses: actions/upload-artifact@", 1, true))
     test(publish:find("name: ${{ steps.keys.outputs.pieces-artifact }}", 1, true))
+end
+
+function M.windowsBuildsRestoreNativeLibrariesBeforeCompiling()
+    local restore = "uses: ./.github/actions/restore-c-libraries"
+    local seed = assert(compilerWorkflow():match("\n  build%-windows%-arm64%-seed:\n(.-)\n  %S"))
+    local before = assert(seed:find(restore, 1, true))
+    test(before < assert(seed:find("build-windows-arm64-compiler.sh pin", 1, true)))
+    test(seed:find("if: *build-windows-seed\n        " .. restore, 1, true))
+
+    local prepare = workflowText(".github/actions/prepare/action.yml")
+    local at = assert(prepare:find(restore, 1, true))
+    test(at < assert(prepare:find("scripts/core-cli build-from", 1, true)))
+    local pattern = "(c%-libraries%-aarch64%-pc%-windows%-gnullvm%-%$%{%{.-%}%})"
+
+    local function key(path)
+        local value = assert(workflowText(path):match(pattern))
+        return (value:gsub("%s+", ""))
+    end
+
+    local expected = key(".github/workflows/c-libraries.yml")
+    test(expected:find(".github/actions/windows-arm64-tools/action.yml", 1, true))
+    test.eq(key(".github/actions/restore-c-libraries/action.yml"), expected)
 end
 
 function M.windowsOnlyReusesPiecesForThePinnedSeedBuild()
