@@ -439,7 +439,7 @@ graph TD
       - Depends on spec: `snapshot-identity`
       - Door: one-way: adds the public history object the Tecs snapshot plan names, whose API doesn't exist yet.
       - Following the Tecs snapshot plan, tests rewind to any retained snapshot on each of two independent branches, and the oldest snapshot past the retention bound is dropped.
-      - A segment kept as recorded inputs between keyframes seeks to the same state as a delta segment over the same ticks, within the same byte budget.
+      - A segment kept as recorded inputs between keyframes seeks to the state of an independent full capture at every tick, within the history byte budget. Keep the fixture, budget and expected states for the delta comparison. If deltas already exist, compare both representations over that fixture.
     - [ ] `snapshot-history-replay` Replay from a snapshot without repeating external effects
       - Following the Tecs snapshot plan, a replay from a retained snapshot reaches the same state as the first run, and a test shows each external effect happens once.
   - [ ] `cancellation-stale` Reject stale completions across teardown and restore

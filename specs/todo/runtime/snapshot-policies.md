@@ -65,6 +65,11 @@ graph TD
     snapshot_capturability["snapshot-capturability Refuse captures no policy covers"]
     snapshot_prepare_effects["snapshot-prepare-effects Hold preparation to reversible effects"]
   end
+  subgraph phase_snapshot_deltas["snapshot-deltas Capture each frame as a delta"]
+    snapshot_full_baseline["snapshot-full-baseline Measure full captures at 60 Hz"]
+    snapshot_dirty_tracking["snapshot-dirty-tracking Track changed objects for deltas"]
+    snapshot_delta_capture["snapshot-delta-capture Capture deltas and build keyframes off the game thread"]
+  end
   subgraph phase_snapshot_provider_policies["snapshot-provider-policies Ship the standard library's policies"]
     snapshot_host_resources["snapshot-host-resources Move files, timers and processes onto policies"]
     snapshot_gpu_origins["snapshot-gpu-origins Rebuild GPU resources from recorded origins"]
@@ -82,9 +87,12 @@ graph TD
   spec_snapshot_identity[["spec snapshot-identity"]]
   snapshot_policy_declarations --> snapshot_capturability
   snapshot_capturability --> snapshot_prepare_effects
-  snapshot_prepare_effects --> snapshot_host_resources
-  snapshot_prepare_effects --> snapshot_gpu_origins
-  snapshot_prepare_effects --> snapshot_foreign_data
+  snapshot_prepare_effects --> snapshot_full_baseline
+  snapshot_full_baseline --> snapshot_dirty_tracking
+  snapshot_dirty_tracking --> snapshot_delta_capture
+  snapshot_delta_capture --> snapshot_host_resources
+  snapshot_delta_capture --> snapshot_gpu_origins
+  snapshot_delta_capture --> snapshot_foreign_data
   snapshot_host_resources --> snapshot_drain
   snapshot_gpu_origins --> snapshot_drain
   snapshot_foreign_data --> snapshot_drain
@@ -93,6 +101,7 @@ graph TD
   snapshot_typed_encoding --> snapshot_startup_base
   snapshot_startup_base --> snapshot_size_report
   spec_snapshot_identity --> snapshot_policy_declarations
+  spec_snapshot_identity --> snapshot_dirty_tracking
 ```
 <!-- /task-graph -->
 
@@ -108,6 +117,18 @@ graph TD
     - A capture reaching an uncovered type reports its field path, type and owning package. The same capture through `any` fails at save time with the same path. The `snapshot-field-override` lint reports a field-level override. Plain records, closures, coroutines and known-layout `cdef` values need no code.
   - [ ] `snapshot-prepare-effects` Hold preparation to reversible effects
     - A policy whose `prepare` writes a file, sends a request or spawns a process fails its effect contract. A proven non-truncating reopen, reading and allocating pass. Opens in truncating or unknown modes and calls with unknown external effects fail. A host refers to a game by named roots, and a test shows a retired game's objects are unusable after publication.
+- [ ] `snapshot-deltas` Capture each frame as a delta (**PHASE**)
+  - [ ] `snapshot-full-baseline` Measure full captures at 60 Hz
+    - The 10,000-entity fixture with globals, suspended scripts and resource policies reports p50, p99 and max pause and bytes per capture for full captures, interpreted and compiled. The report sets the targets the following tasks are measured against.
+  - [ ] `snapshot-dirty-tracking` Track changed objects for deltas
+    - Depends on spec: `snapshot-identity`
+    - The write barrier marks changed objects in a side bitmap while history is enabled. Compare numeric columns with the preceding accepted capture on the same branch. A failed capture preserves dirty marks. Large buffers record 4 KiB dirty ranges by page protection, and the collector reports the IDs it frees. A randomized test shows typed, SIMD, native and reference writes all reach the delta on every tier.
+  - [ ] `snapshot-delta-capture` Capture deltas and build keyframes off the game thread
+    - Door: one-way: history segments become keyframes plus deltas.
+    - A delta capture copies only dirty objects, changed roots, task frames and scheduler state on the game thread, and encodes off it. Within an identity epoch, later keyframes are built on a background thread from the previous keyframe and its deltas.
+    - If the per-slot design wins, force rollover and verify that a new keyframe precedes the next delta. A retained branch and start-up base still resolve the old IDs.
+    - A numeric column changing from 0 to 1 and back to 0 between keyframes restores as 0. Both history representations must match independent full captures over the same ticks under the same byte budget. The second implementation to land runs the joint comparison.
+    - A randomized test shows a restored delta chain equals an independent full capture after mutation, allocation, deletion and collection. Workers capture their own deltas at one coordinated safe point. The fixture meets 2 ms p99 and 5 ms maximum pause with keyframes included.
 - [ ] `snapshot-provider-policies` Ship the standard library's policies (**PARALLEL**) (**PHASE**)
   - [ ] `snapshot-host-resources` Move files, timers and processes onto policies
     - Files reopen without truncation and check identity, timers re-arm from their deadlines, and processes fail or respawn as their policy says, all through `nupp.snapshot.policy`. An idle socket fails on first use after restore without reconnecting. Existing graph snapshot coverage passes unchanged.
