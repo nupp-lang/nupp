@@ -21,4 +21,6 @@ export const Random = implementation.Random
 
 local host = rawget(_G, "math") as table
 rawset(host, "Random", Random)
+
+--- @internal
 export const value: table = host
