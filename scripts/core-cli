@@ -80,24 +80,30 @@ else
     digest_paths() { sha256sum -- "$@"; }
 fi
 
-# The digest of the sources a core compiler is built from, as they are now:
-# every file git tracks or would track under SOURCES, by name and content.
-# Nothing outside a git checkout, which then is never current by content.
-source_fingerprint() {
+# Hash the files present in the checkout, whether staged or not. With
+# --deleted Git also gives a tracked but missing file an R entry. Omit
+# both entries so staging its deletion during a build keeps the same key.
+worktree_fingerprint() (
     git -C "$ROOT" rev-parse --git-dir > /dev/null 2>&1 || return 0
-    # A tracked file deleted in the work tree is named with no digest.
+    cd "$ROOT"
+    git ls-files -t --cached --others --deleted --exclude-standard -- "$@" |
+        LC_ALL=C awk '{
+            path = substr($0, 3)
+            if ($1 == "R") missing[path] = 1
+            else files[path] = 1
+        }
+        END { for (path in files) if (!(path in missing)) print path }' |
+        LC_ALL=C sort | tr '\n' '\0' | digest_files 2>&1 | digest_stdin
+)
+
+source_fingerprint() {
     # shellcheck disable=SC2086 # the sources are a list of paths
-    (cd "$ROOT" && git ls-files --cached --others --exclude-standard -- $SOURCES | LC_ALL=C sort -u \
-        | tr '\n' '\0' | digest_files 2>&1) | digest_stdin
+    worktree_fingerprint $SOURCES
 }
 
-# The digest of the sources under LOWERING as they are now, as
-# source_fingerprint digests SOURCES.
 lowering_fingerprint() {
-    git -C "$ROOT" rev-parse --git-dir > /dev/null 2>&1 || return 0
     # shellcheck disable=SC2086 # the sources are a list of paths
-    (cd "$ROOT" && git ls-files --cached --others --exclude-standard -- $LOWERING | LC_ALL=C sort -u \
-        | tr '\n' '\0' | digest_files 2>&1) | digest_stdin
+    worktree_fingerprint $LOWERING
 }
 
 # Read a selection or format without starting a process. As with command
