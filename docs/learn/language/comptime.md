@@ -129,10 +129,11 @@ A block reads its own locals and the compile-time environment, and nothing else.
 A runtime local, an upvalue, module state, or a global is refused, and a
 block may not write to one either.
 
-The environment is an allowlist: `assert`, `error`, `ipairs`, `pairs`,
-`select`, `tonumber`, `tostring`, `type`, and named members of `math`, `string`,
-`table`, and `bit`. A member the allowlist leaves out is reported by name. There is no `io`, `os`, `require`, `ffi`, `debug`, `load`, clock, or
-randomness.
+The environment allows `assert`, `error`, `ipairs`, `pairs`, `select`,
+`tonumber`, `tostring`, `type`, and named members of `math`, `string`, and
+`table`. The checker reports unavailable members by name. Use bitwise
+operators inside the block.
+There is no `io`, `os`, `require`, `ffi`, `debug`, `load`, clock, or randomness.
 
 Evaluation is deterministic: `pairs` is sorted, platform-varying libm functions
 are excluded, and `tostring` of a table address is not available. Each block

@@ -25,7 +25,6 @@ local hash = require("nupp.compiler.hash")
 local numbertext = require("nupp.compiler.numbertext")
 const {MAX_RESULT_BYTES, boundedString, fail} = require("nupp.compiler.comptime.execute")
 local execute = require("nupp.compiler.comptime.execute")
-local bit = require("nupp.compiler.bitops")
 local hostOs: any = rawget(_G, "os")
 local getenv = hostOs and hostOs.getenv or function(): nil
     return nil
@@ -628,26 +627,11 @@ local function buildEnvironment(state)
         end,
     }
 
-    env.bit = {
-        band = bit.band,
-        bor = bit.bor,
-        bxor = bit.bxor,
-        bnot = bit.bnot,
-        lshift = bit.lshift,
-        rshift = bit.rshift,
-        arshift = bit.arshift,
-        rol = bit.rol,
-        ror = bit.ror,
-        bswap = bit.bswap,
-        tobit = bit.tobit,
-        tohex = bit.tohex,
-    }
-
     -- Which library each allowlisted table is, so that reaching for a member the
     -- allowlist leaves out can say so by name. Without this the block gets "a nil is
     -- not callable", which describes the symptom and hides the reason: `math.random`
     -- is not missing, it is deliberately absent.
-    local libraries = {[env.math] = "math", [env.string] = "string", [env.table] = "table", [env.bit] = "bit",}
+    local libraries = {[env.math] = "math", [env.string] = "string", [env.table] = "table"}
 
     if type(env.assert) == "table" then
         libraries[env.assert] = "assert"

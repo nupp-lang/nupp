@@ -30,6 +30,7 @@ end
 
 -- Every module the compiler ships a declaration for.
 local BUNDLED = {
+    "bit",
     "ffi",
     "nupp.mem.span",
     "nupp.array",
@@ -64,7 +65,7 @@ end
 local M = {}
 
 function M.onlyImplementedInspectionAndLibraryCallsAreDeclared()
-    for _, name in ipairs({"gcinfo", "getfenv", "setfenv", "newproxy"}) do
+    for _, name in ipairs({"bit", "gcinfo", "getfenv", "setfenv", "newproxy"}) do
         testAssert.eq(diagsUnderPrelude("print(" .. name .. ")"), "NUPP2105:1", name)
     end
     for _, name in ipairs({

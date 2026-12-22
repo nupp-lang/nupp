@@ -1,18 +1,19 @@
 # Portable Lua libraries
 
-Nupp libraries are ordinary Nupp modules. What varies by host is bound to the
-selected target by the build, so a library is written once for every host.
+The build selects a library implementation for each target. Import [](bit)
+to reverse the bytes of a 32-bit word on any host.
+
+```nupp
+local bit = require("bit")
+print(bit.tohex(bit.bswap(0x11223344))) -- 44332211
+```
 
 ## LuaJIT library modules
 
-The VM provides `bit`, `table.new`, and
-`table.clear` on the `table` library. The checker also declares `ffi` and the
-`jit.*` modules, which are LuaJIT facilities the VM does not have: requiring one
-fails at run time.
-
-```nupp
-print(bit.tohex(bit.bswap(0x11223344))) -- 44332211
-```
+The VM provides `table.new` and `table.clear` on the `table` library.
+It has no global `bit`. Use bitwise operators such as `value & 0xff` for
+masks, including inside [compile-time blocks](../../language/comptime.md).
+The checker declares `ffi`, but the VM cannot load it.
 
 ## Target implementations
 
