@@ -190,6 +190,77 @@ return true
     end
 end
 
+local function runNumericForms(source)
+    for _, prefix in ipairs({"", "@aot\n"}) do
+        local _, code = compile(prefix .. source)
+        test.eq(code(), true)
+    end
+end
+
+-- base-passes: math.f32 already rounds fma once and mul and add separately.
+function M.fusedMultiplyAddKeepsTheBitsLostBySeparateRounding()
+    runNumericForms(
+        [[
+local function verify(a: float32, b: float32, c: float32, fused: uint32, separate: uint32): nil
+    local ops = {fma = math.f32.fma, add = math.f32.add, mul = math.f32.mul}
+    assert(math.f32.tobits(math.f32.fma(a, b, c)) == fused)
+    assert(math.f32.tobits(ops.fma(a, b, c)) == fused)
+    assert(math.f32.tobits(math.f32.add(math.f32.mul(a, b), c)) == separate)
+    assert(math.f32.tobits(ops.add(ops.mul(a, b), c)) == separate)
+end
+-- 4097 squared is 16785409. Rounding the product first loses the final 1.
+verify(4097.0, 4097.0, -16785408.0, 0x3f800000, 0)
+-- 1.5 * (1 + 2^-23) lies halfway between adjacent floats. Subtracting
+-- 2^-60 tips it below halfway even though a binary64 sum loses that bit.
+verify(1.5, math.f32.frombits(0x3f800001), math.f32.frombits(0xa1800000), 0x3fc00001, 0x3fc00002)
+return true
+]]
+    )
+end
+
+-- base-passes: scalar and f32 extrema already differ on zero and NaN.
+function M.scalarAndBinary32ExtremaKeepTheirOwnZeroAndNaNRules()
+    runNumericForms(
+        [[
+local function verify(pos: float32, neg: float32, nan: float32): nil
+    local scalar = {min = math.min, max = math.max}
+    local narrow = {min = math.f32.min, max = math.f32.max}
+    assert(1 / math.min(pos, neg) > 0 and 1 / scalar.min(pos, neg) > 0)
+    assert(1 / math.max(neg, pos) < 0 and 1 / scalar.max(neg, pos) < 0)
+    assert(1 / math.f32.min(pos, neg) < 0 and 1 / narrow.min(pos, neg) < 0)
+    assert(1 / math.f32.max(neg, pos) > 0 and 1 / narrow.max(neg, pos) > 0)
+    assert(math.min(1, nan) == 1 and scalar.min(1, nan) == 1)
+    assert(math.max(1, nan) == 1 and scalar.max(1, nan) == 1)
+    assert(math.f32.tobits(math.f32.min(1.0, nan)) == 0x7fc00000)
+    assert(math.f32.tobits(narrow.min(1.0, nan)) == 0x7fc00000)
+    assert(math.f32.tobits(math.f32.max(1.0, nan)) == 0x7fc00000)
+    assert(math.f32.tobits(narrow.max(1.0, nan)) == 0x7fc00000)
+end
+verify(0.0, -0.0, math.f32.frombits(0x7fc01234))
+return true
+]]
+    )
+end
+
+function M.extremaCompareIntegersExactlyAcrossTheBinary64PrecisionLimit()
+    runNumericForms(
+        [[
+local function verify(low: integer, middle: float, high: integer): nil
+    local ops = {min = math.min, max = math.max}
+    assert(low < middle and middle < high)
+    assert(low ~= middle and high ~= middle)
+    assert(math.min(middle, low) == low and ops.min(middle, low) == low, "min lost low integer")
+    assert(math.max(middle, high) == high and ops.max(middle, high) == high, "max lost high integer")
+    assert(math.min(high, middle) == middle and ops.min(high, middle) == middle, "min lost float")
+    assert(math.max(low, middle) == middle and ops.max(low, middle) == middle, "max lost float")
+end
+verify(9007199254740991, 9007199254740992.0, 9007199254740993)
+verify(-9007199254740993, -9007199254740992.0, -9007199254740991)
+return true
+]]
+    )
+end
+
 -- base-passes: ^ already converts both operands to float.
 function M.powerConvertsBothOperandsToFloat()
     for _, prefix in ipairs({"", "@aot\n"}) do
