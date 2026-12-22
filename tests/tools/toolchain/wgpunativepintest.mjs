@@ -12,6 +12,7 @@ import { hostTarget, provision } from '../../../scripts/wgpu-native.mjs';
 
 const target = 'test-target';
 const library = 'lib/test-library';
+const libraryBytes = Buffer.from([0x4d, 0x5a, 0, 0xff, 0x0a, 0x0d, 0x0a, 0x1a]);
 
 function digest(content) {
     return createHash('sha256').update(content).digest('hex');
@@ -26,7 +27,7 @@ function fixture(context) {
     mkdirSync(join(root, 'scripts'));
     mkdirSync(source);
     const files = {
-        [library]: 'synthetic library, never loaded',
+        [library]: libraryBytes,
         'include/webgpu/webgpu.h': 'synthetic header',
         'include/webgpu/wgpu.h': 'synthetic extension',
         'wgpu-native-meta/wgpu-native-git-tag': 'v-test\n',
@@ -76,7 +77,7 @@ if (!isMainThread) {
     test('verifies a new cache entry and uses it offline after the archive is removed', async context => {
         const setup = fixture(context);
         const path = await setup.run();
-        assert.equal(readFileSync(path, 'utf8'), 'synthetic library, never loaded');
+        assert.deepEqual(readFileSync(path), libraryBytes);
         rmSync(setup.archive);
         assert.equal(await setup.run(), path);
     });
