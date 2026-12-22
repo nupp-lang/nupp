@@ -369,12 +369,14 @@ function M.theMergeCheckerAcceptsLoweredScalarGraphs()
     local nativeunit = require("nupp.compiler.vm.nativeunit")
     local units = require("nupp.compiler.pe.units")
     local native = require("nupp.compiler.vm.nativegraph")
-    local folder, name = "tests/compiler/pe/merge", "nupp.core.pemerge"
+    -- The session snapshots its project. Only this fixture contributes
+    -- declarations to the two scalar graphs under the time limit.
+    local root, name = paths.root .. "/tests/compiler/pe/merge", "nupp.core.pemerge"
     local session = nativeunit.session(
-        paths.root,
-        {{moduleName = name, path = paths.root .. "/" .. folder .. "/nupp/core/pemerge.nupp"}},
+        root,
+        {{moduleName = name, path = root .. "/nupp/core/pemerge.nupp"}},
         "aarch64-apple-darwin",
-        {folder},
+        {"."},
         true
     )
     local fixture = session.module(name)

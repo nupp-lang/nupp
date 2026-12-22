@@ -133,8 +133,8 @@ is permanent.
 2.6 A table created untyped has no shape. It may be passed to a parameter of
 table type `{V}` or `{[K]: V}` only through a `TAGCHECK` that walks it once
 and then stamps it with the element types, after which untyped writes into
-it check those types as 2.5 does. A `.d.nupp` declaration for a `.lua` module
-is a promise checked the same way, on the write side, at the first boundary.
+it check those types as 2.5 does. An adapter for a dynamic provider
+checks its promised interface the same way at the first typed boundary.
 
 2.7 Nominal acceptance: a parameter of record type R accepts an object whose
 shape is R or a declared subtype whose layout extends R's as a prefix. Field
@@ -743,8 +743,8 @@ body on a worker lane and its `await` parks the caller.
 
 ### 7. FFI
 
-7.1 An `extern` declaration in a `.d.nupp` file names a symbol, a library,
-and a signature in the language's types; the compiler computes the C layout
+7.1 A `cdef function` in an ordinary module declares the symbol and its
+signature. The binding identifies the library. The compiler computes the C layout
 of every struct it mentions with `targetlayout`. `CCALL` carries a signature
 id; the JIT emits a direct call under the platform ABI; the interpreter
 calls through a per-signature trampoline generated at load.
