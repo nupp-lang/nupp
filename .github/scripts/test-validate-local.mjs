@@ -164,12 +164,13 @@ test('spec edits need no platform', t => {
     assert.deepEqual(p.windows, []);
 });
 
-function suiteProject(t) {
+function suiteProject(t, backend = false) {
     const f = project(t);
     for (const path of ['scripts/test-selection.lua', 'tests/groups.lua']) {
         f.write(path, readFileSync(join(scripts, '../..', path)));
     }
     f.write('tests/a/readertest.lua', 'require("a.leaftest")');
+    if (backend) f.write('tests/compiler/pe/pepublishtest.lua', 'require("a.leaftest")');
     f.write('tests/b/roottest.lua', 'dofile("a/readertest.lua")');
     const base = f.commit('tests/a/leaftest.nupp', 'tests/tools/repository/cichangeclassifiertest.lua',
                           'tests/tools/test/testcachetest.lua');
@@ -186,6 +187,7 @@ test('a suite change selects its candidate dependents and record checks on both 
     write('scripts/test-selection.lua', 'error("use the base selector")');
     write('tests/groups.lua', 'error("use the base groups")');
     const p = plan(head);
+    assert.equal(p.jobs['linux-x64'], false);
     for (const legs of [p.linux, p.windows]) {
         const suites = ['leaftest', 'readertest', 'roottest', 'exampletest', 'testcachetest', 'cichangeclassifiertest'];
         assert.ok(legs.some(l => l.kind === 'gates'));
@@ -195,11 +197,19 @@ test('a suite change selects its candidate dependents and record checks on both 
     }
 });
 
+test('a backend suite that reads the edited suite keeps Linux x64', t => {
+    const {plan, commit, write} = suiteProject(t, true);
+    write('tests/a/leaftest.nupp', 'return {}');
+    const p = plan(commit());
+    assert.equal(p.jobs['linux-x64'], true);
+});
+
 test('Git-quoted suite paths keep the queue classification and full lanes', t => {
     const {plan, git, commit} = suiteProject(t);
     git('config', 'core.quotePath', 'false');
     const p = plan(commit('tests/café/foottest.lua'));
     assert.ok(p.jobs.surfaces.includes('unclassified'));
+    assert.equal(p.jobs['linux-x64'], true);
     for (const legs of [p.linux, p.windows]) assert.ok(legs.some(l => l.select.includes('--lane=shared')));
 });
 

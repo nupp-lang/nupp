@@ -722,6 +722,39 @@ function M.testStrengthWaitsForAnExplicitEmptyCaseList()
     test(strength:find('sh "$RUNNER_TEMP/test-strength" "$RUNNER_TEMP/cases.txt"', 1, true))
 end
 
+function M.linuxX64KeepsTheBackendUnlessOnlyUnrelatedSuitesChanged()
+    local ci = classifier()
+    local path = "tests/tools/lsp/sharedstatetest.lua"
+    local names = "cichangeclassifiertest sharedstatetest testcachetest"
+    local selection = ci.classify({path}, names)
+    test(selection.jobs["linux-integration"])
+    test(not selection.jobs["linux-x64"])
+    test(ci.classify({path}).jobs["linux-x64"])
+    test(ci.classify({path}, "").jobs["linux-x64"])
+    test(ci.classify({path, "src/nupp/core/guestbuild.nupp"}, names).jobs["linux-x64"])
+    test(ci.classify({}).jobs["linux-x64"])
+
+    -- A dependent suite reaches the backend even if it was not edited directly.
+    local workflow = compilerWorkflow()
+    local job = assert(workflow:match("\n  owned%-backend%-linux%-x64:(.-)\n  differential:"))
+
+    local function keeps(name)
+        local reached = ci.classify({path}, names .. " " .. name)
+        test(ci.forPullRequest(reached).jobs["linux-x64"], name)
+        test(not ci.forQueueCovered(reached).jobs["linux-x64"])
+    end
+
+    keeps(assert(job:match("./bin/nupp test (%w+test) ")))
+    for name in job:gmatch("%-%-case=([%w_]+test)/") do
+        keeps(name)
+    end
+    for _, id in ipairs({"build%-linux%-x64", "owned%-backend%-linux%-x64"}) do
+        local body = assert(workflow:match("\n  " .. id .. ":(.-)\n  %S"))
+        test(body:find("if: needs.classify.outputs.linux-x64 == 'true'", 1, true))
+    end
+    test(workflow:find("NUPP_CI_SUITES: ${{ steps.changed-suites.outputs.suites }}", 1, true))
+end
+
 function M.linuxX64HotLoopsStillExecuteWithRestoredGuestPieces()
     local workflow = compilerWorkflow()
     local job = assert(workflow:match("\n  owned%-backend%-linux%-x64:(.-)\n  differential:"))

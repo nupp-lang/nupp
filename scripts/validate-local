@@ -79,13 +79,7 @@ for name in io.lines("paths") do
     paths[#paths + 1] = name
 end
 assert(#paths > 0)
-local selected = classifier.withMacosSmoke(classifier.classify(paths), false)
-print(classifier.encode(selected))
-print(table.concat(selected.proofs, " "))
--- The combined measurement group on earlier trunks includes tier-up.
-local tier = classifier.classify({"tests/compiler/pe/petieruptest.lua"})
-assert(tier.surfaces["tier-up"] or tier.surfaces.measurement)
-print(tier.surfaces["tier-up"] and "tier-up" or "measurement")
+local suites = ""
 local input = io.open("suites", "rb")
 if input then
     local sources = {}
@@ -96,8 +90,16 @@ if input then
     end
     input:close()
     local reached = dofile("selector.lua").suitesReached(paths, sources)
-    if reached then print(table.concat(reached, " ")) end
+    if reached then suites = table.concat(reached, " ") end
 end
+local selected = classifier.withMacosSmoke(classifier.classify(paths, suites), false)
+print(classifier.encode(selected))
+print(table.concat(selected.proofs, " "))
+-- The combined measurement group on earlier trunks includes tier-up.
+local tier = classifier.classify({"tests/compiler/pe/petieruptest.lua"})
+assert(tier.surfaces["tier-up"] or tier.surfaces.measurement)
+print(tier.surfaces["tier-up"] and "tier-up" or "measurement")
+print(suites)
 LUA
 selection=$(head -1 "$work/selection")
 proofs=$(sed -n '2p' "$work/selection")
@@ -129,13 +131,15 @@ jq -es --arg tier "$tier" --argjson jobs "$selection" --arg proofs "$proofs" '
         {linux, windows: .["windows-arm64"], windowsTarget:"aarch64-pc-windows-gnullvm"}
     elif (keys == ["linux", "windows"]) then . + {windowsTarget:"x86_64-pc-windows-msvc"}
     else error("unknown validation platform") end |
+    # An older base ties the x64 backend to Linux integration.
+    ($jobs | if has("linux-x64") then . else .["linux-x64"] = .["linux-integration"] end) as $jobs |
     (.windowsTarget | split("-")[0]) as $arch |
     if (.linux|length) == 0 or (.windows|length) == 0 or $jobs["macos-integration"] or
        any(.windows[]; (.target | split("-")[0]) != $arch) or
        any($jobs|del(.surfaces)[]; type != "boolean") or
        any(.linux[],.windows[]; (.kind != "lane" and .kind != "native-core" and .kind != "gates")) or
        ($jobs|del(.surfaces)|keys) != ["docs-site","fast-checks","fixpoint","gpu-linux","gpu-windows",
-                                     "linux-integration","macos-integration","macos-smoke","proofs","windows-integration"]
+                                     "linux-integration","linux-x64","macos-integration","macos-smoke","proofs","windows-integration"]
     then error("unsupported validation matrix") else . end |
     {jobs:$jobs, proofs:$proofs, windowsTarget, tierGroup:$tier, linux:(if $jobs["linux-integration"] then .linux else [] end),
      windows:(if $jobs["windows-integration"] then .windows else [] end)}' "$work/legs" > "$work/plan"
@@ -520,7 +524,7 @@ targets=()
 if [[ -s "$work/cases" ]] || selected linux-integration || selected fast-checks || selected docs-site || selected fixpoint || selected gpu-linux || selected proofs; then
     targets+=(aarch64-unknown-linux-gnu)
 fi
-if selected linux-integration; then targets+=(x86_64-unknown-linux-gnu); fi
+if selected linux-x64; then targets+=(x86_64-unknown-linux-gnu); fi
 if selected windows-integration || selected gpu-windows; then targets+=("$(jq -er .windowsTarget "$planfile")"); fi
 if selected macos-smoke; then targets+=(aarch64-apple-darwin); fi
 # With Bash 3, expanding an empty array under nounset fails.

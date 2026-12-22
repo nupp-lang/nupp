@@ -48,10 +48,13 @@ reject '{"classify":{"result":"success"}}' '{"linux-integration":true}' 'conclud
 
 # A Mini compiler can satisfy the ARM build. It cannot replace either
 # the Linux x64 compiler or the jobs that consume it.
-linux='{"linux-integration":true}'
+linux='{"linux-integration":true,"linux-x64":true}'
 complete=$(jq -c '.jobs | map_values({result:"success"})
   | .["mini-linux"].outputs.ready = "true" | .["build-linux"].result = "skipped"' "$scripts/../ci-coverage.json")
 NEEDS=$complete SELECTION=$linux bash "$driver" > "$fixture/stdout"
+# A focused change can still require ARM integration without the x64 backend.
+NEEDS=$(jq -c '.["build-linux-x64"].result = "skipped" | .["owned-backend-linux-x64"].result = "skipped"' <<< "$complete") \
+  SELECTION='{"linux-integration":true,"linux-x64":false}' bash "$driver" > "$fixture/stdout"
 for job in build-linux-x64 owned-backend-linux-x64; do
   reject "$(jq -c --arg job "$job" '.[$job].result = "skipped"' <<< "$complete")" "$linux" "$job concluded"
 done
