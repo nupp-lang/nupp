@@ -709,6 +709,19 @@ function M.workerChannelDeliveryRunsInDedicatedLegsOnEveryPlatform()
     end
 end
 
+function M.testStrengthWaitsForAnExplicitEmptyCaseList()
+    local workflow = compilerWorkflow()
+    local author = assert(workflow:match("\n  author%-checks:(.-)\n  test%-strength:"))
+    local strength = assert(workflow:match("\n  test%-strength:(.-)\n  build%-linux:"))
+    test(author:find('--list-cases "$RUNNER_TEMP/cases.txt"', 1, true))
+    test(author:find('[[ -f "$RUNNER_TEMP/cases.txt" && ! -s "$RUNNER_TEMP/cases.txt" ]]', 1, true))
+    test(author:find('echo "empty=true" >> "$GITHUB_OUTPUT"', 1, true))
+    test(author:find('empty: ${{ steps.author.outputs.empty }}', 1, true))
+    test(strength:find("needs: author-checks", 1, true))
+    test(strength:find("needs.author-checks.outputs.empty != 'true'", 1, true))
+    test(strength:find('sh "$RUNNER_TEMP/test-strength" "$RUNNER_TEMP/cases.txt"', 1, true))
+end
+
 function M.linuxX64HotLoopsStillExecuteWithRestoredGuestPieces()
     local workflow = compilerWorkflow()
     local job = assert(workflow:match("\n  owned%-backend%-linux%-x64:(.-)\n  differential:"))

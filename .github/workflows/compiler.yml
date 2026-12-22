@@ -630,6 +630,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    outputs:
+      empty: ${{ steps.author.outputs.empty }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -654,6 +656,7 @@ jobs:
 
       # Only a PR has a body; a merge group's rows that read one say so.
       - name: Run the author checks
+        id: author
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
@@ -665,18 +668,24 @@ jobs:
             gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/body.md"
             set -- "$@" --body "$RUNNER_TEMP/body.md"
           fi
-          scripts/author-checks "$@"
+          scripts/author-checks "$@" --list-cases "$RUNNER_TEMP/cases.txt"
+          if [[ -f "$RUNNER_TEMP/cases.txt" && ! -s "$RUNNER_TEMP/cases.txt" ]]; then
+            echo "empty=true" >> "$GITHUB_OUTPUT"
+          fi
 
   # Each new test case, run on the base commit's compiler with the change's
   # test files over the base's: a case that passes there tests nothing the
-  # change did. It needs no build of this change, so it starts with the run,
-  # and the base's compiler is the trunk's, restored by its sources' key. The
-  # run is bounded at 15 minutes and lists the cases it did not reach.
+  # change did. Author checks already discover these cases. Skip the ARM64
+  # runner only for an explicitly empty list. Otherwise it rediscovers the
+  # cases and restores the base compiler by its sources' key.
+  # The run is bounded at 15 minutes and lists the cases it did not reach.
   test-strength:
     name: Test strength
+    needs: author-checks
     if: >-
-      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
-      || github.event_name == 'merge_group'
+      ((github.event_name == 'pull_request' && !github.event.pull_request.draft)
+      || github.event_name == 'merge_group')
+      && needs.author-checks.outputs.empty != 'true'
     runs-on: ubuntu-24.04-arm
     # The job's own bound is 15 minutes, from naming the cases to the last
     # case; this one only catches a step that hangs outside it.
