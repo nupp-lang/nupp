@@ -583,7 +583,6 @@ for _, resource in ipairs({
     "src/nupp/runtime/browser/time.nupp",
     "src/nupp/runtime/browser/workers.nupp",
     "src/nupp/runtime/provider/lunajson.nupp",
-    "src/nupp/runtime/provider/scalarbitops.nupp",
     "src/nupp/runtime/filesystemerror.nupp",
     "src/nupp/runtime/filesystemfd.nupp",
     "src/nupp/runtime/filesystem.nupp",

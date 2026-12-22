@@ -30,7 +30,7 @@ end
 
 -- Every module the compiler ships a declaration for.
 local BUNDLED = {
-    "bit",
+    "nupp.runtime.bitops",
     "ffi",
     "nupp.mem.span",
     "nupp.array",
@@ -714,6 +714,15 @@ function M.everyBundledDeclarationResolvesUnderStrict()
             ", "
         )
     )
+end
+
+function M.bitOperationsStayPrivate()
+    local env = strictEnv()
+    testAssert(not env.bundled.bit, "the former bit library is no longer bundled")
+    testAssert.eq(env.resolveModuleExports(env, "bit"), nil)
+    local ops = assert(env.bundled["nupp.runtime.bitops"])
+    testAssert(not ops.declarationOnly)
+    testAssert.eq(ops.resource, "/nupp/runtime/bitops.nupp")
 end
 
 function M.hostJitControlsAreNotPartOfThePrelude()
