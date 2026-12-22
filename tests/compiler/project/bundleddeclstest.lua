@@ -99,6 +99,27 @@ print(debug.reload.generation())
     )
 end
 
+function M.ffiImportsExposeOnlyTheRemainingHostOperations()
+    local imports = 'local ffi = require("ffi")\nlocal alias = ffi\n'
+    for _, name in ipairs({"typeinfo", "offsetof", "metatype", "errno"}) do
+        local reads = "print(ffi." .. name .. ")\nprint(alias." .. name .. ")"
+        testAssert.eq(diagsUnderPrelude(imports .. reads), "NUPP2004:3 NUPP2004:4", name)
+        testAssert.eq(diagsUnderPrelude('local {' .. name .. '} = require("ffi")'), "NUPP2004:1", name)
+    end
+    testAssert.eq(
+        diagsUnderPrelude(
+            imports
+            .. [[
+local witness: ctype<uint8> = ffi.typeof<uint8>()
+local alignment: integer = alias.alignof("int")
+local little: boolean = alias.abi("le")
+print(witness, alignment, little)
+]]
+        ),
+        ""
+    )
+end
+
 function M.tlsOverviewExampleChecksAgainstItsPublicApi()
     local source = assert(require("nupp.compiler.bundled").source("/io/net/init.nupp"))
     local example = assert(source:match("## TLS.-```nupp\n(.-)\n```"))
