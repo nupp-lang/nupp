@@ -131,7 +131,7 @@ graph TD
     - A randomized test shows a restored delta chain equals an independent full capture after mutation, allocation, deletion and collection. Workers capture their own deltas at one coordinated safe point. The fixture meets 2 ms p99 and 5 ms maximum pause with keyframes included.
 - [ ] `snapshot-provider-policies` Ship the standard library's policies (**PARALLEL**) (**PHASE**)
   - [ ] `snapshot-host-resources` Move files, timers and processes onto policies
-    - Files reopen without truncation and check identity, timers re-arm from their deadlines, and processes fail or respawn as their policy says, all through `nupp.snapshot.policy`. An idle socket fails on first use after restore without reconnecting. A read-only reopen helper in another module passes the `prepare` check, which judges other modules by effect summary and today sees any `io.open` as unproven. Existing graph snapshot coverage passes unchanged.
+    - Files reopen without truncation and check identity, timers re-arm from their deadlines, and processes fail or respawn as their policy says, all through `nupp.snapshot.policy`. An idle socket fails on first use after restore without reconnecting. Existing graph snapshot coverage passes unchanged.
   - [ ] `snapshot-gpu-origins` Rebuild GPU resources from recorded origins
     - Door: one-way: `nupp.snapshot.recompute`, `nupp.snapshot.readback` and `nupp.snapshot.lose` choose a public per-value policy.
     - The GPU provider records an asset or source value per buffer, texture and shader at creation. `nupp.snapshot.recompute`, `readback` and `lose` choose per value. A storage buffer defaults to readback. Tests restore each origin and strategy, and a recipe reads another restored buffer.

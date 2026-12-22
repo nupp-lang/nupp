@@ -136,6 +136,12 @@ local function truncating(mode: any): string?
     return nil
 end
 
+--- The argument a quiet library call runs as a function, by its position.
+const INVOKED_ARGUMENTS: {[string]: integer} = {pcall = 1, xpcall = 1, ["string.gsub"] = 3, ["table.sort"] = 2,}
+
+--- The argument a quiet method runs as a function, by its position.
+const INVOKED_METHOD_ARGUMENTS: {[string]: integer} = {gsub = 2,}
+
 local libraryEffect: function(identity: string): string?
 
 --- What lasting effect one call has, or nil when it has none.
@@ -299,6 +305,43 @@ export function check(c: state.Checker, queries: any, call: any, label: string):
 
     local visitBody: function(any): nil
 
+    --- The argument a library call runs, when the call is one that runs one.
+    local function invokedArgument(node: any): any
+        local position: integer? = nil
+        if node.kind == "methodCall" then
+            position = INVOKED_METHOD_ARGUMENTS[node.name and node.name.text or ""]
+        else
+            local identity = apiidentity.expression(c, node.obj)
+            position = identity and INVOKED_ARGUMENTS[identity] or nil
+        end
+        local args = node.args and node.args.exprs or {}
+
+        return position and args[position] or nil
+    end
+
+    --- Judges a value a library call runs as if `prepare` called it: a function
+    --- written here is walked where it stands, and anything else must be one
+    --- this module can prove.
+    local function judgeInvoked(value: any): nil
+        local kind = value.kind
+        if kind == "funcExpr" or kind == "shortfn" or kind == "string" or kind == "tableExpr" then
+            return
+        end
+        local known = kind == "name" and queries and queries.known(value.token) or nil
+        if known and known.body and owned(known.body) then
+            return
+        end
+        local identity = (kind == "name" or kind == "dotIndex") and apiidentity.expression(c, value) or nil
+        if identity and libraryEffect(identity) == nil then
+            return
+        end
+        if identity and knownLasting(identity) then
+            -- Reported where the value is passed.
+            return
+        end
+        report(value, "passes a function whose effects nothing proves")
+    end
+
     local function visit(node: any, callee: boolean)
         if not node or cst.isToken(node) then
             return
@@ -323,8 +366,12 @@ export function check(c: state.Checker, queries: any, call: any, label: string):
                     report(node, effect)
                 end
             end
+            local invoked = invokedArgument(node)
             for _, child in ipairs(node) do
                 visit(child, child == node.obj)
+            end
+            if invoked then
+                judgeInvoked(invoked)
             end
             return
         end

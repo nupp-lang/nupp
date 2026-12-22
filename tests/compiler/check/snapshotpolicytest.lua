@@ -523,7 +523,7 @@ end
     assert(text:find("preparing Log spawns a process", 1, true), text)
 end
 
-function M.aHelperPreparationCallsIsWalked()
+function M.aHelperThatPrepareCallsIsWalked()
     local source = prepareWith("", [[
 
 local function reopen(path: string): nil
@@ -571,6 +571,19 @@ function M.aLocalFunctionPassedAsAValueIsWalked()
     end)
     testAssert.eq(#found, 1, "a function pcall runs is judged as called")
     assert(found[1].msg:find("can create or truncate", 1, true), found[1].msg)
+end
+
+function M.aFunctionPassedThroughAnotherNameIsRefused()
+    local found
+    local helpers = WIPE .. "\nlocal alias = wipe\nlocal box = {f = wipe}\n"
+    project({["game/log.nupp"] = prepareWith("        pcall(alias, state.path)\n        pcall(box.f, state.path)", helpers)}, function(dir)
+        local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
+        found = diags
+    end)
+    testAssert.eq(#found, 2, "values pcall runs that nothing proves")
+    for _, diag in ipairs(found) do
+        assert(diag.msg:find("passes a function whose effects nothing proves", 1, true), diag.msg)
+    end
 end
 
 local function namedPrepare(helpers, name)
