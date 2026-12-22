@@ -27,5 +27,5 @@ graph TD
 ## Tasks
 
 - [ ] `snapshot-object-ids` Decide stable snapshot object IDs
-  - Door: one-way: the choice fixes the object header or adds a side table every allocation pays for.
-  - The runtime contracts record the choice between a header word and a side table with a serial, measured on the parser and checker workloads. A test shows reused addresses after collection never confuse two objects.
+  - Door: one-way: the choice fixes the object header or adds a per-slot count every reused allocation pays for.
+  - The runtime contracts record the choice between a header word and the [proposed per-slot reuse counts](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#incremental-representation), measured on the parser and checker workloads with history off and on. Tests distinguish IDs across worker heaps, slot reuse after collection and large pages remapped at the same address. For the per-slot design, force a count near its limit and verify that rollover is signaled before any ID repeats.
