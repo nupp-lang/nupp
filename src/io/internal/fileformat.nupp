@@ -301,11 +301,11 @@ export function read(child: any, ...: any): ...any
         end
         results[index] = value
         if value == nil then
-            return unpack(results, 1, index)
+            return table.unpack(results, 1, index)
         end
     end
 
-    return unpack(results, 1, math.max(count, 1))
+    return table.unpack(results, 1, math.max(count, 1))
 end
 
 local function packed(...: any): any
@@ -317,12 +317,12 @@ export function lines(child: any, ...: any): function(): ...any
     local formats: {any} = {...}
     local count = select("#", ...)
     return function(): ...any
-        local results = packed(read(child, unpack(formats, 1, count)))
+        local results = packed(read(child, table.unpack(formats, 1, count)))
         if results[1] == nil and results[2] ~= nil then
             error(results[2], 2)
         end
 
-        return unpack(results, 1, results.n)
+        return table.unpack(results, 1, results.n)
     end
 end
 

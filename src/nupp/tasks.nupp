@@ -1276,7 +1276,7 @@ function TaskMT.await(self: any): ...any
     end
     const answer = child.values as Packed
 
-    return unpack(answer.values, 1, answer.count)
+    return table.unpack(answer.values, 1, answer.count)
 end
 
 ----------------------------------------------------------------------------
@@ -1470,7 +1470,7 @@ local function spawnRaw(owner: ScopeState, name: string, body: any, arguments: P
             const handling = suspensionHost.install(owner.handler)
             child.entered = true
             if arguments ~= nil then
-                produced = pack(body(unpack(arguments.values, 1, arguments.count)))
+                produced = pack(body(table.unpack(arguments.values, 1, arguments.count)))
             else
                 produced = pack(body())
             end
@@ -1582,7 +1582,7 @@ function ForkMT.await(self: any): ...any
         error(problem, 0)
     end
 
-    return unpack(values as {any}, 1, count)
+    return table.unpack(values as {any}, 1, count)
 end
 
 local function startWorker(scope: any, dedicated: boolean, fn: any, ...: any): any
@@ -2254,7 +2254,7 @@ local function runImpl(...: any): ...any
         -- has is raised here exactly as leaving an `scope` block raises it.
         closeScope(owner)
 
-        return unpack(answer.values, 2, answer.count)
+        return table.unpack(answer.values, 2, answer.count)
     end
     local problem = answer.values[2]
     -- What the scope owns reaches the body where it waits, so a body may end by
