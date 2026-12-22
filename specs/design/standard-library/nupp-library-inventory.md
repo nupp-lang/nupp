@@ -593,7 +593,7 @@ binding for a native symbol and explicit iteration for a sparse table's
 largest positive numeric key.
 
 The native runtime has no LuaJIT control table. The checked prelude and
-bundled modules no longer advertise `jit` or its children. For source
+bundled modules omit `jit` or its children. For source
 locations and stack traces, use `debug.getinfo` and `debug.traceback`.
 Use `debug.bench` to measure a Nupp workload. Trace controls have no
 Nupp equivalent.
@@ -608,7 +608,7 @@ LuaJIT's own modules for external scripts.
 ### Callers to migrate
 
 The native host also returns `nil` for `getfenv`, `setfenv`, `newproxy`,
-`string.dump` and `package.searchers`. Checked code can no longer name
+`string.dump` and `package.searchers`. The checked prelude omits
 those globals and fields. The [file adapter](../../../src/io/internal/portablefile.nupp),
 [process adapter](../../../src/io/internal/process/init.nupp) and
 [buffer adapter](../../../src/nupp/io/internal/bytes.nupp) still probe
