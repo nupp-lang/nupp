@@ -66,6 +66,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [ci-reliability-and-speed](../../done/testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
 | [cheap-to-change](../../done/testing/cheap-to-change.md#design) | done | Test cost budgets and shared test infrastructure. |
 | [nupp-language-contract](../language/nupp-language-contract.md#design) | 2 | Stable bindings, runtime Nupp evaluation, math, diagnostics and cleanup. |
+| [snapshot-identity](../runtime/snapshot-identity.md#design) | 2 | Stable object IDs for history and compact saves. |
 | [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. |
 | [core-design-values](../../done/runtime/core-design-values.md#design) | done | Value representation. |
 | [core-design-frames-and-calls](../../done/runtime/core-design-frames-and-calls.md#design) | done | Frames and calling convention. |
@@ -82,6 +83,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [workers-and-channels](../standard-library/workers-and-channels.md#design) | 3 | Worker and channel contracts the core adopts. |
 | [task-queues-and-progress](../standard-library/task-queues-and-progress.md#design) | 3 | `coroutine.queue` and `coroutine.report`. |
 | [parallel-game-storage](../runtime/parallel-game-storage.md#design) | 3 | Checked partitions and VM-free jobs on the core's worker lanes. |
+| [snapshot-policies](../runtime/snapshot-policies.md#design) | 3 | Restore policies apart from types, operation drains, restore modes and compact saves. |
 | [copy-reduction](../performance/copy-reduction.md#design) | 3 | Fewer copies on the native byte paths. |
 | [graphics-surface](../../done/graphics/graphics-surface/graphics-surface.md) | 3 | Native graphics command transport. |
 | [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, the minimal `io.window`, and `io.gamepad` with the windowless pump. |
@@ -113,8 +115,8 @@ the waits its own spec names are met, and nothing waits for a whole stage.
 | Stage | Specs | Why this place |
 | --- | --- | --- |
 | 1 | partial-evaluation-compiler, graph-stage, compiled-tiers, owned-backend-x86-64, owned-runtime, vectorization, gpu-kernels, shared-incremental-compiler, ci-reliability-and-speed | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
-| 2 | nupp-language-contract, nupp-native-runtime, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune the core that every program runs on. |
-| 3 | The fourteen language, library, concurrency, graphics, tooling and test pack specs | No stage 1 or 2 work needs them. |
+| 2 | nupp-language-contract, snapshot-identity, nupp-native-runtime, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune the core that every program runs on. |
+| 3 | The fifteen language, library, concurrency, graphics, runtime, tooling and test pack specs | No stage 1 or 2 work needs them. |
 
 The rollout tasks below, device-track, device-pads-audio, author-checks and
 compiler-checks have no stage.
@@ -127,6 +129,8 @@ spec, so a spec that others wait on stays small. These are the waits
 between specs. Tasks that need a browser runtime, which no spec builds
 yet, start with a manual task instead.
 
+- `snapshot-history-branches` and `snapshot-policy-declarations` wait on
+  `snapshot-identity` so they identify objects the same way after collection.
 - `graph-background-jit` in compiled-tiers, `owned-x86-64`,
   `owned-runtime-arm64` and `graph-vectorize` need graph-stage, whose code
   has to beat the interpreter before they start.

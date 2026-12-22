@@ -118,6 +118,11 @@ Decisions this plan keeps:
   format reader. Other versions are rejected clearly.
 - **Explicit migration.** Game updates migrate explicitly. Incompatible
   execution state never silently restarts.
+- **Snapshot behavior comes from types, not from annotations.** Plain data,
+  closures and suspended tasks need no code. A resource type's restore policy
+  is declared once, apart from the type, in the package that owns it. The
+  checker refuses a capture that reaches a type with no policy. See
+  [capturability](#capturability) and [restore policies](#restore-policies).
 - **Rewind before replay.** Rewind begins with tick and checkpoint history,
   then adds replay to statement boundaries.
 - **Tecs runs only on the core.** Suspendable closures as the scripting model
@@ -207,8 +212,9 @@ history stay outside the captured heap, so a capture never contains itself.
 
 #### Transactional replacement
 
-1. Quiesce the game and its workers. Drain or reject outstanding external
-   operations by policy.
+1. Quiesce the game and its workers. Drain outstanding external operations
+   within the capture's deadline, as [pending operations](#pending-operations)
+   describes.
 2. Build the candidate without running gameplay tasks or rerunning module
    initializers for an exact checkpoint.
 3. Restore resources, run validation and hooks, and produce a preparation
@@ -220,6 +226,16 @@ history stay outside the captured heap, so a capture never contains itself.
 Preparation failure, or discarding the prepared game, disposes the candidate
 and resumes the old game. The old game stays paused while a candidate is
 prepared; branches that advance on their own use fork.
+
+Preparation must be reversible or isolated. A policy's `prepare` may read,
+allocate and reopen an existing file without creating or truncating it.
+The [effect contracts](../../../../docs/learn/language/effects.md) mark
+opaque external effects. That flag alone cannot distinguish reopening a file
+from truncating it. Require a trusted provider operation with a proven
+reversible mode. Reject unknown modes, unclassified external calls, writes,
+network requests and process creation at compile time. A host holds
+named roots of a game, never its objects, because publication invalidates
+every object of the retired game.
 
 Commit performs only prevalidated binding changes. Hooks that can fail run
 before commit. Failures in later notifications or in disposing old resources
@@ -262,9 +278,12 @@ and event definitions. Restoring only an ECS world does not reset them.
 
 #### Policies and lifecycle
 
-Nupp descriptors declare durable type and resource names, schema versions,
-transient fields, custom metadata, named sections, migrations and restore
-hooks. Provide:
+Nupp descriptors declare durable names, schema versions, custom metadata,
+named sections, migrations and restore hooks. A type's durable name is its
+module path and declared name unless a descriptor renames it. What a field
+saves follows from its type's policy, so descriptors declare no transient
+fields. A field override is an exception the `snapshot-field-override` lint
+reports. Provide:
 
 - Capture-selection and metadata callbacks.
 - Restore phases: start, resource preparation, after relocation, validation,
@@ -293,22 +312,23 @@ Operating-system resources are not captured. Each kind has a restore policy
 | Resource | Restore |
 |---|---|
 | File | Reopened by path and positioned at the recorded offset |
-| Network: listeners, connections, in-flight HTTP and TLS | Not restored; every pending or later operation fails with a precise error naming the restore |
+| Network: listeners, connections, in-flight HTTP and TLS | Not restored. A capture drains requests in flight first, as [pending operations](#pending-operations) describe; whatever remains fails with a precise error naming the restore |
 | Child process | Fails cleanly, or is spawned again where policy says it is safe |
 | Timer | Re-armed from its deadline under the restored scheduler time |
 
 On top of that, this plan requires:
 
-- A Nupp resource registration with `capture` (a serializable descriptor),
-  `prepareRestore` (reconstruct privately or stage a binding; may park in the
-  supervisor), candidate validation with automatic abort and disposal, and
-  runtime-managed publication.
+- Each resource type's [restore policy](#restore-policies): `capture` (a
+  serializable descriptor), `prepare` (reconstruct privately or stage a
+  binding; may park in the supervisor), candidate validation with automatic
+  abort and disposal, and runtime-managed publication.
 - Read-only asset files reopen through a stable asset identity, check the
   expected content, and restore position. Writable files need explicit
   verification, branching or external-storage policy; reopening never
   truncates them.
-- GPU resources rebuild from asset IDs or saved source data; derived caches
-  regenerate.
+- GPU resources rebuild from asset IDs or saved source data, as their
+  provider recorded them at creation; derived caches regenerate. A resource
+  with no source follows [values without a source](#values-without-a-source).
 - Foreign state with its own snapshot calls, such as Tecs's Rapier physics,
   registers as a resource. Anything else fails with an actionable resource
   report unless a provider supplies a strategy.
@@ -317,6 +337,212 @@ On top of that, this plan requires:
 
 External preparation must be reversible or isolated. Decline transactional
 replacement when a provider cannot meet that.
+
+#### Capturability
+
+Whether a value can be captured is a property of its type, which the checker
+infers as it infers effects. Records, tables, closures, coroutines, suspended
+tasks, `cdef` values with a known layout and `table.Array` storage are
+capturable with no code. A type that reaches outside the heap is capturable
+when a [restore policy](#restore-policies) covers it.
+
+A capture whose roots can reach a type no policy covers is a compile error at
+the field path, such as
+`world.players[*].conn: Socket has no restore policy`. The diagnostic
+names the type and the package that would own its policy. A value reached
+only through `any` or `unknown` is checked when it is captured instead, and
+the save-time report names the same path. Neither refusal copies anything
+silently.
+
+#### Restore policies
+
+A restore policy is a declaration about a type. It never appears on the type:
+the type declares no snapshot methods, interface or fields. Serialization
+already keeps codecs off types through
+[bindings](../../../../docs/learn/runtime/data/serde.md), and policies follow
+the same rule.
+
+```nupp
+-- src/io/files/restore.nupp
+local files = require("io.files")
+
+record FileState
+    path: string
+    mode: "r" | "w" | "a" | "r+"
+    offset: integer
+    identity: files.Identity
+    buffered: string
+end
+
+export policy = nupp.snapshot.policy<files.File, FileState>{
+    capture = function(f: files.File): FileState
+        return {path = files.pathof(f), mode = files.modeof(f), offset = f:seek(),
+            identity = files.identityof(f), buffered = files.pendingof(f)}
+    end,
+    prepare = function(d: FileState, ctx: nupp.snapshot.RestoreContext): files.File
+        -- reopen without truncating, check identity, seek, restore the buffer
+    end,
+    discard = function(f: files.File)
+        f:close()
+    end,
+}
+```
+
+- **Resolved statically.** The checker finds the policy for a type by its
+  identity when it checks a capture. No registry exists at run time.
+- **One policy per type, in the type's own package.** A `cdef` handle's policy
+  lives in the package that binds it. Another package cannot supply or
+  replace it, so two libraries never disagree about one type.
+- **The descriptor is ordinary data.** It is captured like any other value,
+  so a policy writes no encoding.
+- **Order follows the graph.** A resource referenced from another's descriptor
+  is prepared first and discarded last.
+- **The standard library pays once.** Files, timers, processes, sockets, GPU
+  objects and the SQLite binding ship their policies, so a user type holding
+  any of them needs nothing.
+
+Tecs world, handler and physics state map onto policies as
+[Tecs integration](#tecs-integration-and-deletion) describes.
+
+#### Values without a source
+
+A provider records each resource's origin when it creates it, in its own
+table keyed by the handle. `gpu.upload(device, asset)` records the asset
+and its hash; a buffer filled from a bytes value records that value. Restore
+rebuilds from the origin. A value whose contents have no recorded origin
+takes one of these strategies:
+
+| Strategy | When | Cost |
+| --- | --- | --- |
+| Rebuild | An asset, a file, or data the program still holds | Restore time |
+| Recompute | The contents follow from captured state | Restore time; the recipe is a captured closure |
+| Copy | Device or foreign state with no recipe | Capture pause and snapshot size |
+| Fail on use | Pretending would be wrong: sockets, streams | None; the error names the restore |
+| Refuse | Nothing above applies | A compile error, or a save-time report through `any` |
+
+The provider chooses each type's default. A program chooses otherwise for one
+value, where it creates it, without a snapshot option on the creating API:
+
+```nupp
+local particles = gpu.buffer(device, {size = n * 32, usage = {"storage"}})
+nupp.snapshot.recompute(particles, function(buf)
+    particleInit:dispatch(buf, seed)
+end)
+```
+
+`nupp.snapshot.readback(value)` and `nupp.snapshot.lose(value)` choose the
+other strategies. A storage buffer defaults to readback, which is correct and
+which the capture pause gate measures. Recompute recipes run after every
+resource is prepared, so a recipe may read other restored resources.
+Generated content takes a recipe the same way: a chunk rebuilt from its seed
+saves the seed and the player's edits.
+
+#### Foreign data
+
+- `cdef` values, arrays and `table.Array` storage have known layouts and are
+  captured as bytes.
+- Owned native allocations are copied by their layouts from the `types`
+  queries. A typed pointer field into another owned allocation is remapped
+  through the capture's identity table.
+- An untyped pointer, an integer holding an address, or an opaque handle
+  is refused unless its binding package declares a policy. The SQLite policy
+  uses `sqlite3_serialize`; Rapier uses its own snapshot calls.
+
+#### Pending operations
+
+The event loop knows every external operation in flight, because every
+completion crosses it. A capture drains them within a deadline:
+
+```nupp
+local image, report = nupp.snapshot.capture(game, {
+    drain = 2.0,
+    ontimeout = "abort",
+})
+if not image then
+    print(report)
+end
+```
+
+At the start of a drain, park new atomic sections and new external operations
+until capture succeeds or aborts. Tasks already inside `nupp.snapshot.atomic`
+may finish the section, including its remaining operations and nested calls.
+Otherwise a drain between two writes would park the second write while
+waiting for the section to return.
+
+If a section or local file operation is still running at the deadline,
+abort capture in either timeout mode and release the parked tasks.
+The network timeout choice applies only once those prerequisites hold.
+
+| Operation | During the drain | At the deadline |
+| --- | --- | --- |
+| Local file and disk operations | Always awaited | Abort capture if still pending |
+| Network requests: HTTP, uploads, DNS, message sends | Awaited | `"abort"` (the default) captures nothing and reports each pending request with where it started. `"capture"` takes the snapshot, and after restore each awaiting caller fails with "interrupted by restore" |
+| Streams: socket reads, device streams | Not awaited | Fail on next use |
+
+The runtime never resumes, retries or resends a network operation. Only
+the caller knows whether a request is safe to repeat, so it retries on the
+error if it wants to. For a request with external effects, the error means
+its outcome is unknown, and says so.
+
+`nupp.snapshot.atomic(fn)` delays a capture until `fn` returns, within the
+drain deadline, so a capture never lands between the parts of a multi-step
+write. It delays capture only and is not a lock.
+
+History captures at tick boundaries never drain. Operations in flight stay
+live outside the history. Rewinding before an operation started drops its
+completion, under the rule that a retired generation's completions never
+arrive.
+
+#### Restore modes
+
+A restore either **resumes** the captured game or **forks** a copy:
+
+- **Resume** continues the same program: rewind, quick load, crash recovery.
+  `math.Random` streams and every identity restore exactly, so replay holds.
+- **Fork** creates another program from the image: test fixtures, start-up
+  images, branches that run on. Providers of identities and secrets
+  regenerate them on fork: cryptographic random generators reseed, TLS
+  session state is dropped, and node and UUID generators draw fresh state.
+  A provider that cannot regenerate refuses the fork.
+
+Both modes report how far wall-clock time moved and which host facts changed
+since the capture: host name, environment, CPU features and configuration
+inputs. Scheduler time still restores timers. State a program derives from
+wall-clock time reads the clock again through its provider.
+
+#### Encoding and size
+
+Save size follows the reachable state that changed, not heap size. Free space
+and garbage are never visited. A durable save is small because it stores
+nothing derivable:
+
+1. **Delta against start-up.** Module initialization is deterministic and
+   restore does not rerun it, so the base of a save is the program's heap
+   after start-up, which every copy of the same build can recreate. An
+   object unchanged since start-up is referenced, not stored.
+2. **Nothing derived.** Assets are identities and hashes, GPU contents rebuild
+   from their origins, compiled code is excluded, and caches and weak
+   entries are dropped.
+3. **One schema per type.** The type table holds each durable type's name,
+   fingerprint and field layout once. An object is a type index and its field
+   values in declared order, without field names. Dynamic tables carry their
+   keys, so typed saved state is smaller.
+4. **Encoding by type.** Integers and references are variable-length, with
+   references as local IDs. Strings are deduplicated through one table.
+   Numeric arrays, `table.Array` and `cdef` arrays are contiguous columns,
+   and integer columns are delta-encoded. Booleans and small enums pack as
+   bits.
+5. **Outer compression** through `bytes.compress` in the outer framing.
+
+Every capture returns a size report by root, type and field path. `nupp
+snapshot inspect FILE` prints it, and a test can hold a save to a byte budget.
+A durable type whose fingerprint changes without a migration fails the build:
+the project records each durable type's fingerprint, and a change needs a
+`serde.Migration` from the old one.
+
+The start-up base and change tracking since start-up need stable object IDs,
+the decision [incremental representation](#incremental-representation)
+leaves open.
 
 #### Versioned durable saves
 
@@ -372,7 +598,9 @@ Full keyframes plus forward deltas:
   `auxPtr`, `auxLen`) with no spare word. The choice is a header word (8 bytes
   per object and one store per allocation) or a side table that also records a
   serial so slot reuse cannot confuse it. Decide it in the runtime contracts,
-  measured on the parser and checker workloads.
+  measured on the parser and checker workloads. Deltas, the
+  [start-up base](#encoding-and-size) and history from inputs all wait on
+  it.
 - Record new, changed and deleted objects, changed roots, scheduler state and
   changed task frames.
 - **Dirty tracking, cheapest first:**
@@ -401,6 +629,13 @@ Full keyframes plus forward deltas:
 - Immutable snapshot segments, so branches share history without sharing a
   mutable heap.
 - A full keyframe every 60 captures by default, configurable.
+- **History from inputs.** Between two keyframes a history segment may keep
+  only what the event loop recorded: inputs, clock and entropy results,
+  completions and channel deliveries. Seeking to a tick inside it replays
+  from the nearest keyframe. Inputs cost bytes per tick where deltas cost
+  kilobytes, and seeking costs replay time. A history object keeps deltas
+  near the present for scrubbing and inputs further back, within the byte
+  budget.
 - An explicit history byte budget. Evict old history and rebase retained chains
   within it. Rebasing is a load and a save over immutable bytes, so it runs off
   the game thread. A capture that cannot fit after eviction is rejected and
@@ -531,6 +766,24 @@ snapshot tests to the core as the ledger requires, then add:
   never repeats an external write and reports a divergent operation.
 - Network resources fail precisely after restore; timers re-arm from their
   deadlines.
+- A capture reaching a type without a policy fails to compile at its field
+  path, and the same capture through `any` fails at save time with the same
+  path. A user record holding files, timers and GPU buffers captures and
+  restores with no snapshot code.
+- A drain awaits a request in flight, aborts with a report naming it at the
+  deadline, and under `"capture"` fails its caller with "interrupted by
+  restore". No request is ever sent twice. A capture never lands inside
+  `nupp.snapshot.atomic`.
+- A fork reseeds cryptographic randomness and regenerates identities, and a
+  resume restores both exactly. Both report the wall-clock jump.
+- A recompute recipe, a readback buffer and a lost buffer each restore as
+  chosen. A `prepare` with an external write fails to compile.
+- A save of a world whose state is mostly unchanged since start-up stores
+  only the changed objects, and its size report attributes every byte to a
+  root, type and field path. A durable type whose fingerprint changes
+  without a migration fails the build.
+- Seeking inside an input-based history segment reaches the same state as a
+  delta segment for the same ticks.
 - Upgrade fixtures cover changed schemas, renamed fields, cycles, custom
   sections, every task migration decision, and the save-time refusal of an
   unnamed suspended task.
