@@ -614,7 +614,6 @@ for _, relative in ipairs({
     "nupp/compiler/hostpid.d.nupp",
     "nupp/compiler/nativecdecl.d.nupp",
     "nupp/compiler/nativehash.d.nupp",
-    "nupp/digest/internal/sha256.d.nupp",
     "nupp/generator.d.nupp",
     "nupp/tasks.d.nupp",
     "nupp/vm.d.nupp",

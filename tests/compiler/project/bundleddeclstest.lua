@@ -249,14 +249,33 @@ function M.retiredVmServicesHaveNoCheckedExports()
     end
 end
 
+local function carriedSources()
+    local manifest = assert(loadfile(ROOT .. "/nupp.lua"))()
+    local resources = {}
+    for _, resource in ipairs(manifest.build.targets.dist.resources) do
+        if type(resource) == "table" then
+            resources[resource.output] = resource.source
+        end
+    end
+
+    return resources
+end
+
 function M.vmSourcesAndPackagedProvidersUseTheSameModule()
     local env = envMod.new(ROOT, {config = {include = {"vm/decls", "vm/lib", "src"}}})
-    for _, name in ipairs({"nupp.cli.internal.terminalhost", "nupp.runtime.provider.nativestorage"}) do
+    local packaged = strictEnv()
+    local resources = carriedSources()
+    for _, name in ipairs({
+        "nupp.cli.internal.terminalhost",
+        "nupp.runtime.provider.nativestorage",
+        "nupp.digest.internal.sha256",
+    }) do
         local path = "/" .. name:gsub("%.", "/") .. ".nupp"
         local source = assert(envMod.findModulePath(env, name))
-        testAssert.eq(source:sub(-#path), path, name)
-        testAssert.eq(env.bundledImplementation(name), path, name)
-        local loaded = assert(env.loadBundledModule(name))
+        testAssert.eq(source:sub(-#path - 4), "/src" .. path, name)
+        testAssert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
+        testAssert.eq(packaged.bundledImplementation(name), path, name)
+        local loaded = assert(packaged.loadBundledModule(name), name)
         testAssert(loaded.declared and not loaded.declarationOnly, name)
     end
 end
@@ -280,13 +299,7 @@ function M.reIsNotACompilerProvidedModule()
 end
 
 function M.compilerCarriesEveryFeatureRuntimeSource()
-    local manifest = assert(loadfile(ROOT .. "/nupp.lua"))()
-    local resources = {}
-    for _, resource in ipairs(manifest.build.targets.dist.resources) do
-        if type(resource) == "table" then
-            resources[resource.output] = true
-        end
-    end
+    local resources = carriedSources()
     local native = require("nupp.compiler.native")
     for _, effect in ipairs(native.effectNames()) do
         local feature = native.feature(effect)
