@@ -321,6 +321,19 @@ function M.windowsChecksReachTrunkAfterAQueueRun()
     test(gate:find("name: *windows-check-key", 1, true))
 end
 
+function M.temporaryRefsPassCompilerPiecesToTrunkWithoutSavingPrivateCopies()
+    local file = assert(io.open(".github/actions/prepare/action.yml", "rb"))
+    local action = file:read("*a"):gsub("\r\n", "\n")
+    file:close()
+    local store = assert(action:match("\n    %- name: Save reusable compiler pieces\n(.-)\n    %- "))
+    test(store:find("steps.keys.outputs.mode == 'full'", 1, true))
+    test(store:find("key: pieces-v2-", 1, true))
+    local publish = assert(action:match("id: archive%-pieces\n(.-)\n    %- name: Upload the failed"))
+    test(publish:find("github.event_name == 'merge_group'", 1, true))
+    test(publish:find("uses: actions/upload-artifact@", 1, true))
+    test(publish:find("name: ${{ steps.keys.outputs.pieces-artifact }}", 1, true))
+end
+
 function M.aCoveredPushChecksForACurrentWindowsCompilerBeforeBuildingFromTheSeed()
     local workflow = compilerWorkflow()
     local ancestors = assert(workflow:match("id: trunk%-commits\n(.-)\n        env:"))

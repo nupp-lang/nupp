@@ -470,7 +470,14 @@ runs:
         path: .nupp-cache/compiler-marker
         key: ${{ steps.keys.outputs.commit-marker }}
 
-    - if: inputs.save == 'true' && steps.corecli.outputs.cache-hit != 'true' && steps.pieces.outputs.cache-hit != 'true' && hashFiles('.nupp-cache/compiler-build/pieces/*.record') != ''
+    # Only the default branch can share these pieces with later branches.
+    # Queue builds already publish them for the push above. Consumers in
+    # this run use the prepared compiler, even on an empty piece cache.
+    - name: Save reusable compiler pieces
+      if: >-
+        inputs.save == 'true' && steps.keys.outputs.mode == 'full'
+        && steps.corecli.outputs.cache-hit != 'true' && steps.pieces.outputs.cache-hit != 'true'
+        && hashFiles('.nupp-cache/compiler-build/pieces/*.record') != ''
       uses: actions/cache/save@v4
       continue-on-error: true
       with:

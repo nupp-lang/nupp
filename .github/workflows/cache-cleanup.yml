@@ -29,7 +29,9 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ${{ github.workflow }}
+  # Closing a PR and deleting its two refs can arrive together. One
+  # pending job must not replace the cleanup for a different ref.
+  group: ${{ github.workflow }}-${{ github.event_name == 'delete' && github.run_id || github.event.pull_request.number || 'sweep' }}
   cancel-in-progress: false
 
 jobs:
@@ -48,7 +50,17 @@ jobs:
           DELETED_TYPE: ${{ github.event.ref_type }}
         run: |
           set -euo pipefail
-          gh api --paginate "repos/$REPO/actions/caches?per_page=100" \
+          # Scope pagination to the closed ref. A different cleanup can
+          # delete entries while this one is reading the next page.
+          filters=()
+          case "$EVENT" in
+            pull_request) filters=(-f "ref=refs/pull/$PULL/merge") ;;
+            delete)
+              [ "$DELETED_TYPE" = branch ] || exit 0
+              filters=(-f "ref=refs/heads/$DELETED")
+              ;;
+          esac
+          gh api --method GET --paginate "repos/$REPO/actions/caches?per_page=100" "${filters[@]}" \
             --jq '.actions_caches[] | [.id, .ref, .key, .last_accessed_at, .size_in_bytes] | @tsv' \
             > caches.tsv
           : > doomed.tsv
@@ -63,7 +75,7 @@ jobs:
               doom_ref "refs/pull/$PULL/merge"
               ;;
             delete)
-              [ "$DELETED_TYPE" = branch ] && doom_ref "refs/heads/$DELETED"
+              doom_ref "refs/heads/$DELETED"
               ;;
             *)
               # Refs that no longer lead anywhere: branches that are gone and
