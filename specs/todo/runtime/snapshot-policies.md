@@ -50,7 +50,7 @@ This spec builds them on the snapshot coverage the
 [native runtime plan](nupp-native-runtime/nupp-native-runtime.md#tasks)
 extends in `graph-snapshots` and `event-loop-restore`. Bounded history and
 rewind stay in that plan's `snapshot-history`. Both plans depend on
-[stable snapshot identity](snapshot-identity.md#design).
+[stable snapshot identity](../../done/runtime/snapshot-identity.md#design).
 
 Each policy, report and diagnostic lands with the generated reference and
 the [library inventory](../../design/standard-library/nupp-library-inventory.md)
