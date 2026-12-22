@@ -227,6 +227,9 @@ local function verify(pos: float32, neg: float32, nan: float32): nil
     local narrow = {min = math.f32.min, max = math.f32.max}
     assert(1 / math.min(pos, neg) > 0 and 1 / scalar.min(pos, neg) > 0)
     assert(1 / math.max(neg, pos) < 0 and 1 / scalar.max(neg, pos) < 0)
+    -- A tie keeps the first operand, including its numeric type.
+    assert(math.type(math.min(0, neg)) == "integer" and math.type(scalar.min(neg, 0)) == "float")
+    assert(math.type(math.max(0, neg)) == "integer" and math.type(scalar.max(neg, 0)) == "float")
     assert(1 / math.f32.min(pos, neg) < 0 and 1 / narrow.min(pos, neg) < 0)
     assert(1 / math.f32.max(neg, pos) > 0 and 1 / narrow.max(neg, pos) > 0)
     assert(math.min(1, nan) == 1 and scalar.min(1, nan) == 1)
