@@ -612,8 +612,13 @@ do
     local replacement = game:prepareRestore(checkpoint)
     local current, retirement = game:replace(replacement)
     assert(current ~= original and retirement == nil)
+    -- The host holds the game by its handle and a generation, never by an object
+    -- inside it, so publishing the restore leaves the retired generation unusable.
     assert(not pcall(function(): nil
         game:poll(original)
+    end))
+    assert(not pcall(function(): nil
+        game:step(original, 0)
     end))
     assert(finish(function(): (string?, string?)
         game:step(current, 0)

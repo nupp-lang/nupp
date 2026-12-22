@@ -421,4 +421,106 @@ end
     end)
 end
 
+local function prepareWith(body, helpers)
+    return (
+        [[
+module game.log
+
+local snapshot = require("nupp.snapshot")
+
+export record Log
+    path: string
+    offset: integer
+end
+
+local record LogState
+    path: string
+    offset: integer
+    mode: string
+end
+%s
+export const log = snapshot.policy<Log, LogState>({
+    capture = function(value: Log): LogState
+        return LogState(path = value.path, offset = value.offset, mode = "r+")
+    end,
+    prepare = function(state: LogState, _: snapshot.RestoreContext): Log
+%s
+        return Log(path = state.path, offset = state.offset)
+    end,
+})
+]]
+    ):format(helpers or "", body)
+end
+
+local function prepareDiags(body, helpers)
+    local found
+    project({["game/log.nupp"] = prepareWith(body, helpers)}, function(dir)
+        local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
+        found = diags
+    end)
+
+    return found
+end
+
+function M.preparationMayReopenReadAndAllocate()
+    local found = prepareDiags(
+        [[
+        local file = assert(io.open(state.path, "r+"))
+        file:seek("set", state.offset)
+        local text = file:read("a") or ""
+        local lines = {}
+        for line in text:gmatch("[^\n]+") do
+            lines[#lines + 1] = line:upper()
+        end
+        file:close()
+        local again = assert(io.open(state.path))
+        again:close()
+        assert(#lines >= 0, tostring(math.max(1, #lines)))]]
+    )
+    testAssert.eq(#found, 0, "a reopen without truncation, reads and allocation are reversible")
+end
+
+function M.preparationMayNotWriteRequestOrSpawn()
+    local found = prepareDiags(
+        [[
+        local file = assert(io.open(state.path, "w"))
+        file:write("restored")
+        file:close()
+        local pipe = io.popen("echo restored")
+        os.execute("curl https://example.invalid")]]
+    )
+    local messages = {}
+    for index, diag in ipairs(found) do
+        messages[index] = diag.msg
+    end
+    local text = table.concat(messages, "\n")
+    testAssert.eq(#found, 4, text)
+    assert(text:find("preparing Log opens a file in a truncating mode", 1, true), text)
+    assert(text:find("preparing Log writes a file", 1, true), text)
+    assert(text:find("preparing Log spawns a process", 1, true), text)
+end
+
+function M.preparationMayNotOpenInAModeNothingProvesOrMakeUnknownCalls()
+    local found = prepareDiags(
+        [[
+        local file = assert(io.open(state.path, state.mode))
+        file:close()
+        notify(state.path)]],
+        [[
+
+local function notify(path: string): nil
+    os.execute("notify " .. path)
+end
+]]
+    )
+    local messages = {}
+    for index, diag in ipairs(found) do
+        messages[index] = diag.msg
+    end
+    local text = table.concat(messages, "\n")
+    testAssert.eq(#found, 2, text)
+    assert(text:find("opens a file in a mode nothing proves", 1, true), text)
+    assert(text:find("preparing Log makes a call", 1, true), text)
+end
+
 return M

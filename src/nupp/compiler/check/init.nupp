@@ -3620,7 +3620,7 @@ function checkMod.check(
     finalizeCallGuarantees(c, effectQueries, constantCallables)
     finalizeBoundary(c)
     c.privateExport.sweep()
-    c.snapshotPolicy.sweep()
+    c.snapshotPolicy.sweep(effectQueries)
     c.snapshotCapture.sweep(result.root)
     c.nativeOnly.sweep(result.root)
     inlinepath.sweep(c)

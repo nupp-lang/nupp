@@ -20,6 +20,7 @@ module nupp.compiler.check.snapshotpolicy
 local T = require("nupp.compiler.types")
 local members = require("nupp.compiler.types.members")
 local state = require("nupp.compiler.check.state")
+local snapshotprepare = require("nupp.compiler.check.snapshotprepare")
 
 --- The API identity of the declaring call.
 export const IDENTITY = "nupp.snapshot.policy"
@@ -46,7 +47,7 @@ export type Ops = {
     exported: function(nameTok: any, expr: any),
     resolve: function(target: T.Type): Policy?,
     packageOf: function(moduleName: string): string,
-    sweep: function()
+    sweep: function(queries: any)
 }
 
 local function origin(t: T.Type): T.Type
@@ -98,6 +99,7 @@ export function install(c: state.Checker): Ops
     local calls: {any} = {}
     local declared: {[string]: Policy} = {}
     local tokens: {[string]: any} = {}
+    local declaringCalls: {[string]: any} = {}
     local order: {Policy} = {}
     local resolved: {[string]: Policy | false} = {}
 
@@ -330,11 +332,12 @@ export function install(c: state.Checker): Ops
             name = nameTok.text,
         }
         tokens[key] = nameTok
+        declaringCalls[key] = node
 
         return key
     end
 
-    function ops.sweep()
+    function ops.sweep(queries: any)
         local keys: {string} = {}
         for _, node in ipairs(calls) do
             local nameTok = node.snapshotPolicyExport
@@ -364,6 +367,12 @@ export function install(c: state.Checker): Ops
                         help = "a resource is prepared after the resources its descriptor holds, so two cannot hold each other"
                     }
                 )
+            end
+        end
+        for _, key in ipairs(keys) do
+            local policy = declared[key]
+            if policy then
+                snapshotprepare.check(c, queries, declaringCalls[key], policy.label)
             end
         end
         c.result.restorePolicies = order

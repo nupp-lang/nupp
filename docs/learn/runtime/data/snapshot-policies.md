@@ -83,6 +83,51 @@ prepared first and discarded last. The checker orders the policies a module
 declares and the ones their descriptors reach. Two descriptors that reach each
 other have no order, which is `NUPP2834`.
 
+## Preparation
+
+A restore prepares every resource before it publishes anything, and abandons
+the candidate when any step fails. Abandoning is only safe if preparation left
+nothing behind, so `prepare` may reopen a file without truncating it, read and
+allocate, and nothing else. A file write, a request, a spawned process, an open
+in a truncating mode or one nothing proves, and a call whose external effects
+nothing proves are `NUPP2836`:
+
+```nupp
+module game.journal
+
+local snapshot = require("nupp.snapshot")
+
+export record Journal
+    path: string
+    offset: integer
+end
+
+export record JournalState
+    path: string
+    offset: integer
+end
+
+export const policy = snapshot.policy<Journal, JournalState>({
+    capture = function(value: Journal): JournalState
+        return JournalState(path = value.path, offset = value.offset)
+    end,
+    prepare = function(state: JournalState, _: snapshot.RestoreContext): Journal
+        -- "r+" reopens without truncating; "w" here would be refused.
+        local file = assert(io.open(state.path, "r+"))
+        file:seek("set", state.offset)
+        file:close()
+        return Journal(path = state.path, offset = state.offset)
+    end,
+})
+```
+
+A call to a function the checker analyzed is admitted when its effect summary
+has no external effect. Writes belong after the restore is published.
+
+A host that supervises a game never holds an object inside it. It holds the
+game's handle and the generation it is routing to, and publishing a restore
+retires the previous generation: stepping or polling it fails.
+
 ## Related
 
 - [Serialization](serde.md) keeps codecs off types through bindings, and

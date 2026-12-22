@@ -1,0 +1,247 @@
+--[[
+What a restore policy's `prepare` may do.
+
+A restore prepares every resource before it publishes anything, and abandons the
+candidate when any step fails. Preparation is only safe to abandon if it changed
+nothing outside the process, so `prepare` is held to effects a discarded candidate
+leaves no trace of: reopening without truncating, reading, and allocating. A write
+to a file, a request, a spawned process, and a call whose external effects nothing
+proves are refused where `prepare` makes them.
+
+The judgment is about calls. A call the checker resolved to a body it analyzed is
+admitted when that body's effect summary has no external effect; a library call
+is admitted when it is one this module knows reads or allocates; anything else is
+unknown and refused.
+See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md#preparation).
+]]
+module nupp.compiler.check.snapshotprepare
+
+local apiidentity = require("nupp.compiler.apiidentity")
+local cst = require("nupp.compiler.syntax.cst")
+local state = require("nupp.compiler.check.state")
+
+--- Library calls that read, allocate or compute and leave nothing outside.
+const QUIET_CALLS: {
+    [string]: boolean
+} = {
+    assert = true,
+    error = true,
+    getmetatable = true,
+    ipairs = true,
+    next = true,
+    pairs = true,
+    pcall = true,
+    print = true,
+    rawequal = true,
+    rawget = true,
+    rawlen = true,
+    rawset = true,
+    select = true,
+    setmetatable = true,
+    tonumber = true,
+    tostring = true,
+    type = true,
+    xpcall = true,
+    ["io.lines"] = true,
+    ["io.read"] = true,
+    ["io.type"] = true,
+    ["os.clock"] = true,
+    ["os.date"] = true,
+    ["os.getenv"] = true,
+    ["os.time"] = true,
+}
+
+--- Library namespaces whose every call computes.
+const QUIET_NAMESPACES: {[string]: boolean} = {bit = true, math = true, string = true, table = true, utf8 = true,}
+
+--- Library calls a discarded candidate cannot take back, and what each does.
+const LASTING_CALLS: {
+    [string]: string
+} = {
+    ["io.output"] = "redirects output",
+    ["io.popen"] = "spawns a process",
+    ["io.write"] = "writes a file",
+    ["os.execute"] = "spawns a process",
+    ["os.exit"] = "ends the process",
+    ["os.remove"] = "removes a file",
+    ["os.rename"] = "renames a file",
+}
+
+--- Library namespaces whose calls reach another machine or process.
+const LASTING_NAMESPACES: {
+    [string]: string
+} = {
+    ["io.http"] = "sends a request",
+    ["io.net"] = "sends a request",
+    ["io.process"] = "spawns a process",
+    ["nupp.io.http"] = "sends a request",
+}
+
+--- Methods that read, seek or compute on what they are called on.
+const QUIET_METHODS: {
+    [string]: boolean
+} = {
+    byte = true,
+    close = true,
+    find = true,
+    format = true,
+    gmatch = true,
+    gsub = true,
+    len = true,
+    lines = true,
+    lower = true,
+    match = true,
+    read = true,
+    rep = true,
+    reverse = true,
+    seek = true,
+    sub = true,
+    upper = true,
+}
+
+--- Methods that change something outside the process, and what each does.
+const LASTING_METHODS: {
+    [string]: string
+} = {
+    flush = "writes a file",
+    send = "sends a request",
+    setvbuf = "changes a file's buffering",
+    spawn = "spawns a process",
+    truncate = "truncates a file",
+    write = "writes a file",
+}
+
+--- How a literal open mode leaves the file: nil when it cannot truncate it.
+local function truncating(mode: any): string?
+    if not mode then
+        return nil
+    end
+    if mode.kind ~= "string" or not mode.token then
+        return "opens a file in a mode nothing proves"
+    end
+    local chunk = loadstring("return " .. mode.token.text)
+    local ok, text = false, nil
+    if chunk then
+        ok, text = pcall(chunk)
+    end
+    if not ok or type(text) ~= "string" then
+        return "opens a file in a mode nothing proves"
+    elseif (text as string):find("w", 1, true) then
+        return "opens a file in a truncating mode"
+    end
+
+    return nil
+end
+
+--- What lasting effect one call has, or nil when it has none.
+local function lastingEffect(c: state.Checker, queries: any, node: any): string?
+    local summaryRecord = queries and queries.callee and queries.callee(node) or nil
+    local summary = summaryRecord and summaryRecord.summary or nil
+    if summary then
+        if summary.top then
+            return "makes a call whose effects nothing proves"
+        elseif summary.external then
+            return "makes a call with external effects"
+        end
+        return nil
+    end
+    if node.kind == "methodCall" then
+        local name = node.name and node.name.text or ""
+        if LASTING_METHODS[name] then
+            return LASTING_METHODS[name]
+        elseif QUIET_METHODS[name] then
+            return nil
+        end
+        return ("calls %s, whose effects nothing proves"):format(name)
+    end
+    if node.construction or node.recordConstruct or node.structConstruct then
+        -- Building a record allocates and runs its constructor, which was judged
+        -- where it was declared.
+        return nil
+    end
+    local callee = node.obj
+    local identity = apiidentity.expression(c, callee)
+    if not identity then
+        return "makes a call whose effects nothing proves"
+    end
+    if identity == "io.open" then
+        local args = node.args and node.args.exprs or {}
+        return truncating(args[2])
+    end
+    if LASTING_CALLS[identity] then
+        return LASTING_CALLS[identity]
+    elseif QUIET_CALLS[identity] then
+        return nil
+    end
+    local namespace = identity:match("^(.*)%.[^.]+$")
+    while namespace do
+        if LASTING_NAMESPACES[namespace] then
+            return LASTING_NAMESPACES[namespace]
+        elseif QUIET_NAMESPACES[namespace] then
+            return nil
+        end
+        namespace = namespace:match("^(.*)%.[^.]+$")
+    end
+
+    return ("calls %s, whose effects nothing proves"):format(identity)
+end
+
+--- The `prepare` function a policy's table names, when the checker can see it.
+local function prepareBody(call: any): any
+    local argument = call.args and call.args.exprs and call.args.exprs[1] or nil
+    if not argument or argument.kind ~= "tableExpr" then
+        return nil
+    end
+    for _, field in ipairs(argument.fields or {}) do
+        if field.kind == "fieldNamed" and field.name and field.name.text == "prepare" then
+            local value = field.value
+            if value and value.kind == "funcExpr" then
+                return value.body
+            elseif value and value.kind == "shortfn" then
+                return value
+            end
+            return nil
+        end
+    end
+
+    return nil
+end
+
+--- Refuses each call in the policy's `prepare` that a discarded candidate could not
+--- take back.
+---
+--- @param c the run's state
+--- @param queries the run's effect queries
+--- @param call the `nupp.snapshot.policy` call
+--- @param label the covered type, as diagnostics print it
+export function check(c: state.Checker, queries: any, call: any, label: string): nil
+    local body = prepareBody(call)
+    if not body then
+        return
+    end
+
+    local function visit(node: any)
+        if not node or cst.isToken(node) then
+            return
+        end
+        if node.kind == "call" or node.kind == "methodCall" then
+            local effect = lastingEffect(c, queries, node)
+            if effect then
+                c.diag(
+                    "NUPP2836",
+                    node,
+                    ("preparing %s %s, which an abandoned restore cannot undo"):format(label, effect),
+                    nil,
+                    {
+                        help = "prepare may reopen without truncating, read and allocate; do the rest once the restore is published"
+                    }
+                )
+            end
+        end
+        for _, child in ipairs(node) do
+            visit(child)
+        end
+    end
+
+    visit(body)
+end

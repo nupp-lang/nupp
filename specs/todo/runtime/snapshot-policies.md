@@ -107,7 +107,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `snapshot-policy-model` Check captures against restore policies (**PHASE**)
+- [x] `snapshot-policy-model` Check captures against restore policies (**PHASE**)
   - [x] `snapshot-policy-declarations` Resolve restore policies apart from their types
     - Depends on spec: `snapshot-identity`
     - Door: one-way: providers write `nupp.snapshot.policy` with a public `nupp.snapshot.RestoreContext`.
@@ -115,7 +115,7 @@ graph TD
   - [x] `snapshot-capturability` Refuse captures no policy covers
     - Door: one-way: uncovered captures stop compiling and the checker adds the `snapshot-field-override` lint.
     - A capture reaching an uncovered type reports its field path, type and owning package. The same capture through `any` fails at save time with the same path. The `snapshot-field-override` lint reports a field-level override. Plain records, closures, coroutines and known-layout `cdef` values need no code.
-  - [ ] `snapshot-prepare-effects` Hold preparation to reversible effects
+  - [x] `snapshot-prepare-effects` Hold preparation to reversible effects
     - A policy whose `prepare` writes a file, sends a request or spawns a process fails its effect contract. A proven non-truncating reopen, reading and allocating pass. Opens in truncating or unknown modes and calls with unknown external effects fail. A host refers to a game by named roots, and a test shows a retired game's objects are unusable after publication.
 - [ ] `snapshot-deltas` Capture each frame as a delta (**PHASE**)
   - [ ] `snapshot-full-baseline` Measure full captures at 60 Hz
