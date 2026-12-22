@@ -263,20 +263,37 @@ end
 
 function M.vmSourcesAndPackagedProvidersUseTheSameModule()
     local env = envMod.new(ROOT, {config = {include = {"vm/decls", "vm/lib", "src"}}})
-    local packaged = strictEnv()
+    local packaged = envMod.new("/private/tmp/nupp-vm-provider-consumer", {cache = false, typeRoots = {}})
     local resources = carriedSources()
     for _, name in ipairs({
         "nupp.cli.internal.terminalhost",
         "nupp.runtime.provider.nativestorage",
         "nupp.digest.internal.sha256",
+        "nupp.vm.cryptobinding",
+        "nupp.vm.storagebinding",
+        "nupp.vm.systembinding",
     }) do
         local path = "/" .. name:gsub("%.", "/") .. ".nupp"
         local source = assert(envMod.findModulePath(env, name))
-        testAssert.eq(source:sub(-#path - 4), "/src" .. path, name)
+        local origin = "/src" .. path
+        testAssert.eq(source:sub(-#origin), origin, name)
         testAssert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
         testAssert.eq(packaged.bundledImplementation(name), path, name)
         local loaded = assert(packaged.loadBundledModule(name), name)
         testAssert(loaded.declared and not loaded.declarationOnly, name)
+    end
+end
+
+function M.vmAdaptersExportTheirDeclaredProviderTypes()
+    local env = envMod.new("/private/tmp/nupp-vm-adapter-consumer", {cache = false, typeRoots = {}})
+    local contracts = assert(env.resolveModuleExports(env, "nupp.runtime.contracts"))
+    for name, contract in pairs({
+        ["nupp.vm.cryptobinding"] = "EntropyProvider",
+        ["nupp.vm.storagebinding"] = "CstorageProvider",
+        ["nupp.vm.systembinding"] = "SystemProvider",
+    }) do
+        local actual = assert(env.resolveModule(env, name), name)
+        testAssert.eq(actual, assert(contracts.types[contract]), name)
     end
 end
 
