@@ -259,6 +259,19 @@ function M.branchRunsLeaveTheFullMatrixToTheQueue()
     end
 end
 
+function M.theSeedPieceCacheCannotReplaceFixpointVerification()
+    local job = assert(compilerWorkflow():match("\n  fixpoint:\n(.-)\n  [^ ]"))
+    local restore = assert(job:match("id: seed%-pieces\n(.-)\n      %- name:"))
+    local key = assert(restore:match("\n          key: (.-)\n          restore%-keys:"))
+    test(key:find("steps.seed.outputs.digest", 1, true))
+    test(key:find("steps.fixpoint-inputs.outputs.key || github.sha", 1, true))
+    local stage = assert(job:match("id: seed%-stage\n(.-)\n        continue%-on%-error:"))
+    test(stage:find("steps.seed-pieces-mode.outputs.mode == 'keep'", 1, true))
+    test(stage:find("steps.seed-pieces.outputs.cache-hit != 'true'", 1, true))
+    local verify = assert(job:match("Verify the self%-hosting fixpoint\n        if: ([^\n]+)"))
+    test.eq(verify, "steps.check-fixpoint-receipt.outputs.hit != 'true'")
+end
+
 function M.fastChecksKeyTheCacheByTheSelectedCompiler()
     local job = assert(compilerWorkflow():match("\n  fast%-checks:\n(.-)\n  [^ ]"))
     local restore = assert(job:match("Restore the content%-validated compiler cache(.-)\n      %- name:"))
@@ -920,8 +933,28 @@ function M.theCoverageMapAgreesWithTheWorkflow()
     test(jobs > 0, "the workflow should define at least one job")
 end
 
--- A merge queue entry runs only what its own paths select when they are all
--- documentation or specs; anything else, or nothing, keeps the whole diff.
+function M.theLocalValidatorCanRunItsOwnChecksBehindAnotherQueueEntry()
+    local ci = classifier()
+    local driver = "scripts/validate-local"
+    local fixture = ".github/scripts/test-validate-local.mjs"
+    test(ci.queueEntryOnly({driver, fixture}))
+    test(ci.queueEntryOnly({fixture}))
+    test(ci.queueEntryOnly({"specs/todo/ci.md"}))
+    test(not ci.queueEntryOnly({}))
+    for _, other in ipairs({
+        "scripts/validate-local-backup",
+        "scripts/local-bootstrap-fixpoint",
+        ".github/workflows/compiler.yml",
+        "src/nupp/compiler/check.nupp",
+        "docs/index.md",
+    }) do
+        test(not ci.queueEntryOnly({driver, other}), other)
+    end
+    local workflow = compilerWorkflow()
+    local _, uses = workflow:gsub('%.queueEntryFile%("own%-paths%.txt"%)', "")
+    test.eq(uses, 2, "merge group and push agree on entry coverage")
+end
+
 function M.onlyDocumentationAndSpecsAreDocsOnly()
     local classifier = dofile(".github/scripts/classify-changes.lua")
     test.eq(classifier.docsOnly({"specs/todo/testing/ci-reliability-and-speed.md", "docs/guide.md"}), true)
