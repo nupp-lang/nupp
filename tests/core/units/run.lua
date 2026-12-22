@@ -325,6 +325,19 @@ local UNITS = {
         end
     },
     {
+        name = "identityunits",
+        modules = {"identityunits", "unitentry"},
+        entries = {
+            {"identityunits", "reuse", 0},
+            {"identityunits", "remapped", 1},
+            {"identityunits", "workers", 0},
+            {"identityunits", "rollover", 0}
+        },
+        cases = function()
+            return {{"reuse", {}, 1}, {"remapped", {16}, 1}, {"workers", {}, 709}, {"rollover", {}, 10}}
+        end
+    },
+    {
         name = "heapunits",
         modules = {"heapunits", "unitentry"},
         entries = {
