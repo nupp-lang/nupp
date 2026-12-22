@@ -31,10 +31,6 @@ end
 -- Every module the compiler ships a declaration for.
 local BUNDLED = {
     "ffi",
-    "jit.util",
-    "jit.profile",
-    "jit.zone",
-    "jit.vmdef",
     "nupp.mem.span",
     "nupp.array",
     "nupp.array.internal.api",
@@ -659,10 +655,15 @@ function M.everyBundledDeclarationResolvesUnderStrict()
             ", "
         )
     )
-    local util = assert(env.resolveModule(env, "jit.util"))
-    testAssert.eq(util.byname.traceir.rets[1].hasNil, true, "an absent trace has no IR mode")
-    testAssert.eq(util.byname.tracek.rets[2].hasNil, true, "an absent IR constant has no type")
-    testAssert.eq(util.byname.ircalladdr.rets[1].hasNil, true, "an absent IR call has no address")
+end
+
+function M.hostJitControlsAreNotPartOfThePrelude()
+    testAssert.eq(diagsUnderPrelude("print(jit)"), "NUPP2105:1")
+    local env = strictEnv()
+    for _, name in ipairs({"jit", "jit.opt", "jit.util", "jit.profile", "jit.zone", "jit.vmdef"}) do
+        testAssert(not env.bundled[name], name)
+        testAssert.eq(env.resolveModuleExports(env, name), nil, name)
+    end
 end
 
 function M.stringBufferKeepsItsMembersUnderStrict()

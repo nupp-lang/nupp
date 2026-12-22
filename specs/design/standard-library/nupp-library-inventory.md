@@ -592,6 +592,19 @@ Use `collectgarbage("count")` for allocated kilobytes, a checked `cdef`
 binding for a native symbol and explicit iteration for a sparse table's
 largest positive numeric key.
 
+The native runtime has no LuaJIT control table. The checked prelude and
+bundled modules no longer advertise `jit` or its children. For source
+locations and stack traces, use `debug.getinfo` and `debug.traceback`.
+Use `debug.bench` to measure a Nupp workload. Trace controls have no
+Nupp equivalent.
+
+The [span trace](../../../bench/span-range-lowering/trace.lua) and
+[traversal benchmark](../../../bench/serde-spike/traversal/benchmark.lua)
+inspect LuaJIT itself and still run under that host. Compiler tools that
+identify a legacy host, select library paths, key test builds or limit
+template execution probe the host privately. The toolchain still installs
+LuaJIT's own modules for external scripts.
+
 ### Math operations
 
 At `abcc55b29` the checker accepted `math.cosh`, `deg`, `frexp`, `ldexp`, `modf`,
