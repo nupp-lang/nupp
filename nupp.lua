@@ -560,6 +560,8 @@ for _, resource in ipairs({
     "src/nupp/io/uri/provider.nupp",
     "src/nupp/runtime/browser/init.nupp",
     "src/nupp/compiler/init.nupp",
+    "src/nupp/compiler/hostpid.nupp",
+    "src/nupp/compiler/nativehash.nupp",
     "src/nupp/compiler/runtime/extensions.nupp",
     "src/nupp/compiler/runtime/math.nupp",
     "src/nupp/compiler/runtime/reflect.nupp",
@@ -614,9 +616,7 @@ end
 -- What the VM supplies natively, declared beside its crate: a compiler with no
 -- checkout behind it types `nupp.vm.*` from these copies.
 for _, relative in ipairs({
-    "nupp/compiler/hostpid.d.nupp",
     "nupp/compiler/nativecdecl.d.nupp",
-    "nupp/compiler/nativehash.d.nupp",
     "nupp/generator.d.nupp",
     "nupp/tasks.d.nupp",
     "nupp/vm.d.nupp",

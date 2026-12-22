@@ -267,6 +267,8 @@ function M.vmSourcesAndPackagedProvidersUseTheSameModule()
     local resources = carriedSources()
     for _, name in ipairs({
         "nupp.cli.internal.terminalhost",
+        "nupp.compiler.hostpid",
+        "nupp.compiler.nativehash",
         "nupp.runtime.provider.nativestorage",
         "nupp.digest.internal.sha256",
         "nupp.vm.cryptobinding",
@@ -279,6 +281,7 @@ function M.vmSourcesAndPackagedProvidersUseTheSameModule()
         testAssert.eq(source:sub(-#origin), origin, name)
         testAssert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
         testAssert.eq(packaged.bundledImplementation(name), path, name)
+        testAssert.eq(packaged.bundledInternal(name), true, name)
         local loaded = assert(packaged.loadBundledModule(name), name)
         testAssert(loaded.declared and not loaded.declarationOnly, name)
     end

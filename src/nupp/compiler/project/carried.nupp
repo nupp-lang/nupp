@@ -351,6 +351,8 @@ export const implementations: {
     ["nupp.foreign"] = "/nupp/foreign.nupp",
     ["nupp.suspension"] = "/nupp/suspension/init.nupp",
     ["nupp.suspension.host"] = "/nupp/suspension/host.nupp",
+    ["nupp.compiler.hostpid"] = "/nupp/compiler/hostpid.nupp",
+    ["nupp.compiler.nativehash"] = "/nupp/compiler/nativehash.nupp",
     ["nupp.compiler.runtime.math"] = "/nupp/compiler/runtime/math.nupp",
     ["nupp.compiler.runtime.reflect"] = "/nupp/compiler/runtime/reflect.nupp",
     ["nupp.compiler.runtime.typewitness"] = "/nupp/compiler/runtime/typewitness.nupp",
