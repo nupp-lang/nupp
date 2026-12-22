@@ -721,3 +721,35 @@ if [ "$1" = fixpoint ]; then exit 2; fi`);
         assert.ok(read('.git/calls').trim().split('\n').at(-1).startsWith(FAIL + ' '));
     }
 });
+
+test('the extension manifest and checker run the Node check before dispatch', t => {
+    const {write, read, run, commit, file} = host(t);
+    for (const path of ['scripts/test-changed', 'scripts/test-selection.lua']) {
+        write(path, readFileSync(join(scripts, '../..', path)));
+    }
+    const check = 'editors/vscode/scripts/check-extension.js';
+    const manifest = 'editors/vscode/package.json';
+    write(check, "require('node:fs').appendFileSync('.git/extension-checked', 'x');\n");
+    write(manifest, '{}\n');
+    const base = commit();
+    write(manifest, '{"name":"nupp"}\n');
+    const head = commit();
+    const selection = JSON.parse(run(validator, ['--plan', base, head]).stdout);
+    assert.equal(selection.linux.length, 0);
+    assert.equal(selection.windows.length, 0);
+    assert.ok(selection.jobs.surfaces.includes('vscode-manifest'));
+    run(validator, [base, head]);
+    run('sh', ['scripts/test-changed', base]);
+    assert.equal(read('.git/extension-checked'), 'xx');
+    assert.match(run('sh', ['scripts/test-changed', base, '--list-suites']).stdout, /check-extension\.js/);
+    assert.equal(read('.git/extension-checked'), 'xx');
+    assert.equal(existsSync(file('.git/calls')), false);
+
+    write(check, 'process.exit(41);\n');
+    const broken = commit();
+    run(validator, [head, broken], 41);
+    run('sh', ['scripts/test-changed', head], 41);
+    const mixed = commit('src/nupp/compiler/check/callexpr.nupp');
+    assert.ok(JSON.parse(run(validator, ['--plan', head, mixed]).stdout).jobs.fixpoint);
+    run(validator, [head, mixed], 41);
+});

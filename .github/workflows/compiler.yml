@@ -497,6 +497,12 @@ jobs:
           node --test .github/scripts/test-restore-pr-compiler.mjs
           bash .github/scripts/test-restore-queue-artifact.sh
 
+      - name: Check the VS Code manifest
+        if: >-
+          contains(steps.classify.outputs.selection, '"vscode-manifest"')
+          || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: node editors/vscode/scripts/check-extension.js
+
       - name: Check the local validation driver
         if: >-
           contains(steps.classify.outputs.selection, '"local-validation"')

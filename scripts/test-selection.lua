@@ -92,15 +92,17 @@ function M.select(paths, suites)
     end
     local selection = classifier.classify(paths)
     local surfaces = selection.surfaces
-    if surfaces["local-validation"] then
+    if surfaces["local-validation"] or surfaces["vscode-manifest"] then
         local rest = {}
         for _, path in ipairs(paths) do
-            if not classifier.surfacesOf(path)["local-validation"] then
+            local own = classifier.surfacesOf(path)
+            if not own["local-validation"] and not own["vscode-manifest"] then
                 rest[#rest + 1] = path
             end
         end
         local result = M.select(rest, suites)
-        result.validator = true
+        result.validator = surfaces["local-validation"]
+        result.extension = surfaces["vscode-manifest"]
 
         return result
     end
@@ -168,6 +170,9 @@ if arg and arg[0] and arg[0]:match("test%-selection%.lua$") then
     local result = M.select(paths)
     if result.validator then
         print("local-validation")
+    end
+    if result.extension then
+        print("vscode-manifest")
     end
     if result.all then
         print("all")
