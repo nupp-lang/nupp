@@ -1142,6 +1142,52 @@ print("done")
     assert(out == "done\n", "project checking loads code generation:\n" .. out)
 end
 
+function M.textAndJsonResolveByteOffsetsInEachSource()
+    local report = require("nupp.tools.cli.report")
+    local diagnostics = require("nupp.compiler.diagnostics")
+    local dir = scratchdir.holding({["first.nupp"] = "one\r\nπ = x\r\n", ["other.nupp"] = "a\n\tdef"})
+    local first, other = dir .. "/first.nupp", dir .. "/other.nupp"
+    local note = {
+        filename = first,
+        offset = 11,
+        length = 1,
+        code = "NUPP2107",
+        lint = "exhaustiveness",
+        msg = "missing branch",
+        severity = "note",
+        related = {{filename = other, offset = 4, length = 3, message = "defined here"}}
+    }
+    local text, failed
+    terminal.withcolormode("never", function()
+        text, failed = diagnostics.render({note}, terminal.style(io.stderr))
+    end)
+    local jsonNote = report.diagnosticValues({note})[1]
+    scratchdir.remove(dir)
+    assert(not failed and jsonNote.severity == "note")
+    assert(jsonNote.range.start.line == 2 and jsonNote.range.start.column == 6)
+    local related = jsonNote.related[1].range.start
+    assert(related.line == 2 and related.column == 2)
+    local expected = first
+        .. ":2:6: note: NUPP2107 exhaustiveness: missing branch\n"
+        .. " 2 | π = x\n   |      ^\n"
+        .. other
+        .. ":2:2: note: defined here\n 2 | \tdef\n   | \t^~~\n"
+    assert(text == expected, text)
+    assert(note.line == nil and note.related[1].line == nil)
+end
+
+function M.rangelessDiagnosticsKeepTheErrorWithoutInventingALocation()
+    local report = require("nupp.tools.cli.report")
+    local diagnostics = require("nupp.compiler.diagnostics")
+    local errors = {{offset = 0, msg = "no input"}}
+    local text, failed
+    terminal.withcolormode("never", function()
+        text, failed = diagnostics.render(errors, terminal.style(io.stderr))
+    end)
+    assert(failed and text == "?:0:0: error: no input\n", text)
+    assert(report.diagnosticValues(errors)[1].range == nil)
+end
+
 -- `--json` positions come from an index of where each line starts; a diagnostic
 -- on the last line of a file, and one on the first, both have to land where the
 -- text form would put them.
