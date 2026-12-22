@@ -187,7 +187,7 @@ function M.numericConsumersKeepIntegerIndicesAndCounts()
 local bytes = require("bytes")
 local json = require("serde.json")
 local codec = require("serde.codec")
-local generator = math.Xoshiro128(12345)
+local generator = math.Random(12345)
 for _ = 1, 32 do
     local index: integer = generator:integer(1, 10)
     assert(index >= 1 and index <= 10 and math.type(index) == "integer")

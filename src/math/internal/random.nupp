@@ -38,9 +38,49 @@ local function expand(seed: integer): (int32, int32, int32, int32)
     return s0, s1, s2, s3
 end
 
---- An independent deterministic xoshiro128** sequence.
+-- Change the version when the encoding or the sequence changes.
+const VERSION = "NR1:"
+
+local function decodeWord(saved: string, start: integer): int32
+    return math.i32.wrap(assert(tonumber(saved:sub(start, start + 7), 16)) as integer)
+end
+
+-- Read only arrays the previous state() could return. Don't invoke a
+-- caller's indexing or iteration metamethods while validating a checkpoint.
+local function legacyWord(words: table, index: integer): int32
+    local word = rawget(words, index)
+    if type(word) ~= "number" or word % 1 ~= 0 or word < -2147483648 or word > 2147483647 then
+        error("nupp: math.Random:setstate invalid legacy checkpoint", 3)
+    end
+
+    return math.i32.wrap(word as integer)
+end
+
+local function decode(saved: string | {integer}): (int32, int32, int32, int32)
+    if saved is string then
+        if #saved ~= 36 or saved:sub(1, 4) ~= VERSION or saved:find("[^0-9a-f]", 5) then
+            error("nupp: math.Random:setstate invalid or incompatible checkpoint", 3)
+        end
+
+        return decodeWord(saved, 5), decodeWord(saved, 13), decodeWord(saved, 21), decodeWord(saved, 29)
+    end
+    if type(saved) ~= "table" then
+        error("nupp: math.Random:setstate expected a checkpoint", 3)
+    end
+    local count = 0
+    for _ in next, saved do
+        count += 1
+        if count > 4 then
+            error("nupp: math.Random:setstate invalid legacy checkpoint", 3)
+        end
+    end
+
+    return legacyWord(saved, 1), legacyWord(saved, 2), legacyWord(saved, 3), legacyWord(saved, 4)
+end
+
+--- Generates an independent deterministic sequence.
 --- @export
-export record Xoshiro128
+export record Random
     @private s0: int32
     @private s1: int32
     @private s2: int32
@@ -51,7 +91,7 @@ export record Xoshiro128
         self.s0, self.s1, self.s2, self.s3 = expand(seed or DEFAULT_SEED)
     end
 
-    --- Returns the next multiple of 2^-32 in [0, 1).
+    --- Returns the next number in [0, 1).
     function next(self): number
         -- A destructured record load no longer carries the checker's
         -- fixed-width provenance, so establish each local explicitly before
@@ -75,11 +115,8 @@ export record Xoshiro128
 
     --- Returns an integer in [1, m], or in [m, n] when both are given.
     ---
-    --- A range of up to 2^32 values takes one draw, so seeded sequences over
-    --- small ranges stay what they were. A wider one takes 53 bits from two
-    --- draws and rejects the uneven tail, so every value in it can come up.
-    --- @raises string when the selected range is empty, when a bound is not a
-    ---     finite integer, or when the range holds more than 2^53 values
+    --- @raises string for a noninteger bound, a bound outside ±2^53, an empty
+    ---     range or a range containing more than 2^53 integers
     function integer(self, m: integer, n: integer?): integer
         local low: integer = 1
         local high: integer = m
@@ -87,42 +124,41 @@ export record Xoshiro128
             low = m
             high = n
         end
-        if low % 1 ~= 0 or high % 1 ~= 0 or math.abs(low) > TWO53 or math.abs(high) > TWO53 then
+        if low % 1 ~= 0 or high % 1 ~= 0 or low < -TWO53 or low > TWO53 or high < -TWO53 or high > TWO53 then
             error(
-                "nupp: random.Xoshiro128:integer(" .. tostring(
+                "nupp: math.Random:integer(" .. tostring(
                     low
                 ) .. ", " .. tostring(high) .. ") needs finite integer bounds",
                 2
             )
         end
         if high < low then
-            error(
-                "nupp: random.Xoshiro128:integer(" .. tostring(low) .. ", " .. tostring(high) .. ") has an empty range",
-                2
-            )
+            error("nupp: math.Random:integer(" .. tostring(low) .. ", " .. tostring(high) .. ") has an empty range", 2)
         end
-        local span = high - low + 1
-        if span <= TWO32 then
-            return low + assert(math.tointeger(math.floor(self:next() * span)))
-        end
-        if span > TWO53 then
+        -- Check the difference before adding one, which can round back to 2^53.
+        if high - low >= TWO53 then
             error(
-                "nupp: random.Xoshiro128:integer(" .. tostring(
+                "nupp: math.Random:integer(" .. tostring(
                     low
                 ) .. ", " .. tostring(high) .. ") spans more than 2^53 values",
                 2
             )
         end
 
+        local span = high - low + 1
+        if span <= TWO32 then
+            return low + assert(math.tointeger(math.floor(self:next() * span)))
+        end
+
         -- 21 bits of one draw above all 32 of the next give an integer uniform
         -- in [0, 2^53), exact in a double. Values past the last whole multiple
-        -- of the span would favour the low residues, so they are drawn again;
+        -- of the span would favor the low residues, so they are drawn again;
         -- at worst that is under half of the draws.
         local limit = span * math.floor(TWO53 / span)
         while true do
             local wide = math.floor(self:next() * TWO21) * TWO32 + self:next() * TWO32
             if wide < limit then
-                return (low + wide % span) as integer
+                return assert(math.tointeger(low + wide % span))
             end
         end
     end
@@ -131,10 +167,24 @@ export record Xoshiro128
     ---
     --- Equal bounds return that bound.
     function range(self, low: number, high: number): number
-        return low + self:next() * (high - low)
+        local fraction = self:next()
+        if low == high then
+            return low
+        end
+        local distance = high * 1.0 - low
+        local value = low + fraction * distance
+        if math.abs(distance) == math.huge then
+            value = (1 - fraction) * low + fraction * high
+        end
+        -- Adjacent floating-point bounds have only one admissible result.
+        if (low < high and value >= high) or (low > high and value <= high) then
+            return low
+        end
+
+        return value
     end
 
-    --- Shuffles a list in place with Fisher-Yates and returns the same list.
+    --- Shuffles a list in place and returns the same list.
     function shuffle<T>(self, values: {T}): {T}
         for index = #values, 2, -1 do
             local other = 1 + assert(math.tointeger(math.floor(self:next() * index)))
@@ -149,23 +199,24 @@ export record Xoshiro128
         self.s0, self.s1, self.s2, self.s3 = expand(seed)
     end
 
-    --- Copies the four signed 32-bit state words into a fresh array.
-    function state(self): {integer}
-        return {self.s0, self.s1, self.s2, self.s3}
+    --- Returns an opaque checkpoint without advancing the sequence.
+    function state(self): string
+        return VERSION .. string.format(
+            "%08x%08x%08x%08x",
+            self.s0 % TWO32,
+            self.s1 % TWO32,
+            self.s2 % TWO32,
+            self.s3 % TWO32
+        )
     end
 
-    --- Restores exactly four state words.
-    --- @raises string when there are not four words or all four are zero
-    function setstate(self, words: {integer}): nil
-        if #words ~= 4 then
-            error("nupp: random.Xoshiro128:setstate needs four state words", 2)
-        end
-        local s0 = math.i32.wrap(words[1])
-        local s1 = math.i32.wrap(words[2])
-        local s2 = math.i32.wrap(words[3])
-        local s3 = math.i32.wrap(words[4])
+    --- Restores a checkpoint or imports a legacy array. Save the result of
+    --- `state()` after importing to migrate the checkpoint.
+    --- @raises string for a malformed or incompatible checkpoint
+    function setstate(self, saved: string | {integer}): nil
+        local s0, s1, s2, s3 = decode(saved)
         if s0 == ZERO and s1 == ZERO and s2 == ZERO and s3 == ZERO then
-            error("nupp: random.Xoshiro128:setstate refused the all-zero state, the one xoshiro cannot leave", 2)
+            error("nupp: math.Random:setstate invalid checkpoint", 2)
         end
         self.s0, self.s1, self.s2, self.s3 = s0, s1, s2, s3
     end

@@ -1942,6 +1942,19 @@ if child ~= nil then useProcess(child) child:close() end
     )
 end
 
+function M.randomGeneratorHasOnePublicName()
+    testAssert.eq((diagsOf("return math.Xoshiro128")), "NUPP2004:1")
+    assertClean(
+        [[
+local new = math.Random
+local generator: math.Random = new(42)
+local checkpoint: string = generator:state()
+generator:setstate(checkpoint)
+generator:setstate({1, 2, 3, 4})
+]]
+    )
+end
+
 -- A consumer outside this checkout gets each standard surface, and the private
 -- helpers it reaches, from the sources the compiler bundles.
 function M.standardSurfacesAreBundledOutsideThisCheckout()
@@ -1956,7 +1969,7 @@ function M.standardSurfacesAreBundledOutsideThisCheckout()
             "\n"
         ),
         random = table.concat(
-            {"local random = math", "local generator = random.Xoshiro128(12345)", "assert(generator:next() >= 0)",},
+            {"local random = math", "local generator = random.Random(12345)", "assert(generator:next() >= 0)",},
             "\n"
         ),
         hash = table.concat(
