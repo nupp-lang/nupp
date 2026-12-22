@@ -164,6 +164,11 @@ projection onto the zero vector return `(0, 0)`, an angle involving a
 zero vector is zero, and reflection across a zero normal returns the
 original vector.
 
+For every other vector, `vec2.angle(x, y)` returns `math.atan(y, x)`.
+Two positive infinite coordinates give π/4. A NaN coordinate gives NaN.
+For opposite directions, `anglebetween` returns π and
+`signedanglebetween` returns −π.
+
 `movetowards` snaps exactly to the destination when the remaining distance is
 within the requested step, and a nonpositive step leaves the start unchanged.
 `lerp` is unclamped, like the scalar one. Compare squared lengths and distances

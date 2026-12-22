@@ -140,6 +140,17 @@ local function verify(y: number, x: number, expected: number): nil
     local ops = {angle = math.atan}
     local direct: float = math.atan(y, x)
     local stored: float = ops.angle(y, x)
+    local vector = math.vec2.angle(x, y)
+    if x == 0 and y == 0 then
+        assert(vector == 0 and 1 / vector > 0)
+    elseif direct ~= direct then
+        assert(vector ~= vector)
+    else
+        assert(vector == direct)
+        if direct == 0 then
+            assert(1 / vector == 1 / direct)
+        end
+    end
     if expected ~= expected then
         assert(direct ~= direct and stored ~= stored)
     elseif expected == 0 then
@@ -158,13 +169,19 @@ verify(0.0, 0.0, 0.0)
 verify(-0.0, 0.0, -0.0)
 verify(0.0, -0.0, math.pi)
 verify(-0.0, -0.0, -math.pi)
+verify(-0.0, 1, -0.0)
+verify(-0.0, -1, -math.pi)
+verify(inf, inf, quarter)
 verify(inf, -inf, 3 * quarter)
 verify(-inf, inf, -quarter)
 verify(nan, 1, nan)
 verify(1, nan, nan)
 local ops = {angle = math.atan}
 assert(ops.angle(1) == math.atan(1))
-assert(math.vec2.angle(-0.0, 0.0) == 0)
+assert(math.vec2.anglebetween(1, 0, -1, 0) == math.pi)
+assert(math.vec2.signedanglebetween(1, 0, -1, 0) == -math.pi)
+assert(math.vec2.anglebetween(0, 0, 1, 2) == 0)
+assert(math.vec2.signedanglebetween(1, 2, 0, 0) == 0)
 return true
 ]]
         )
