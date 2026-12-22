@@ -159,6 +159,7 @@ print(checked, canonical)
     assert(ok, problem)
 end
 
+-- base-passes: existing overload test now uses ordinary modules.
 function M.modulesKeepDistinctNominalMethodSlots()
     local fs = require("nupp.compiler.fs")
     local incremental = require("nupp.compiler.project.incremental")

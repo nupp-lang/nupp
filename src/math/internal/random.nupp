@@ -176,8 +176,9 @@ export record Random
         if math.abs(distance) == math.huge then
             value = (1 - fraction) * low + fraction * high
         end
-        -- Adjacent floating-point bounds have only one admissible result.
-        if (low < high and value >= high) or (low > high and value <= high) then
+        -- Rounding can reach the excluded end or move a large integer
+        -- past the included end. The original first bound is always valid.
+        if (low < high and (value < low or value >= high)) or (low > high and (value > low or value <= high)) then
             return low
         end
 

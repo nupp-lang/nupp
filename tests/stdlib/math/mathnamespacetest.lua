@@ -190,6 +190,7 @@ return true
     end
 end
 
+-- base-passes: ^ already converts both operands to float.
 function M.powerConvertsBothOperandsToFloat()
     for _, prefix in ipairs({"", "@aot\n"}) do
         local _, code = compile(

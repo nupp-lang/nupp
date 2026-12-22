@@ -119,6 +119,9 @@ function M.roundedRangesExcludeTheSecondBound(): nil
     for _ = 1, 12 do
         assert(generator:range(1, 1.0000000000000002) == 1)
         assert(generator:range(1.0000000000000002, 1) == 1.0000000000000002)
+        -- The included integer can round away from its adjacent bound.
+        assert(generator:range(9007199254740993, 9007199254740994) == 9007199254740993)
+        assert(generator:range(-9007199254740993, -9007199254740994) == -9007199254740993)
         local value = generator:range(-1.7e308, 1.7e308)
         assert(value >= -1.7e308 and value < 1.7e308)
     end
