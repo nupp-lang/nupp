@@ -1,6 +1,6 @@
 # Portable Lua libraries
 
-The build selects a library implementation for each target. Import [](bit)
+The build selects a library implementation for each target. Import `bit`
 to reverse the bytes of a 32-bit word on any host.
 
 ```nupp
