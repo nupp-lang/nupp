@@ -164,6 +164,58 @@ test('spec edits need no platform', t => {
     assert.deepEqual(p.windows, []);
 });
 
+function suiteProject(t) {
+    const f = project(t);
+    for (const path of ['scripts/test-selection.lua', 'tests/groups.lua']) {
+        f.write(path, readFileSync(join(scripts, '../..', path)));
+    }
+    f.write('tests/a/readertest.lua', 'require("a.leaftest")');
+    f.write('tests/b/roottest.lua', 'dofile("a/readertest.lua")');
+    const base = f.commit('tests/a/leaftest.nupp', 'tests/tools/repository/cichangeclassifiertest.lua',
+                          'tests/tools/test/testcachetest.lua');
+    return {...f, base, plan: head => JSON.parse(f.run(validator, ['--plan', base, head]).stdout)};
+}
+
+test('a suite change selects its candidate dependents and record checks on both platforms', t => {
+    const {plan, git, commit, write} = suiteProject(t);
+    write('tests/a/leaftest.nupp', 'error("suite files are data when planning")');
+    const head = commit('tests/exampletest.lua');
+    // A plan is for the two commits even from a different, dirty checkout.
+    git('checkout', '-q', '--detach', 'HEAD^');
+    write('tests/a/readertest.lua', '');
+    write('scripts/test-selection.lua', 'error("use the base selector")');
+    write('tests/groups.lua', 'error("use the base groups")');
+    const p = plan(head);
+    for (const legs of [p.linux, p.windows]) {
+        const suites = ['leaftest', 'readertest', 'roottest', 'exampletest', 'testcachetest', 'cichangeclassifiertest'];
+        assert.ok(legs.some(l => l.kind === 'gates'));
+        const changed = legs.filter(l => l.kind !== 'gates');
+        assert.equal(changed.length, suites.length);
+        for (const leg of changed) assert.deepEqual(leg.select.split(' ').sort(), suites.sort());
+    }
+});
+
+test('Git-quoted suite paths keep the queue classification and full lanes', t => {
+    const {plan, git, commit} = suiteProject(t);
+    git('config', 'core.quotePath', 'false');
+    const p = plan(commit('tests/café/foottest.lua'));
+    assert.ok(p.jobs.surfaces.includes('unclassified'));
+    for (const legs of [p.linux, p.windows]) assert.ok(legs.some(l => l.select.includes('--lane=shared')));
+});
+
+test('deleted suites, mixed inputs and separately scheduled groups keep the full lanes', t => {
+    const {plan, git, commit, write} = suiteProject(t);
+    function full(head) {
+        const p = plan(head);
+        for (const legs of [p.linux, p.windows]) assert.ok(legs.some(l => l.select.includes('--lane=shared')));
+    }
+    full(commit('tests/compiler/pe/petieruptest.lua'));
+    git('rm', '-q', 'tests/compiler/pe/petieruptest.lua', 'tests/a/leaftest.nupp');
+    full(commit());
+    write('tests/a/leaftest.nupp', 'local updated = true');
+    full(commit('tests/a/helper.lua'));
+});
+
 test('tier changes reach both native gates', t => {
     const {plan, commit} = project(t);
     const p = plan(commit('tests/compiler/pe/petieruptest.lua'));

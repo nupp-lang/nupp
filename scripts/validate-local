@@ -45,21 +45,39 @@ git merge-base --is-ancestor "$base" "$candidate" || unavailable "base is not an
 for tool in luajit jq; do command -v "$tool" >/dev/null || unavailable "missing $tool"; done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-git diff --no-renames --name-only -z "$base" "$candidate" > "$work/paths"
+# Match changed-paths.txt in the queue, including Git's quoting. A quoted
+# path selects the general checks even on hosts that disable quotePath.
+git -c core.quotePath=true diff --no-renames --name-only "$base" "$candidate" > "$work/paths"
 [[ -s "$work/paths" ]] || unavailable "no paths changed"
-git show "$base:.github/scripts/classify-changes.lua" > "$work/classifier.lua"
+mkdir -p "$work/.github/scripts"
+git show "$base:.github/scripts/classify-changes.lua" > "$work/.github/scripts/classify-changes.lua"
 git show "$base:.github/scripts/compose-integration-matrix.lua" > "$work/composer.lua"
+# Read policy only from the base, and suite text only from the proposed
+# tree. --plan can run with a different checkout. A missing policy on an
+# older base, unusual file names or a symlink keep the full matrix.
+suite_inputs() {
+    local path
+    while IFS= read -r path; do
+        case "$path" in tests/*test.lua|tests/*test.nupp) ;; *) return 0 ;; esac
+    done < "$work/paths"
+    git cat-file -e "$base:scripts/test-selection.lua" 2>/dev/null || return 0
+    git cat-file -e "$base:tests/groups.lua" 2>/dev/null || return 0
+    git -c core.quotePath=true ls-tree -r "$candidate" -- tests > "$work/files"
+    if grep -Eq $'\t"|^(120000|160000) ' "$work/files"; then return 0; fi
+    git show "$base:scripts/test-selection.lua" > "$work/selector.lua"
+    git show "$base:tests/groups.lua" > "$work/groups.lua"
+    awk -F '\t' '/\/[a-zA-Z0-9_]+test\.(lua|nupp)$/ {split($1, meta, " "); print meta[3], $2}' "$work/files" |
+        git cat-file --batch='%(objectsize) %(rest)' > "$work/suites"
+}
+suite_inputs
 # The composer reads SELECTED_FAST_CHECKS when it loads. Keep classification
 # and composition separate so tree-format is omitted only when covered.
-luajit - "$work" <<'LUA' > "$work/selection"
-local dir = arg[1]
-local classifier = dofile(dir .. "/classifier.lua")
+(cd "$work" && luajit -) <<'LUA' > "$work/selection"
+local classifier = dofile(".github/scripts/classify-changes.lua")
 local paths = {}
-local file = assert(io.open(dir .. "/paths", "rb"))
-for name in file:read("*a"):gmatch("([^%z]+)%z") do
+for name in io.lines("paths") do
     paths[#paths + 1] = name
 end
-file:close()
 assert(#paths > 0)
 local selected = classifier.withMacosSmoke(classifier.classify(paths), false)
 print(classifier.encode(selected))
@@ -68,20 +86,39 @@ print(table.concat(selected.proofs, " "))
 local tier = classifier.classify({"tests/compiler/pe/petieruptest.lua"})
 assert(tier.surfaces["tier-up"] or tier.surfaces.measurement)
 print(tier.surfaces["tier-up"] and "tier-up" or "measurement")
+local input = io.open("suites", "rb")
+if input then
+    local sources = {}
+    for header in input:lines() do
+        local size, path = header:match("^(%d+) (.+)$")
+        sources[path] = input:read(tonumber(size)) or ""
+        assert(input:read(1) == "\n")
+    end
+    input:close()
+    local reached = dofile("selector.lua").suitesReached(paths, sources)
+    if reached then print(table.concat(reached, " ")) end
+end
 LUA
 selection=$(head -1 "$work/selection")
 proofs=$(sed -n '2p' "$work/selection")
 tier=$(sed -n '3p' "$work/selection")
+suites=$(sed -n '4p' "$work/selection")
 fast=$(jq -er '."fast-checks"|tostring' <<< "$selection")
-SELECTED_FAST_CHECKS="$fast" luajit - "$work" "$selection" <<'LUA' > "$work/legs"
-local composer = dofile(arg[1] .. "/composer.lua")
+(cd "$work" && SELECTED_FAST_CHECKS="$fast" luajit - "$selection" "$suites") <<'LUA' > "$work/legs"
+local composer = dofile("composer.lua")
+local suites = {}
+for name in arg[2]:gmatch("%S+") do
+    suites[#suites + 1] = name
+end
+local groups = #suites > 0 and dofile("groups.lua")
 local function has(word)
-    return arg[2]:find('"' .. word .. '"', 1, true) ~= nil
+    return arg[1]:find('"' .. word .. '"', 1, true) ~= nil
 end
 local core = has("core") or has("everything") or has("unclassified")
 for _, platform in ipairs(composer.platforms) do
     if platform.key ~= "macos" then
-        local legs = composer.compose(platform, false, core, false)
+        local legs = groups and composer.changedSuites(platform, suites, groups)
+            or composer.compose(platform, false, core, false)
         print(('{"%s":%s}'):format(platform.key, composer.encode(legs)))
     end
 end
