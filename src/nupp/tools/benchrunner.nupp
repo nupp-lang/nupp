@@ -25,6 +25,7 @@ local buildProcess = require("nupp.compiler.process")
 local fs = require("nupp.compiler.fs")
 local process = require("nupp.runtime.standardio")
 local random = require("math.internal.random")
+local version = require("nupp.tools.version")
 local statistics = require("nupp.bench.internal.statistics")
 local system = os.info()
 
@@ -1189,7 +1190,7 @@ local function machineKey(): string?
             return trimmed
         end
     end
-    local generator = random.Xoshiro128(assert2(math.tointeger(math.floor(os.time() * 1000 + os.clock() * 1000000))))
+    local generator = random.Random(assert2(math.tointeger(math.floor(os.time() * 1000 + os.clock() * 1000000))))
     local letters = "0123456789abcdef"
     local built: {string} = {}
     for _ = 1, 32 do
@@ -1547,7 +1548,7 @@ export function run(options: Options): integer
         executionFailures
     )
     local seed = options.seed or assert2(math.tointeger(math.floor(os.time() * 1000 + os.clock() * 1000) % 0x7FFFFFFF))
-    local shuffler = random.Xoshiro128(seed)
+    local shuffler = random.Random(seed)
 
     -- Rounds outside, benchmarks inside. Running every fork of one benchmark back to
     -- back would give that benchmark one contiguous slice of the machine's thermal and
@@ -1714,6 +1715,7 @@ export function run(options: Options): integer
         label = label,
         forks = forks,
         seed = seed,
+        nuppVersion = version.VERSION,
         margin = margin,
         hostProfile = hostProfile(),
         machineKey = machineKey(),

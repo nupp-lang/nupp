@@ -82,7 +82,7 @@ assert(not pcall(dynamic, nil, 1))
 
 -- The seeded 32-bit generator: its draws, state, reseeding and restore.
 do
-    local generator = math.Xoshiro128(12345)
+    local generator = math.Random(12345)
     local expected = {
         0.25454781646840274,
         0.047265402274206281,
@@ -97,14 +97,16 @@ do
         assert(generator:next() == expected[index], "seeded scalar draw differs")
     end
     local state = generator:state()
-    assert(state[1] == 522211826 and state[2] == 1785743282 and state[3] == 676026232 and state[4] == -1112538433)
+    assert(state == "NR1:1f2051f26a7047b2284b5778bdb002bf")
+    generator:setstate({522211826, 1785743282, 676026232, -1112538433})
+    assert(generator:state() == state)
     generator:reseed(12345)
     local integers = {26, 5, 88, 89, 98, 19, 32, 95, 87, 90, 75, 51}
     for index = 1, #integers do
         assert(generator:integer(1, 100) == integers[index], "seeded scalar integer differs")
     end
-    local positive = math.Xoshiro128(2147483648)
-    local negative = math.Xoshiro128(-2147483648)
+    local positive = math.Random(2147483648)
+    local negative = math.Random(-2147483648)
     for _ = 1, 20 do
         assert(positive:next() == negative:next())
     end

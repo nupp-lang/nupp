@@ -25,7 +25,6 @@ local COMPTIME_GLOBALS = {
     math = true,
     string = true,
     table = true,
-    bit = true,
     nupp = true,
     types = true,
 }

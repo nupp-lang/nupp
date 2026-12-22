@@ -5,11 +5,21 @@ two-dimensional vector operations.
 
 ```nupp
 assert(math.lerp(10, 20, 0.25) == 12.5)
-local turn = math.dtangle(math.rad(350), math.rad(10))
-assert(math.abs(math.deg(turn) - 20) < 0.000001)
+local degree = math.pi / 180
+local turn = math.dtangle(350 * degree, 10 * degree)
+assert(math.abs(turn / degree - 20) < 0.000001)
 ```
 
 ## Scalar operations
+
+`math.atan(y)` returns the arc tangent of `y` in radians. Use
+`math.atan(y, x)` to keep the quadrant. For example, `math.atan(1, -1)`
+returns `3 * math.pi / 4`. On the negative horizontal axis, `0.0` and
+`-0.0` for `y` give `math.pi` and `-math.pi` respectively.
+
+`x ^ y` raises `x` to the power `y`. It converts both operands to binary64
+and returns a `float`. For example, `9007199254740993 ^ 1` rounds the base
+to `9007199254740992`.
 
 `lerp(from, to, t)` interpolates linearly without clamping `t`, so
 factors outside `[0, 1]` extrapolate. It returns `from` exactly at zero
@@ -85,6 +95,39 @@ rather than ordinary values. See
 [Numbers](../language/types/primitives.md#numbers) for the positions
 they are allowed in and how a load behaves.
 
+## Random sequences
+
+Use `math.Random(seed)` to repeat a sequence without affecting
+`math.random` or another generator.
+
+```nupp
+local dice = math.Random(42)
+local saved = dice:state()
+local roll = dice:integer(6)
+dice:setstate(saved)
+assert(dice:integer(6) == roll)
+```
+
+The generator uses the low 32 bits of an integer seed. Omitting the seed
+gives a fixed sequence. `reseed(seed)` restarts the generator in place.
+Keep the Nupp release and seed to replay the same calls across targets.
+The sequence can change between releases.
+
+`next()` returns a number in `[0, 1)`. `integer(m)` draws from 1 through
+`m`. `integer(m, n)` includes both bounds. Bounds must lie within ±2^53
+and the interval must contain 1 through 2^53 integers. `range(a, b)`
+includes the first endpoint and excludes the second in either direction.
+Equal endpoints return that value. `shuffle(list)` shuffles a list in
+place and returns it.
+
+`state()` returns an opaque string. Save it unchanged to resume on this
+generator or another. An invalid or incompatible checkpoint raises an
+error without changing the sequence. To migrate from `math.Xoshiro128`,
+pass the old array to `setstate` once and save the string from `state()`.
+
+`math.randomseed` restarts the default sequence in the current instance.
+Use `os.randombytes` for host entropy.
+
 ## Two-dimensional vectors
 
 `math.vec2` represents a vector as an `(x, y)` number pair rather than an
@@ -120,6 +163,11 @@ return a defined value rather than a NaN: `normalize(0, 0)` and
 projection onto the zero vector return `(0, 0)`, an angle involving a
 zero vector is zero, and reflection across a zero normal returns the
 original vector.
+
+For every other vector, `vec2.angle(x, y)` returns `math.atan(y, x)`.
+Two positive infinite coordinates give π/4. A NaN coordinate gives NaN.
+For opposite directions, `anglebetween` returns π and
+`signedanglebetween` returns −π.
 
 `movetowards` snaps exactly to the destination when the remaining distance is
 within the requested step, and a nonpositive step leaves the start unchanged.

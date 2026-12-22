@@ -1,0 +1,34 @@
+module contract.luaallocator
+
+local contract = require("contract.allocator")
+local storage = require("contract.luastorage")
+
+export function new(counters: contract.Counters): contract.Allocator
+    local provider = storage.new(counters)
+    assert(type(provider) == "table" and type(provider.allocate) == "function")
+    -- This fixture's Lua allocator calls only the synchronous array provider.
+    local request: @nosuspend function(table, integer, integer): any = provider.allocate
+    local allocate: @nosuspend function(
+        self: contract.Allocator,
+        bytes: integer,
+        alignment: integer
+    ): contract.Block = function(_: contract.Allocator, bytes: integer, alignment: integer): contract.Block
+        local result = request(provider, bytes, alignment)
+        if type(result) ~= "table" or type(result.close) ~= "function" then
+            error("Lua allocator returned an invalid block")
+        end
+        if result.size ~= bytes
+            or result.alignment ~= alignment
+            or type(result.read) ~= "function"
+            or type(result.write) ~= "function"
+        then
+            local close: @nosuspend function(table): nil = result.close
+            close(result)
+            error("Lua allocator returned an incompatible block")
+        end
+
+        return result
+    end
+
+    return {allocate = allocate}
+end

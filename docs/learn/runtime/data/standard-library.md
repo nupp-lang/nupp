@@ -91,8 +91,7 @@ intrinsic namespaces and the declared modules:
 - `io.window` opens one window and pumps its frames on the process main thread.
 - `io.gamepad` reports attached gamepads by slot, with typed events and level queries.
 - [](os.randombytes) provides cryptographically secure random bytes.
-  [](math.Xoshiro128) owns deterministic pseudo-random sequences with explicit,
-  serializable state.
+  `math.Random` generates [repeatable sequences](../math.md#random-sequences).
 - [](coroutine.suspend) waits for a callback result. [](coroutine) owns
   application task scopes, and [](coroutine.Scope.work) provides isolated worker
   lanes. [](coroutine.source) registers readiness sources.

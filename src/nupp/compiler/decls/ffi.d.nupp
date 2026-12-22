@@ -24,9 +24,6 @@ local record ffi
     --- Reinterprets a value as another C type.
     cast: function(ct: any, value: any): any
 
-    --- Associates a metatable with a ctype; returns the ctype.
-    metatype: function(ct: any, mt: table): any
-
     --- Attaches a finalizer to a cdata object; returns the object.
     gc: function(obj: any, finalizer: any): any
 
@@ -38,9 +35,6 @@ local record ffi
 
     --- Alignment in bytes.
     alignof: function(ct: any): integer
-
-    --- Byte offset of a struct field.
-    offsetof: function(ct: any, field: string): integer?
 
     --- Bulk copy between cdata (or from a Lua string).
     copy: function(borrows dst: any, borrows src: any, len: (integer | int64 | uint64)?)
@@ -56,14 +50,6 @@ local record ffi
 
     --- True when the ABI parameter holds (e.g. "64bit", "le").
     abi: function(param: string): boolean
-
-    --- Reads, and optionally sets, the C errno.
-    errno: function(newerr: integer?): integer
-
-    --- Reads LuaJIT's own record of a declared C type. Internal to the implementation
-    --- rather than part of the documented FFI, but it is how a program can learn what a
-    --- cdef declared.
-    typeinfo: function(id: integer): any
 
     --- The default C namespace: symbols in the running process.
     C: any

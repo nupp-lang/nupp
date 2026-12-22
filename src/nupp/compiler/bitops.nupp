@@ -8,10 +8,6 @@ export function tobit(value: number): integer
     return raw.tobit(value)
 end
 
-export function tohex(value: number, digits: number?): string
-    return raw.tohex(value, digits)
-end
-
 export function bnot(value: number): integer
     return raw.bnot(value)
 end
@@ -46,8 +42,4 @@ end
 
 export function ror(value: number, count: number): integer
     return raw.ror(value, count)
-end
-
-export function bswap(value: number): integer
-    return raw.bswap(value)
 end

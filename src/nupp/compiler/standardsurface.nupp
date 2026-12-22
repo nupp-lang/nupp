@@ -57,7 +57,7 @@ local MODULES: {[string]: {
     ["sqlite.internal.contracts"] = {kind = "common"},
     ["nupp.runtime.provider.nativesqlite"] = {kind = "unavailable", capability = "cinterop"},
     ["nupp.runtime.core.sqlitecodec"] = {kind = "unavailable", capability = "cinterop"},
-    ["nupp.util.internal.hash"] = facility("runtime", "runtime.bitops"),
+    ["nupp.util.internal.hash"] = {kind = "common"},
     ["nupp.util.internal.uuid"] = facility("runtime", "runtime.uuid"),
     ["nupp.util.internal.bitset"] = {kind = "unavailable", capability = "cstorage"},
     ["nupp.util.internal.store"] = {kind = "common"},

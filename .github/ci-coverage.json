@@ -24,7 +24,7 @@
       "runs the Windows legs marked `pr` in compose-integration-matrix.lua, and",
       "`required-ci` waits on them because the selection names `windows-integration`."
     ],
-    "selections": ["docs-site", "fast-checks", "linux-integration", "gpu-linux", "proofs"]
+    "selections": ["docs-site", "fast-checks", "linux-integration", "linux-x64", "gpu-linux", "proofs"]
   },
   "boundaries": {
     "comment": [
@@ -211,7 +211,7 @@
     },
     "build-linux-x64": {
       "platforms": ["linux"],
-      "selectedBy": "linux-integration",
+      "selectedBy": "linux-x64",
       "steps": [
         {
           "name": "Build the compiler",
@@ -221,7 +221,7 @@
     },
     "owned-backend-linux-x64": {
       "platforms": ["linux"],
-      "selectedBy": "linux-integration",
+      "selectedBy": "linux-x64",
       "steps": [
         {
           "name": "Run the x86-64 encoder and graph differentials",

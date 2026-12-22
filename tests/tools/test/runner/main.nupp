@@ -50,7 +50,7 @@ package.loaded["assert"] = require("assert")
 local _ = terminal.style
 
 -- File-loaded suites share these host facilities in the parent and worker states.
-const carriedrandom = math.Xoshiro128
+const carriedrandom = math.Random
 require("bytes")
 const carriedpool = table.Pool
 const carriedentropy = os.randombytes

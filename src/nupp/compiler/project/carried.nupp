@@ -12,16 +12,11 @@ module nupp.compiler.project.carried
 -- Bundled module declarations (require("ffi") etc.). One relative path
 -- reaches them whether they are on disk beside the compiled modules or carried
 -- inside the stage-0 bundle.
-export const declarations: {[string]: string} = {
+export const declarations: {
+    [string]: string
+} = {
     ["bit"] = "/decls/bit.d.nupp",
     ["ffi"] = "/decls/ffi.d.nupp",
-    -- The jit.* submodules are require()-only: LuaJIT registers them under
-    -- package.loaded without putting them on the `jit` table, so they are modules
-    -- here rather than fields in the prelude.
-    ["jit.util"] = "/decls/jit/util.d.nupp",
-    ["jit.profile"] = "/decls/jit/profile.d.nupp",
-    ["jit.zone"] = "/decls/jit/zone.d.nupp",
-    ["jit.vmdef"] = "/decls/jit/vmdef.d.nupp",
     ["nupp.workers.native"] = "/nupp/workers/native.d.nupp",
 }
 
@@ -123,6 +118,9 @@ export const implementations: {
     ["nupp.runtime.provider.nativepath"] = "/nupp/runtime/provider/nativepath.nupp",
     ["nupp.runtime.provider.nativeuri"] = "/nupp/runtime/provider/nativeuri.nupp",
     ["nupp.runtime.contracts"] = "/nupp/runtime/contracts.nupp",
+    ["nupp.vm.cryptobinding"] = "/nupp/vm/cryptobinding.nupp",
+    ["nupp.vm.storagebinding"] = "/nupp/vm/storagebinding.nupp",
+    ["nupp.vm.systembinding"] = "/nupp/vm/systembinding.nupp",
     ["serde.json.internal.contracts"] = "/serde/json/internal/contracts.nupp",
     ["nupp.codec.json.number"] = "/nupp/codec/json/number.nupp",
     ["nupp.codec.json.internal.writerprotocol"] = "/nupp/codec/json/internal/writerprotocol.nupp",
@@ -318,6 +316,7 @@ export const implementations: {
     ["nupp.digest.internal.context"] = "/nupp/digest/internal/context.nupp",
     ["nupp.digest.internal.catalog"] = "/nupp/digest/internal/catalog.nupp",
     ["nupp.digest.internal.builtin"] = "/nupp/digest/internal/builtin.nupp",
+    ["nupp.digest.internal.sha256"] = "/nupp/digest/internal/sha256.nupp",
     ["nupp.digest.internal.words"] = "/nupp/digest/internal/words.nupp",
     ["nupp.digest.internal.constants"] = "/nupp/digest/internal/constants.nupp",
     ["nupp.digest.internal.checksumprovider"] = "/nupp/digest/internal/checksumprovider.nupp",
@@ -352,6 +351,8 @@ export const implementations: {
     ["nupp.foreign"] = "/nupp/foreign.nupp",
     ["nupp.suspension"] = "/nupp/suspension/init.nupp",
     ["nupp.suspension.host"] = "/nupp/suspension/host.nupp",
+    ["nupp.compiler.hostpid"] = "/nupp/compiler/hostpid.nupp",
+    ["nupp.compiler.nativehash"] = "/nupp/compiler/nativehash.nupp",
     ["nupp.compiler.runtime.math"] = "/nupp/compiler/runtime/math.nupp",
     ["nupp.compiler.runtime.reflect"] = "/nupp/compiler/runtime/reflect.nupp",
     ["nupp.compiler.runtime.typewitness"] = "/nupp/compiler/runtime/typewitness.nupp",

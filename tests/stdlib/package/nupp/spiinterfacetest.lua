@@ -159,29 +159,30 @@ print(checked, canonical)
     assert(ok, problem)
 end
 
-function M.declarationModulesKeepDistinctNominalMethodSlots()
+-- base-passes: existing overload test now uses ordinary modules.
+function M.modulesKeepDistinctNominalMethodSlots()
     local fs = require("nupp.compiler.fs")
     local incremental = require("nupp.compiler.project.incremental")
     local dir = os.tmpname()
     os.remove(dir)
     assert(fs.mkdir(dir))
     assert(fs.writeFile(dir .. "/nupp.lua", 'return {include = {"."}}'))
-    local declaration = "record Value\nend\nreturn {Value = Value}\n"
-    assert(fs.writeFile(dir .. "/left.d.nupp", declaration))
-    assert(fs.writeFile(dir .. "/right.d.nupp", declaration))
+    for _, name in ipairs({"left", "right"}) do
+        assert(fs.writeFile(dir .. "/" .. name .. ".nupp", "module " .. name .. "\nexport record Value\nend\n"))
+    end
     local main = dir .. "/main.nupp"
     assert(
         fs.writeFile(
             main,
             [[
-local {type Value as Left} = require("left")
-local {type Value as Right} = require("right")
+local left = require("left")
+local right = require("right")
 local record Reader
-    function read(self, value: Left): string return "left" end
-    function read(self, value: Right): string return "right" end
+    function read(self, value: left.Value): string return "left" end
+    function read(self, value: right.Value): string return "right" end
 end
 local reader = Reader()
-return reader:read({} as any as Left) .. reader:read({} as any as Right)
+return reader:read(left.Value()) .. reader:read(right.Value())
 ]]
         )
     )
@@ -227,10 +228,19 @@ export interface Provider
     optional: (function(): string)?
 end
 ]],
-        ["provider.d.nupp"] = [[
+        [
+            "provider.nupp"
+        ] = [[
+module provider
 const contract = require("contract")
-local value: contract.Provider
-return value
+local function make(): contract.Token
+    return contract.Token(text = "token")
+end
+local function mark<T is table>(takes value: T): T preserves value
+    return value
+end
+const value: contract.Provider = {make = make, mark = mark}
+export = value
 ]],
         [
             "assembled.nupp"
