@@ -20,7 +20,7 @@ local function verify(contract, provider)
     assert(ok, provider .. ": " .. tostring(problem))
 end
 
-function M.privateBitopsMatchSignedWordVectors()
+function M.scalarBitopsMatchSignedWordVectors()
     verify("bitops", "nupp.runtime.bitops")
 end
 
