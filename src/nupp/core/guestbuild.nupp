@@ -137,14 +137,16 @@ local function buildextras(): {string}
     return list
 end
 
--- The native lowering and tier-up suites require these modules outside
--- the CLI's dependency graph. Carry them in the compiler so each fresh
--- test process can load them from the image. Tier-up brings its request
--- codec. Leave the worker service on disk for the source admission tests.
+-- Native lowering, tier-up and the x64 guest harness also load modules
+-- outside the CLI's dependency graph. Carry them in the compiler so a
+-- fresh test process can use the image. The worker service stays on disk
+-- for the source admission tests.
 local function compilerextras(): {string}
     local list = buildextras()
     list[#list + 1] = "src/nupp/compiler/clif/graph"
     list[#list + 1] = "src/nupp/compiler/pe/tierup"
+    list[#list + 1] = "src/nupp/compiler/s0/x64entry"
+    list[#list + 1] = "src/nupp/core/x64runtime"
 
     return list
 end
