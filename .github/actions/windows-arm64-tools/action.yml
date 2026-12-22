@@ -13,8 +13,21 @@ runs:
         $install = 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-lld mingw-w64-clang-aarch64-llvm-tools mingw-w64-clang-aarch64-compiler-rt mingw-w64-clang-aarch64-crt mingw-w64-clang-aarch64-headers mingw-w64-clang-aarch64-libc++ mingw-w64-clang-aarch64-libunwind mingw-w64-clang-aarch64-winpthreads mingw-w64-clang-aarch64-pkgconf mingw-w64-clang-aarch64-ninja make perl diffutils'
         # CMake runs from Git Bash. Use the runner's copy when it meets
         # the native libraries' minimum, keeping pkg-config explicit above.
-        $cmake = Get-Command cmake.exe -CommandType Application -ErrorAction SilentlyContinue
-        if (!$cmake -or $cmake.Version -lt [version]'3.20') {
+        $cmake = Get-Command cmake.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        # A recent x64 CMake still selects x86 assembly in the CRC build.
+        $nativeCMake = $false
+        if ($cmake -and $cmake.Version -ge [version]'3.20') {
+          $probe = [IO.Path]::GetTempFileName()
+          try {
+            @('cmake_host_system_information(RESULT cpu QUERY OS_PLATFORM)', 'message(STATUS "${cpu}")') |
+              Set-Content -Encoding ascii $probe
+            $arch = & $cmake.Source -P $probe
+            $nativeCMake = $LASTEXITCODE -eq 0 -and $arch -match '^-- (ARM64|aarch64)$'
+          } finally {
+            Remove-Item -LiteralPath $probe
+          }
+        }
+        if (!$nativeCMake) {
           $install += ' mingw-w64-clang-aarch64-cmake'
         }
         # Keep the Python executables used for compiler recovery and DX12
