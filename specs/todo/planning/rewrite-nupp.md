@@ -115,7 +115,7 @@ the waits its own spec names are met, and nothing waits for a whole stage.
 | Stage | Specs | Why this place |
 | --- | --- | --- |
 | 1 | partial-evaluation-compiler, graph-stage, compiled-tiers, owned-backend-x86-64, owned-runtime, vectorization, gpu-kernels, shared-incremental-compiler, ci-reliability-and-speed | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
-| 2 | nupp-language-contract, nupp-native-runtime, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune the core that every program runs on. |
+| 2 | nupp-language-contract, snapshot-identity, nupp-native-runtime, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune the core that every program runs on. |
 | 3 | The fifteen language, library, concurrency, graphics, runtime, tooling and test pack specs | No stage 1 or 2 work needs them. |
 
 The rollout tasks below, device-track, device-pads-audio, author-checks and
