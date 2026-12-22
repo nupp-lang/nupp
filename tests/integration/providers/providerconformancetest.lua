@@ -21,11 +21,7 @@ local function verify(contract, provider)
 end
 
 function M.scalarBitopsMatchSignedWordVectors()
-    verify("bitops", "nupp.runtime.provider.scalarbitops")
-end
-
-function M.nativeBitopsMatchSignedWordVectors()
-    verify("bitops", "bit")
+    verify("bitops", "nupp.runtime.bitops")
 end
 
 function M.jsonPreservesMarkersAndGenericArrays()
@@ -92,7 +88,6 @@ end
 -- base-passes: protects the retained provider and symbol namespace aliases.
 function M.directAliasesKeepTheProviderObject()
     assert(rawequal(require("nupp.codec.json.provider"), require("nupp.runtime.provider.lunajson")))
-    assert(rawequal(require("nupp.runtime.bitops"), require("bit")))
     assert(rawequal(require("nupp.runtime.provider.suspension"), require("nupp.suspension.internal.provider")))
     assert(rawequal(require("nupp.runtime.structvalue"), require("bytes._representation").structs))
 

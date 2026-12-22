@@ -1,18 +1,21 @@
 # Portable Lua libraries
 
-The build selects a library implementation for each target. Import `bit`
-to reverse the bytes of a 32-bit word on any host.
+Use integer operators for masks, including inside
+[compile-time blocks](../../language/comptime.md). For a fixed word width,
+use `math.i32` for signed results or `math.u32` for unsigned results.
+For example, extract the high byte and format it as two hexadecimal digits.
 
 ```nupp
-local bit = require("bit")
-print(bit.tohex(bit.bswap(0x11223344))) -- 44332211
+local word = math.u32.wrap(0xAB223344)
+local high = math.u32.shiftrightlogical(word, 24)
+print(string.format("%02x", high)) -- ab
 ```
 
 ## LuaJIT library modules
 
 The VM provides `table.new` and `table.clear` on the `table` library.
-It has no global `bit`. Use bitwise operators such as `value & 0xff` for
-masks, including inside [compile-time blocks](../../language/comptime.md).
+Nupp has no built-in `bit` module or global. An import of `bit` now
+requires a module supplied by your project.
 The checker declares `ffi`, but the VM cannot load it.
 
 ## Target implementations

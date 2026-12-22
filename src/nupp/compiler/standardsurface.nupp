@@ -11,7 +11,7 @@ local MODULES: {[string]: {
     accelerators: {string}?
 }} = {
     ["warn"] = {kind = "common"},
-    ["bit"] = facility("runtime", "runtime.bitops"),
+    ["nupp.runtime.bitops"] = facility("runtime", "runtime.bitops"),
     ["nupp.codec.json.provider"] = facility("runtime", "native.json"),
     ["nupp.codec.json.internal.writerprotocol"] = {kind = "common"},
     ["nupp"] = {kind = "common"},
@@ -217,7 +217,7 @@ export function supports(moduleName: string, host: string?): boolean
     if BROWSER_IMPLEMENTATIONS[moduleName] then
         return selectedHost == "browser"
     end
-    if moduleName == "nupp.runtime.provider.nativestorage" or moduleName == "bit" then
+    if moduleName == "nupp.runtime.provider.nativestorage" then
         return true
     end
     if selectedHost == "browser" then

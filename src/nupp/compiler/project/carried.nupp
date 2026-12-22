@@ -14,11 +14,7 @@ module nupp.compiler.project.carried
 -- inside the stage-0 bundle.
 export const declarations: {
     [string]: string
-} = {
-    ["bit"] = "/decls/bit.d.nupp",
-    ["ffi"] = "/decls/ffi.d.nupp",
-    ["nupp.workers.native"] = "/nupp/workers/native.d.nupp",
-}
+} = {["ffi"] = "/decls/ffi.d.nupp", ["nupp.workers.native"] = "/nupp/workers/native.d.nupp",}
 
 -- The standard library, which is this compiler's own Nupp rather than a description
 -- of someone else's C. It is typed already, so there is nothing to declare a second
