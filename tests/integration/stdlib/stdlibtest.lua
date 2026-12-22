@@ -1943,7 +1943,7 @@ if child ~= nil then useProcess(child) child:close() end
 end
 
 function M.randomGeneratorHasOnePublicName()
-    testAssert.eq((diagsOf("return math.Xoshiro128")), "NUPP2004:1")
+    testAssert.eq((diagsOf("math.Xoshiro128(42)")), "NUPP2004:1")
     assertClean(
         [[
 local new = math.Random
