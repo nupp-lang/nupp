@@ -1,0 +1,306 @@
+local testAssert = require("assert")
+-- Restore policies: `nupp.snapshot.policy<T, D>(...)` is resolved by the type it
+-- covers, one per type, in the package that declares the type, and a descriptor
+-- that reaches another covered type puts that type's policy first.
+local parser = require("nupp.compiler.syntax.parser")
+local check = require("helpers.fragment")
+local envMod = require("nupp.compiler.project.env")
+local tempproject = require("helpers.tempproject")
+local scratchdir = require("helpers.scratchdir")
+
+local WORLD = [[
+module game.world
+
+export record Handle
+    id: integer
+end
+
+export record Atlas
+    handle: Handle
+    name: string
+end
+]]
+
+local RESTORE = [[
+module game.restore
+
+local snapshot = require("nupp.snapshot")
+local world = require("game.world")
+
+local record HandleState
+    id: integer
+end
+
+local record AtlasState
+    handle: world.Handle
+    name: string
+end
+
+export const atlas = snapshot.policy<world.Atlas, AtlasState>({
+    capture = function(value: world.Atlas): AtlasState
+        return AtlasState(handle = value.handle, name = value.name)
+    end,
+    prepare = function(state: AtlasState, _: snapshot.RestoreContext): world.Atlas
+        return world.Atlas(handle = state.handle, name = state.name)
+    end,
+})
+
+export const handle = snapshot.policy<world.Handle, HandleState>({
+    capture = function(value: world.Handle): HandleState
+        return HandleState(id = value.id)
+    end,
+    prepare = function(state: HandleState, _: snapshot.RestoreContext): world.Handle
+        return world.Handle(id = state.id)
+    end,
+})
+]]
+
+local function project(files, callback)
+    local dir = tempproject.create(files)
+    local ok, failure = pcall(callback, dir)
+    scratchdir.remove(dir)
+    if not ok then
+        error(failure, 0)
+    end
+end
+
+--- Checks one file of a project, returning its parse and the diagnostics carrying
+--- the given code.
+local function checked(dir, path, code)
+    local env = envMod.new(dir, {config = {include = {"."}}, cache = false})
+    local handle = assert(io.open(dir .. "/" .. path, "rb"))
+    local source = handle:read("*a")
+    handle:close()
+    local parsed = parser.parse(source, dir .. "/" .. path)
+    testAssert.eq(#parsed.errors, 0, "syntax errors in " .. path)
+    local diags = check.check(parsed, dir .. "/" .. path, env)
+    local found, errors = {}, {}
+    for _, diag in ipairs(diags) do
+        if diag.code == code then
+            found[#found + 1] = diag
+        elseif diag.severity == "error" then
+            errors[#errors + 1] = diag.code .. " " .. diag.msg
+        end
+    end
+    testAssert.eq(#errors, 0, "unexpected errors: " .. table.concat(errors, "; "))
+
+    return parsed, found
+end
+
+local function labels(policies)
+    local out = {}
+    for index, policy in ipairs(policies or {}) do
+        out[index] = policy.label
+    end
+
+    return table.concat(out, ",")
+end
+
+local M = {}
+
+function M.resolvesAUserTypesPolicyAndPreparesWhatItsDescriptorReachesFirst()
+    project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = RESTORE}, function(dir)
+        local parsed, found = checked(dir, "game/restore.nupp", "NUPP2833")
+        testAssert.eq(#found, 0, "one policy per type")
+        testAssert.eq(labels(parsed.restorePolicies), "Handle,Atlas", "the handle's policy is prepared first")
+        testAssert.eq(parsed.restorePolicies[1].moduleName, "game.restore", "the policy's module")
+        testAssert.eq(parsed.restorePolicies[1].name, "handle", "the policy's constant")
+    end)
+end
+
+function M.findsThePolicyAnotherModuleOfThePackageDeclares()
+    local scene = [[
+module game.scene
+
+local snapshot = require("nupp.snapshot")
+local world = require("game.world")
+
+export record Scene
+    atlas: world.Atlas
+end
+
+local record SceneState
+    atlas: world.Atlas
+end
+
+export const scene = snapshot.policy<Scene, SceneState>({
+    capture = function(value: Scene): SceneState
+        return SceneState(atlas = value.atlas)
+    end,
+    prepare = function(state: SceneState, _: snapshot.RestoreContext): Scene
+        return Scene(atlas = state.atlas)
+    end,
+})
+]]
+    project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = RESTORE, ["game/scene.nupp"] = scene}, function(dir)
+        local parsed = checked(dir, "game/scene.nupp", "NUPP2833")
+        testAssert.eq(labels(parsed.restorePolicies), "Handle,Atlas,Scene", "reached policies come first")
+        testAssert.eq(parsed.restorePolicies[2].moduleName, "game.restore", "found in its own module")
+    end)
+end
+
+function M.refusesASecondPolicyForOneType()
+    local again = [[
+module game.again
+
+local snapshot = require("nupp.snapshot")
+local world = require("game.world")
+
+export const handle = snapshot.policy<world.Handle, integer>({
+    capture = function(value: world.Handle): integer
+        return value.id
+    end,
+    prepare = function(id: integer, _: snapshot.RestoreContext): world.Handle
+        return world.Handle(id = id)
+    end,
+})
+]]
+    project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = RESTORE, ["game/again.nupp"] = again}, function(dir)
+        local _, found = checked(dir, "game/again.nupp", "NUPP2833")
+        testAssert.eq(#found, 1, "the second policy is refused")
+        assert(found[1].msg:find('in module "game.restore"', 1, true), found[1].msg)
+    end)
+    local twice = RESTORE:gsub(
+        "export const atlas = snapshot.policy<world.Atlas,",
+        "export const atlas = snapshot.policy<world.Handle,"
+    )
+    project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = twice}, function(dir)
+        local env = envMod.new(dir, {config = {include = {"."}}, cache = false})
+        local path = dir .. "/game/restore.nupp"
+        local diags = check.check(parser.parse(twice, path), path, env)
+        local codes = {}
+        for _, diag in ipairs(diags) do
+            codes[#codes + 1] = diag.code
+        end
+        assert(table.concat(codes, ","):find("NUPP2833", 1, true), "a second policy in one module is refused")
+    end)
+end
+
+function M.refusesAPolicyOutsideTheTypesPackage()
+    local foreign = [[
+module mods.fix
+
+local snapshot = require("nupp.snapshot")
+local world = require("game.world")
+
+export const handle = snapshot.policy<world.Handle, integer>({
+    capture = function(value: world.Handle): integer
+        return value.id
+    end,
+    prepare = function(id: integer, _: snapshot.RestoreContext): world.Handle
+        return world.Handle(id = id)
+    end,
+})
+]]
+    project({["game/world.nupp"] = WORLD, ["mods/fix.nupp"] = foreign}, function(dir)
+        local parsed, found = checked(dir, "mods/fix.nupp", "NUPP2832")
+        testAssert.eq(#found, 1, "another package cannot supply the policy")
+        assert(found[1].msg:find('package "game"', 1, true), found[1].msg)
+        testAssert.eq(#parsed.restorePolicies, 0, "nothing is declared")
+    end)
+end
+
+function M.refusesAPolicyThatIsNotAnExportedConstant()
+    local inner = [[
+module game.inner
+
+local snapshot = require("nupp.snapshot")
+
+export record Thing
+    id: integer
+end
+
+local function make()
+    return snapshot.policy<Thing, integer>({
+        capture = function(value: Thing): integer
+            return value.id
+        end,
+        prepare = function(id: integer, _: snapshot.RestoreContext): Thing
+            return Thing(id = id)
+        end,
+    })
+end
+
+export const made = make
+]]
+    project({["game/inner.nupp"] = inner}, function(dir)
+        local _, found = checked(dir, "game/inner.nupp", "NUPP2830")
+        testAssert.eq(#found, 1, "a policy is an exported module constant")
+    end)
+end
+
+function M.refusesDescriptorsThatReachEachOther()
+    local cycle = [[
+module game.cycle
+
+local snapshot = require("nupp.snapshot")
+
+export record Left
+    id: integer
+end
+
+export record Right
+    id: integer
+end
+
+local record LeftState
+    right: Right
+end
+
+local record RightState
+    left: Left
+end
+
+export const left = snapshot.policy<Left, LeftState>({
+    capture = function(value: Left): LeftState
+        return LeftState(right = Right(id = value.id))
+    end,
+    prepare = function(state: LeftState, _: snapshot.RestoreContext): Left
+        return Left(id = state.right.id)
+    end,
+})
+
+export const right = snapshot.policy<Right, RightState>({
+    capture = function(value: Right): RightState
+        return RightState(left = Left(id = value.id))
+    end,
+    prepare = function(state: RightState, _: snapshot.RestoreContext): Right
+        return Right(id = state.left.id)
+    end,
+})
+]]
+    project({["game/cycle.nupp"] = cycle}, function(dir)
+        local _, found = checked(dir, "game/cycle.nupp", "NUPP2834")
+        testAssert.eq(#found, 1, "descriptors that reach each other have no order")
+    end)
+end
+
+function M.resolvesAStandardTypesPolicyInsideTheStandardLibrary()
+    local env = envMod.new(".", {config = {include = {"."}}})
+    local source = [[
+module math.randomrestore
+
+local snapshot = require("nupp.snapshot")
+
+export const random = snapshot.policy<math.Random, integer>({
+    capture = function(value: math.Random): integer
+        return value:integer(1, 1000)
+    end,
+    prepare = function(seed: integer, _: snapshot.RestoreContext): math.Random
+        return math.Random(seed)
+    end,
+})
+]]
+    local parsed = parser.parse(source, "math/randomrestore.nupp")
+    local diags = check.check(parsed, "math/randomrestore.nupp", env, {moduleName = "math.randomrestore"})
+    local errors = {}
+    for _, diag in ipairs(diags) do
+        if diag.severity == "error" then
+            errors[#errors + 1] = diag.code .. " " .. diag.msg
+        end
+    end
+    testAssert.eq(#errors, 0, table.concat(errors, "; "))
+    testAssert.eq(labels(parsed.restorePolicies), "Random", "the standard type's policy")
+end
+
+return M

@@ -108,7 +108,7 @@ graph TD
 ## Tasks
 
 - [ ] `snapshot-policy-model` Check captures against restore policies (**PHASE**)
-  - [ ] `snapshot-policy-declarations` Resolve restore policies apart from their types
+  - [x] `snapshot-policy-declarations` Resolve restore policies apart from their types
     - Depends on spec: `snapshot-identity`
     - Door: one-way: providers write `nupp.snapshot.policy` with a public `nupp.snapshot.RestoreContext`.
     - The checker resolves a policy by type identity, refuses a second policy and a policy outside the type's package or binding package, and orders preparation by descriptor references. In-process tests cover a policy for a standard and a user type, both refusals, and a descriptor captured as ordinary data.

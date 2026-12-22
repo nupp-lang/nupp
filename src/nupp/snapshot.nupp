@@ -349,3 +349,39 @@ export function section(bytes: string, name: string, options: DurableLoad): any
 
     return prepared:publish()
 end
+
+--- What a restore policy's `prepare` is told about the restore it takes part in.
+---
+--- @field mode `"resume"` continues the captured program; `"fork"` starts another
+--- program from the same image
+--- @field path the field path the value was captured at, for messages
+export type RestoreContext = {
+    mode: "resume" | "fork",
+    path: string
+}
+
+--- How a capture saves one resource type and a restore rebuilds it.
+---
+--- `capture` returns the descriptor, ordinary data a capture saves like any
+--- other value. `prepare` rebuilds the resource from it without publishing
+--- anything a running program could observe. `discard` releases a prepared
+--- resource whose restore was abandoned. A resource a descriptor reaches is
+--- prepared first and discarded last.
+---
+--- @field capture returns the descriptor saved for a value
+--- @field prepare rebuilds a value from its descriptor
+--- @field discard releases a prepared value whose restore was abandoned
+export type RestorePolicy<T, D> = {
+    capture: function(value: T): D,
+    prepare: function(descriptor: D, context: RestoreContext): T,
+    discard: (function(value: T): nil)?
+}
+
+--- Declares the restore policy of type `T`, with descriptor type `D`.
+---
+--- The checker resolves a capture's policies by type, so the declaration is an
+--- exported constant, `export const policy = snapshot.policy<T, D>({...})`, in
+--- the package that declares `T`, and a type has at most one.
+export function policy<T, D>(declared: RestorePolicy<T, D>): RestorePolicy<T, D>
+    return declared
+end

@@ -15,6 +15,7 @@ module nupp.compiler.check.callexpr
 const moduleaccess = require("nupp.compiler.check.moduleaccess")
 
 local apiidentity = require("nupp.compiler.apiidentity")
+local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
 local LAYOUT_INTRINSICS: {
     [string]: string
 } = {["types.sizeof"] = "sizeof", ["types.alignof"] = "alignof", ["types.offsetof"] = "offsetof",}
@@ -545,6 +546,10 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             argTable = callArgs.table
         end
         local calleeIdentity = apiidentity.expression(c, callee)
+        if calleeIdentity == snapshotpolicy.IDENTITY and c.snapshotPolicy then
+            (node as any).snapshotPolicyCall = true
+            c.snapshotPolicy.called(node)
+        end
         local layoutIntrinsic = calleeIdentity and LAYOUT_INTRINSICS[calleeIdentity] or nil
         local comptimeIntrinsic = layoutIntrinsic or (calleeIdentity == "types.reflect" and "reflect" or nil)
         local intrinsicQualified = comptimeIntrinsic ~= nil

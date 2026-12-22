@@ -155,6 +155,7 @@ that page:
 | Reflection | [reflection.md](../learn/language/reflection.md) | `NUPP2414`, `NUPP2415`, `NUPP2416`, `NUPP2418` |
 | Refinements | [refinements.md](../learn/language/types/refinements.md) | `NUPP2122` |
 | Sets | [sets.md](../learn/language/types/sets.md) | `NUPP2001`, `NUPP2003`, `NUPP2005`, `NUPP2006`, `NUPP2118` |
+| Snapshot restore policies | [snapshot-policies.md](../learn/runtime/data/snapshot-policies.md) | `NUPP2830` through `NUPP2834` |
 | Structure-of-arrays storage | [structure-of-arrays.md](../learn/runtime/data/structure-of-arrays.md) | `NUPP2009`, `NUPP2403` |
 | Suspension | [suspension.md](../learn/runtime/concurrency/suspension.md) | `NUPP2603`, `NUPP2701`, `NUPP2702` |
 | Do expressions | [do-expressions.md](../learn/language/do-expressions.md) | `NUPP2141`, `NUPP2142` |

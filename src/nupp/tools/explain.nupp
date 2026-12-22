@@ -1387,6 +1387,111 @@ return use
         docs = "docs/reference/derives.md#runtime-helpers",
     },
     {
+        code = "NUPP2830",
+        summary = "A restore policy is not declared as an exported constant",
+        rule = "The checker finds a type's restore policy by the type, among the constants "
+        .. "its package exports, so `nupp.snapshot.policy<T, D>(...)` is the initializer "
+        .. "of an exported module constant and writes both its type and its descriptor.",
+        wrong = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Channel\n    name: string\nend\n\n"
+        .. "local function make()\n    return snapshot.policy<Channel, string>({\n"
+        .. "        capture = function(value: Channel): string\n            return value.name\n        end,\n"
+        .. "        prepare = function(state: string, _: snapshot.RestoreContext): Channel\n"
+        .. "            return Channel(name = state)\n        end,\n    })\nend\n\nexport const made = make\n",
+        right = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Channel\n    name: string\nend\n\n"
+        .. "export const policy = snapshot.policy<Channel, string>({\n"
+        .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
+        .. "    prepare = function(state: string, _: snapshot.RestoreContext): Channel\n        return Channel(name = state)\n    end,\n})\n",
+        related = {"NUPP2831", "NUPP2833"},
+        docs = "docs/learn/runtime/data/snapshot-policies.md#where-a-policy-lives",
+    },
+    {
+        code = "NUPP2831",
+        summary = "A restore policy covers something that is not a declared type",
+        rule = "A policy is found by the identity of the type it covers, so it covers a "
+        .. "record, struct, interface or cdef type rather than a primitive, a union or a "
+        .. "structural table type.",
+        wrong = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export const policy = snapshot.policy<integer, string>({\n"
+        .. "    capture = function(value: integer): string\n        return tostring(value)\n    end,\n"
+        .. "    prepare = function(state: string, _: snapshot.RestoreContext): integer\n        return 0\n    end,\n})\n",
+        right = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Channel\n    name: string\nend\n\n"
+        .. "export const policy = snapshot.policy<Channel, string>({\n"
+        .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
+        .. "    prepare = function(state: string, _: snapshot.RestoreContext): Channel\n        return Channel(name = state)\n    end,\n})\n",
+        related = {"NUPP2830"},
+        docs = "docs/learn/runtime/data/snapshot-policies.md#where-a-policy-lives",
+    },
+    {
+        code = "NUPP2832",
+        summary = "A restore policy is declared outside the package of its type",
+        rule = "Only the package that declares a type, or binds a cdef handle, says how it "
+        .. "is restored. Another package cannot supply or replace the policy, so two "
+        .. "libraries never disagree about one type.",
+        wrong = "module demo.random\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export const policy = snapshot.policy<math.Random, integer>({\n"
+        .. "    capture = function(value: math.Random): integer\n        return value:integer(1, 10)\n    end,\n"
+        .. "    prepare = function(state: integer, _: snapshot.RestoreContext): math.Random\n        return math.Random(state)\n    end,\n})\n",
+        right = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Channel\n    name: string\nend\n\n"
+        .. "export const policy = snapshot.policy<Channel, string>({\n"
+        .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
+        .. "    prepare = function(state: string, _: snapshot.RestoreContext): Channel\n        return Channel(name = state)\n    end,\n})\n",
+        related = {"NUPP2833"},
+        docs = "docs/learn/runtime/data/snapshot-policies.md#where-a-policy-lives",
+    },
+    {
+        code = "NUPP2833",
+        summary = "A type has a second restore policy",
+        rule = "A type has one restore policy, so a capture and a restore always agree "
+        .. "about it. Remove one of the two declarations.",
+        wrong = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Channel\n    name: string\nend\n\n"
+        .. "export const policy = snapshot.policy<Channel, string>({\n"
+        .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
+        .. "    prepare = function(state: string, _: snapshot.RestoreContext): Channel\n        return Channel(name = state)\n    end,\n})\n"
+        .. "\n"
+        .. "export const again = snapshot.policy<Channel, string>({\n"
+        .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
+        .. "    prepare = function(state: string, _: snapshot.RestoreContext): Channel\n        return Channel(name = state)\n    end,\n})\n",
+        right = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Channel\n    name: string\nend\n\n"
+        .. "export const policy = snapshot.policy<Channel, string>({\n"
+        .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
+        .. "    prepare = function(state: string, _: snapshot.RestoreContext): Channel\n        return Channel(name = state)\n    end,\n})\n",
+        related = {"NUPP2832"},
+        docs = "docs/learn/runtime/data/snapshot-policies.md#where-a-policy-lives",
+    },
+    {
+        code = "NUPP2834",
+        summary = "Two restore policies' descriptors reach each other",
+        rule = "A resource is prepared after every resource its descriptor holds. Two "
+        .. "descriptors that hold each other's types have no such order; keep the "
+        .. "reference on one side only.",
+        wrong = "module demo.pair\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Left\n    id: integer\nend\n\nexport record Right\n    id: integer\nend\n\n"
+        .. "export const left = snapshot.policy<Left, Right>({\n"
+        .. "    capture = function(value: Left): Right\n        return Right(id = value.id)\n    end,\n"
+        .. "    prepare = function(state: Right, _: snapshot.RestoreContext): Left\n        return Left(id = state.id)\n    end,\n})\n"
+        .. "\n"
+        .. "export const right = snapshot.policy<Right, Left>({\n"
+        .. "    capture = function(value: Right): Left\n        return Left(id = value.id)\n    end,\n"
+        .. "    prepare = function(state: Left, _: snapshot.RestoreContext): Right\n        return Right(id = state.id)\n    end,\n})\n",
+        right = "module demo.pair\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Left\n    id: integer\nend\n\nexport record Right\n    id: integer\nend\n\n"
+        .. "export const left = snapshot.policy<Left, Right>({\n"
+        .. "    capture = function(value: Left): Right\n        return Right(id = value.id)\n    end,\n"
+        .. "    prepare = function(state: Right, _: snapshot.RestoreContext): Left\n        return Left(id = state.id)\n    end,\n})\n"
+        .. "\n"
+        .. "export const right = snapshot.policy<Right, integer>({\n"
+        .. "    capture = function(value: Right): integer\n        return value.id\n    end,\n"
+        .. "    prepare = function(state: integer, _: snapshot.RestoreContext): Right\n        return Right(id = state)\n    end,\n})\n",
+        related = {"NUPP2830"},
+        docs = "docs/learn/runtime/data/snapshot-policies.md#preparation-order",
+    },
+    {
         code = "NUPP2701",
         summary = "A non-suspending region can reach suspension",
         rule = "A `@nosuspend` region and every cleanup contract must finish without "

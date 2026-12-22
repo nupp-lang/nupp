@@ -1,0 +1,369 @@
+--[[
+Restore policies, resolved by the type they cover.
+
+`nupp.snapshot.policy<T, D>(...)` declares how a capture saves a `T` and a restore
+rebuilds it. Nothing about it is on `T`, and nothing registers it at run time: the
+checker finds a type's policy by the type's identity, among the constants its
+package exports. That only works if every policy is somewhere the checker looks, so
+a policy is the initializer of an exported module constant, a type has one, and it
+lives in the package that declares the type. Another package cannot supply or
+replace it, so two libraries never disagree about one type.
+
+A descriptor is ordinary data. When it reaches another covered type, that resource
+is prepared first, so the policies a capture reaches are put in an order where each
+comes after every policy its descriptor reaches; descriptors that reach each other
+have no such order and are refused.
+See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md).
+]]
+module nupp.compiler.check.snapshotpolicy
+
+local T = require("nupp.compiler.types")
+local members = require("nupp.compiler.types.members")
+local state = require("nupp.compiler.check.state")
+
+--- The API identity of the declaring call.
+export const IDENTITY = "nupp.snapshot.policy"
+
+--- A resolved restore policy.
+---
+--- @field key the covered type's identity
+--- @field label the covered type as a diagnostic prints it
+--- @field target the covered type
+--- @field descriptor the descriptor type its `capture` returns
+--- @field moduleName the module exporting the policy
+--- @field name the exported constant
+export type Policy = {
+    key: string,
+    label: string,
+    target: T.Type,
+    descriptor: T.Type,
+    moduleName: string,
+    name: string
+}
+
+export type Ops = {
+    called: function(node: any),
+    exported: function(nameTok: any, expr: any),
+    resolve: function(target: T.Type): Policy?,
+    sweep: function()
+}
+
+local function origin(t: T.Type): T.Type
+    t = T.unwrapOwnership(t)
+
+    return t.tag == "nominal" and ((t as T.Nominal).origin or t) or t
+end
+
+--- The identity a policy is found by: the declaration, whatever arguments it takes.
+local function identityOf(t: T.Type): string?
+    local declared = origin(t)
+    if declared.tag ~= "nominal" then
+        return nil
+    end
+    local nominal = declared as T.Nominal
+    local moduleName = nominal.moduleName or "?"
+
+    return nominal.declarationKey or moduleName .. "." .. nominal.name
+end
+
+--- The module that declares a nominal.
+local function ownerOf(t: T.Type): string?
+    local declared = origin(t) as any
+
+    return declared.moduleName
+end
+
+--- `T` and `D` of a `RestorePolicy<T, D>` value type, read off its `capture`.
+local function policyTypes(t: T.Type?): (T.Type?, T.Type?)
+    if not t then
+        return nil, nil
+    end
+    local entry = members.lookup(t, "capture")
+    local capture = entry and entry.readType and T.unwrapOwnership(entry.readType) or nil
+    if not capture or capture.tag ~= "func" then
+        return nil, nil
+    end
+    local func = capture as T.Func
+    local rets = (func as any).rets
+
+    return func.params[1], rets and rets[1] or nil
+end
+
+--- Installs restore-policy resolution on a checking run.
+---
+--- @param c the run's state
+export function install(c: state.Checker): Ops
+    local ops = {}
+    local calls: {any} = {}
+    local declared: {[string]: Policy} = {}
+    local tokens: {[string]: any} = {}
+    local order: {Policy} = {}
+    local resolved: {[string]: Policy | false} = {}
+
+    local function currentModule(): string
+        return c.result.moduleName or c.filename or "<module>"
+    end
+
+    local function packageOf(moduleName: string): string
+        local env = c.env
+        if env and env.packageNamespace then
+            return env.packageNamespace(moduleName)
+        end
+
+        return moduleName:match("^[^.]+") or moduleName
+    end
+
+    function ops.called(node: any)
+        calls[#calls + 1] = node
+    end
+
+    function ops.exported(nameTok: any, expr: any)
+        if expr and expr.snapshotPolicyCall then
+            expr.snapshotPolicyExport = nameTok
+        end
+    end
+
+    --- The policy another module of the type's package exports for it.
+    local function exportedPolicy(target: T.Type, key: string): Policy?
+        local env = c.env
+        local owner = ownerOf(target)
+        if not env or not owner or not env.restorePolicySites or not env.resolveModuleExports then
+            return nil
+        end
+        local here = currentModule()
+        for _, site in ipairs(env.restorePolicySites(env, packageOf(owner))) do
+            local initializing = env.moduleInitializing and env.moduleInitializing(env, site.moduleName)
+            if site.moduleName ~= here and not initializing then
+                local exports = env.resolveModuleExports(env, site.moduleName)
+                local covered, descriptor = policyTypes(exports and exports.values[site.name] or nil)
+                if covered and descriptor and identityOf(covered) == key then
+                    return {
+                        key = key,
+                        label = T.tostring(origin(covered)),
+                        target = covered,
+                        descriptor = descriptor,
+                        moduleName = site.moduleName,
+                        name = site.name,
+                    }
+                end
+            end
+        end
+
+        return nil
+    end
+
+    --- The policy covering `target`, from this module or its package.
+    function ops.resolve(target: T.Type): Policy?
+        local key = identityOf(target)
+        if not key then
+            return nil
+        end
+        local own = declared[key]
+        if own then
+            return own
+        end
+        local cached = resolved[key]
+        if cached == nil then
+            cached = exportedPolicy(target, key) or false
+            resolved[key] = cached
+        end
+
+        return cached or nil
+    end
+
+    --- The covered types a descriptor reaches, in field order. A covered type is
+    --- where the walk stops: its own descriptor is its policy's business.
+    local function reachedPolicies(descriptor: T.Type): {Policy}
+        local found: {Policy} = {}
+        local listed: {[string]: boolean} = {}
+        local seen: {[T.Type]: boolean} = {}
+
+        local function visit(t: T.Type?)
+            if not t then
+                return
+            end
+            t = T.unwrapOwnership(t)
+            if seen[t] then
+                return
+            end
+            seen[t] = true
+            local tag = t.tag
+            if tag == "nominal" then
+                local policy = ops.resolve(t)
+                if policy then
+                    if not listed[policy.key] then
+                        listed[policy.key] = true
+                        found[#found + 1] = policy
+                    end
+                    return
+                end
+                for _, entry in ipairs(members.view(t).ordered) do
+                    if entry.declarationKind ~= "method" then
+                        visit(entry.readType)
+                    end
+                end
+            elseif tag == "shape" then
+                for _, entry in ipairs(members.view(t).ordered) do
+                    visit(entry.readType)
+                end
+            elseif tag == "array" then
+                visit((t as any).elem)
+            elseif tag == "map" then
+                visit((t as any).key)
+                visit((t as any).value)
+            elseif tag == "tuple" then
+                for _, element in ipairs((t as any).elems or (t as any).elements or {}) do
+                    visit(element)
+                end
+            elseif tag == "union" or tag == "intersection" then
+                for _, member in ipairs((t as any).members or {}) do
+                    visit(member)
+                end
+            elseif tag == "const" or tag == "literal" then
+                visit((t as any).inner or (t as any).base)
+            end
+        end
+
+        visit(descriptor)
+
+        return found
+    end
+
+    --- Puts `policy` after everything its descriptor reaches. Returns the policy a
+    --- descriptor reached again before it was placed, which has no order.
+    local placed: {[string]: boolean} = {}
+
+    local visiting: {[string]: boolean} = {}
+    local cyclic: {[string]: boolean} = {}
+
+    local function place(policy: Policy): Policy?
+        if placed[policy.key] then
+            return nil
+        end
+        if visiting[policy.key] then
+            cyclic[policy.key] = true
+            return policy
+        end
+        visiting[policy.key] = true
+        for _, reached in ipairs(reachedPolicies(policy.descriptor)) do
+            local cycle = place(reached)
+            if cycle then
+                visiting[policy.key] = nil
+                cyclic[policy.key] = true
+                return cycle
+            end
+        end
+        visiting[policy.key] = nil
+        placed[policy.key] = true
+        order[#order + 1] = policy
+
+        return nil
+    end
+
+    --- Records the policy a call declares, or reports why it declares none.
+    --- Returns the covered type's identity when it declares one.
+    local function declare(node: any, nameTok: any): string?
+        local written = node.typeArgs or {}
+        local here = currentModule()
+        if #written ~= 2 then
+            c.diag("NUPP2830", node, "a restore policy names its type and descriptor", nil, {
+                help = "write `snapshot.policy<T, D>({...})`, with `D` the type `capture` returns"
+            })
+            return nil
+        end
+        local target = written[1].resolvedType
+        local descriptor = written[2].resolvedType
+        local key = target and identityOf(target)
+        if not target or not descriptor or not key then
+            if target then
+                c.diag(
+                    "NUPP2831",
+                    written[1],
+                    ("%s is not a declared type, so it cannot take a restore policy"):format(T.tostring(target)),
+                    nil,
+                    {help = "declare a record, struct, interface or cdef type and give the policy to it"}
+                )
+            end
+            return nil
+        end
+        local owner = ownerOf(target) or here
+        if packageOf(owner) ~= packageOf(here) then
+            c.diag(
+                "NUPP2832",
+                written[1],
+                (
+                    "the restore policy of %s belongs to package %q, which declares it"
+                ):format(T.tostring(origin(target)), packageOf(owner)),
+                nil,
+                {help = "only the package declaring a type, or binding a cdef handle, can say how it is restored"}
+            )
+            return nil
+        end
+        local earlier = declared[key]
+        local elsewhere = not earlier and exportedPolicy(target, key) or nil
+        if earlier or elsewhere then
+            local where = earlier and "this module" or ("module %q"):format((elsewhere as Policy).moduleName)
+            c.diag(
+                "NUPP2833",
+                written[1],
+                ("%s already has a restore policy, in %s"):format(T.tostring(origin(target)), where),
+                nil,
+                {
+                    help = "a type has one restore policy; remove this one or the other",
+                    related = earlier and {c.related(tokens[key], "the policy declared first")} or nil,
+                }
+            )
+            return nil
+        end
+        declared[
+            key
+        ] = {
+            key = key,
+            label = T.tostring(origin(target)),
+            target = target,
+            descriptor = descriptor,
+            moduleName = here,
+            name = nameTok.text,
+        }
+        tokens[key] = nameTok
+
+        return key
+    end
+
+    function ops.sweep()
+        local keys: {string} = {}
+        for _, node in ipairs(calls) do
+            local nameTok = node.snapshotPolicyExport
+            if not nameTok then
+                c.diag("NUPP2830", node, "a restore policy is declared by an exported module constant", nil, {
+                    help = "write `export const policy = snapshot.policy<T, D>({...})` at the top level of a module"
+                })
+            else
+                local key = declare(node, nameTok)
+                if key then
+                    keys[#keys + 1] = key
+                end
+            end
+        end
+        for _, key in ipairs(keys) do
+            local policy = declared[key]
+            local cycle = policy and not cyclic[key] and place(policy) or nil
+            if policy and cycle then
+                c.diag(
+                    "NUPP2834",
+                    tokens[key],
+                    (
+                        "the descriptor of %s reaches %s, whose descriptor reaches it back"
+                    ):format(policy.label, cycle.label),
+                    nil,
+                    {
+                        help = "a resource is prepared after the resources its descriptor holds, so two cannot hold each other"
+                    }
+                )
+            end
+        end
+        c.result.restorePolicies = order
+    end
+
+    return ops
+end

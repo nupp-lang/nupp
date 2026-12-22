@@ -418,6 +418,9 @@ export record Checker
     --- The type of the file's top-level return, plus its runtime declarations.
     moduleType: Type?
 
+    --- Restore policies the file declares, judged once the whole file is checked.
+    snapshotPolicy: any
+
     --- The types and values this file publishes to the project.
     moduleExports: any
 
