@@ -1048,13 +1048,6 @@ local math: {
     --- @return the logarithm
     log: @nosuspend function(x: number, base: number?): float,
 
-    --- Returns `x` raised to the power `y`, the same as `x ^ y`.
-    ---
-    --- @param x the base
-    --- @param y the exponent
-    --- @return the result
-    pow: @nosuspend function(x: number, y: number): float,
-
     --- Returns the remainder of `x / y`, keeping the sign of `x`.
     ---
     --- @param x the dividend
@@ -1092,19 +1085,12 @@ local math: {
     --- @return the angle in radians
     acos: @nosuspend function(x: number): float,
 
-    --- Returns the arc tangent of `x`, in radians.
+    --- Returns the arc tangent in radians.
     ---
-    --- @param x the tangent to invert
-    --- @return the angle in radians
-    atan: @nosuspend function(x: number): float,
-
-    --- Returns the arc tangent of `y / x`, using the sign of both arguments to place
-    --- the result in the right quadrant.
-    ---
-    --- @param y the numerator
-    --- @param x the denominator
-    --- @return the angle in radians
-    atan2: @nosuspend function(y: number, x: number): float,
+    --- With one argument, returns the angle whose tangent is `x`. With two,
+    --- uses both signs to place the angle of the vector `(x, y)` in the
+    --- correct quadrant, including when either coordinate is signed zero.
+    atan: (@nosuspend function(x: number): float) & (@nosuspend function(y: number, x: number): float),
 
     --- Returns the smallest of its arguments. Comparing integers gives an integer back,
     --- so a bound taken this way stays usable as an index.
