@@ -239,6 +239,16 @@ local lintFixtures = {
         reports = "return harness.parent('a/b')",
         quiet = source("const harness = require('harness')", "return harness.parent('a/b')"),
     },
+    NUPP2521 = {
+        reports = source(
+            "local snapshot = require('nupp.snapshot')",
+            "return snapshot.save({}, {policies = {{shape = 'Cache', transient = {'scratch'}}}})"
+        ),
+        quiet = source(
+            "local snapshot = require('nupp.snapshot')",
+            "return snapshot.save({}, {policies = {{shape = 'Cache'}}})"
+        ),
+    },
 }
 
 local M = {}
