@@ -282,6 +282,24 @@ function M.postRunChangesCannotPublishPassingResults()
     end)
 end
 
+function M.sourceListingCannotStartAGitMonitorInTheWorker()
+    fixture(function(_, options)
+        local popen, listing = io.popen, nil
+        io.popen = function(command, ...)
+            if command:find(" ls-files ", 1, true) then
+                listing = command
+
+                return nil
+            end
+
+            return popen(command, ...)
+        end
+        options.policies.one.sources = {"src"}
+        cacheModule.open(options)
+        test.contains(assert(listing), "-c core.fsmonitor=false ")
+    end)
+end
+
 function M.sourceMembershipIncludesUntrackedFilesAndExcludesGeneratedOutput()
     fixture(function(root, options, results, suites)
         assert(os.execute("git -C '" .. root .. "' init -q") == 0)
