@@ -172,9 +172,9 @@ application initializer runs. A different instance can share compiled
 code only if all assumptions used to specialize that code still hold.
 
 Each run creates a fresh instance with its own bindings and state.
-Keep execution separate so the caller can handle a raised error, cancellation or suspension as for any
-Nupp call. Honor host permissions, compile-time input rules and execution
-budgets. A loader with explicit imports alone does not isolate hostile code.
+Keep execution separate so the caller can handle a raised error,
+cancellation or suspension as for any Nupp call. Honor host permissions,
+compile-time input rules and execution budgets. A loader with explicit imports alone does not isolate hostile code.
 A package that omits the compiler reports the missing capability before
 execution and can still run its bundled code.
 
