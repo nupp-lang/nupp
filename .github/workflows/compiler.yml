@@ -148,6 +148,7 @@ jobs:
       docs-site: ${{ steps.classify.outputs.docs-site }}
       fast-checks: ${{ steps.classify.outputs.fast-checks }}
       linux-integration: ${{ steps.classify.outputs.linux-integration }}
+      linux-x64: ${{ steps.classify.outputs.linux-x64 }}
       macos-integration: ${{ steps.classify.outputs.macos-integration }}
       macos-smoke: ${{ steps.classify.outputs.macos-smoke }}
       windows-integration: ${{ steps.classify.outputs.windows-integration }}
@@ -477,6 +478,7 @@ jobs:
           NUPP_CI_LINUX_ONLY: >-
             ${{ vars.NUPP_LINUX_ONLY == 'true'
             && github.event_name != 'schedule' }}
+          NUPP_CI_SUITES: ${{ steps.changed-suites.outputs.suites }}
           NUPP_CI_QUEUE_COVERED: ${{ steps.queue-run.outputs.url != '' }}
         # NUPP_CI_PR_PROFILE, from the workflow's environment, narrows a pull
         # request or task branch to the Linux checks.
@@ -1357,7 +1359,7 @@ jobs:
   build-linux-x64:
     name: Build the compiler / Linux x64
     needs: classify
-    if: needs.classify.outputs.linux-integration == 'true'
+    if: needs.classify.outputs.linux-x64 == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -1376,7 +1378,7 @@ jobs:
   owned-backend-linux-x64:
     name: Owned backend / Linux x64 / ${{ matrix.check }}
     needs: [classify, build-linux-x64]
-    if: needs.classify.outputs.linux-integration == 'true'
+    if: needs.classify.outputs.linux-x64 == 'true'
     runs-on: ubuntu-24.04
     env:
       NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux-x64.outputs.compiler-artifact }}
