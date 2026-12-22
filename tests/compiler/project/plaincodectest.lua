@@ -73,6 +73,28 @@ function M.orderedFramesPreserveMixedKeysAndSharedBinaryStringMaps()
     test.eq(restored[limit], true)
 end
 
+-- base-passes: keep ordered cache frames readable across compiler builds.
+function M.repeatedFieldsKeepTheirObjectNumbersWithinEachFrame()
+    local rows = {}
+    for value = -1, 256 do
+        rows[#rows + 1] = {value = value, label = "value"}
+    end
+    local frame = codec.encode(rows, true)
+    -- Other roots assign different object numbers to the same field names.
+    local nested = codec.decode(codec.encode({"label", "value", rows}, true))
+    test.eq(codec.encode(rows, true), frame)
+    local restored = codec.decode(frame)
+    for index, row in ipairs(rows) do
+        test.eq(restored[index].value, row.value)
+        test.eq(math.type(restored[index].value), "integer")
+        test.eq(nested[3][index].label, "value")
+        test.eq(nested[3][index].value, row.value)
+    end
+    -- The NUPPSAV1 payload checksum recorded before reference reuse.
+    local a, b, c, d = string.byte(frame, 18, 21)
+    test.eq(string.format("%02x%02x%02x%02x", a, b, c, d), "3ef96c63")
+end
+
 function M.sharedEdgesCyclesAndTableKeysRetainTheirIdentity()
     local key, shared, root = {}, {17}, {}
     root.first, root.second, root.self, root[key] = shared, shared, root, key
