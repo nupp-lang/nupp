@@ -27,7 +27,7 @@ for (const pattern of Object.values(languageConfig.indentationRules)) {
 
 const manifest = require(path.join(root, "package.json"));
 if (manifest.contributes.configurationDefaults?.["[nupp]"]?.["editor.semanticHighlighting.enabled"] !== false) {
-  throw new Error("NUPP must use grammar highlighting by default");
+  throw new Error("Nupp must use grammar highlighting by default");
 }
 const nuppSpelling = manifest.contributes.configurationDefaults?.["cSpell.languageSettings"]
   ?.find((setting) => setting.languageId === "nupp");
@@ -37,7 +37,7 @@ const luacase = nuppSpelling?.ignoreRegExpList?.map((pattern) => {
 });
 if (!luacase?.some((pattern) => "allocatorcontract".replace(pattern, "") === "")
   || luacase.some((pattern) => "allocatorContract".replace(pattern, "") === "")) {
-  throw new Error("cSpell must skip luacase names in NUPP but still check camelCase");
+  throw new Error("cSpell must skip luacase names in Nupp but still check camelCase");
 }
 if (manifest.icon !== "icon.png") {
   throw new Error("extension icon must be icon.png");
@@ -54,11 +54,11 @@ if (iconWidth !== iconHeight || iconWidth < 128) {
 const language = manifest.contributes.languages.find(({ id }) => id === "nupp");
 if (!language || language.icon?.light !== "./nupp.svg"
   || language.icon?.dark !== "./nupp.svg") {
-  throw new Error("NUPP language must use nupp.svg for light and dark themes");
+  throw new Error("Nupp language must use nupp.svg for light and dark themes");
 }
 const grammars = manifest.contributes.grammars || [];
 if (!grammars.some(({ language, scopeName }) => language === "nupp" && scopeName === "source.nupp")) {
-  throw new Error("NUPP must register source.nupp as its primary grammar");
+  throw new Error("Nupp must register source.nupp as its primary grammar");
 }
 for (const scopeName of [
   "source.nupp.embedded.json",
@@ -66,21 +66,21 @@ for (const scopeName of [
   "source.nupp.embedded.lua"
 ]) {
   if (grammars.find((grammar) => grammar.scopeName === scopeName)?.language) {
-    throw new Error(`embedded grammar must not register as the NUPP language: ${scopeName}`);
+    throw new Error(`embedded grammar must not register as the Nupp language: ${scopeName}`);
   }
 }
 const semanticScopes = manifest.contributes.semanticTokenScopes || [];
 const nuppSemanticScopes = semanticScopes.find(({ language }) => language === "nupp");
 const semanticTypes = manifest.contributes.semanticTokenTypes || [];
 if (!semanticTypes.some(({ id }) => id === "nuppKeyword")) {
-  throw new Error("NUPP must declare its keyword semantic token type");
+  throw new Error("Nupp must declare its keyword semantic token type");
 }
 if (!nuppSemanticScopes?.scopes?.nuppKeyword?.includes("keyword.control.nupp")) {
-  throw new Error("NUPP semantic keywords must map to the grammar keyword scope");
+  throw new Error("Nupp semantic keywords must map to the grammar keyword scope");
 }
 const languageIcon = fs.readFileSync(path.join(root, "nupp.svg"), "utf8");
 if (!languageIcon.startsWith("<?xml") || !languageIcon.includes("<svg")) {
-  throw new Error("NUPP language icon must be an SVG");
+  throw new Error("Nupp language icon must be an SVG");
 }
 const launchSettings = manifest.contributes.configuration.properties;
 for (const name of [
