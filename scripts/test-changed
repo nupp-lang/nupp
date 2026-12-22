@@ -53,6 +53,13 @@ while IFS= read -r obligation; do
         group=*) set -- "$@" "--group=${obligation#group=}" ;;
         exclude-group=*) set -- "$@" "--exclude-group=${obligation#exclude-group=}" ;;
         suite=*) set -- "$@" "${obligation#suite=}" ;;
+        vscode-manifest)
+            if [ -n "$listing" ]; then
+                echo "editors/vscode/scripts/check-extension.js"
+            else
+                node editors/vscode/scripts/check-extension.js
+            fi
+            ;;
         local-validation)
             if [ -n "$listing" ]; then
                 echo ".github/scripts/test-validate-local.mjs"

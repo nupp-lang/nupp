@@ -220,7 +220,14 @@ local rules = {
     {"^tests/tools/packaging/bundle/", {"windows-pr"}},
 
     {"^templates/", {"packaging"}},
-    {"^editors/", {"editors"}},
+    -- Only the manifest and its standalone check have no compiler inputs.
+    {"^editors/vscode/package%.json$", {"vscode-manifest"}},
+    {"^editors/vscode/scripts/check%-extension%.js$", {"vscode-manifest"}},
+    {
+        "^editors/",
+        {"editors"},
+        {["editors/vscode/package.json"] = true, ["editors/vscode/scripts/check-extension.js"] = true,}
+    },
 
     -- The budget suite compiles these and holds what they compile to: an edit to
     -- one moves a budget, so it has to reach the suite holding it.

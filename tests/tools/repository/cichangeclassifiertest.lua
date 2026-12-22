@@ -1020,6 +1020,33 @@ function M.avoozlMetadataDoesNotBuildTheCompiler()
     test(jobsFor(metadata, ".github/workflows/compiler.yml").fixpoint)
 end
 
+function M.extensionManifestUsesItsNodeCheckWithoutCompilerJobs()
+    local ci = classifier()
+    local policy = dofile("scripts/test-selection.lua")
+    local manifest = "editors/vscode/package.json"
+    local checker = "editors/vscode/scripts/check-extension.js"
+    local step = assert(compilerWorkflow():match("name: Check the VS Code manifest\n(.-)\n      %- name:"))
+    test(step:find('contains(steps.classify.outputs.selection, \'"vscode-manifest"\')', 1, true))
+    test(step:find("run: node " .. checker, 1, true))
+    for _, path in ipairs({manifest, checker}) do
+        local selection = ci.classify({path})
+        test(selection.surfaces["vscode-manifest"] and next(selection.jobs) == nil)
+        local localCheck = policy.select({path})
+        test(localCheck.extension and not localCheck.validator and not localCheck.all)
+        for _, other in ipairs({
+            "editors/vscode/extension.js",
+            checker .. ".bak",
+            "editors/vscode/package-lock.json"
+        }) do
+            local together = ci.classify({path, other})
+            test(together.surfaces["vscode-manifest"] and together.surfaces.editors)
+            test(together.jobs["linux-integration"] and together.jobs["linux-x64"])
+        end
+    end
+    local mixed = policy.select({manifest, checker, "scripts/validate-local", "src/nupp/core/guestbuild.nupp"})
+    test(mixed.extension and mixed.validator and mixed.all and mixed.fixpoint)
+end
+
 function M.localValidationChecksTheDriverWithoutBuildingTheCompiler()
     local policy = dofile("scripts/test-selection.lua")
     for _, path in ipairs({"scripts/validate-local", ".github/scripts/test-validate-local.mjs"}) do
