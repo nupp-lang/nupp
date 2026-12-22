@@ -170,7 +170,7 @@ function suiteProject(t, backend = false) {
         f.write(path, readFileSync(join(scripts, '../..', path)));
     }
     f.write('tests/a/readertest.lua', 'require("a.leaftest")');
-    if (backend) f.write('tests/compiler/pe/pepublishtest.lua', 'require("a.leaftest")');
+    if (backend) f.write('tests/compiler/pe/pepublishtest.lua', "require('a.leaftest')");
     f.write('tests/b/roottest.lua', 'dofile("a/readertest.lua")');
     const base = f.commit('tests/a/leaftest.nupp', 'tests/tools/repository/cichangeclassifiertest.lua',
                           'tests/tools/test/testcachetest.lua');

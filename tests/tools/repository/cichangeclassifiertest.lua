@@ -1562,6 +1562,20 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
     end
 end
 
+function M.suiteDependenciesKeepLiteralImportsInEveryQuoteForm()
+    local policy = dofile("scripts/test-selection.lua")
+    local path = "tests/a/leaftest.nupp"
+    for _, literal in ipairs({'"a.leaftest"', "'a.leaftest'", "[[a.leaftest]]", "[=[a.leaftest]=]", "'a/leaftest'",}) do
+        local suites = {
+            [path] = "return {}",
+            ["tests/a/readertest.lua"] = "return require(" .. literal .. ")",
+            ["tests/compiler/pe/pepublishtest.lua"] = "return require('a.readertest')",
+        }
+        local reached = policy.suitesReached({path}, suites)
+        test.eq(table.concat(reached, " "), "leaftest pepublishtest readertest", literal)
+    end
+end
+
 function M.localBatchSelectionUsesTheCiSurfaceUnion()
     local localPolicy = dofile("scripts/test-selection.lua")
     test(localPolicy.select({"src/nupp/compiler/check/callexpr.nupp"}).all)
