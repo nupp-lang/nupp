@@ -334,6 +334,24 @@ function M.temporaryRefsPassCompilerPiecesToTrunkWithoutSavingPrivateCopies()
     test(publish:find("name: ${{ steps.keys.outputs.pieces-artifact }}", 1, true))
 end
 
+function M.projectArchivesKeepOnlyTheShardChanges()
+    local workflow = compilerWorkflow()
+    local restore = assert(workflow:match("id: project%-pieces\n(.-)%- name: Run the compiler suite"))
+    local save = assert(workflow:match("id: stage%-project\n(.-)%- name: Stage this leg"))
+    local scope = "project-delta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-"
+    test(restore:find("key: " .. scope .. "${{ github.sha }}", 1, true))
+    test(restore:find("restore-keys: " .. scope, 1, true))
+    test(restore:find("stage-leg-caches.sh --restore-project", 1, true))
+    test(save:find("stage-leg-caches.sh --project-only", 1, true))
+    test(save:find("github.event.repository.default_branch", 1, true))
+    test(save:find("steps.stage-project.outputs.staged == 'true'", 1, true))
+    test(save:find("key: ${{ steps.project-pieces.outputs.cache-primary-key }}", 1, true))
+    for _, step in ipairs({restore, save}) do
+        test(step:find("path: .nupp-cache/project-delta", 1, true))
+        test(not step:find("path: ~/.cache/nupp/project-pieces", 1, true))
+    end
+end
+
 function M.windowsBuildsRestoreNativeLibrariesBeforeCompiling()
     local restore = "uses: ./.github/actions/restore-c-libraries"
     local seed = assert(compilerWorkflow():match("\n  build%-windows%-arm64%-seed:\n(.-)\n  %S"))
