@@ -24,7 +24,6 @@ local TEMPLATE_FILES = {
     "app/template.lua",
     "app/tests/greetingtest.nupp",
     "lib/nupp.lua",
-    "lib/nupp/${moduleName}.d.nupp",
     "lib/src/${moduleName}.nupp",
     "lib/template.lua",
     "lib/tests/greettest.nupp",
