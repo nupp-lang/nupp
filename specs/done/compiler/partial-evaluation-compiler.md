@@ -48,8 +48,8 @@ once that backend builds the runtime (`owned-runtime`).
   That holds against the leading JITs for statically typed managed languages
   and for dynamic languages alike, and JIT-compiled Nupp approaches
   optimized C.
-- **Lua that arrives at run time is not a performance goal.** It runs
-  correctly in the interpreter and is never compiled (D16).
+- **Runtime evaluation.** A checked Nupp function loaded at run time has
+  the same eligibility for compilation as one bundled at build time (D16).
 
 ### What the JIT speculates on
 
@@ -63,18 +63,14 @@ have (D15).
   paths and inlining, as profiles show them, behind guards whose failure
   exits to the interpreter. An interface site's guard on an observed shape
   is one of these call-target guards (D15). A typed plugin's code tiers up the same way.
-- **Loading code invalidates.** A compiled function records the call
-  targets it assumed or inlined. Loading code that replaces or adds a
-  target at one of them, a hot reload or a plugin, invalidates the
-  function, and frames running it leave through its exits. A plugin image
-  takes the same path as a hot reload.
-- **`any` is an opaque boundary.** Values typed `any`, and plain Lua known
-  at build time, compile like the rest of the program, but on their generic
-  paths: neither the JIT nor the compiler speculates on their tags, shapes
-  or metamethods.
-- **Lua loaded at run time is interpreted.** Chunks from `load`,
-  `loadstring`, `loadfile`, `dofile` and Lua plugins run in the
-  interpreter, never request compilation and never tier up.
+- **Explicit replacement.** A compiled function records the call targets
+  it assumed or inlined. Replacing one invalidates dependent code and
+  active frames leave through their exits. Loading a new instance with
+  separate bindings leaves existing targets intact.
+- **Dynamic values.** Values typed `any` use generic operations without
+  speculation on tags, shapes or metamethods.
+- **Runtime source.** See [compiled tiers](../../todo/compiler/compiled-tiers.md#design)
+  for tiering checked Nupp after load.
 
 ### Prior evidence
 
@@ -568,18 +564,17 @@ current speeds.
     when the owned backend lowers the handler graphs.
 15. **Speculate on code, not on value types.** In typed code the checker's
     types are facts, and the JIT guards only call targets and branches,
-    which loading code invalidates ([What the JIT speculates
-    on](#what-the-jit-speculates-on)). Values typed `any` and Lua compile on
+    with [invalidation on replacement](#what-the-jit-speculates-on).
+    Values typed `any` compile on
     their generic paths, with no tag, shape or metamethod speculation, so
     the JIT has no metamethod or shape tier. Specializing an
     interface site on the shapes it observes
     ([runtime contracts 2.7](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design))
     is call-target speculation.
-16. **Lua loaded at run time is interpreted.** `load` and its relatives keep
-    compiling text with the compiler a program carries when it names it
-    (`nupp.compiler.vm.corechunk`, through `@requires-dynamically`), into
-    bytecode the interpreter runs. That bytecode never tiers up. Lua known
-    at build time is ordinary build input and is compiled with the program.
+16. **Runtime Nupp evaluation.** A program that carries the compiler can
+    load checked Nupp source. The interpreter runs the admitted unit and
+    the JIT can compile eligible hot functions. See the
+    [runtime evaluation contract](../../todo/language/nupp-language-contract.md#runtime-evaluation).
 
 ### Contracts the evaluator inherits
 

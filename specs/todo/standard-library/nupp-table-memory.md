@@ -10,13 +10,13 @@ projected: true
 Status: proposed. The native core will implement these operations on the storage the [table and object design](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) describes. The public fill, reserve and capacity proposals still need their own measurements and coverage.
 
 Improve table allocation, copying, and reuse through constant range filling,
-explicit reservation, and capacity inspection. Preserve Lua 5.5 APIs and reuse
-existing operations instead of adding equivalent names.
+explicit reservation, and capacity inspection. Follow the
+[Nupp language contract](../language/nupp-language-contract.md#stable-bindings)
+and use one operation per purpose.
 
 Related plans:
 
-- [Main API adoption](nupp-api-on-main.md#design), including the existing `table.move`
-  declaration/documentation task and its main admission rule.
+- [Public API admission](nupp-api-on-main.md#admission-rule).
 - [Core tables and objects](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design), which owns
   physical table storage, growth, tracing, and bulk-write enforcement.
 
@@ -38,10 +38,6 @@ per-element callback. A separate ranged `clear`, `copyof`, `copyofrange`, or
 `setall` is not needed for this scope. A destination-taking `clone` is deferred;
 destination replacement has a different contract from allocating a clone.
 
-Optional constant initialization on `create` was discussed but is not part of
-this first implementation. Allocation plus `fill` already expresses it without
-changing the meaning of Lua's capacity hints.
-
 ### Baseline and adoption
 
 [`lua.d.nupp`](../../../src/nupp/compiler/decls/lua.d.nupp) declares
@@ -52,13 +48,9 @@ binds the calls to the native implementation in
 `table.new` owns initial allocation hints, `table.clear` owns whole-table
 reuse, `table.move` owns range copies, and `table.clone` owns shallow copies.
 
-Use [Lua 5.5 table manipulation](https://www.lua.org/manual/5.5/manual.html#6.7)
-as the baseline. `create(nseq, nrec)` allocates an empty table with capacity
-hints; it does not fill elements. `move` already supports overlapping source
-and destination ranges and returns its destination.
-
-The [main API adoption plan](nupp-api-on-main.md#design) owns any
-additional Lua exposure and the public home of the existing `new`.
+Keep `table.new(nseq, nrec)` as the single capacity-hint constructor.
+It allocates an empty table. Use `fill` to assign elements. The existing
+`move` supports overlapping ranges and returns its destination.
 
 ### Native capacity units
 
@@ -111,8 +103,8 @@ ordinary mutable tables, not closed records or packed storage arrays.
 `table.fill(t, value, first?, last?)` returns no values.
 
 - `first` defaults to 1; `last` defaults to the entry-time raw table length.
-  Capture both bounds before any writes. Holes retain Lua's length-border
-  caveat; callers needing an exact sparse range must supply the bounds.
+  Capture both bounds before any writes. A sparse table can have several
+  borders. Supply explicit bounds for an exact sparse range.
 - Bounds are positive integer keys and inclusive. Validate both bounds before
   writing; `first > last` is an empty operation. Check range arithmetic and
   implementation limits before entering the loop.
@@ -145,8 +137,8 @@ implementing and testing it; ordinary validation errors must occur before writes
 - Counts must be nonnegative integers within checked storage limits.
 - The operation may round upward. It never shrinks either region.
 - It preserves every key/value association, the metatable, and table identity;
-  it invokes no guest metamethods. Lua leaves hole-border selection unspecified,
-  so sparse-table `#t` is not a logical-size preservation test.
+  it invokes no guest metamethods. Compare sparse entries directly since
+  the chosen length border can change when storage grows.
 - Satisfied requests require no new backing allocation or entry scan. Callers
   should not need `capacity` checks before each reservation.
 - Reservation itself may rebuild storage and invalidate physical borrows. A
@@ -187,7 +179,7 @@ rounding or on matching capacities across targets.
 capacity. Test that cleared references can be collected; retaining backing
 storage must not retain removed objects through stale slots.
 
-Keep Lua's `move` contract, including overlap direction, optional destination,
+Keep `table.move` overlap direction, optional destination,
 return value, and indexing/metamethod behavior. Its bulk fast path must preserve
 that behavior. Explicit ranges can copy through holes; no temporary copy table
 is necessary. All destination stores retain required type and GC enforcement.
@@ -208,12 +200,10 @@ transactional growth, tracing, weak-table and type-enforcement machinery.
 General tables remain tagged mappings; these APIs do not promise packed
 numeric storage.
 
-- Complete already-tracked Lua 5.5 exposure through its existing owner.
 - Implement reusable fill behavior in Nupp. Preserve canonical intrinsic
   identity and ordinary local shadowing.
 - Audit runtime support for actual reservation and capacity inspection
-  before implementing them. Standard Lua does not provide them on existing
-  tables. Do not publish executable-looking stubs, guessed capacities, or
+  before implementing them. Do not publish stubs, guessed capacities or
   partial reservation guarantees on unsupported targets.
 
 Named arguments erase to positional calls. Append optional parameters, preserve

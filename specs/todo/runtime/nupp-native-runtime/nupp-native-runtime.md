@@ -37,6 +37,11 @@ owns self-build and frontend speed work.
 
 ### Current architecture
 
+Use the [Nupp language contract](../../language/nupp-language-contract.md#design)
+for public APIs, stable imports and runtime evaluation. Check runtime
+behavior against supported Nupp programs. Lua conformance does not gate
+snapshots, reload or release.
+
 - The checker and shared graph own language semantics, effects, lowering and
   optimization. The core uses Nupp handlers and generated C. The
   [partial-evaluation compiler](../../../done/compiler/partial-evaluation-compiler.md#design)
@@ -118,13 +123,10 @@ graph TD
     number_model_sized["number-model-sized Cover sized integer arithmetic semantics"]
     number_model_fma["number-model-fma Cover the number namespace and explicit fma"]
   end
-  subgraph phase_runtime_contracts_records["runtime-contracts-records Close the record, Lua difference and retention gaps"]
+  subgraph phase_runtime_contracts_records["runtime-contracts-records Close the record and retention gaps"]
     records_structs["records-structs Enforce checked record and struct identity and borrowed views"]
     records_structs_layout["records-structs-layout Enforce checked record and struct layout and storage"]
     records_structs_writes["records-structs-writes Enforce record and struct write rules"]
-    lua_library["lua-library Close documented Lua-subset library gaps"]
-    io_os_results["io-os-results Match Lua results and errors at the io and os API"]
-    lua_differences["lua-differences Keep Differences from Lua aligned with the shipped core"]
     process_gc_retention_flake["process-gc-retention-flake Recheck process stream lifetime under collection"]
   end
   subgraph phase_runtime_snapshot_gaps["runtime-snapshot-gaps Advance snapshots, replacement and resource lifetime"]
@@ -285,13 +287,6 @@ graph TD
   number_model --> records_structs_writes
   number_model_sized --> records_structs_writes
   number_model_fma --> records_structs_writes
-  shared_resources --> lua_library
-  io_extensions --> lua_library
-  number_model --> lua_library
-  number_model_sized --> lua_library
-  number_model_fma --> lua_library
-  lua_library --> io_os_results
-  io_os_results --> lua_differences
   shared_resources --> process_gc_retention_flake
   io_extensions --> process_gc_retention_flake
   number_model --> process_gc_retention_flake
@@ -300,28 +295,23 @@ graph TD
   records_structs --> graph_snapshots
   records_structs_layout --> graph_snapshots
   records_structs_writes --> graph_snapshots
-  lua_differences --> graph_snapshots
   process_gc_retention_flake --> graph_snapshots
   records_structs --> event_loop_restore
   records_structs_layout --> event_loop_restore
   records_structs_writes --> event_loop_restore
-  lua_differences --> event_loop_restore
   process_gc_retention_flake --> event_loop_restore
   records_structs --> hot_reload
   records_structs_layout --> hot_reload
   records_structs_writes --> hot_reload
-  lua_differences --> hot_reload
   process_gc_retention_flake --> hot_reload
   records_structs --> snapshot_history_branches
   records_structs_layout --> snapshot_history_branches
   records_structs_writes --> snapshot_history_branches
-  lua_differences --> snapshot_history_branches
   process_gc_retention_flake --> snapshot_history_branches
   snapshot_history_branches --> snapshot_history_replay
   records_structs --> cancellation_stale
   records_structs_layout --> cancellation_stale
   records_structs_writes --> cancellation_stale
-  lua_differences --> cancellation_stale
   process_gc_retention_flake --> cancellation_stale
   graph_snapshots --> lsp_rename_latency
   event_loop_restore --> lsp_rename_latency
@@ -415,29 +405,21 @@ graph TD
   - [ ] `shared-resources` Extend resource coverage for shared and moved values
     - Verify aligned storage, host lifetime and destination identity for supported buffers, userdata and restorable payloads.
   - [ ] `io-extensions` Close remaining stream and reader contracts
-    - Exercise EOF, errors, partial I/O, process streams and buffer ownership on the public io API.
+    - Test EOF, partial I/O, process status, closed handles and buffer ownership against the public Nupp `io` and `os` contracts on each supported host. Check failure results and cleanup without requiring Lua message text or stack numbering.
   - [ ] `number-model` Cover f32 arithmetic semantics
     - Inventory the current f32 operations. Tests cover the remaining f32 arithmetic, conversion and comparison results on the core.
   - [ ] `number-model-sized` Cover sized integer arithmetic semantics
     - Tests cover the remaining fixed-width integer arithmetic, overflow and conversion results on the core.
   - [ ] `number-model-fma` Cover the number namespace and explicit fma
     - Tests cover the sized-number namespace functions and explicit fma, including rounding, on the core.
-- [ ] `runtime-contracts-records` Close the record, Lua difference and retention gaps (**PARALLEL**) (**PHASE**)
+- [ ] `runtime-contracts-records` Close the record and retention gaps (**PARALLEL**) (**PHASE**)
   - [ ] `records-structs` Enforce checked record and struct identity and borrowed views
     - Follow the [struct-reference design](../../../design/runtime/nupp-native-runtime/struct-references.md). Tests cover identity and borrowed views for records and structs on the core.
   - [ ] `records-structs-layout` Enforce checked record and struct layout and storage
     - Follow the [struct-reference](../../../design/runtime/nupp-native-runtime/struct-references.md) and [table](../../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md) designs. Tests cover field layout and storage for records and structs on the core.
   - [ ] `records-structs-writes` Enforce record and struct write rules
     - Door: one-way: the checker starts refusing writes it accepts today, so existing programs that make them stop compiling.
-    - Tests show the checker and the core refuse the writes the struct-reference design forbids, and allow the others.
-  - [ ] `lua-differences-docs` Compare with Lua and record the differences, one task at a time
-    - [ ] `lua-library` Close documented Lua-subset library gaps
-      - Add independent reference Lua 5.5 comparisons for intended compatibility and document Nupp-specific behavior.
-    - [ ] `io-os-results` Match Lua results and errors at the `io` and `os` API
-      - Door: one-way: changes the results and errors that public `io` and `os` functions return.
-      - Tests compare the results and error values of the public `io` and `os` functions with reference Lua 5.5 and document each intended difference.
-    - [ ] `lua-differences` Keep Differences from Lua aligned with the shipped core
-      - Document verified language and library differences, including metatable freezing and coroutine behavior.
+    - Check both checker and core refusals under the struct-reference design. Test that typed, dynamic, raw and bulk writes enforce field types, ownership and frozen state. An established typed object rejects metatable replacement. Preserve permitted writes and ordinary table operations.
   - [ ] `process-gc-retention-flake` Recheck process stream lifetime under collection
     - Use the existing native process fixtures to reproduce any remaining stream retention failure. Keep the sentinel for a stream that drops its child early.
 ### Snapshots, replacement and resource lifetime

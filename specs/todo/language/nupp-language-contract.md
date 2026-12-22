@@ -1,0 +1,252 @@
+---
+category: Language
+---
+
+# Nupp language and standard library
+
+Nupp defines its own language and standard library. Keep familiar Lua calls
+where they express a useful Nupp operation.
+
+```nupp
+local root = math.sqrt
+assert(root(9) == 3)
+local flags = math.u32.wrap(-1)
+assert(flags >> 24 == 255)
+```
+
+## Requirements
+
+The first example needs a square root. The second needs 32 unsigned bits.
+Both belong in `math`. A Lua release adding a function, accepting
+another argument or printing a different error creates no work for Nupp.
+
+- Define behavior in Nupp's reference and test it against Nupp programs.
+  A difference from Lua alone is neither a bug nor a release gate.
+- Keep local functions, closures, multiple returns, tables, method calls,
+  coroutines, dynamic values and protected calls. Preserve short names such
+  as `string.find`, `table.move`, `io.open` and `require`. Use typed arguments,
+  results, effects and ownership where the operation calls for them.
+- Support compiling and evaluating Nupp source at run time, including
+  expressions, functions and modules. Keep ordinary bindings stable across
+  evaluations. Give hot reload an explicit way to replace code.
+- Spend no work extending Lua source, library, bytecode, C API or LuaJIT
+  compatibility. A useful feature needs a Nupp use case and tests of its own.
+
+## Design
+
+The rules below govern new work immediately. The tasks migrate existing
+callers before removing behavior. Keep the pinned seed, the test runner
+and the repository's packaged programs working throughout the migration.
+
+### Source and tooling
+
+`.nupp` is the language input and `.d.nupp` describes external interfaces.
+A program can use familiar syntax without promising that every Lua program
+parses, checks or runs. Reserve names when a Nupp feature needs them. Give
+existing Nupp callers a diagnostic and a migration for a breaking change.
+
+Treat `.lua` as a legacy input with no general compatibility guarantee.
+Support the subset existing consumers need while they migrate. Keep
+compatibility logic out of new features and optimizations. Track uses
+separately for source dependencies, generated inputs, manifests, tooling,
+tests and scripts run by an external host. A Lua script run by CI imposes
+no requirement on the Nupp VM.
+
+Keep `nupp.lua` readable by the pinned seed. Keep mixed projects, test
+discovery, vendored modules and the annotation importer usable during the
+transition. Move a consumer when it needs a retired behavior. Avoid a bulk
+test rewrite or a second compiler. Keep tests of Nupp syntax, diagnostics
+and round trips even when their input also happens to be Lua.
+
+### Stable bindings
+
+Resolve ordinary imports and builtins once per linked program or module
+instance. After initialization, a standard namespace and its nested
+namespaces are read-only through every alias, including `any` and raw
+writes. A local called `math` can shadow the builtin. A local alias of the
+real `math.sqrt` keeps its intrinsic identity. Mutable data exported by a
+module follows its declared type. Binding stability does not freeze that data.
+
+Keep the module registry private. A host supplies dependencies when it
+creates an instance. A test can supply a different implementation with the
+same checked interface in another instance. The two instances keep their own
+bindings. Preserve cycle handling, initialization order, failure cleanup
+and the identity of a module required twice in one instance.
+
+Remove public mutation through `_G`, `_ENV`, `getfenv`, `setfenv`,
+`package.loaded`, `package.preload`, paths and searcher chains. A legacy
+loader can keep its own mutable environment. It cannot change a linked
+Nupp binding. A dynamic lookup checks its result before it can satisfy a
+typed import. Keep native dependencies behind checked C bindings and the
+host's registered providers. Exclude `package.loadlib` and LuaJIT controls.
+
+### Runtime evaluation
+
+Use the same checker, lowering, image verifier and module linker for source
+supplied at run time and at build time. Reuse the module and program entry
+points in [corechunk](../../../src/nupp/compiler/vm/corechunk.nupp).
+The following names describe the proposed API.
+
+| Call | Input | Successful result |
+| --- | --- | --- |
+| `compiler.compile<T>` | Source text, source name and import interfaces | A reusable unit whose entry returns `T` |
+| `compiler.load<T>` | A file and import interfaces | The same unit with file locations |
+| `unit.run(imports)` | Implementations of the declared imports | The expression value, function or module exports of type `T` |
+
+For an expression, compile a Nupp entry that returns it. Compiling
+`return 6 * 7` with an expected `integer` succeeds. Running the unit
+returns `42`. Compiling `return "42"` against that contract fails before
+any initializer runs. Without a type argument the unit returns `unknown`
+for the caller to narrow. Check the type, effects, ownership and nominal
+identity of imports and results. Reject an unverified dynamic claim at a
+typed boundary. A missing import never falls back to an ambient global.
+Validate each supplied module against its checked interface before any
+application initializer runs. A different instance can share compiled
+code only if all assumptions used to specialize that code still hold.
+
+Compilation returns either a unit or structured diagnostics with source
+spans. Each run creates a fresh instance. Keep execution separate so the
+caller can handle a raised error, cancellation or suspension as for any
+Nupp call. Honor host permissions, compile-time input rules and execution
+budgets. A loader with explicit imports alone does not isolate hostile code.
+A package that omits the compiler reports the missing capability before
+execution and can still run its bundled code.
+
+Key cached code by source, result contract, import interfaces, observed
+compile-time inputs, compiler and target. Bind actual instances separately.
+Verify cached images before use. Keep code alive for returned functions,
+suspended frames and snapshots. Loading another unit cannot replace an
+existing target. Explicit reload verifies the interface and invalidates
+dependent compiled calls at a safe point.
+See [runtime contracts](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design)
+for image admission and [compiled tiers](../compiler/compiled-tiers.md#design)
+for execution. Keep binary installation internal. Retire the public Lua
+`load` family and `string.dump` after their callers have replacements.
+
+### Introspection and lifetime
+
+Keep stack traces, source positions, profiling, logging, benchmarks and
+cooperative reload. Expose read-only source and function information.
+Allow optimized frames to report logical source locations. Exclude public
+hooks, frame-local access, closure cell access, registry access and debug
+overrides of metatables. Tooling uses runtime instrumentation for budgets
+and compiler metadata for captures. A diagnostic can identify a parameter
+directly, without reconstructing Lua stack levels or receiver numbering.
+
+Keep typed operators, indexing and callable values. Freeze a metatable
+when installed and prevent changing an established typed object's behavior.
+Ordinary tables retain raw access. Every write path enforces frozen state,
+field types and ownership, including through aliases and bulk operations.
+
+Use deterministic cleanup for files, processes and native allocations.
+Replace arbitrary `__gc` callbacks and `newproxy` with scoped ownership,
+`defer` and internal reclamation of abandoned resources. Internal release
+cannot run application code or resurrect an object. Preserve weak keys,
+weak values, cycles and the reachability rules used by compiler caches.
+Keep collection requests and memory statistics. Keep pause controls and
+stress hooks internal to the runtime and tools. Drop public collector mode
+selection, step outcomes and encoded tuning parameters.
+
+### Numeric operations
+
+Keep ordinary scalar math and the existing `math.f32`, `math.i32`,
+`math.u32` and `math.u64` operations with distinct semantics. See
+[fixed-width arithmetic](../../../docs/learn/runtime/math.md#fixed-width-arithmetic)
+and [numeric semantics](../../../docs/learn/performance/ahead-of-time/numeric-semantics.md).
+Binary32 rounding can change a result. Preserve exact integer
+comparisons across the binary64 precision limit, wrapping width, signed
+zero, NaN policy, explicit conversion and fused rounding. Avoid duplicating
+these operations under a new namespace.
+
+For each overlap, compare the declaration, direct call, call through a
+value, native implementation and portable fallback. Keep one public form
+for equivalent behavior. Remove unused declarations and migrate callers of
+redundant aliases. Keep a fallback only for a supported target that needs it.
+Use `math.atan(y)` for one argument and `math.atan(y, x)` for a quadrant.
+Align the [declarations](../../../src/nupp/compiler/decls/lua.d.nupp),
+[core calls](../../../src/nupp/compiler/vm/corelibrary.nupp) and
+[function values](../../../src/nupp/runtime/libraryvalues.nupp). Migrate
+`math.atan2` callers before dropping the alias. Share the operation with
+[vector angles](../../../src/nupp/compiler/runtime/math.nupp) while
+preserving the zero vector's angle of zero. Test signed zeros, all four
+quadrants, infinities and NaNs.
+
+### Delivery
+
+Each change updates declarations, implementations, completion, generated
+reference inputs, examples and affected callers together. Preserve pinned
+seed decoding and self-builds. If a replacement needs a newer seed, ship
+it first and defer removal until the pin supports it. Keep the compatibility
+code needed by the old seed internal. Measure any claimed speedup on the
+same workload and target.
+
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_language_surface["language-surface Set the public Nupp contract"]
+    language_inventory["language-inventory Identify the consumers of each legacy entry"]
+    language_prelude["language-prelude Match declarations to the native runtime"]
+  end
+  subgraph phase_language_math["language-math Simplify the math namespace"]
+    language_math["language-math Simplify the math namespace"]
+  end
+  subgraph phase_language_evaluation["language-evaluation Compile and run checked Nupp at run time"]
+    language_units["language-units Compile text and files to reusable units"]
+    language_instances["language-instances Bind imports and execute independent instances"]
+  end
+  subgraph phase_language_bindings["language-bindings Publish stable namespaces and imports"]
+    language_loader["language-loader Move consumers to explicit imports and host services"]
+    language_seal["language-seal Close global and module replacement paths"]
+  end
+  subgraph phase_language_lifetime["language-lifetime Narrow runtime controls and cleanup"]
+    language_gc["language-gc Separate collector diagnostics from policy"]
+    language_cleanup["language-cleanup Retire application finalizers"]
+    language_migration["language-migration Verify the remaining source boundary"]
+  end
+  language_inventory --> language_prelude
+  language_prelude --> language_math
+  language_math --> language_units
+  language_units --> language_instances
+  language_instances --> language_loader
+  language_loader --> language_seal
+  language_seal --> language_gc
+  language_gc --> language_cleanup
+  language_cleanup --> language_migration
+```
+<!-- /task-graph -->
+
+## Tasks
+
+- [ ] `language-surface` Set the public Nupp contract (**PHASE**)
+  - [ ] `language-inventory` Identify the consumers of each legacy entry
+    - Record the actual callers and replacement for each retired facility, including manifests, test doubles, CLI loaders, packaged programs and native providers. Distinguish unsupported declarations from running code.
+    - The language overview, file guide and reference describe Nupp's supported inputs. Replace universal Lua acceptance checks with named Nupp cases while retaining regressions for existing users.
+  - [ ] `language-prelude` Match declarations to the native runtime
+    - Door: one-way: removing unsupported globals and debug members changes which programs check.
+    - In-process checks reject unavailable APIs and cover retained source information, stack traces, logging and reload. Migrate tooling that probes hooks or closure cells before removing declarations.
+- [ ] `language-math` Simplify the math namespace (**PHASE**)
+  - Door: one-way: callers of removed aliases must use the retained operation.
+  - Reconcile the angle operations and audit the remaining scalar and width-specific entries. Document distinct semantics, migrate duplicate calls and remove unsupported names. Direct and aliased calls agree on each supported route.
+  - Test the numeric cases above in ordinary and compiled code, including integers on either side of 2^53 and a fused result that differs from separate operations. Preserve geometry results and its stated tolerances.
+- [ ] `language-evaluation` Compile and run checked Nupp at run time (**PHASE**)
+  - [ ] `language-units` Compile text and files to reusable units
+    - Door: one-way: the public compiler entry points define the result and diagnostic contracts for embedded programs.
+    - In-process tests cover expression and function results, module exports, unknown results, wrong imports and results, source positions, permission refusal and a package without the compiler. Compilation runs no application initializer.
+  - [ ] `language-instances` Bind imports and execute independent instances
+    - Run a cached unit twice with isolated state. Cover cycles, failed initialization, cancellation, suspension, retained closures, stale imports and snapshot restoration. Compare results with the same checked build-time module.
+    - Exercise the runtime tiering and reload rules when enabled. Keep execution correct without a JIT.
+- [ ] `language-bindings` Publish stable namespaces and imports (**PHASE**)
+  - [ ] `language-loader` Move consumers to explicit imports and host services
+    - Migrate runner fixtures, module caches, templates and watch mode. Verify two test instances can supply different dependencies without changing a live program. Retain instruction budgets and checked binary admission.
+  - [ ] `language-seal` Close global and module replacement paths
+    - Door: one-way: public environment mutation, registry writes and Lua loaders cease to be Nupp APIs.
+    - Check shadowing and alias identity. Reject writes through nested namespaces, raw operations and dynamic values. A linked builtin call in an evaluated unit emits no environment identity test or replacement branch. Explicit reload still invalidates just its dependents.
+- [ ] `language-lifetime` Narrow runtime controls and cleanup (**PHASE**)
+  - [ ] `language-gc` Separate collector diagnostics from policy
+    - Door: one-way: applications lose collector policy controls.
+    - Move benchmark and compiler controls to internal services. Test collection requests, live-byte reporting and weak cache reclamation. Remove the unused public parameter encoding.
+  - [ ] `language-cleanup` Retire application finalizers
+    - Door: one-way: arbitrary finalizer callbacks and proxy creation leave the public API.
+    - Prove exactly-once cleanup on success, error, cancellation and abandonment before removing finalizers. Exercise weak cycles, pending operations and shutdown under collection pressure.
+  - [ ] `language-migration` Verify the remaining source boundary
+    - Check mixed projects, suite discovery, seed bootstrap and packaged execution. Document migrations for every removed public operation and remove obsolete compatibility checks. No Lua parity gate remains.
