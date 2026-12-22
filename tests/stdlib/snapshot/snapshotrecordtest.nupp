@@ -60,6 +60,16 @@ function M.restorePolicyDescriptorsSaveAsOrdinaryData(): nil
     assert(not restored.open)
 end
 
+function M.anUncoveredResourceReachedThroughAnyNamesItsFieldPath(): nil
+    local conn: {[any]: any} = {}
+    snapshot.track(conn, "game.socket")
+    local world: any = {players = {{name = "ada", conn = conn}}}
+    fails("game.socket has no capture codec at players[1].conn", function(): nil
+        snapshot.save(world)
+    end)
+    snapshot.untrack(conn)
+end
+
 function M.tableGraphsPreserveSharedAndProtectedMetatables(): nil
     local first, second = {}, {}
     local prototype: any = {first = first}

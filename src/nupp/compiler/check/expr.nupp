@@ -2473,6 +2473,12 @@ function expr.install(c: state.Checker): nil
 
     c.infer = function(node: Node): Type
         if not node.expressionAnnotations and not pendingUnsafe[node] then
+            if node.snapshotCaptureRoot then
+                -- What a capture's root is, for the capturability sweep.
+                local inferred = inferValue(node)
+                node.snapshotCaptureType = inferred
+                return inferred
+            end
             return inferValue(node)
         end
         local authorized = pendingUnsafe[node] == true

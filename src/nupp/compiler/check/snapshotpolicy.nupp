@@ -45,6 +45,7 @@ export type Ops = {
     called: function(node: any),
     exported: function(nameTok: any, expr: any),
     resolve: function(target: T.Type): Policy?,
+    packageOf: function(moduleName: string): string,
     sweep: function()
 }
 
@@ -67,7 +68,7 @@ local function identityOf(t: T.Type): string?
 end
 
 --- The module that declares a nominal.
-local function ownerOf(t: T.Type): string?
+export function ownerOf(t: T.Type): string?
     local declared = origin(t) as any
 
     return declared.moduleName
@@ -105,6 +106,7 @@ export function install(c: state.Checker): Ops
     end
 
     local function packageOf(moduleName: string): string
+        -- The package namespace, which is what owns a policy.
         local env = c.env
         if env and env.packageNamespace then
             return env.packageNamespace(moduleName)
@@ -112,6 +114,8 @@ export function install(c: state.Checker): Ops
 
         return moduleName:match("^[^.]+") or moduleName
     end
+
+    ops.packageOf = packageOf
 
     function ops.called(node: any)
         calls[#calls + 1] = node

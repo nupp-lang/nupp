@@ -40,6 +40,28 @@ descriptor is ordinary data, saved like any other value, so a policy writes no
 encoding. `RestoreContext` says whether the restore resumes the captured
 program or forks another one from it, and where the value was captured.
 
+## Capturability
+
+Whether a value can be captured follows from its type. Records, tables,
+closures, coroutines and `cdef` values with a known layout are captured with no
+code. A value that reaches outside the heap, such as a raw pointer or a
+userdata, is captured when a restore policy covers the declared type holding
+it. A capture that can reach one no policy covers is `NUPP2835`, reported at
+the field path:
+
+```text
+world.players[*].conn: Socket has no restore policy
+```
+
+The help names the package that would own the policy. A value reached only
+through `any` is checked when it is saved, and the save's error names the same
+field path, with the element it found: `at players[1].conn`.
+
+What a field saves follows from its type's policy, so a per-shape save policy's
+`transient` list, which overrides that for named fields, is reported by the
+[`snapshot-field-override`](../../../reference/lints.md#snapshot-field-override)
+lint.
+
 ## Where a policy lives
 
 The checker finds a type's policy by the type's identity. No registry exists at

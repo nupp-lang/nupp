@@ -421,6 +421,9 @@ export record Checker
     --- Restore policies the file declares, judged once the whole file is checked.
     snapshotPolicy: any
 
+    --- Snapshot captures the file makes, checked against restore policies.
+    snapshotCapture: any
+
     --- The types and values this file publishes to the project.
     moduleExports: any
 

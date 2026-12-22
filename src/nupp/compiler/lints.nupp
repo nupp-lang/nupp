@@ -153,6 +153,13 @@ lints.all = {
         level = "warning",
         summary = "a project module reached by its full path instead of an import"
     ),
+    lints.Lint(
+        name = "snapshot-field-override",
+        code = "NUPP2521",
+        category = "style",
+        level = "warning",
+        summary = "a save policy overrides what fields of a record save"
+    ),
 }
 
 -- Both spellings reach the same lint: a name is what a person writes, a code is what

@@ -112,7 +112,7 @@ graph TD
     - Depends on spec: `snapshot-identity`
     - Door: one-way: providers write `nupp.snapshot.policy` with a public `nupp.snapshot.RestoreContext`.
     - The checker resolves a policy by type identity, refuses a second policy and a policy outside the type's package or binding package, and orders preparation by descriptor references. In-process tests cover a policy for a standard and a user type, both refusals, and a descriptor captured as ordinary data.
-  - [ ] `snapshot-capturability` Refuse captures no policy covers
+  - [x] `snapshot-capturability` Refuse captures no policy covers
     - Door: one-way: uncovered captures stop compiling and the checker adds the `snapshot-field-override` lint.
     - A capture reaching an uncovered type reports its field path, type and owning package. The same capture through `any` fails at save time with the same path. The `snapshot-field-override` lint reports a field-level override. Plain records, closures, coroutines and known-layout `cdef` values need no code.
   - [ ] `snapshot-prepare-effects` Hold preparation to reversible effects

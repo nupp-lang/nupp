@@ -38,6 +38,7 @@ local unused = require("nupp.compiler.check.unused")
 local discard = require("nupp.compiler.check.discard")
 local privateexport = require("nupp.compiler.check.privateexport")
 local inlinepath = require("nupp.compiler.check.inlinepath")
+local snapshotcapture = require("nupp.compiler.check.snapshotcapture")
 local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
 local nativeonly = require("nupp.compiler.check.nativeonly")
 local nosuspendMod = require("nupp.compiler.check.nosuspend")
@@ -2432,6 +2433,7 @@ function checkMod.check(
     c.derives = derive.install(c)
     c.privateExport = privateexport.install(c)
     c.snapshotPolicy = snapshotpolicy.install(c)
+    c.snapshotCapture = snapshotcapture.install(c, c.snapshotPolicy)
     c.nativeOnly = nativeonly.install(c)
 
     -- Checking a declaration and publishing what it declares. See
@@ -3619,6 +3621,7 @@ function checkMod.check(
     finalizeBoundary(c)
     c.privateExport.sweep()
     c.snapshotPolicy.sweep()
+    c.snapshotCapture.sweep(result.root)
     c.nativeOnly.sweep(result.root)
     inlinepath.sweep(c)
     -- These needed the whole file before they could answer, so they answer here and

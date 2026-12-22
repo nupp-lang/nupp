@@ -635,7 +635,7 @@ local function saveGraph(
         callables = executable and callables or nil,
         threads = checkpoint and threadBindings or nil,
         storage = storage,
-        capture = function(object: any): (string?, string?)
+        capture = function(object: any): (string | false | nil, string?)
             local kind = tracked[object]
             if kind == nil then
                 return nil, nil
@@ -646,7 +646,10 @@ local function saveGraph(
 
                 return kind, descriptor
             end
-            local resource = assert(byKind[kind], "snapshot: resource " .. kind .. " has no capture codec")
+            local resource = byKind[kind]
+            if resource == nil then
+                return false, "snapshot: resource " .. kind .. " has no capture codec"
+            end
             local descriptor = resource.capture(object)
             assert(type(descriptor) == "string", "snapshot: resource capture must return a string")
 

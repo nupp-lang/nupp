@@ -272,7 +272,10 @@ export type Options = {
     sets: SetBindings?,
     strict: boolean,
     checksum: function(string): integer,
-    capture: (function(any): (string?, string?))?,
+
+    --- The resource kind and descriptor a tracked table saves as, nil for an
+    --- ordinary table, or false and the reason for one nothing can save.
+    capture: (function(any): (string | false | nil, string?))?,
     restore: (function(any, string, string): nil)?,
     bindResource: (function(string, string): any)?,
     captureBinding: (function(any): (string?, string?))?,
@@ -291,6 +294,79 @@ export type Options = {
         apply: function(any): nil
     }?
 }
+
+--- One step of a field path, as a refusal prints it.
+local function pathStep(key: any): string
+    if type(key) == "string" and (key as string):match("^[%a_][%w_]*$") then
+        return "." .. (key as string)
+    elseif math.type(key) == "integer" then
+        return "[" .. tostring(key) .. "]"
+    elseif type(key) == "string" then
+        return ("[%q]"):format(key)
+    end
+
+    return "[" .. type(key) .. "]"
+end
+
+--- Where `target` sits under `root`, as the field path a refusal names: the
+--- shortest chain of table fields and captured upvalues reaching it, or nil when
+--- nothing reaches it. Searched only once a save has failed, so the walk every
+--- save makes keeps no parent links.
+local function pathTo(root: any, target: any, callables: CallableBindings?): string?
+    if root == target then
+        return ""
+    end
+    local seen: {[any]: boolean} = {[root] = true}
+    local queue: {any} = {root}
+    local paths: {string} = {""}
+    local head: integer = 1
+    while head <= #queue do
+        local item, path = queue[head], paths[head]
+        head = head + 1
+        local children: {any} = {}
+        local steps: {string} = {}
+        if type(item) == "table" then
+            local key, value = next(item)
+            while key ~= nil do
+                children[#children + 1] = value
+                steps[#steps + 1] = pathStep(key)
+                key, value = next(item, key)
+            end
+        elseif type(item) == "function" and callables ~= nil and callables.functionId(item) ~= nil then
+            local count = callables.capture(item, 0) as integer
+            for index = 1, count do
+                children[#children + 1] = callables.capture(item, index)
+                steps[#steps + 1] = "<upvalue " .. tostring(index) .. ">"
+            end
+        end
+        for index, child in ipairs(children) do
+            local childPath = path .. steps[index]
+            if child == target then
+                return childPath
+            end
+            local kind = type(child)
+            if (kind == "table" or kind == "function") and not seen[child] then
+                seen[child] = true
+                queue[#queue + 1] = child
+                paths[#paths + 1] = childPath
+            end
+        end
+    end
+
+    return nil
+end
+
+--- Raises `message` for `item`, naming where under `root` it was reached.
+--- @raises string always: the refusal, with the field path when one reaches `item`
+local function refuse(root: any, item: any, message: string, callables: CallableBindings?): nil
+    local path = pathTo(root, item, callables)
+    if path == "" then
+        error(message .. " at the root", 0)
+    elseif path ~= nil then
+        error(message .. " at " .. (path:gsub("^%.", "")), 0)
+    end
+    error(message, 0)
+end
 
 --- Encodes plain `value` in the VM's plain graph format.
 --- `ordered` gives identical bytes for the same graph regardless of key
@@ -363,7 +439,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             or nil
         local raw = kind == "userdata" and functionId == nil and storage ~= nil and storage.inspect(item, LIMIT) or nil
         if kind ~= "string" and kind ~= "table" and kind ~= "number" and functionId == nil and raw == nil then
-            error("plain data cannot contain a " .. kind, 0)
+            refuse(value, item, "plain data cannot contain a " .. kind, callables)
         end
         if #objects >= ITEMS then
             error("too many graph objects", 0)
@@ -380,7 +456,12 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
         local descriptor: string? = nil
         local capture = options and options.capture
         if kind == "table" and capture ~= nil then
-            resource, descriptor = capture(item)
+            local kindOf, saved = capture(item)
+            if kindOf == false then
+                refuse(value, item, saved or "snapshot: a resource has no capture codec", callables)
+            elseif kindOf ~= nil then
+                resource, descriptor = kindOf as string, saved
+            end
             if resource ~= nil then
                 assert(descriptor ~= nil, "a resource capture must return a descriptor")
                 objectKind = KIND_RESOURCE

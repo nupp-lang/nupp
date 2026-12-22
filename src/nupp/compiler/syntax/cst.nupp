@@ -47,6 +47,12 @@ interface cst.Hints
     --- Only compiler-registered expression annotations may attach here.
     expressionAttachment: boolean?
 
+    --- The root a snapshot capture saves, and the type the checker inferred for it,
+    --- for the capturability sweep.
+    snapshotCaptureRoot: boolean?
+
+    snapshotCaptureType: any?
+
     --- A type/declaration imported from an annotated plain-Lua comment. It belongs to
     --- the semantic tree but not the lossless ordered children.
     foreignAnnotation: boolean?

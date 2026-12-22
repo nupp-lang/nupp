@@ -303,4 +303,122 @@ export const random = snapshot.policy<math.Random, integer>({
     testAssert.eq(labels(parsed.restorePolicies), "Random", "the standard type's policy")
 end
 
+local GAME = [[
+module game.net
+
+local snapshot = require("nupp.snapshot")
+
+export record Socket
+    handle: voidptr
+end
+
+export record Player
+    name: string
+    conn: Socket
+end
+
+export record World
+    players: {Player}
+    tick: integer
+end
+
+export function save(world: World): string
+    return snapshot.save(world)
+end
+]]
+
+local function captureDiags(source, extra)
+    local files = {["game/net.nupp"] = source}
+    for path, text in pairs(extra or {}) do
+        files[path] = text
+    end
+    local found
+    project(files, function(dir)
+        local _, diags = checked(dir, "game/net.nupp", "NUPP2835")
+        found = diags
+    end)
+
+    return found
+end
+
+function M.refusesACaptureThatReachesATypeNoPolicyCovers()
+    local found = captureDiags(GAME)
+    testAssert.eq(#found, 1, "the socket is refused once")
+    testAssert.eq(found[1].msg, "world.players[*].conn: Socket has no restore policy", "names the field path and type")
+    assert(found[1].help:find('in package "game"', 1, true), found[1].help)
+end
+
+function M.acceptsTheCaptureOnceAPolicyCoversTheType()
+    local covered = GAME:gsub(
+        "\nexport function save",
+        [[
+
+local record SocketState
+    open: boolean
+end
+
+export const socket = snapshot.policy<Socket, SocketState>({
+    capture = function(_: Socket): SocketState
+        return SocketState(open = false)
+    end,
+    prepare = function(_: SocketState, _: snapshot.RestoreContext): Socket
+        error("a socket is not restored")
+    end,
+})
+
+export function save]],
+        1
+    )
+    testAssert.eq(#captureDiags(covered), 0, "a covered type is captured")
+end
+
+function M.capturesPlainRecordsClosuresCoroutinesAndKnownLayoutsWithNoCode()
+    local plain = [[
+module game.net
+
+local snapshot = require("nupp.snapshot")
+
+local struct Vec2
+    x: float64
+    y: float64
+end
+
+export record State
+    position: Vec2
+    names: {[string]: integer}
+    step: function(n: integer): integer
+    script: thread
+    payload: any
+end
+
+export function save(state: State): string
+    return snapshot.save(state)
+end
+]]
+    testAssert.eq(#captureDiags(plain), 0, "nothing here reaches outside the heap")
+end
+
+function M.reportsAFieldOverrideInASavePolicy()
+    local override = [[
+module game.net
+
+local snapshot = require("nupp.snapshot")
+
+export record Cache
+    value: string
+    scratch: string
+end
+
+export function save(cache: Cache): string
+    return snapshot.save(cache, {policies = {{shape = "Cache", transient = {"scratch"}}}})
+end
+]]
+    project({["game/net.nupp"] = override}, function(dir)
+        local _, found = checked(dir, "game/net.nupp", "NUPP2521")
+        testAssert.eq(#found, 1, "the transient list is reported")
+        testAssert.eq(found[1].lint, "snapshot-field-override", "lint name")
+        testAssert.eq(found[1].severity, "warning", "default level")
+    end)
+end
+
 return M
