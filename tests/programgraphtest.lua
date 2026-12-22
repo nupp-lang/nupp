@@ -1869,7 +1869,7 @@ export const value: table = {Reader = Reader}
             #inputs + 1
         ] = checked('module nupp.runtime.libraryvalues\nexport const functions = {}', 'nupp.runtime.libraryvalues')
         for _, name in ipairs({"math", "table"}) do
-            local member = name == "math" and "Xoshiro128" or "Array"
+            local member = name == "math" and "Random" or "Array"
             local extension = checked(
                 'module nupp.runtime.standard'
                 .. name
