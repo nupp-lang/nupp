@@ -120,18 +120,50 @@ host's registered providers. Exclude `package.loadlib` and LuaJIT controls.
 Use the same checker, lowering, image verifier and module linker for source
 supplied at run time and at build time. Reuse the module and program entry
 points in [corechunk](../../../src/nupp/compiler/vm/corechunk.nupp).
-The following names describe the proposed API.
+The calls live in the `compiler` namespace, so a program that never
+names `compiler` can be packaged without the compiler.
 
-| Call | Input | Successful result |
+| Call | Input | Result |
 | --- | --- | --- |
-| `compiler.compile<T>` | Source text, source name and import interfaces | A reusable unit whose entry returns `T` |
-| `compiler.load<T>` | A file and import interfaces | The same unit with file locations |
-| `unit.run(imports)` | Implementations of the declared imports | The expression value, function or module exports of type `T` |
+| `compiler.compile<T>` | Source text, source name and import interfaces | `unit, nil` or `nil, err` |
+| `compiler.load<T>` | A file and import interfaces | The same, with the file's path as each span's file |
+| `unit:run(imports)` | Implementations of the declared imports | The expression value, function or module exports of type `T` |
+
+```nupp
+local unit, err = compiler.compile<integer>("10 + i", "sum", interfaces)
+if not unit then
+    print(err.diagnostics)
+    return
+end
+if #unit.diagnostics > 0 then
+    warn(tostring(unit.diagnostics))
+end
+assert(unit:run({i = 32}) == 42)
+
+local plugin = assert(compiler.load<Plugin>(path, interfaces)):run(modules)
+```
+
+`interfaces` names the checked interface of each import, here `i` as an
+`integer`. The `language-units` task settles its spelling.
+
+A unit is the compiled, checked result: a reusable entry with a result
+contract and declared imports. Source text remains a chunk. A unit's
+`diagnostics` holds the warnings of a successful compilation. The `err`
+of a failed one is a typed compile error whose `diagnostics` holds every
+diagnostic, errors and warnings alike. Its `__tostring` renders them, so
+`assert(compiler.compile(...))` raises with the full report and a
+protected caller can still read each span. A missing compiler
+capability, an unreadable file and a refused permission also fail
+through `err`, as diagnostics without a source place under their own
+codes, as the CLI reports them. `err` means only that no unit was
+produced. `unit:run` raises its errors as any call does, so the two
+failures never share a channel.
 
 For an expression, compile a Nupp entry that returns it. Compiling
-`return 6 * 7` with an expected `integer` succeeds. Running the unit
-returns `42`. Compiling `return "42"` against that contract fails before
-any initializer runs. Without a type argument the unit returns `unknown`
+`6 * 7` or `return 6 * 7` with an expected `integer` succeeds. Running
+the unit returns `42`. Compiling `"42"` against that contract fails
+before any initializer runs. A name the source uses must be a declared
+import. Without a type argument the unit returns `unknown`
 for the caller to narrow. Check the type, effects, ownership and nominal
 identity of imports and results. Reject an unverified dynamic claim at a
 typed boundary. A missing import never falls back to an ambient global.
@@ -139,9 +171,8 @@ Validate each supplied module against its checked interface before any
 application initializer runs. A different instance can share compiled
 code only if all assumptions used to specialize that code still hold.
 
-Compilation returns either a unit or structured diagnostics with source
-spans. Each run creates a fresh instance. Keep execution separate so the
-caller can handle a raised error, cancellation or suspension as for any
+Each run creates a fresh instance with its own bindings and state.
+Keep execution separate so the caller can handle a raised error, cancellation or suspension as for any
 Nupp call. Honor host permissions, compile-time input rules and execution
 budgets. A loader with explicit imports alone does not isolate hostile code.
 A package that omits the compiler reports the missing capability before
@@ -157,6 +188,81 @@ See [runtime contracts](../../design/runtime/nupp-native-runtime/nupp-runtime-co
 for image admission and [compiled tiers](../compiler/compiled-tiers.md#design)
 for execution. Keep binary installation internal. Retire the public Lua
 `load` family and `string.dump` after their callers have replacements.
+
+### Diagnostics
+
+One diagnostic type serves the checker, lints, the text report, `--json`,
+the language server and runtime compilation. Each of those renders or
+returns the same value. A diagnostic is plain data in byte offsets.
+
+```nupp
+export record compiler.Span
+    file: string
+    offset: integer
+    length: integer
+end
+
+export record compiler.Related
+    span: compiler.Span
+    message: string
+end
+
+export record compiler.Edit
+    span: compiler.Span
+    newText: string
+end
+
+export record compiler.Fix
+    title: string
+    edits: {compiler.Edit}
+end
+
+export record compiler.Diagnostic
+    severity: "error" | "warning"
+    code: string
+    message: string
+    span: compiler.Span
+    help: string?
+    notes: {string}?
+    related: {compiler.Related}?
+    fixes: {compiler.Fix}?
+    lint: string?
+end
+```
+
+A span's `file` is a path or the source name given to `compile`. Its
+`offset` is the 1-based byte where it starts and `length` counts bytes.
+An offset of `0` means the diagnostic has no place in source. `code` is
+the stable code an `@allow` names. Derive the reference anchor from the
+code, as `--json` does, rather than storing it. Leave `notes`, `related`
+and `fixes` nil when empty, so a typical diagnostic is two records.
+
+A `compiler.Diagnostics` value is an array of diagnostics, so `#`,
+indexing and `ipairs` work. It keeps the source text of each file it
+names and builds that file's line starts on first use, shared by every
+diagnostic from it. `diagnostics:position(span)` returns the 1-based
+line and byte column as two values. `diagnostics:text(span)` returns the
+covered source. Its `__tostring` prints the CLI's text report, so
+`print(err.diagnostics)` needs no loop. Printing a single diagnostic
+renders it the same way.
+
+Store no lines, columns or nested position tables on a diagnostic. The
+checker raises one from the token it holds by copying two integers. The
+check cache stores it as written, and keys by content, so stored offsets
+always match their text. Comparing, ordering, deduplicating and matching
+an `@allow` against spans is integer arithmetic. A fix applies as byte
+splices. Renderers convert at their edge: the text report and `--json`
+to 1-based byte positions, the language server to its negotiated
+encoding through [lsp text](../../../src/nupp/tools/lsp/text.nupp).
+The language server keeps attaching fixes as code actions and choosing
+editor severities. No protocol's position model enters the compiler.
+
+Retire the checker's open `Diagnostic` table type in
+[check state](../../../src/nupp/compiler/check/state.nupp), its loose
+`line` and `col` fields and its `{any}` related locations and fixes.
+A raise site that knows only a line and column takes the offset and
+length of the token it already holds. Severities stay `error` and
+`warning`. Add a severity only with a use case and its renderers.
 
 ### Introspection and lifetime
 
@@ -242,6 +348,7 @@ graph TD
     language_math["language-math Simplify the math namespace"]
   end
   subgraph phase_language_evaluation["language-evaluation Compile and run checked Nupp at run time"]
+    language_diagnostics["language-diagnostics Report every diagnostic as one offset record"]
     language_units["language-units Compile text and files to reusable units"]
     language_instances["language-instances Bind imports and execute independent instances"]
   end
@@ -261,7 +368,8 @@ graph TD
   end
   language_inventory --> language_prelude
   language_prelude --> language_math
-  language_math --> language_units
+  language_math --> language_diagnostics
+  language_diagnostics --> language_units
   language_units --> language_instances
   language_instances --> language_loader
   language_loader --> language_seal
@@ -290,9 +398,13 @@ graph TD
   - Migrate the test runner, benchmarks and generator callers to `math.Random`. Test independent streams, replay, reseeding, range bounds, shuffling and checkpoint round trips. Reject incompatible checkpoints without changing the next draw.
   - Test the numeric cases above in ordinary and compiled code, including integers on either side of 2^53 and a fused result that differs from separate operations. Preserve geometry results and its stated tolerances.
 - [ ] `language-evaluation` Compile and run checked Nupp at run time (**PHASE**)
+  - [ ] `language-diagnostics` Report every diagnostic as one offset record
+    - Door: one-way: `compiler.Diagnostic` becomes the public record embedded programs and tools read.
+    - The checker, lints, text report, `--json` and language server produce and render the record in [diagnostics](#diagnostics). No raise site stores a line or column. In-process tests cover positions from offsets across multibyte text, rangeless diagnostics, related spans in another file, fix edits applied as byte splices, `__tostring` of one diagnostic and of a list, and a cached diagnostic read back unchanged. The text report and `--json` output are byte-identical before and after.
   - [ ] `language-units` Compile text and files to reusable units
     - Door: one-way: the public compiler entry points define the result and diagnostic contracts for embedded programs.
     - In-process tests cover expression and function results, module exports, unknown results, wrong imports and results, source positions, permission refusal and a package without the compiler. Compilation runs no application initializer.
+    - A successful unit carries its warnings in `unit.diagnostics`. A failure returns `nil, err`, and `assert` on that pair raises the rendered report with every diagnostic still readable from the caught error. A raise inside `unit:run` stays a raised error.
   - [ ] `language-instances` Bind imports and execute independent instances
     - Run a cached unit twice with isolated state. Cover cycles, failed initialization, cancellation, suspension, retained closures, stale imports and snapshot restoration. Compare results with the same checked build-time module.
     - Exercise the runtime tiering and reload rules when enabled. Keep execution correct without a JIT.

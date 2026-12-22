@@ -35,7 +35,8 @@ the migration is open, then use the generated reference for the living API.
 ## Changes and replacements
 
 - Compile text with `compiler.compile<T>` and files with `compiler.load<T>`.
-  Evaluate with `unit.run(imports)`. Retire binary dumping and loading.
+  Both return `unit, nil` or `nil, err`. Evaluate with
+  `unit:run(imports)`. Retire binary dumping and loading.
   Keep `require` for stable imports. Replace environment and `package`
   mutation with instance configuration. Remove Lua version probes and
   use explicit host capabilities where needed.
@@ -75,7 +76,7 @@ and member paths. Exclude one private namespace backing value and add
 366 public paths from source. The 3,118 resulting names include 1,881
 operations to retain or change, eight to verify, 80 to retire and 1,149
 types, fields and values. Count renamed operations once under the new name.
-The three proposed compiler calls are additional.
+The proposed compiler calls and types are additional.
 
 To reproduce the starting model at that revision, run the following from
 the repository root.
@@ -98,13 +99,30 @@ annotations.
 ## Proposed public additions
 
 The [runtime evaluation contract](../../todo/language/nupp-language-contract.md#runtime-evaluation)
-defines these additions. `unit` denotes the returned value.
+and [diagnostics](../../todo/language/nupp-language-contract.md#diagnostics)
+define these additions. `unit` and `err` denote the returned values.
 
 | Public call | Purpose |
 | --- | --- |
-| `compiler.compile<T>` | Check and compile source text. |
-| `compiler.load<T>` | Check and compile a source file. |
-| `unit.run(imports)` | Evaluate the unit with supplied imports. |
+| `compiler.compile<T>` | Check and compile source text. Return `unit, nil` or `nil, err`. |
+| `compiler.load<T>` | Check and compile a source file. Return `unit, nil` or `nil, err`. |
+| `unit:run(imports)` | Evaluate the unit with supplied imports. |
+| `compiler.Diagnostics:position` | Return a span's 1-based line and byte column. |
+| `compiler.Diagnostics:text` | Return the source a span covers. |
+| `compiler.Diagnostics:__tostring` | Render the CLI's text report. |
+| `compiler.Diagnostic:__tostring` | Render one diagnostic as the text report does. |
+| `err:__tostring` | Render every diagnostic of a failed compilation. |
+
+| Owner | Types, fields and values |
+| --- | --- |
+| `compiler` | `Diagnostic`, `Diagnostics`, `Edit`, `Fix`, `Related`, `Span` |
+| `compiler.Diagnostic` | `code`, `fixes`, `help`, `lint`, `message`, `notes`, `related`, `severity`, `span` |
+| `compiler.Edit` | `newText`, `span` |
+| `compiler.Fix` | `edits`, `title` |
+| `compiler.Related` | `message`, `span` |
+| `compiler.Span` | `file`, `length`, `offset` |
+| `unit` | `diagnostics` |
+| `err` | `diagnostics` |
 
 ## Globals and assertions
 
