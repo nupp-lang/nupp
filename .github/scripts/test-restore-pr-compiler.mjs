@@ -106,7 +106,7 @@ function fixture(context, { windows = false, key = receipt, overrides = {} } = {
     };
     const destination = join(root, 'restored');
     return {
-        artifact, run, pull, commit, attempts, tar, destination, options,
+        artifact, run, pull, commit, attempts, tar, destination, options, destinations, root,
         restore: (extra = {}) => restore(artifactName, destination, receipt, { ...options, ...extra }),
     };
 }
@@ -180,4 +180,63 @@ test('the checkout must be the expected merge candidate', () => {
     const [head, tree] = execFileSync('git', ['rev-parse', 'HEAD', 'HEAD^{tree}'], { encoding: 'utf8' }).trim().split(/\r?\n/);
     assert.equal(currentTree(head), tree);
     assert.throws(() => currentTree('0'.repeat(40)), /checkout differs/);
+});
+
+// The Windows ARM64 seed and its result travel separately. The seed is
+// a private builder. Never install its files into the selected compiler.
+function windowsPair(context, runtime = 'anchor runtime') {
+    const setup = fixture(context, { windows: true, overrides: { 'core-cli/builder': null } });
+    const dir = join(setup.root, 'seed');
+    mkdirSync(dir);
+    const key = 'nupp-windows-arm64-stage-one-v1-' + '4'.repeat(64);
+    writeFileSync(join(dir, 'stage-key'), key + '\n');
+    writeFileSync(join(dir, 'runtime.exe'), runtime);
+    writeFileSync(join(dir, 'compiler.bundle'), 'anchor image');
+    const tar = join(setup.root, 'windows-stage.tar');
+    const zip = join(setup.root, 'seed.zip');
+    execFileSync('cmake', ['-E', 'tar', 'cf', tar, '--format=gnutar', '.'], { cwd: dir });
+    copyFileSync(tar, join(dir, 'windows-stage.tar'));
+    execFileSync('cmake', ['-E', 'tar', 'cf', zip, '--format=zip', 'stage-key', 'windows-stage.tar'], { cwd: dir });
+    const stage = { ...setup.artifact, name: 'windows-arm64-stage-one', id: 12 };
+    setup.destinations[`repos/${repository}/actions/runs/10/artifacts`].artifacts.push(stage);
+    const { fetch, environment } = setup.options;
+    environment.RUNNER_ARCH = 'ARM64';
+    const request = setup.options.request;
+    setup.options.request = (path, ...fields) => {
+        const result = request(path, ...fields);
+        if (!path.endsWith('/artifacts')) return result;
+        return { artifacts: result.artifacts.filter(item => fields.includes('name=' + item.name)) };
+    };
+    setup.options.fetch = (repo, artifact, path) => {
+        if (artifact.id !== 12) return fetch(repo, artifact, path);
+        setup.attempts.push(12);
+        copyFileSync(zip, path);
+    };
+    return { ...setup, stage, key };
+}
+
+test('verifies a Windows ARM64 PR compiler against the seed pair from the same run', async context => {
+    const setup = windowsPair(context);
+    await setup.restore({ windowsStageKey: setup.key });
+    assert.deepEqual(readFileSync(join(setup.destination, 'core-cli.tar')), readFileSync(setup.tar));
+    assert.equal(readFileSync(join(setup.destination, 'compiler-key'), 'utf8').trim(), receipt);
+    assert.equal(existsSync(join(setup.destination, 'windows-stage.tar')), false);
+    assert.deepEqual(setup.attempts.sort(), [11, 12]);
+});
+
+test('rejects an absent, stale or unrelated Windows seed before publishing', async context => {
+    const setup = windowsPair(context);
+    const environment = { ...setup.options.environment, RUNNER_ARCH: 'X64' };
+    await assert.rejects(setup.restore({ environment, windowsStageKey: setup.key }), /only Windows ARM64/);
+    assert.deepEqual(setup.attempts, []);
+    await assert.rejects(setup.restore(), /missing or oversized/);
+    await assert.rejects(setup.restore({ windowsStageKey: setup.key + '0' }), /receipt differs/);
+    setup.stage.size_in_bytes = 100001;
+    await assert.rejects(setup.restore({ windowsStageKey: setup.key, downloadLimit: 100000 }), /metadata exceeds/);
+    setup.stage.expired = true;
+    await assert.rejects(setup.restore({ windowsStageKey: setup.key }), /missing/);
+    assert.equal(existsSync(setup.destination), false);
+    const other = windowsPair(context, 'another runtime');
+    await assert.rejects(other.restore({ windowsStageKey: other.key }), /builder digest differs/);
+    assert.equal(existsSync(other.destination), false);
 });

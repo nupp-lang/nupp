@@ -6,6 +6,11 @@ archive=$1
 destination=$2
 key_limit=${3:-4096}
 tar_limit=${4:-1073741824}
+case ${5:-compiler} in
+    compiler) key=compiler-key; payload=core-cli.tar ;;
+    windows-stage) key=stage-key; payload=windows-stage.tar ;;
+    *) exit 1 ;;
+esac
 case "$archive" in
     [A-Za-z]:*) archive=$(cygpath -u "$archive") ;;
     /*) ;;
@@ -31,8 +36,13 @@ trap 'rm -rf -- "$staging"' EXIT
 if ! unzip -Z1 "$archive" </dev/null | head -c 128 > "$staging/entries"; then
     fail 'cannot list archive members'
 fi
-if ! cmp -s "$staging/entries" <(printf '%s\n' compiler-key core-cli.tar) \
-    && ! cmp -s "$staging/entries" <(printf '%s\n' core-cli.tar compiler-key); then
+# Native Windows unzip lists entries with CRLF. Match the complete
+# listing in either order without rewriting names or payload bytes.
+matches() {
+    cmp -s "$staging/entries" <(printf '%s\n' "$1" "$2") ||
+        cmp -s "$staging/entries" <(printf '%s\r\n' "$1" "$2")
+}
+if ! matches "$key" "$payload" && ! matches "$payload" "$key"; then
     fail 'unexpected archive members'
 fi
 rm -- "$staging/entries"
@@ -45,7 +55,7 @@ copy_member() {
     [[ -s "$output" && $(wc -c < "$output") -le $limit ]] || fail "unexpected size for $name"
 }
 
-copy_member compiler-key "$key_limit"
-copy_member core-cli.tar "$tar_limit"
+copy_member "$key" "$key_limit"
+copy_member "$payload" "$tar_limit"
 mv -- "$staging" "$destination"
 trap - EXIT

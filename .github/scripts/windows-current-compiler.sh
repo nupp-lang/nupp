@@ -9,7 +9,16 @@ target=aarch64-pc-windows-gnullvm
 [[ $RUNNER_OS-$RUNNER_ARCH == Windows-ARM64 && -n $ImageOS && -n $ImageVersion ]] || exit 1
 [[ $CORE_PINS =~ ^[a-f0-9]{64}$ && -z ${NUPP_CORE_SECOND_STAGE:-} ]] || exit 1
 family="nupp-corecli-v4-Windows-ARM64-$CORE_PINS-$target-$ImageOS-"
-if [[ -z $expected ]]; then
+# A ready PR records stage-0 on every platform. Windows still builds
+# stage two with build-from. Prove that relationship with both archives
+# from the same successful run before handing off the selected generation.
+if [[ ${3:-} == pr ]]; then
+    [[ -z $expected && ${GITHUB_EVENT_NAME:-} == merge_group && ! -e $dir ]] || exit 1
+    [[ ${CORE_INPUTS:-} =~ ^[a-f0-9]{64}$ && ${WINDOWS_STAGE_KEY:-} =~ ^nupp-windows-arm64-stage-one-v1-[a-f0-9]{64}$ ]] || exit 1
+    node .github/scripts/restore-pr-compiler.mjs "nupp-compiler-v1-$family" "$dir" \
+        "$family$ImageVersion-$CORE_INPUTS-stage-0" "$WINDOWS_STAGE_KEY"
+    unset GH_TOKEN
+elif [[ -z $expected ]]; then
     bash .github/scripts/restore-trunk-artifact.sh "nupp-compiler-v1-$family" "$dir" "$TRUNK_COMMITS"
     unset GH_TOKEN
 fi
@@ -20,9 +29,14 @@ receipt=$(cat "$dir/compiler-key")
 # next runner can verify the selected generation on a newer image.
 [[ $receipt == "$family"* ]] || exit 1
 revision=${receipt#"$family"}
-[[ $revision =~ ^[[:alnum:]._-]+-[0-9a-f]{64}-stage-self$ ]] || exit 1
+if [[ ${3:-} == pr || ( -n $expected && $revision == *-stage-0 ) ]]; then
+    [[ ${GITHUB_EVENT_NAME:-} == merge_group && ${CORE_INPUTS:-} =~ ^[a-f0-9]{64}$ ]] || exit 1
+    [[ $revision =~ ^[[:alnum:]._-]+-$CORE_INPUTS-stage-0$ ]] || exit 1
+else
+    [[ $revision =~ ^[[:alnum:]._-]+-[0-9a-f]{64}-stage-self$ ]] || exit 1
+fi
 if [[ -z $expected ]]; then
-    [[ ${revision%-*-stage-self} == "$ImageVersion" ]] || exit 1
+    [[ ${revision%-*-stage-*} == "$ImageVersion" ]] || exit 1
 fi
 
 staged=$(mktemp -d)
