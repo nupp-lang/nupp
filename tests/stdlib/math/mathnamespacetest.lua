@@ -27,7 +27,8 @@ function M.unsupportedMathMembersAreRejectedAsCallsAndValues()
         local field = "math." .. name
         local binary = name == "ldexp" or name == "atan2" or name == "pow"
         local args = binary and "(0.5, 2)" or "(0.5)"
-        for _, source in ipairs({"return " .. field .. args, "return " .. field}) do
+        for _, expression in ipairs({field .. args, field}) do
+            local source = "print(" .. expression .. ")"
             local parsed = parser.parse(source, "math-namespace.nupp")
             test.eq(#parsed.errors, 0)
             local diagnostics = check.check(parsed, "math-namespace.nupp", env)
