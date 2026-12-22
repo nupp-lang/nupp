@@ -186,8 +186,10 @@ function M.open(options)
                 return "'" .. value:gsub("'", "'\"'\"'") .. "'"
             end
 
+            -- An auto-started Git monitor inherits the worker's report
+            -- pipes and keeps the supervisor waiting after the tests finish.
             local pipe = io.popen(
-                "git -C " .. quote(
+                "git -c core.fsmonitor=false -C " .. quote(
                     fs.absolute(root .. "/..")
                 ) .. " ls-files -z --cached --others --exclude-standard -- " .. quote(path),
                 "r"
