@@ -4,7 +4,7 @@ category: Standard library
 
 # Nupp standard library inventory
 
-Use this table to decide what to do with a library name during the
+Only public APIs belong in these tables. Use them to plan the
 [language migration](../../todo/language/nupp-language-contract.md#design).
 For example, `math.u32.rotateleft` stays, `bit.rol` goes away and the
 generator named after its algorithm becomes `math.Random`.
@@ -23,7 +23,6 @@ is a namespace whose three children have their own entries.
 - **Change** the public contract as described below.
 - **Retire** the public name after migrating callers. Omit it immediately
   if it exists only as an unused declaration.
-- **Internal** means a runtime detail should stay private.
 - **Verify** marks a declaration without a clear implementation on both
   call paths. Require a Nupp caller or documented use case, direct and
   first-class calls and tests for each supported target before keeping it.
@@ -72,9 +71,14 @@ the migration is open, then use the generated reference for the living API.
 ## Coverage
 
 At `74a608ea0` the reference model has 60 modules and 2,753 distinct item
-and member paths. This inventory adds 436 names from source, for 3,189
-distinct paths including 2,000 operations. To reproduce the starting model
-at that revision, run the following from the repository root.
+and member paths. Exclude one private namespace backing value and add
+366 public paths from source. The 3,118 resulting names include 1,881
+operations to retain or change, eight to verify, 80 to retire and 1,149
+types, fields and values. Count renamed operations once under the new name.
+The three proposed compiler calls are additional.
+
+To reproduce the starting model at that revision, run the following from
+the repository root.
 
 ```sh
 ./bin/nupp doc --target docs --kind json -o build/library.json src
@@ -85,9 +89,22 @@ Walk each module's `items` and recursively visit `members`. Deduplicate by
 the assigned exports of `io.cli` and `simd`, the `simd.reducer` signatures,
 `debug.bench.FrameSession` methods and the methods on the re-exported
 geometry and generator types. Count callable aliases as operations.
-Include the three runtime services below explicitly. Exclude language
-annotations, compiler helpers, private modules, generated helpers and
-provider implementations behind public interfaces.
+Follow [public visibility](../../../docs/learn/tooling/documentation.md)
+even when a private implementation ships with an application. Include
+public interfaces that host authors implement. Exclude private modules,
+provider implementations, storage layouts, compiler helpers and language
+annotations.
+
+## Proposed public additions
+
+The [runtime evaluation contract](../../todo/language/nupp-language-contract.md#runtime-evaluation)
+defines these additions. `unit` denotes the returned value.
+
+| Public call | Purpose |
+| --- | --- |
+| `compiler.compile<T>` | Check and compile source text. |
+| `compiler.load<T>` | Check and compile a source file. |
+| `unit.run(imports)` | Evaluate the unit with supplied imports. |
 
 ## Globals and assertions
 
@@ -96,7 +113,6 @@ provider implementations behind public interfaces.
 | Global | Keep | `assert`, `error`, `ipairs`, `next`, `pairs`, `pcall`, `print`, `rawequal`, `rawget`, `rawlen`, `select`, `tonumber`, `tostring`, `type` | `Set` |
 | Global | Keep | `warn`, `xpcall` |  |
 | Global | Change | `collectgarbage`, `getmetatable`, `rawset`, `require`, `setmetatable` |  |
-| Global | Retire | `dofile`, `gcinfo`, `getfenv`, `load`, `loadfile`, `loadstring`, `newproxy`, `setfenv`, `unpack` | `_G`, `_VERSION` |
 | `assert` | Keep | `contains`, `deepeq`, `eq`, `fail`, `falsy`, `ge`, `gt`, `isnil`, `istype`, `le`, `lt`, `matches`, `ne`, `near` |  |
 | `assert` | Keep | `notcontains`, `notmatches`, `notnil`, `raises`, `truthy` |  |
 | `assert.suite` | Keep | `cases`, `fact`, `fixture`, `isnotexecuted`, `isskip`, `metric`, `notexecuted`, `notexecutedreason`, `requirecapability`, `skip`, `skipreason`, `work` |  |
@@ -107,10 +123,8 @@ provider implementations behind public interfaces.
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
 | `string` | Keep | `byte`, `char`, `find`, `format`, `gmatch`, `gsub`, `len`, `lower`, `match`, `rep`, `reverse`, `sub`, `upper` |  |
-| `string` | Retire | `dump` |  |
 | `table` | Keep | `capacity`, `clear`, `clone`, `concat`, `contains`, `createset`, `fill`, `freeze`, `insert`, `isfrozen`, `keyset`, `move`, `new`, `newhashset` | `Array`, `Pool`, `Set` |
 | `table` | Keep | `pack`, `remove`, `reserve`, `setintersect`, `setsubtract`, `setunion`, `sort`, `unpack` |  |
-| `table` | Retire | `maxn` |  |
 | `table.Array` | Keep | `alloc`, `bytes`, `destroy`, `layoutof`, `newarray`, `read`, `scalar`, `write` | `count`, `FieldLayout`, `fingerprint`, `float`, `InstanceLayout`, `int16`, `int32`, `int64`, `int8`, `Layout`, `number`, `Scalar`, `SegmentLayout`, `storagekind` |
 | `table.Array` | Keep |  | `Token`, `uint16`, `uint32`, `uint64`, `uint8` |
 | `table.Array.FieldLayout` | Keep |  | `alignment`, `ctype`, `elementsize`, `identity`, `name`, `ordinal` |
@@ -123,17 +137,13 @@ provider implementations behind public interfaces.
 ## Math and geometry
 
 `math.geometry` groups `f32`, `f64` and `camera`. Each precision owns
-the methods on its exported types. The generator rows use the old
-name so callers can find the migration to `math.Random`.
+the methods on its exported types.
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
 | `math` | Keep | `abs`, `acos`, `asin`, `ceil`, `cos`, `dtangle`, `exp`, `floor`, `fmod`, `lerp`, `log`, `max`, `min`, `sin` | `huge`, `maxinteger`, `mininteger`, `pi` |
 | `math` | Keep | `sqrt`, `tan`, `tointeger`, `type`, `wrapangle` |  |
-| `math` | Change | `atan`, `random`, `randomseed` | `Xoshiro128` |
-| `math` | Verify | `cosh`, `deg`, `frexp`, `ldexp`, `modf`, `rad`, `sinh`, `tanh` |  |
-| `math` | Internal |  | `value` |
-| `math` | Retire | `atan2`, `pow` |  |
+| `math` | Change | `atan`, `random`, `randomseed` | `Random` |
 | `math.f32` | Keep | `add`, `div`, `exp`, `fma`, `frombf16bits`, `frombits`, `fromf16bits`, `max`, `min`, `mul`, `narrow`, `round`, `sqrt`, `sub` |  |
 | `math.f32` | Keep | `tobf16bits`, `tobits`, `tof16bits` |  |
 | `math.geometry.camera` | Keep | `tryMatricesInto` |  |
@@ -171,12 +181,12 @@ name so callers can find the migration to `math.Random`.
 | `math.i32` | Keep | `wrap`, `xorbits` |  |
 | `math.quat` | Keep | `add`, `basis`, `conjugate`, `dot`, `fromaxisangle`, `fromto`, `identity`, `inverse`, `len`, `lengthsquared`, `mul`, `nlerp`, `normalize`, `rotate` |  |
 | `math.quat` | Keep | `scale`, `slerp`, `sub`, `toaxisangle`, `tomatrix` |  |
+| `math.Random` | Change | `constructor`, `integer`, `next`, `range`, `reseed`, `setstate`, `shuffle`, `state` |  |
 | `math.u32` | Keep | `add`, `andbits`, `div`, `fromi32`, `leadingzeros`, `lessorequal`, `lessthan`, `mod`, `mul`, `notbits`, `orbits`, `popcount`, `rotateleft`, `rotateright` |  |
 | `math.u32` | Keep | `shiftleft`, `shiftrightlogical`, `sub`, `toi32`, `trailingzeros`, `wrap`, `xorbits` |  |
 | `math.u64` | Keep | `andbits`, `leadingzeros`, `popcount`, `prefixxor`, `rotateleft`, `rotateright`, `sub`, `trailingzeros` |  |
 | `math.vec2` | Keep | `add`, `angle`, `anglebetween`, `cross`, `dist`, `distancesquared`, `dot`, `len`, `lengthsquared`, `lerp`, `movetowards`, `normalize`, `project`, `reflect` |  |
 | `math.vec2` | Keep | `rotate`, `scale`, `signedanglebetween`, `sub` |  |
-| `math.Xoshiro128` | Change | `constructor`, `integer`, `next`, `range`, `reseed`, `setstate`, `shuffle`, `state` |  |
 
 ## Vector operations
 
@@ -216,10 +226,10 @@ name so callers can find the migration to `math.Random`.
 | `simd.PropagatingArgMin` | Keep | `add`, `value` |  |
 | `simd.PropagatingMax` | Keep | `add`, `value` |  |
 | `simd.PropagatingMin` | Keep | `add`, `value` |  |
-| `simd.Reducer` | Keep | `add`, `value` |  |
 | `simd.reducer` | Keep | `algebraicdot`, `algebraicproduct`, `algebraicsum`, `all`, `andbits`, `any`, `compensatedsum`, `count`, `integerargmax`, `integerargmin`, `integermax`, `integermin`, `numberargmax`, `numberargmin` |  |
 | `simd.reducer` | Keep | `numbermax`, `numbermin`, `orbits`, `ordereddot`, `orderedproduct`, `orderedsum`, `pairwisedot`, `pairwiseproduct`, `pairwisesum`, `propagatingargmax`, `propagatingargmin`, `propagatingmax`, `propagatingmin`, `wrappingproduct` |  |
 | `simd.reducer` | Keep | `wrappingsum`, `xorbits` |  |
+| `simd.Reducer` | Keep | `add`, `value` |  |
 | `simd.Species` | Keep | `convert`, `gather`, `iota`, `load`, `loadpairs`, `loadquads`, `loadtriples`, `map`, `mask`, `narrow`, `over`, `reinterpret`, `scatter`, `scatterunchecked` | `lanes` |
 | `simd.Species` | Keep | `splat`, `store`, `storepairs`, `storequads`, `storetriples`, `tail`, `widen` |  |
 | `simd.Vector` | Keep | `__add`, `__div`, `__eq`, `__le`, `__lt`, `__mod`, `__mul`, `__sub`, `__unm`, `align`, `compress`, `deinterleave`, `expand`, `extract` |  |
@@ -547,7 +557,6 @@ name so callers can find the migration to `math.Random`.
 | --- | --- | --- | --- |
 | `debug` | Keep | `traceback` |  |
 | `debug` | Change | `getinfo` |  |
-| `debug` | Retire | `gethook`, `getlocal`, `getmetatable`, `getregistry`, `getupvalue`, `sethook`, `setlocal`, `setmetatable`, `setupvalue`, `upvaluejoin` |  |
 | `debug.bench` | Keep | `case`, `checksumtext`, `compare`, `compilerchange`, `decode`, `format`, `frames`, `keep`, `report`, `suite` | `Case`, `FormatOptions`, `FrameSession`, `Invocation`, `Measurement`, `oldest`, `schema`, `SuiteCase`, `SuiteOptions`, `Variant` |
 | `debug.bench.Case` | Keep |  | `checksum`, `n`, `name` |
 | `debug.bench.FormatOptions` | Keep |  | `forks`, `geomean`, `notes` |
@@ -567,35 +576,26 @@ name so callers can find the migration to `math.Random`.
 | `debug.reload` | Keep | `generation`, `poll` | `ReloadPoll` |
 | `debug.reload.ReloadPoll` | Keep |  | `basegeneration`, `diagnostics`, `generation`, `kind`, `patch`, `reason` |
 
-## Runtime services
+## Pending public decisions
 
-These three runtime entry points live under the private `nupp` package.
-`Game` and `PreparedVm` label returned handles. A handle name here
-does not imply an exported constructor.
+These public declarations need evidence before inclusion in the target API.
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
-| `nupp.foreign` | Keep | `rebind`, `release`, `retain` |  |
-| `nupp.snapshot` | Keep | `durable`, `fileStrategy`, `inspect`, `load`, `loadData`, `loadDurable`, `loadInto`, `prepare`, `prepareDurable`, `save`, `saveData`, `section`, `track`, `untrack` | `DurableLoad`, `DurableOptions`, `FileStrategy`, `Header`, `Options`, `Policy`, `Prepared`, `Resource` |
-| `nupp.snapshot` | Keep | `writableFileStrategy` |  |
-| `nupp.snapshot.DurableLoad` | Keep |  | `application`, `policies`, `resources`, `shape`, `validate`, `version` |
-| `nupp.snapshot.DurableOptions` | Keep |  | `application`, `metadata`, `path`, `policies`, `resources`, `sections`, `select`, `version` |
-| `nupp.snapshot.Header` | Keep |  | `application`, `metadata`, `sections`, `version` |
-| `nupp.snapshot.Options` | Keep |  | `policies`, `resources`, `shape`, `validate` |
-| `nupp.snapshot.Policy` | Keep |  | `afterLoad`, `beforeSave`, `name`, `shape`, `transient` |
-| `nupp.snapshot.Prepared` | Keep | `close`, `publish`, `value` |  |
-| `nupp.snapshot.Resource` | Keep |  | `capture`, `discard`, `kind`, `restore` |
-| `nupp.vm` | Keep | `spawn` |  |
-| `nupp.vm.Game` | Keep | `capture`, `close`, `fork`, `generation`, `poll`, `prepareRestore`, `replace`, `step` |  |
-| `nupp.vm.PreparedVm` | Keep | `close` |  |
+| `math` | Verify | `cosh`, `deg`, `frexp`, `ldexp`, `modf`, `rad`, `sinh`, `tanh` |  |
 
-## Compatibility modules
+## Migration of retired public names
 
-Retire each of these namespaces after moving its callers.
+These names are outside the target API. Use this list to find callers
+of formerly public declarations, including ones that never had a VM
+implementation. Move `math.Xoshiro128` callers to `math.Random` as
+described in [random sequences](../../todo/language/nupp-language-contract.md#random-sequences).
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
+| Global | Retire | `dofile`, `gcinfo`, `getfenv`, `load`, `loadfile`, `loadstring`, `newproxy`, `setfenv`, `unpack` | `_G`, `_VERSION` |
 | `bit` | Retire | `arshift`, `band`, `bnot`, `bor`, `bswap`, `bxor`, `lshift`, `rol`, `ror`, `rshift`, `tobit`, `tohex` |  |
+| `debug` | Retire | `gethook`, `getlocal`, `getmetatable`, `getregistry`, `getupvalue`, `sethook`, `setlocal`, `setmetatable`, `setupvalue`, `upvaluejoin` |  |
 | `ffi` | Retire | `abi`, `alignof`, `cast`, `cdef`, `copy`, `errno`, `fill`, `gc`, `istype`, `load`, `metatype`, `new`, `offsetof`, `sizeof` | `arch`, `C`, `os` |
 | `ffi` | Retire | `string`, `typeinfo`, `typeof` |  |
 | `jit` | Retire | `attach`, `flush`, `off`, `on`, `security`, `status` | `arch`, `opt`, `os`, `version`, `version_num` |
@@ -605,4 +605,7 @@ Retire each of these namespaces after moving its callers.
 | `jit.vmdef` | Retire |  | `bcnames`, `ffnames`, `ircall`, `irfield`, `irfpm`, `irnames`, `traceerr` |
 | `jit.zone` | Retire | `__call`, `flush`, `get` | `Zone` |
 | `jit.zone.Zone` | Retire | `__call`, `flush`, `get` |  |
+| `math` | Retire | `atan2`, `pow` |  |
 | `package` | Retire | `loadlib` | `config`, `cpath`, `loaded`, `loaders`, `path`, `preload`, `searchers` |
+| `string` | Retire | `dump` |  |
+| `table` | Retire | `maxn` |  |

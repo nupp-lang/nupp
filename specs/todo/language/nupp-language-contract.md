@@ -29,7 +29,9 @@ another argument or printing a different error creates no work for Nupp.
 - Use one ordinary `.nupp` module for an implementation and its checked
   exports. Drop `.d.nupp` and the separate declaration-file mode.
 - Use the [library inventory](../../design/standard-library/nupp-library-inventory.md)
-  for the decision on each existing name. Update it when a decision changes.
+  for public names only. Exclude private helpers, private runtime services and
+  provider implementations. Separate retired public names from the target
+  API. Update the inventory when a decision changes.
 - Support compiling and evaluating Nupp source at run time, including
   expressions, functions and modules. Keep ordinary bindings stable across
   evaluations. Give hot reload an explicit way to replace code.
@@ -213,11 +215,11 @@ from one sequence never advances another. Preserve `next`, `integer`,
 replay within a release across supported targets. A new release may change
 the algorithm. Record the release with the seed in reproducible test runs.
 
-Move `math.Xoshiro128` and its four state words behind the implementation.
+Keep the algorithm and state layout private.
 Let `state()` return an opaque versioned checkpoint. `setstate` restores a
 compatible checkpoint or fails without advancing the generator. Keep exact
-sequence and state vectors in implementation tests. Migrate stored four-word
-checkpoints with the old implementation before removing the public record.
+sequence and state vectors in implementation tests. Provide a migration
+for existing checkpoints before removing the old public generator type.
 Use `os.randombytes` for host entropy.
 
 ### Delivery
@@ -276,14 +278,14 @@ graph TD
 
 - [ ] `language-surface` Set the public Nupp contract (**PHASE**)
   - [ ] `language-inventory` Identify the consumers of each legacy entry
-    - Compare the inventory with checked exports, globals, instance methods and registered operations. Account for every difference, including aliases and overloads. Keep private implementation details out of the public reference.
+    - Compare the inventory with public checked exports, globals, instance methods and public intrinsics. Account for every difference, including aliases and overloads. Keep private implementation details out of the public reference.
     - Record the actual callers and replacement for each retired facility, including manifests, test doubles, CLI loaders, packaged programs and native providers. Distinguish unsupported declarations from running code.
     - The language overview, file guide and reference describe Nupp's supported inputs. Replace universal Lua acceptance checks with named Nupp cases while retaining regressions for existing users.
   - [ ] `language-prelude` Match declarations to the native runtime
     - Door: one-way: removing unsupported globals and debug members changes which programs check.
     - In-process checks reject unavailable APIs and cover retained source information, stack traces, logging and reload. Migrate tooling that probes hooks or closure cells before removing declarations.
 - [ ] `language-math` Simplify the math namespace (**PHASE**)
-  - Door: one-way: callers must migrate removed aliases, generator names and serialized state.
+  - Door: one-way: replace `math.Xoshiro128` with `math.Random`, version its checkpoints and remove `math.atan2` and `math.pow`. Callers and saved state need migration.
   - Reconcile the angle operations and audit the remaining scalar and width-specific entries. Document distinct semantics, migrate duplicate calls and remove unsupported names. Direct and aliased calls agree on each supported route.
   - Migrate the test runner, benchmarks and generator callers to `math.Random`. Test independent streams, replay, reseeding, range bounds, shuffling and checkpoint round trips. Reject incompatible checkpoints without changing the next draw.
   - Test the numeric cases above in ordinary and compiled code, including integers on either side of 2^53 and a fused result that differs from separate operations. Preserve geometry results and its stated tolerances.
@@ -296,6 +298,7 @@ graph TD
     - Exercise the runtime tiering and reload rules when enabled. Keep execution correct without a JIT.
 - [ ] `language-bindings` Publish stable namespaces and imports (**PHASE**)
   - [ ] `language-loader` Move consumers to explicit imports and host services
+    - Door: one-way: retiring the public `bit` and `ffi` namespaces changes native and bitwise callers.
     - Migrate `bit` and public `ffi` callers using the inventory. Exercise signed shifts, byte order, formatting, callback lifetimes and provider failures before removing those namespaces.
     - Migrate runner fixtures, module caches, templates and watch mode. Verify two test instances can supply different dependencies without changing a live program. Retain instruction budgets and checked binary admission.
   - [ ] `language-seal` Close global and module replacement paths
@@ -312,11 +315,12 @@ graph TD
     - Check mixed projects, suite discovery, seed bootstrap and packaged execution. Document migrations for every removed public operation and remove obsolete compatibility checks. No Lua parity gate remains.
 - [ ] `language-modules` Retire declaration files (**PHASE**)
   - [ ] `language-interfaces` Derive interfaces from checked modules
+    - Door: one-way: new libraries expose their interface through a single source module in the generated template.
     - Generate the library template with a single module. Check that importers, completion, definition lookup, reference generation and packaged builds agree on its exports and invalidate stale results after a signature change.
     - Exercise a typed adapter, a C binding and a registered VM operation. Reject a forged provider, a signature or effect mismatch, an unresolved implementation and a stale package interface. Test ordinary checking beside each binding.
   - [ ] `language-providers` Move prelude and provider contracts into modules
     - Migrate the retained builtins, compiler prelude, runtime calls, worker bindings, VM declarations and fixtures. Remove obsolete entries. Check direct and aliased calls against the same interface.
-    - Ship support in a seed before using it in self-hosted sources. Verify the pinned build, fixpoint, image loading and packaged programs at each transition.
+    - Verify that the pinned seed already supports each binding before using it in self-hosted sources. Leave seed publication to the release process. Verify the pinned build, fixpoint, image loading and packaged programs at each transition.
   - [ ] `language-source-only` Remove declaration-file resolution and checking
     - Door: one-way: projects with companion declarations must migrate their interfaces into modules.
     - Remove suffix search, overlays, special checker exemptions and separate cache entries. Test obsolete inputs alone and beside implementations, duplicate identities, source discovery, runtime compilation and editor diagnostics.
