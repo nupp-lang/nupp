@@ -40,6 +40,16 @@ local WINDOWS_SHELL_CASES = SHELL_CASES .. ",parallelchecktest,hotreloadtest,bui
 local SHARED_CASES = "serdedocumentcontracttest,serdebindingcontracttest,serdeprotocolcontracttest,builtinclosuretest,"
     .. "guestartifactcallstest"
 
+-- These suites check the same typed import. One worker pays for serde.xml
+-- once. The external conformance corpus stays in its own group.
+local XML_SUITES = "xmlcodecdecodetest xmlcodecencodetest xmldifferentialtest xmlencodingtest xmlfeedstest"
+    .. " xmlnamespacestest xmlreadertest xmlstreamingtest xmltreetest xmlwritertest"
+local SHARED_EXCLUSIONS = SHARED_CASES .. "," .. XML_SUITES:gsub(" ", ",")
+
+local function xmlLeg()
+    return {kind = "lane", title = "xml", select = XML_SUITES, jobs = 1}
+end
+
 local function caseLeg(title, suites, shards)
     return {kind = "lane", title = title, select = "--case-shards=" .. suites, shards = shards, jobs = 1}
 end
@@ -127,7 +137,7 @@ composer.platforms = {
                 shards = 2,
                 jobs = 1
             }),
-            deadline(35, lane("shared", GROUPED, 4, 32, 0, false, SHARED_CASES)),
+            deadline(35, lane("shared", GROUPED, 4, 32, 0, false, SHARED_EXCLUSIONS)),
             deadline(25, caseLeg("shared cases", SHARED_CASES, 7)),
             -- The delivery suite builds native bundles inside each worker.
             -- A runner shut down when four builds from that suite ran together.
@@ -157,11 +167,10 @@ composer.platforms = {
             -- workers now lives through eight suites, two apiece; the lowest
             -- free memory was 6.4 GB with ten (run 48452433073). Batches cost
             -- time, each waiting on its slowest suite: three legs took up to
-            -- 13.7 minutes, so the lane has four. The fourth leg is one more
-            -- job against the plan's 60 at once: a full run is 131 legs, Linux
-            -- 42, where it was 130 and 41.
+            -- 13.7 minutes, so the lane has four.
             deadline(30, lane("shell", GROUPED, 4, 8, 0, false, SHELL_CASES)),
             deadline(35, caseLeg("shell cases", SHELL_CASES, 6)),
+            deadline(35, xmlLeg()),
         },
     },
     {
@@ -313,7 +322,8 @@ composer.platforms = {
                 shards = 10,
                 timeout = 30
             },
-            deadline(35, lane("shared", GROUPED .. ",windows-preflight", 18, 32, 0, false, SHARED_CASES)),
+            deadline(35, lane("shared", GROUPED .. ",windows-preflight", 17, 32, 0, false, SHARED_EXCLUSIONS)),
+            deadline(35, xmlLeg()),
         },
     },
 }
