@@ -45,7 +45,9 @@ git merge-base --is-ancestor "$base" "$candidate" || unavailable "base is not an
 for tool in luajit jq; do command -v "$tool" >/dev/null || unavailable "missing $tool"; done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-git diff --no-renames --name-only -z "$base" "$candidate" > "$work/paths"
+# Match changed-paths.txt in the queue, including Git's quoting. A quoted
+# path selects the general checks even on hosts that disable quotePath.
+git -c core.quotePath=true diff --no-renames --name-only "$base" "$candidate" > "$work/paths"
 [[ -s "$work/paths" ]] || unavailable "no paths changed"
 mkdir -p "$work/.github/scripts"
 git show "$base:.github/scripts/classify-changes.lua" > "$work/.github/scripts/classify-changes.lua"
@@ -55,12 +57,12 @@ git show "$base:.github/scripts/compose-integration-matrix.lua" > "$work/compose
 # older base, unusual file names or a symlink keep the full matrix.
 suite_inputs() {
     local path
-    while IFS= read -r -d '' path; do
+    while IFS= read -r path; do
         case "$path" in tests/*test.lua|tests/*test.nupp) ;; *) return 0 ;; esac
     done < "$work/paths"
     git cat-file -e "$base:scripts/test-selection.lua" 2>/dev/null || return 0
     git cat-file -e "$base:tests/groups.lua" 2>/dev/null || return 0
-    git -c core.quotePath=false ls-tree -r "$candidate" -- tests > "$work/files"
+    git -c core.quotePath=true ls-tree -r "$candidate" -- tests > "$work/files"
     if grep -Eq $'\t"|^(120000|160000) ' "$work/files"; then return 0; fi
     git show "$base:scripts/test-selection.lua" > "$work/selector.lua"
     git show "$base:tests/groups.lua" > "$work/groups.lua"
@@ -73,11 +75,9 @@ suite_inputs
 (cd "$work" && luajit -) <<'LUA' > "$work/selection"
 local classifier = dofile(".github/scripts/classify-changes.lua")
 local paths = {}
-local file = assert(io.open("paths", "rb"))
-for name in file:read("*a"):gmatch("([^%z]+)%z") do
+for name in io.lines("paths") do
     paths[#paths + 1] = name
 end
-file:close()
 assert(#paths > 0)
 local selected = classifier.withMacosSmoke(classifier.classify(paths), false)
 print(classifier.encode(selected))

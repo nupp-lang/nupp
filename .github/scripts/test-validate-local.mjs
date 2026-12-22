@@ -195,6 +195,14 @@ test('a suite change selects its candidate dependents and record checks on both 
     }
 });
 
+test('Git-quoted suite paths keep the queue classification and full lanes', t => {
+    const {plan, git, commit} = suiteProject(t);
+    git('config', 'core.quotePath', 'false');
+    const p = plan(commit('tests/café/foottest.lua'));
+    assert.ok(p.jobs.surfaces.includes('unclassified'));
+    for (const legs of [p.linux, p.windows]) assert.ok(legs.some(l => l.select.includes('--lane=shared')));
+});
+
 test('deleted suites, mixed inputs and separately scheduled groups keep the full lanes', t => {
     const {plan, git, commit, write} = suiteProject(t);
     function full(head) {
