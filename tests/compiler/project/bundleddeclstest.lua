@@ -240,6 +240,27 @@ function M.retiredNamespacesAreNotBundled()
     end
 end
 
+function M.retiredVmServicesHaveNoCheckedExports()
+    local env = strictEnv()
+    for _, name in ipairs({"nupp.tools.bytecodecache", "nupp.vm.ownedCoroutine"}) do
+        testAssert(not env.bundled[name], name)
+        testAssert.eq(envMod.findModulePath(env, name), nil, name)
+        testAssert.eq(env.resolveModuleExports(env, name), nil, name)
+    end
+end
+
+function M.vmSourcesAndPackagedProvidersUseTheSameModule()
+    local env = envMod.new(ROOT, {config = {include = {"vm/decls", "vm/lib", "src"}}})
+    for _, name in ipairs({"nupp.cli.internal.terminalhost", "nupp.runtime.provider.nativestorage"}) do
+        local path = "/" .. name:gsub("%.", "/") .. ".nupp"
+        local source = assert(envMod.findModulePath(env, name))
+        testAssert.eq(source:sub(-#path), path, name)
+        testAssert.eq(env.bundledImplementation(name), path, name)
+        local loaded = assert(env.loadBundledModule(name))
+        testAssert(loaded.declared and not loaded.declarationOnly, name)
+    end
+end
+
 function M.reIsNotACompilerProvidedModule()
     local env = envMod.new("/private/tmp/nupp-retired-re-consumer", {
         memoryOnly = true,

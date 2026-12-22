@@ -2692,21 +2692,17 @@ function M.moduleRequireTyped()
     )
 end
 
-function M.moduleRequireDeclarationFile()
+function M.moduleRequiresCheckedCBinding()
     assertClean(
-        table.concat(
-            {
-                "local clib = require('fixtures.clib')",
-                "local n: number = clib.add(1, 2)",
-                "local s: string = clib.greet('hi')",
-            },
-            "\n"
-        )
+        [[
+local clib = require("fixtures.clib")
+local length = clib.length
+local direct: uint64 = clib.length("Nupp")
+local aliased: uint64 = length("Nupp")
+]]
     )
-    testAssert.eq(
-        (diagsOf(table.concat({"local clib = require('fixtures.clib')", "clib.add('x', 2)",}, "\n"))),
-        "NUPP2006:2"
-    )
+    testAssert.eq((diagsOf("local clib = require('fixtures.clib')\nclib.length(42)")), "NUPP2006:2")
+    testAssert.eq((diagsOf("local clib = require('fixtures.clib')\nclib.strlen('hi')")), "NUPP2004:2")
 end
 
 function M.anUnresolvedModuleIsUnknown()

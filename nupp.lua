@@ -24,7 +24,6 @@ local TEMPLATE_FILES = {
     "app/template.lua",
     "app/tests/greetingtest.nupp",
     "lib/nupp.lua",
-    "lib/nupp/${moduleName}.d.nupp",
     "lib/src/${moduleName}.nupp",
     "lib/template.lua",
     "lib/tests/greettest.nupp",
@@ -613,15 +612,12 @@ end
 -- What the VM supplies natively, declared beside its crate: a compiler with no
 -- checkout behind it types `nupp.vm.*` from these copies.
 for _, relative in ipairs({
-    "nupp/cli/internal/terminalhost.d.nupp",
     "nupp/compiler/hostpid.d.nupp",
     "nupp/compiler/nativecdecl.d.nupp",
     "nupp/compiler/nativehash.d.nupp",
     "nupp/digest/internal/sha256.d.nupp",
     "nupp/generator.d.nupp",
-    "nupp/runtime/provider/nativestorage.d.nupp",
     "nupp/tasks.d.nupp",
-    "nupp/tools/bytecodecache.d.nupp",
     "nupp/vm.d.nupp",
     "nupp/vm/clock.d.nupp",
     "nupp/vm/coroutine.d.nupp",
@@ -629,7 +625,6 @@ for _, relative in ipairs({
     "nupp/vm/foreign.d.nupp",
     "nupp/vm/http.d.nupp",
     "nupp/vm/net.d.nupp",
-    "nupp/vm/ownedCoroutine.d.nupp",
     "nupp/vm/persist.d.nupp",
     "nupp/vm/process.d.nupp",
     "nupp/vm/storagebinding.d.nupp",
