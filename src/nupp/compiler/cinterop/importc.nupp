@@ -923,17 +923,13 @@ local function fitted(value: number, t: CValue): (CValue?, string?)
     return integerValue(value, t)
 end
 
-local bit = require("bit") as {
-    band: function(...: number): integer,
-    bor: function(...: number): integer,
-    bxor: function(...: number): integer,
-    bnot: function(x: number): integer
-}
-
 local WORD = 2 ^ 32
+local WORD_MASK = 0xffffffff
 
-local function halves(value: number): (number, number)
-    return math.floor(value / WORD) % WORD, value % WORD
+local function halves(value: number): (integer, integer)
+    local bits = assert(math.tointeger(value))
+
+    return (bits >> 32) & WORD_MASK, bits & WORD_MASK
 end
 
 local function joined(high: number, low: number, t: CValue): (CValue?, string?)
@@ -1049,8 +1045,13 @@ local function arithmetic(op: string, a: CValue, b: CValue): (CValue?, string?)
     elseif op == "&" or op == "|" or op == "^" then
         local xh, xl = halves(x)
         local yh, yl = halves(y)
-        local f = op == "&" and bit.band or op == "|" and bit.bor or bit.bxor
-        return joined(f(xh, yh), f(xl, yl), t)
+        if op == "&" then
+            return joined(xh & yh, xl & yl, t)
+        elseif op == "|" then
+            return joined(xh | yh, xl | yl, t)
+        else
+            return joined(xh ~ yh, xl ~ yl, t)
+        end
     elseif op == "<" then
         return boolValue(x < y)
     elseif op == ">" then
@@ -1232,7 +1233,7 @@ local function evaluateTokens(tokens: {CToken}): (CValue?, string?)
                 return nil, "`~` needs an integer operand"
             else
                 local high, low = halves(operand.value as number)
-                return joined(bit.bnot(high), bit.bnot(low), operand)
+                return joined(high ~ WORD_MASK, low ~ WORD_MASK, operand)
             end
         end
         if token.kind == "op" and token.text == "(" then

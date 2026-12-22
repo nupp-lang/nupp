@@ -123,7 +123,8 @@ end
 
 local function pathKey(path: string, caseInsensitive: boolean?): string
     path = fs.absolute(path)
-    return (caseInsensitive or jit and jit.os == "Windows") and path:lower() or path
+    local host: any = rawget(_G, "jit")
+    return (caseInsensitive or host and host.os == "Windows") and path:lower() or path
 end
 
 local function copy(

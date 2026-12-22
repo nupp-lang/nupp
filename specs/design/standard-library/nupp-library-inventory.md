@@ -23,10 +23,6 @@ is a namespace whose three children have their own entries.
 - **Change** the public contract as described below.
 - **Retire** the public name after migrating callers. Omit it immediately
   if it exists only as an unused declaration.
-- **Verify** marks a declaration without a clear implementation on both
-  call paths. Require a Nupp caller or documented use case, direct and
-  first-class calls and tests for each supported target before keeping it.
-  Otherwise remove it during the math audit.
 
 These are migration decisions. A row does not establish runtime support.
 The checked module owns the signature. Keep this inventory in sync while
@@ -74,7 +70,7 @@ the migration is open, then use the generated reference for the living API.
 At `74a608ea0` the reference model has 60 modules and 2,753 distinct item
 and member paths. Exclude one private namespace backing value and add
 366 public paths from source. The 3,118 resulting names include 1,881
-operations to retain or change, eight to verify, 80 to retire and 1,149
+operations to retain or change, 88 to retire and 1,149
 types, fields and values. Count renamed operations once under the new name.
 The proposed compiler calls and types are additional.
 
@@ -594,20 +590,76 @@ the methods on its exported types.
 | `debug.reload` | Keep | `generation`, `poll` | `ReloadPoll` |
 | `debug.reload.ReloadPoll` | Keep |  | `basegeneration`, `diagnostics`, `generation`, `kind`, `patch`, `reason` |
 
-## Pending public decisions
-
-These public declarations need evidence before inclusion in the target API.
-
-| Owner | Decision | Operations | Types, fields and values |
-| --- | --- | --- | --- |
-| `math` | Verify | `cosh`, `deg`, `frexp`, `ldexp`, `modf`, `rad`, `sinh`, `tanh` |  |
-
 ## Migration of retired public names
 
 These names are outside the target API. Use this list to find callers
 of formerly public declarations, including ones that never had a VM
 implementation. Move `math.Xoshiro128` callers to `math.Random` as
 described in [random sequences](../../todo/language/nupp-language-contract.md#random-sequences).
+
+### Retired host operations
+
+The native runtime supplies `debug.getinfo` and `debug.traceback`.
+It has no public hook, stack-local, closure-cell, registry or metatable
+override functions. Template loading and the legacy watch adapter use
+their host's hooks and closure cells privately. The Lua differential
+runner and thread-method fixture still use their external interpreter.
+
+The native runtime also has no `gcinfo`, `package.loadlib` or `table.maxn`.
+Use `collectgarbage("count")` for allocated kilobytes, a checked `cdef`
+binding for a native symbol and explicit iteration for a sparse table's
+largest positive numeric key.
+
+The native runtime has no LuaJIT control table. The checked prelude and
+bundled modules omit `jit` or its children. For source
+locations and stack traces, use `debug.getinfo` and `debug.traceback`.
+Use `debug.bench` to measure a Nupp workload. Trace controls have no
+Nupp equivalent.
+
+The [span trace](../../../bench/span-range-lowering/trace.lua) and
+[traversal benchmark](../../../bench/serde-spike/traversal/benchmark.lua)
+inspect LuaJIT itself and still run under that host. Compiler tools that
+identify a legacy host, select library paths, key test builds or limit
+template execution probe the host privately. The toolchain still installs
+LuaJIT's own modules for external scripts.
+
+### Callers to migrate
+
+The native host also returns `nil` for `getfenv`, `setfenv`, `newproxy`,
+`string.dump` and `package.searchers`. The checked prelude omits
+those globals and fields. The [file adapter](../../../src/io/internal/portablefile.nupp),
+[process adapter](../../../src/io/internal/process/init.nupp) and
+[buffer adapter](../../../src/nupp/io/internal/bytes.nupp) still probe
+for a private proxy on older hosts. Keep their cleanup paths until
+ownership and `defer` cover errors, cancellation and abandonment.
+
+| Facility | Where it still runs | Migration |
+| --- | --- | --- |
+| `load`, `loadstring`, `loadfile`, `dofile` | The [CLI](../../../src/nupp/tools/cli/run.nupp), [manifest reader](../../../src/nupp/tools/build/manifest.nupp), [templates](../../../src/nupp/tools/template.nupp) and [test runner](../../../src/nupp/tools/cli/testrunner.nupp) evaluate code. The [project reader](../../../src/nupp/compiler/project/header.nupp) also evaluates literals. | Parse literals directly. Use checked units for source once available. Preserve manifest restrictions, the pinned seed and private loading of verified images. |
+| `_G`, `_VERSION`, mutable `package` fields | The [instance loader](../../../src/nupp/runtime/luaload.nupp) aliases `package.loaded`. [Worker startup](../../../src/nupp/runtime/provider/coreworkers.nupp) looks up modules. [Version reporting](../../../src/nupp/tools/version.nupp) and [test caching](../../../tests/cache.lua) inspect the host. | Give each instance a private registry. Preserve cycles and initialization order. Pass host metadata and search paths explicitly. |
+| Global `unpack` | The [legacy loader](../../../src/nupp/compiler/runtime/init.nupp), [CLI](../../../src/nupp/tools/cli/run.nupp) and [browser workers](../../../src/nupp/runtime/browser/workers.nupp) can run on hosts without `table.unpack`. | Use `table.unpack` for checked calls, including tuple slices. Keep a fallback inside adapters that still need it. |
+| `require("bit")` | The checked prelude and compile-time environment omit the global. The [runtime adapter](../../../src/nupp/runtime/bitops.nupp) and [compiler adapter](../../../src/nupp/compiler/bitops.nupp) still serve constant evaluation and library fallbacks. | Use typed operators for integer inputs. Check signed wrapping, rotation counts and variadic folds. Preserve the legacy conversion of fractional inputs where callers rely on it. |
+| `ffi` | [Native storage](../../../src/nupp/runtime/provider/nativestorage.nupp) allocates and copies buffers. [Packaged views](../../../tests/core/nupp/core/catalogsharedbytes.nupp) use the compiler's [scalar type witnesses](../../../src/nupp/compiler/vm/scalartypeof.nupp). | Use checked C bindings and typed views. Keep alignment and allocator selection. The external Lua host uses `errno` in [the runner](../../../tests/run.lua) and `metatype` in [the benchmark](../../../bench/reification.lua). The checked interface also drops unused `typeinfo` and `offsetof`. |
+| Collector controls and finalizers | [Benchmarks](../../../src/debug/bench.nupp) and [tiering](../../../src/nupp/compiler/pe/tierup.nupp) pause collection. [Guest tests](../../../tests/core/catalog-gc-options.nupp) cover modes and parameters. | Keep collection and counting public. Move tuning and mode checks behind the private runtime interface. Use owned resources for cleanup. |
+
+Scripts executed by a separate Lua host, including the
+[CI coverage check](../../../.github/scripts/validate-ci-coverage.lua),
+can still load Lua files. The [provider test double](../../../tests/helpers/providerstate.lua)
+can still supply an environment to its host interpreter.
+
+### Math operations
+
+At `abcc55b29` the checker accepted `math.cosh`, `deg`, `frexp`, `ldexp`, `modf`,
+`rad`, `sinh` and `tanh`. None had a direct core call, a function value or
+a portable implementation. The compiler splits positive finite numbers
+privately. Only a checker fixture called `math.frexp` and `math.modf`.
+The compile-time environment copied the missing `math.modf` field.
+For the [angle example](../../../docs/learn/runtime/math.md), multiply
+degrees by `math.pi / 180` and radians by `180 / math.pi`. The remaining
+names had no callers. Require a Nupp use case and tests of both call forms
+on each supported target before adding any of these operations.
+
+### Retired names
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
@@ -623,7 +675,7 @@ described in [random sequences](../../todo/language/nupp-language-contract.md#ra
 | `jit.vmdef` | Retire |  | `bcnames`, `ffnames`, `ircall`, `irfield`, `irfpm`, `irnames`, `traceerr` |
 | `jit.zone` | Retire | `__call`, `flush`, `get` | `Zone` |
 | `jit.zone.Zone` | Retire | `__call`, `flush`, `get` |  |
-| `math` | Retire | `atan2`, `pow` |  |
+| `math` | Retire | `atan2`, `cosh`, `deg`, `frexp`, `ldexp`, `modf`, `pow`, `rad`, `sinh`, `tanh` |  |
 | `package` | Retire | `loadlib` | `config`, `cpath`, `loaded`, `loaders`, `path`, `preload`, `searchers` |
 | `string` | Retire | `dump` |  |
 | `table` | Retire | `maxn` |  |

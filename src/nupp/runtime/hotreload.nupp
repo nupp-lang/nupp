@@ -122,11 +122,17 @@ end
 -- loader path, predates the observers below.
 state.observers = state.observers or {}
 
+-- Only the legacy watch adapter has access to the host's closure cells.
+local function captureName(fn: hotreload.Implementation, index: integer): string?
+    local name = debugAny.getupvalue(fn, index)
+    return name as string?
+end
+
 local function upvalues(fn: hotreload.Implementation, selfName: string?): hotreload.Captures
     local byName, order = {}, {}
-    local index = 1
+    local index: integer = 1
     while true do
-        local name = debug.getupvalue(fn, index)
+        local name = captureName(fn, index)
         if not name then
             break
         end
@@ -169,9 +175,9 @@ local function detachSelf(fn: hotreload.Implementation, selfName: string?): nil
     -- be building a function inside a loop, which LuaJIT cannot record; the cell itself
     -- has to be a fresh closure, because it is the upvalue being joined to.
     local found = nil
-    local index = 1
+    local index: integer = 1
     while true do
-        local name = debug.getupvalue(fn, index)
+        local name = captureName(fn, index)
         if not name then
             break
         end

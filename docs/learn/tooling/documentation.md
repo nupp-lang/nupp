@@ -631,8 +631,8 @@ signature and documentation take precedence when both declare the same
 function, and a Lua badge identifies functions with Lua API names even when
 Nupp implements them.
 
-The declarations do not promise runtime availability: the VM provides neither
-`ffi` nor the `jit` modules, while `string.buffer` and `bit` are available.
+A declaration alone does not guarantee runtime availability. The VM loads
+the `bit` module through `require("bit")`, but it cannot load `ffi`.
 
 The index links every documented module and groups standalone functions under
 Globals. Types appear on their owning module pages, including `types.Layout`

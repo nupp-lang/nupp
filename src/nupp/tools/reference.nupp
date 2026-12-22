@@ -2902,12 +2902,13 @@ and NaN and the infinities have no literal form.
 
 A block reads only its own locals and the compile-time environment. A runtime
 local, an upvalue, module state, or a global is `NUPP2410`, and it may not write
-to one either. The environment is an allowlist: `assert`, `error`, `ipairs`,
-`pairs`, `select`, `tonumber`, `tostring`, `type`, and named members of `math`,
-`string`, `table` and `bit`. A member the allowlist leaves out is `NUPP2411` and
-says which. There is no `io`, `os`, `require`, `ffi`, `debug`, `load`, clock, or
-randomness. Determinism also excludes platform-varying libm functions and
-table-address `tostring`, and `pairs` is sorted.
+to one either. The environment allows `assert`, `error`, `ipairs`, `pairs`,
+`select`, `tonumber`, `tostring`, `type`, and named members of `math`, `string`,
+and `table`. Use bitwise operators inside the block. The checker reports
+unavailable members by name (`NUPP2411`). There is no `io`, `os`, `require`,
+`ffi`, `debug`, `load`, clock, or randomness. Determinism also excludes
+platform-varying libm functions and table-address `tostring`, and `pairs` is
+sorted.
 
 Evaluation runs in an isolated, cancellable worker with step, call-depth, time,
 memory, result, and protocol limits, so a crash or an oversized result fails

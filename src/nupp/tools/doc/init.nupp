@@ -436,6 +436,9 @@ local function loadModules(root, config, settings, requested)
             keeper[module.name] = module
         end
     end
+    -- One namespace can collect exports from several files. Each alias
+    -- still refers to the imports in the file that declared it.
+    local declaringModule = {}
     for _, module in ipairs(modules) do
         local into = keeper[module.name]
         if into ~= module then
@@ -448,6 +451,7 @@ local function loadModules(root, config, settings, requested)
                 byPath[item.path] = item
             end
             for _, item in ipairs(module.items) do
+                declaringModule[item] = module
                 local held = byPath[item.path]
                 if not held then
                     into.items[#into.items + 1] = item
@@ -554,7 +558,6 @@ local function loadModules(root, config, settings, requested)
     end
 
     local byPath = {}
-    local declaringModule = {}
 
     local function indexNested(owner: any, module: any): nil
         for _, member in ipairs(owner.members or {}) do
@@ -595,8 +598,9 @@ local function loadModules(root, config, settings, requested)
     for _, module in ipairs(modules) do
         for _, item in ipairs(module.items) do
             byPath[item.path] = item
-            declaringModule[item] = module
-            indexNested(item, module)
+            local origin = declaringModule[item] or module
+            declaringModule[item] = origin
+            indexNested(item, origin)
         end
     end
 
@@ -831,12 +835,12 @@ local function loadModules(root, config, settings, requested)
         local names = publicNames[source]
         local canonical = source.name:match("([%w_]+)$")
         for _, item in ipairs(names or {}) do
-            if declaringModule[item] == module and item.name == canonical then
+            if declaringModule[item].name == module.name and item.name == canonical then
                 return item.name
             end
         end
         for _, item in ipairs(names or {}) do
-            if declaringModule[item] == module then
+            if declaringModule[item].name == module.name then
                 return item.name
             end
         end

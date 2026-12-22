@@ -230,7 +230,7 @@ and no checkout:
 ```text [nupp init --list]
   built-in template  what it writes
   app                A runnable program, with a test and a task to start it
-  lib                A typed library with public declarations
+  lib                A typed library with checked exports
 ```
 
 `--list --json` gives the same listing as `templates`, each with its `name`,

@@ -267,7 +267,7 @@ export function fromCLI(argv: {string}, entry: Entry): any, DecodeError?
     end
     local storage = setmetatable({}, entry.mt)
 
-    return initializer(storage, unpack(values, 1, schema.fieldCount)), nil
+    return initializer(storage, table.unpack(values, 1, schema.fieldCount)), nil
 end
 
 --- Returns a string unchanged for generated metadata accessors.

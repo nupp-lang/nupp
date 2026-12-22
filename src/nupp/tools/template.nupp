@@ -413,8 +413,9 @@ local function loadSandboxed(text: string, where: string): any?, string?
     -- the JIT off for this chunk and everything it defines keeps it interpreted,
     -- which is where the hook is honoured. Guarded because a build without the
     -- JIT still has to load templates.
-    if jit then
-        jit.off(chunk, true)
+    local hostJit: any = rawget(_G, "jit")
+    if hostJit then
+        hostJit.off(chunk, true)
     end
     local hostDebug: any = debug
     if hostDebug == nil or hostDebug.sethook == nil then
@@ -431,8 +432,8 @@ local function loadSandboxed(text: string, where: string): any?, string?
     local hooked = false
     -- The host may have a hook of its own -- a coverage run does -- so it is put
     -- back afterwards rather than cleared.
-    local hostHook, hostMask, hostCount = (debug.gethook as function(): (any, string?, integer?))()
-    debug.sethook(
+    local hostHook, hostMask, hostCount = (hostDebug.gethook as function(): (any, string?, integer?))()
+    hostDebug.sethook(
         function()
             hooked = true
             error(where .. " did not finish loading", 0)
@@ -441,7 +442,7 @@ local function loadSandboxed(text: string, where: string): any?, string?
         INSTRUCTION_BUDGET
     )
     local ok, result = pcall(chunk)
-    debug.sethook(hostHook, hostMask, hostCount)
+    hostDebug.sethook(hostHook, hostMask, hostCount)
     if not ok then
         if hooked then
             return nil, where .. " runs too long to be a data literal"

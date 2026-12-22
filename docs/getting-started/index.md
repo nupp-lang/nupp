@@ -42,7 +42,7 @@ example. `nupp reference --for CODE` opens the relevant language section.
 manifest, tests, and the tasks needed for its host.
 
 - `app` creates a command-line application.
-- `lib` creates a typed library with public declarations.
+- `lib` creates a typed library with checked exports.
 
 ## Continue learning
 

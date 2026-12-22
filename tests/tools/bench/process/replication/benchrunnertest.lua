@@ -31,6 +31,7 @@ function M.replicatedRunKeepsEveryForkAndFixesTheWorkAcrossThem()
     local document = json.decode(read(stdout))
     testAssert.eq(document.forks, 12, "the record says how many processes ran")
     testAssert.eq(document.seed, 4242, "and the seed the permutation came from")
+    testAssert.eq(document.nuppVersion, require("nupp.tools.version").VERSION, "replay uses the same Nupp version")
     testAssert.eq(#document.benchmarks, 1, "one benchmark was selected")
 
     local benchmark = document.benchmarks[1]
