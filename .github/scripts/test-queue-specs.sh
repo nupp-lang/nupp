@@ -88,6 +88,41 @@ expect "$workflow" "$workflow" "$fixtureTest" miss
 mv "$fixture/$validator" "$fixture/saved"
 expect "$last" "$last" "$fixtureTest" miss
 
+# A single suite-only squash then a spec-only squash landed together
+# in #1021 and #1023. Nothing after the suites changes their inputs.
+mkdir -p tests/front
+echo initial > tests/secondtest.nupp
+added=$(commit tests/front/sampletest.lua)
+echo update >> tests/secondtest.nupp
+edited=$(commit tests/front/sampletest.lua)
+design=$(commit specs/todo/next.md)
+receipt "$added" 31
+receipt "$edited" 32
+receipt "$design" 33
+expect "$added" "$added" "$design" 32
+expect "$unrelated" "$unrelated" "$design" miss
+mv "$fixture/$edited" "$fixture/suite"
+expect "$added" "$added" "$design" miss
+mv "$fixture/suite" "$fixture/$edited"
+follow=$(commit scripts/validate-local)
+receipt "$follow" 34
+expect "$added" "$added" "$follow" miss
+echo update >> tests/front/sampletest.lua
+helper=$(commit tests/front/support.lua)
+spec=$(commit specs/todo/other.md)
+receipt "$helper" 35
+receipt "$spec" 36
+expect "$follow" "$follow" "$spec" miss
+
+modified=$(commit tests/front/sampletest.lua)
+new=$(commit tests/front/newtest.nupp)
+prose=$(commit specs/todo/more.md)
+receipt "$modified" 37
+receipt "$new" 38
+receipt "$prose" 39
+expect "$modified" "$modified" "$prose" miss
+git checkout -q --detach "$unrelated"
+
 # Replay the workflow's actual push lookup. A validator-only revert
 # leaves a docs-only push, which the validator's receipt cannot cover.
 awk '/^        id: queue-run$/ { step=1 }

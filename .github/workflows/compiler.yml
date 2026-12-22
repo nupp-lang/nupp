@@ -630,6 +630,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    outputs:
+      empty: ${{ steps.author.outputs.empty }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -654,6 +656,7 @@ jobs:
 
       # Only a PR has a body; a merge group's rows that read one say so.
       - name: Run the author checks
+        id: author
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
@@ -665,18 +668,24 @@ jobs:
             gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/body.md"
             set -- "$@" --body "$RUNNER_TEMP/body.md"
           fi
-          scripts/author-checks "$@"
+          scripts/author-checks "$@" --list-cases "$RUNNER_TEMP/cases.txt"
+          if [[ -f "$RUNNER_TEMP/cases.txt" && ! -s "$RUNNER_TEMP/cases.txt" ]]; then
+            echo "empty=true" >> "$GITHUB_OUTPUT"
+          fi
 
   # Each new test case, run on the base commit's compiler with the change's
   # test files over the base's: a case that passes there tests nothing the
-  # change did. It needs no build of this change, so it starts with the run,
-  # and the base's compiler is the trunk's, restored by its sources' key. The
-  # run is bounded at 15 minutes and lists the cases it did not reach.
+  # change did. Author checks already discover these cases. Skip the ARM64
+  # runner only for an explicitly empty list. Otherwise it rediscovers the
+  # cases and restores the base compiler by its sources' key.
+  # The run is bounded at 15 minutes and lists the cases it did not reach.
   test-strength:
     name: Test strength
+    needs: author-checks
     if: >-
-      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
-      || github.event_name == 'merge_group'
+      ((github.event_name == 'pull_request' && !github.event.pull_request.draft)
+      || github.event_name == 'merge_group')
+      && needs.author-checks.outputs.empty != 'true'
     runs-on: ubuntu-24.04-arm
     # The job's own bound is 15 minutes, from naming the cases to the last
     # case; this one only catches a step that hangs outside it.
@@ -827,6 +836,40 @@ jobs:
         uses: ./.github/actions/test-node
         with:
           save: "true"
+
+      # On a covered push the x64 job does not run. Carry just its guest
+      # pieces through this Linux job, under the producing x64 compiler key.
+      - name: Collect the queue's x64 hot loop pieces
+        id: hot-pieces
+        if: >-
+          needs.classify.outputs.queue-run != ''
+          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}
+        run: |
+          set -euo pipefail
+          dir=build/x64-hot
+          mkdir -p build
+          mkdir "$dir"
+          # A queue cache hit produces no artifact.
+          if ! gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --name linux-x64-hot-pieces --dir "$dir"; then
+            exit 0
+          fi
+          key=$(cat "$dir/key")
+          [[ "$key" =~ ^nupp-linux-x64-hot-v1-[0-9a-f]{64}$ ]]
+          compgen -G "$dir/pieces/*.record" > /dev/null
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Save the queue's x64 hot loop pieces
+        if: steps.hot-pieces.outcome == 'success' && steps.hot-pieces.outputs.key != ''
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: &hot-pieces-path build/x64-hot/pieces
+          key: ${{ steps.hot-pieces.outputs.key }}
 
       # A trunk push the merge queue covered runs no legs, so it takes the
       # entries the queue's legs added and saves them for every ref to read.
@@ -1060,9 +1103,24 @@ jobs:
           KEY: *windows-stage-key
         run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
+      # Most trunk pushes recover a verified stage from the queue. If the
+      # seed has no pieces yet, let one nightly build populate them even
+      # when the exact stage archive is already available.
+      - name: Check for a Windows seed cache on the nightly run
+        id: seed-inventory
+        if: github.event_name == 'schedule' && steps.current.outputs.generation == ''
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          lookup-only: true
+          path: &windows-seed-path .nupp-cache/windows-seed/pieces
+          key: &windows-seed-key nupp-windows-arm64-seed-pieces-v1-${{ hashFiles('scripts/toolchain.pins') }}
+
       - name: Restore stage one for these compiler sources
-        if: *need-windows-seed
         id: stage-one
+        if: >-
+          steps.current.outputs.generation == ''
+          && (steps.seed-inventory.outcome != 'success' || steps.seed-inventory.outputs.cache-hit == 'true')
         uses: actions/cache@v4
         with:
           path: build/windows-stage.tar
@@ -1095,12 +1153,39 @@ jobs:
           key: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
           restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
 
+      # A hit only supplies module inputs. The seed validates each piece
+      # and still builds the stage from this checkout. Keep the store apart
+      # from the pieces produced by the second build.
+      - name: Restore Windows seed modules
+        id: seed-modules
+        if: *build-windows-seed
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: *windows-seed-path
+          key: *windows-seed-key
+
       - name: Build the compiler on the pinned Windows ARM64 core
+        id: build-seed
         if: *build-windows-seed
         shell: bash
+        env:
+          NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/windows-seed
         run: |
           bash .github/scripts/build-windows-arm64-compiler.sh pin build/windows-stage
           tar -cf build/windows-stage.tar -C build/windows-stage .
+
+      - name: Save Windows seed modules for future changes
+        id: save-seed-modules
+        if: >-
+          steps.build-seed.outcome == 'success' && steps.seed-modules.outputs.cache-hit != 'true'
+          && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+          && hashFiles('.nupp-cache/windows-seed/pieces/*.record') != ''
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: *windows-seed-path
+          key: *windows-seed-key
 
       - name: Record the seed stage's inputs
         if: *need-windows-seed
@@ -1299,7 +1384,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [graphs, recovery, hot-loops]
+        check: [graphs, guest, recovery, publication, hot-loops]
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -1323,17 +1408,72 @@ jobs:
             --case=pegraphstagetest/aFunctionCanExitAtEveryInstructionBoundary \
             --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice
 
-      - name: Run x86-64 guest publication and recovery
+      - name: Run the x86-64 checked guest
+        if: matrix.check == 'guest'
+        run: ./bin/nupp test --jobs=1 --fresh --case=pepublishtest/anX64GuestRunsACheckedProgram
+
+      - name: Run x86-64 interpreter recovery
         if: matrix.check == 'recovery'
-        run: |
-          ./bin/nupp test --jobs=1 --fresh \
-            --case=pepublishtest/anX64GuestRunsACheckedProgram \
-            --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
-            --case=pepublishtest/anX64TierUpRequestPublishesItsCode
+        run: ./bin/nupp test --jobs=1 --fresh --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter
+
+      - name: Run x86-64 code publication
+        if: matrix.check == 'publication'
+        run: ./bin/nupp test --jobs=1 --fresh --case=pepublishtest/anX64TierUpRequestPublishesItsCode
+
+      # This guest imports the tier-up compiler. Reuse checked modules,
+      # never a test result. The compiler validates each piece on read.
+      - name: Prepare the x64 guest cache
+        if: matrix.check == 'hot-loops'
+        run: mkdir -p build/x64-hot
+
+      - name: Restore x64 hot loop pieces
+        id: guest-pieces
+        if: matrix.check == 'hot-loops'
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: *hot-pieces-path
+          key: &hot-pieces-key nupp-linux-x64-hot-v1-${{ hashFiles('.nupp/core-cli/current', 'tests/compiler/pe/tierup/**') }}
 
       - name: Run x86-64 checked hot loops
         if: matrix.check == 'hot-loops'
         run: ./bin/nupp test --jobs=1 --fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
+        env:
+          NUPP_CACHE_HOME: ${{ github.workspace }}/build/x64-hot
+
+      - name: Identify newly compiled x64 guest pieces
+        id: new-guest
+        if: >-
+          matrix.check == 'hot-loops' && steps.guest-pieces.outputs.cache-hit != 'true'
+          && (github.event_name == 'merge_group' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+          && hashFiles('build/x64-hot/pieces/*.record') != ''
+        continue-on-error: true
+        env:
+          KEY: *hot-pieces-key
+        run: printf '%s\n' "$KEY" > build/x64-hot/key
+
+      - name: Publish x64 hot loop pieces for the trunk push
+        if: steps.new-guest.outcome == 'success' && github.event_name == 'merge_group'
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: linux-x64-hot-pieces
+          path: |
+            build/x64-hot/key
+            build/x64-hot/pieces/*.bin
+            build/x64-hot/pieces/*.interface
+            build/x64-hot/pieces/*.record
+          retention-days: 1
+
+      - name: Save x64 hot loop pieces on the default branch
+        if: >-
+          steps.new-guest.outcome == 'success'
+          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: *hot-pieces-path
+          key: *hot-pieces-key
 
   # The differential with no skip list (pecappeddifferentialtest): each
   # chunk and module instance against its recorded answer, and each

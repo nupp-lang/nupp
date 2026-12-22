@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A queue can push a full check followed by spec or validator squashes.
+# A queue can push a tested change followed by spec or validator squashes.
 # Return the run that exercised the code only if the push started on the
 # last green trunk and every commit has its own matching queue result.
 set -euo pipefail
@@ -8,6 +8,7 @@ base=$1 before=$2 head=$3
 history=$(git rev-list --first-parent --parents --reverse --max-count=5 "$base..$head")
 parent=$base
 count=0
+suites=false
 while read -r sha previous extra; do
     count=$((count+1))
     [[ $count -le 4 && $previous == "$parent" && -z $extra ]] || exit 1
@@ -15,12 +16,21 @@ while read -r sha previous extra; do
         # Both the compiler sources and its workflow select full lanes.
         sources=$(git diff --name-only --no-renames "$parent" "$sha" -- \
             ':(glob)src/**/*.nupp' .github/workflows/compiler.yml)
-        [[ -n $sources ]] || exit 1
+        if [[ -z $sources ]]; then
+            # The first run can also be focused on existing suites. Only
+            # spec prose can follow it, so the suite selection is unchanged.
+            changes=$(git diff --name-status --no-renames "$parent" "$sha")
+            while IFS= read -r change; do
+                [[ $change =~ ^M$'\t'tests/(.*/)?[[:alnum:]_]+test\.(lua|nupp)$ ]] || exit 1
+            done <<< "$changes"
+            suites=true
+        fi
     else
         paths=$(git diff --name-only --no-renames "$parent" "$sha")
         while IFS= read -r path; do
             case "$path" in
-                specs/*.md|scripts/validate-local|.github/scripts/test-validate-local.mjs) ;;
+                specs/*.md) ;;
+                scripts/validate-local|.github/scripts/test-validate-local.mjs) [[ $suites == false ]] || exit 1 ;;
                 *) exit 1 ;;
             esac
         done <<< "$paths"
