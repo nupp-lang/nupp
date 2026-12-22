@@ -121,8 +121,8 @@ define these additions. `unit` and `err` denote the returned values.
 | `err` | `diagnostics` |
 
 The [snapshot design](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#restore-policies)
-adds these to `nupp.snapshot`. `policy`, `RestorePolicy` and `RestoreContext`
-have shipped; the rest are proposed.
+adds these to `nupp.snapshot`. `policy` and `RestoreContext` have
+shipped; the rest are proposed.
 
 | Public call | Purpose |
 | --- | --- |
@@ -135,9 +135,8 @@ have shipped; the rest are proposed.
 
 | Owner | Types, fields and values |
 | --- | --- |
-| `nupp.snapshot` | `RestoreContext`, `RestorePolicy`, `SizeReport` |
+| `nupp.snapshot` | `RestoreContext`, `SizeReport` |
 | `nupp.snapshot.RestoreContext` | `mode`, `path` |
-| `nupp.snapshot.RestorePolicy` | `capture`, `discard`, `prepare` |
 
 ## Globals and assertions
 

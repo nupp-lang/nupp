@@ -495,7 +495,7 @@ function M.preparationMayNotWriteRequestOrSpawn()
     end
     local text = table.concat(messages, "\n")
     testAssert.eq(#found, 4, text)
-    assert(text:find("preparing Log opens a file in a truncating mode", 1, true), text)
+    assert(text:find("preparing Log opens a file in a mode that can create or truncate it", 1, true), text)
     assert(text:find("preparing Log writes a file", 1, true), text)
     assert(text:find("preparing Log spawns a process", 1, true), text)
 end
@@ -520,7 +520,55 @@ end
     local text = table.concat(messages, "\n")
     testAssert.eq(#found, 2, text)
     assert(text:find("opens a file in a mode nothing proves", 1, true), text)
-    assert(text:find("preparing Log makes a call", 1, true), text)
+    assert(text:find("preparing Log spawns a process", 1, true), text)
+end
+
+function M.preparationNamedByReferenceIsFollowed()
+    local source = prepareWith("", [[
+
+local function reopen(path: string): nil
+    local file = assert(io.open(path, "w"))
+    file:close()
+end
+]]):gsub("prepare = function%(state: LogState, _: snapshot.RestoreContext%): Log\n", "%0        reopen(state.path)\n", 1)
+    local found
+    project({["game/log.nupp"] = source}, function(dir)
+        local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
+        found = diags
+    end)
+    testAssert.eq(#found, 1, "a helper prepare calls is walked")
+    assert(found[1].msg:find("can create or truncate", 1, true), found[1].msg)
+end
+
+function M.preparationMayNotPassALastingFunctionOrAppend()
+    local found = prepareDiags([[
+        pcall(os.execute, "touch restored")
+        local file = assert(io.open(state.path, "a"))
+        file:close()]])
+    local messages = {}
+    for index, diag in ipairs(found) do
+        messages[index] = diag.msg
+    end
+    local text = table.concat(messages, "\n")
+    testAssert.eq(#found, 2, text)
+    assert(text:find("passes os.execute, which spawns a process", 1, true), text)
+    assert(text:find("a mode that can create or truncate it", 1, true), text)
+end
+
+function M.aPolicySpelledThroughAnotherNameIsRefused()
+    local aliased = RESTORE:gsub("export const handle = snapshot.policy<", "const declare = snapshot.policy\nexport const handle = declare<", 1)
+    project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = aliased}, function(dir)
+        local env = envMod.new(dir, {config = {include = {"."}}, cache = false})
+        local path = dir .. "/game/restore.nupp"
+        local diags = check.check(parser.parse(aliased, path), path, env)
+        local refused = 0
+        for _, diag in ipairs(diags) do
+            if diag.code == "NUPP2830" then
+                refused = refused + 1
+            end
+        end
+        testAssert.eq(refused, 1, "only the module's own spelling is indexed")
+    end)
 end
 
 return M

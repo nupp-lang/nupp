@@ -271,6 +271,16 @@ export function install(c: state.Checker): Ops
     local function declare(node: any, nameTok: any): string?
         local written = node.typeArgs or {}
         local here = currentModule()
+        local callee = node.obj
+        local member = callee and callee.kind == "dotIndex" and callee.name or nil
+        if not member or member.text ~= "policy" then
+            -- The project index finds policies by this spelling alone, so any other
+            -- would be a policy no other module could find.
+            c.diag("NUPP2830", node, "a restore policy is declared by calling `policy` on the module", nil, {
+                help = "write `snapshot.policy<T, D>({...})` rather than through another name"
+            })
+            return nil
+        end
         if #written ~= 2 then
             c.diag("NUPP2830", node, "a restore policy names its type and descriptor", nil, {
                 help = "write `snapshot.policy<T, D>({...})`, with `D` the type `capture` returns"

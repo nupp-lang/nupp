@@ -371,7 +371,7 @@ export type RestoreContext = {
 --- @field capture returns the descriptor saved for a value
 --- @field prepare rebuilds a value from its descriptor
 --- @field discard releases a prepared value whose restore was abandoned
-export type RestorePolicy<T, D> = {
+local type RestorePolicy<T, D> = {
     capture: function(value: T): D,
     prepare: function(descriptor: D, context: RestoreContext): T,
     discard: (function(value: T): nil)?
