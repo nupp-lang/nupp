@@ -21,13 +21,15 @@ lines under 72 characters.
 
 Before every commit, run `./bin/nupp fmt --write` on all changed code files.
 
-Land one PR per spec or goal, whatever its size. Fold small related fixes
+Land one PR per spec or goal, whatever its size, unless its review can't
+cover the diff; then split it as Avoozl's "Split a big phase" says. Fold small related fixes
 into it rather than opening PRs of their own; nobody reviews PRs here, and
 each CI run costs far more than a bigger diff. Keep a separate, buildable,
 formatted commit for each change inside the PR. Run the union of their
 affected checks once on the finished PR before pushing; that run validates
 its tip, not every earlier commit. Bisect a failing PR by commit. Open a PR
-of its own only for unrelated work or a fix `main` needs now, such as a red
+of its own only for unrelated work, a spec revision that the work loop's
+"Check the spec" step requires, or a fix `main` needs now, such as a red
 base.
 
 The trunk moving underneath you while you integrate, and the merge that follows,
@@ -359,12 +361,12 @@ above.
 - Build the whole phase in its PR and land it once every task is ticked
   and green. Don't land a phase PR partway to save waiting. Land it early
   only when the rest is blocked, such as on a `Depends on spec:` phase
-  or a `hold`: its review checks the tasks the PR ticks and that `main`
+  or a `(**MANUAL**)` task: its review checks the tasks the PR ticks and that `main`
   works without the rest, and the phase stays open, so claim it again for
   what is left, after deleting the landed PR's local branch and review log.
 - A work-loop PR lands one phase, so write a new spec as one phase, with
   no `(**PHASE**)` items, unless a later part has to wait on another spec
-  or on a person. Then a spec lands as one PR.
+  or on a person. A spec with no `(**PHASE**)` items lands as one PR.
 - When several phases are open, take one from the lowest stage of the
   [landing order](specs/todo/planning/rewrite-nupp.md#landing-order)
   first. Stages are a priority. Between specs, only a `Depends on spec:`
