@@ -753,8 +753,9 @@ export function compose(
         local out = graph.block(g)
         out.term = term
         local fallback = out.id
-        if c.parent ~= nil then
-            -- A return: the caller's frame, window and next instruction.
+        if c.parent ~= nil and compiled(c.parent, c.resume as integer) then
+            -- A return: the caller's frame, window and next instruction,
+            -- where the caller's code goes on in an instruction held here.
             local parent = c.parent
             local b = graph.block(g)
             local resume = graph.nativeValue(g, "uint64")
