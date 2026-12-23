@@ -1,0 +1,275 @@
+-- Each suite's time budget, as the test suite reset's Time budgets section says
+-- (specs/todo/testing/test-suite-reset.md#time-budgets).
+--
+-- A suite's budget is its lane's default unless it declares one here with a
+-- reason, up to the 60 s the compiler checks are held to. A suite is measured
+-- by the time the runner records for it, loading included, summed over its
+-- slices. Every run reports the suites over budget. On the reference runner, a
+-- hosted GitHub Linux arm64 runner, a suite more than a quarter over its budget
+-- fails the run when the triage record (tests/triage.nupp) says to keep it: a
+-- suite marked to port, merge or retire is rewritten or deleted rather than
+-- held to a budget it was never written for.
+--
+-- The runner reads this file beside tests/groups.lua, and the budget suites call
+-- it in process (tests/tools/test/suitebudgetstest.nupp).
+local M = {}
+
+--- Seconds a suite of each lane may take when it declares nothing.
+M.LANES = {shared = 1, shell = 10, isolated = 10}
+
+--- The most a suite may declare, the compiler checks' limit.
+M.CAP = 60
+
+--- How far over its budget a kept suite may run on the reference runner.
+M.SLACK = 0.25
+
+--- Budgets above the lane's default, each with its reason. A measured suite is
+--- given 1.6 times what it took, rounded up, so the slack is not spent on the
+--- runner's noise.
+M.DECLARED = {
+    compressionnativeprovidertest = {
+        seconds = 18,
+        reason = "10.7 s on the hosted Linux arm64 runner on 23 December 2026, 17% of it in its cases"
+    },
+    compressiontest = {
+        seconds = 11,
+        reason = "6.4 s on the hosted Linux arm64 runner on 23 December 2026, 1% of it in its cases"
+    },
+    digestboundarytest = {
+        seconds = 60,
+        reason = "38.3 s on the hosted Linux arm64 runner on 23 December 2026, 18% of it in its cases"
+    },
+    eventstest = {
+        seconds = 23,
+        reason = "14.2 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    gputest = {
+        seconds = 15,
+        reason = "9.1 s on the hosted Linux arm64 runner on 23 December 2026, 32% of it in its cases"
+    },
+    handlerordertest = {
+        seconds = 27,
+        reason = "16.5 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    pooltest = {
+        seconds = 7,
+        reason = "4.1 s on the hosted Linux arm64 runner on 23 December 2026, 20% of it in its cases"
+    },
+    portableiocontractstest = {
+        seconds = 49,
+        reason = "30.2 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    processcompat_test = {
+        seconds = 15,
+        reason = "9.1 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    randomtest = {
+        seconds = 2,
+        reason = "1.2 s on the hosted Linux arm64 runner on 23 December 2026, 5% of it in its cases"
+    },
+    s0allocationtest = {
+        seconds = 14,
+        reason = "8.3 s on the hosted Linux arm64 runner on 23 December 2026, 21% of it in its cases"
+    },
+    s0arm64test = {
+        seconds = 21,
+        reason = "12.6 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    s0framepairtest = {
+        seconds = 32,
+        reason = "20.0 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    s0oracletest = {
+        seconds = 9,
+        reason = "5.2 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    s0readertest = {
+        seconds = 4,
+        reason = "1.9 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    s0selectiontest = {
+        seconds = 17,
+        reason = "10.4 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    snapshotrecordtest = {
+        seconds = 11,
+        reason = "6.6 s on the hosted Linux arm64 runner on 23 December 2026, 8% of it in its cases"
+    },
+    snapshotstoragetest = {
+        seconds = 8,
+        reason = "4.4 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    streamadapterstest = {
+        seconds = 58,
+        reason = "36.2 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    structpooltest = {
+        seconds = 2,
+        reason = "1.1 s on the hosted Linux arm64 runner on 23 December 2026, 42% of it in its cases"
+    },
+    suitebudgetstest = {
+        seconds = 10,
+        reason = "new on 23 December 2026, before a hosted-runner time: compiling `tests/triage.nupp` and reading the suites"
+    },
+    suitetriagetest = {
+        seconds = 10,
+        reason = "new on 23 December 2026, before a hosted-runner time: compiling `tests/triage.nupp` and reading the suites"
+    },
+        seconds = 20,
+        reason = "new on 23 December 2026, before a hosted-runner time: compiling `tests/triage.nupp` and reading the suites"
+    },
+    xmlcodecdecodetest = {
+        seconds = 60,
+        reason = "53.8 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    xmlcodecencodetest = {
+        seconds = 3,
+        reason = "1.7 s on the hosted Linux arm64 runner on 23 December 2026, 7% of it in its cases"
+    },
+    xmldifferentialtest = {
+        seconds = 5,
+        reason = "2.7 s on the hosted Linux arm64 runner on 23 December 2026, 3% of it in its cases"
+    },
+    xmlencodingtest = {
+        seconds = 3,
+        reason = "1.3 s on the hosted Linux arm64 runner on 23 December 2026, 3% of it in its cases"
+    },
+    xmlfeedstest = {
+        seconds = 4,
+        reason = "2.1 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    xmlnamespacestest = {
+        seconds = 2,
+        reason = "1.2 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    xmlreadertest = {
+        seconds = 2,
+        reason = "1.0 s on the hosted Linux arm64 runner on 23 December 2026, 1% of it in its cases"
+    },
+    xmlstreamingtest = {
+        seconds = 60,
+        reason = "46.3 s on the hosted Linux arm64 runner on 23 December 2026, 97% of it in its cases"
+    },
+    xmltreetest = {
+        seconds = 3,
+        reason = "1.3 s on the hosted Linux arm64 runner on 23 December 2026, 5% of it in its cases"
+    },
+    yamlbindingtest = {
+        seconds = 56,
+        reason = "35.0 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+}
+
+--- The budget in seconds of SUITE in LANE, and the reason when it is declared.
+function M.budget(suite, lane)
+    local declared = M.DECLARED[suite]
+    if declared then
+        return declared.seconds, declared.reason
+    end
+
+    return M.LANES[lane] or M.LANES.shell, nil
+end
+
+--- Milliseconds each suite took in a run's suite records, its slices added up.
+--- A record the run reused from its cache measured nothing and is left out.
+function M.measured(records)
+    local times = {}
+    for _, record in ipairs(records) do
+        local ms = tonumber(record.durationMs)
+        if record.status ~= "cached" and type(record.suite) == "string" and ms then
+            times[record.suite] = (times[record.suite] or 0) + ms
+        end
+    end
+
+    return times
+end
+
+--- The suites a run's RECORDS put over budget, the furthest over first. LANEOF
+--- names a suite's lane.
+function M.over(records, laneOf)
+    local found = {}
+    for suite, ms in pairs(M.measured(records)) do
+        local seconds = M.budget(suite, laneOf(suite))
+        local budgetMs = seconds * 1000
+        if ms > budgetMs then
+            found[#found + 1] = {suite = suite, ms = ms, budgetMs = budgetMs, ratio = ms / budgetMs}
+        end
+    end
+    table.sort(found, function(a, b)
+        if a.ratio ~= b.ratio then
+            return a.ratio > b.ratio
+        end
+
+        return a.suite < b.suite
+    end)
+
+    return found
+end
+
+--- Whether this process runs on the reference runner the budgets are measured on.
+--- GETENV is os.getenv, or a stand-in for one.
+function M.onReferenceRunner(getenv)
+    return getenv("GITHUB_ACTIONS") == "true"
+        and getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+        and getenv("RUNNER_OS") == "Linux"
+        and getenv("RUNNER_ARCH") == "ARM64"
+end
+
+--- The suites of OVER that fail: more than the slack over their budget and kept,
+--- as DISPOSITIONOF says.
+function M.failing(over, dispositionOf)
+    local found = {}
+    for _, entry in ipairs(over) do
+        if entry.ms > entry.budgetMs * (1 + M.SLACK) and dispositionOf(entry.suite) == "keep" then
+            found[#found + 1] = entry
+        end
+    end
+
+    return found
+end
+
+--- Each suite's disposition in the text of tests/triage.nupp, or nil and why.
+--- The record there is blocks of `suite | disposition | target | reason` lines,
+--- read as text so the runner need not compile the module to judge a run.
+function M.dispositions(text)
+    local record = text:match("\nlocal RECORD[^\n]*= {\n(.-)\n}\n")
+    if not record then
+        return nil, "tests/triage.nupp has no record"
+    end
+    local found = {}
+    for block in record:gmatch("%[==%[\n(.-)%]==%]") do
+        for line in block:gmatch("[^\n]+") do
+            local suite, disposition = line:match("^%s*([^|]-)%s*|%s*([^|]-)%s*|")
+            if suite then
+                found[suite] = disposition
+            end
+        end
+    end
+
+    return found
+end
+
+--- The rows `nupp test --budgets` prints: each suite's lane, budget, last
+--- recorded time and the reason for a declared budget.
+function M.rows(suites, laneOf, lastTimes)
+    local rows = {}
+    for _, suite in ipairs(suites) do
+        local lane = laneOf(suite)
+        local seconds, reason = M.budget(suite, lane)
+        local last = tonumber(lastTimes[suite])
+        rows[
+            #rows + 1
+        ] = {
+            suite = suite,
+            lane = lane,
+            budget = seconds,
+            last = last and last / 1000 or nil,
+            over = last ~= nil and last > seconds * 1000,
+            reason = reason,
+        }
+    end
+
+    return rows
+end
+
+return M

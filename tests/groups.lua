@@ -257,6 +257,7 @@ scopes.xmlconformancetest = "integration"
 scopes.tracebacktest = "component"
 -- The test suite reset's inventory, read from the tree in process.
 scopes.suitetriagetest = "component"
+scopes.suitebudgetstest = "component"
 scopes.resultliststest = "integration"
 scopes.handlerordertest = "integration"
 scopes.luaparitytest = "integration"
