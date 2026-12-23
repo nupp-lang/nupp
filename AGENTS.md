@@ -272,7 +272,9 @@ on `PATH` or uses the executable named by `CBMC`. See
   byte-identically, starting from the pinned stage-zero image. CI runs it
   on trunk pushes, nightly and on dispatch, not for pull requests or task
   branches, so run it locally before pushing a change to compiler sources.
-  Those runs also skip the compiler's second build with its own lowering.
+  Those runs, and merge-queue runs outside Windows, also skip the
+  compiler's second build with its own lowering: the fixpoint checks it,
+  and trunk and nightly runs build it.
 - What CI runs for a change is decided by `.github/scripts/classify-changes.lua`
   from the paths it touches, and `required-ci` is the single status that
   summarizes the run. A path no rule classifies selects the general jobs.
