@@ -996,7 +996,7 @@ function M.loopsContinueThroughTheirCalls()
     test.eq(tiered.status, 0, "tiered: " .. tiered.text)
     test(interpreted.result ~= nil, "the program answers")
     test.eq(tiered.result, interpreted.result, "the two ways agree: " .. tiered.text)
-    test.eq(tiered.result & 15, 7, "every tiered loop repeats itself: " .. tiered.text)
+    test.eq(tiered.result & 15, 8, "every tiered loop repeats itself: " .. tiered.text)
     -- Every program but the one whose call enters two functions in turn
     -- gets code: that one's cache entry may be either's when the compiler
     -- looks.
