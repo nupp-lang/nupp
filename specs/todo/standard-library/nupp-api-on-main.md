@@ -9,8 +9,7 @@ projected: true
 
 The public API batches through A41 are on `core-dev`, and the
 [native runtime receipt](../../done/runtime/native-core-landing.md#native-runtime-landing)
-records acceptance of the integrated engine. Changes after the branch
-split are part of [main promotion](../planning/rewrite-nupp.md#tasks). The
+records acceptance of the integrated engine. The
 tasks below finish the last caller and reference updates, then check the
 browser packages.
 
@@ -46,8 +45,8 @@ glob and any remaining pinned-compiler cleanup.
 
 - [Direct module exports](nupp-direct-module-exports.md#tasks) owns the
   live assembled-namespace inventory.
-- [Patterns](nupp-text-patterns.md#tasks) owns shared parsing, checking,
-  the matcher and its specialization.
+- [Text matching](nupp-text-patterns.md#tasks) owns the string helpers,
+  `regex`, the retirement of Lua patterns and regex specialization.
 - The browser checks below are for the current packaged compiler and
   application, including rewrite-only callers.
 

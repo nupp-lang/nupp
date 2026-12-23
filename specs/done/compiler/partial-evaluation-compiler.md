@@ -69,8 +69,7 @@ have (D15).
   separate bindings leaves existing targets intact.
 - **Dynamic values.** Values typed `any` use generic operations without
   speculation on tags, shapes or metamethods.
-- **Runtime source.** See [compiled tiers](../../todo/compiler/compiled-tiers.md#design)
-  for tiering checked Nupp after load.
+- **Runtime source.** Checked Nupp is tiered after load.
 
 ### Prior evidence
 
@@ -136,8 +135,7 @@ Five layers. Each knows nothing about the ones beside it.
    `nupp fixpoint` stays byte-identical.
 5. **Specialization cache.** Keyed by function, the pattern of known
    arguments, and the body and dependency identities that
-   [shared incremental compilation](../../todo/compiler/shared-incremental-compiler.md#design)
-   uses. Known values in a key compare by representation, not by `==`: the
+   shared incremental compilation uses. Known values in a key compare by representation, not by `==`: the
    value's kind and exact bits, so `+0.0` and `-0.0` are different keys and
    integers and floats never share one. Tables and other references key by
    identity. The cache gives polyvariance, makes termination structural, and
@@ -448,11 +446,11 @@ current speeds.
    input to the evaluator: nothing optimizes it, caches it as a contract or
    reads it below the evaluator. Evaluation without source reads graphs
    (the [graph stage](#graph-stage)), never a persisted core form.
-   [Allocation elimination's Decision 3](../../todo/performance/nupp-allocation-elimination.md#design)
+   Allocation elimination's Decision 3
    holds unchanged.
 3. **The evaluator does not optimize.** It emits straightforwardly. Dead
    code, redundancy and escape analysis stay graph passes. Partial escape
-   analysis is the [allocation-elimination](../../todo/performance/nupp-allocation-elimination.md#design)
+   analysis is the allocation-elimination
    pass over evaluator output. Tracking field values inside the evaluator is
    added only where a measured function shows the graph pass cannot reach
    the same result. The graph stage tracks one thing: the frame window's
@@ -825,9 +823,9 @@ others:
 | Spec | Tasks |
 | --- | --- |
 | [graph-stage](graph-stage.md#tasks) | `graph-specializer`, `graph-function-compile` |
-| [compiled-tiers](../../todo/compiler/compiled-tiers.md#tasks) | `graph-regalloc-speed`, `background-jit`, `graph-retire-stitching`, `guest-aot`, and the call-target, plugin, generator, on-stack entry and JIT goal tasks |
+| compiled-tiers | `graph-regalloc-speed`, `background-jit`, `graph-retire-stitching`, `guest-aot`, and the call-target, plugin, generator, on-stack entry and JIT goal tasks |
 | [owned-backend-x86-64](owned-backend-x86-64.md#tasks) | `clang-comparison`, `owned-x86-64` |
-| [owned-runtime](../../todo/compiler/owned-runtime.md#tasks) | `owned-runtime-arm64`, `owned-runtime-x86-64`, `owned-runtime-accept`, `owned-runtime-seed`, `delete-cemit` |
+| owned-runtime | `owned-runtime-arm64`, `owned-runtime-x86-64`, `owned-runtime-accept`, `owned-runtime-seed`, `delete-cemit` |
 | [gpu-kernels](gpu-kernels.md#tasks) | `gpu-map-kernels` |
 | [vectorization](../../todo/compiler/vectorization.md#tasks) | `graph-vectorize`, `vector-x86-64`, `vector-loop-shapes`, `simd-native-route` |
 

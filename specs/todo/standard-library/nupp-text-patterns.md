@@ -1,524 +1,271 @@
 ---
 category: Standard library
-projected: true
 ---
 
-# Nupp patterns
+# Text matching
+
+Nupp matches text two ways: the `string` helpers search plain text with no
+pattern syntax, and the `regex` module matches regular expressions in the
+dialect of Rust's `regex` crate, each search bounded by the pattern's size
+times the subject's. The pattern language inherited from Lua retires with
+edition 1.
+
+```nupp
+local regex = require("regex")
+
+const PAIR = regex.compile("(?<key>\\w+)=(\\d+)")
+
+local function setting(line: string): (string?, string?)
+    local rest, ok = line:cutprefix("set ")
+    if not ok then
+        return nil, nil
+    end
+
+    local m = PAIR:find(rest)
+    return m and m:get("key"), m and m:get(2)
+end
+```
 
 ## Requirements
 
-The proposed pattern facility covers find, match, gmatch, gsub and
-compiled patterns. The [design](#design) describes the shared parser,
-the one matcher, how its compiled code is made and the resource limits.
-
-1. **One facility.** Strings and compiled Pattern objects share one language,
-   one parser and one matcher written in Nupp, which interprets the Pattern
-   AST. No regex engine or separate matcher generator is added.
-2. **Nupp grammar.** Keep familiar classes and captures. Add counts,
-   alternatives, groups and named captures within Rust regex's feature
-   ceiling. Strings and Pattern objects use the same grammar.
-3. **Same results everywhere.** A string and an equivalent Pattern give the same
-   matches, captures, errors and positions, statically and dynamically, whether
-   the matcher runs specialized or unspecialized.
-4. **Inspectable.** A Pattern exposes a deeply immutable, versioned source AST
-   with source ranges and capture metadata.
-5. **Bounded.** Regular patterns match within a stated work bound; every pattern
-   has finite work, memory, output and retention budgets with recoverable
-   errors.
-6. **Explicit Unicode.** Byte mode is the default; UTF-8 mode is opt-in with
-   specified semantics.
-7. **Compiled by specialization.** A pattern's compiled code is the matcher
-   partially evaluated with the pattern known and the subject unknown: at
-   build time for a static pattern, at run time for a dynamic one.
-8. **Adoption.** Migrate applicable legacy regex callers to the shared pattern
-   facility.
+1. **Two facilities.** The `string` helpers search, split, trim and replace
+   plain text, and take no pattern syntax. `regex` owns every pattern. No
+   third matcher exists in edition 2.
+2. **One regex dialect.** `regex` accepts the syntax and leftmost-first
+   semantics of Rust's `regex` crate, and refuses backreferences,
+   look-around and possessive or atomic forms with an error naming the bytes
+   at fault.
+3. **Bounded.** Nothing backtracks without bound: a search takes time
+   proportional at worst to the pattern's size times the subject's. Pattern
+   size, nesting, repetition bounds, compiled size and per-search work have
+   limits that raise recoverable errors, and a long search polls for
+   cancellation.
+4. **UTF-8.** Strings are valid UTF-8, as the
+   [language core](../../design/planning/rewrite-core/language-core.md#strings-and-bytes)
+   says. Patterns are Unicode-aware by default, and `bytes` subjects match
+   with byte semantics.
+5. **Offsets follow the edition.** Every offset a helper or a `regex` method
+   takes or returns is a byte offset in the caller's edition, 1-based in
+   edition 1 and 0-based in edition 2, and a match's span reads back through
+   `string.sub` in either.
+6. **Lua patterns retire.** In edition 2 the pattern forms of `string.find`,
+   `string.match`, `string.gmatch` and `string.gsub` are refused with a fix,
+   and the Lua pattern matcher is deleted with edition 1.
+7. **Specialization comes later.** A compiled `Regex` may be specialized
+   ahead of time for a static pattern and at run time for a hot dynamic one,
+   with results identical to the unspecialized search. That work waits for
+   the core rewrite's optimizing tier.
 
 ## Design
 
-This is a proposal for the native core. String functions and compiled
-patterns use one matcher with the resource limits described below. Follow
-the [Nupp language contract](../language/nupp-language-contract.md#requirements).
-
-```nupp
-local date = string.pattern(
-    "%{year=%d%{4}}%-%{month=%d%{2}}%-%{day=%d%{2}}"
-)
-local words = string.pattern("%a+", unicode=true)
-
-for value in text:gmatch("%{cat|dog}") do
-    print(value)
-end
-
-local expression = date.ast
-```
-
-The API above is the target, not code that runs today. Named arguments use
-Nupp syntax, not an options table.
-
 ### Current state
 
-The [core matcher](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/runtime/core/corepattern.nupp)
-implements byte matching in Nupp, with the existing
-capture and backtracking limits. The compiler has literal capture
-checking and the catalog covers ordinary matching and gsub callbacks.
-The shared Pattern parser, public immutable AST and Pattern matcher
-remain proposed. `corepattern.nupp` stays as a behavior control in
-tests for retained Nupp cases. `patterns-adoption` inventories any
-remaining legacy main callers.
+`main` matches with the Lua pattern language through
+`src/nupp/runtime/core/corepattern.nupp`, behind `string.find`,
+`string.match`, `string.gmatch` and `string.gsub`.
 
-The [partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#design)
-lowers functions through one evaluator. Its policy layer and
-specialization cache already specialize a function on the pattern of its
-known arguments. The pattern work below uses that evaluator and adds no
-compiler of its own.
+The `utf8-text` branch adds what this spec lands:
 
-### Decisions
+- `src/regex/`, a regex module with a parser, a compiler to a program, a
+  Pike VM, a lazy DFA, a bounded backtracker, literal and prefix prefilters,
+  and Unicode tables generated by `scripts/generate-regex-unicode.lua`.
+- The plain-text helpers in the `string` library, with
+  `src/nupp/runtime/stringfallback.nupp` answering for programs whose
+  library values were lowered by the pinned seed.
+- Repository callers moved off Lua patterns onto the helpers and `regex`.
+- Tests under `tests/stdlib/regex/`, including Rust's regex test corpus
+  converted by `scripts/convert-regex-corpus.py`, with its license in
+  `notices/rust-regex-LICENSE-MIT.txt`.
 
-1. Pattern is the shared text-matching facility. One matcher, written in
-   Nupp, interprets the Pattern AST and alone defines matching behavior:
-   character classes, captures, frontier, balanced matching, backreferences, the
-   extension blocks and the resource limits. There is no separate grammar
-   API, matcher generator, pattern-bytecode interpreter or native matching
-   engine.
-2. Plain strings and Pattern objects share one syntax. The change to
-   escaped opening braces is deliberate and covered by migration tests.
-3. Unicode is explicit and defaults off. Byte mode keeps byte classes, byte
-   offsets and dot behavior. Unicode mode has its own specified class and case
-   rules; it does not import regex defaults wholesale.
-4. New matching capabilities stay within Rust regex's feature ceiling, used as
-   a reference only, with no regex dependency. Keep existing operations,
-   including backreferences, balanced delimiters and frontier assertions. No
-   general lookaround, recursive rules, match-time actions or new
-   backreference mechanisms are added.
-5. Regular patterns get bounded matching algorithms in the matcher.
-   Balanced matching and backreferences use a separate work budget.
-6. Compiled patterns come from the first Futamura projection. The
-   partial-evaluation compiler evaluates the matcher with the Pattern AST
-   and settings known and the subject, start offset and captures unknown,
-   and its residual graph is the compiled pattern. A static pattern is
-   parsed, validated and specialized during the build, so static calls
-   neither parse nor specialize at startup. A dynamic pattern is parsed at
-   run time and specialized by the
-   [graph stage](../../done/compiler/partial-evaluation-compiler.md#graph-stage):
-   it evaluates the matcher's graph with the Pattern AST known, and the
-   owned backend lowers the result on a worker. This is a second level of
-   specialization over compiling a guest function, where only the bytecode
-   is known: here the matcher's bytecode and the AST it walks are both
-   known. The graph stage folds instruction reads and frame-window slots
-   today, so folding reads of a known, deeply immutable object is a rule
-   that `patterns-dynamic-templates` adds to it. The program carries the graph
-   stage and the backend as compiled code, as the partial-evaluation
-   compiler's Decision 11 says. Where that tier is off or its budget runs
-   out, the unspecialized matcher runs the pattern with the same results.
-7. A Pattern exposes a deeply immutable source AST with source positions and
-   capture metadata. The AST is the specialization's known input, so its
-   immutability is what lets compiled code stay valid. Compiled code and
-   per-call state are separate.
-8. Below the evaluator, a specialized matcher is an ordinary
-   [semantic graph](../../done/compiler/partial-evaluation-compiler.md#the-semantic-graph),
-   lowered by the [owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design).
-   Patterns add nothing below the graph.
-9. Regex-to-Pattern translation is deferred. A later frontend may produce the
-   same AST; it is not part of this plan.
-10. Resource limits are part of the execution contract. Parsing,
-    specialization, matching, output, retained code and aggregate concurrent
-    work have finite budgets and recoverable exhaustion behavior, specialized
-    or not.
+### String helpers
 
-### Pattern language
+Each helper is a function in the `string` table and a method of every
+string, and none reads pattern syntax.
 
-Keep character classes, sets, captures, frontier and balanced matching, byte
-positions, greediness and shortest repetition. Add these extension blocks:
+| Helper | Answers |
+| --- | --- |
+| `index`, `rindex` | Where text first or last starts, or nil |
+| `has`, `startswith`, `endswith` | Whether the text is there |
+| `cutprefix`, `cutsuffix` | The rest, and whether the affix was there |
+| `replace`, `count` | Non-overlapping occurrences, left to right |
+| `split` | The pieces between separators, keeping empty ones |
+| `fields`, `trim` | Pieces between, or the string without, Unicode white space or a given set of scalars |
+| `lines` | Each line without its `"\n"` or one `"\r"` before it |
+| `codes`, `fromcodes` | Scalars with their byte offsets, and scalars encoded as UTF-8 |
 
-```text
-%d%{4}                       Exactly four digits
-%d%{2,4}                     Two through four digits
-%d%{2,}                      At least two digits
+`replace`, `count` and `split` refuse empty text to look for. An `init`
+argument reads as `string.sub`'s start does, and a negative one counts from
+the end.
 
-%{cat|dog}                   Alternatives without a capture
-(%{cat|dog})                 Alternatives inside an ordinary capture
-%{ab}                        Noncapturing sequence
-%{ab}+                       One or more occurrences of that sequence
-%{ab}%{2,4}                  Two through four occurrences
-%{https://}?                 Optional sequence
+### Regex
 
-%{year=%d%{4}}               Named capture
-```
+`regex.compile(source, options)` returns an immutable, reusable `Regex` and
+raises on a bad pattern. `regex.trycompile` returns the `Regex` or an
+`Error` carrying the message and the byte span of the pattern at fault.
+`regex.escape` quotes text for use inside a pattern.
 
-Parse a block by its complete structure, never by substring guesses:
+| `Regex` method | Result |
+| --- | --- |
+| `test(s, init)` | Whether any match exists |
+| `find(s, init)` | The leftmost-first match, or nil |
+| `each(s, init)` | Non-overlapping matches in order |
+| `replace(s, replacement, n)` | The string with up to `n` matches replaced by a template or a function's result |
+| `split(s, n)` | The pieces between matches |
 
-- A whole unsigned count, or a count, a comma and an optional upper count, is a
-  postfix quantifier on the preceding atom. Validate ordered bounds and limits
-  without expanding the source.
-- An identifier followed by an unescaped equals sign at the start introduces a
-  named capture; the rest of the block is its pattern. A name starts with an
-  ASCII letter or underscore and continues with ASCII letters, digits or
-  underscores. Names are unique within a pattern.
-- Otherwise the block is a noncapturing expression. Unescaped top-level pipes
-  separate alternatives, which may hold ordinary patterns and nested blocks.
-- Recognize nesting, captures, escapes, sets and multi-byte tokens before
-  splitting pipes or finding the closing brace. Sets and the delimiters of
-  a balanced item are not extension syntax.
-- A bare closing brace closes the current block. Inside a block, escaped
-  closing brace and pipe are literal, and an escaped equals sign is not a
-  named-capture separator. Outside a block, braces, pipe and equals keep their
-  old literal meanings except for the opening sequence.
-- Greedy and shortest quantifiers keep their meanings and can quantify a block.
-  Escape a literal hyphen after a block as `%-`.
-  Counts use greedy priority and can also quantify a completed text capture.
-  After an ordinary capture, `*`, `+`, `-` and `?` are literals.
-  Position captures, anchors, frontier assertions, balanced items and
-  backreferences cannot take counts. A count without a repeatable preceding
-  atom is a syntax error. Empty repetitions may satisfy the minimum count.
-  After that, a repetition stops advancing a branch once an iteration consumes
-  zero bytes from the subject.
-- Alternatives are leftmost-first, and a later failure can reconsider an
-  earlier choice. Captures are numbered in
-  source order, whichever alternative participates.
+A `Match` holds its span and text, and `get(group)` and `span(group)` answer
+a numbered or named group. `Options` sets the inline flags (`i m s x U u R`)
+and the limits `patternlimit`, `nestlimit`, `repetitionlimit`, `sizelimit`
+and `worklimit`, plus a `cancelled` poll.
 
-Use `[{]` for a literal opening brace. Migrate literal uses of `%{` in
-JSON, CSS and checker fixtures before enabling extension blocks.
-Entire decimal blocks are counts even when their bounds are invalid. A block
-such as `%{2,x}` is an expression. Any further block prefix or escape needs a
-language decision and fixtures.
+Matching is leftmost-first. An `init` offset starts the search there while
+keeping what comes before it as context, so `^` still means the start of
+the subject and `\b` still looks back. Iteration skips an empty match that
+would begin exactly where the previous match ended.
 
-### Public API and results
+### Search strategy
 
-- `string.find`, `match`, `gmatch` and `gsub`, and their method forms, accept a
-  string or a Pattern with identical behavior. The argument's representation
-  never selects a different language or result convention.
-- `string.pattern(source, unicode=false)` parses or reuses a
-  Pattern, which carries its settings. A dynamic string gets the same defaults
-  as a literal.
-- `find` can search for literal text. Passing a Pattern in that mode is
-  an error.
-- Positional captures keep their order and values. Named captures also have
-  stable numbers, and a rich match accessor exposes names without shifting
-  positional captures. In a replacement string `%0` inserts the match,
-  `%1` through `%9` select captures and `%%` inserts a percent sign.
-  Callbacks receive captures in order, or the whole match without captures.
-- A repeated capture reports its last participating occurrence. Captures on
-  abandoned paths are restored; not participating is distinct from an empty
-  span.
-- An absent capture occupies its declared position and returns `false`.
-  An empty text capture returns `""`, a position capture returns an integer,
-  and `nil` signals no match or the end of `gmatch`. A callback receives the
-  same capture tuple. A numbered replacement in a replacement string expands
-  an absent capture to empty text. A replacement table uses the first capture
-  as its key, including `false` for an absent first capture. The rich accessor
-  returns `nil` for an undeclared capture and `false` for a declared capture
-  that did not participate.
-- Use one-based byte positions and count negative offsets from the end.
-  Test anchors and progress after empty matches at both ends of the input.
-- Compile-time errors carry source locations; dynamic errors use the matching
-  runtime error. Static and dynamic acceptance agree.
+A pattern that is only a few strings is searched for them directly.
+Otherwise the strings every match must start with, when the pattern has
+them, let a search skip to where they occur. A lazy DFA finds each match's
+span, and only a pattern with groups walks that span again for its
+captures, with the bounded backtracker on short spans and the Pike VM on
+the rest. The DFA hands a search to the Pike VM where it cannot decide, such
+as a Unicode `\b` beside a non-ASCII scalar. DFA states are built as
+searches reach them and kept with the compiled `Regex`, which is why a
+pattern is compiled once and reused.
 
-### Inspectable AST
+### Offsets and editions
 
-The source AST is a public, versioned data contract, and the matcher reads
-it directly:
+Offsets are byte offsets, and a match spans `start` through `stop` the way
+`string.sub` reads them, so `s:sub(m.start, m.stop) == m.text` in both
+editions. Edition 1 counts from 1. Edition 2 counts from 0, through the
+edition 2 bindings the
+[editions spec](../language/editions-and-migration.md#index-base-in-lowering) lists,
+which include every helper and `regex` method that takes or returns an
+offset.
 
-```text
-Literal(bytes)                 ByteClass(set/ranges)
-Sequence(children)             Alternative(children)
-Repeat(child, min, max, mode)  Group(child)
-Capture(id, name?, child)      PositionCapture(id)
-Anchor(kind)                   Frontier(set)
-Balanced(open, close)          Backreference(captureId)
-```
+### Unicode and bytes
 
-Every node has a half-open byte range `[startByte, endByte)` with 1-based
-offsets. Capture metadata records numbering, names, position or text captures,
-and optional or repeated participation. The version-1 root records the
-Unicode setting, capability class (`regular` or `legacy`) and whether
-matching may consume zero bytes. Nodes, lists and capture metadata are deeply
-read-only. Public AST construction, mutation, regex translation and
-serialization are later APIs.
+In edition 2 a string is always valid UTF-8, so `codes` never meets an
+invalid byte and the trims never treat one as a unit. Until then, `codes`
+yields a byte that starts no valid sequence negated, as the `utf8-text`
+branch documents.
+
+`.`, `\w`, `\d`, `\s`, `\b` and case folding work on scalars by default, and
+`(?-u)` switches a pattern to bytes. A `regex` search over `bytes` or a
+`Span<u8>` uses byte semantics for classes that are not marked Unicode,
+which is where binary data goes once it leaves `string`.
+
+### Retiring Lua patterns
+
+Edition 2 refuses each pattern form with a fix:
+
+| Edition 1 call | Edition 2 fix |
+| --- | --- |
+| `string.find(s, text, init, true)` | `s:index(text, init)` |
+| `string.find(s, pattern, init)` | `PATTERN:find(s, init)` on a `regex` compiled once |
+| `string.match(s, pattern)` | `PATTERN:find(s)` and `Match:get` |
+| `string.gmatch(s, pattern)` | `PATTERN:each(s)` |
+| `string.gsub(s, pattern, repl, n)` | `PATTERN:replace(s, repl, n)`, or `s:replace(text, repl)` for plain text |
+
+The migration tool translates a pattern whose items have a regex
+equivalent (`%d`, `%s`, `%w`, `%a`, `.`, anchors, classes, captures and the
+four repetitions) and flags one that uses `%b` or `%f`, which regex does
+not express. `corepattern.nupp` and the pattern forms are deleted when
+edition 1 is.
 
 ### Specialization
 
-The matcher is written so that specialization removes its interpretive
-overhead. With the AST known, specialization folds every node dispatch,
-class test on a known set, literal comparison, capture-slot index and
-repetition bound, and what remains reads only the subject and the per-call
-state. The matcher itself keeps the regular class's work bound, so the
-specialized code keeps it too.
+A compiled `Regex` is a program the DFA, Pike VM and backtracker interpret.
+Specializing that interpretation on a known program is the staging the
+[handlers contract](../../design/planning/rewrite-core/handlers-and-staging.md#static-and-dynamic-values)
+defines, so it waits for the core rewrite: a static pattern specialized
+ahead of time, a hot dynamic pattern specialized at run time where a JIT is
+allowed, and both held to the unspecialized results.
 
-Folding needs reads of the fields of a known, deeply immutable value to
-fold. The partial-evaluation compiler's Decision 3 keeps the evaluator
-from tracking field values and makes this a rule of the
-[graph stage](../../done/compiler/partial-evaluation-compiler.md#graph-stage), a
-fold and not object tracking. Static and dynamic patterns use the one
-rule: the build runs the graph stage over the matcher's graph with the
-static pattern's AST known, and a running program does the same for a hot
-dynamic Pattern. `patterns-dynamic-templates` adds the rule, as Decision 3
-says; `patterns-static-specialization` may land beside it and adds the
-same rule if it lands first.
+### Rejected alternatives
 
-- **Static.** The build recognizes a static pattern by the resolved
-  standard function identity of the call and a constant pattern argument,
-  parses it, and specializes the matcher on its AST. The residual graph
-  replaces the call's matcher entry. The build also persists the AST as
-  constant data, so `Pattern.ast` and the unspecialized matcher read it
-  without parsing at startup. A static pattern that fails to parse is a
-  compile-time diagnostic.
-- **Dynamic.** A dynamic pattern is parsed once and cached by text,
-  settings and Unicode version. The matcher is an interpreter of the AST,
-  as the bytecode step function is an interpreter of bytecode, so its
-  run-time tier is the same one: the
-  [graph stage](../../done/compiler/partial-evaluation-compiler.md#graph-stage).
-  The bundle carries the matcher's graph. When a Pattern gets hot, the
-  graph stage evaluates that graph with the Pattern's AST known and the
-  subject, start offset and captures unknown. With the rule
-  `patterns-dynamic-templates` adds, reads of the deeply immutable AST
-  fold as instruction reads do for bytecode, so the node
-  kinds, literal bytes, class sets, repetition bounds and capture slots
-  become constants and the walk over the AST becomes jumps. The owned
-  backend lowers the result on a worker, and the code is published
-  through the bridge's code export, with the Pattern as its traced owner.
-  The Pattern's immutability keeps the code valid for its life. Until a
-  Pattern's code is published, and wherever the JIT is off, the
-  unspecialized matcher runs it. No per-node templates or stitcher are
-  built for patterns.
-- **Budgets.** Static specialization runs under the evaluator's
-  deterministic code and work budgets. When one runs out, unrolling a count
-  or an alternative stops and the residual code keeps the loop, so the
-  pattern still runs specialized code. Specializing a dynamic pattern runs
-  under the pattern limits' specialized-code cap. When that runs out, the
-  pattern runs on the unspecialized matcher. Either way the result is
-  slower code, never an error or a different result.
-- **Equivalence.** The unspecialized matcher is the reference. Specialized
-  and unspecialized runs agree on matches, captures, errors, positions and
-  work charged, for static and dynamic patterns alike.
-
-### Resource safety contract
-
-The goal is to contain pattern-induced denial of service and keep patterns from
-exhausting application memory, for attacker-controlled pattern text and
-subjects alike, including floods of distinct patterns that defeat caching.
-Pattern limits compose with task, request and application admission; they do
-not replace them.
-
-- **Capability and policy.** Classify each expression from its AST. Backreference
-  and balanced matching select the legacy class. Both classes have finite
-  work and memory budgets. A trusted caller can require the regular class
-  (proposed `regularOnly=true`). The application or task owns the policy;
-  pattern text cannot raise it, and plain-string calls get the same limits as
-  Pattern objects. A validated `PatternLimits` contract has finite default
-  profiles; an omitted limit never means unlimited.
-- **Parsing and allocation.** Check before expanding or allocating, with
-  checked arithmetic: source bytes before parsing or caching; AST nesting,
-  nodes, literal bytes, alternatives and captures; matcher states before
-  count expansion; specialized code size; match scratch; result count and
-  bytes; and retained ASTs, metadata and code, including live Patterns
-  after cache eviction. Use budgeted fallible allocation; allocator failure
-  returns a small bounded resource error, never an abort, and a failed
-  parse leaves no half-installed Pattern.
-- **Specialization containment.** Run-time specialization of untrusted
-  pattern text runs under the compiled tier's budgets and the pattern
-  limits' code-size cap. Exhausting either leaves the pattern on the
-  unspecialized matcher and never fails the request.
-- **Matching work and cancellation.** Every operation charges one monotonic work
-  account: transitions, state-set and capture work, compared bytes, decoding,
-  backreference comparisons and balanced scans. `gmatch` keeps one account for
-  the iterator's life and `gsub` one for the whole substitution, including
-  rescans and nested matching from callbacks. Exhaustion is an error, never a
-  failed match, and never a silent switch to an unlimited path. The matcher's
-  loops and helpers check work and cancellation at most every 4096 work
-  units, and specialized code charges the same units at the same points.
-- **Admission and retention.** Reserve capacity before specializing or growing
-  large scratch or output. Cap concurrent specializations, queued requests,
-  transient specialization bytes, scratch, retained code and live Patterns.
-  Coalesce concurrent specializations of one key, bound negative caching
-  and key retention, and use collision-safe lookup. Cache eviction never
-  frees live code; a full quota refuses or queues new work.
-- **Adversarial gates.** Cover ambiguous failure (`%{a|aa}+b`), nested repetition
-  (`%{a+}+b`), greedy rescans (`%{.*[^A-Z]|[A-Z]}`), counted expansion
-  (`%{a%{1000}}%{1000}`), deep nesting, huge counts, many captures, wide Unicode
-  classes, late-failing backreferences, unclosed balanced runs, output
-  amplification and unique-pattern floods. Each test states its expected
-  acceptance, rejection or resource error. Run every limit at limit-1, limit
-  and limit+1 and inject allocation failure at each site. Use the constrained
-  test profile: 16 KiB source, depth 64, 4096 AST nodes, 64 captures, 8192
-  matcher states, 1 MiB specialized code, 8 MiB scratch and output each,
-  32 MiB retained patterns and code, two simultaneous specializations, eight
-  queued requests, and a one-million-unit task budget. These are test
-  settings, not shipping defaults.
-
-No safety gate is met by a timeout, an OS-killed application, an unhandled
-out-of-memory, silently truncated output or a no-match answer in place of
-exhaustion.
-
-### Delivery order
-
-The order is the task list's. The optional-capture policy closes in
-`patterns-syntax`. Each item is one task or group in [Tasks](#tasks), with
-acceptance under each task.
-
-- **`patterns-syntax` Freeze Nupp syntax.** Cover grammar and precedence,
-  matching, capture and replacement fixtures, literal brace migrations,
-  result and absence rules, the AST contract, the resource policy format
-  and an audit of Nupp's own pattern strings, fixing accidental extension
-  openings by parsing, never by deleting escapes.
-- **`patterns-parser-ast` Shared parser and AST.** One Nupp parser for
-  both byte and UTF-8 matching, with immutable nodes, source maps,
-  capture metadata, capability class and conservative analysis facts. It
-  replaces the capture scanner in the string declarations.
-- **`patterns-matcher` The matcher.** One Nupp matcher over the AST. The
-  regular subset runs a priority-preserving tagged automaton over the AST's
-  states, or another algorithm with a stated bound, preserving
-  leftmost-first priority and capture results. Balanced and backreference
-  items run with the legacy class's budgets. Every path charges the work
-  account and uses fallible scratch.
-- **`patterns-string-and-unicode` String APIs, then Unicode.** The factory,
-  the string overloads and the resource policy options, running every
-  pattern on the unspecialized matcher, with dynamic text parsed once and
-  cached with bounded growth. Then explicit UTF-8 mode on that factory,
-  with versioned tables generated from Unicode data and implemented in
-  Nupp. Grapheme matching and normalization are not implied.
-- **`patterns-specialization` Specialization.** Static patterns specialized
-  during the build, and dynamic patterns specialized by the graph stage
-  at run time and published by the compiled tier, as
-  [Specialization](#specialization) says.
-- **`patterns-optimization` Scalar and SIMD optimization.** Literal
-  comparisons, class tests, first-byte filters, capture-free paths and SIMD
-  scans through ordinary Nupp SIMD, written in the matcher so that
-  specialization folds them, each kept only with a measured benefit.
-- **`patterns-tests` Tests.** Semantic, AST, matcher and specialization
-  suites; specialized and unspecialized equivalence fuzzing; and the
-  resource gates above. They run beside `patterns-optimization`.
-- **`patterns-timing` Measurements.** Paired timing against
-  `corepattern.nupp` and Rust regex, once the kept optimizations have
-  landed.
-- **`patterns-adoption` Adoption.** Audit callers' pattern constructs and
-  migrate them to `string.pattern` and the standard string functions.
-  Update declarations and documentation and publish the resource profiles.
+- **Extend the Lua pattern language.** One home-grown language would need its
+  own syntax reference, its own Unicode rules and its own corpus. The `regex`
+  crate's dialect brings a documented syntax and a test corpus, and users
+  already know it.
+- **A backtracking engine with look-around and backreferences.** Those
+  features make a search's time unbounded on some inputs, which breaks the
+  bound every search keeps.
+- **A matcher compiled only by partial evaluation.** It tied matching speed
+  to the old evaluator's route. The automata are fast without
+  specialization, and specialization becomes an optimization the optimizing
+  tier adds.
+- **An inspectable, versioned pattern AST as public API.** No caller needs
+  one yet. The parser keeps its syntax tree internal.
 
 <!-- task-graph -->
 ```mermaid
 graph TD
-  subgraph phase_patterns_core["patterns-core Freeze the syntax and build the parser, matcher and string APIs"]
-    patterns_syntax["patterns-syntax Freeze pattern syntax, results and migrations"]
-    patterns_parser_ast["patterns-parser-ast Build the shared pattern parser and immutable AST"]
-    patterns_regular_automaton["patterns-regular-automaton Match the regular class in the matcher with a stated work bound"]
-    patterns_legacy_class["patterns-legacy-class Match balanced and backreference items in the matcher"]
-    patterns_work_account["patterns-work-account Charge the shared work account and use fallible scratch"]
-    patterns_string_api["patterns-string-api Route the string functions through Pattern and the matcher"]
-    patterns_unicode["patterns-unicode Add explicit UTF-8 pattern mode"]
+  subgraph phase_text_regex["text-regex Land the regex module and the string helpers"]
+    text_regex_module["text-regex-module Land regex (R2, R3)"]
+    text_string_helpers["text-string-helpers Land the plain-text helpers (R1)"]
+    text_callers_moved["text-callers-moved Move the repository off Lua patterns (R6)"]
+    text_regex_timing["text-regex-timing Time regex on the corpus and a log-scanning workload"]
   end
-  subgraph phase_patterns_specialization_phase["patterns-specialization-phase Specialize the matcher with the partial evaluator"]
-    patterns_specialization_start["patterns-specialization-start Confirm the matcher specialization may start"]
-    patterns_static_specialization["patterns-static-specialization Specialize the matcher on static patterns at build time"]
-    patterns_dynamic_templates["patterns-dynamic-templates Specialize the matcher's graph on a dynamic Pattern"]
-    patterns_dynamic_specialization["patterns-dynamic-specialization Publish specialized code for hot dynamic patterns"]
+  subgraph phase_text_edition_two["text-edition-two Retire Lua patterns in edition 2"]
+    text_edition_ready["text-edition-ready Wait for edition 2 in the checker"]
+    text_edition_offsets["text-edition-offsets Give every offset an edition 2 binding (R5)"]
+    text_edition_refusals["text-edition-refusals Refuse pattern forms in edition 2 (R6)"]
+    text_pattern_translation["text-pattern-translation Translate patterns in the migration tool (R6)"]
+    text_regex_bytes["text-regex-bytes Search bytes with regex (R4)"]
   end
-  subgraph phase_patterns_finish["patterns-finish Optimize, test, time and adopt Pattern"]
-    patterns_optimization["patterns-optimization Optimize the matcher's specialized code"]
-    patterns_semantic_suites["patterns-semantic-suites Add the semantic, AST, matcher and specialization suites and equivalence fuzzing"]
-    patterns_resource_gates["patterns-resource-gates Test every resource gate in both matching classes"]
-    patterns_timing["patterns-timing Measure paired timing against corepattern.nupp and Rust regex"]
-    patterns_adoption["patterns-adoption Complete Pattern adoption and migrate remaining legacy callers"]
+  subgraph phase_text_lua_patterns_removed["text-lua-patterns-removed Delete the Lua pattern matcher"]
+    text_lua_patterns_removed["text-lua-patterns-removed Delete the Lua pattern matcher"]
   end
-  spec_graph_stage[["spec graph-stage"]]
-  spec_compiled_tiers[["spec compiled-tiers"]]
-  patterns_syntax --> patterns_parser_ast
-  patterns_parser_ast --> patterns_regular_automaton
-  patterns_regular_automaton --> patterns_legacy_class
-  patterns_legacy_class --> patterns_work_account
-  patterns_work_account --> patterns_string_api
-  patterns_string_api --> patterns_unicode
-  patterns_unicode --> patterns_specialization_start
-  patterns_specialization_start --> patterns_static_specialization
-  patterns_specialization_start --> patterns_dynamic_templates
-  patterns_dynamic_templates --> patterns_dynamic_specialization
-  patterns_static_specialization --> patterns_optimization
-  patterns_dynamic_specialization --> patterns_optimization
-  patterns_static_specialization --> patterns_semantic_suites
-  patterns_dynamic_specialization --> patterns_semantic_suites
-  patterns_semantic_suites --> patterns_resource_gates
-  patterns_optimization --> patterns_timing
-  patterns_resource_gates --> patterns_timing
-  patterns_timing --> patterns_adoption
-  spec_graph_stage --> patterns_static_specialization
-  spec_graph_stage --> patterns_dynamic_templates
-  spec_compiled_tiers --> patterns_dynamic_specialization
-  spec_compiled_tiers --> patterns_optimization
-  spec_compiled_tiers --> patterns_timing
+  subgraph phase_text_regex_specialized["text-regex-specialized Specialize compiled regexes"]
+    text_regex_specialized["text-regex-specialized Specialize compiled regexes"]
+  end
+  spec_editions_and_migration[["spec editions-and-migration"]]
+  spec_rewrite_core[["spec rewrite-core"]]
+  text_regex_module --> text_string_helpers
+  text_string_helpers --> text_callers_moved
+  text_callers_moved --> text_regex_timing
+  text_regex_timing --> text_edition_ready
+  text_edition_ready --> text_edition_offsets
+  text_edition_offsets --> text_edition_refusals
+  text_edition_refusals --> text_pattern_translation
+  text_pattern_translation --> text_regex_bytes
+  text_regex_bytes --> text_lua_patterns_removed
+  text_lua_patterns_removed --> text_regex_specialized
+  spec_editions_and_migration --> text_lua_patterns_removed
+  spec_rewrite_core --> text_regex_specialized
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
-- [ ] `patterns-core` Freeze the syntax and build the parser, matcher and string APIs (**PHASE**)
-  - [ ] `patterns-syntax` Freeze pattern syntax, results and migrations
-    - Door: one-way: plain-string `%{` changes meaning for every existing caller of `string.find`, `match`, `gmatch` and `gsub`, and the frozen pattern language is what user code is written in.
-    - Every language and result decision has a fixture. Test literal brace migration and reject an `extended` option.
-    - Unknown syntax is read the same way by the checker, the static compiler and the runtime parser.
-    - The optional-capture policy is decided and tested for strings and Patterns.
-  - [ ] `patterns-parser-ast` Build the shared pattern parser and immutable AST
-    - Door: one-way: `Pattern.ast` is a public, versioned data contract user code reads.
-    - The same text and settings give equivalent ASTs and diagnostics through literal calls, constructor calls and dynamic strings.
-    - Pattern.ast is deeply immutable and unchanged by matching and specialization.
-  - [ ] `patterns-matcher` Write the Pattern matcher in Nupp
-    - [ ] `patterns-regular-automaton` Match the regular class in the matcher with a stated work bound
-      - The matcher interprets the Pattern AST, and its results agree with `corepattern.nupp` on retained regular fixtures.
-      - Deterministic work counters show the stated bound on hostile ambiguous inputs.
-    - [ ] `patterns-legacy-class` Match balanced and backreference items in the matcher
-      - Results agree with `corepattern.nupp` on retained fixtures for balanced matching or backreferences, and each run stays within the legacy class's budgets.
-    - [ ] `patterns-work-account` Charge the shared work account and use fallible scratch
-      - Every matcher path charges the shared work account and uses fallible scratch.
-  - [ ] `patterns-string-and-unicode` Wire string APIs, then implement UTF-8 mode
-    - [ ] `patterns-string-api` Route the string functions through Pattern and the matcher
-      - Door: one-way: adds `string.pattern`, the `Pattern` type, the Pattern overloads of the string functions, the `regularOnly` option and the `PatternLimits` contract, which user code calls and passes.
-      - find, match, gmatch and gsub agree across static and dynamic strings and Patterns on the unspecialized matcher, including literal braces and nested callbacks.
-      - A dynamic pattern is parsed once per cache key, and the cache's retained entries stay under its bound on a stream of distinct patterns.
-      - `regularOnly=true` refuses a legacy-class pattern with a recoverable error, and a `PatternLimits` value with an omitted or non-finite limit is refused.
-    - [ ] `patterns-unicode` Add explicit UTF-8 pattern mode
-      - Door: one-way: adds the public `unicode=true` mode of `string.pattern`, which user code selects.
-      - Static and dynamic results agree for the specified Unicode feature set.
-      - `docs/reference/patterns.md` lists the Unicode table bytes and the package size delta.
-
-`patterns-specialization-start` is the owner's hold on the task issues
-of `patterns-dynamic-templates` and `patterns-dynamic-specialization`
-(#751, #752), and the owner lifts it.
-
-`patterns-dynamic-templates` adds no templates: it specializes the
-matcher's graph. A slug and its issue (#751) never change.
-
-- [ ] `patterns-specialization-phase` Specialize the matcher with the partial evaluator (**PHASE**)
-  - [ ] `patterns-specialization-start` Confirm the matcher specialization may start (**MANUAL**)
-    - A person ticks this task on the phase PR once the owner lets the matcher specialization start.
-  - [ ] `patterns-specialization` Specialize the matcher with the partial evaluator (**PARALLEL**)
-    - [ ] `patterns-static-specialization` Specialize the matcher on static patterns at build time
-      - Depends on spec: `graph-stage`
-      - The graph stage folds reads of a known, deeply immutable object at build time, the evaluator tracks no field values, and a static pattern call compiles to the matcher's residual graph with the pattern known, which reads no Pattern AST node.
-      - `docs/learn/performance/patterns.md` records the matcher's residual graph size and instructions run with and without that folding.
-      - A program whose patterns are all static parses and specializes no pattern at startup.
-      - Specialized and unspecialized runs agree on matches, captures, errors, positions and work charged on the semantic fixtures, and two builds of the same input are byte-identical.
-    - [ ] `patterns-dynamic` Specialize dynamic patterns through the graph stage
-      - [ ] `patterns-dynamic-templates` Specialize the matcher's graph on a dynamic Pattern
-        - Depends on spec: `graph-stage`
-        - The bundle carries the matcher's graph, and the graph stage gains a rule that folds reads of a known, deeply immutable object, which it applies to the Pattern AST. No per-node template and no stitcher is added.
-        - The graph stage specializes the matcher on a Pattern parsed at run time, the owned backend lowers the result, and the code agrees with the unspecialized matcher on matches, captures, errors, positions and work charged on the semantic fixtures.
-      - [ ] `patterns-dynamic-specialization` Publish specialized code for hot dynamic patterns
-        - Depends on spec: `compiled-tiers`
-        - With the JIT on, a hot dynamic Pattern is compiled on the worker, its code is published through the bridge's code export with the Pattern as its traced owner, and later calls run it.
-        - With the JIT off, or with the pattern code-size cap exhausted, the unspecialized matcher runs the pattern with the same matches, captures, errors, positions and work charged.
-- [ ] `patterns-finish` Optimize, test, time and adopt Pattern (**PHASE**)
-  - [ ] `nupp-text-patterns-group-3` Optimize and test side by side (**PARALLEL**)
-    - [ ] `patterns-optimization` Optimize the matcher's specialized code
-      - Depends on spec: `compiled-tiers`
-      - Outputs and bounded-work properties of specialized and unspecialized runs are unchanged by optimization.
-      - Each kept optimization has a paired measured benefit on its intended workload.
-    - [ ] `patterns-tests` Test patterns, including the resource gates
-      - [ ] `patterns-semantic-suites` Add the semantic, AST, matcher and specialization suites and equivalence fuzzing
-        - The semantic, AST, matcher and specialization suites and the fuzzing that compares specialized with unspecialized runs, for static and dynamic patterns, run in CI and pass.
-      - [ ] `patterns-resource-gates` Test every resource gate in both matching classes
-        - Every resource gate in the design passes in both matching classes, specialized and unspecialized.
-  - [ ] `patterns-timing` Measure paired timing against `corepattern.nupp` and Rust regex
-    - Depends on spec: `compiled-tiers`
-    - `docs/learn/performance/patterns.md` records the paired timing of specialized and unspecialized runs against `corepattern.nupp` and Rust regex, in a section separate from the work-counter complexity results.
-  - [ ] `patterns-adoption` Complete Pattern adoption and migrate remaining legacy callers
-    - Migrated callers use `string.pattern` and the standard string functions. Verify the package closure stays free of the retired regex provider.
-    - Door: one-way: the published numeric resource profiles are limits user code is written against.
-    - `docs/reference/patterns.md` lists the numeric resource profiles and the regular versus legacy guarantees.
+- [ ] `text-regex` Land the regex module and the string helpers (**PHASE**)
+  - [ ] `text-regex-module` Land `regex` (R2, R3)
+    - `regex.compile`, `regex.trycompile`, `regex.escape`, `Regex` and `Match` behave as [Regex](#regex) says.
+    - The converted Rust corpus passes for every case outside the refused features, and each refused feature fails to compile with an error spanning the bytes at fault.
+    - Each limit in `Options` raises a recoverable error when exceeded, and `cancelled` stops a long search.
+  - [ ] `text-string-helpers` Land the plain-text helpers (R1)
+    - Every helper in [String helpers](#string-helpers) is a `string` function and a string method, and a program built by the pinned seed reaches them through `stringfallback`.
+  - [ ] `text-callers-moved` Move the repository off Lua patterns (R6)
+    - No `.nupp` file under `src/` calls `string.find` without `plain`, `string.match`, `string.gmatch` or `string.gsub`, outside the string library that implements them.
+  - [ ] `text-regex-timing` Time `regex` on the corpus and a log-scanning workload
+    - Search times for the corpus's search cases and a log-scanning workload, with the `regex` crate run on the same inputs as the reference, are recorded on both gate machines in `bench/` and linked from this spec.
+- [ ] `text-edition-two` Retire Lua patterns in edition 2 (**PHASE**)
+  - [ ] `text-edition-ready` Wait for edition 2 in the checker (**MANUAL**)
+    - The `edition-semantics` phase of the [editions spec](../language/editions-and-migration.md#tasks) has landed on `main`, so a module can declare edition 2.
+  - [ ] `text-edition-offsets` Give every offset an edition 2 binding (R5)
+    - Each helper and `regex` method that takes or returns an offset appears in the editions spec's binding list, and `s:sub(m.start, m.stop) == m.text` holds in a test under each edition.
+  - [ ] `text-edition-refusals` Refuse pattern forms in edition 2 (R6)
+    - Each call in [Retiring Lua patterns](#retiring-lua-patterns) is refused in edition 2 with that fix, and the fix applies cleanly in a test for each.
+  - [ ] `text-pattern-translation` Translate patterns in the migration tool (R6)
+    - The migration tool rewrites a pattern built from the items [Retiring Lua patterns](#retiring-lua-patterns) names into a `regex` that matches the same spans on a shared case list, and flags one that uses `%b` or `%f`.
+  - [ ] `text-regex-bytes` Search `bytes` with `regex` (R4)
+    - `find`, `each`, `test`, `replace` and `split` accept `bytes` and `Span<u8>`, and a byte-semantics class matches a byte that is not valid UTF-8.
+- [ ] `text-lua-patterns-removed` Delete the Lua pattern matcher (**PHASE**)
+  - Depends on spec: `editions-and-migration`
+  - `src/nupp/runtime/core/corepattern.nupp` and the pattern forms of `string.find`, `string.match`, `string.gmatch` and `string.gsub` are gone, and the library inventory lists them as retired.
+- [ ] `text-regex-specialized` Specialize compiled regexes (**PHASE**)
+  - Depends on spec: `rewrite-core`
+  - A static pattern compiles ahead of time to a specialized search, and a hot dynamic pattern is specialized at run time where a JIT is allowed.
+  - Specialized and unspecialized searches give the same matches, captures, errors and offsets over the corpus and a randomized differential test.

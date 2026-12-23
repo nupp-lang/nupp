@@ -2,12 +2,12 @@
 -- after an edit, a change on disk, a cancellation or a restart is the answer a
 -- fresh one-shot run gives for the same bytes.
 --
--- specs/todo/compiler/shared-incremental-compiler.md lists the cases. Each one
--- here keeps one server running across its steps, so what is checked is the
--- retained state, and compares the server's diagnostics, references and
+-- Each case here keeps one server running across its steps, so what is checked
+-- is the retained state, and compares the server's diagnostics, references and
 -- bytecode with `sharedserver.oneShot`, a session built fresh over the same
 -- files as `nupp lsp` builds one per command. Disk edits are made with no
--- watcher event, as an editor that missed one, or a CLI agent, would leave them.
+-- watcher event, as an editor that missed one, or a CLI agent, would leave
+-- them.
 local test = require("assert")
 local fs = require("nupp.compiler.fs")
 local text = require("nupp.tools.lsp.text")

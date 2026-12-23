@@ -523,6 +523,16 @@ function M.aTickedTaskKeepsItsLinesAndMayMove()
     test.eq(#found.problems, 0, joined(found))
 end
 
+function M.aDeletedSpecTakesItsTickedTasksWithIt()
+    local c = fixture({["specs/todo/t/s.md"] = SPEC}, {})
+    test.eq(#text.ticked(c, context()).problems, 0)
+
+    local dropped = SPEC:gsub("  %- %[x%] `a` Do a\n    %- A works%.\n", "")
+    local found = text.ticked(fixture({["specs/todo/t/s.md"] = SPEC}, {["specs/todo/t/s.md"] = dropped}), context())
+    test.eq(#found.problems, 1, joined(found))
+    test(joined(found):find("removes ticked task `a`", 1, true))
+end
+
 function M.aTickedTaskDropsItsWaitOnlyOnADeletedSpec()
     local waiting = SPEC:gsub("    %- A works%.", "    - Depends on spec: `gate`\n%0")
     local base = {["specs/todo/t/s.md"] = waiting, ["specs/todo/g/gate.md"] = "# Gate"}

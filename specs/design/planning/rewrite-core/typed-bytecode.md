@@ -1,0 +1,275 @@
+---
+repo: nupp
+category: Compiler
+---
+
+# Typed bytecode
+
+Typed bytecode is the one executable form of a Nupp function. The checker's
+types survive into it, so every tier, from the interpreter to tier 2, starts
+from facts it does not have to rediscover.
+
+## Design
+
+Every tier reads this format, and none of them reads anything else.
+[Handlers and staging](handlers-and-staging.md) defines what each opcode
+means. [Placement and collector](placement-and-collector.md) defines the
+storage classes the allocation opcodes name.
+[Language core](language-core.md) defines the types the opcodes carry.
+The [rewrite plan](../../../todo/planning/rewrite-core.md#phases) builds it
+in `core-interpreter`.
+
+### Format replaced
+
+Today's core bytecode (`src/nupp/compiler/vm/corebytecode.nupp` and
+`opcodes.nupp`) is shaped like Lua's. Its arithmetic and comparison
+opcodes (`Add`, `Sub`, `Lt`, `Eq`) take value registers and dispatch on
+tags at run time. It indexes tables with `GetIdx` and `SetIdx`, builds
+them with `NewTable`, and protects calls with `PCall`. Its call windows
+take flagged varargs counts. Instructions are byte recipes of four or eight
+bytes with one-byte register operands, and closure captures are capped at
+255 because "Lua 5.5 allows a function as many upvalues". Values are
+NaN-boxed 64-bit words
+([runtime contracts 1.1](../../runtime/nupp-native-runtime/nupp-runtime-contracts.md#1-values)),
+so a typed program still pays tag checks wherever an operation reaches a
+value register.
+
+This format replaces it, along with sections 1 and 3 of the runtime
+contracts, and [Image format](#image-format) changes section 10's image
+framing.
+
+### Instruction words
+
+An instruction is one 32-bit word, plus extension words when its operands
+do not fit:
+
+| Form | Fields | Used for |
+| --- | --- | --- |
+| `ABC` | `op:8 a:8 b:8 c:8` | Three-operand arithmetic, compares, loads and stores at small offsets |
+| `ABx` | `op:8 a:8 bx:16` | Constants, field offsets, function and type ids |
+| `sJ` | `op:8 sj:24` | Unconditional jumps |
+| `AsBx` | `op:8 a:8 sbx:16` | Fused compare-and-branch with a short offset |
+
+Opcode 255 is `EXT`. Its next byte selects one of 256 extended opcodes, and
+its operands follow in a second word. The primary space holds what runs
+hot: integer and float arithmetic at 32 and 64 bits, compares, moves,
+branches, loads and stores, calls and returns. The extended space holds
+the rest: saturating forms, narrow widths, conversions, vector and atomic
+operations. The `WIDE` prefix gives the next instruction 16-bit slot
+operands, for functions with more than 256 slots.
+
+Fixed words let the interpreter decode by masking. They also put every
+stencil hole at a field boundary, which the
+[stencil tier](handlers-and-staging.md#stencils) patches without decoding.
+
+### Slots and kinds
+
+A frame is one array of 64-bit slots. Each slot has one kind for the whole
+function:
+
+| Kind | Holds | Traced |
+| --- | --- | --- |
+| `raw` | Integer or float bits of any width | No |
+| `vec` | One lane group of a vector, two or four aligned slots | No |
+| `ref.gc` | A reference to a collected object | Yes |
+| `ref.frame` | A reference to an object in this frame's storage | As a root range |
+| `ref.region` | A reference into a region the frame holds | As a root range |
+| `ref.owned` | An owned value the frame must release | No |
+| `box` | An `any` value: a reference to a box carrying its type id | Yes |
+
+A struct local occupies a contiguous slot range whose kinds come from the
+struct's layout. `T?` of a reference uses the null reference. `T?` of a
+scalar or struct takes one extra `raw` slot for presence. Only `any` is
+boxed. Typed values never carry tags.
+
+A slot's kind never changes within a function, so the lowering allocates
+slots per kind and GC maps are static.
+
+### Typed opcodes
+
+The opcode names its operand types, so a handler specializes on the opcode
+alone. Representative families:
+
+| Family | Examples |
+| --- | --- |
+| Arithmetic | `ADD.I64`, `ADD.F64`, `ADD.I32`, `MUL.F32`. Integer forms trap on overflow, and `WADD.*` and `SADD.*` wrap and saturate |
+| Compare and branch | `LT.I64.J`, `EQ.F64.J`, `EQ.REF.J` |
+| Conversions | `I64.F64`, `F64.I64.CHECKED`, `U32.I64` |
+| Vectors | `ADD.F32X4`, `FMA.F64X2`, `SPLAT.I32X4`, `SHUFFLE.I8X16`, `LOADV.F32X8`, `SELECT.MASK`, `REDUCE.ADD.F32X4`, the same families as scalars over each vector type, with masks for tails |
+| Field access | `LOADF.I32 a, b, offset`, `STOREF.REF.GC a, offset, c` |
+| Element access | `SPANGET.F32`, `SPANSET.I64`, each with `.BOUNDS` or a fact citation |
+| Calls | `CALL` to a known function, `CALLI` through an interface method table slot, `CALLF` through a function value, `CALLIMPORT`, `CALLC` with a C signature id |
+| Allocation | `NEW.FRAME`, `NEW.REGION`, `NEW.OWNED`, `NEW.GC`, each with a type id |
+| Suspension | `YIELD`, `AWAIT`, permitted only in a function flagged as suspending |
+| Failure | `PANIC`, which unwinds to the task or worker boundary |
+| Dynamic edge | `ANYGET`, `ANYCALL`, `ANYCAST`, used only where code holds an `any` |
+
+Each family is declared in its own file beside its handlers, and the opcode
+numbering, decoder and verifier table are generated from those
+declarations, as
+[source layout and extension](handlers-and-staging.md#source-layout-and-extension)
+says.
+
+Protocol operators such as `__add` on a record are not opcodes. The checker
+resolves them, and the lowering emits `CALL` to the method.
+
+Retired with the old format: tag-dispatched `Add`, `Sub`, `Mul`, `Mod`,
+`Lt`, `Le` and `Eq` on values, `NewTable`, table `GetIdx`, `SetIdx` and
+`Len`, `PCall` and `XPHandle`, varargs flags (a typed `...T` arrives as a
+`Span<T>`), and named library calls such as `MathFloor` and `LibCall`,
+which become ordinary calls or intrinsics.
+
+### Frame layout table
+
+Each function carries a frame layout table:
+
+- its slot count and each slot's kind;
+- struct ranges and their layout ids;
+- the set of live `ref.*` and `box` slots at each safepoint (calls,
+  allocations, polls and suspension points), as bitsets the lowering
+  computes and the verifier checks;
+- cleanup records for `defer` and affine values, in release order;
+- whether the function may suspend.
+
+The collector reads root maps from it, deopt reads it to rebuild
+canonical frames, snapshots read it to walk suspended frames, and the
+verifier checks code against it.
+
+### Generic instantiations
+
+A generic function is compiled once per instantiation, keyed by the
+generic and its type arguments and cached across the whole build.
+Instantiations share code when their type arguments have the same layout
+and the body makes no call whose target depends on the type. A cold
+instantiation, or one past the build's code budget, takes the dictionary
+variant: one function that receives a dictionary argument holding the
+method table and layout descriptors it needs.
+[.NET generics](#sources) share code the same way for reference
+instantiations.
+
+### Placement in the bytecode
+
+The lowering decides where each allocation site's object lives, from
+types, effects and ownership, and the bytecode records the decision in
+its opcode. Every tier honors it, including the interpreter running
+code loaded at run time. Unboxed values have no opcode, because the
+lowering scalar-replaced them. Tier 2 can place more objects than the
+bytecode does, by
+[partial escape analysis](handlers-and-staging.md#tier-2), but never
+fewer.
+
+A store opcode names its destination's storage class. The verifier
+rejects a store of a `ref.frame`, `ref.region` or `ref.owned` slot into
+a collected object, which is the
+[pointer-direction rule](placement-and-collector.md#pointer-direction)
+checked on bytecode, plugins included.
+
+### Suspension
+
+A function whose may-suspend flag is clear contains no `YIELD` or `AWAIT`
+and calls no function whose flag is set. The checker already infers the
+flag (`src/nupp/compiler/check/nosuspend.nupp`), and an exported
+function type carries it as `noYield` in the image's interface section,
+so a caller in another image is checked against it. A function without
+the flag keeps a plain native frame in every tier. Only flagged
+functions get the resumable layout, and only they become state machines
+on Wasm.
+
+### Canonical suspended frame
+
+A suspended frame, and any frame a snapshot or deopt writes out, is
+canonical: the function's identity, a bytecode position, the slot array
+in this layout, and the cleanup state. A function's identity is its
+module's interface digest and its symbol, not an image-local index. An
+exact checkpoint restores into the same build. Hot reload maps frames
+across builds through its own migration.
+
+Code compiled by tiers 1 and 2 may hold frames in other forms while it
+runs. It writes the canonical form at suspension or when a snapshot asks,
+as [handlers and staging](handlers-and-staging.md#deopt-and-recovery)
+says.
+
+### Constants and source positions
+
+Each function has a constant pool of typed entries: 64-bit integers and
+floats, string ids into the image's string table, type ids, function ids
+and C signature ids. Source spans live in a side table indexed by
+bytecode position, delta-encoded, giving file and 1-based byte line and
+column as every Nupp tool reports them. The interpreter never reads it.
+Debuggers, profilers and diagnostics do.
+
+### Image format
+
+An image has a header and sections:
+
+| Section | Contents |
+| --- | --- |
+| Header | Magic, format version, feature flags (vector widths, atomics, suspension, `any`), build identity |
+| Code | Each function's words, constant pool and frame layout table |
+| Interfaces | Exports, signatures with effect bounds and `noYield`, layouts, type ids, dependency digests |
+| Debug | Source spans and symbol names |
+| Frozen region | The start-up heap: comptime results, assets and state frozen at build time, written in the snapshot's typed encoding |
+| Native code | Optional, per target: tier 2 output compiled ahead of time, keyed by function identity and backend version |
+
+The frozen region uses the encoding that
+[`snapshot-typed-encoding`](../../../todo/runtime/snapshot-policies.md#tasks)
+defines for saves, so one encoder and decoder serve images, saves and
+comptime results. The region is deeply immutable and never traced, and
+saves refer to it as their start-up base.
+
+Bytecode is target-independent. Native code is an optional,
+target-specific cache that bytecode remains authoritative over.
+
+The runtime keeps the previous image decoder until the stage-zero pin moves
+past this format, as [AGENTS.md](../../../../AGENTS.md#the-stage-zero-compiler)
+requires.
+
+### Verification and trust
+
+The loader verifies an image by one linear abstract interpretation over
+each function. It checks:
+
+- operand kinds against the frame layout table;
+- that every jump lands on an instruction;
+- call signatures against callee and import signatures;
+- placement provenance on every store;
+- suspension flags on calls;
+- live-ref bitsets at safepoints;
+- each bounds-fact citation, re-derived from the bytecode alone, as
+  [runtime contracts 3.4](../../runtime/nupp-native-runtime/nupp-runtime-contracts.md#3-bytecode-and-the-verifier)
+  does today.
+
+Profiles never become verifier facts.
+
+Images from an untrusted source, such as plugins and mods, are always
+verified. An image signed by a key the embedder trusts may skip
+verification. The embedder decides which keys it trusts, through the
+trust system's capability configuration.
+
+### Rejected alternatives
+
+- **Stack-based bytecode,** as in the JVM and Wasm. Register operands map
+  directly to stencil holes and to the static slot indices that let tier 2
+  turn frames into SSA variables. Register bytecode also executes fewer
+  instructions per operation ([Shi et al.](#sources)).
+- **Generic opcodes with a type table per register.** A handler would have
+  to look up operand types to specialize, so the opcode alone would no
+  longer define the operation.
+- **NaN boxing as the default representation.** It keeps a tag check on
+  every value operation. Typed slots carry raw bits, and only `any` boxes.
+- **Register windows per class,** as runtime contracts 3.2 has them. One
+  slot array with fixed kinds gives one canonical frame form for deopt,
+  snapshots and GC maps.
+- **Variable-length byte recipes,** as today. Fixed words keep decoding a
+  mask and stencil holes at field boundaries.
+
+### Sources
+
+- Kennedy and Syme, "Design and Implementation of Generics for the .NET
+  Common Language Runtime", PLDI 2001.
+- Leroy, "Java Bytecode Verification: Algorithms and Formalizations",
+  *Journal of Automated Reasoning* 30, 2003.
+- Haas, Rossberg, Schuff, Titzer et al., "Bringing the Web up to Speed
+  with WebAssembly", PLDI 2017.
+- Shi, Gregg, Beatty and Ertl, "Virtual Machine Showdown: Stack versus
+  Registers", VEE 2005, and its extended version in *ACM TACO* 4(4), 2008.
