@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Measures the server fixture and writes the tail-latency gate's `server` result.
+
+    bench/gates/fixtures/server/run RESULT [--duration SECONDS] [--runs N] [--quick]
+
+Builds the Nupp server (`nupp/`) and the Rust server (`rust/`, tokio and hyper,
+from the pinned toolchain and the committed Cargo.lock), and first checks that
+both answer a fixed request set with byte-identical responses. Then:
+
+1. Measures the Rust server's saturation throughput: wrk2 asked for far more
+   than it can serve, reporting what it achieved.
+2. At 50% and then 80% of that rate, runs each server under wrk2 with 64
+   keep-alive connections at a fixed rate, open loop, for SECONDS (five minutes
+   by default), N times each (three by default), every run on a fresh server.
+
+wrk2 corrects its latency histogram for coordinated omission, and
+`requests.lua` prints it as `[value, count]` rows in microseconds, which the
+gate merges across runs. `--quick` is a smoke run: 20-second runs, two of each.
+Every server binds 127.0.0.1 only and is stopped before the next starts.
+"""
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[3]
+#: The Nupp server serves this many connections at once (ACCEPTORS there).
+CONNECTIONS = 64
+THREADS = 2
+FRACTIONS = (("50%", 0.5), ("80%", 0.8))
+#: wrk2 resets its histograms once its threads have calibrated, about ten
+#: seconds in, so a run shorter than this measures nothing.
+CALIBRATION_SECONDS = 11
+SATURATION_SECONDS = 30
+SATURATION_RATE = 10_000_000
+
+
+def toolchain(name):
+    return subprocess.check_output(["sh", str(ROOT / "bench/gates/toolchain"), name], text=True).strip()
+
+
+def build():
+    subprocess.run([str(ROOT / "bin/nupp"), "build"], cwd=HERE / "nupp", check=True, stdout=sys.stderr)
+    rust = Path(toolchain("rust"))
+    env = dict(os.environ, PATH=f"{rust / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    subprocess.run(["cargo", "build", "--release", "--locked", "-q"], cwd=HERE / "rust", env=env, check=True)
+
+    return {
+        "nupp": [str(HERE / "nupp/build/server")],
+        "rust": [str(HERE / "rust/target/release/gates-server")],
+    }
+
+
+class Server:
+    """One server process on an ephemeral loopback port."""
+
+    def __init__(self, command):
+        self.process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+        line = self.process.stdout.readline().split()
+        if len(line) != 2 or line[0] != "listening":
+            self.stop()
+            sys.exit(f"server fixture: {command[0]} did not start")
+        self.port = int(line[1])
+
+    def stop(self):
+        self.process.terminate()
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+
+
+def request(method, path, body=b"", close=False):
+    head = f"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+    if body or method == "POST":
+        head += f"Content-Length: {len(body)}\r\n"
+    if close:
+        head += "Connection: close\r\n"
+
+    return head.encode() + b"\r\n" + body
+
+
+#: The requests both servers must answer alike, sent in order on one
+#: connection; each inner list goes out in one write, so the last pipelines two.
+CHECKS = [
+    [request("POST", "/update", b'{"key":"a","delta":2}')],
+    [request("POST", "/update", b'{"key":"b","delta":5}')],
+    [request("POST", "/update", b'{"key":"a","delta":-7}')],
+    [request("POST", "/update", b'{"key":"quote\\"d","delta":1}')],
+    [request("POST", "/update", b'{"key":"a"}')],
+    [request("POST", "/update", b"not json")],
+    [request("GET", "/update")],
+    [request("POST", "/elsewhere", b"{}")],
+    [request("POST", "/update", b'{"key":"c","delta":1}'), request("POST", "/update", b'{"key":"c","delta":1}')],
+]
+
+
+def read_response(connection, buffered):
+    while b"\r\n\r\n" not in buffered:
+        chunk = connection.recv(65536)
+        if not chunk:
+            raise ConnectionError("the server closed the connection")
+        buffered += chunk
+    head, _, rest = buffered.partition(b"\r\n\r\n")
+    length = 0
+    for line in head.split(b"\r\n")[1:]:
+        name, _, value = line.partition(b":")
+        if name.strip().lower() == b"content-length":
+            length = int(value)
+    while len(rest) < length:
+        chunk = connection.recv(65536)
+        if not chunk:
+            raise ConnectionError("the server closed the connection")
+        rest += chunk
+
+    return head + b"\r\n\r\n" + rest[:length], rest[length:]
+
+
+def answers(command):
+    server = Server(command)
+    try:
+        with socket.create_connection(("127.0.0.1", server.port), timeout=10) as connection:
+            responses = []
+            buffered = b""
+            for batch in CHECKS:
+                connection.sendall(b"".join(batch))
+                for _ in batch:
+                    response, buffered = read_response(connection, buffered)
+                    responses.append(response)
+
+            return responses
+    finally:
+        server.stop()
+
+
+def check(servers):
+    expected = answers(servers["rust"])
+    actual = answers(servers["nupp"])
+    for index, (rust, nupp) in enumerate(zip(expected, actual)):
+        if rust != nupp:
+            sys.exit(f"server fixture: response {index + 1} differs\n  rust: {rust!r}\n  nupp: {nupp!r}")
+    print(f"server fixture: {len(expected)} responses identical", file=sys.stderr)
+
+
+def load(wrk, command, rate, seconds, seed):
+    """One wrk2 run against a fresh server: its histogram rows and summary."""
+    server = Server(command)
+    try:
+        output = subprocess.run(
+            [
+                wrk,
+                f"-t{THREADS}",
+                f"-c{CONNECTIONS}",
+                f"-d{seconds}s",
+                f"-R{rate}",
+                "-s",
+                str(HERE / "requests.lua"),
+                f"http://127.0.0.1:{server.port}/update",
+                "--",
+                str(seed),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    finally:
+        server.stop()
+    rows = None
+    summary = None
+    for line in output.splitlines():
+        if line.startswith("GATES-HISTOGRAM "):
+            rows = json.loads(line.split(" ", 1)[1])
+        elif line.startswith("GATES-SUMMARY "):
+            requests, duration, errors, status = (int(part) for part in line.split()[1:])
+            summary = {"requests": requests, "seconds": duration / 1e6, "socketErrors": errors, "statusErrors": status}
+    if rows is None or summary is None:
+        sys.exit("server fixture: wrk2 printed no histogram\n" + output)
+
+    return rows, summary
+
+
+def percentile(rows, fraction):
+    total = sum(count for _, count in rows)
+    seen = 0
+    for value, count in rows:
+        seen += count
+        if seen >= fraction * total:
+            return value
+
+    return rows[-1][0]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("result")
+    parser.add_argument("--duration", type=int, default=300)
+    parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--quick", action="store_true")
+    options = parser.parse_args()
+    if options.quick:
+        options.duration, options.runs = 20, 2
+    seconds = options.duration + CALIBRATION_SECONDS
+    saturation_seconds = (5 if options.quick else SATURATION_SECONDS) + CALIBRATION_SECONDS
+
+    servers = build()
+    check(servers)
+    wrk = str(Path(toolchain("loadgen")) / "bin/wrk")
+
+    _, saturated = load(wrk, servers["rust"], SATURATION_RATE, saturation_seconds, 0)
+    saturation = saturated["requests"] / saturated["seconds"]
+    print(f"server fixture: rust saturates at {saturation:.0f} requests/s", file=sys.stderr)
+
+    configurations = []
+    for name, fraction in FRACTIONS:
+        rate = max(1, int(saturation * fraction))
+        runs = {"nupp": [], "rust": []}
+        summaries = {"nupp": [], "rust": []}
+        for run in range(options.runs):
+            for implementation in ("rust", "nupp"):
+                rows, summary = load(wrk, servers[implementation], rate, seconds, run + 1)
+                runs[implementation].append(rows)
+                summaries[implementation].append(summary)
+                print(
+                    f"server fixture: {name} {implementation} run {run + 1}: "
+                    f"p50 {percentile(rows, 0.5)} us, p99 {percentile(rows, 0.99)} us, "
+                    f"p999 {percentile(rows, 0.999)} us, max {rows[-1][0]} us, "
+                    f"{summary['socketErrors']} socket and {summary['statusErrors']} status errors",
+                    file=sys.stderr,
+                )
+        configurations.append({"name": name, "rate": rate, "runs": runs, "summaries": summaries})
+
+    result = {
+        "unit": "us",
+        "connections": CONNECTIONS,
+        "seconds": options.duration,
+        "saturation": saturation,
+        "configurations": configurations,
+    }
+    Path(options.result).write_text(json.dumps(result) + "\n")
+
+
+main()
