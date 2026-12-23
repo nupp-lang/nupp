@@ -221,7 +221,15 @@ local subjectrows: {Subject} = {
             {name = "SET_BITWISE", id = 212, meta = true},
             {name = "TABLE_SETUNION", id = 213, call = "table.setunion", min = 2, max = 2, meta = true},
             {name = "TABLE_SETINTERSECT", id = 214, call = "table.setintersect", min = 2, max = 2, meta = true},
-            {name = "TABLE_SETSUBTRACT", id = 215, call = "table.setsubtract", min = 2, max = 2, meta = true}
+            {name = "TABLE_SETSUBTRACT", id = 215, call = "table.setsubtract", min = 2, max = 2, meta = true},
+            -- `for k, v in pairs(t)`'s step: the key after the loop's last,
+            -- raw, with no state table.
+            {name = "PAIRS_NEXT", id = 259, text = "NAME_NEXT"},
+            -- next leaving its every result in the scope's one result pack.
+            {name = "NEXT_FILL", id = 260, text = "NAME_NEXT", fills = "next"},
+            -- The one frozen empty table, which an empty constructor whose
+            -- value is only read stands for (nupp.compiler.vm.emptytables).
+            {name = "EMPTY_TABLE", id = 261}
         }
     },
     {

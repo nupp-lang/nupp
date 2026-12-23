@@ -20,9 +20,10 @@ local function heapof(ctx: voidptr): heap.Heap*
     end
 end
 
--- next(t [, k]): the key after k in t, raw, or nil past the last; with
--- `all`, a pack of that key and its value, or of the one nil.
-export function rawnext(ctx: voidptr, subject: uint64, after: uint64, all: boolean): uint64
+-- next(t [, k]): the key after k in t, raw, or nil past the last; for
+-- `results` RESULTS_PACK or RESULTS_FILL (guestscope.resultPack), a pack of
+-- that key and its value, or of the one nil.
+export function rawnext(ctx: voidptr, subject: uint64, after: uint64, results: uint64): uint64
     @unsafe do
         local h = heapof(ctx)
         local t = guestmeta.tableof(subject)
@@ -33,10 +34,10 @@ export function rawnext(ctx: voidptr, subject: uint64, after: uint64, all: boole
         if key == tables.ABSENT then
             texts.libraryError(ctx, librarytexts.TEXT_NEXT_KEY)
         end
-        if not all then
+        if results == guestscope.RESULTS_ONE then
             return key
         end
-        local pack = guestscope.newTable(ctx)
+        local pack = guestscope.resultPack(ctx, results)
         -- Held while a packed table boxes a wide integer, which can collect.
         guestscope.hold(ctx, values.TAG_OBJ | pack)
         if key == values.NIL then

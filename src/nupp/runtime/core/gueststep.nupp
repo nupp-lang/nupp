@@ -1745,13 +1745,22 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             slots.writeValue(frame, regs, dst, basics.protectedcount(ctx, a, b))
         elseif libraryId >= librarycalls.VIEWS_FIRST and libraryId <= librarycalls.VIEWS_LAST then
             slots.writeValue(frame, regs, dst, gueststorage.storagecall(ctx, libraryId, count, a, b, c, d))
-        elseif libraryId == librarycalls.NEXT or libraryId == librarycalls.NEXT_ALL then
+        elseif libraryId == librarycalls.NEXT
+            or libraryId == librarycalls.NEXT_ALL
+            or libraryId == tablelibrary.NEXT_FILL
+        then
             guestscope.nameLibrary(ctx, librarytexts.NAME_NEXT)
             local after = values.NIL
             if count >= 2ULL then
                 after = b
             end
-            slots.writeValue(frame, regs, dst, basics.rawnext(ctx, a, after, libraryId == librarycalls.NEXT_ALL))
+            local results = guestscope.RESULTS_ONE
+            if libraryId == librarycalls.NEXT_ALL then
+                results = guestscope.RESULTS_PACK
+            elseif libraryId == tablelibrary.NEXT_FILL then
+                results = guestscope.RESULTS_FILL
+            end
+            slots.writeValue(frame, regs, dst, basics.rawnext(ctx, a, after, results))
         elseif libraryId == tablelibrary.TABLE_CONTAINS then
             local answer = values.FALSE
             if guestmeta.rawGet(ctx, a, b) == values.TRUE then

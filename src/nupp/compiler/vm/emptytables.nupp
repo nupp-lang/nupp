@@ -1,0 +1,180 @@
+--[[
+Empty constructors whose value is only read (`x or {}` read by `ipairs`,
+`pairs`, `#` or an index) stand for one frozen empty table the runtime makes
+once (EMPTY_TABLE), so they allocate nothing each time they run.
+
+A candidate is a `NewTable` that nothing stores into. Its value is followed
+through moves and block transport, the joins an `or` makes included, and
+every value it reaches may only be read: as an index's or a length's
+operand, a truth test, or the table a raw read or `pairs` step reads. Any
+other use, a store, a call, a comparison, a return or a key among them,
+keeps the allocation, because only a read cannot tell one empty table from
+another (allocation elimination's decision 5: fail closed).
+]]
+module nupp.compiler.vm.emptytables
+
+local library = require("nupp.compiler.vm.corelibrary")
+local signatures = require("nupp.compiler.vm.graphsignatures")
+local graph = require("nupp.compiler.vm.graph")
+
+const EMPTY_TABLE = library.id("EMPTY_TABLE")
+
+-- The library calls that read their second operand as a table and keep no
+-- reference to it.
+const READS: {
+    [integer]: boolean
+} = {
+    [library.id("RAWGET")] = true,
+    [library.id("PAIRS_NEXT")] = true,
+    [library.id("NEXT")] = true,
+    [library.id("NEXT_ALL")] = true,
+    [library.id("NEXT_FILL")] = true
+}
+
+-- The operations that only read their first operand, which never keeps it.
+const READ_FIRST: {[string]: boolean} = {GetIdx = true, Len = true, Not = true}
+
+-- Whether operand `index` of instruction `at` in `block` only reads it.
+local function reads(block: any, at: integer, index: integer): boolean
+    local op, args = block.op[at], block.args[at]
+    if READ_FIRST[op] then
+        return index == 1
+    end
+
+    return op == "LibCall" and index == 2 and READS[args[1]] == true
+end
+
+--- Replaces each read-only empty constructor of tagged graph `g` with the
+--- frozen empty table, and answers how many it replaced.
+export function apply(g: any): integer
+    -- Where each value is used: a list of {block, at, index} for operands,
+    -- and the values it is carried to by a move or an edge.
+    local uses: {[integer]: {any}} = {}
+    local carried: {[integer]: {integer}} = {}
+    local escapes: {[integer]: boolean} = {}
+    local candidates: {any} = {}
+
+    local function use(value: integer, block: any, at: integer, index: integer): nil
+        local list = uses[value]
+        if list == nil then
+            list = {}
+            uses[value] = list
+        end
+        list[#list + 1] = {block, at, index}
+    end
+
+    local function carry(from: integer, to: integer): nil
+        local list = carried[from]
+        if list == nil then
+            list = {}
+            carried[from] = list
+        end
+        list[#list + 1] = to
+    end
+
+    local function escape(value: integer?): nil
+        if value ~= nil then
+            escapes[value] = true
+        end
+    end
+
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local args = block.args[at]
+            if op == "NewTable" and #args == 0 then
+                candidates[#candidates + 1] = {block = block, at = at}
+            end
+            if op == "Move" then
+                carry(args[1], block.dst[at])
+            else
+                local signature = signatures.parsed[op]
+                for index, operand in ipairs(args) do
+                    local class = signatures.operandClass(signature, index)
+                    if signatures.classes[class] ~= nil or class == "a" then
+                        use(operand, block, at, index)
+                    end
+                end
+            end
+        end
+        local term = block.term
+        if term.kind ~= "branch" then
+            escape(term.value)
+        end
+        escape(term.spread)
+        escape(term.callee)
+        for _, value in ipairs(term.values or {}) do
+            escape(value)
+        end
+        for _, value in ipairs(term.args or {}) do
+            escape(value)
+        end
+        local offset = signatures.resultOffset(term)
+        for _, edge in ipairs(term.edges) do
+            local params = g.blocks[edge.target].params
+            for i, arg in ipairs(edge.args) do
+                local param = params[i + offset]
+                if param == nil then
+                    escape(arg)
+                else
+                    carry(arg, param)
+                end
+            end
+        end
+    end
+    for _, certificate in ipairs(g.certificates or {}) do
+        escape(certificate.guard)
+        escape(certificate.cursor)
+        escape(certificate.span)
+    end
+
+    -- Whether every value `start` reaches is only read.
+    local function readOnly(start: integer): boolean
+        local seen: {[integer]: boolean} = {[start] = true}
+        local work: {integer} = {start}
+        local cursor: integer = 1
+        while cursor <= #work do
+            local value = work[cursor]
+            cursor += 1
+            if escapes[value] then
+                return false
+            end
+            for _, site in ipairs(uses[value] or {}) do
+                if not reads(site[1], site[2], site[3]) then
+                    return false
+                end
+            end
+            for _, target in ipairs(carried[value] or {}) do
+                if not seen[target] then
+                    seen[target] = true
+                    work[#work + 1] = target
+                end
+            end
+        end
+
+        return true
+    end
+
+    -- Last first, so an operation put before one leaves the places of those
+    -- still to visit as they were. A library call takes at least one
+    -- operand, so EMPTY_TABLE is given a nil it does not read.
+    for _, candidate in ipairs(candidates) do
+        candidate.replace = readOnly(candidate.block.dst[candidate.at])
+    end
+    local replaced: integer = 0
+    for index = #candidates, 1, -1 do
+        local block, at = candidates[index].block, candidates[index].at
+        if candidates[index].replace then
+            local unread = graph.value(g, "v")
+            table.insert(block.op, at, "Nil")
+            table.insert(block.dst, at, unread)
+            table.insert(block.args, at, {})
+            table.insert(block.pos, at, block.pos[at])
+            table.insert(block.cert, at, 0)
+            block.op[at + 1] = "LibCall"
+            block.args[at + 1] = {EMPTY_TABLE, unread}
+            replaced += 1
+        end
+    end
+
+    return replaced
+end

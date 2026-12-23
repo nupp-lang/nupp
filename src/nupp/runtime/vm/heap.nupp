@@ -545,6 +545,13 @@ export struct AllocationMetrics
     rootVisits: uint64
     childVisits: uint64
     gcNanos: uint64
+    -- The share of gcNanos spent in minor collections, and within them in
+    -- walking the roots, scanning and settling the cards, and sweeping the
+    -- young list. The rest of a minor collection is marking.
+    minorNanos: uint64
+    rootNanos: uint64
+    cardNanos: uint64
+    sweepNanos: uint64
     sites: sites.Sites*?
 end
 
