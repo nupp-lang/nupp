@@ -12,6 +12,8 @@ module awfy.harness
 
 local {type Runnable} = require("awfy.benchmark")
 local {Bounce} = require("awfy.bounce")
+local {DeltaBlue} = require("awfy.deltablue")
+local {Json} = require("awfy.json")
 local {List} = require("awfy.list")
 local {Mandelbrot} = require("awfy.mandelbrot")
 local {NBody} = require("awfy.nbody")
@@ -25,6 +27,8 @@ local {Towers} = require("awfy.towers")
 local function suite(name: string): Runnable?
     return switch name do
         case "Bounce" -> Bounce()
+        case "DeltaBlue" -> DeltaBlue()
+        case "Json" -> Json()
         case "List" -> List()
         case "Mandelbrot" -> Mandelbrot()
         case "NBody" -> NBody()
