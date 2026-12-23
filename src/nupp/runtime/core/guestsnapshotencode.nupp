@@ -1,0 +1,1081 @@
+module nupp.runtime.core.guestsnapshotencode
+
+--[[
+The checkpoint encoder's walk and writer, in native code
+(hostcalls.snapshotencode).
+
+A checkpoint is written in the plain codec's graph format
+(nupp.compiler.project.plaincodec), byte for byte as its `encode` writes it
+with the same options. That codec runs as guest code; this walks the graph
+and writes its objects here instead, and asks the guest only about the
+objects whose saving takes one of its hooks: threads, userdata, tables a
+configured map or metatable names, and anything else this does not know.
+
+An encoding is a short protocol, every step one call:
+
+  BEGIN (root, configuration)  starts a walk at the root
+  RESUME (answer)              writes the object the walk stopped at as
+                               the guest's answer says, and goes on
+  FINISH (schemas)             frames the objects behind the guest's record
+                               schema section; answers the frame
+  RELEASE                      ends the encoding, written or not
+
+BEGIN and RESUME answer true once every object is written; the object, when
+the guest must say how it saves; or false when the graph is past what this
+writes, when the guest's codec writes all of it instead.
+
+Objects are numbered as the codec numbers them, in the order the walk meets
+them, and written in that order, so each object is written as the walk
+reaches it. A reference to an object met later is the number it is given
+then. Only a string's flag saying it is a table key waits: it is set in
+place when a later table uses the string as one.
+
+The walk keeps object words outside the heap, which no root names. The
+collector is paused from BEGIN to RELEASE, so neither the objects a thread's
+description made nor a weak table's entries go while it runs.
+]]
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
+const objecttable = require("nupp.runtime.vm.objecttable")
+const objecthash = require("nupp.runtime.vm.objecthash")
+const context = require("nupp.runtime.core.context")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const ops = require("nupp.runtime.core.guestops")
+const scope = require("nupp.runtime.core.guestscope")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const tables = require("nupp.runtime.core.coretables")
+const strings = require("nupp.runtime.core.corestrings")
+const storage = require("nupp.runtime.core.corestorage")
+const guestsnapshot = require("nupp.runtime.core.guestsnapshot")
+const snapshotstorage = require("nupp.runtime.core.guestsnapshotstorage")
+const scratch = require("nupp.runtime.core.snapshotscratch")
+
+cdef function crc32_z(seed: uint64, borrows bytes: voidptr, count: uint64): uint64 from"nuppzlib"
+cdef function memmove(borrows target: voidptr, borrows source: voidptr, count: uint64): voidptr
+
+-- The operations.
+export const BEGIN: uint64 = 0ULL
+export const RESUME: uint64 = 1ULL
+export const FINISH: uint64 = 2ULL
+export const RELEASE: uint64 = 3ULL
+
+-- The configuration table's integer keys:
+--
+--   1  closures and cells saved as resources of one kind, each to its
+--      descriptor; 2 that kind
+--   3  a list of tables keyed by identity: a table any of them holds is
+--      the guest's to classify
+--   4  metatables to what their tables save as: a record's shape number,
+--      or true for a table that keeps its metatable; the guest's to
+--      classify when absent
+--   5  by shape number plus one, the record's field names; 6 how each
+--      field is checked (CHECK_), or a metatable the field's table has
+--   7  true when closures, cells and threads may be saved
+const CONFIG_BOUND: uint64 = 1ULL
+const CONFIG_BOUND_KIND: uint64 = 2ULL
+const CONFIG_ASKS: uint64 = 3ULL
+const CONFIG_METAS: uint64 = 4ULL
+const CONFIG_FIELDS: uint64 = 5ULL
+const CONFIG_CHECKS: uint64 = 6ULL
+const CONFIG_CALLABLES: uint64 = 7ULL
+
+-- How a record field's value is checked before it is saved.
+const CHECK_ANY: uint64 = 0ULL
+const CHECK_NUMBER: uint64 = 1ULL
+const CHECK_STRING: uint64 = 2ULL
+const CHECK_BOOLEAN: uint64 = 3ULL
+
+-- An answer's integer keys: 1 the object kind, then what it needs.
+--
+--   resource        2 kind, 3 descriptor
+--   table, set      2 metatable
+--   record          2 shape, 3 slots, 4 slot count, 5 field names
+--   thread          2 checkpoint
+--   typed storage   2 element kind, 3 bytes
+--   storage view    2 element kind, 3 owner, 4 offset, 5 count
+const ANSWER_KIND: uint64 = 1ULL
+
+-- The frame: magic, kind, payload length, payload checksum, payload. The
+-- payload opens with the code flag and digest.
+const MAGIC: uint64 = 0x315641535050554eULL
+const FRAME_HEADER: uint64 = 21ULL
+const FRAME_KIND_AT: int64 = 8
+const FRAME_LENGTH_AT: int64 = 9
+const FRAME_CHECKSUM_AT: int64 = 17
+const LEGACY_GRAPH: uint64 = 0ULL
+const PLAIN_GRAPH: uint64 = 3ULL
+const DIGEST_BYTES: uint64 = 32ULL
+
+-- The room kept before the objects for the frame, code digest, schemas and
+-- root; a larger one moves the objects.
+const GAP: uint64 = 4096ULL
+
+-- The codec's limits on a frame and on any one collection.
+const LIMIT: uint64 = 268435456ULL
+const ITEMS: uint64 = 4000000ULL
+
+-- Object kinds.
+const KIND_STR: uint64 = 1ULL
+const KIND_TABLE: uint64 = 2ULL
+const KIND_RECORD: uint64 = 3ULL
+const KIND_CLOSURE: uint64 = 5ULL
+const KIND_CELL: uint64 = 6ULL
+const KIND_RESOURCE: uint64 = 10ULL
+const KIND_INTEGER: uint64 = 12ULL
+const KIND_TYPED_STORAGE: uint64 = 16ULL
+const KIND_STORAGE_VIEW: uint64 = 17ULL
+const KIND_CHECKPOINT_THREAD: uint64 = 18ULL
+const KIND_CHECKPOINT_MAIN: uint64 = 19ULL
+const KIND_SET: uint64 = 20ULL
+
+-- Reference tags.
+const REF_BITS: uint64 = 0ULL
+const REF_OBJ: uint64 = 1ULL
+const REF_BYTES: uint64 = 9ULL
+
+-- An object's mark: whether a table uses it as a key or a metatable, and
+-- above FLAG_SHIFT, for a written string, where its key flag is, plus one.
+const KEYED: uint64 = 1ULL
+const METATABLE: uint64 = 2ULL
+const FLAG_SHIFT: uint64 = 8ULL
+
+-- How writing an object went.
+const WRITTEN: uint64 = 0ULL
+const ASK: uint64 = 1ULL
+const REFUSED: uint64 = 2ULL
+
+const NONE: uint64 = 0xffffffffffffffffULL
+const EXPONENT_BITS: uint64 = 0x7ff0000000000000ULL
+const MANTISSA_BITS: uint64 = 0x000fffffffffffffULL
+
+local function encoderOf(ctx: voidptr): voidptr
+    return scratch.encoder(scope.snapshotScratch(ctx))
+end
+
+local function run(e: voidptr, field: int64): voidptr
+    return native.offset(e, field)
+end
+
+local function objectsOf(e: voidptr): voidptr
+    return run(e, native.fieldOffset<scratch.Encoder>("objects"))
+end
+
+local function marksOf(e: voidptr): voidptr
+    return run(e, native.fieldOffset<scratch.Encoder>("marks"))
+end
+
+local function slotsOf(e: voidptr): voidptr
+    return run(e, native.fieldOffset<scratch.Encoder>("slots"))
+end
+
+local function bodyOf(e: voidptr): voidptr
+    return run(e, native.fieldOffset<scratch.Encoder>("body"))
+end
+
+local function fail(e: voidptr): nil
+    native.store64(e, native.fieldOffset<scratch.Encoder>("failed"), 1ULL)
+end
+
+local function failed(e: voidptr): boolean
+    return native.load64(e, native.fieldOffset<scratch.Encoder>("failed")) ~= 0ULL
+end
+
+local function needLegacy(e: voidptr): nil
+    native.store64(e, native.fieldOffset<scratch.Encoder>("legacy"), 1ULL)
+end
+
+local function needCode(e: voidptr): nil
+    native.store64(e, native.fieldOffset<scratch.Encoder>("legacy"), 1ULL)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("executable"), 1ULL)
+end
+
+-- ---- values ---------------------------------------------------------------
+
+-- Whether `value` is saved as its bits: nil, a boolean, a number or an
+-- immediate integer.
+local function immediate(value: uint64): boolean
+    return guestvalues.isfloat(value)
+        or value == values.NIL
+        or value == values.TRUE
+        or value == values.FALSE
+        or value & values.TAG_MASK == values.TAG_INTEGER
+end
+
+-- The bits an immediate saves as: the codec keeps one NaN, the quiet one.
+local function immediateBits(value: uint64): uint64
+    if value & EXPONENT_BITS == EXPONENT_BITS and value & MANTISSA_BITS ~= 0ULL and guestvalues.isfloat(value) then
+        return values.QNAN
+    end
+
+    return value
+end
+
+local function interned(s: uint64): boolean
+    return native.word(native.load8(native.pointer(s), native.fieldOffset<heap.Header>("flags")))
+        & heap.F_INTERNED ~= 0ULL
+end
+
+-- Numbers `value`, met for the first time.
+local function admit(e: voidptr, value: uint64): uint64
+    local id = scratch.push(objectsOf(e), value)
+    local _ = scratch.push(marksOf(e), 0ULL)
+    if id >= ITEMS then
+        fail(e)
+    end
+
+    return id
+end
+
+-- The number of a string the intern table does not hold: strings compare by
+-- their bytes, so equal ones share a number.
+local function textNumber(e: voidptr, value: uint64): uint64
+    local s = value & values.PAYLOAD
+    local key = objecthash.stringHash(native.pointer(strings.bytes(s)), strings.length(s), 0ULL) | 1ULL
+    local map = run(e, native.fieldOffset<scratch.Encoder>("texts"))
+    local slot = scratch.first(map, key)
+    while true do
+        local found = native.load64(slot, 0)
+        if found == 0ULL then
+            break
+        end
+        if found == key then
+            local id = native.load64(slot, 8)
+            if strings.equal(scratch.wordAt(objectsOf(e), id) & values.PAYLOAD, s) then
+                return id
+            end
+        end
+        slot = scratch.following(map, slot)
+    end
+    local id = admit(e, value)
+    scratch.fill(map, slot, key, id)
+
+    return id
+end
+
+-- The number of object `value`, numbering it when it is new.
+local function number(e: voidptr, value: uint64): uint64
+    if guestvalues.objkind(value) == heap.KIND_STR and not interned(value & values.PAYLOAD) then
+        return textNumber(e, value)
+    end
+    local map = run(e, native.fieldOffset<scratch.Encoder>("ids"))
+    local slot = scratch.probe(map, value)
+    if native.load64(slot, 0) == value then
+        return native.load64(slot, 8)
+    end
+    local id = admit(e, value)
+    scratch.fill(map, slot, value, id)
+
+    return id
+end
+
+local function mark(e: voidptr, id: uint64, bits: uint64): nil
+    local marks = marksOf(e)
+    scratch.setWordAt(marks, id, scratch.wordAt(marks, id) | bits)
+end
+
+-- ---- writing ----------------------------------------------------------------
+
+-- Room for `count` more bytes; answers where they go.
+local function room(e: voidptr, count: uint64): voidptr
+    local body = bodyOf(e)
+    local base = scratch.reserveBytes(body, count)
+
+    return native.pointer(base + scratch.runLength(body))
+end
+
+local function wrote(e: voidptr, count: uint64): nil
+    local body = bodyOf(e)
+    scratch.setRunLength(body, scratch.runLength(body) + count)
+end
+
+local function putByte(e: voidptr, byte: uint64): nil
+    native.store8(room(e, 1ULL), 0, byte)
+    wrote(e, 1ULL)
+end
+
+local function putWord(e: voidptr, word: uint64): nil
+    native.store32(room(e, 4ULL), 0, native.index(word & 0xffffffffULL))
+    wrote(e, 4ULL)
+end
+
+-- Reserves a count's word; answers where it is, for `patch`.
+local function placeholder(e: voidptr): uint64
+    local at = scratch.runLength(bodyOf(e))
+    putWord(e, 0ULL)
+
+    return at
+end
+
+local function patch(e: voidptr, at: uint64, word: uint64): nil
+    native.store32(native.pointer(scratch.runBase(bodyOf(e)) + at), 0, native.index(word & 0xffffffffULL))
+end
+
+local function putBytes(e: voidptr, source: uint64, count: uint64): nil
+    local target = room(e, count)
+    scratch.copy(native.address(target), source, count)
+    wrote(e, count)
+end
+
+-- A string's bytes behind their length.
+local function putText(e: voidptr, s: uint64): nil
+    putWord(e, strings.length(s))
+    putBytes(e, strings.bytes(s), strings.length(s))
+end
+
+-- A reference to `value`, numbering an object met for the first time;
+-- answers its number, or NONE for an immediate.
+local function putRef(e: voidptr, value: uint64): uint64
+    local at = room(e, REF_BYTES)
+    if immediate(value) then
+        native.store8(at, 0, REF_BITS)
+        native.store64(at, 1, immediateBits(value))
+        wrote(e, REF_BYTES)
+
+        return NONE
+    end
+    local id = number(e, value)
+    -- Numbering can grow nothing in the body, so `at` still holds.
+    native.store8(at, 0, REF_OBJ)
+    native.store32(at, 1, native.index(id & 0xffffffffULL))
+    wrote(e, 5ULL)
+
+    return id
+end
+
+local function writeString(e: voidptr, id: uint64, value: uint64): nil
+    local s = value & values.PAYLOAD
+    putByte(e, KIND_STR)
+    local flag = scratch.runLength(bodyOf(e))
+    local marks = marksOf(e)
+    local marked = scratch.wordAt(marks, id)
+    putByte(e, marked & KEYED)
+    scratch.setWordAt(marks, id, marked | ((flag + 1ULL) << FLAG_SHIFT))
+    putText(e, s)
+end
+
+-- Marks the string numbered `id` as a table key, in place once written.
+local function keyed(e: voidptr, id: uint64): nil
+    local marks = marksOf(e)
+    local marked = scratch.wordAt(marks, id)
+    if marked & KEYED ~= 0ULL then
+        return
+    end
+    scratch.setWordAt(marks, id, marked | KEYED)
+    local flag = marked >> FLAG_SHIFT
+    if flag ~= 0ULL then
+        native.store8(native.pointer(scratch.runBase(bodyOf(e)) + flag - 1ULL), 0, 1ULL)
+    end
+end
+
+local function writeInteger(e: voidptr, value: uint64): nil
+    putByte(e, KIND_INTEGER)
+    putByte(e, 0ULL)
+    local at = room(e, 8ULL)
+    native.store64(
+        at,
+        0,
+        native.load64(native.pointer(value & values.PAYLOAD), native.fieldOffset<heap.Header>("auxLen"))
+    )
+    wrote(e, 8ULL)
+end
+
+local function writeResource(e: voidptr, kind: uint64, descriptor: uint64): uint64
+    local kindText = strings.header(kind)
+    local descriptorText = strings.header(descriptor)
+    if kindText == 0ULL or descriptorText == 0ULL then
+        return REFUSED
+    end
+    needLegacy(e)
+    putByte(e, KIND_RESOURCE)
+    putText(e, kindText)
+    putText(e, descriptorText)
+
+    return WRITTEN
+end
+
+-- ---- tables -------------------------------------------------------------------
+
+local function tableBody(t: uint64): voidptr
+    return native.pointer(t + heap.HEADER_BYTES)
+end
+
+-- Whether `key` is one of the `count` field names the slots run holds
+-- after the slots.
+local function fieldName(e: voidptr, key: uint64, count: uint64): boolean
+    if count == 0ULL or strings.header(key) == 0ULL then
+        return false
+    end
+    local slots = slotsOf(e)
+    local index: uint64 = 0ULL
+    while index < count do
+        local name = scratch.wordAt(slots, count + index)
+        if name == key
+            or (strings.header(name) ~= 0ULL and strings.equal(name & values.PAYLOAD, key & values.PAYLOAD))
+        then
+            return true
+        end
+        index = index + 1ULL
+    end
+
+    return false
+end
+
+-- One key and value of a table's pairs, unless the array part or a record's
+-- slots hold it.
+local function putPair(e: voidptr, key: uint64, value: uint64, length: uint64, fields: uint64): uint64
+    if key & values.TAG_MASK == values.TAG_INTEGER then
+        local index = key & values.PAYLOAD
+        if index >= 1ULL and index <= length then
+            return 0ULL
+        end
+    end
+    if fieldName(e, key, fields) then
+        return 0ULL
+    end
+    local id = putRef(e, key)
+    if id ~= NONE and guestvalues.objkind(key) == heap.KIND_STR then
+        keyed(e, id)
+    end
+    local _ = putRef(e, value)
+
+    return 2ULL
+end
+
+-- Writes the pairs of `t` in traversal order (`next`'s): the array part in
+-- order, then the hash part in insertion order. Answers how many words.
+local function putPairs(e: voidptr, t: uint64, length: uint64, fields: uint64): uint64
+    local count: uint64 = 0ULL
+    local body = tableBody(t)
+    if tables.packedkind(t) ~= 0ULL then
+        local packed = tables.length(t)
+        local index: uint64 = 1ULL
+        while index <= packed do
+            local key = values.TAG_INTEGER | index
+            count = count + putPair(e, key, tables.get(t, key), length, fields)
+            index = index + 1ULL
+        end
+    else
+        local base = native.load64(body, native.fieldOffset<heap.TableBody>("arrayPtr"))
+        local extent = native.load64(body, native.fieldOffset<heap.TableBody>("arrayLen"))
+        local index: uint64 = 0ULL
+        while index < extent do
+            local value = native.load64(native.pointer(base), native.index(index * 8ULL))
+            if value ~= values.NIL then
+                count = count + putPair(e, values.TAG_INTEGER | (index + 1ULL), value, length, fields)
+            end
+            index = index + 1ULL
+        end
+    end
+    @unsafe do
+        local hashed = native.offset(body, native.fieldOffset<heap.TableBody>("hashPtr")) as heap.ValueTable*
+        if hashed.ptr == 0ULL then
+            return count
+        end
+        local position: uint64 = 0ULL
+        while true do
+            position = objecttable.tableOwnedNextPosition(hashed, position)
+            if position == NONE then
+                break
+            end
+            local bucket = objecttable.tableOwnedEntryBucket(hashed, position)
+            local entry = native.pointer(hashed.ptr + bucket * 16ULL)
+            count = count + putPair(e, native.load64(entry, 0), native.load64(entry, 8), length, fields)
+            position = position + 1ULL
+        end
+    end
+
+    return count
+end
+
+-- The array part, the pairs and, but for a record, the metatable of `t`,
+-- whose record slots, if any, are written and whose `fields` names the slots
+-- run holds after them.
+local function writeTableParts(e: voidptr, kind: uint64, t: uint64, meta: uint64, fields: uint64): nil
+    local lengthAt = placeholder(e)
+    local length: uint64 = 0ULL
+    if kind ~= KIND_SET then
+        while true do
+            local item = tables.get(t, values.TAG_INTEGER | (length + 1ULL))
+            if item == values.NIL then
+                break
+            end
+            local _ = putRef(e, item)
+            length = length + 1ULL
+        end
+    end
+    patch(e, lengthAt, length)
+    local pairsAt = placeholder(e)
+    local count = putPairs(e, t, length, fields)
+    patch(e, pairsAt, count)
+    if length > ITEMS or count > ITEMS then
+        fail(e)
+    end
+    if kind ~= KIND_RECORD then
+        local id = putRef(e, meta)
+        if id ~= NONE then
+            mark(e, id, METATABLE)
+        end
+    end
+end
+
+local function writeTable(e: voidptr, kind: uint64, t: uint64, meta: uint64): nil
+    if kind == KIND_SET or meta ~= values.NIL then
+        needLegacy(e)
+    end
+    putByte(e, kind)
+    writeTableParts(e, kind, t, meta, 0ULL)
+end
+
+-- Whether a record field holding `value` passes the check `spec`.
+local function passes(value: uint64, spec: uint64): boolean
+    if spec == (values.TAG_INTEGER | CHECK_ANY) then
+        return true
+    elseif spec == (values.TAG_INTEGER | CHECK_NUMBER) then
+        return guestvalues.isfloat(value)
+            or value & values.TAG_MASK == values.TAG_INTEGER
+            or guestvalues.objkind(value) == heap.KIND_INTEGER
+    elseif spec == (values.TAG_INTEGER | CHECK_STRING) then
+        return guestvalues.objkind(value) == heap.KIND_STR
+    elseif spec == (values.TAG_INTEGER | CHECK_BOOLEAN) then
+        return value == values.TRUE or value == values.FALSE
+    elseif guestvalues.objkind(spec) == heap.KIND_TABLE then
+        return guestvalues.objkind(value) == heap.KIND_TABLE and tables.meta(value & values.PAYLOAD) == spec
+    end
+
+    return false
+end
+
+-- A record of `shape` whose `count` slots and then field names the slots
+-- run holds.
+local function writeRecord(e: voidptr, t: uint64, shape: uint64, count: uint64): nil
+    needLegacy(e)
+    putByte(e, KIND_RECORD)
+    putWord(e, shape)
+    putWord(e, count)
+    local slots = slotsOf(e)
+    local index: uint64 = 0ULL
+    while index < count do
+        local _ = putRef(e, scratch.wordAt(slots, index))
+        index = index + 1ULL
+    end
+    writeTableParts(e, KIND_RECORD, t, values.NIL, count)
+end
+
+-- Reads the slots of record `t` of `shape` into the slots run, checked as
+-- the configuration says; ASK when one fails or the shape is not
+-- configured.
+local function nativeRecord(e: voidptr, t: uint64, shape: uint64): uint64
+    local names = tables.get(
+        native.load64(e, native.fieldOffset<scratch.Encoder>("fields")) & values.PAYLOAD,
+        values.TAG_INTEGER | (shape + 1ULL)
+    )
+    local checks = tables.get(
+        native.load64(e, native.fieldOffset<scratch.Encoder>("checks")) & values.PAYLOAD,
+        values.TAG_INTEGER | (shape + 1ULL)
+    )
+    if guestvalues.objkind(names) ~= heap.KIND_TABLE or guestvalues.objkind(checks) ~= heap.KIND_TABLE then
+        return ASK
+    end
+    local count = tables.length(names & values.PAYLOAD)
+    local slots = slotsOf(e)
+    scratch.setRunLength(slots, 0ULL)
+    local index: uint64 = 1ULL
+    while index <= count do
+        local name = tables.get(names & values.PAYLOAD, values.TAG_INTEGER | index)
+        if strings.header(name) == 0ULL then
+            return ASK
+        end
+        local value = tables.get(t, name)
+        if not passes(value, tables.get(checks & values.PAYLOAD, values.TAG_INTEGER | index)) then
+            return ASK
+        end
+        local _ = scratch.push(slots, value)
+        index = index + 1ULL
+    end
+    index = 1ULL
+    while index <= count do
+        local _ = scratch.push(slots, tables.get(names & values.PAYLOAD, values.TAG_INTEGER | index))
+        index = index + 1ULL
+    end
+    writeRecord(e, t, shape, count)
+
+    return WRITTEN
+end
+
+-- What `metas` holds for metatable `meta`, kept for the rest of the walk.
+local function metaClass(e: voidptr, meta: uint64): uint64
+    if native.load64(e, native.fieldOffset<scratch.Encoder>("lastMeta")) == meta then
+        return native.load64(e, native.fieldOffset<scratch.Encoder>("lastClass"))
+    end
+    local class = tables.get(native.load64(e, native.fieldOffset<scratch.Encoder>("metas")) & values.PAYLOAD, meta)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("lastMeta"), meta)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("lastClass"), class)
+
+    return class
+end
+
+-- Whether a configured map holds table `value`.
+local function asked(e: voidptr, value: uint64): boolean
+    local asks = native.load64(e, native.fieldOffset<scratch.Encoder>("asks")) & values.PAYLOAD
+    local count = tables.length(asks)
+    local index: uint64 = 1ULL
+    while index <= count do
+        local map = tables.get(asks, values.TAG_INTEGER | index)
+        if guestvalues.objkind(map) == heap.KIND_TABLE and tables.get(map & values.PAYLOAD, value) ~= values.NIL then
+            return true
+        end
+        index = index + 1ULL
+    end
+
+    return false
+end
+
+local function nativeTable(e: voidptr, value: uint64): uint64
+    if asked(e, value) then
+        return ASK
+    end
+    local t = value & values.PAYLOAD
+    local meta = tables.meta(t)
+    if meta ~= values.NIL then
+        local class = metaClass(e, meta)
+        if class & values.TAG_MASK == values.TAG_INTEGER then
+            return nativeRecord(e, t, class & values.PAYLOAD)
+        elseif class ~= values.TRUE then
+            return ASK
+        end
+    end
+    local kind = KIND_TABLE
+    if tables.isSet(t) then
+        kind = KIND_SET
+    end
+    writeTable(e, kind, t, meta)
+
+    return WRITTEN
+end
+
+-- ---- closures, cells and storage --------------------------------------------------
+
+-- A closure or cell the guest's callables would number: ASK for one they
+-- would refuse.
+local function writeCallable(ctx: voidptr, e: voidptr, value: uint64): uint64
+    local header = native.pointer(value & values.PAYLOAD)
+    if native.load32(header, native.fieldOffset<heap.Header>("aux")) ~= 0 then
+        return ASK
+    end
+    local length = native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
+    local slots = native.load64(header, native.fieldOffset<heap.Header>("auxPtr"))
+    if guestvalues.objkind(value) == heap.KIND_CELL then
+        if length ~= 1ULL then
+            return REFUSED
+        end
+        needCode(e)
+        putByte(e, KIND_CELL)
+        local _ = putRef(e, native.load64(native.pointer(slots), 0))
+
+        return WRITTEN
+    end
+    local target = ops.heapTarget(value)
+    if target == 0ULL then
+        return ASK
+    end
+    local id = target - 1ULL
+    if not catalog.closureLayout(native.loadPointer(ctx, context.CATALOG), id, length - 1ULL, false) then
+        return ASK
+    end
+    needCode(e)
+    putByte(e, KIND_CLOSURE)
+    putWord(e, id)
+    putWord(e, length - 1ULL)
+    local index: uint64 = 1ULL
+    while index < length do
+        local _ = putRef(e, native.load64(native.pointer(slots), native.index(index * 8ULL)))
+        index = index + 1ULL
+    end
+
+    return WRITTEN
+end
+
+local function nativeCallable(ctx: voidptr, e: voidptr, value: uint64): uint64
+    local descriptor = tables.get(
+        native.load64(e, native.fieldOffset<scratch.Encoder>("bound")) & values.PAYLOAD,
+        value
+    )
+    if descriptor ~= values.NIL then
+        return writeResource(e, native.load64(e, native.fieldOffset<scratch.Encoder>("boundKind")), descriptor)
+    end
+    if native.load64(e, native.fieldOffset<scratch.Encoder>("callables")) ~= values.TRUE then
+        return ASK
+    end
+
+    return writeCallable(ctx, e, value)
+end
+
+local function nativeStorage(e: voidptr, value: uint64): uint64
+    local object = value & values.PAYLOAD
+    if not snapshotstorage.inspectable(object) then
+        return ASK
+    end
+    local kind = storage.elementkind(object)
+    local owner = storage.ownerof(object)
+    if owner == object then
+        local count = storage.bytelength(object)
+        if count > LIMIT or not storage.readable(object, 0ULL, count) then
+            return ASK
+        end
+        needLegacy(e)
+        putByte(e, KIND_TYPED_STORAGE)
+        putByte(e, kind)
+        putWord(e, count)
+        putBytes(e, storage.storagebase(object), count)
+
+        return WRITTEN
+    end
+    needLegacy(e)
+    putByte(e, KIND_STORAGE_VIEW)
+    putByte(e, kind)
+    local _ = putRef(e, values.TAG_OBJ | owner)
+    putWord(e, storage.viewoffset(object))
+    putWord(e, storage.elementcount(object))
+
+    return WRITTEN
+end
+
+-- Writes object `id`, `value`, when nothing about it takes the guest.
+local function writeNative(ctx: voidptr, e: voidptr, id: uint64, value: uint64): uint64
+    local kind = guestvalues.objkind(value)
+    if scratch.wordAt(marksOf(e), id) & METATABLE ~= 0ULL and kind ~= heap.KIND_TABLE then
+        return REFUSED
+    end
+    if kind == heap.KIND_STR then
+        writeString(e, id, value)
+        return WRITTEN
+    elseif kind == heap.KIND_INTEGER then
+        writeInteger(e, value)
+        return WRITTEN
+    elseif kind == heap.KIND_TABLE then
+        return nativeTable(e, value)
+    elseif kind == heap.KIND_CLOSURE or kind == heap.KIND_CELL then
+        return nativeCallable(ctx, e, value)
+    elseif kind == heap.KIND_CORE_STORAGE or kind == heap.KIND_CORE_VIEW then
+        return nativeStorage(e, value)
+    end
+
+    return ASK
+end
+
+-- Writes objects from the cursor on: true once all are written, the object
+-- the guest must classify, or false when the guest's codec must write the
+-- graph.
+local function walk(ctx: voidptr, e: voidptr): uint64
+    native.store64(e, native.fieldOffset<scratch.Encoder>("lastMeta"), 0ULL)
+    local objects = objectsOf(e)
+    while true do
+        if failed(e) then
+            return values.FALSE
+        end
+        local cursor = native.load64(e, native.fieldOffset<scratch.Encoder>("cursor"))
+        if cursor >= scratch.words(objects) then
+            return values.TRUE
+        end
+        local value = scratch.wordAt(objects, cursor)
+        local answer = writeNative(ctx, e, cursor, value)
+        if answer == ASK then
+            return value
+        elseif answer == REFUSED then
+            fail(e)
+            return values.FALSE
+        end
+        native.store64(e, native.fieldOffset<scratch.Encoder>("cursor"), cursor + 1ULL)
+    end
+
+    return values.FALSE
+end
+
+-- ---- the protocol ------------------------------------------------------------------
+
+local function configured(config: uint64, key: uint64): uint64
+    return tables.get(config & values.PAYLOAD, values.TAG_INTEGER | key)
+end
+
+local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
+    if guestvalues.objkind(config) ~= heap.KIND_TABLE then
+        error("snapshot: an encoding takes a configuration table")
+    end
+    local e = encoderOf(ctx)
+    if native.load64(e, native.fieldOffset<scratch.Encoder>("active")) ~= 0ULL then
+        error("snapshot: a checkpoint encoding is already running")
+    end
+    local bound = configured(config, CONFIG_BOUND)
+    local asks = configured(config, CONFIG_ASKS)
+    local metas = configured(config, CONFIG_METAS)
+    local fields = configured(config, CONFIG_FIELDS)
+    local checks = configured(config, CONFIG_CHECKS)
+    if guestvalues.objkind(bound) ~= heap.KIND_TABLE
+        or guestvalues.objkind(asks) ~= heap.KIND_TABLE
+        or guestvalues.objkind(metas) ~= heap.KIND_TABLE
+        or guestvalues.objkind(fields) ~= heap.KIND_TABLE
+        or guestvalues.objkind(checks) ~= heap.KIND_TABLE
+    then
+        error("snapshot: invalid encoding configuration")
+    end
+    native.store64(e, native.fieldOffset<scratch.Encoder>("config"), config)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("bound"), bound)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("boundKind"), configured(config, CONFIG_BOUND_KIND))
+    native.store64(e, native.fieldOffset<scratch.Encoder>("asks"), asks)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("metas"), metas)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("fields"), fields)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("checks"), checks)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("callables"), configured(config, CONFIG_CALLABLES))
+    scratch.setRunLength(objectsOf(e), 0ULL)
+    scratch.setRunLength(marksOf(e), 0ULL)
+    scratch.setRunLength(slotsOf(e), 0ULL)
+    scratch.clear(run(e, native.fieldOffset<scratch.Encoder>("ids")))
+    scratch.clear(run(e, native.fieldOffset<scratch.Encoder>("texts")))
+    local body = bodyOf(e)
+    local _ = scratch.reserveBytes(body, GAP)
+    scratch.setRunLength(body, GAP)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("cursor"), 0ULL)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("legacy"), 0ULL)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("executable"), 0ULL)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("failed"), 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        native.store64(e, native.fieldOffset<scratch.Encoder>("automatic"), native.asWord(h.automatic))
+        h.automatic = false
+    end
+    native.store64(e, native.fieldOffset<scratch.Encoder>("active"), 1ULL)
+    if immediate(root) then
+        native.store64(e, native.fieldOffset<scratch.Encoder>("rootObject"), 0ULL)
+        native.store64(e, native.fieldOffset<scratch.Encoder>("root"), immediateBits(root))
+    else
+        native.store64(e, native.fieldOffset<scratch.Encoder>("rootObject"), 1ULL)
+        native.store64(e, native.fieldOffset<scratch.Encoder>("root"), number(e, root))
+    end
+
+    return walk(ctx, e)
+end
+
+local function answered(answer: uint64, key: uint64): uint64
+    return tables.get(answer & values.PAYLOAD, values.TAG_INTEGER | key)
+end
+
+-- Writes the object at the cursor as the guest's `answer` says.
+local function writeAnswer(ctx: voidptr, e: voidptr, answer: uint64): uint64
+    local cursor = native.load64(e, native.fieldOffset<scratch.Encoder>("cursor"))
+    local value = scratch.wordAt(objectsOf(e), cursor)
+    local kind = answered(answer, ANSWER_KIND) & values.PAYLOAD
+    local tableKind = kind == KIND_TABLE or kind == KIND_SET or kind == KIND_RECORD
+    if scratch.wordAt(marksOf(e), cursor) & METATABLE ~= 0ULL and not tableKind then
+        return REFUSED
+    end
+    if tableKind and guestvalues.objkind(value) ~= heap.KIND_TABLE then
+        return REFUSED
+    end
+    if kind == KIND_RESOURCE then
+        return writeResource(e, answered(answer, 2ULL), answered(answer, 3ULL))
+    elseif kind == KIND_TABLE or kind == KIND_SET then
+        writeTable(e, kind, value & values.PAYLOAD, answered(answer, 2ULL))
+    elseif kind == KIND_RECORD then
+        local slotsTable = answered(answer, 3ULL)
+        local names = answered(answer, 5ULL)
+        if guestvalues.objkind(slotsTable) ~= heap.KIND_TABLE or guestvalues.objkind(names) ~= heap.KIND_TABLE then
+            return REFUSED
+        end
+        local count = answered(answer, 4ULL) & values.PAYLOAD
+        local slots = slotsOf(e)
+        scratch.setRunLength(slots, 0ULL)
+        local index: uint64 = 1ULL
+        while index <= count do
+            local _ = scratch.push(slots, tables.get(slotsTable & values.PAYLOAD, values.TAG_INTEGER | index))
+            index = index + 1ULL
+        end
+        index = 1ULL
+        while index <= count do
+            local _ = scratch.push(slots, tables.get(names & values.PAYLOAD, values.TAG_INTEGER | index))
+            index = index + 1ULL
+        end
+        writeRecord(e, value & values.PAYLOAD, answered(answer, 2ULL) & values.PAYLOAD, count)
+    elseif kind == KIND_CLOSURE or kind == KIND_CELL then
+        local objectKind = guestvalues.objkind(value)
+        if objectKind ~= heap.KIND_CLOSURE and objectKind ~= heap.KIND_CELL then
+            return REFUSED
+        end
+        local written = writeCallable(ctx, e, value)
+        if written ~= WRITTEN then
+            return REFUSED
+        end
+    elseif kind == KIND_CHECKPOINT_THREAD then
+        needCode(e)
+        putByte(e, KIND_CHECKPOINT_THREAD)
+        local _ = putRef(e, answered(answer, 2ULL))
+    elseif kind == KIND_CHECKPOINT_MAIN then
+        needCode(e)
+        putByte(e, KIND_CHECKPOINT_MAIN)
+    elseif kind == KIND_TYPED_STORAGE then
+        local bytes = strings.header(answered(answer, 3ULL))
+        if bytes == 0ULL then
+            return REFUSED
+        end
+        needLegacy(e)
+        putByte(e, KIND_TYPED_STORAGE)
+        putByte(e, answered(answer, 2ULL) & values.PAYLOAD)
+        putText(e, bytes)
+    elseif kind == KIND_STORAGE_VIEW then
+        needLegacy(e)
+        putByte(e, KIND_STORAGE_VIEW)
+        putByte(e, answered(answer, 2ULL) & values.PAYLOAD)
+        local _ = putRef(e, answered(answer, 3ULL))
+        putWord(e, answered(answer, 4ULL) & values.PAYLOAD)
+        putWord(e, answered(answer, 5ULL) & values.PAYLOAD)
+    else
+        return REFUSED
+    end
+
+    return WRITTEN
+end
+
+local function resume(ctx: voidptr, answer: uint64): uint64
+    local e = encoderOf(ctx)
+    if native.load64(e, native.fieldOffset<scratch.Encoder>("active")) == 0ULL
+        or guestvalues.objkind(answer) ~= heap.KIND_TABLE
+    then
+        error("snapshot: no checkpoint encoding waits for an answer")
+    end
+    if failed(e) then
+        return values.FALSE
+    end
+    if writeAnswer(ctx, e, answer) ~= WRITTEN then
+        fail(e)
+        return values.FALSE
+    end
+    native.store64(
+        e,
+        native.fieldOffset<scratch.Encoder>("cursor"),
+        native.load64(e, native.fieldOffset<scratch.Encoder>("cursor")) + 1ULL
+    )
+
+    return walk(ctx, e)
+end
+
+local function hexDigit(c: uint64): uint64
+    if c >= 97ULL then
+        return c - 87ULL
+    elseif c >= 65ULL then
+        return c - 55ULL
+    end
+
+    return c - 48ULL
+end
+
+-- The frame around the written objects, behind the code digest, the guest's
+-- record schema section `schemas` and the root.
+local function finish(ctx: voidptr, schemas: uint64): uint64
+    local e = encoderOf(ctx)
+    local section = strings.header(schemas)
+    if native.load64(e, native.fieldOffset<scratch.Encoder>("active")) == 0ULL or section == 0ULL then
+        error("snapshot: no checkpoint encoding to finish")
+    end
+    if failed(e) then
+        return values.FALSE
+    end
+    local rootBytes = native.chooseWord(
+        native.load64(e, native.fieldOffset<scratch.Encoder>("rootObject")) == 1ULL,
+        5ULL,
+        REF_BYTES
+    )
+    local lead = FRAME_HEADER + 1ULL + DIGEST_BYTES + strings.length(section) + 4ULL + rootBytes + 4ULL
+    local body = bodyOf(e)
+    local extent = scratch.runLength(body)
+    local start: uint64 = 0ULL
+    if lead <= GAP then
+        start = GAP - lead
+    else
+        local base = scratch.reserveBytes(body, lead - GAP)
+        local _ = memmove(native.pointer(base + lead), native.pointer(base + GAP), extent - GAP)
+        extent = extent + lead - GAP
+        scratch.setRunLength(body, extent)
+    end
+    local payload = extent - start - FRAME_HEADER
+    if payload > LIMIT then
+        fail(e)
+        return values.FALSE
+    end
+    local base = scratch.runBase(body)
+    local frame = native.pointer(base + start)
+    local legacy = native.load64(e, native.fieldOffset<scratch.Encoder>("legacy")) == 1ULL
+    native.store64(frame, 0, MAGIC)
+    native.store8(frame, FRAME_KIND_AT, native.chooseWord(legacy, LEGACY_GRAPH, PLAIN_GRAPH))
+    native.store64(frame, FRAME_LENGTH_AT, payload)
+    local at = native.pointer(base + start + FRAME_HEADER)
+    if native.load64(e, native.fieldOffset<scratch.Encoder>("executable")) == 1ULL then
+        local digits = guestsnapshot.identityDigits(ctx)
+        native.store8(at, 0, 1ULL)
+        local index: uint64 = 0ULL
+        while index < DIGEST_BYTES do
+            local high = hexDigit(native.word(native.load8(digits, native.index(index * 2ULL))))
+            local low = hexDigit(native.word(native.load8(digits, native.index(index * 2ULL + 1ULL))))
+            native.store8(at, native.index(index + 1ULL), (high << 4ULL) | low)
+            index = index + 1ULL
+        end
+    else
+        local index: uint64 = 0ULL
+        while index <= DIGEST_BYTES do
+            native.store8(at, native.index(index), 0ULL)
+            index = index + 1ULL
+        end
+    end
+    at = native.offset(at, native.index(1ULL + DIGEST_BYTES))
+    scratch.copy(native.address(at), strings.bytes(section), strings.length(section))
+    at = native.offset(at, native.index(strings.length(section)))
+    native.store32(at, 0, 1)
+    local root = native.load64(e, native.fieldOffset<scratch.Encoder>("root"))
+    if rootBytes == 5ULL then
+        native.store8(at, 4, REF_OBJ)
+        native.store32(at, 5, native.index(root & 0xffffffffULL))
+    else
+        native.store8(at, 4, REF_BITS)
+        native.store64(at, 5, root)
+    end
+    native.store32(at, native.index(4ULL + rootBytes), native.index(scratch.words(objectsOf(e)) & 0xffffffffULL))
+    local checksum = crc32_z(0ULL, native.pointer(base + start + FRAME_HEADER), payload)
+    native.store32(frame, FRAME_CHECKSUM_AT, native.index(checksum & 0xffffffffULL))
+    local made = scope.makeString(ctx, base + start, extent - start)
+    if made == 0ULL then
+        error("not enough memory")
+    end
+
+    return values.TAG_OBJ | made
+end
+
+local function release(ctx: voidptr): uint64
+    local e = encoderOf(ctx)
+    if native.load64(e, native.fieldOffset<scratch.Encoder>("active")) == 0ULL then
+        return values.NIL
+    end
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        h.automatic = native.load64(e, native.fieldOffset<scratch.Encoder>("automatic")) == 1ULL
+    end
+    native.store64(e, native.fieldOffset<scratch.Encoder>("active"), 0ULL)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("config"), 0ULL)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("lastMeta"), 0ULL)
+
+    return values.NIL
+end
+
+-- hostcalls.snapshotencode(operation, a, b, c).
+export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64): uint64
+    if operation == (values.TAG_INTEGER | BEGIN) then
+        return begin(ctx, a, b)
+    elseif operation == (values.TAG_INTEGER | RESUME) then
+        return resume(ctx, a)
+    elseif operation == (values.TAG_INTEGER | FINISH) then
+        return finish(ctx, a)
+    elseif operation == (values.TAG_INTEGER | RELEASE) then
+        return release(ctx)
+    end
+    error("snapshot: no such encoding operation")
+
+    return values.NIL
+end

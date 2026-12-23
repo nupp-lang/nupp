@@ -33,6 +33,10 @@ local record hostcalls
     -- (`nupp.runtime.core.datasnapshot`'s `probe`): 0 pushes a value and
     -- answers a reference to it, 1 and 2 read a reference's value and raw bits.
     snapshotdatastack: function(op: integer, value: any): any
+    -- The checkpoint encoder's protocol (`nupp.runtime.core.guestsnapshotencode`):
+    -- 0 begins at a root with a configuration, 1 answers the object it
+    -- stopped at, 2 frames it behind a schema section, 3 ends it.
+    snapshotencode: function(op: integer, a: any, b: any, c: any): any
     -- A counted table has the true marker and no numeric storage descriptor.
     snapshotinspectstorage: function(value: any): ({any} | true | nil)
     snapshotnewstorage: function(kind: integer, bytes: string): any
