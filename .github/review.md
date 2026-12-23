@@ -5,10 +5,12 @@ wins.
 
 ## Phase PRs
 
-A phase PR may leave some of its phase's tasks unticked, as
-[AGENTS.md](../AGENTS.md#work-loop-sessions) says. Hold it to the tasks it
-ticks, and check that the base works without the rest. An unticked task is
-no finding unless a ticked one needs it.
+Review the phases named in the PR together. Check their acceptance
+criteria against the spec on the base, including how the changes work
+together. For work that remains open, check the reason against the
+[work-loop instructions](../AGENTS.md#work-loop-sessions) and verify
+that the landed code works on its own. Report concrete findings with
+evidence. A clean review can say `No findings.`
 
 ## Author checks
 
