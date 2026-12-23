@@ -34,6 +34,7 @@ elsewhere and stay where they are.
 | Frame | A value that does not outlive its function | When the frame returns | Its managed fields are roots |
 | Region | A value that does not outlive a scope: a request, a frame of a game, a level | When the scope ends, all at once | Its managed fields are roots |
 | Owned | An affine value with `__drop` or `__close` | At its cleanup, exactly once | No |
+| Shared | A deeply immutable graph frozen at run time, read by every worker | When the last handle to it is released | No |
 | Collected | Everything no proof places above | By the collector | By its type's layout |
 
 The classes are ordered. A site takes the first class its proof admits, and an
@@ -214,13 +215,34 @@ The [typed bytecode](typed-bytecode.md) image format holds the region in the
 snapshot's typed encoding, so one encoder writes images, saves and comptime
 results.
 
+### Shared immutable heap
+
+`freeze` copies a deeply immutable graph once, out of the worker's collected
+heap into one shared arena, and returns a handle to its root. Every worker
+reads the same objects. No store reaches them, so they need no barrier, and no
+worker's collector traces them: a handle is a leaf to the collector that
+finds it.
+
+The arena is freed as a unit when the last handle is released. Only handles
+carry counts, adjusted atomically when one is copied, sent or dropped, never
+on a read, and objects inside the arena carry none, so a cycle inside one
+graph costs nothing. A graph may hold handles to other frozen graphs and
+references into the start-up region, never into a mutable heap. A handle held
+by a collected object is released when the collector finds that object dead,
+without running application code, so release timing stays unobservable. A
+save stores each graph a worker reaches once, by identity, the way it stores
+the start-up region.
+
+This is Pony's `val` sharing ([Clebsch et al.](#sources)) with the freeze
+proved by the checker instead of a capability on every reference.
+
 ### Worker heaps
 
 Each worker owns its heap and collects it on its own thread. A collected value
 crossing to another worker is copied, and the destination rebuilds its
 identity and sharing. An owned value moves: its storage is outside every
 collected heap, so the sender gives it up and the receiver takes it with no
-copy. Frozen data is shared, never copied. No reference crosses from one
+copy. Start-up data and frozen graphs are shared, never copied. No reference crosses from one
 collected heap to another.
 
 ### Unobservable collection
@@ -393,6 +415,12 @@ Worker heaps, frozen data and weak references:
   Languages Using Message Passing", ISMM 2002.
 - Domani, Goldshtein, Kolodner, Lewis, Petrank and Sheinwald, "Thread-Local
   Heaps for Java", ISMM 2002.
+- Clebsch, Franco, Drossopoulou, Yang, Wrigstad and Vitek, "Orca: GC and Type
+  System Co-Design for Actor Languages", OOPSLA 2017.
+- Westrick, Arora and Acar, "Entanglement Detection with Near-Zero Cost",
+  ICFP 2022, and Arora, Westrick and Acar, "Provably Space-Efficient Parallel
+  Functional Programming", POPL 2021: per-task heaps collected locally under
+  fork-join parallelism.
 - Sivaramakrishnan, Dolan, White, Jaffer, Kelly, Sahoo, Parimala, Dhiman and
   Madhavapeddy, "Retrofitting Parallelism onto OCaml", ICFP 2020 (PACMPL 4).
 - Yang, Campagna, Ağacan, El-Hassany, Kulkarni and Newton, "Efficient

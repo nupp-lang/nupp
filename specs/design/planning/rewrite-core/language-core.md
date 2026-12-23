@@ -378,6 +378,22 @@ bindings are constants unless declared mutable. Mutable module state belongs to
 one worker: each worker gets its own instance, and snapshot, hot reload and
 partial evaluation treat it as explicit state.
 
+### Sharing between workers
+
+A type is `Send` when every field is: scalars, strings, owned values, frozen
+data and other `Send` types. The checker derives it, so nothing is annotated,
+and a type that wraps a native handle with thread affinity opts out in its
+declaration. Only `Send` values cross workers. A collected value is copied,
+an owned value moves, and frozen data is shared.
+
+`freeze(takes value)` makes a deeply immutable value graph built at run time
+shareable. It returns a `Frozen<T>` every worker can read with no copy and no
+barrier, such as a parsed level or a lookup table one worker builds for the
+rest. The checker refuses a graph with a mutable field or a reference to
+mutable storage. A `Frozen<T>` is `Send`, and
+[the shared heap](placement-and-collector.md#shared-immutable-heap) says how
+it is stored and freed.
+
 ### Dynamic values
 
 `any` remains for the edges: the foreign function interface, serde and plugin
@@ -478,8 +494,8 @@ its default unless a measurement in that spec gives a reason to change it:
 
 | Decision | Default | Before |
 | --- | --- | --- |
-| Worker memory model | One heap per worker; owned values transfer, immutable data is shared through the frozen region; shared buffers allow atomics | Workers and the collector |
-| Data races | Only types marked sendable cross workers, a nominal marker even under structural typing | Workers |
+| Worker memory model | One heap per worker; owned values transfer, immutable data is shared through the frozen region and `freeze`; shared buffers allow atomics | Workers and the collector |
+| Data races | Only `Send` types cross workers, derived from their fields as [Sharing between workers](#sharing-between-workers) says | Workers |
 | Capabilities | Authority is handed in as values, with no ambient `io` or `os` | Porting the standard library |
 | Plugin ABI | Versioned typed bytecode, verified at load | Plugins |
 | SIMD types | Fixed widths such as `f32x4` and `f32x8`, a native-width type, and 128 bits as the portable floor | Vectorization |
