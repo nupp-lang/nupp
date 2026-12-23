@@ -206,17 +206,21 @@ local function compileSpan(
         {machine = options.machine, windows = kit.windows, dispatch = kit.dispatch, eagerCallSaves = true},
         phases
     )
-    local deepest = 0
+    local deepest, tallest = 0, "no call"
     for _, call in ipairs(emitted.calls) do
         local name = call.name as string
         if kit.symbols[name] == nil or kit.heights[name] == nil then
             return nil, "a call of " .. name .. ", which the kit does not place"
         end
-        deepest = math.max(deepest, kit.heights[name] as integer)
+        if (kit.heights[name] as integer) > deepest then
+            deepest, tallest = kit.heights[name] as integer, name
+        end
     end
     local need = (emitted.frameBytes as integer) + deepest
     if need > (kit.extent as integer) then
-        return nil, ("a frame of %d bytes, past the handlers' %d"):format(need, kit.extent as integer)
+        return nil, (
+            "a frame of %d bytes, %d of them under %s, past the handlers' %d"
+        ):format(need, deepest, tallest, kit.extent as integer)
     end
 
     return {code = emitted, last = last, phases = phases, inlined = report.inlined, assumed = report.assumed or {}}, nil
