@@ -7,6 +7,7 @@ local physical = require("nupp.runtime.storage")
 local span = require("bytes.span")
 local bufferstate = require("nupp.io.internal.bufferstate")
 local allocation = require("bytes.internal.allocatorcontract")
+local metatable = require("nupp.internal.metatable")
 -- Raw storage stays private; every lent view retains the buffer as its anchor.
 local foreignRead: function(
     borrows owner: any,
@@ -1716,18 +1717,18 @@ end
 
 -- Lua 5.1 table length ignores __len. A private userdata facade preserves the
 -- public length operation for plain Lua as well as checked source.
-local bufferProxyStates: any = setmetatable({}, {__mode = "k"})
+local bufferProxyStates: any = metatable.weak("k")
 local bufferProxyFactory: any = rawget(_G, "newproxy")
 local bufferProxyPrototype: any = nil
 local bufferProxyMetatable: any = nil
-local bufferLengthProbe: any = setmetatable({}, {
+local bufferLengthProbe: any = metatable.set({}, {
     __len = function(): integer
         return 1
     end
 })
 if #bufferLengthProbe ~= 1 and type(bufferProxyFactory) == "function" then
     bufferProxyPrototype = bufferProxyFactory(true)
-    bufferProxyMetatable = getmetatable(bufferProxyPrototype) as any
+    bufferProxyMetatable = metatable.get(bufferProxyPrototype) as any
     bufferProxyMetatable.__index = function(self: any, name: string): any
         return bufferProxyStates[self][name]
     end

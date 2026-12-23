@@ -13,6 +13,7 @@ local channels = require("nupp.runtime.provider.channels") as any
 local native = require("nupp.workers.native")
 local arrays = require("nupp.array") as any
 local inspection = require("nupp.workers.inspection")
+local metatable = require("nupp.internal.metatable")
 local workers = {}
 local workerState = coroutines.localState("workers", function(): any
     return {live = {}}
@@ -245,7 +246,7 @@ function workers.openscope(deadline: number?, observer: any): any
                 end
             end
         end
-        local task = setmetatable(
+        local task = metatable.set(
             {
                 raw = self.raw:fork(body, ...),
                 owner = self,

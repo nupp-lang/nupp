@@ -9,11 +9,12 @@ errors they raise), for the libraries written in Nupp: `io`
 module nupp.runtime.luaargs
 
 const hostcalls = require("nupp.runtime.hostcalls")
+local metatable = require("nupp.internal.metatable")
 
 --- The name Lua's argument errors give a value's type: its metatable's
 --- __name when it has one.
 export function typename(value: any): string
-    local m = getmetatable(value)
+    local m = metatable.get(value)
     if type(m) == "table" and type((m as {[string]: any}).__name) == "string" then
         return (m as {[string]: any}).__name as string
     end

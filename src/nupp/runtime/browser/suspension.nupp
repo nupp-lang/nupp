@@ -26,12 +26,13 @@ local effects = require("nupp.runtime.browser.effects")
 local contract = require("nupp.suspension.contracts")
 -- Plain threads: the VM's owned coroutines cannot be kept in `_installed`.
 local coroutines = require("nupp.suspension.internal.coroutines")
+local metatable = require("nupp.internal.metatable")
 local suspension = {}
 local running = coroutine.running
 local sources: {any} = {}
 local sourceSequence: integer = 0
 local sourcesVersion: integer = 0
-local ownedSources: any = setmetatable({}, {__mode = "k"})
+local ownedSources: any = metatable.weak("k")
 
 -- How many child activations an aggregate may run before it owes the host a turn.
 -- The same budget the native provider spends and for the same reason: a scope that
@@ -200,7 +201,7 @@ local function closeInstallation(self: any): nil
     self._released = true
 end
 
-suspension._installed = setmetatable({}, {__mode = "k"})
+suspension._installed = metatable.weak("k")
 suspension._main = nil
 
 local function sourceBefore(left: any, right: any): boolean

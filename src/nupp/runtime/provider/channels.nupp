@@ -5,10 +5,11 @@ local native = require("nupp.workers.native")
 local suspension = require("nupp.suspension")
 local core = require("nupp.vm.tasks") as any
 local contract = require("nupp.workers.internal.channeltypes")
+local metatable = require("nupp.internal.metatable")
 
 -- Runtime identities are table identities backed by checked native userdata.
 -- Copying private fields into another table does not mint an endpoint.
-local endpoints: {[any]: any} = setmetatable({}, {__mode = "k"})
+local endpoints: {[any]: any} = metatable.weak("k")
 local senderMT = {__index = contract.Sender}
 local receiverMT = {__index = contract.Receiver}
 local transfer: any = nil
@@ -181,9 +182,9 @@ local function wrap(owner: any, handle: any, direction: string): any
     local value = {handle = handle, direction = direction, closed = false, owner = owner}
     local endpoint
     if direction == "sender" then
-        endpoint = setmetatable({_state = value, _close = close, send = send, trysend = trySend}, senderMT)
+        endpoint = metatable.set({_state = value, _close = close, send = send, trysend = trySend}, senderMT)
     else
-        endpoint = setmetatable(
+        endpoint = metatable.set(
             {_state = value, _close = close, receive = receive, tryreceive = tryReceive},
             receiverMT
         )

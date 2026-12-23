@@ -62,6 +62,7 @@ local checkpoint = require("nupp.compiler.syntax.checkpoint")
 local annotationMod = require("nupp.compiler.annotations")
 local state = require("nupp.compiler.check.state")
 local capabilities = require("nupp.compiler.capabilities")
+local metatables = require("nupp.internal.metatable")
 local hostOs: any = rawget(_G, "os")
 local getenv = hostOs and hostOs.getenv or function(): nil
     return nil
@@ -3122,8 +3123,8 @@ function checkMod.check(
             for name, module in pairs(earlier) do
                 vars[name] = state.Binding(t = T.any, requiredModule = module or nil)
             end
-            local types: {[string]: Type} = setmetatable({}, {__index = selectedField("types")})
-            local typeDefs: {[string]: any} = setmetatable({}, {__index = selectedField("typeDefs")})
+            local types: {[string]: Type} = metatables.set({}, {__index = selectedField("types")})
+            local typeDefs: {[string]: any} = metatables.set({}, {__index = selectedField("typeDefs")})
             c.scope = state.Scope(
                 vars = vars,
                 types = types,

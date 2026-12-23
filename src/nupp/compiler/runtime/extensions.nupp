@@ -12,9 +12,10 @@ machine while retaining its existing public descriptor surface.
 module nupp.compiler.runtime.extensions
 
 local store = require("nupp.util.internal.store")
+local metatable = require("nupp.internal.metatable")
 
 local extensions = {}
-local states: any = setmetatable({}, {__mode = "k"})
+local states: any = metatable.weak("k")
 -- The provider behind each key, by id. A key is an anonymous `types.Key`:
 -- its id identifies the extension only inside this process, may change when
 -- module initialization order changes, and must never become a persistent or

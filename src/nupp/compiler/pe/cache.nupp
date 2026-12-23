@@ -31,6 +31,7 @@ module nupp.compiler.pe.cache
 local hash = require("nupp.compiler.hash")
 local numeric = require("nupp.compiler.pe.numeric")
 const {type Module} = require("nupp.compiler.pe.coreform")
+local metatable = require("nupp.internal.metatable")
 
 -- The fields of a core node that are not its construct: the checker's annotations and
 -- source node, which hold cycles. A body's identity holds a node's `type` as the
@@ -142,9 +143,9 @@ export function new(limits: any): any
         count = 0,
         bytes = 0,
         clock = 0,
-        identities = setmetatable({}, {__mode = "k"}),
+        identities = metatable.weak("k"),
         identityCount = 0,
-        bodies = setmetatable({}, {__mode = "k"}),
+        bodies = metatable.weak("k"),
         stats = {hits = 0, misses = 0, stored = 0, evicted = 0, refused = 0}
     }
 end

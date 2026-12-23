@@ -2,9 +2,10 @@
 module nupp.suspension.internal.coroutines
 
 local rawCoroutine = require("nupp.runtime.rawcoroutine")
+local metatable = require("nupp.internal.metatable")
 
 export function localMap(_: string): any
-    return setmetatable({}, {__mode = "k"})
+    return metatable.weak("k")
 end
 
 export function localState(_: string, initialize: function(): any): any

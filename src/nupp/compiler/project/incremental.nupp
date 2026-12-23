@@ -25,6 +25,7 @@ local builtinExtensions = require("nupp.compiler.builtinextensions")
 local storeMod = require("nupp.compiler.project.store")
 local T = require("nupp.compiler.types")
 local interfacehash = require("nupp.compiler.project.interfacehash")
+local metatable = require("nupp.internal.metatable")
 
 -- A compiler session needs its host services; loading the query graph alone
 -- does not. Keep the native implementation outside an alternate runtime image.
@@ -667,7 +668,7 @@ export function new(rootDir: string, opts: table?): Inc
     local function keyedIndexView(field: string): any
         local view: any = {}
 
-        return setmetatable(view, {
+        return metatable.set(view, {
             __index = function(_: any, name: any): any
                 if type(name) ~= "string" then
                     return nil
@@ -685,7 +686,7 @@ export function new(rootDir: string, opts: table?): Inc
         internalModules = keyedIndexView("internal"),
         internalTrees = keyedIndexView("internalTree"),
     }
-    setmetatable(indexView, {
+    metatable.set(indexView, {
         __index = function(_: any, field: any): any
             return q:get("projectIndex", "root")[field]
         end
@@ -859,7 +860,7 @@ export function new(rootDir: string, opts: table?): Inc
 
         -- route require() through the query graph so dependencies record
         result.externalInputs = {}
-        local qenv = setmetatable(
+        local qenv = metatable.set(
             {
                 resolveModule = function(_, name)
                     local interface = self:get("moduleInterface", name)
@@ -1210,7 +1211,7 @@ export function new(rootDir: string, opts: table?): Inc
     q:define("bundledModule", function(_, name)
         return env.loadBundledModule and env.loadBundledModule(name) or false
     end)
-    env.bundled = setmetatable({}, {
+    env.bundled = metatable.set({}, {
         __index = function(_, name)
             return q:get("bundledModule", name)
         end

@@ -11,14 +11,15 @@ module nupp.compiler.vm.nativeframecontract
 local physical = require("nupp.compiler.vm.nativephysical")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local service = require("nupp.compiler.vm.nativeservice")
-local owners: any = setmetatable({}, {__mode = "k"})
-local graphs: any = setmetatable({}, {__mode = "k"})
-local markers: any = setmetatable({}, {__mode = "k"})
-local sources: any = setmetatable({}, {__mode = "k"})
+local metatable = require("nupp.internal.metatable")
+local owners: any = metatable.weak("k")
+local graphs: any = metatable.weak("k")
+local markers: any = metatable.weak("k")
+local sources: any = metatable.weak("k")
 local current: any = nil
 local probeModule = "nupp.runtime.core.framecontractprobe"
 local returnModule = "nupp.runtime.core.returncontractprobe"
-local heapBuilds: any = setmetatable({}, {__mode = "k"})
+local heapBuilds: any = metatable.weak("k")
 local negativeCases = {
     RejectNoState = "State has no successful",
     RejectSetupFailure = "State has no successful",
@@ -101,7 +102,7 @@ local function copy(value: any, active: any?): any
     if retained then
         return retained
     end
-    need(getmetatable(value) == nil, "graph seal requires plain records")
+    need(metatable.get(value) == nil, "graph seal requires plain records")
     local visiting = active or {}
     need(not visiting[value], "graph seal rejects unissued cyclic records")
     visiting[value] = true
@@ -132,7 +133,7 @@ local function same(actual: any, saved: any): boolean
     if retained then
         return actual == retained
     end
-    if physical.retainIssued(actual) or getmetatable(actual) ~= nil then
+    if physical.retainIssued(actual) or metatable.get(actual) ~= nil then
         return false
     end
     for key, value in pairs(saved) do
@@ -305,7 +306,7 @@ export function verify(g: any): boolean
                 and held.physical.signature == held.signature
                 and physical.retainIssued(held.signature) == held.signature
                 and held.physical.values == held.values
-                and getmetatable(held.values) == nil,
+                and metatable.get(held.values) == nil,
                 "issued physical context changed"
             )
             for key, descriptor in pairs(held.valueMap) do
@@ -800,11 +801,11 @@ end
 export function validateHeapServices(result: any): nil
     local held = need(heapBuilds[result], "unissued heap service build")
     need(
-        getmetatable(result) == nil
+        metatable.get(result) == nil
         and result.resolved == held.resolved
         and result.entries == held.entries
-        and getmetatable(result.resolved) == nil
-        and getmetatable(result.entries) == nil,
+        and metatable.get(result.resolved) == nil
+        and metatable.get(result.entries) == nil,
         "heap service build changed"
     )
     validateSource(held.state)

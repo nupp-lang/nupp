@@ -19,6 +19,7 @@ their type id finds, through which Lua reads and writes a field by name.
 
 const storage = require("nupp.runtime.storagecalls")
 const heap = require("nupp.runtime.provider.heapstorage")
+local metatable = require("nupp.internal.metatable")
 
 const _ARRAY_REQUIRES = "@requires-dynamically nupp.array"
 
@@ -50,7 +51,7 @@ local function scalarName(field: any): string?
     return kind
 end
 
-local descriptors: {[any]: any} = setmetatable({}, {__mode = "k"})
+local descriptors: {[any]: any} = metatable.weak("k")
 
 -- A zeroed instance: one block of the struct's bytes (heapstorage.block),
 -- its type id the declaration's once the struct is declared.
@@ -92,7 +93,7 @@ export function descriptor(class: any): any
         }
         fields[index], byName[field.name] = entry, entry
     end
-    known = setmetatable(
+    known = metatable.set(
         {
             kind = "struct",
             name = layout.name,
@@ -230,12 +231,12 @@ export function declare(class: any, spec: any): nil
     -- A value of the declaration is one whose type id gives it `meta`.
     rawset(class, STRUCT_TYPE_KEY, {
         isa = function(_: any, value: any): boolean
-            return getmetatable(value) == meta
+            return metatable.get(value) == meta
         end
     })
-    local meta = getmetatable(class)
+    local meta = metatable.get(class)
     if meta == nil then
-        setmetatable(class, {__call = constructor(class, spec)})
+        metatable.set(class, {__call = constructor(class, spec)})
     elseif type(meta) == "table" and rawget(meta, "__call") == nil then
         rawset(meta, "__call", constructor(class, spec))
     end

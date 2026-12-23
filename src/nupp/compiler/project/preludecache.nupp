@@ -102,6 +102,7 @@ module nupp.compiler.project.preludecache
 local hash = require("nupp.compiler.hash")
 local triviaarena = require("nupp.compiler.syntax.triviaarena")
 local types = require("nupp.compiler.types")
+local metatables = require("nupp.internal.metatable")
 
 local preludecache = {}
 
@@ -485,7 +486,7 @@ function preludecache.encode(roots: any, origin: preludecache.Origin?): any?
                 identify(value)
             end
         end
-        local meta = getmetatable(owner)
+        local meta = metatables.get(owner)
         if meta ~= nil then
             if type(meta) ~= "table" then
                 return nil
@@ -821,7 +822,7 @@ function preludecache.decode(image: any, origin: preludecache.Origin?): any?
             return nil
         end
         if owner ~= nil then
-            setmetatable(owner, metatable)
+            metatables.set(owner, metatable)
         end
     end
     for id, extern in pairs(image.metaExterns) do
@@ -831,7 +832,7 @@ function preludecache.decode(image: any, origin: preludecache.Origin?): any?
             return nil
         end
         if owner ~= nil then
-            setmetatable(owner, metatable)
+            metatables.set(owner, metatable)
         end
     end
 

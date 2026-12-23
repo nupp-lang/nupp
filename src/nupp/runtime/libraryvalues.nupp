@@ -16,6 +16,7 @@ local debugcalls = require("nupp.runtime.debugcalls")
 
 local tableprotocol = require("nupp.runtime.tableprotocol")
 local setoperators = require("nupp.runtime.setoperators")
+local metatables = require("nupp.internal.metatable")
 
 -- The ambient `package` table: its `loaded` and `preload` as Lua's, and
 -- fields a program sets on it. `loaded` holds the standard libraries, as
@@ -323,12 +324,12 @@ export const functions: {[string]: any} = {
         end
         local metatable: any = ...
 
-        return setmetatable(t, metatable as table?)
+        return metatables.set(t, metatable as table?)
     end,
     getmetatable = function(...: any): any
         present(select("#", ...), 1, "getmetatable")
         local value: any = ...
-        return getmetatable(value)
+        return metatables.get(value)
     end,
     ["math.floor"] = function(x: number): number
         return math.floor(x)

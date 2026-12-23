@@ -19,6 +19,8 @@ without introducing competing nominal types.
 ]]
 module nupp.runtime.provider.tablestruct
 
+local metatable = require("nupp.internal.metatable")
+
 export const referencevalued = true
 
 local function wrapInteger(value: number, bits: integer, signed: boolean): number
@@ -156,7 +158,7 @@ export function define(layout: any, methods: table): any
     }
     local fixed: any = {name = layout.name,}
     function fixed:zero(): any
-        local value = setmetatable({[identity] = {}}, instances)
+        local value = metatable.set({[identity] = {}}, instances)
         for _, field in ipairs(layout.fields) do
             local initial = field.type and field.type:new() or false
             if field.kind ~= "boolean" then
@@ -192,13 +194,13 @@ export function define(layout: any, methods: table): any
     end
 
     function fixed:isa(value: any): boolean
-        return type(value) == "table" and getmetatable(value) == instances
+        return type(value) == "table" and metatable.get(value) == instances
     end
 
     -- Indexing a LuaJIT ctype consults its metatype's index table, which is how
     -- a struct's generated constructor and its statics are reached through the
     -- declaration. The portable declaration resolves the same names the same way.
-    setmetatable(fixed, {
+    metatable.set(fixed, {
         __call = function(_, ...)
             if methods.__new then
                 return methods.__new(fixed, ...)
@@ -233,7 +235,7 @@ export function array(element: any, count: integer): any
     }
     local fixed: any = {}
     function fixed:new(): any
-        local out = setmetatable({[identity] = {}}, values)
+        local out = metatable.set({[identity] = {}}, values)
         for index = 0, count - 1 do
             rawget(out, identity)[index] = element:zero()
         end
@@ -252,7 +254,7 @@ export function array(element: any, count: integer): any
     end
 
     function fixed:isa(value: any): boolean
-        return type(value) == "table" and getmetatable(value) == values
+        return type(value) == "table" and metatable.get(value) == values
     end
 
     return fixed

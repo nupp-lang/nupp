@@ -9,10 +9,11 @@ local nativeos = require("nupp.compiler.vm.nativeos")
 local service = require("nupp.compiler.vm.nativeservice")
 local sink = {}
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
-local issuedResults: any = setmetatable({}, {__mode = "k"})
+local metatable = require("nupp.internal.metatable")
+local issuedResults: any = metatable.weak("k")
 -- Where the context holds the dispatch table, for each bound input
 -- `sink.derivedHandler` made: only that entry lowers a derived handler.
-local derivedRequests: any = setmetatable({}, {__mode = "k"})
+local derivedRequests: any = metatable.weak("k")
 local integerOps: {[string]: string} = recipes.integerOps
 local comparisons: {
     [string]: string
@@ -1214,14 +1215,14 @@ local function snapshot(value: any): any
         result[key] = snapshot(item)
     end
 
-    return setmetatable(result, getmetatable(value))
+    return metatable.set(result, metatable.get(value))
 end
 
 local function unchanged(actual: any, saved: any): boolean
     if type(actual) ~= "table" or type(saved) ~= "table" then
         return actual == saved
     end
-    if getmetatable(actual) ~= getmetatable(saved) then
+    if metatable.get(actual) ~= metatable.get(saved) then
         return false
     end
     for key, value in next, saved do

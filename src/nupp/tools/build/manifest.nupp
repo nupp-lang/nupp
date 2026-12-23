@@ -14,6 +14,7 @@ local check = require("nupp.compiler.check")
 local fs = require("nupp.compiler.fs")
 local native = require("nupp.compiler.native")
 local projectgraph = require("nupp.tools.build.projectgraph")
+local metatable = require("nupp.internal.metatable")
 
 local join = fs.join
 
@@ -267,7 +268,7 @@ local function validatePlainData(value: any, label: string, visiting: {[table]: 
         value = value as table
     end
     local entries = value as {[any]: any}
-    if getmetatable(value) ~= nil then
+    if metatable.get(value) ~= nil then
         return nil, label .. " must not contain tables with metatables"
     end
     visiting = visiting or {}

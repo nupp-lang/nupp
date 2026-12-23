@@ -43,6 +43,7 @@ local numeric = require("nupp.compiler.pe.numeric")
 local policy = require("nupp.compiler.pe.policy")
 local taggedstatements = require("nupp.compiler.vm.taggedstatements")
 const {type Module} = require("nupp.compiler.pe.coreform")
+local metatable = require("nupp.internal.metatable")
 local INITIALIZER: integer = require("nupp.compiler.pe.coreform").INITIALIZER
 
 -- How a statement list stopped early in a loop run at evaluation time.
@@ -2042,7 +2043,7 @@ local function anyWord(values: any): boolean
 end
 
 -- By module, the functions `unsignedFunctions` found.
-local unsignedByModule: {[any]: {[integer]: boolean}} = setmetatable({}, {__mode = "k"})
+local unsignedByModule: {[any]: {[integer]: boolean}} = metatable.weak("k")
 
 -- The functions of the module, by index, that interpreting would run a
 -- `uint64` operation in: one whose body holds one (`Function.unsigned`), one

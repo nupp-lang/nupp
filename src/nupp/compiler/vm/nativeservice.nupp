@@ -3,20 +3,21 @@ module nupp.compiler.vm.nativeservice
 local unit = require("nupp.compiler.vm.nativeunit")
 local targetlayout = require("nupp.compiler.targetlayout")
 local nativeos = require("nupp.compiler.vm.nativeos")
+local metatable = require("nupp.internal.metatable")
 export const MAX_OWNERS: integer = 2048
-local scopedCalls: any = setmetatable({}, {__mode = "k"})
-local heapUses: any = setmetatable({}, {__mode = "k"})
-local ownerCatalogs: any = setmetatable({}, {__mode = "k"})
-local catalogs: any = setmetatable({}, {__mode = "k"})
-local signatures: any = setmetatable({}, {__mode = "k"})
-local supplied: any = setmetatable({}, {__mode = "k"})
-local graphs: any = setmetatable({}, {__mode = "k"})
-local calls: any = setmetatable({}, {__mode = "k"})
-local failures: any = setmetatable({}, {__mode = "k"})
-local unmanaged: any = setmetatable({}, {__mode = "k"})
-local managedResults: any = setmetatable({}, {__mode = "k"})
-local managedPlans: any = setmetatable({}, {__mode = "k"})
-local managedRows: any = setmetatable({}, {__mode = "k"})
+local scopedCalls: any = metatable.weak("k")
+local heapUses: any = metatable.weak("k")
+local ownerCatalogs: any = metatable.weak("k")
+local catalogs: any = metatable.weak("k")
+local signatures: any = metatable.weak("k")
+local supplied: any = metatable.weak("k")
+local graphs: any = metatable.weak("k")
+local calls: any = metatable.weak("k")
+local failures: any = metatable.weak("k")
+local unmanaged: any = metatable.weak("k")
+local managedResults: any = metatable.weak("k")
+local managedPlans: any = metatable.weak("k")
+local managedRows: any = metatable.weak("k")
 -- The modules of the reviewed service closure: `provedPaths` and
 -- `supportPaths` below.
 local allowed: {[string]: boolean} = {}
@@ -104,7 +105,7 @@ end
 
 local function held(signature: any): any
     local item = need(signatures[signature], "unissued service signature")
-    need(next(signature) == nil and getmetatable(signature) == nil, "service signature changed")
+    need(next(signature) == nil and metatable.get(signature) == nil, "service signature changed")
     need(
         unit.contains(item.owner)
         and item.owner.body == item.body
@@ -122,14 +123,14 @@ local heapEffectMaps = {"writes", "escapes", "shapes", "metatables"}
 local function heapEffectSnapshot(summary: any): any
     local saved = {source = summary, flags = {}, maps = {}}
     if summary ~= nil then
-        need(type(summary) == "table" and getmetatable(summary) == nil, "heap effect summary must be plain")
+        need(type(summary) == "table" and metatable.get(summary) == nil, "heap effect summary must be plain")
         for _, name in ipairs(heapEffectFlags) do
             saved.flags[name] = {value = summary[name]}
         end
         for _, name in ipairs(heapEffectMaps) do
             local values = summary[name]
             need(
-                values == nil or type(values) == "table" and getmetatable(values) == nil,
+                values == nil or type(values) == "table" and metatable.get(values) == nil,
                 "heap effect map must be plain"
             )
             local entries = {}
@@ -148,14 +149,14 @@ local function validateHeapEffect(saved: any, summary: any): nil
     if summary == nil then
         return
     end
-    need(getmetatable(summary) == nil, "heap effect checked summary changed")
+    need(metatable.get(summary) == nil, "heap effect checked summary changed")
     for _, name in ipairs(heapEffectFlags) do
         need(summary[name] == saved.flags[name].value, "heap effect checked summary flag changed")
     end
     for _, name in ipairs(heapEffectMaps) do
         local before, values = saved.maps[name], summary[name]
         need(
-            values == before.source and (values == nil or getmetatable(values) == nil),
+            values == before.source and (values == nil or metatable.get(values) == nil),
             "heap effect checked summary map changed"
         )
         for key, value in pairs(values or {}) do
@@ -505,7 +506,7 @@ local function builderinterval(g: any, stop: any, boundary: integer, register: a
     visit(g.blocks[1], false)
 end
 
-local builderplans: any = setmetatable({}, {__mode = "k"})
+local builderplans: any = metatable.weak("k")
 
 export function isbuilderreturn(proof: any): boolean
     return builderplans[proof] ~= nil
@@ -515,7 +516,7 @@ export function validatebuilderreturn(proof: any, holder: any, source: any, node
     local plan = need(builderplans[proof], "unissued Builder return plan")
     need(
         next(proof) == nil
-        and getmetatable(proof) == nil
+        and metatable.get(proof) == nil
         and plan.item.owner == holder
         and plan.source == source
         and plan.node == node,
@@ -822,7 +823,7 @@ export function managedResult(sig: any, holder: any): any
         item.managedResult = proof
         managedResults[proof] = item
     end
-    need(next(proof) == nil and getmetatable(proof) == nil, "managed result obligation changed")
+    need(next(proof) == nil and metatable.get(proof) == nil, "managed result obligation changed")
 
     return proof
 end
@@ -913,7 +914,7 @@ export function validateHeapCallUse(proof: any, sig: any, caller: any, node: any
     local saved = need(heapUses[proof], "unissued Heap call-use obligation")
     need(
         next(proof) == nil
-        and getmetatable(proof) == nil
+        and metatable.get(proof) == nil
         and saved.signature == sig
         and saved.caller == caller
         and saved.node == node
@@ -1553,10 +1554,10 @@ export function isFailure(g: any, term: any): boolean
         "foreign service failure"
     )
     need(
-        getmetatable(term) == nil
+        metatable.get(term) == nil
         and term.kind == "nativeFail"
         and term.edges == saved.edges
-        and getmetatable(term.edges) == nil
+        and metatable.get(term.edges) == nil
         and next(term.edges) == nil
         and term.pos == saved.position,
         "service failure changed"
@@ -1570,12 +1571,12 @@ end
 
 -- These records cover only the actual reviewed Arena constructor chain.
 -- They are not a general graph seal or a raw pointer ownership registry.
-local arenaRows: any = setmetatable({}, {__mode = "k"})
-local arenaPlans: any = setmetatable({}, {__mode = "k"})
+local arenaRows: any = metatable.weak("k")
+local arenaPlans: any = metatable.weak("k")
 
 -- Graphs being built in open form (`openGraph`): a value is used in any
 -- block its definition dominates, and no block has its parameters yet.
-local openGraphs: any = setmetatable({}, {__mode = "k"})
+local openGraphs: any = metatable.weak("k")
 
 local function arenaHome(item: any): any
     if item.scope.name ~= "nupp.runtime.vm.arena" then
@@ -2497,7 +2498,7 @@ export function validateManagedReturn(proof: any, holder: any, source: any, node
     local plan = need(managedPlans[proof], "unissued managed return plan")
     need(
         next(proof) == nil
-        and getmetatable(proof) == nil
+        and metatable.get(proof) == nil
         and plan.item.owner == holder
         and plan.source == source
         and plan.node == node,
@@ -2512,7 +2513,7 @@ export function validateArenaReturn(proof: any, holder: any, source: any, node: 
     local plan = need(arenaPlans[proof], "unissued Arena return plan")
     need(
         next(proof) == nil
-        and getmetatable(proof) == nil
+        and metatable.get(proof) == nil
         and plan.item.owner == holder
         and plan.source == source
         and plan.node == node,
@@ -2802,7 +2803,7 @@ export function unmanagedReturn(ctx: any, stage: any?): any
             proof = {}
             unmanaged[item.signature] = proof
         end
-        need(getmetatable(proof) == nil and next(proof) == nil, "unmanaged return capability changed")
+        need(metatable.get(proof) == nil and next(proof) == nil, "unmanaged return capability changed")
         return proof
     end
     local kind = checked.rets[1].tag
@@ -2924,7 +2925,7 @@ export function returnTail(ctx: any, proof: any, term: any?): nil
     local item = need(graphs[ctx.g], "return plan requires an issued service graph")
     held(item.signature)
     need(
-        ctx.fn == item.owner and getmetatable(proof) == nil and next(proof) == nil,
+        ctx.fn == item.owner and metatable.get(proof) == nil and next(proof) == nil,
         "return plan source or capability changed"
     )
     if unmanaged[item.signature] == proof then
@@ -3706,7 +3707,7 @@ export function validateScopedCall(proof: any, caller: any, node: any, dest: any
     local saved = need(scopedCalls[proof], "unissued scoped-call proof")
     need(
         next(proof) == nil
-        and getmetatable(proof) == nil
+        and metatable.get(proof) == nil
         and saved.caller == caller
         and saved.node == node
         and saved.target == dest
@@ -3742,7 +3743,7 @@ export function validateIssued(value: any): nil
         value.moduleName == dest.scope.name
         and value.name == dest.name
         and value.source
-        and getmetatable(value.source) == nil
+        and metatable.get(value.source) == nil
         and value.source.path == dest.scope.path
         and value.source.module == dest.scope.name
         and value.source.name == dest.name,
@@ -3752,7 +3753,7 @@ export function validateIssued(value: any): nil
         need(key == "path" or key == "module" or key == "name", "service source field added")
     end
     need(
-        getmetatable(value) == nil and getmetatable(value.params) == nil and #value.params == #call.kinds,
+        metatable.get(value) == nil and metatable.get(value.params) == nil and #value.params == #call.kinds,
         "service record shape changed"
     )
     for key, expected in pairs(call.fields) do

@@ -16,6 +16,7 @@ module nupp.compiler.pe.interpret
 
 const {type Module} = require("nupp.compiler.pe.coreformtypes")
 local numeric = require("nupp.compiler.pe.numeric")
+local metatable = require("nupp.internal.metatable")
 
 -- How a block ended: normally, or by `break`, `continue`, `return` or the
 -- `leave` of the region the frame's `leaving` names.
@@ -147,7 +148,7 @@ local function construct(f: any, e: any): any
         return instance
     end
 
-    return setmetatable(instance, f.state.metatables[e.record])
+    return metatable.set(instance, f.state.metatables[e.record])
 end
 
 local function tableOf(f: any, e: any): any

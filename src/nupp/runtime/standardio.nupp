@@ -52,6 +52,7 @@ module nupp.runtime.standardio
 local source1 = require("nupp.io")
 const {type Path as PathType} = require("io.internal.pathtypes")
 local uriTypes = require("io.internal.uritypes")
+local metatable = require("nupp.internal.metatable")
 
 --- An immutable absolute URI with normalized components.
 export type URI = uriTypes.URI
@@ -365,7 +366,7 @@ end
 
 local function decorateFile(file: any): any
     if file ~= nil then
-        local meta: any = getmetatable(file)
+        local meta: any = metatable.get(file)
         if meta ~= nil and type(meta.__index) == "table" then
             meta.__index.reader = fileReader
             meta.__index.writer = fileWriter

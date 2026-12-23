@@ -8,6 +8,7 @@ local semantic = require("nupp.compiler.vm.coregraphverify")
 local cst = require("nupp.compiler.syntax.cst")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local lexer = require("nupp.compiler.syntax.lexer")
+local metatable = require("nupp.internal.metatable")
 local bounds = schema.limits()
 
 local function need(ok: any, message: string): any
@@ -32,7 +33,7 @@ local function located(path: any, node: any, action: function(): any): any
 end
 
 local function plain(value: any): nil
-    need(type(value) == "table" and getmetatable(value) == nil, "plain semantic table required")
+    need(type(value) == "table" and metatable.get(value) == nil, "plain semantic table required")
 end
 
 local function fields(value: any, allowed: string): nil

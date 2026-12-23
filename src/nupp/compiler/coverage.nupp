@@ -13,6 +13,7 @@ numbering what it happens to emit.
 ]]
 
 local cst = require("nupp.compiler.syntax.cst")
+local metatable = require("nupp.internal.metatable")
 
 --- One place a coverage build counts. A function site also carries the name a report
 --- shows for it and the line its declaration ends on.
@@ -95,7 +96,7 @@ local requested: Request? = nil
 -- The sites of each instrumented module by its checked root, which the
 -- lowering reads back for the module it lowers. Whether any was ever made, so
 -- an ordinary build asks nothing.
-local instrumented: {[any]: any} = setmetatable({}, {__mode = "k"})
+local instrumented: {[any]: any} = metatable.weak("k")
 local any = false
 
 --- Whether a block's child is a statement coverage counts.

@@ -21,6 +21,7 @@ const json = require("nupp.serde.internal.json.values")
 const paths = require("io.internal.path")
 const hostcalls = require("nupp.runtime.hostcalls")
 const system = require("nupp.runtime.system")
+local metatable = require("nupp.internal.metatable")
 
 -- libclang's structs, which its API passes and answers by value.
 cdef struct Cursor
@@ -510,7 +511,7 @@ local function copy(value: any): any
         out[key] = copy(item)
     end
 
-    return setmetatable(out, getmetatable(value))
+    return metatable.set(out, metatable.get(value))
 end
 
 local function shallow(map: {[any]: any}): {[any]: any}
@@ -1472,7 +1473,7 @@ local function collect(into: {any}, store: any, set: any, unit: integer): nil
         if declaration ~= nil then
             local entry = shallow(declaration)
             entry.unit = unit
-            into[#into + 1] = setmetatable(entry, getmetatable(declaration))
+            into[#into + 1] = metatable.set(entry, metatable.get(declaration))
         end
     end
 end

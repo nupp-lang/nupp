@@ -16,9 +16,10 @@ local T = require("nupp.compiler.types")
 local members = require("nupp.compiler.types.members")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local equalities = require("nupp.compiler.types.equalities")
+local metatable = require("nupp.internal.metatable")
 
 local relations = {}
-local rigidBinders: {[T.Type]: boolean} = setmetatable({}, {__mode = "k"}) as {[T.Type]: boolean}
+local rigidBinders: {[T.Type]: boolean} = metatable.weak("k") as {[T.Type]: boolean}
 
 --- A type, as nupp.compiler.types builds them.
 local type Type = T.Type
@@ -220,7 +221,7 @@ relations.disjoint = disjoint
 
 --- Results already computed, keyed on the identity of both types. Weak keys, so
 --- an interned type that goes away takes its results with it.
-local cache: {[Type]: {[Type]: boolean | string}} = setmetatable({}, {__mode = "k"})
+local cache: {[Type]: {[Type]: boolean | string}} = metatable.weak("k")
 
 ----------------------------------------------------------------------------
 -- The answer cache
@@ -245,7 +246,7 @@ local type EqualityScope = {
 --- Answers derived under a clause belong to that body, never the outer cache.
 function relations.assume(groups: equalities.Groups): EqualityScope
     const scope: EqualityScope = {groups = equalities.setCurrent(groups), cache = cache, generation = cachedAt}
-    cache = setmetatable({}, {__mode = "k"})
+    cache = metatable.weak("k")
     cachedAt = generation
 
     return scope
@@ -261,7 +262,7 @@ local isA: function(a: Type, b: Type): (boolean, string?)
 -- The subtype pairs a comparison already has under way, so a recursive type does not
 -- unroll forever. Weakly keyed like the answer cache beside it, and emptied by the
 -- comparison that filled it rather than by a generation.
-local assuming: {[any]: {[any]: integer}} = setmetatable({}, {__mode = "k"}) as {[any]: {[any]: integer}}
+local assuming: {[any]: {[any]: integer}} = metatable.weak("k") as {[any]: {[any]: integer}}
 local assumptionDepth: integer = 0
 -- Deeper than any comparison nests: the comparison under way leaned on no pair.
 local UNASSUMED: integer = 1073741824
@@ -448,7 +449,7 @@ end
 
 --- The intersection whose composed surface a shape is, so the surface's members
 --- can still recognise their own receivers.
-local surfaceOwner: {[Type]: Type} = setmetatable({}, {__mode = "k"}) as {[Type]: Type}
+local surfaceOwner: {[Type]: Type} = metatable.weak("k") as {[Type]: Type}
 
 --- Whether a callable member's first parameter is its receiver: labeled `self`, or
 --- typed as the declaration that owns the member (which is what a bare `self` in a
@@ -2183,7 +2184,7 @@ isA = function(a: Type, b: Type): boolean, string?
         return true
     end
     if cachedAt ~= generation then
-        cache = setmetatable({}, {__mode = "k"})
+        cache = metatable.weak("k")
         cachedAt = generation
     end
     local perA = cache[a] or {}

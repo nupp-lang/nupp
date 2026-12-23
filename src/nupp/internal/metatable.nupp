@@ -29,14 +29,10 @@ export function get(v: any): any
 end
 
 --- Returns an empty table whose keys (`"k"`), values (`"v"`) or both (`"kv"`)
---- are weak.
+--- are weak. It is `any` so each caller's annotation says what it holds.
 ---
---- @typearg K the key type
---- @typearg V the value type
 --- @param mode the weak mode
 --- @return the new table
-export function weak<K, V>(mode: string): {[K]: V}
-    local created: {[K]: V} = {}
-
-    return setmetatable(created, {__mode = mode})
+export function weak(mode: string): any
+    return setmetatable({}, {__mode = mode})
 end

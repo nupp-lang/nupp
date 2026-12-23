@@ -7,6 +7,7 @@ local writerprotocol = require("nupp.codec.json.internal.writerprotocol")
 local utf8 = require("utf8")
 
 local numberSyntax = require("nupp.codec.json.number")
+local metatable = require("nupp.internal.metatable")
 
 --[[
 Portable implementation of `data.json` API 2 using vendored Lunajson.
@@ -38,15 +39,15 @@ local json = {}
 
 local ARRAY_MARKER, OBJECT_MARKER, ARRAY_SHAPE = {}, {}, {}
 local ENCODED_VALUE, ENCODED_STRING = {}, {}
-local encodedStrings: any = setmetatable({}, {__mode = "v"})
-local verifiedStrings: any = setmetatable({}, {__mode = "v"})
+local encodedStrings: any = metatable.weak("v")
+local verifiedStrings: any = metatable.weak("v")
 
 json.NULL = {}
-json.EMPTY_ARRAY = setmetatable({}, ARRAY_MARKER)
-json.EMPTY_OBJECT = setmetatable({}, OBJECT_MARKER)
+json.EMPTY_ARRAY = metatable.set({}, ARRAY_MARKER)
+json.EMPTY_OBJECT = metatable.set({}, OBJECT_MARKER)
 
 local function classify(value: any): string, integer
-    local marker = getmetatable(value)
+    local marker = metatable.get(value)
     local numberKeys, stringKeys = false, false
     local count: integer = 0
     local highest: integer = 0
@@ -92,7 +93,7 @@ local function mark(value: any, nullValue: any?): any
     local length = value[0]
     if type(length) == "number" then
         value[0] = nil
-        setmetatable(value, ARRAY_MARKER)
+        metatable.set(value, ARRAY_MARKER)
         local into = 1
         for index = 1, length do
             local child = value[index]
@@ -103,7 +104,7 @@ local function mark(value: any, nullValue: any?): any
             end
         end
     else
-        setmetatable(value, OBJECT_MARKER)
+        metatable.set(value, OBJECT_MARKER)
         for key, child in pairs(value) do
             value[key] = mark(child, nullValue)
         end
@@ -115,7 +116,7 @@ end
 function json.asArray(value: any): any
     writerprotocol.array(value)
 
-    return setmetatable(value, ARRAY_MARKER)
+    return metatable.set(value, ARRAY_MARKER)
 end
 
 function json.asObject(value: any): any
@@ -128,7 +129,7 @@ function json.asObject(value: any): any
         end
     end
 
-    return setmetatable(value, OBJECT_MARKER)
+    return metatable.set(value, OBJECT_MARKER)
 end
 
 function json.arrayOf(shape: any?): any
@@ -152,7 +153,7 @@ local function vendorProblem(problem: any): string
 end
 
 local function encodeValue(value: any, nullValue: any?, visiting: {[any]: boolean}, depth: integer): string
-    local marker = getmetatable(value)
+    local marker = metatable.get(value)
     if marker == ENCODED_VALUE or marker == ENCODED_STRING then
         return value.bytes as string
     end
@@ -239,7 +240,7 @@ local function project(value: any, shape: any, nullValue: any?): any
         if type(value) ~= "table"
             or value == json.NULL
             or nullValue ~= nil and value == nullValue
-            or getmetatable(value) ~= ARRAY_MARKER
+            or metatable.get(value) ~= ARRAY_MARKER
         then
             error("pull array shape matched a non-array value", 0)
         end
@@ -253,7 +254,7 @@ local function project(value: any, shape: any, nullValue: any?): any
     if type(value) ~= "table"
         or value == json.NULL
         or nullValue ~= nil and value == nullValue
-        or getmetatable(value) ~= OBJECT_MARKER
+        or metatable.get(value) ~= OBJECT_MARKER
     then
         error("pull object shape matched a non-object value", 0)
     end
@@ -272,14 +273,14 @@ function json.pull(text: string, shape: any, nullvalue: any?): any
 end
 
 function json.encoded(value: any, nullvalue: any?): any
-    return setmetatable({bytes = json.encode(value, nullvalue),}, ENCODED_VALUE)
+    return metatable.set({bytes = json.encode(value, nullvalue),}, ENCODED_VALUE)
 end
 
 function json.numberToken(text: string): any
     if not numberSyntax.valid(text) then
         error("a JSON number token is required", 2)
     end
-    return setmetatable({bytes = text}, ENCODED_VALUE)
+    return metatable.set({bytes = text}, ENCODED_VALUE)
 end
 
 function json.encodedString(value: string): any
@@ -290,7 +291,7 @@ function json.encodedString(value: string): any
     if not utf8.isvalid(value) then
         error("cannot encode invalid UTF-8 as JSON", 0)
     end
-    local encoded = setmetatable({bytes = core.encode(value),}, ENCODED_STRING)
+    local encoded = metatable.set({bytes = core.encode(value),}, ENCODED_STRING)
     encodedStrings[value] = encoded
 
     return encoded
@@ -299,7 +300,7 @@ end
 function json.verified(text: string): any
     json.decode(text, json.NULL)
 
-    return setmetatable({bytes = text,}, ENCODED_VALUE)
+    return metatable.set({bytes = text,}, ENCODED_VALUE)
 end
 
 function json.verifiedString(text: string): any
@@ -312,7 +313,7 @@ function json.verifiedString(text: string): any
         error("a verified JSON string is required", 2)
     end
 
-    local verified = setmetatable({bytes = text,}, ENCODED_STRING)
+    local verified = metatable.set({bytes = text,}, ENCODED_STRING)
     verifiedStrings[text] = verified
 
     return verified
@@ -355,7 +356,7 @@ function json.newWriter(exclusive out: Buffer, nullvalue: any?): any
             error("key() requires an open object with no pending key", 2)
         end
         local encoded: string
-        if getmetatable(name) == ENCODED_STRING then
+        if metatable.get(name) == ENCODED_STRING then
             encoded = name.bytes
         else
             if type(name) ~= "string" then
@@ -378,7 +379,7 @@ function json.newWriter(exclusive out: Buffer, nullvalue: any?): any
     end
 
     function writer:write(value: any): any
-        local marker = getmetatable(value)
+        local marker = metatable.get(value)
         local encoded = (marker == ENCODED_VALUE or marker == ENCODED_STRING) and value.bytes
             or json.encode(value, nullvalue)
         root = writerprotocol.prepare(stack, root, closed, add)

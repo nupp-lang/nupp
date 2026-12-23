@@ -77,6 +77,7 @@ local taskownership = require("nupp.runtime.taskownership")
 -- it. A worker lane raises the same value at `checkpoint`, which is why neither side
 -- may invent its own.
 local runtimeCancellation = require("nupp.suspension.cancellation")
+local metatable = require("nupp.internal.metatable")
 local loadedTime = require("nupp.runtime.timeprovider").provider
 
 local function missingTime(): never
@@ -638,7 +639,7 @@ end
 --- The same shape a block's cleanup gives a cleanup failure: the primary first,
 --- the rest beside it, and text that names both.
 local function withSuppressed(primary: any, suppressed: Packed): any
-    return setmetatable({primary = primary, suppressed = suppressed.values, suppressedCount = suppressed.count,}, {
+    return metatable.set({primary = primary, suppressed = suppressed.values, suppressedCount = suppressed.count,}, {
         __tostring = function(value: any): string
             local text = tostring(value.primary)
             for index = 1, value.suppressedCount do
@@ -1184,7 +1185,7 @@ local TaskMT: any = {}
 TaskMT.__index = TaskMT
 
 local function newTask(owner: ScopeState, child: Child): any
-    return setmetatable({_owner = owner, _child = child,}, TaskMT)
+    return metatable.set({_owner = owner, _child = child,}, TaskMT)
 end
 
 function TaskMT.isdone(self: any): boolean
@@ -1609,7 +1610,7 @@ local function startWorker(scope: any, dedicated: boolean, fn: any, ...: any): a
         lendSlot(owner, "a worker task")
     end
 
-    return setmetatable({_owner = owner, _task = task,}, ForkMT)
+    return metatable.set({_owner = owner, _task = task,}, ForkMT)
 end
 
 local function dispatchWorker(scope: any, dedicated: boolean, fn: any, ...: any): any
@@ -2230,7 +2231,7 @@ function tasks.open(
     inspect: boolean?,
     observationms: integer?
 ): affine(tasks.Scope)
-    return setmetatable({_state = openState(limit, timeoutms, inspect, observationms),}, ScopeMT) as tasks.Scope
+    return metatable.set({_state = openState(limit, timeoutms, inspect, observationms),}, ScopeMT) as tasks.Scope
 end
 
 ----------------------------------------------------------------------------
@@ -2247,7 +2248,7 @@ local function runImpl(...: any): ...any
         limit, timeoutMs, body = ...
     end
     const owner = openState(limit, timeoutMs)
-    const scope = setmetatable({_state = owner,}, ScopeMT)
+    const scope = metatable.set({_state = owner,}, ScopeMT)
     const answer = pack(pcall(body, scope))
     if answer.values[1] == true then
         -- The body returned: its children run to completion, and a failure one of them

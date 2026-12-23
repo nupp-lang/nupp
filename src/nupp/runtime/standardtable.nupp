@@ -82,7 +82,7 @@ export function weak<K, V>(mode: WeakMode): {[K]: V}
         error("bad argument #1 to 'weak' (\"k\", \"v\" or \"kv\" expected, got " .. tostring(named) .. ")", 2)
     end
 
-    return metatable.weak(mode)
+    return metatable.weak(mode) as {[K]: V}
 end
 
 local function index(value: any, position: integer): integer
