@@ -181,7 +181,38 @@ a zero-based offset and a count, because an offset names a distance from the
 beginning and maps directly onto a native byte range. An element view, a
 [span](bytes.span) or a [SoA](structure-of-arrays.md) view, and text, a Lua
 string or [](utf8), use 1-based positions, as a Lua array and
-`string.sub` do. Do not pass a `string.find` position to a buffer method.
+`string.sub` do. Do not pass a `string.index` position to a buffer method.
+
+## Strings
+
+The `string` table's helpers work on plain text, with no pattern syntax, and
+each is also a method of every string. Offsets are 1-based byte offsets, and an
+`init` argument reads as `string.sub`'s start does: a negative one counts from
+the end.
+
+```nupp
+local path = "src/main.nupp"
+local name, isnupp = path:cutsuffix(".nupp")
+print(name, isnupp, path:index("/"), path:rindex("/"), path:has("main"))
+print(table.concat(("a,,b"):split(","), "|"), #(" a  b "):fields(), (" x "):trim())
+print(("a.b.c"):replace(".", "/"), ("banana"):count("an"))
+for offset, code in ("h\u{e9}"):codes() do
+    print(offset, code)
+end
+```
+
+`index` and `rindex` answer where text starts, or nil; `has`, `startswith` and
+`endswith` test for it; `cutprefix` and `cutsuffix` answer the rest and whether
+the affix was there. `replace` and `count` read non-overlapping occurrences left
+to right, and `split` keeps the empty piece between adjacent separators: none of
+`replace`, `count` and `split` takes empty text to look for. `fields` and the
+trims use Unicode white space unless `trim` is given the set of scalars to
+remove. `lines` yields each line without its `"\n"` or one `"\r"` before it,
+and `fromcodes` encodes scalars as UTF-8.
+
+Strings are not yet guaranteed to be valid UTF-8. `codes` yields a byte that
+starts no valid sequence on its own, negated, so `"\xff"` yields `-255`; the
+trims treat such a byte as a unit of its own.
 
 ## Errors and ownership
 

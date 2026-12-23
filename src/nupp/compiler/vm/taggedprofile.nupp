@@ -2727,14 +2727,15 @@ export function hooks(keepRecords: boolean?): any
             refuseUnless(#(node.args.exprs or {}) == 0, "coroutine.isyieldable takes no arguments")
             local none = ctx.emit(node, "Nil", {}, "tagged")
             return ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_ISYIELDABLE"), none}, "tagged") as integer
-        elseif library == "string.char" and #(node.args.exprs or {}) > 1 then
-            -- Several bytes: each one's string, joined in order. An
-            -- out-of-range byte is reported as the first argument.
+        elseif (library == "string.char" or library == "string.fromcodes") and #(node.args.exprs or {}) > 1 then
+            -- Several bytes or scalars: each one's string, joined in order.
+            -- An out-of-range one is reported as the first argument.
             local args = node.args.exprs
             local last = args[#args]
+            local piece = library == "string.char" and "STRING_CHAR" or "STRING_FROMCODES"
             refuseUnless(
                 last.kind ~= "vararg" and not graph.expandsResults(last),
-                "string.char cannot spread its last argument yet"
+                tostring(library) .. " cannot spread its last argument yet"
             )
             local operands = taggedOperands(ctx, args)
             if operands == nil then
@@ -2749,7 +2750,7 @@ export function hooks(keepRecords: boolean?): any
                 local byte = landed(
                     ctx,
                     node,
-                    ctx.emit(node, "LibCall", {corelibrary.id("STRING_CHAR"), ctx.readHeld(held[index])}, "tagged")
+                    ctx.emit(node, "LibCall", {corelibrary.id(piece), ctx.readHeld(held[index])}, "tagged")
                 )
                 if byte ~= nil and ctx.block ~= nil and text ~= nil then
                     local before = text

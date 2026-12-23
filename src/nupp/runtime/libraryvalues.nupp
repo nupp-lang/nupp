@@ -16,6 +16,7 @@ local debugcalls = require("nupp.runtime.debugcalls")
 
 local tableprotocol = require("nupp.runtime.tableprotocol")
 local setoperators = require("nupp.runtime.setoperators")
+local stringfallback = require("nupp.runtime.stringfallback")
 
 -- The ambient `package` table: its `loaded` and `preload` as Lua's, and
 -- fields a program sets on it. `loaded` holds the standard libraries, as
@@ -28,6 +29,9 @@ const SEPARATOR = hostcalls.systemtext(PLATFORM) == "windows" and "\\" or "/"
 const ambient = {loaded = {}, preload = {}, path = "", cpath = "", config = SEPARATOR .. "\n;\n?\n!\n-\n"}
 -- What Lua's require names a preload's module source as.
 const PRELOAD = ":preload:"
+-- What string.lines and string.codes read bytes against.
+const CARRIAGE_RETURN = 0x0d
+const ASCII_END = 0x80
 
 --- What `require` answers for module `name` whose loader answered `value`:
 --- it, or what the loader left in package.loaded, or true; kept there.
@@ -513,6 +517,102 @@ export const functions: {[string]: any} = {
 
         return string.gsub(s, pattern, replacement as string | {[string]: string}, n)
     end,
+    -- The literal string helpers, each the core's call of its own name.
+    ["string.index"] = function(s: string, x: string, init: integer?): integer?
+        return string.index(s, x, init)
+    end,
+    ["string.rindex"] = function(s: string, x: string, init: integer?): integer?
+        return string.rindex(s, x, init)
+    end,
+    ["string.has"] = function(s: string, x: string): boolean
+        return string.has(s, x)
+    end,
+    ["string.startswith"] = function(s: string, prefix: string): boolean
+        return string.startswith(s, prefix)
+    end,
+    ["string.endswith"] = function(s: string, suffix: string): boolean
+        return string.endswith(s, suffix)
+    end,
+    ["string.cutprefix"] = function(s: string, prefix: string): (string, boolean)
+        return string.cutprefix(s, prefix)
+    end,
+    ["string.cutsuffix"] = function(s: string, suffix: string): (string, boolean)
+        return string.cutsuffix(s, suffix)
+    end,
+    ["string.replace"] = function(s: string, old: string, replacement: string, n: integer?): (string, integer)
+        return string.replace(s, old, replacement, n)
+    end,
+    ["string.split"] = function(s: string, sep: string, n: integer?): {string}
+        return string.split(s, sep, n)
+    end,
+    ["string.fields"] = function(s: string): {string}
+        return string.fields(s)
+    end,
+    ["string.trim"] = function(s: string, chars: string?): string
+        return string.trim(s, chars)
+    end,
+    ["string.trimstart"] = function(s: string, chars: string?): string
+        return string.trimstart(s, chars)
+    end,
+    ["string.trimend"] = function(s: string, chars: string?): string
+        return string.trimend(s, chars)
+    end,
+    ["string.count"] = function(s: string, x: string): integer
+        return string.count(s, x)
+    end,
+    ["string.fromcodes"] = function(...: integer): string
+        local parts: {string} = {}
+        for index = 1, select("#", ...) do
+            parts[index] = string.fromcodes((select(index, ...)))
+        end
+
+        return table.concat(parts)
+    end,
+    -- Each line up to a "\n", less one "\r" before it; a final "\n" ends
+    -- the last line rather than starting an empty one.
+    ["string.lines"] = function(s: string): function(): string?
+        local cursor: integer = 1
+        return function(): string?
+            local length = #s
+            if cursor > length then
+                return nil
+            end
+            local first = cursor
+            local last = length
+            local found = string.index(s, "\n", first)
+            if found ~= nil then
+                last = found - 1
+                cursor = found + 1
+            else
+                cursor = length + 1
+            end
+            if last >= first and string.byte(s, last) == CARRIAGE_RETURN then
+                last -= 1
+            end
+
+            return string.sub(s, first, last)
+        end
+    end,
+    -- Each unit's offset and scalar, a byte that starts no valid UTF-8
+    -- sequence negated (stringfallback.decode).
+    ["string.codes"] = function(s: string, init: integer?): function(): ...integer
+        local cursor: integer = stringfallback.startat(init ?? 1, #s)
+        return function(): ...integer
+            local offset = cursor
+            if offset > #s then
+                return
+            end
+            local code = string.byte(s, offset)
+            if code < ASCII_END then
+                cursor = offset + 1
+                return offset, code
+            end
+            local scalar, width = stringfallback.decode(s, offset)
+            cursor = offset + width
+
+            return offset, scalar
+        end
+    end,
     ["table.concat"] = function(t: {string}, sep: string?, i: integer?, j: integer?): string
         return table.concat(t, sep, i, j)
     end,
@@ -647,11 +747,74 @@ local stringmembers: {[string]: any} = {}
 local libraries: {
     [string]: {[string]: any}
 } = {math = mathmembers, string = stringmembers, table = {}, coroutine = {}, debug = {}}
+-- Where the first dot of a name like "string.rep" is, or nil. Read a byte at
+-- a time: what runs here may not reach any library function but the ones
+-- every compiler lowers as the core's calls.
+const DOT = 0x2e
+
+local function dotof(name: string): integer?
+    for at = 1, #name do
+        if string.byte(name, at) == DOT then
+            return at
+        end
+    end
+
+    return nil
+end
+
 for name, value in pairs(functions) do
-    local library, field = string.match(name, "^(%a+)%.(%a+)$")
-    local members = library and libraries[library]
-    if members ~= nil then
-        members[field as string] = value
+    local dot = dotof(name)
+    local members = dot and libraries[string.sub(name, 1, dot - 1)]
+    local field = dot and string.sub(name, dot + 1) or ""
+    if members ~= nil and dotof(field) == nil then
+        members[field] = value
+    end
+end
+
+-- The helpers' members as the core's calls, unless the compiler that built
+-- this module predates those calls (the pinned stage-zero seed): it lowers
+-- `string.has(s, x)` as a call of this table's own `has`, so a forward
+-- above would call itself, and the fallback's functions stand in. Which
+-- compiler that was shows at the first call of one, by whether the forward
+-- of `has` reaches the member.
+const helpers: {
+    [string]: any
+} = {
+    index = stringfallback.index,
+    rindex = stringfallback.rindex,
+    has = stringfallback.has,
+    startswith = stringfallback.startswith,
+    endswith = stringfallback.endswith,
+    cutprefix = stringfallback.cutprefix,
+    cutsuffix = stringfallback.cutsuffix,
+    replace = stringfallback.replace,
+    split = stringfallback.split,
+    fields = stringfallback.fields,
+    trim = stringfallback.trim,
+    trimstart = stringfallback.trimstart,
+    trimend = stringfallback.trimend,
+    count = stringfallback.count,
+    fromcodes = stringfallback.fromcodes
+}
+
+local function settlehelpers(): nil
+    local reached = false
+    stringmembers.has = function(s: string, x: string): boolean
+        reached = true
+        return true
+    end
+    local forward = functions["string.has"] as function(string, string): boolean
+    forward("", "")
+    for member, fallback in pairs(helpers) do
+        stringmembers[member] = reached and fallback or functions["string." .. member]
+    end
+end
+
+for member in pairs(helpers) do
+    stringmembers[member] = function(...: any): ...any
+        settlehelpers()
+        local settled = stringmembers[member] as function(...: any): ...any
+        return settled(...)
     end
 end
 -- Scalar functions and namespace aliases read these same canonical tables.
@@ -795,7 +958,7 @@ hostcalls.stringmeta({__index = stringmembers})
 -- `_G`: the library functions above by their global names, and itself.
 local globals: {[string]: any} = {}
 for name, value in pairs(functions) do
-    if string.find(name, ".", 1, true) == nil then
+    if dotof(name) == nil then
         globals[name] = value
     end
 end

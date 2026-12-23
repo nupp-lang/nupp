@@ -588,7 +588,7 @@ export function concat2(ctx: voidptr, a: uint64, b: uint64): uint64
 end
 
 -- Lua's posrelatI: a start position, negative counting from the end.
-local function startPosition(i: int64, length: int64): int64
+export function startPosition(i: int64, length: int64): int64
     if i > 0 then
         return i
     elseif i == 0 then

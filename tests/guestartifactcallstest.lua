@@ -114,6 +114,7 @@ function M.generatedSubjectFilesMatchTheCanonicalTable()
     test.eq(f.generator.subject("tableupdates"), read(ROOT .. "/src/nupp/runtime/core/tablelibrary.nupp"))
     test.eq(f.generator.subject("storage"), read(ROOT .. "/src/nupp/runtime/core/storagelibrary.nupp"))
     test.eq(f.generator.subject("snapshots"), read(ROOT .. "/src/nupp/runtime/core/snapshotlibrary.nupp"))
+    test.eq(f.generator.subject("stringhelpers"), read(ROOT .. "/src/nupp/runtime/core/stringlibrary.nupp"))
 end
 
 function M.generatedLibraryNamesKeepEveryCanonicalTextId()

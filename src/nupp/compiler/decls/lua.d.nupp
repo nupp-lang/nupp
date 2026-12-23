@@ -634,8 +634,9 @@ end
 -- string
 ----------------------------------------------------------------------------
 
---- String manipulation and pattern matching. Every function here is also reachable as a
---- method on a string value, so `s:upper()` means `string.upper(s)`.
+--- String manipulation, plain-text search and pattern matching. Every function here is
+--- also reachable as a method on a string value, so `s:upper()` means
+--- `string.upper(s)`. Offsets are 1-based byte offsets.
 local string: {
     --- Returns the numeric codes of the characters of `s` from `i` to `j`.
     ---
@@ -650,6 +651,53 @@ local string: {
     --- @param ... the character codes, each 0 through 255
     --- @return the assembled string
     char: @nosuspend function(...: number): string,
+
+    --- Returns an iterator over the scalars of `s` from byte offset `init`: each step
+    --- yields the scalar's byte offset and its value. A byte that does not begin a
+    --- valid UTF-8 sequence there is yielded alone, as its value negated (`-0xFF`
+    --- for byte 0xFF), so no invalid byte is skipped or mistaken for a scalar.
+    ---
+    --- @param s the string to decode
+    --- @param init the byte offset to start at, 1 by default; negative counts from
+    --- the end
+    --- @return an iterator yielding an offset and a scalar, and nothing past the end
+    codes: @nosuspend function(s: string, init: integer?): function(): ((integer, integer) | (nil)),
+
+    --- Counts the non-overlapping occurrences of `x` in `s`, read left to right.
+    ---
+    --- @param s the string to search
+    --- @param x the text to count, which may not be empty
+    --- @return how many times `x` occurs
+    count: @nosuspend function(s: string, x: string): integer,
+
+    --- Removes `prefix` from the start of `s` when `s` starts with it.
+    ---
+    --- @param s the string to cut
+    --- @param prefix the text to remove
+    --- @return the rest of `s`, or `s` itself when it does not start with `prefix`
+    --- @return whether `prefix` was there
+    cutprefix: @nosuspend function(s: string, prefix: string): (string, boolean),
+
+    --- Removes `suffix` from the end of `s` when `s` ends with it.
+    ---
+    --- @param s the string to cut
+    --- @param suffix the text to remove
+    --- @return the rest of `s`, or `s` itself when it does not end with `suffix`
+    --- @return whether `suffix` was there
+    cutsuffix: @nosuspend function(s: string, suffix: string): (string, boolean),
+
+    --- Returns whether `s` ends with `suffix`. Every string ends with "".
+    ---
+    --- @param s the string to test
+    --- @param suffix the text to look for
+    --- @return whether the last bytes of `s` are `suffix`
+    endswith: @nosuspend function(s: string, suffix: string): boolean,
+
+    --- Splits `s` around each run of Unicode white space, leaving out empty pieces.
+    ---
+    --- @param s the string to split
+    --- @return the pieces in order, none for a string that is all white space
+    fields: @nosuspend function(s: string): {string},
 
     --- Finds the first match of pattern `pat` in `s`, at or after `init`. Any captures
     --- the pattern has follow the two returned indices.
@@ -666,6 +714,13 @@ local string: {
         init: number?,
         plain: Plain?
     ): unpackof __NuppFindResults(Pattern, Plain),
+
+    --- Builds a string from Unicode scalar values, each encoded as UTF-8.
+    ---
+    --- @param code the first scalar, 0 through 0x10FFFF but not a surrogate
+    --- @param ... the scalars after it
+    --- @return the encoded string
+    fromcodes: @nosuspend function(code: integer, ...: integer): string,
 
     --- Formats the arguments into `fmt` using LuaJIT's bounded-width `printf` subset,
     --- plus `%q` quoting, `%p` object identity, and hexadecimal floats with `%a`/`%A`.
@@ -707,11 +762,34 @@ local string: {
         n: number?
     ): unpackof __NuppGsubResults(Pattern),
 
+    --- Returns whether `x` occurs anywhere in `s`, as plain text.
+    ---
+    --- @param s the string to search
+    --- @param x the text to look for; "" is in every string
+    --- @return whether `s` contains `x`
+    has: @nosuspend function(s: string, x: string): boolean,
+
+    --- Finds the first occurrence of `x` in `s` as plain text, starting at or after
+    --- byte offset `init`.
+    ---
+    --- @param s the string to search
+    --- @param x the text to look for; "" is found at `init` itself
+    --- @param init where to start, 1 by default; negative counts from the end
+    --- @return the byte offset where `x` starts, or nil when it does not occur
+    index: @nosuspend function(s: string, x: string, init: integer?): integer?,
+
     --- Returns the length of `s` in bytes.
     ---
     --- @param s the string to measure
     --- @return the byte count
     len: @nosuspend function(s: string): integer,
+
+    --- Returns an iterator over the lines of `s`. Lines end at each `\n`, a `\r`
+    --- before it is dropped, and a final `\n` does not start another, empty line.
+    ---
+    --- @param s the string to read
+    --- @return an iterator yielding one line at a time, and nothing after the last
+    lines: @nosuspend function(s: string): function(): string?,
 
     --- Returns `s` with every ASCII letter folded to lower case.
     ---
@@ -732,6 +810,17 @@ local string: {
         init: number?
     ): unpackof __NuppMatchResults(Pattern),
 
+    --- Replaces occurrences of `old` in `s` with `replacement`, as plain text, from
+    --- left to right and without overlap.
+    ---
+    --- @param s the subject string
+    --- @param old the text to replace, which may not be empty
+    --- @param replacement what to put in its place
+    --- @param n how many occurrences to replace at most, all of them by default
+    --- @return the string with the replacements made
+    --- @return how many occurrences were replaced
+    replace: @nosuspend function(s: string, old: string, replacement: string, n: integer?): (string, integer),
+
     --- Returns `n` copies of `s`, with `sep` between consecutive copies.
     ---
     --- @param s the string to repeat
@@ -746,6 +835,33 @@ local string: {
     --- @return the reversed string
     reverse: @nosuspend function(s: string): string,
 
+    --- Finds the last occurrence of `x` in `s` as plain text that starts at or before
+    --- byte offset `init`.
+    ---
+    --- @param s the string to search
+    --- @param x the text to look for
+    --- @param init the last start to consider, past the end by default; negative
+    --- counts from the end
+    --- @return the byte offset where `x` starts, or nil when it does not occur
+    rindex: @nosuspend function(s: string, x: string, init: integer?): integer?,
+
+    --- Splits `s` around each occurrence of `sep`. Adjacent separators leave an
+    --- empty piece between them, so "a,,b" has three pieces, and "" has one.
+    ---
+    --- @param s the string to split
+    --- @param sep the separator, which may not be empty
+    --- @param n how many pieces to make at most, the last holding the rest; every
+    --- piece by default
+    --- @return the pieces in order
+    split: @nosuspend function(s: string, sep: string, n: integer?): {string},
+
+    --- Returns whether `s` starts with `prefix`. Every string starts with "".
+    ---
+    --- @param s the string to test
+    --- @param prefix the text to look for
+    --- @return whether the first bytes of `s` are `prefix`
+    startswith: @nosuspend function(s: string, prefix: string): boolean,
+
     --- Returns the substring of `s` running from `i` through `j`.
     ---
     --- @param s the string to slice
@@ -753,6 +869,28 @@ local string: {
     --- @param j the last index, -1 by default
     --- @return the selected substring
     sub: @nosuspend function(s: string, i: number, j: number?): string,
+
+    --- Removes leading and trailing Unicode white space from `s`, or, given `chars`,
+    --- the scalars it holds.
+    ---
+    --- @param s the string to trim
+    --- @param chars the scalars to remove, any order; Unicode white space by default
+    --- @return what is left
+    trim: @nosuspend function(s: string, chars: string?): string,
+
+    --- Removes trailing Unicode white space from `s`, or the scalars `chars` holds.
+    ---
+    --- @param s the string to trim
+    --- @param chars the scalars to remove; Unicode white space by default
+    --- @return what is left
+    trimend: @nosuspend function(s: string, chars: string?): string,
+
+    --- Removes leading Unicode white space from `s`, or the scalars `chars` holds.
+    ---
+    --- @param s the string to trim
+    --- @param chars the scalars to remove; Unicode white space by default
+    --- @return what is left
+    trimstart: @nosuspend function(s: string, chars: string?): string,
 
     --- Returns `s` with every ASCII letter folded to upper case.
     ---

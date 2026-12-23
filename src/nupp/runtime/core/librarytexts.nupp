@@ -172,6 +172,23 @@ export const TEXT_UPVALUE: uint64 = 157ULL
 export const TEXT_ITERATOR: uint64 = 158ULL
 export const TEXT_BOOLEAN: uint64 = 159ULL
 export const TEXT_NIL: uint64 = 160ULL
+export const NAME_INDEX: uint64 = 166ULL
+export const NAME_RINDEX: uint64 = 167ULL
+export const NAME_HAS: uint64 = 168ULL
+export const NAME_STARTSWITH: uint64 = 169ULL
+export const NAME_ENDSWITH: uint64 = 170ULL
+export const NAME_CUTPREFIX: uint64 = 171ULL
+export const NAME_CUTSUFFIX: uint64 = 172ULL
+export const NAME_REPLACE: uint64 = 173ULL
+export const NAME_SPLIT: uint64 = 174ULL
+export const NAME_FIELDS: uint64 = 175ULL
+export const NAME_TRIM: uint64 = 176ULL
+export const NAME_TRIMSTART: uint64 = 177ULL
+export const NAME_TRIMEND: uint64 = 178ULL
+export const NAME_FROMCODES: uint64 = 179ULL
+export const TEXT_EMPTY_SEPARATOR: uint64 = 180ULL
+export const TEXT_EMPTY_SEARCH: uint64 = 181ULL
+export const TEXT_SCALAR_RANGE: uint64 = 182ULL
 
 -- Appends text `id` to `b`: nonzero when the builder refused it.
 export function append(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): uint64
@@ -785,6 +802,63 @@ export function append(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): 
     elseif id == 160ULL then
         -- "nil"
         return strings.appendWord(h, b, 0x6c696eULL, 3ULL)
+    elseif id == 166ULL then
+        -- "index"
+        return strings.appendWord(h, b, 0x7865646e69ULL, 5ULL)
+    elseif id == 167ULL then
+        -- "rindex"
+        return strings.appendWord(h, b, 0x7865646e6972ULL, 6ULL)
+    elseif id == 168ULL then
+        -- "has"
+        return strings.appendWord(h, b, 0x736168ULL, 3ULL)
+    elseif id == 169ULL then
+        -- "startswith"
+        return strings.appendWord(h, b, 0x6977737472617473ULL, 8ULL) | strings.appendWord(h, b, 0x6874ULL, 2ULL)
+    elseif id == 170ULL then
+        -- "endswith"
+        return strings.appendWord(h, b, 0x6874697773646e65ULL, 8ULL)
+    elseif id == 171ULL then
+        -- "cutprefix"
+        return strings.appendWord(h, b, 0x6966657270747563ULL, 8ULL) | strings.appendWord(h, b, 0x78ULL, 1ULL)
+    elseif id == 172ULL then
+        -- "cutsuffix"
+        return strings.appendWord(h, b, 0x6966667573747563ULL, 8ULL) | strings.appendWord(h, b, 0x78ULL, 1ULL)
+    elseif id == 173ULL then
+        -- "replace"
+        return strings.appendWord(h, b, 0x6563616c706572ULL, 7ULL)
+    elseif id == 174ULL then
+        -- "split"
+        return strings.appendWord(h, b, 0x74696c7073ULL, 5ULL)
+    elseif id == 175ULL then
+        -- "fields"
+        return strings.appendWord(h, b, 0x73646c656966ULL, 6ULL)
+    elseif id == 176ULL then
+        -- "trim"
+        return strings.appendWord(h, b, 0x6d697274ULL, 4ULL)
+    elseif id == 177ULL then
+        -- "trimstart"
+        return strings.appendWord(h, b, 0x726174736d697274ULL, 8ULL) | strings.appendWord(h, b, 0x74ULL, 1ULL)
+    elseif id == 178ULL then
+        -- "trimend"
+        return strings.appendWord(h, b, 0x646e656d697274ULL, 7ULL)
+    elseif id == 179ULL then
+        -- "fromcodes"
+        return strings.appendWord(h, b, 0x65646f636d6f7266ULL, 8ULL) | strings.appendWord(h, b, 0x73ULL, 1ULL)
+    elseif id == 180ULL then
+        -- "empty separator"
+        return strings.appendWord(h, b, 0x6573207974706d65ULL, 8ULL)
+            | strings.appendWord(h, b, 0x726f7461726170ULL, 7ULL)
+    elseif id == 181ULL then
+        -- "empty search string"
+        return strings.appendWord(h, b, 0x6573207974706d65ULL, 8ULL)
+            | strings.appendWord(h, b, 0x7274732068637261ULL, 8ULL)
+            | strings.appendWord(h, b, 0x676e69ULL, 3ULL)
+    elseif id == 182ULL then
+        -- "not a Unicode scalar value"
+        return strings.appendWord(h, b, 0x6e55206120746f6eULL, 8ULL)
+            | strings.appendWord(h, b, 0x63732065646f6369ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6c61762072616c61ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6575ULL, 2ULL)
     end
 
     return 0ULL
@@ -1344,6 +1418,59 @@ export function matches(s: uint64, id: uint64): boolean
         return strings.length(s) == 7ULL and matchWord(s, 0ULL, 0x6e61656c6f6f62ULL, 7ULL)
     elseif id == 160ULL then
         return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x6c696eULL, 3ULL)
+    elseif id == 166ULL then
+        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x7865646e69ULL, 5ULL)
+    elseif id == 167ULL then
+        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x7865646e6972ULL, 6ULL)
+    elseif id == 168ULL then
+        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x736168ULL, 3ULL)
+    elseif id == 169ULL then
+        return strings.length(s) == 10ULL
+            and matchWord(s, 0ULL, 0x6977737472617473ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x6874ULL, 2ULL)
+    elseif id == 170ULL then
+        return strings.length(s) == 8ULL and matchWord(s, 0ULL, 0x6874697773646e65ULL, 8ULL)
+    elseif id == 171ULL then
+        return strings.length(s) == 9ULL
+            and matchWord(s, 0ULL, 0x6966657270747563ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x78ULL, 1ULL)
+    elseif id == 172ULL then
+        return strings.length(s) == 9ULL
+            and matchWord(s, 0ULL, 0x6966667573747563ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x78ULL, 1ULL)
+    elseif id == 173ULL then
+        return strings.length(s) == 7ULL and matchWord(s, 0ULL, 0x6563616c706572ULL, 7ULL)
+    elseif id == 174ULL then
+        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x74696c7073ULL, 5ULL)
+    elseif id == 175ULL then
+        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x73646c656966ULL, 6ULL)
+    elseif id == 176ULL then
+        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x6d697274ULL, 4ULL)
+    elseif id == 177ULL then
+        return strings.length(s) == 9ULL
+            and matchWord(s, 0ULL, 0x726174736d697274ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x74ULL, 1ULL)
+    elseif id == 178ULL then
+        return strings.length(s) == 7ULL and matchWord(s, 0ULL, 0x646e656d697274ULL, 7ULL)
+    elseif id == 179ULL then
+        return strings.length(s) == 9ULL
+            and matchWord(s, 0ULL, 0x65646f636d6f7266ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x73ULL, 1ULL)
+    elseif id == 180ULL then
+        return strings.length(s) == 15ULL
+            and matchWord(s, 0ULL, 0x6573207974706d65ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x726f7461726170ULL, 7ULL)
+    elseif id == 181ULL then
+        return strings.length(s) == 19ULL
+            and matchWord(s, 0ULL, 0x6573207974706d65ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x7274732068637261ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x676e69ULL, 3ULL)
+    elseif id == 182ULL then
+        return strings.length(s) == 26ULL
+            and matchWord(s, 0ULL, 0x6e55206120746f6eULL, 8ULL)
+            and matchWord(s, 8ULL, 0x63732065646f6369ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x6c61762072616c61ULL, 8ULL)
+            and matchWord(s, 24ULL, 0x6575ULL, 2ULL)
     end
 
     return false

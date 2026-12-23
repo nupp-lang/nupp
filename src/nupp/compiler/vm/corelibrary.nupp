@@ -718,6 +718,43 @@ local subjectrows: {Subject} = {
         }
     },
     {
+        -- The literal string helpers: plain-text search, cuts, replacement,
+        -- splitting, trimming and counting, and scalars to UTF-8. The `_ALL`
+        -- forms answer every result as a pack. A file of their own:
+        -- librarycalls' top level is full.
+        name = "stringhelpers",
+        range = true,
+        output = "stringlibrary",
+        calls = {
+            {name = "STRING_INDEX", id = 259, text = "NAME_INDEX", call = "string.index", min = 2, max = 3},
+            {name = "STRING_RINDEX", id = 260, text = "NAME_RINDEX", call = "string.rindex", min = 2, max = 3},
+            {name = "STRING_HAS", id = 261, text = "NAME_HAS", call = "string.has", min = 2, max = 2},
+            {
+                name = "STRING_STARTSWITH",
+                id = 262,
+                text = "NAME_STARTSWITH",
+                call = "string.startswith",
+                min = 2,
+                max = 2
+            },
+            {name = "STRING_ENDSWITH", id = 263, text = "NAME_ENDSWITH", call = "string.endswith", min = 2, max = 2},
+            {name = "STRING_CUTPREFIX", id = 264, text = "NAME_CUTPREFIX", call = "string.cutprefix", min = 2, max = 2},
+            {name = "STRING_CUTPREFIX_ALL", id = 265, text = "NAME_CUTPREFIX", packs = "string.cutprefix"},
+            {name = "STRING_CUTSUFFIX", id = 266, text = "NAME_CUTSUFFIX", call = "string.cutsuffix", min = 2, max = 2},
+            {name = "STRING_CUTSUFFIX_ALL", id = 267, text = "NAME_CUTSUFFIX", packs = "string.cutsuffix"},
+            {name = "STRING_REPLACE", id = 268, text = "NAME_REPLACE", call = "string.replace", min = 3, max = 4},
+            {name = "STRING_REPLACE_ALL", id = 269, text = "NAME_REPLACE", packs = "string.replace"},
+            {name = "STRING_SPLIT", id = 270, text = "NAME_SPLIT", call = "string.split", min = 2, max = 3},
+            {name = "STRING_FIELDS", id = 271, text = "NAME_FIELDS", call = "string.fields", min = 1, max = 1},
+            {name = "STRING_TRIM", id = 272, text = "NAME_TRIM", call = "string.trim", min = 1, max = 2},
+            {name = "STRING_TRIMSTART", id = 273, text = "NAME_TRIMSTART", call = "string.trimstart", min = 1, max = 2},
+            {name = "STRING_TRIMEND", id = 274, text = "NAME_TRIMEND", call = "string.trimend", min = 1, max = 2},
+            {name = "STRING_COUNT", id = 275, text = "TEXT_COUNT", call = "string.count", min = 2, max = 2},
+            -- One scalar; several are joined as string.char's bytes are.
+            {name = "STRING_FROMCODES", id = 276, text = "NAME_FROMCODES", call = "string.fromcodes", min = 1, max = 1}
+        }
+    },
+    {
         -- The host's services: os.getenv, os.monotonic(), the program's
         -- arguments (hostcalls.arguments, which `arg` holds), and the file
         -- calls (filecalls): the operation first, then its arguments.

@@ -1505,6 +1505,7 @@ local GENERATED = {
     {require("nupp.core.loadlibrarygen"), "loadlibrary", "nupp.core.loadlibrarygen"},
     {require("nupp.core.debuglibrarygen"), "debuglibrary", "nupp.core.debuglibrarygen"},
     {require("nupp.core.stringfillsgen"), "stringfills", "nupp.core.stringfillsgen"},
+    {require("nupp.core.stringlibrarygen"), "stringlibrary", "nupp.core.stringlibrarygen"},
     {require("nupp.core.chunkopcodesgen"), "chunkopcodes", "nupp.core.chunkopcodesgen"},
     {require("nupp.core.scalarkindsgen"), "scalarkinds", "nupp.core.scalarkindsgen"},
     {require("nupp.core.librarylayoutsgen"), "librarylayouts", "nupp.core.librarylayoutsgen"},
