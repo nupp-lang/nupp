@@ -45,6 +45,19 @@ either scoped as `(?i:...)` or for the rest of the group as `(?i)`.
 Backreferences, look-around and possessive or atomic forms are refused, as
 are unknown escapes, flags and properties: `compile` raises an error naming
 the bytes of the pattern at fault.
+
+## Performance
+
+Nothing backtracks without bound, so a search takes time proportional at
+worst to the pattern's size times the subject's. A pattern that is only a
+few strings is searched for them directly. Otherwise the strings every match
+must start with, when the pattern has them, let a search skip to where they
+occur, a lazy DFA finds each match's span, and only a pattern with groups
+then walks that span again for their captures. The DFA hands a search to a
+slower simulation where it cannot decide, such as a Unicode `\b` beside a
+non-ASCII scalar; ASCII-only `(?-u:\b)` avoids that. The DFA's states are
+built as searches reach them and kept with the compiled pattern, which is
+another reason to compile once and reuse it.
 ]]
 module regex
 
@@ -59,7 +72,6 @@ const prefilter = require("regex.internal.prefilter")
 const text = require("regex.internal.text")
 const work = require("regex.internal.work")
 const {type Program} = require("regex.internal.program")
-const {type Ast} = require("regex.internal.syntax")
 const {type Scratch} = require("regex.internal.pikevm")
 const {type Prefilter} = require("regex.internal.prefilter")
 const {type Dfa} = require("regex.internal.dfa")
@@ -287,7 +299,6 @@ export record Regex
     @readonly names: {[string]: integer}
 
     @private _program: Program
-    @private _ast: Ast
     @private _scratch: Scratch
 
     --- Where a match could start, when that can be found faster than by
@@ -604,7 +615,6 @@ export function trycompile(source: string, options: Options?): (Regex?, Error?)
         groups = ast.groups - 1,
         names = names,
         _program = program,
-        _ast = ast,
         _scratch = pikevm.scratch(),
         _prefilter = prefilter.build(program),
         _exact = strings ~= nil and prefilter.strings(strings) or nil,
