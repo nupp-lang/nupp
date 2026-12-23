@@ -768,6 +768,16 @@ export function compose(
             and (c.depth as integer) < depthLimit
             and opts.callee(c.address, c.code, i)
             or nil
+        -- A function is not continued into from itself: each turn of a
+        -- recursion would carry the last one's values, and the frame they
+        -- spill to outgrows what the handlers leave.
+        local within: any = c
+        while callee ~= nil and within ~= nil do
+            if within.address == callee.address then
+                callee = nil
+            end
+            within = within.parent
+        end
         local count: integer = callee ~= nil and callee.count as integer or 0
         if callee ~= nil and count <= budget and graphs[string.byte(callee.code as string, 1)] ~= nil then
             budget = budget - count

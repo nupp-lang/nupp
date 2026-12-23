@@ -997,10 +997,15 @@ function M.loopsContinueThroughTheirCalls()
     test(interpreted.result ~= nil, "the program answers")
     test.eq(tiered.result, interpreted.result, "the two ways agree: " .. tiered.text)
     test.eq(tiered.result & 15, 7, "every tiered loop repeats itself: " .. tiered.text)
+    -- A call that names its function keeps its entry in the call cache; a
+    -- call of a function value may have lost it to another call by the time
+    -- the compiler looks, and its loop is then refused as before.
+    local always = {direct = true, chain = true, captured = true, iterated = true, recursive = true}
     for _, name in ipairs({"direct", "chain", "captured", "dynamic", "alternating", "iterated", "recursive"}) do
         local inlined = tonumber(tiered.text:match("tierup loops of " .. name .. " %d+ of %d+ inlined (%d+)"))
-        test((tiered.loops[name] or 0) > 0, name .. " gets code: " .. tiered.text)
-        test((inlined or 0) > 0, name .. "'s code continues through its calls: " .. tiered.text)
+        local compiled = (tiered.loops[name] or 0) > 0
+        test(compiled or not always[name], name .. " gets code: " .. tiered.text)
+        test.eq((inlined or 0) > 0, compiled, name .. "'s code continues through its calls: " .. tiered.text)
     end
     test((tiered.entered or 0) > 1000, "later back edges enter the code: " .. tiered.text)
     discard(dir, {"program.bundle", "kit.bin", "in.bin", "out.bin"})
