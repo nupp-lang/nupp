@@ -12,6 +12,7 @@ reported beside it.
 module gates.rules
 
 local bootstrap = require("gates.bootstrap")
+local fallbackReport = require("gates.fallbacks")
 local histogram = require("gates.histogram")
 local steady = require("gates.steady")
 
@@ -362,13 +363,36 @@ local function exact(name: string, value: number, bar: number): Measure
     return Measure(name = name, point = value, low = value, upper = value, bar = bar, passed = atOrBelow(value, bar))
 end
 
+--- Every fixture's fallback report, read against its profile. A fixture
+--- without a report leaves the gate unavailable, since no compiler emits one
+--- yet.
 local function fallbacks(gate: Gate, result: any): Verdict
-    local hot = result.hotFallbacks
-    if type(hot) ~= "table" then
-        return verdict(gate, "unavailable", "the fallback report lists no hot paths", {}, {})
+    local fixtures = result.fixtures
+    if type(fixtures) ~= "table" or #fixtures == 0 then
+        return verdict(gate, "unavailable", "no compiler emitted a fallback report", {}, {})
+    end
+    local found: {fallbackReport.Fallback} = {}
+    for _, fixture in ipairs(fixtures) do
+        local name: string = fixture.name
+        if type(fixture.report) ~= "table" or type(fixture.profile) ~= "table" then
+            return verdict(gate, "unavailable", name .. " has no fallback report and profile", {}, {})
+        end
+        for _, fallback in ipairs(fallbackReport.hot(name, fixture.report, fixture.profile)) do
+            found[#found + 1] = fallback
+        end
+    end
+    local measures = {exact("hot-path fallbacks", #found, 0.0)}
+    if #found == 0 then
+        return verdict(gate, "passed", "", measures, {})
+    end
+    local sites: {string} = {}
+    for _, fallback in ipairs(found) do
+        sites[
+            #sites + 1
+        ] = fallback.fixture .. " " .. fallback.func .. " at " .. fallback.site .. ": " .. fallback.reason
     end
 
-    return decided(gate, {exact("hot-path fallbacks", #hot, 0.0)}, {})
+    return verdict(gate, "failed", table.concat(sites, "; "), measures, {})
 end
 
 local function rebuild(gate: Gate, result: any, budgets: any): Verdict

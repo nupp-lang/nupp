@@ -1,0 +1,28 @@
+#!/bin/sh
+# Gathers the idiomatic fixtures' fallback reports and profiles into one result.
+#
+#   bench/gates/fixtures/fallbacks/run RESULT
+#
+# Each fixture leaves FIXTURE.report.json, the compiler's fallback report, and
+# FIXTURE.profile.json, its samples per function, in OUT/fallbacks beside
+# OUT/results. A fixture that left neither is skipped, so before any compiler
+# emits the report the result lists no fixture and the gate is unavailable.
+set -eu
+result=$1
+dir=$(dirname "$result")/../fallbacks
+separator=
+{
+    printf '{"fixtures": ['
+    for fixture in awfy benchmarks-game frame server; do
+        report="$dir/$fixture.report.json"
+        profile="$dir/$fixture.profile.json"
+        if [ -f "$report" ] || [ -f "$profile" ]; then
+            printf '%s\n{"name": "%s"' "$separator" "$fixture"
+            [ -f "$report" ] && printf ', "report": %s' "$(cat "$report")"
+            [ -f "$profile" ] && printf ', "profile": %s' "$(cat "$profile")"
+            printf '}'
+            separator=,
+        fi
+    done
+    printf ']}\n'
+} > "$result"

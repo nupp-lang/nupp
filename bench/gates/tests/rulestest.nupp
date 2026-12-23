@@ -103,10 +103,43 @@ function suite.tailLatencyHoldsEachGatedPercentile(): nil
     expect(status("tail-latency", {frame = latencyFixture(1000, 1000), server = {}}, nil), "unavailable", "empty")
 end
 
+--- A recorded report: one fallback in a function with half the samples and
+--- one in a function with a tenth of a percent of them.
+local function recorded(hotReason: string?): any
+    local fallbacks = {{["function"] = "cold.setup", site = "world.nupp:12", reason = "stored into a global"}}
+    if hotReason ~= nil then
+        fallbacks[2] = {["function"] = "frame.update", site = "frame.nupp:40", reason = hotReason}
+    end
+
+    return {
+        fixtures = {
+            {
+                name = "frame",
+                report = {fallbacks = fallbacks},
+                profile = {samples = {["frame.update"] = 500, ["cold.setup"] = 1, other = 499}},
+            },
+        },
+    }
+end
+
 function suite.noHotPathMayFallBackToTheCollector(): nil
-    expect(status("collector-fallbacks", {fallbacks = {hotFallbacks = {}}}, nil), "passed", "at")
-    expect(status("collector-fallbacks", {fallbacks = {hotFallbacks = {"frame.update"}}}, nil), "failed", "over")
-    expect(status("collector-fallbacks", {fallbacks = {}}, nil), "unavailable", "no report")
+    expect(status("collector-fallbacks", {fallbacks = recorded(nil)}, nil), "passed", "a cold fallback")
+
+    local verdict = rules.evaluate(
+        rules.find("collector-fallbacks") as rules.Gate,
+        {fallbacks = recorded("captured by a suspended closure")},
+        nil
+    )
+    expect(verdict.status, "failed", "a hot fallback")
+    expect(verdict.reason, "frame frame.update at frame.nupp:40: captured by a suspended closure", "reason")
+    test(verdict.measures[1].point == 1, "one hot fallback")
+
+    expect(status("collector-fallbacks", {fallbacks = {fixtures = {}}}, nil), "unavailable", "no compiler report")
+    expect(
+        status("collector-fallbacks", {fallbacks = {fixtures = {{name = "frame"}}}}, nil),
+        "unavailable",
+        "no report"
+    )
 end
 
 function suite.rebuildsHoldToTheOwnersBudgets(): nil

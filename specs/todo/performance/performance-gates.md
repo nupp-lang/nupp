@@ -67,7 +67,7 @@ sides, since every gate compares ratios.
 | --- | --- |
 | `awfy`, `benchmarks-game` | `benchmarks[]` of `name` and `runs`, where `runs.IMPLEMENTATION` lists one series of iteration times per process, for `nupp` and each reference that ran |
 | `frame`, `server` | `configurations[]` of `name`, `gated` (false for a configuration reported but not gated) and `runs.nupp` and `runs.rust`, each a list of runs of `[value, count]` histogram rows |
-| `fallbacks` | `hotFallbacks[]`, one entry per collector fallback on a hot path |
+| `fallbacks` | `fixtures[]` of `name`, `report` and `profile`, as [Collector fallbacks](#collector-fallbacks) describes |
 | `compile` | `measures[]` of `name` and `seconds`, checked against the budget of the same name in `bench/gates/budgets.json` |
 
 ### Toolchains
@@ -174,6 +174,12 @@ Benchmarks Game subset, the frame and server fixtures) and counts the
 allocations it lists on a hot path, which is any function the fixture's
 profile places above 1% of samples. Until a compiler emits the report,
 the gate is unavailable.
+
+The report is JSON with `fallbacks[]` of `function`, `site` (`FILE:LINE`)
+and `reason`, and the profile is `samples`, a count per function under the
+same names. Each idiomatic fixture leaves `FIXTURE.report.json` and
+`FIXTURE.profile.json` in `OUT/fallbacks/`, and
+`bench/gates/fixtures/fallbacks/run` gathers them into the gate's result.
 
 ### Statistics
 
@@ -287,7 +293,7 @@ graph TD
     - A run measures the Rust server's saturation throughput, then reports p50, p99, p999 and max at 50% and 80% of it for both servers from coordinated-omission-corrected histograms.
   - [ ] `gates-compile-fixtures` Add compile-time fixtures
     - `bench/gates/run --gate rebuild` reports the cold self-build, body-edit and layout-edit self-builds and peak RSS from `bench/compiler-reuse`, plus time to first diagnostic and time to a runnable dev binary after a private body edit.
-  - [ ] `gates-fallback-reader` Read the collector fallback report
+  - [x] `gates-fallback-reader` Read the collector fallback report
     - The `collector-fallbacks` gate counts fallbacks on hot paths from a recorded report in an in-process test, and reports unavailable when no compiler emits the report.
 - [ ] `gates-baselines` Record the baselines (**PHASE**)
   - [ ] `gates-baseline-runs` Run every gate on today's compiler
