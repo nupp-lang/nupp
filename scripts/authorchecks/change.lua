@@ -149,6 +149,26 @@ end
 
 M.readFile = readFile
 
+-- During the native transition, either protected trunk can be the base of
+-- a checkout. Pick the comparison that includes the fewest new commits.
+function M.closestTrunk(head)
+    local quotedHead = quote(head or "HEAD")
+    local base, distance = "origin/main", math.huge
+    for _, branch in ipairs({"origin/main", "origin/core-dev"}) do
+        local mergeBase = command("git merge-base " .. quote(branch) .. " " .. quotedHead .. " 2>/dev/null")
+            :match("%x+")
+        if mergeBase then
+            local commits = command("git rev-list --count " .. mergeBase .. ".." .. quotedHead .. " 2>/dev/null")
+            local count = tonumber(commits)
+            if count and count < distance then
+                base, distance = mergeBase, count
+            end
+        end
+    end
+
+    return base
+end
+
 local function atCommit(commit)
     return function(path)
         local text, ok = command("git show " .. quote(commit .. ":" .. path) .. " 2>/dev/null")

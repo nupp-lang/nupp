@@ -10,7 +10,7 @@ local function assertSame(left: const{number}, right: const{number}): nil
 end
 
 function M.reproducesTheTecsSequenceAndState(): nil
-    local generator = random.Xoshiro128(12345)
+    local generator = random.Random(12345)
     local expected: {
         number
     } = {
@@ -26,11 +26,18 @@ function M.reproducesTheTecsSequenceAndState(): nil
     for index = 1, #expected do
         assert(generator:next() == expected[index], "draw differs at " .. tostring(index))
     end
-    assertSame(generator:state(), {522211826, 1785743282, 676026232, -1112538433})
+    local checkpoint: string = generator:state()
+    assert(checkpoint == "NR1:1f2051f26a7047b2284b5778bdb002bf")
+    local legacy = {522211826, 1785743282, 676026232, -1112538433}
+    local restored = math.Random()
+    restored:setstate(legacy)
+    legacy[1] = 0
+    assert(restored:state() == checkpoint)
+    assert(restored:next() == generator:next())
 end
 
 function M.reproducesTheTecsIntegerSequence(): nil
-    local generator = random.Xoshiro128(12345)
+    local generator = random.Random(12345)
     local expected = {26, 5, 88, 89, 98, 19, 32, 95, 87, 90, 75, 51}
     for index = 1, #expected do
         assert(generator:integer(1, 100) == expected[index], "integer differs at " .. tostring(index))
@@ -38,7 +45,7 @@ function M.reproducesTheTecsIntegerSequence(): nil
 end
 
 function M.restoresStateAndReseedsInPlace(): nil
-    local generator = random.Xoshiro128(9)
+    local generator = random.Random(9)
     for _ = 1, 12 do
         generator:next()
     end
@@ -48,30 +55,80 @@ function M.restoresStateAndReseedsInPlace(): nil
     assertSame({generator:next(), generator:next(), generator:next()}, expected)
 
     generator:reseed(9)
-    local fresh = random.Xoshiro128(9)
+    local fresh = random.Random(9)
     assert(generator:next() == fresh:next())
 end
 
-function M.readsSeedsAndStateAsSigned32BitWords(): nil
-    local positive = random.Xoshiro128(2147483648)
-    local negative = random.Xoshiro128(-2147483648)
+function M.wrapsSeedsTo32Bits(): nil
+    local positive = random.Random(2147483648)
+    local negative = random.Random(-2147483648)
     for _ = 1, 20 do
         assert(positive:next() == negative:next())
     end
+end
 
-    local generator = random.Xoshiro128(1)
-    local zeroOk, zeroReason = pcall(function(): nil
-        generator:setstate({0, 0, 0, 0})
-    end)
-    assert(not zeroOk and tostring(zeroReason):find("nupp: ", 1, true), "a refusal carries the library prefix")
-    local shortOk, shortReason = pcall(function(): nil
-        generator:setstate({1, 2, 3})
-    end)
-    assert(not shortOk and tostring(shortReason):find("nupp: ", 1, true), "a refusal carries the library prefix")
+function M.replaysAcrossIndependentGenerators(): nil
+    local new = math.Random
+    local first, second = new(), math.Random()
+    assert(first:next() == second:next())
+    first:reseed(42)
+    local checkpoint = first:state()
+    local roll = first:integer(6)
+    local fraction = first:range(-2, 2)
+    local values = first:shuffle({1, 2, 3, 4, 5})
+    second:setstate(checkpoint)
+    assert(second:integer(6) == roll and second:range(-2, 2) == fraction)
+    assertSame(second:shuffle({1, 2, 3, 4, 5}), values)
+    assert(first:next() == second:next())
+end
+
+function M.rejectsInvalidCheckpointsBeforeChangingTheSequence(): nil
+    local generator, control = math.Random(1), math.Random(1)
+    local saved = generator:state()
+    local invalid: {
+        any
+    } = {
+        "",
+        saved:sub(1, -2),
+        saved .. "f",
+        "NR2:" .. saved:sub(5),
+        "NR1:" .. string.rep("0", 32),
+        saved:sub(1, -2) .. "g",
+        false,
+        {0, 0, 0, 0},
+        {1, 2, 3},
+        {1, 2, 3, 4, 5},
+        {1, 2, 3, 4, extra = true},
+        {1, 2, 3, "4"},
+        {1, 2, 3, 0.5},
+        {1, 2, 3, 2147483648},
+        {1, 2, 3, -2147483649},
+    }
+    for _, value in ipairs(invalid) do
+        local ok, reason = pcall(function(): nil
+            generator:setstate(value)
+        end)
+        assert(not ok and tostring(reason):find("nupp: math.Random:setstate", 1, true), tostring(value))
+        assert(generator:state() == control:state())
+        assert(generator:next() == control:next())
+    end
+end
+
+function M.roundedRangesExcludeTheSecondBound(): nil
+    local generator = math.Random(12345)
+    for _ = 1, 12 do
+        assert(generator:range(1, 1.0000000000000002) == 1)
+        assert(generator:range(1.0000000000000002, 1) == 1.0000000000000002)
+        -- The included integer can round away from its adjacent bound.
+        assert(generator:range(9007199254740993, 9007199254740994) == 9007199254740993)
+        assert(generator:range(-9007199254740993, -9007199254740994) == -9007199254740993)
+        local value = generator:range(-1.7e308, 1.7e308)
+        assert(value >= -1.7e308 and value < 1.7e308)
+    end
 end
 
 function M.drawsRangesAndDeterministicPermutations(): nil
-    local generator = random.Xoshiro128(11)
+    local generator = random.Random(11)
     local seen: {[integer]: boolean} = {}
     for _ = 1, 2000 do
         local value = generator:integer(-3, 3)
@@ -94,9 +151,9 @@ function M.drawsRangesAndDeterministicPermutations(): nil
 
     local first = {1, 2, 3, 4, 5, 6, 7, 8}
     local second = {1, 2, 3, 4, 5, 6, 7, 8}
-    local shuffler = random.Xoshiro128(99)
+    local shuffler = random.Random(99)
     local returned = shuffler:shuffle(first)
-    local again = random.Xoshiro128(99)
+    local again = random.Random(99)
     again:shuffle(second)
     assert(returned == first)
     assertSame(first, second)
@@ -105,7 +162,7 @@ end
 -- One draw carries 32 bits, so scaling it over more than 2^32 values reached at
 -- most 2^32 of them, evenly spaced: over [1, 2^53] every draw was odd.
 function M.drawsOverWideRangesReachEveryResidue(): nil
-    local generator = random.Xoshiro128(42)
+    local generator = random.Random(42)
     local even = 0
     local offGrid = 0
     for _ = 1, 2000 do
@@ -133,7 +190,7 @@ end
 -- A bound that is not a finite integer, or a range wider than doubles count
 -- exactly, has no uniform answer.
 function M.refusesBoundsWithoutAnExactRange(): nil
-    local generator = random.Xoshiro128(7)
+    local generator = random.Random(7)
     const refused: {
         {number}
     } = {
@@ -145,6 +202,8 @@ function M.refusesBoundsWithoutAnExactRange(): nil
         {0.5, 3},
         {-9007199254740992, 9007199254740992},
         {1, 18014398509481984},
+        {0, 9007199254740992},
+        {math.mininteger, math.mininteger},
     }
     for _, bounds in ipairs(refused) do
         assert(
@@ -179,13 +238,13 @@ function M.independentGeneratorsLeaveTheHostSequenceAlone(): nil
     math.randomseed(902)
     local expected = math.random()
     math.randomseed(902)
-    local generator: math.Xoshiro128 = math.Xoshiro128(7)
+    local generator: math.Random = math.Random(7)
     for _ = 1, 10 do
         generator:next()
     end
     assert(math.random() == expected)
 end
 
-assert((random.Xoshiro128 as any).setState == nil)
+assert((random.Random as any).setState == nil)
 
 return M

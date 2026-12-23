@@ -50,6 +50,51 @@ function M.scalarValuesCrossBothCodecsWithoutChangingTheirSubtype()
     test.eq(b ~= b, true)
 end
 
+-- base-passes: existing cache frames must stay deterministic.
+function M.orderedFramesPreserveMixedKeysAndSharedBinaryStringMaps()
+    local limit = 1 << 47
+    local fields = {["a\255"] = -limit, ["a\0"] = limit - 1, a = false}
+    local root = {[true] = fields, [-limit - 1] = 0.5, [false] = fields, [limit] = true}
+    root.self = root
+    local reversed = {}
+    reversed.self = reversed
+    local copy = {a = false, ["a\0"] = limit - 1, ["a\255"] = -limit}
+    reversed[limit], reversed[false], reversed[-limit - 1], reversed[true] = true, copy, 0.5, copy
+
+    local bytes = codec.encode(root, true)
+    test.eq(codec.encode(reversed, true), bytes)
+    local restored = codec.decode(bytes)
+    test.eq(restored.self, restored)
+    test.eq(restored[true], restored[false])
+    test.eq(restored[true]["a\0"], limit - 1)
+    test.eq(restored[true]["a\255"], -limit)
+    test.eq(restored[true].a, false)
+    test.eq(restored[-limit - 1], 0.5)
+    test.eq(restored[limit], true)
+end
+
+-- base-passes: keep ordered cache frames readable across compiler builds.
+function M.repeatedFieldsKeepTheirObjectNumbersWithinEachFrame()
+    local rows = {}
+    for value = -1, 256 do
+        rows[#rows + 1] = {value = value, label = "value"}
+    end
+    local frame = codec.encode(rows, true)
+    -- Other roots assign different object numbers to the same field names.
+    local nested = codec.decode(codec.encode({"label", "value", rows}, true))
+    test.eq(codec.encode(rows, true), frame)
+    local restored = codec.decode(frame)
+    for index, row in ipairs(rows) do
+        test.eq(restored[index].value, row.value)
+        test.eq(math.type(restored[index].value), "integer")
+        test.eq(nested[3][index].label, "value")
+        test.eq(nested[3][index].value, row.value)
+    end
+    -- The NUPPSAV1 payload checksum recorded before reference reuse.
+    local a, b, c, d = string.byte(frame, 18, 21)
+    test.eq(string.format("%02x%02x%02x%02x", a, b, c, d), "3ef96c63")
+end
+
 function M.sharedEdgesCyclesAndTableKeysRetainTheirIdentity()
     local key, shared, root = {}, {17}, {}
     root.first, root.second, root.self, root[key] = shared, shared, root, key

@@ -73,6 +73,7 @@ const ENVIRONMENT = "__nupp_env"
 -- a global calls the core for directly while the environment holds them.
 const BUILTINS = "__nupp_builtins"
 const ENVIRONMENT_OPENING = "local __nupp_env, __nupp_builtins = require(\"nupp.runtime.\" .. \"luaload\").environment() "
+const STRICT_ENVIRONMENT_OPENING = "local __nupp_env, __nupp_builtins = (require(\"nupp.runtime.\" .. \"luaload\") as any).environment() "
 const OPENING = ENVIRONMENT_OPENING .. "return function(...) "
 -- A Nupp module's chunk is the module itself, its environment declared on
 -- its module line: its value is the module's, made afresh each time the
@@ -415,8 +416,8 @@ local lastCheck: {
 local compilingText: string? = nil
 
 -- What checking a chunk's tree as module `name` finds.
-local function checked(tree: any, path: string, name: string, moduleInstance: boolean?): {any}
-    local options = {moduleName = name, strict = false, lints = {["unused-binding"] = "off"}}
+local function checked(tree: any, path: string, name: string, moduleInstance: boolean?, strict: boolean?): {any}
+    local options = {moduleName = name, strict = strict == true, lints = {["unused-binding"] = "off"}}
     local session: any = nil
     if moduleInstance and recording then
         recording = false
@@ -565,7 +566,8 @@ export function describeModule(
     named: string?,
     commandLine: boolean?,
     stableCaptures: boolean?,
-    pinLibraries: (function(any): nil)?
+    pinLibraries: (function(any): nil)?,
+    strict: boolean?
 ): (any, string?)
     local path = string.sub(display, -#NUPP_SUFFIX) == NUPP_SUFFIX and display or display .. NUPP_SUFFIX
     -- The environment is declared where the module statement ends, on its
@@ -578,7 +580,7 @@ export function describeModule(
     -- checkout's src/, as the standard library's are, and its environment
     -- is declared where its first statement starts.
     local name, statement = cst.declaredModule(plain.root)
-    local opening = ENVIRONMENT_OPENING
+    local opening = strict and STRICT_ENVIRONMENT_OPENING or ENVIRONMENT_OPENING
     local arguments: string? = nil
     if commandLine and text:find("...", 1, true) ~= nil then
         -- The module initializer has no incoming parameters. Read argv from
@@ -647,7 +649,7 @@ export function describeModule(
         end
         assert(factory ~= nil, "record factory opening lost its declaration")
     end
-    local diagnostics = checked(tree, path, name as string, true)
+    local diagnostics = checked(tree, path, name as string, true, strict)
     assert(type(deriveruntime.register) == "function", "derive factory implementation missing")
     assert(type(foreignruntime.bind) == "function", "foreign factory implementation missing")
     assert(type(managedruntime.create) == "function", "managed cell factory implementation missing")
@@ -802,18 +804,20 @@ end
 
 --- Compile the Nupp program `text` as compileModule does, as module `name`
 --- where it declares none: what `nupp run` runs on the core. Answers the
---- chunk, or nil and a message.
+--- chunk, or nil and a message. Runtime requires of project source set
+--- `strict` to enforce the same name and export rules as a project check.
 export function compileProgram(
     text: string,
     display: string,
     source: string?,
     name: string,
     commandLine: boolean?,
-    target: coretarget.Snapshot?
+    target: coretarget.Snapshot?,
+    strict: boolean?
 ): (string?, string?)
     return compiled(
         function(programText: string, programDisplay: string, programSource: string?): (any, string?)
-            return describeModule(programText, programDisplay, programSource, name, commandLine)
+            return describeModule(programText, programDisplay, programSource, name, commandLine, nil, nil, strict)
         end,
         text,
         display,

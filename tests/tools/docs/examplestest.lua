@@ -192,7 +192,10 @@ local function examine(env, where, blocks, problems, counts)
                     argument = tokens[index + 2]
                 end
                 local name = argument and argument.kind == "string" and argument.text:match("^[\"']([%w_.]+)[\"']$")
-                local builtin = name and (env.bundled[name] or not name:find(".", 1, true) and env.globals[name])
+                -- An import declaration such as bit supplies a checked type,
+                -- but only a global or a bundled implementation can be used directly.
+                local builtin = name
+                    and (env.bundledImplementation(name) or not name:find(".", 1, true) and env.globals[name])
                 if builtin and not env.bundledInternal(name) then
                     problems[
                         #problems + 1

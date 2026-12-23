@@ -825,6 +825,7 @@ local coreLibrary: {[string]: boolean} = {
     ["hostcalls.stringmeta"] = true,
     ["hostcalls.gmatchstate"] = true,
     ["hostcalls.gmatchvalues"] = true,
+    ["hostcalls.tablecapacity"] = true,
     ["hostcalls.argerror"] = true,
     ["hostcalls.randombytes"] = true,
     ["hostcalls.systemtext"] = true,
@@ -873,6 +874,8 @@ local coreLibrary: {[string]: boolean} = {
     ["table.isfrozen"] = true,
     ["table.new"] = true,
     ["table.clear"] = true,
+    ["table.fill"] = true,
+    ["table.reserve"] = true,
     ["table.clone"] = true,
     ["table.contains"] = true,
     ["table.createset"] = true,
@@ -948,8 +951,11 @@ local libraryValues: {[string]: boolean} = {
     ["string.gsub"] = true,
     ["table.concat"] = true,
     ["table.insert"] = true,
+    ["table.move"] = true,
     ["table.unpack"] = true,
     ["table.pack"] = true,
+    ["table.reserve"] = true,
+    ["table.capacity"] = true,
     ["table.freeze"] = true,
     ["table.isfrozen"] = true,
     ["table.contains"] = true,
@@ -1055,6 +1061,7 @@ const schedulerValues: {
 } = {
     ["coroutine.scope"] = true,
     ["coroutine.checkpoint"] = true,
+    ["coroutine.report"] = true,
     ["coroutine.deadline"] = true,
     ["coroutine.gather"] = true,
     ["coroutine.iscancelled"] = true,
@@ -1392,8 +1399,8 @@ export function hoistedFunctionName(stat: any): any
     return nil
 end
 
--- The image module the core answers a host module's `require` with: the
--- portable BitOp library for `bit`, storage on the guest heap, the checked
+-- The image module the core answers a host module's `require` with:
+-- storage on the guest heap, the checked
 -- buffer fallback instead of LuaJIT's pointer fast path, UUIDs from the
 -- core's entropy and clock rather than the native loader's, and the
 -- compiler's host services written for the core: its digest, its build
@@ -1402,7 +1409,6 @@ end
 local coremodules: {
     [string]: string
 } = {
-    bit = "nupp.runtime.provider.scalarbitops",
     ["io.internal.argumenterror"] = "nupp.runtime.provider.coreargumenterror",
     ["nupp.vm.storagebinding"] = "nupp.runtime.provider.heapstorage",
     ["nupp.vm.cryptobinding"] = "nupp.runtime.provider.coreentropy",
@@ -1664,7 +1670,16 @@ end
 
 -- The library functions that answer nothing, which a library call's core
 -- form answers one nil for.
-const answersNothing: {[string]: boolean} = {print = true, ["table.insert"] = true, ["table.clear"] = true, warn = true}
+const answersNothing: {
+    [string]: boolean
+} = {
+    print = true,
+    ["table.insert"] = true,
+    ["table.clear"] = true,
+    ["table.fill"] = true,
+    ["table.reserve"] = true,
+    warn = true
+}
 
 -- The library calls with several results, which answer them as a pack.
 local packedlibrary: {

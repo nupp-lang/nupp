@@ -217,20 +217,23 @@ end
 --- Whether `paths` already says everything `suffix` would: the path itself, or a
 --- star at or above it.
 local function covered(paths: Paths, suffix: string): boolean
-    if paths[suffix] then
+    if paths[suffix] or paths["*"] then
         return true
     end
-    local above = suffix:sub(-1) == "*" and suffix:sub(1, -2) or suffix
-    while true do
-        if paths[above .. "*"] then
+    if suffix:byte(-1) ~= STAR and paths[suffix .. "*"] then
+        return true
+    end
+    -- Every field starts with a dot. The first follows the root covered
+    -- above, and each later dot ends a possible wildcard prefix.
+    local position = suffix:find(".", 2, true)
+    while position do
+        if paths[suffix:sub(1, position - 1) .. "*"] then
             return true
         end
-        local shorter = above:match("^(.*)%.[^.]*$")
-        if not shorter then
-            return false
-        end
-        above = shorter
+        position = suffix:find(".", position + 1, true)
     end
+
+    return false
 end
 
 --- The paths a call writes beneath one of its arguments, as the callee's own

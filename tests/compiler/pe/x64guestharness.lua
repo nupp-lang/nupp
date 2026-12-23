@@ -550,9 +550,19 @@ local function bundle(selected, program, target, compiledEntry)
     ), {symbols = internalSymbols, heights = heights, dispatch = dispatch, extent = SCRATCH - arenaAt}
 end
 
+-- A suite selects the same checked runtime for several programs. Only the
+-- runtime depends solely on the checkout and target. Each program still gets
+-- its own bytecode, symbols and entry wrapper.
+local lastRoot, lastTarget, lastSelection
+
 return function(root, target, caseName)
-    local selected = runtime.select(root, target)
+    if root ~= lastRoot or target ~= lastTarget then
+        lastSelection = runtime.select(root, target)
+        lastRoot, lastTarget = root, target
+    end
+    local selected = lastSelection
     local program = guestbuild.program(caseName or "boolean")
+
     return {
         executable = program,
         scopes = selected.artifact.scopes,

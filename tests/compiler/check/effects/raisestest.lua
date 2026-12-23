@@ -329,6 +329,23 @@ function M.parsesSeveralRaises()
     testAssert.eq(doc.raises[2].text, "when the file cannot be read", "in the order written")
 end
 
+-- base-passes: preserve existing whitespace, tag and fence handling.
+function M.docCommentsPreserveIndentationAndFencedTags()
+    local result = parser.parse(
+        "--- ignored\n\n---\r\n---  prose\r\n---\t~~~nupp\r\n--- @raises never\r\n---\t~~~\r\n---  \r\n"
+        .. "--- @raises\tstring when invalid\r\nlocal x = 1\n",
+        "test.nupp"
+    )
+    testAssert.eq(#result.errors, 0)
+    local doc, attached = docblock.of(result.root)
+    assert(attached)
+    testAssert.eq(doc.text, " prose\n\t~~~nupp\n@raises never\n\t~~~")
+    testAssert.eq(#doc.raises, 1)
+    testAssert.eq(doc.raises[1].type, "string")
+    testAssert.eq(doc.raises[1].text, "when invalid")
+    testAssert.eq(docblock.parse({"", " ", "\t"}).text, "")
+end
+
 -- A type with no condition beside it is the whole of what some raises have to say.
 function M.parsesARaisesWithNoCondition()
     local doc = docblock.parse({"@raises never"})

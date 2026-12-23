@@ -64,6 +64,68 @@ esac
   return {directory, write, env, args, run, success};
 }
 
+test('the compiler reuses matching pinned libraries and rebuilds after a toolchain change', t => {
+  const f = fixture(t);
+  const installed = f.success(f.run());
+  const source = path.join(f.directory, '.nupp-c-library-cache');
+  const target = path.join(f.directory, '.nupp-cache', 'toolchain');
+  const action = fs.readFileSync(path.join(root, '.github/actions/restore-c-libraries/action.yml'), 'utf8').replaceAll('\r\n', '\n');
+  const script = action.match(/- name: Place the pinned C libraries\n +shell: bash\n +run: \|\n((?: +[^\n]+\n)+)/)[1];
+  function place() {
+    const result = spawnSync('bash', ['-e', '-o', 'pipefail'], {input: script, cwd: f.directory, encoding: 'utf8'});
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  }
+  assert.equal(place(), '');
+  fs.renameSync(f.env.NUPP_TOOLCHAIN_DIR, source);
+  f.write('.nupp-c-library-cache/c-libraries/zlib/busy.lock/owner', 'other job');
+  f.write('.nupp-c-library-cache/c-libraries/zlib/existing/owner', 'old');
+  f.write('.nupp-cache/toolchain/c-libraries/zlib/existing/owner', 'current');
+  assert.match(place(), /placed zlib\//);
+  assert.equal(place(), '');
+  assert.equal(fs.existsSync(path.join(target, 'c-libraries/zlib/busy.lock')), false);
+  assert.equal(fs.readFileSync(path.join(target, 'c-libraries/zlib/existing/owner'), 'utf8'), 'current');
+  const calls = () => fs.readFileSync(f.env.TEST_BUILD_CALLS, 'utf8');
+  const cold = calls();
+  const env = {NUPP_TOOLCHAIN_DIR: shellPath(target)};
+  const warm = f.success(f.run(env));
+  assert.equal(path.basename(warm), path.basename(installed));
+  assert.equal(calls(), cold);
+  f.write('tools/cc', '#!/bin/sh\necho test-compiler-2\n', 0o755);
+  assert.notEqual(f.success(f.run(env)), warm);
+  assert.notEqual(calls(), cold);
+});
+
+test('Linux ARM64 selects Clang for zstd without changing other libraries or explicit compilers', t => {
+  const f = fixture(t);
+  for (const name of ['lib/header', 'build/cmake/CMakeLists.txt', 'build/VS2010/libzstd-dll/libzstd-dll.rc', 'LICENSE']) {
+    f.write('source/zstd-fixture/' + name, 'test notice\n');
+  }
+  const archive = 'archives/zstd-fixture.tar.gz';
+  const packed = spawnSync('tar', ['-czf', archive, '-C', 'source', 'zstd-fixture'], {cwd: f.directory, encoding: 'utf8'});
+  assert.equal(packed.status, 0, packed.stderr);
+  fs.appendFileSync(path.join(f.directory, 'scripts/toolchain.pins'),
+    `ZSTD_VERSION=fixture\nZSTD_SHA256=${digest(path.join(f.directory, archive))}\nZSTD_URL=https://invalid.example/zstd.tar.gz\n`);
+  f.write('scripts/c-libraries/zstd.sh', fs.readFileSync(path.join(root, 'scripts/c-libraries/zstd.sh')));
+  f.write('notices/zstd-LICENSE.txt', 'test notice\n');
+  f.write('tools/uname', '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo aarch64 ;; esac\n', 0o755);
+  f.write('tools/clang', '#!/bin/sh\necho clang-1\n', 0o755);
+  const arm = {NUPP_NATIVE_TARGET: 'aarch64-unknown-linux-gnu', NUPP_CC: ''};
+  f.args.push('zstd');
+  const both = f.run(arm);
+  assert.equal(both.status, 0, both.stderr);
+  const commands = fs.readFileSync(f.env.TEST_BUILD_CALLS, 'utf8').split('\n').filter(line => line.startsWith('-S '));
+  assert.equal(commands.length, 2);
+  assert.match(commands[0], /-DCMAKE_C_COMPILER=cc /);
+  assert.match(commands[1], /-DCMAKE_C_COMPILER=clang /);
+  f.args.splice(1, 1);
+  const prefix = f.success(f.run(arm));
+  assert.equal(prefix, nativePath(both.stdout.trim().split('\n').pop()));
+  assert.notEqual(f.success(f.run({...arm, NUPP_CC: 'cc'})), prefix);
+  f.write('tools/clang', '#!/bin/sh\necho clang-2\n', 0o755);
+  assert.notEqual(f.success(f.run(arm)), prefix);
+});
+
 test('verified cold and offline warm reuse performs no build', t => {
   const f = fixture(t), prefix = f.success(f.run());
   const calls = fs.readFileSync(f.env.TEST_BUILD_CALLS, 'utf8');

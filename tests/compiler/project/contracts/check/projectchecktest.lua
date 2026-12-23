@@ -1,7 +1,7 @@
 local fixture = require("helpers.projectfixture")
 local testAssert = fixture.testAssert
 local project = fixture.project
-local process = fixture.process
+local fs = require("nupp.compiler.fs")
 local store = fixture.store
 local write = fixture.write
 local read = fixture.read
@@ -16,9 +16,8 @@ local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntime
 local M = {}
 
 function M.storeKeepsWhatItWasGivenAndForgetsNothingLive()
-    local dir = "/tmp/nupp-store-test-" .. tostring(process.mkdirCommand and 1 or 1)
-    os.execute("rm -rf '" .. dir .. "'")
-    local path = dir .. "/s.buf"
+    local path = os.tmpname()
+    os.remove(path)
 
     local first = store.open(path, "stamp-1")
     testAssert.eq(first.get("a"), nil, "an unopened store has nothing in it")
@@ -40,7 +39,7 @@ function M.storeKeepsWhatItWasGivenAndForgetsNothingLive()
 
     -- Every way the file can be wrong is a miss, never an error.
     for _, damage in ipairs({"", "garbage", "\0\1\2\3", ("x"):rep(5000)}) do
-        write(path, damage)
+        assert(fs.writeFile(path, damage))
         local damaged = store.open(path, "stamp-1")
         testAssert.eq(damaged.get("a"), nil, "a damaged store has nothing in it")
         damaged.put("a", {n = 9})
@@ -56,17 +55,19 @@ function M.storeKeepsWhatItWasGivenAndForgetsNothingLive()
     testAssert.eq(store.open(nil, "stamp-1").get("a"), nil, "and never persists")
 
     -- The single-value store, under the same rules.
-    local vpath = dir .. "/v.buf"
+    local vpath = os.tmpname()
+    os.remove(vpath)
     local value = store.openValue(vpath, "stamp-1")
     testAssert.eq(value.value, nil)
     value.set({modules = {m = {sourceHash = "abc"}}})
     value.save()
     testAssert.eq(store.openValue(vpath, "stamp-1").value.modules.m.sourceHash, "abc")
     testAssert.eq(store.openValue(vpath, "stamp-2").value, nil, "a restamped value store is empty")
-    write(vpath, "not a buffer")
+    assert(fs.writeFile(vpath, "not a buffer"))
     testAssert.eq(store.openValue(vpath, "stamp-1").value, nil, "a damaged value store is empty")
 
-    os.execute("rm -rf '" .. dir .. "'")
+    assert(os.remove(path))
+    assert(os.remove(vpath))
 end
 
 -- `nupp check` reuses on the same terms a build does, and the thing that has
@@ -295,7 +296,7 @@ return {
 }
 ]],
         ["src/main.nupp"] = [[
-local random = math.Xoshiro128
+local random = math.Random
 local time = require("coroutine")
 return random, time
 ]],

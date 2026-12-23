@@ -1,0 +1,189 @@
+@!internal
+module nupp.graphics.transport.packet
+
+local json = require("nupp.codec.json.provider")
+
+const MAGIC = "NUPPGPU\0"
+const VERSION = 1
+const METADATA = 1
+const SETUP = 2
+const FRAME = 3
+const ASSET = 4
+const MAX_PACKET = 16 * 1024 * 1024
+
+export type Packet = {
+    metadata: any,
+    setup: {any},
+    frame: {any},
+    assets: {[string]: string}
+}
+
+local function word(value: integer): string
+    return string.char(value & 255, (value >> 8) & 255, (value >> 16) & 255, (value >> 24) & 255)
+end
+
+local function readword(source: string, position: integer): integer
+    local a, b, c, d = source:byte(position, position + 3)
+    return (a + (b << 8) + (c << 16) + (d << 24)) as integer
+end
+
+local function stablejson(value: any): string
+    if value == json.NULL or type(value) ~= "table" then
+        return json.encode(value)
+    end
+    local id = value.PointerId
+    if type(id) == "table" and next(value, "PointerId") == nil then
+        assert(#id == 1 and math.tointeger(id[1]) ~= nil and id[1] > 0, "invalid fixture resource ID")
+        return '{"PointerId":[' .. tostring(id[1]) .. ',1]}'
+    end
+    local records: {string} = {}
+    if json.isarray(value) then
+        for index = 1, #value do
+            records[index] = stablejson(value[index])
+        end
+        return "[" .. table.concat(records, ",") .. "]"
+    end
+    local names: {string} = {}
+    for name in pairs(value) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    for index, name in ipairs(names) do
+        records[index] = json.encode(name) .. ":" .. stablejson(value[name])
+    end
+
+    return "{" .. table.concat(records, ",") .. "}"
+end
+
+local function padding(length: integer): integer
+    return (4 - length % 4) % 4
+end
+
+local function record(kind: integer, payload: string): string
+    local length = #payload
+    return word(kind) .. word(length) .. payload .. string.rep("\0", padding(length))
+end
+
+local function validName(name: string): boolean
+    return name:match("^[%w_%-][%w_%.%-]*$") ~= nil
+end
+
+local function recordError(index: integer, message: string): never
+    error("graphics packet record " .. tostring(index) .. ": " .. message, 0)
+end
+
+local function encodeRecords(metadata: any, setup: {any}, frame: {any}, assets: {[string]: string}): string
+    local records: {string} = {record(METADATA, stablejson(metadata))}
+    for _, action in ipairs(setup) do
+        records[#records + 1] = record(SETUP, stablejson(action))
+    end
+    for _, action in ipairs(frame) do
+        records[#records + 1] = record(FRAME, stablejson(action))
+    end
+    local names: {string} = {}
+    for name in pairs(assets) do
+        assert(validName(name), "invalid graphics fixture asset name")
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        records[#records + 1] = record(ASSET, word(#name) .. name .. assert(assets[name]))
+    end
+    local result = MAGIC .. word(VERSION) .. word(#records) .. table.concat(records)
+    assert(#result <= MAX_PACKET, "graphics packet is too large")
+
+    return result
+end
+
+export function encode(fixture: string, assets: {[string]: string}): string
+    local document = json.decode(fixture)
+    assert(
+        document.schema == 1 and json.isarray(document.setup) and json.isarray(document.frame),
+        "invalid graphics fixture"
+    )
+    local setup: {any}, frame: {any} = document.setup, document.frame
+    document.setup, document.frame = nil, nil
+
+    return encodeRecords(document, setup, frame, assets)
+end
+
+export function encodeFrame(input: Packet): string
+    return encodeRecords(input.metadata, {}, input.frame, input.assets)
+end
+
+local function decodeAction(payload: string, index: integer): any
+    local ok, result = pcall(json.decode, payload)
+    if not ok then
+        recordError(index, "invalid command data")
+    end
+
+    return result
+end
+
+local function decodeAsset(payload: string, index: integer, result: Packet): nil
+    if #payload < 4 then
+        recordError(index, "asset has no name length")
+    end
+    local length = readword(payload, 1)
+    if length == 0 or length > #payload - 4 then
+        recordError(index, "asset name exceeds the record")
+    end
+    local name = payload:sub(5, 4 + length)
+    if not validName(name) or result.assets[name] ~= nil then
+        recordError(index, "invalid or duplicate asset name")
+    end
+    result.assets[name] = payload:sub(5 + length)
+end
+
+export function decode(source: string): Packet
+    local length = #source
+    local header = #MAGIC + 8
+    if length < header or length > MAX_PACKET or source:sub(1, #MAGIC) ~= MAGIC then
+        error("invalid graphics packet header", 0)
+    end
+    local version = readword(source, #MAGIC + 1)
+    if version ~= VERSION then
+        error("unsupported graphics packet version " .. tostring(version), 0)
+    end
+    local records = readword(source, #MAGIC + 5)
+    local result: Packet = {metadata = nil, setup = {}, frame = {}, assets = {}}
+    local position, previous = header + 1, 0
+    for index = 1, records do
+        if position > length - 7 then
+            recordError(index, "missing record header")
+        end
+        local kind = readword(source, position)
+        if kind < METADATA or kind > ASSET or kind < previous or (kind == METADATA) ~= (index == 1) then
+            recordError(index, "unknown or out-of-order record kind")
+        end
+        local bytes = readword(source, position + 4)
+        local pad = padding(bytes)
+        local first = position + 8
+        local finish = first + bytes
+        if finish + pad > length + 1 then
+            recordError(index, "record exceeds the packet")
+        end
+        if source:sub(finish, finish + pad - 1) ~= string.rep("\0", pad) then
+            recordError(index, "nonzero alignment padding")
+        end
+        local payload = source:sub(first, finish - 1)
+        if kind == ASSET then
+            decodeAsset(payload, index, result)
+        elseif kind == METADATA then
+            result.metadata = decodeAction(payload, index)
+        else
+            local actions = kind == SETUP and result.setup or result.frame
+            actions[#actions + 1] = decodeAction(payload, index)
+        end
+        position, previous = finish + pad, kind
+    end
+    if position ~= length + 1
+        or type(result.metadata) ~= "table"
+        or result.metadata.schema ~= 1
+        or #result.frame == 0
+    then
+        error("incomplete graphics packet frame", 0)
+    end
+
+    return result
+end

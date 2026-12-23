@@ -6,6 +6,12 @@ cd "$root"
 base=origin/main
 fresh=
 listing=
+# Use the local validator's worker setting on shared build hosts, too.
+case ${NUPP_LOCAL_TEST_JOBS-0} in
+    0) jobs= ;;
+    ''|0*|*[!0-9]*) echo "invalid NUPP_LOCAL_TEST_JOBS" >&2; exit 2 ;;
+    *) jobs=--jobs=$NUPP_LOCAL_TEST_JOBS ;;
+esac
 seen_ref=no
 for argument in "$@"; do
     case "$argument" in
@@ -21,7 +27,10 @@ paths=$(mktemp)
 selection=$(mktemp)
 trap 'rm -f "$paths" "$selection"' EXIT HUP INT TERM
 git diff --name-only -z --no-renames "$base" HEAD > "$paths"
-git log -m --format= --name-only -z --no-renames "$base..HEAD" >> "$paths"
+# Keep intermediate edits even if the batch reverts them. For a merge,
+# -c lists paths that differ from every parent. The other paths already
+# came from an ordinary commit in this range or from the base itself.
+git log -c --format= --name-only -z --no-renames "$base..HEAD" >> "$paths"
 git diff --name-only -z --no-renames >> "$paths"
 git diff --cached --name-only -z --no-renames >> "$paths"
 git ls-files --others --exclude-standard -z >> "$paths"
@@ -29,20 +38,41 @@ if [ ! -s "$paths" ]; then
     echo "No changed paths; no checks selected."
     exit 0
 fi
-./bin/nupp run scripts/test-selection.lua "$paths" > "$selection"
+# The selector is plain Lua. Avoid starting a compiler solely to discover
+# that this change only needs the local validation driver.
+if command -v luajit >/dev/null 2>&1; then
+    luajit scripts/test-selection.lua "$paths" > "$selection"
+else
+    ./bin/nupp run scripts/test-selection.lua "$paths" > "$selection"
+fi
 set --
 fixpoint=no
 while IFS= read -r obligation; do
     case "$obligation" in
         all) set -- "$@" --scope=all ;;
         group=*) set -- "$@" "--group=${obligation#group=}" ;;
+        exclude-group=*) set -- "$@" "--exclude-group=${obligation#exclude-group=}" ;;
         suite=*) set -- "$@" "${obligation#suite=}" ;;
+        vscode-manifest)
+            if [ -n "$listing" ]; then
+                echo "editors/vscode/scripts/check-extension.js"
+            else
+                node editors/vscode/scripts/check-extension.js
+            fi
+            ;;
+        local-validation)
+            if [ -n "$listing" ]; then
+                echo ".github/scripts/test-validate-local.mjs"
+            else
+                node --test .github/scripts/test-validate-local.mjs
+            fi
+            ;;
         fixpoint) fixpoint=yes ;;
         inspect) echo "Documentation-only change: inspect the affected content or styling directly." ;;
     esac
 done < "$selection"
 if [ "$#" -gt 0 ]; then
-    # Optional flags expand to zero or one fixed argument, never user text.
-    ./bin/nupp test --internal-runner "$@" ${fresh:+"$fresh"} ${listing:+"$listing"}
+    # Keep each optional flag a single argument.
+    ./bin/nupp test --internal-runner "$@" ${fresh:+"$fresh"} ${listing:+"$listing"} ${jobs:+"$jobs"}
 fi
 if [ "$fixpoint" = yes ] && [ -z "$listing" ]; then ./bin/nupp fixpoint; fi

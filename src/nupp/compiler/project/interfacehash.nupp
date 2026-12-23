@@ -231,6 +231,20 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
         ) .. ")" .. (
             #partitions > 0 and "!partition(" .. table.concat(partitions, ",") .. ")" or ""
         ) .. (t.noYield and "!noyield" or "") .. (t.comptimeOnly and "!comptime" or "")
+        if t.equalities ~= nil and #t.equalities > 0 then
+            local constraints = {}
+            for index, equality in ipairs(t.equalities) do
+                constraints[
+                    index
+                ] = typeFingerprint(
+                    equality.left,
+                    active,
+                    binders
+                ) .. "==" .. typeFingerprint(equality.right, active, binders)
+            end
+            table.sort(constraints)
+            value = value .. "!where(" .. table.concat(constraints, ",") .. ")"
+        end
     elseif tag == "array" or tag == "ptr" then
         value = tag .. "(" .. typeFingerprint(t.elem, active, binders) .. ")"
     elseif tag == "carray" then

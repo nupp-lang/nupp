@@ -26,7 +26,8 @@ local RUN_SCHEMA = {
             description = "Unique directory containing this run's per-fork GPU cost records."
         },
         forks = {type = "integer", description = "Processes each benchmark was run in."},
-        seed = {type = "integer", description = "Seed for the per-round permutation, so an order can be reproduced."},
+        seed = {type = "integer", description = "Seed for the per-round permutation."},
+        nuppVersion = {type = "string", description = "Nupp version needed to replay the seeded order."},
         margin = {type = "number", description = "Equivalence margin for duration verdicts, as a fraction."},
         machineKey = {
             type = "string",
@@ -381,4 +382,5 @@ function Bench.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Bench}
+@allow("private-export-type")
+export const commandType = Bench

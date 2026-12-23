@@ -1,0 +1,216 @@
+-- Propagates known bits in the graph's existing round and block order.
+module nupp.compiler.pe.bitfacts
+
+const graphcommon = require("nupp.compiler.pe.graphcommon")
+const PARAMS = graphcommon.PARAMS
+const ROUND_LIMIT = 64
+
+local type Words = {[integer]: integer}
+
+local type Guard = {
+    subject: integer,
+    literal: integer,
+    unmasked: integer,
+    mask: integer,
+    holds: integer
+}
+
+export type Facts = {
+    ones: Words,
+    zeros: Words
+}
+
+-- A branch may refine an edge using a comparison made in its own block.
+-- Its shape is fixed throughout analysis, even as operands gain facts.
+local function guardOf(b: any): Guard?
+    if b.term.kind ~= "branch" then
+        return nil
+    end
+    for at, value in ipairs(b.dst) do
+        if value == b.term.value and b.op[at] == "NativeICmp" then
+            local args = b.args[at]
+            if args[3] ~= "==" and args[3] ~= "~=" then
+                return nil
+            end
+            local subject: integer, unmasked: integer, mask: integer = args[1], 0, 0
+            for index, operand in ipairs(b.dst) do
+                if operand == subject and b.op[index] == "IAnd" then
+                    unmasked, mask = b.args[index][1], b.args[index][2]
+                    break
+                end
+            end
+
+            return {
+                subject = subject,
+                literal = args[2],
+                unmasked = unmasked,
+                mask = mask,
+                holds = args[3] == "==" and 1 or 2,
+            }
+        end
+    end
+end
+
+local function exactBits(ones: Words, zeros: Words, value: integer): integer?
+    local one = ones[value]
+    if one ~= nil and zeros[value] == ~(one as integer) then
+        return one
+    end
+
+    return nil
+end
+
+--- Returns the facts once they stop changing, or no facts at the old round limit.
+export function collect(g: any): Facts?
+    local ones: Words = {}
+    local zeros: Words = {}
+    for value = 1, PARAMS do
+        ones[value], zeros[value] = 0, 0
+    end
+
+    local consumers: {[integer]: {integer}} = {}
+    local guards: {[integer]: Guard} = {}
+    local due: Words = {}
+
+    -- Record each read on the first visit. A definition already seen by
+    -- this read needs no notification. A later write, including a loop
+    -- back edge, schedules the reader as soon as the value changes.
+    local function watch(block: integer, value: integer): nil
+        if value <= PARAMS then
+            return
+        end
+        local uses = consumers[value]
+        if uses == nil then
+            uses = {}
+            consumers[value] = uses
+        end
+        if uses[#uses] ~= block then
+            uses[#uses + 1] = block
+        end
+    end
+
+    local round: integer, current: integer = 0, 0
+    local changed = false
+
+    local function set(value: integer, one: integer, zero: integer): nil
+        if ones[value] == one and zeros[value] == zero then
+            return
+        end
+        ones[value], zeros[value] = one, zero
+        changed = true
+        local uses = consumers[value]
+        if uses ~= nil then
+            for _, block in ipairs(uses) do
+                local nextRound = block > current and round or round + 1
+                local scheduled = due[block]
+                if scheduled == nil or nextRound < scheduled then
+                    due[block] = nextRound
+                end
+            end
+        end
+    end
+
+    local function join(value: integer, op: string, x: integer, y: integer): nil
+        if round == 1 then
+            watch(current, x)
+            if y ~= x then
+                watch(current, y)
+            end
+        end
+        local xo, xz, yo, yz = ones[x], zeros[x], ones[y], zeros[y]
+        if xo ~= nil and xz ~= nil and yo ~= nil and yz ~= nil then
+            if op == "IAnd" then
+                set(value, xo & yo, xz | yz)
+            elseif op == "IOr" then
+                set(value, xo | yo, xz & yz)
+            else
+                set(value, xo & yo, xz & yz)
+            end
+        end
+    end
+
+    local function propagate(block: any): nil
+        for at, value in ipairs(block.dst) do
+            if value == 0 then
+                continue
+            end
+            local op, args = block.op[at], block.args[at]
+            local _ = switch op do
+                case "NativeConstant" -> do
+                    local literal = math.tointeger(tonumber(args[1]))
+                    if literal ~= nil then
+                        set(value, literal as integer, ~(literal as integer))
+                    end
+                    yield nil
+                end
+                case "NativeBoolean" -> set(value, args[1] and 1 or 0, args[1] and -2 or -1)
+                case "NativeICmp", "NativeFCmp" -> set(value, 0, -2)
+                case "IAnd", "IOr" -> join(value, op, args[1], args[2])
+                case "NativeSelect" -> join(value, op, args[2], args[3])
+                case "NativeWordCast", "NativeAsWord" -> join(value, op, args[1], args[1])
+                else -> do
+                    if ones[value] == nil then
+                        set(value, 0, 0)
+                    end
+                    yield nil
+                end
+            end
+        end
+
+        local subject, holds, setBits, clearBits = 0, 0, 0, 0
+        local branch = guards[current]
+        if round == 1 then
+            branch = guardOf(block)
+            if branch ~= nil then
+                guards[current] = branch
+                watch(current, branch.literal)
+                watch(current, branch.mask)
+            end
+        end
+        if branch ~= nil then
+            local literal = exactBits(ones, zeros, branch.literal)
+            if literal ~= nil then
+                local mask = exactBits(ones, zeros, branch.mask)
+                subject = mask ~= nil and branch.unmasked or branch.subject
+                holds = branch.holds
+                local retained = mask or -1
+                setBits, clearBits = literal & retained, ~literal & retained
+            end
+        end
+        for ei, edge in ipairs(block.term.edges or {}) do
+            for i, param in ipairs(g.blocks[edge.target].params) do
+                local sent = edge.args[i]
+                if round == 1 then
+                    watch(current, sent)
+                end
+                local one, zero = ones[sent], zeros[sent]
+                if one ~= nil and zero ~= nil then
+                    if ei == holds and sent == subject then
+                        one, zero = one | setBits, zero | clearBits
+                    end
+                    local previousOne, previousZero = ones[param], zeros[param]
+                    if previousOne ~= nil and previousZero ~= nil then
+                        one, zero = one & previousOne, zero & previousZero
+                    end
+                    set(param, one, zero)
+                end
+            end
+        end
+    end
+
+    while round < ROUND_LIMIT do
+        round, changed = round + 1, false
+        for bi, block in ipairs(g.blocks) do
+            if round == 1 or due[bi] == round then
+                due[bi] = nil
+                current = bi
+                propagate(block)
+            end
+        end
+        if not changed then
+            return {ones = ones, zeros = zeros}
+        end
+    end
+
+    return nil
+end

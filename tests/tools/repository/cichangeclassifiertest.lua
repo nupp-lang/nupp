@@ -10,6 +10,96 @@ local test = require("assert")
 
 local M = {}
 
+local function workflowText(path)
+    local file = assert(io.open(path, "rb"))
+    -- A Windows checkout translates the workflow to CRLF.
+    local workflow = file:read("*a"):gsub("\r\n", "\n")
+    file:close()
+
+    return workflow
+end
+
+local function compilerWorkflow()
+    return workflowText(".github/workflows/compiler.yml")
+end
+
+local function workflowShellAvailable()
+    return package.config:sub(1, 1) ~= "\\"
+        and os.execute("command -v bash >/dev/null && command -v jq >/dev/null") == 0
+end
+
+function M.aLateDraftCannotCancelReadyChecks()
+    for _, name in ipairs({"compiler", "c-libraries", "measurements"}) do
+        local workflow = workflowText(".github/workflows/" .. name .. ".yml")
+        local group = assert(workflow:match("\nconcurrency:\n  group: ([^\n]+)"))
+        test(group:find("github.ref", 1, true), name .. " groups runs by ref")
+        test(group:find("github.event.pull_request.draft && 'draft-' || ''", 1, true), name .. " separates drafts")
+    end
+end
+
+function M.onlyContendedPullRequestsAndFullBackgroundRunsLimitLinuxShards()
+    local workflow = compilerWorkflow()
+    local linux = assert(workflow:match("\n  integration%-linux:\n(.-)\n  %S"))
+    local limit = assert(linux:match("\n      max%-parallel: ([^\n]+)"))
+    test.eq(
+        limit,
+        "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 8 || "
+        .. "(github.event_name == 'pull_request' && needs.classify.outputs.busy == 'true') && 12 || 256 }}"
+    )
+    test(workflow:find("busy: ${{ steps.capacity.outputs.busy }}", 1, true))
+end
+
+function M.aFullMacRunLeavesRoomForTheQueue()
+    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
+    local workflow = file:read("*a"):gsub("\r\n", "\n")
+    file:close()
+    local mac = assert(workflow:match("\n  integration%-macos:\n(.-)\n  %S"))
+    local limit = assert(mac:match("\n      max%-parallel: ([^\n]+)"))
+    test.eq(limit, "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 4 || 256 }}")
+end
+
+function M.queueSweeperCancelsOnlyVerifiedObsoleteCandidates()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-prune-merge-queue-runs.sh"), 0)
+    end
+end
+
+function M.requiredRunReceiptPreservesQueueTimingAndFailedSteps()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-record-required-run.sh"), 0)
+    end
+end
+
+function M.requiredCiFailsForUnreportedOrUnsuccessfulSelectedJobs()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-required-ci.sh"), 0)
+    end
+end
+
+function M.compilerCacheKeysUseOnlyTheNearestAncestorMarkers()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-trunk-compiler-keys.sh"), 0)
+    end
+end
+
+function M.queueRestoreRequiresTheCurrentCompilerOrIdenticalProofInputs()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-restore-queue-artifact.sh"), 0)
+    end
+end
+
+function M.suiteTimingDeltasPreserveBothWindowsPlatformHistories()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-merge-suite-timings.sh"), 0)
+    end
+end
+
+function M.buildTraceSummariesPreserveTimingsAndOmitRunnerDetails()
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-summarize-build-trace.sh"), 0)
+    end
+end
+
 local function classifier()
     return dofile(".github/scripts/classify-changes.lua")
 end
@@ -156,10 +246,7 @@ function M.branchRunsLeaveTheFullMatrixToTheQueue()
     test(asked.jobs["macos-integration"], "a requested macOS suite stays")
     test(not asked.jobs["windows-integration"], "Windows is still left to the queue")
 
-    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
-    -- A Windows checkout translates the workflow to CRLF.
-    local workflow = file:read("*a"):gsub("\r\n", "\n")
-    file:close()
+    local workflow = compilerWorkflow()
     local expression = workflow:match("\n  NUPP_CI_PR_PROFILE: >%-\n(.-)\n  %S")
     test(expression, "the workflow sets NUPP_CI_PR_PROFILE")
     test(expression:find("github.event_name == 'pull_request'", 1, true), "pull requests use it")
@@ -172,6 +259,153 @@ function M.branchRunsLeaveTheFullMatrixToTheQueue()
     for _, event in ipairs({"merge_group", "schedule", "workflow_dispatch"}) do
         test(not expression:find(event, 1, true), event .. " keeps the matrix")
     end
+end
+
+function M.theSeedPieceCacheCannotReplaceFixpointVerification()
+    local job = assert(compilerWorkflow():match("\n  fixpoint:\n(.-)\n  [^ ]"))
+    local restore = assert(job:match("id: seed%-pieces\n(.-)\n      %- name:"))
+    local key = assert(restore:match("\n          key: (.-)\n          restore%-keys:"))
+    test(key:find("steps.seed.outputs.digest", 1, true))
+    test(key:find("steps.fixpoint-inputs.outputs.key || github.sha", 1, true))
+    local stage = assert(job:match("id: seed%-stage\n(.-)\n        continue%-on%-error:"))
+    test(stage:find("steps.seed-pieces-mode.outputs.mode == 'keep'", 1, true))
+    test(stage:find("steps.seed-pieces.outputs.cache-hit != 'true'", 1, true))
+    local verify = assert(job:match("Verify the self%-hosting fixpoint\n        if: ([^\n]+)"))
+    test.eq(verify, "steps.check-fixpoint-receipt.outputs.hit != 'true'")
+end
+
+function M.fastChecksKeyTheCacheByTheSelectedCompiler()
+    local job = assert(compilerWorkflow():match("\n  fast%-checks:\n(.-)\n  [^ ]"))
+    local restore = assert(job:match("Restore the content%-validated compiler cache(.-)\n      %- name:"))
+    local key = assert(restore:match("\n          key: (.-)\n          restore%-keys:"))
+    test(key:find("'.nupp/core-cli/current'", 1, true), "a new compiler can refresh stale entries on trunk")
+    for _, input in ipairs({"src/**", "tests/tools/test/runner/**", "evals/lib/**", "nupp.lua"}) do
+        test(key:find("'" .. input .. "'", 1, true), "fast checks cover " .. input)
+    end
+    local id = assert(restore:match("id: ([%w%-]+)"))
+    local save = assert(job:match("Save the content%-validated compiler cache(.*)"))
+    local outputs = "steps." .. id .. ".outputs."
+    test.eq(
+        save:match("\n        if: ([^\n]+)"),
+        outputs .. "cache-hit != 'true' && " .. outputs .. "cache-primary-key != ''",
+        "only a successful run can fill an unused cache key"
+    )
+    test(save:find("key: ${{ " .. outputs .. "cache-primary-key }}", 1, true))
+end
+
+function M.windowsChecksReachTrunkAfterAQueueRun()
+    local workflow = compilerWorkflow()
+    local build = assert(workflow:match("\n  build%-windows%-arm64:\n(.-)\n  [^ ]"))
+    local collect = assert(build:match("id: collect%-windows%-check(.-)\n      %- name:"))
+    test(collect:find("if: needs.classify.outputs.queue-run != ''", 1, true))
+    test(collect:find("QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}", 1, true))
+    test(collect:find('gh run download "$QUEUE_RUN"', 1, true))
+    test(collect:find('--name "$CHECK_KEY"', 1, true))
+    local key = assert(collect:match("CHECK_KEY: &windows%-check%-key (.-)\n        run:"))
+    for _, input in ipairs({
+        ".nupp/core-cli/current",
+        "nupp.lua",
+        "src/**",
+        "tests/tools/test/runner/**",
+        "evals/lib/**"
+    }) do
+        test(key:find("'" .. input .. "'", 1, true), "Windows checks cover " .. input)
+    end
+    test(build:find("if: steps.collect-windows-check.outputs.ready == 'true'", 1, true))
+    test(build:find("key: *windows-check-key", 1, true))
+    local gate = assert(workflow:match("id: windows%-check\n(.-)\n      %- name: Run the native platform"))
+    test(gate:find("key: *windows-check-key", 1, true))
+    test(gate:find("path: *windows-check-files", 1, true))
+    local send = assert(gate:match("run: ./bin/nupp check\n(.-)uses: actions/upload%-artifact@v4"))
+    test(send:find("github.event_name == 'merge_group' && steps.windows-check.outcome == 'success'", 1, true))
+    test(send:find("steps.windows-check.outputs.cache-hit != 'true'", 1, true))
+    test(not send:find("always()", 1, true))
+    test(gate:find("name: *windows-check-key", 1, true))
+end
+
+function M.temporaryRefsPassCompilerPiecesToTrunkWithoutSavingPrivateCopies()
+    local action = workflowText(".github/actions/prepare/action.yml")
+    local store = assert(action:match("\n    %- name: Save reusable compiler pieces\n(.-)\n    %- "))
+    test(store:find("steps.keys.outputs.mode == 'full'", 1, true))
+    test(store:find("key: pieces-v2-", 1, true))
+    local publish = assert(action:match("id: archive%-pieces\n(.-)\n    %- name: Upload the failed"))
+    test(publish:find("github.event_name == 'merge_group'", 1, true))
+    test(publish:find("uses: actions/upload-artifact@", 1, true))
+    test(publish:find("name: ${{ steps.keys.outputs.pieces-artifact }}", 1, true))
+end
+
+function M.projectArchivesKeepOnlyTheShardChanges()
+    local workflow = compilerWorkflow()
+    local restore = assert(workflow:match("id: project%-pieces\n(.-)%- name: Run the compiler suite"))
+    local save = assert(workflow:match("id: stage%-project\n(.-)%- name: Stage this leg"))
+    local scope = "project-delta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-"
+    test(restore:find("key: " .. scope .. "${{ github.sha }}", 1, true))
+    test(restore:find("restore-keys: " .. scope, 1, true))
+    test(restore:find("stage-leg-caches.sh --restore-project", 1, true))
+    test(save:find("stage-leg-caches.sh --project-only", 1, true))
+    test(save:find("github.event.repository.default_branch", 1, true))
+    test(save:find("steps.stage-project.outputs.staged == 'true'", 1, true))
+    test(save:find("key: ${{ steps.project-pieces.outputs.cache-primary-key }}", 1, true))
+    for _, step in ipairs({restore, save}) do
+        test(step:find("path: .nupp-cache/project-delta", 1, true))
+        test(not step:find("path: ~/.cache/nupp/project-pieces", 1, true))
+    end
+end
+
+function M.windowsBuildsRestoreNativeLibrariesBeforeCompiling()
+    local restore = "uses: ./.github/actions/restore-c-libraries"
+    local seed = assert(compilerWorkflow():match("\n  build%-windows%-arm64%-seed:\n(.-)\n  %S"))
+    local before = assert(seed:find(restore, 1, true))
+    test(before < assert(seed:find("build-windows-arm64-compiler.sh pin", 1, true)))
+    test(seed:find("if: *build-windows-seed\n        " .. restore, 1, true))
+
+    local prepare = workflowText(".github/actions/prepare/action.yml")
+    local at = assert(prepare:find(restore, 1, true))
+    test(at < assert(prepare:find("scripts/core-cli build-from", 1, true)))
+    local pattern = "(c%-libraries%-aarch64%-pc%-windows%-gnullvm%-%$%{%{.-%}%})"
+
+    local function key(path)
+        local value = assert(workflowText(path):match(pattern))
+        return (value:gsub("%s+", ""))
+    end
+
+    local expected = key(".github/workflows/c-libraries.yml")
+    test(expected:find(".github/actions/windows-arm64-tools/action.yml", 1, true))
+    test.eq(key(".github/actions/restore-c-libraries/action.yml"), expected)
+end
+
+function M.windowsOnlyReusesPiecesForThePinnedSeedBuild()
+    local job = assert(compilerWorkflow():match("\n  build%-windows%-arm64%-seed:\n(.-)\n  %S"))
+    local probe = assert(job:match("id: seed%-inventory\n(.-)\n      %- name:"))
+    test(probe:find("github.event_name == 'schedule'", 1, true))
+    test(probe:find("lookup-only: true", 1, true))
+    test(probe:find("hashFiles('scripts/toolchain.pins')", 1, true))
+    local stage = assert(job:match("id: stage%-one\n(.-)\n      %- name:"))
+    test(stage:find("steps.current.outputs.generation == ''", 1, true))
+    test(stage:find("steps.seed-inventory.outputs.cache-hit == 'true'", 1, true))
+    local restore = assert(job:match("id: seed%-modules\n(.-)\n      %- name:"))
+    test(restore:find("if: *build-windows-seed", 1, true))
+    test(restore:find("key: *windows-seed-key", 1, true))
+    local build = assert(job:match("id: build%-seed\n(.-)\n      %- name:"))
+    test(build:find("if: *build-windows-seed", 1, true))
+    test(build:find("NUPP_CACHE_HOME:", 1, true))
+    test(build:find("build-windows-arm64-compiler.sh pin", 1, true))
+    local save = assert(job:match("id: save%-seed%-modules\n(.-)\n      %- name:"))
+    test(save:find("steps.build-seed.outcome == 'success'", 1, true))
+    test(save:find("github.ref_name == github.event.repository.default_branch", 1, true))
+    test(save:find("steps.seed-modules.outputs.cache-hit != 'true'", 1, true))
+    test(save:find("key: *windows-seed-key", 1, true))
+end
+
+function M.aCoveredPushChecksForACurrentWindowsCompilerBeforeBuildingFromTheSeed()
+    local workflow = compilerWorkflow()
+    local ancestors = assert(workflow:match("id: trunk%-commits\n(.-)\n        env:"))
+    test(ancestors:find("steps.queue-run.outputs.id != ''", 1, true), "a covered push must name its ancestors")
+    local seed = assert(workflow:match("\n  build%-windows%-arm64%-seed:\n(.-)\n  %S"))
+    local probe = assert(seed:match("id: current\n(.-)\n        shell:"))
+    test(probe:find("(github.event_name == 'merge_group' || needs.classify.outputs.queue-run != '')", 1, true))
+    test(probe:find("&& needs.classify.outputs.trunk-commits != ''", 1, true))
+    test(seed:find("if: &need-windows-seed steps.current.outputs.generation == ''", 1, true))
 end
 
 -- A trunk push of a commit the merge queue passed keeps the fast checks and
@@ -194,9 +428,7 @@ function M.aQueueCoveredPushKeepsOnlyWhatSavesTheTrunksCaches()
     local docs = classifier().forQueueCovered(classifier().classify({"docs/index.md"}))
     test.eq(table.concat(docs.builds, " "), "linux")
 
-    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
-    local workflow = file:read("*a"):gsub("\r\n", "\n")
-    file:close()
+    local workflow = compilerWorkflow()
     test(
         workflow:find("NUPP_CI_QUEUE_COVERED: ${{ steps.queue-run.outputs.url != '' }}", 1, true),
         "the classifier hears when the queue covered the push"
@@ -205,6 +437,17 @@ function M.aQueueCoveredPushKeepsOnlyWhatSavesTheTrunksCaches()
         workflow:find("-f event=merge_group -f head_sha=\"$HEAD_SHA\" -f status=success", 1, true),
         "only a successful queue run of the same commit covers it"
     )
+    test(workflow:find('bash .github/scripts/queue-specs.sh "$GREEN_BASE" "$PUSH_BEFORE" "$HEAD_SHA"', 1, true))
+end
+
+function M.queueCoverageRequiresEverySquashThroughTheSpecTip()
+    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
+    local lookup = assert(file:read("*a"):gsub("\r\n", "\n"):match("id: queue%-run\n(.-)\n        env:"))
+    file:close()
+    test(lookup:find("&& env.NUPP_CI_MACOS_MODE != 'full'", 1, true), "queue smoke cannot stand in for full macOS")
+    if workflowShellAvailable() then
+        test.eq(os.execute("bash .github/scripts/test-queue-specs.sh"), 0)
+    end
 end
 
 function M.linuxOnlyDropsEveryNonLinuxJob()
@@ -361,16 +604,21 @@ end
 function M.prebuiltGpuProviderSelectsBothAdapters()
     for _, path in ipairs({
         "scripts/wgpu-native",
+        "scripts/wgpu-native.mjs",
         "scripts/wgpu-native.pins.json",
         "src/nupp/runtime/provider/wgpu.nupp",
         "src/nupp/runtime/provider/wgpumemory.nupp",
+        "src/nupp/runtime/provider/wgpurender.nupp",
         "src/nupp/runtime/provider/gpudevice.nupp",
         "src/nupp/runtime/provider/gpucosts.nupp",
         "tests/stdlib/io/gpu/gpudevicetest.lua",
+        "tests/tools/toolchain/wgpunativepintest.mjs",
         "tests/fixtures/wgpu/abi.c",
         "tests/fixtures/naga-panic.spv",
         ".github/scripts/wgpu-conformance.lua",
-        ".github/scripts/test-wgpu-conformance.py"
+        ".github/scripts/test-gpu-conformance.sh",
+        ".github/scripts/test-gpu-conformance-windows.sh",
+        ".github/scripts/test-wgpu-conformance.mjs"
     }) do
         selects(path, {"gpu-linux", "gpu-windows", "fast-checks", "linux-integration"})
         doesNotSelect(path, {"docs-site", "macos-integration", "windows-integration"})
@@ -498,6 +746,114 @@ function M.workerChannelDeliveryRunsInDedicatedLegsOnEveryPlatform()
             end
         end
         test.eq(count, expected)
+    end
+end
+
+function M.testStrengthWaitsForAnExplicitEmptyCaseList()
+    local workflow = compilerWorkflow()
+    local author = assert(workflow:match("\n  author%-checks:(.-)\n  test%-strength:"))
+    local strength = assert(workflow:match("\n  test%-strength:(.-)\n  build%-linux:"))
+    test(author:find('--list-cases "$RUNNER_TEMP/cases.txt"', 1, true))
+    test(author:find('[[ -f "$RUNNER_TEMP/cases.txt" && ! -s "$RUNNER_TEMP/cases.txt" ]]', 1, true))
+    test(author:find('echo "empty=true" >> "$GITHUB_OUTPUT"', 1, true))
+    test(author:find('empty: ${{ steps.author.outputs.empty }}', 1, true))
+    test(strength:find("needs: author-checks", 1, true))
+    test(strength:find("needs.author-checks.outputs.empty != 'true'", 1, true))
+    test(strength:find('sh "$RUNNER_TEMP/test-strength" "$RUNNER_TEMP/cases.txt"', 1, true))
+end
+
+function M.linuxX64KeepsTheBackendUnlessOnlyUnrelatedSuitesChanged()
+    local ci = classifier()
+    local path = "tests/tools/lsp/sharedstatetest.lua"
+    local names = "cichangeclassifiertest sharedstatetest testcachetest"
+    local selection = ci.classify({path}, names)
+    test(selection.jobs["linux-integration"])
+    test(not selection.jobs["linux-x64"])
+    test(ci.classify({path}).jobs["linux-x64"])
+    test(ci.classify({path}, "").jobs["linux-x64"])
+    test(ci.classify({path, "src/nupp/core/guestbuild.nupp"}, names).jobs["linux-x64"])
+    test(ci.classify({}).jobs["linux-x64"])
+
+    -- A dependent suite reaches the backend even if it was not edited directly.
+    local workflow = compilerWorkflow()
+    local job = assert(workflow:match("\n  owned%-backend%-linux%-x64:(.-)\n  differential:"))
+
+    local function keeps(name)
+        local reached = ci.classify({path}, names .. " " .. name)
+        test(ci.forPullRequest(reached).jobs["linux-x64"], name)
+        test(not ci.forQueueCovered(reached).jobs["linux-x64"])
+    end
+
+    keeps(assert(job:match("./bin/nupp test (%w+test) ")))
+    for name in job:gmatch("%-%-case=([%w_]+test)/") do
+        keeps(name)
+    end
+    for _, id in ipairs({"build%-linux%-x64", "owned%-backend%-linux%-x64"}) do
+        local body = assert(workflow:match("\n  " .. id .. ":(.-)\n  %S"))
+        test(body:find("if: needs.classify.outputs.linux-x64 == 'true'", 1, true))
+    end
+    test(workflow:find("NUPP_CI_SUITES: ${{ steps.changed-suites.outputs.suites }}", 1, true))
+end
+
+function M.linuxX64HotLoopsStillExecuteWithRestoredGuestPieces()
+    local workflow = compilerWorkflow()
+    local job = assert(workflow:match("\n  owned%-backend%-linux%-x64:(.-)\n  differential:"))
+    local build = assert(workflow:match("\n  build%-linux:(.-)\n  build%-macos:"))
+    local check = assert(job:match("name: Run x86%-64 checked hot loops(.-)\n      %- name:"))
+    test(check:find("if: matrix.check == 'hot-loops'\n", 1, true))
+    test(check:find("--fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter", 1, true))
+    test(job:find("hashFiles('.nupp/core-cli/current', 'tests/compiler/pe/tierup/**')", 1, true))
+    test(job:find("steps.guest-pieces.outputs.cache-hit != 'true'", 1, true))
+    test(build:find('gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --name linux-x64-hot-pieces', 1, true))
+    test(build:find("steps.hot-pieces.outputs.key", 1, true))
+end
+
+function M.linuxX64BackendCasesHaveSeparateRunners()
+    local job = assert(compilerWorkflow():match("\n  owned%-backend%-linux%-x64:(.-)\n  differential:"))
+    local matrix = assert(job:match("check: %[(.-)%]"))
+    local expected = {
+        guest = "pepublishtest/anX64GuestRunsACheckedProgram",
+        recovery = "petieruptest/aCheckedFunctionCanResumeInTheInterpreter",
+        publication = "pepublishtest/anX64TierUpRequestPublishesItsCode",
+        ["hot-loops"] = "petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter"
+    }
+    for name, case in pairs(expected) do
+        test((", " .. matrix .. ", "):find(", " .. name .. ", ", 1, true))
+        local invocation = "if: matrix.check == '"
+            .. name
+            .. "'\n        run: ./bin/nupp test --jobs=1 --fresh --case="
+            .. case
+        test(job:find(invocation, 1, true), name)
+        local _, count = job:gsub("%-%-case=" .. case, "")
+        test.eq(count, 1)
+    end
+end
+
+function M.xmlSuitesShareOneWorkerAcrossTheFullLinuxAndWindowsLanes()
+    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    for _, platform in ipairs(composer.platforms) do
+        if platform.key ~= "macos" then
+            local shared, xml = {}, {}
+            for _, leg in ipairs(composer.compose(platform, true, true)) do
+                if leg.select:match("^%-%-lane=shared ") then
+                    shared[#shared + 1] = assert(leg.select:match("%-%-exclude=(%S+)"))
+                elseif leg.id == platform.key .. "-xml-1" then
+                    test.eq(leg.jobs, 1)
+                    test.eq(leg.shards, 1)
+                    for name in leg.select:gmatch("%S+") do
+                        test(name:match("^xml%w+test$") and not xml[name])
+                        xml[name] = true
+                    end
+                end
+            end
+            test(xml.xmlreadertest and xml.xmlwritertest and not xml.xmlconformancetest)
+            test(#shared > 0)
+            for _, omitted in ipairs(shared) do
+                for name in pairs(xml) do
+                    test(("," .. omitted .. ","):find("," .. name .. ",", 1, true))
+                end
+            end
+        end
     end
 end
 
@@ -664,6 +1020,56 @@ function M.avoozlMetadataDoesNotBuildTheCompiler()
     test(jobsFor(metadata, ".github/workflows/compiler.yml").fixpoint)
 end
 
+function M.extensionManifestUsesItsNodeCheckWithoutCompilerJobs()
+    local ci = classifier()
+    local policy = dofile("scripts/test-selection.lua")
+    local manifest = "editors/vscode/package.json"
+    local checker = "editors/vscode/scripts/check-extension.js"
+    local step = assert(compilerWorkflow():match("name: Check the VS Code manifest\n(.-)\n      %- name:"))
+    test(step:find('contains(steps.classify.outputs.selection, \'"vscode-manifest"\')', 1, true))
+    test(step:find("run: node " .. checker, 1, true))
+    for _, path in ipairs({manifest, checker}) do
+        local selection = ci.classify({path})
+        test(selection.surfaces["vscode-manifest"] and next(selection.jobs) == nil)
+        local localCheck = policy.select({path})
+        test(localCheck.extension and not localCheck.validator and not localCheck.all)
+        for _, other in ipairs({
+            "editors/vscode/extension.js",
+            checker .. ".bak",
+            "editors/vscode/package-lock.json"
+        }) do
+            local together = ci.classify({path, other})
+            test(together.surfaces["vscode-manifest"] and together.surfaces.editors)
+            test(together.jobs["linux-integration"] and together.jobs["linux-x64"])
+        end
+    end
+    local mixed = policy.select({manifest, checker, "scripts/validate-local", "src/nupp/core/guestbuild.nupp"})
+    test(mixed.extension and mixed.validator and mixed.all and mixed.fixpoint)
+end
+
+function M.localValidationChecksTheDriverWithoutBuildingTheCompiler()
+    local policy = dofile("scripts/test-selection.lua")
+    for _, path in ipairs({"scripts/validate-local", ".github/scripts/test-validate-local.mjs"}) do
+        local selection = classifier().classify({path})
+        test(selection.surfaces["local-validation"])
+        test(next(selection.jobs) == nil)
+        local focused = policy.select({path})
+        test(focused.validator and not focused.all and not focused.fixpoint)
+        for _, other in ipairs({
+            "scripts/local-bootstrap-fixpoint",
+            "scripts/validate-local-backup",
+            ".github/scripts/test-validate-local.sh",
+            ".github/workflows/compiler.yml",
+            "src/nupp/compiler/check/callexpr.nupp",
+        }) do
+            local together = policy.select({path, other})
+            test(together.validator and together.all and together.fixpoint, other)
+            local jobs = jobsFor(path, other)
+            test(jobs.fixpoint and jobs["linux-integration"] and jobs["windows-integration"], other)
+        end
+    end
+end
+
 function M.theScheduledCacheVerifierDoesNotBuildTheCompiler()
     local workflow = ".github/workflows/compile-cache-verify.yml"
     local selection = classifier().classify({workflow})
@@ -677,11 +1083,23 @@ function M.workLoopStatusWorkflowsDoNotBuildTheCompiler()
         ".github/workflows/minimal.yml",
         ".github/workflows/lens-gate.yml",
         ".github/workflows/spec-status.yml",
-        ".github/scripts/test-lens-gate.py",
+        ".github/scripts/test-lens-gate.lua",
     }) do
         local selection = classifier().classify({path})
         test(selection.surfaces.automation)
         test(next(selection.jobs) == nil, path .. " selects no compiler job")
+    end
+end
+
+function M.theLensGateHasExactlyTheMergeGroupTrigger()
+    local validator = dofile(".github/scripts/test-lens-gate.lua")
+    local file = assert(io.open(".github/workflows/lens-gate.yml", "rb"))
+    local text = file:read("*a")
+    file:close()
+    test(validator.mergeGroupOnly(text))
+    test(not validator.mergeGroupOnly("name: x\non:\n  merge_group:\n  pull_request:\njobs:\n"))
+    for _, key in ipairs({"on", '"on"', "'on'", "true"}) do
+        test(not validator.mergeGroupOnly("on:\n  merge_group:\njobs:\n" .. key .. ": push\n"))
     end
 end
 
@@ -726,8 +1144,28 @@ function M.theCoverageMapAgreesWithTheWorkflow()
     test(jobs > 0, "the workflow should define at least one job")
 end
 
--- A merge queue entry runs only what its own paths select when they are all
--- documentation or specs; anything else, or nothing, keeps the whole diff.
+function M.theLocalValidatorCanRunItsOwnChecksBehindAnotherQueueEntry()
+    local ci = classifier()
+    local driver = "scripts/validate-local"
+    local fixture = ".github/scripts/test-validate-local.mjs"
+    test(ci.queueEntryOnly({driver, fixture}))
+    test(ci.queueEntryOnly({fixture}))
+    test(ci.queueEntryOnly({"specs/todo/ci.md"}))
+    test(not ci.queueEntryOnly({}))
+    for _, other in ipairs({
+        "scripts/validate-local-backup",
+        "scripts/local-bootstrap-fixpoint",
+        ".github/workflows/compiler.yml",
+        "src/nupp/compiler/check.nupp",
+        "docs/index.md",
+    }) do
+        test(not ci.queueEntryOnly({driver, other}), other)
+    end
+    local workflow = compilerWorkflow()
+    local _, uses = workflow:gsub('%.queueEntryFile%("own%-paths%.txt"%)', "")
+    test.eq(uses, 2, "merge group and push agree on entry coverage")
+end
+
 function M.onlyDocumentationAndSpecsAreDocsOnly()
     local classifier = dofile(".github/scripts/classify-changes.lua")
     test.eq(classifier.docsOnly({"specs/todo/testing/ci-reliability-and-speed.md", "docs/guide.md"}), true)
@@ -823,7 +1261,7 @@ end
 function M.theValidatorRefusesABoundaryWithoutTheJobsItNeeds()
     local validator = dofile(".github/scripts/validate-ci-coverage.lua")
     local ci = classifier()
-    local claimed = {["windows-integration"] = "integration-windows", fixpoint = "fixpoint"}
+    local claimed = {["windows-integration"] = "integration-windows-arm64", fixpoint = "fixpoint"}
     local path = "src/nupp/compiler/check/callexpr.nupp"
     test.eq(
         #validator.boundaryProblems(
@@ -896,13 +1334,15 @@ end
 
 -- Gating a suite narrows coverage, so the argument that it is safe has to be
 -- checkable. `benchrunnertest` runs only when a change reaches the `measurement`
--- surface, and that is sound only while two things hold: every input that can
--- change what the suite answers reaches that surface, and nothing else is gated
--- behind it but the process packages and `petieruptest`.
+-- surface. Every input that affects the benchmark runner reaches this surface
+-- and it selects only the benchmark process packages.
 function M.everyBenchmarkRunnerInputReachesTheMeasurementSurface()
     local surfacesOf = classifier().surfacesOf
     for _, path in ipairs({
         "bench/presize.bench.nupp",
+        "bench/compression/throughput.nupp",
+        "bench/compression/providerdecode.lua",
+        "bench/compression/README.md",
         "src/debug/bench.nupp",
         "src/nupp/bench/internal/statistics.nupp",
         "src/nupp/tools/benchrunner.nupp",
@@ -912,16 +1352,17 @@ function M.everyBenchmarkRunnerInputReachesTheMeasurementSurface()
         "tests/helpers/benchprocess.lua",
         "tests/fixtures/bench_fixed_records.nupp",
     }) do
+        local surfaces = surfacesOf(path)
         test(
-            surfacesOf(path).measurement,
+            surfaces.measurement,
             ("%s can change what the benchmark runner answers, so it must select measurement"):format(path)
         )
+        test(not surfaces["tier-up"], ("%s only reaches the benchmark runner"):format(path))
     end
 end
 
--- `petieruptest` is gated the same way, so every file only tier-up reads
--- has to reach the surface.
-function M.everyTierUpInputReachesTheMeasurementSurface()
+-- Every file the tier-up suite reads reaches its dedicated gate.
+function M.everyTierUpInputReachesTheTierUpSurface()
     local surfacesOf = classifier().surfacesOf
     for _, path in ipairs({
         "src/nupp/compiler/pe/tierup.nupp",
@@ -944,14 +1385,16 @@ function M.everyTierUpInputReachesTheMeasurementSurface()
         "src/nupp/core/x64runtime.nupp",
         "src/nupp/runtime/core/guestscope.nupp",
     }) do
-        test(surfacesOf(path).measurement, ("%s can change what petieruptest answers"):format(path))
+        local surfaces = surfacesOf(path)
+        test(surfaces["tier-up"], ("%s can change what petieruptest answers"):format(path))
+        test(not surfaces.measurement, ("%s only reaches the tier-up suite"):format(path))
     end
 end
 
--- A run with no paths, the nightly run or a dispatch, has no diff to narrow,
--- so it runs the measurement group and with it `petieruptest`.
-function M.aRunWithNoPathsSelectsTheMeasurementSurface()
-    test(classifier().classify({}).surfaces.measurement, "the nightly run and a dispatch run petieruptest")
+function M.aRunWithNoPathsSelectsBothGatedGroups()
+    local surfaces = classifier().classify({}).surfaces
+    test(surfaces.measurement, "the nightly run and a dispatch run the benchmark runner")
+    test(surfaces["tier-up"], "the nightly run and a dispatch run the checked guest tier")
 end
 
 -- The budget suite compiles benchmark sources and holds what those compile to, so a
@@ -987,14 +1430,14 @@ function M.gatingTheRunnerSuiteDoesNotGateTheRestOfTheBenchSurface()
         benchhistoryprocesstest = true,
         benchpilotprocesstest = true,
         benchselectionprocesstest = true,
-        petieruptest = true,
     }
-    test.eq(#gated, 10, "all independent process packages retain their measurement gate")
+    test.eq(#gated, 9, "all independent process packages retain their measurement gate")
     for _, name in ipairs(gated) do
-        test(expected[name], name .. " should be a gated process package or the tier-up run")
+        test(expected[name], name .. " should be a gated benchmark process package")
         expected[name] = nil
     end
     test(next(expected) == nil, "every process package is gated")
+    test.eq(table.concat(groups["tier-up"], ","), "petieruptest")
 
     for name, members in pairs(groups) do
         if name ~= "measurement" then
@@ -1049,6 +1492,7 @@ function M.aSuiteOnlyChangeRunsItsSuitesBesideTheGates()
         test.eq(#composer.changedSuites(platform, many, groups) - gates, composer.SLICE_LEGS)
         test.eq(composer.changedSuites(platform, {"corpustest"}, groups), nil, "the external corpus runs every lane")
         test.eq(composer.changedSuites(platform, {"benchrunnertest"}, groups), nil, "measurements run every lane")
+        test.eq(composer.changedSuites(platform, {"petieruptest"}, groups), nil, "tier-up uses its grouped gate")
     end
     -- A slice leg's selection is suite names, which every shard deals alike;
     -- the shard passes the runner only its share, never the names again.
@@ -1060,9 +1504,7 @@ function M.aSuiteOnlyChangeRunsItsSuitesBesideTheGates()
         filter and filter:find("--*) filters+=", 1, true) and filter:find("*) ;;", 1, true),
         "run-suite-shard.sh keeps only options as filters"
     )
-    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
-    local workflow = file:read("*a"):gsub("\r\n", "\n")
-    file:close()
+    local workflow = compilerWorkflow()
     test(
         workflow:find("SELECTED_SUITES: ${{ steps.changed-suites.outputs.suites }}", 1, true),
         "the matrix hears which suites a suite-only change reaches"
@@ -1154,18 +1596,19 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
 
     -- The subset is the legs marked for it, and the queue's run stays whole.
     local composer = dofile(".github/scripts/compose-integration-matrix.lua")
-    local windows
+    local platforms = {}
     for _, platform in ipairs(composer.platforms) do
-        if platform.key == "windows" then
-            windows = platform
-        end
+        platforms[platform.key] = platform
     end
+    local windows = platforms["windows-arm64"]
+    test(not platforms.windows, "the Windows matrix has no x64 entry")
     local full = composer.compose(windows, false, false)
     local subset = composer.compose(windows, false, false, true)
     local titles = {}
     test(#subset < #full + 1 and #subset > 0)
     for _, entry in ipairs(subset) do
-        titles[entry.name:gsub("^Windows x64 / ", ""):gsub(" %d+/%d+$", "")] = true
+        test.eq(entry.target, "aarch64-pc-windows-gnullvm")
+        titles[entry.name:gsub("^Windows ARM64 / ", ""):gsub(" %d+/%d+$", "")] = true
     end
     for _, title in ipairs({
         "native gates",
@@ -1178,10 +1621,25 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
         test(titles[title], "the subset runs " .. title)
     end
     for _, entry in ipairs(full) do
+        test.eq(entry.target, "aarch64-pc-windows-gnullvm")
         test(not entry.select:find("processtest", 1, true), "the queue's run has no pull-request-only leg")
     end
     for _, entry in ipairs(subset) do
         test(not entry.name:find("shared", 1, true) and not entry.name:find("isolated", 1, true), entry.name)
+    end
+end
+
+function M.suiteDependenciesKeepLiteralImportsInEveryQuoteForm()
+    local policy = dofile("scripts/test-selection.lua")
+    local path = "tests/a/leaftest.nupp"
+    for _, literal in ipairs({'"a.leaftest"', "'a.leaftest'", "[[a.leaftest]]", "[=[a.leaftest]=]", "'a/leaftest'",}) do
+        local suites = {
+            [path] = "return {}",
+            ["tests/a/readertest.lua"] = "return require(" .. literal .. ")",
+            ["tests/compiler/pe/pepublishtest.lua"] = "return require('a.readertest')",
+        }
+        local reached = policy.suitesReached({path}, suites)
+        test.eq(table.concat(reached, " "), "leaftest pepublishtest readertest", literal)
     end
 end
 
@@ -1224,6 +1682,16 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion()
     local measurement = localPolicy.select({"bench/serde-spike/matrix.lua"})
     test.eq(measurement.groups[1], "measurement")
     test.eq(measurement.suites[1], "benchtest")
+    local codec = localPolicy.select({"bench/compression/throughput.nupp", "src/nupp/compression/deflate/inflate.nupp"})
+    test(codec.all)
+    test.eq(table.concat(codec.excludeGroups, ","), "tier-up")
+    local tierUp = localPolicy.select({"src/nupp/runtime/core/tiering.nupp"})
+    test(tierUp.all)
+    test.eq(table.concat(tierUp.excludeGroups, ","), "measurement")
+    local both = localPolicy.select({"bench/compression/throughput.nupp", "src/nupp/runtime/core/tiering.nupp"})
+    test(both.all and #both.excludeGroups == 0)
+    test.eq(table.concat(batch.excludeGroups, ","), "measurement,tier-up")
+    test.eq(#localPolicy.select({"some/new/place"}).excludeGroups, 0)
     test.eq(#localPolicy.select({}).groups, 0)
 end
 

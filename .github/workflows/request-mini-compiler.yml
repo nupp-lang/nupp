@@ -23,7 +23,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           PLATFORM: ${{ inputs.platform }}
-          RELAY_REF: ${{ vars.NUPP_MINI_RELAY_REF || 'core-dev' }}
+          RELAY_REF: ${{ vars.NUPP_MINI_RELAY_REF || github.event.repository.default_branch }}
           RELAY_WORKFLOW: ${{ vars.NUPP_MINI_RELAY_WORKFLOW || 'mini-compiler.yml' }}
         run: |
           set -euo pipefail
@@ -34,6 +34,10 @@ jobs:
           [[ $relay =~ ^[1-9][0-9]*$ ]]
           echo "Compiler relay: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$relay"
           # Dispatch can return an ID before the run is visible to GET.
+          # An accepted dispatch can stay queued without a job. Give it
+          # the same two minutes the router treats as a hosted backlog.
+          submitted=$SECONDS
+          started=false
           misses=0
           while :; do
             if ! state=$(gh api "$api/runs/$relay" --jq '.conclusion // .status'); then
@@ -45,9 +49,16 @@ jobs:
             misses=0
             case "$state" in
               success) break ;;
-              queued|in_progress|requested|waiting|pending) sleep 6 ;;
+              in_progress) started=true ;;
+              queued|requested|waiting|pending)
+                if ! "$started" && (( SECONDS - submitted >= 120 )); then
+                  echo "Relay $relay has not started in two minutes. Using the hosted compiler." >&2
+                  exit 1
+                fi
+                ;;
               *) exit 1 ;;
             esac
+            sleep 6
           done
           gh run download "$relay" --repo "$GITHUB_REPOSITORY" --name "mini-compiler-$PLATFORM-$GITHUB_SHA" --dir "$RUNNER_TEMP/handoff"
           test -s "$RUNNER_TEMP/handoff/core-cli.tar" && test -s "$RUNNER_TEMP/handoff/compiler-key"

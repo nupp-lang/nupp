@@ -488,7 +488,7 @@ local function render(message: string, ...: any): string
         message = table.concat(pieces)
     end
 
-    return string.format(message, unpack(values, 1, count))
+    return string.format(message, table.unpack(values, 1, count))
 end
 
 --- Emits a lowered site's line, its message rendered from its literal format

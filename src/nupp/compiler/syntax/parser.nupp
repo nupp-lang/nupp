@@ -759,6 +759,42 @@ export function parse(source: string, filename: string?): ParseResult
     end
 
     --- A type without its postfixes.
+    local function startsEquality(at: integer): boolean
+        const owner, dot, name, equality = tokens[at], tokens[at + 1], tokens[at + 2], tokens[at + 3]
+        return owner ~= nil
+            and owner.kind == "name"
+            and dot ~= nil
+            and dot.kind == "."
+            and name ~= nil
+            and name.kind == "name"
+            and equality ~= nil
+            and equality.kind == "=="
+    end
+
+    -- In a statement body `where(...)`, `where = ...`, and `where:method()`
+    -- still refer to a value. A signature clause starts with a type name.
+    local function parseFunctionEqualities(stopAtFunctionMember: boolean?): cst.FunctionEqualities?
+        const next = tokens[i + 1]
+        if cur().kind ~= "name" or cur().text ~= "where" or next == nil or next.kind ~= "name" then
+            return nil
+        end
+        const clause = cst.FunctionEqualities(kind = "functionEqualities", equalities = {})
+        add(clause, advance()).typeKeyword = true
+        repeat
+            const equality = cst.TypeEquality(kind = "typeEquality")
+            equality.left = add(equality, parseType(nil, stopAtFunctionMember))
+            add(equality, expect("==", "between the types in an equality constraint"))
+            equality.right = add(equality, parseType(nil, stopAtFunctionMember))
+            clause.equalities[#clause.equalities + 1] = add(clause, equality)
+            if cur().kind ~= "," or not startsEquality(i + 1) then
+                break
+            end
+            add(clause, advance())
+        until false
+
+        return clause
+    end
+
     local function parseTypePrimary(): Node
         local kind = cur().kind
         if kind == "@" then
@@ -1154,6 +1190,10 @@ export function parse(source: string, filename: string?): ParseResult
                 n.captureBorrows = add(n, parseCaptureClause())
             end
             refuseTrailingProtocol(n, false, resultColon)
+            const equalities = parseFunctionEqualities(true)
+            if equalities ~= nil then
+                n.equalities = add(n, equalities)
+            end
             return n
         elseif kind == "istringOpen" then
             return parseIstring()
@@ -2609,6 +2649,10 @@ export function parse(source: string, filename: string?): ParseResult
             end
         end
         refuseTrailingProtocol(n, true, resultColon)
+        const equalities = parseFunctionEqualities(false)
+        if equalities ~= nil then
+            n.equalities = add(n, equalities)
+        end
         n.body = add(n, parseFunctionBlock())
         add(n, expect("end", "to close function"))
 

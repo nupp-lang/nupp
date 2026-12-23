@@ -132,6 +132,12 @@ cold bootstrap from that archive.
 Put the checkout's `bin` directory on your path, or put a compiler package on
 your path.
 
+On Windows, Command Prompt and programs that spawn the checkout launcher by
+path can run `bin/nupp.cmd`. It uses the Git Bash executable named by
+`NUPP_BASH` or finds Git Bash next to the Git installation on `PATH`.
+Hosts that cancel a compiler process can launch the built `nupp.exe` directly
+or end the launcher and its child processes together.
+
 ## Compiler package
 
 ```bash

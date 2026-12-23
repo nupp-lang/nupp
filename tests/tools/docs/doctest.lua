@@ -1723,7 +1723,7 @@ function M.documentsAnnotationsAndParameterModes()
     assert(markdown:find("`takes self` - [", 1, true), "the parameter mode is not rendered")
     local rendered = {}
     renderMarkdownItem(rendered, handle)
-    assert(table.concat(rendered):find('class="nuppdoc-annotation">@deprecated', 1, true))
+    assert(table.concat(rendered):find('class="nuppdoc-annotation" data-annotation="deprecated">@deprecated', 1, true))
 end
 
 function M.documentsBorrowedResultsWithoutRepeatingTheirSources()
@@ -2947,6 +2947,41 @@ function M.hostExtensionPagesKeepTheirContractsAndClockLinks()
     os.execute("rm -rf " .. string.format("%q", dir))
 end
 
+function M.mathDocumentsRandomWithoutItsBackingTable()
+    local sources = {
+        "src/nupp/compiler/decls/prelude.d.nupp",
+        "src/math/internal/random.nupp",
+        "src/nupp/runtime/standardmath.nupp"
+    }
+    local output = os.tmpname()
+    local options = {format = "json", output = output}
+    assert(doc.build(HERE .. "/..", {include = {"src"}}, {sources = sources}, options) == 0)
+    local model = require("testjson").decode(readFile(output))
+    os.remove(output)
+
+    local random
+    for _, module in ipairs(model.modules) do
+        assert(module.name ~= "math.internal.random")
+        for _, item in ipairs(module.items) do
+            assert(item.path ~= "math.value", "the host table is private")
+            if item.path == "math.Random" then
+                random = item
+            end
+        end
+    end
+    assert(random, "the math namespace lost its random generator")
+    local methods = {}
+    for _, member in ipairs(random.members) do
+        assert(member.path == "math.Random." .. member.name)
+        methods[member.name] = true
+    end
+    for _, name in ipairs({"constructor", "integer", "next", "range", "reseed", "setstate", "shuffle", "state"}) do
+        assert(methods[name], "missing math.Random member: " .. name)
+        methods[name] = nil
+    end
+    assert(not next(methods), "the generator state is private")
+end
+
 function M.standardMathApiHasCompleteDocumentation()
     local source = readFile(HERE .. "/../src/nupp/compiler/decls/prelude.d.nupp")
     local module, errors, extra = doc.extract(
@@ -3507,6 +3542,7 @@ function M.coroutineWorkerDocsRetainScopesAndTaskResultPacks()
         task[member.name] = member
     end
     assert(task.await and task.isdone and task.status and task.cancel, "task methods come from the actual type builder")
+    assert(task.inspect and task.inspect.type:find("TaskSnapshot", 1, true), "inspect returns the bound snapshot type")
     assert(task.await.type:find("unpackof types.results(F)", 1, true), task.await.type)
     assert(task.status.type:find('"cancelled"', 1, true), task.status.type)
     assert(items.Worker, "the sendable worker body type belongs to coroutine")
@@ -5900,13 +5936,11 @@ function M.stdlibIndexIsWrittenWhereTheManifestAsked()
     local markdown = readFile(dir .. "/site/reference/luajit/llms.txt")
     assert(markdown:find("### `dofile`", 1, true), "the Markdown reference lost dofile")
     local stringPage = readFile(dir .. "/site/modules/string/index.html")
-    assert(stringPage:find('id="string.format"', 1, true), "the module page rendered without its declarations")
+    local format = assert(stringPage:match('<section class="nuppdoc%-api%-item" id="string%.format">(.-)</section>'))
+    assert(not format:find("keyword%-local"), "string.format is not a local binding")
+    assert(not format:find("Read%-only binding"), "string.format is not declared read-only")
     local packagePage = readFile(dir .. "/site/modules/package/index.html")
-    local loadlib = assert(
-        packagePage:match('<section class="nuppdoc%-api%-item" id="package%.loadlib">(.-)</section>')
-    )
-    assert(not loadlib:find("keyword%-local"), "package.loadlib is not a local binding")
-    assert(not loadlib:find("Read%-only binding"), "package.loadlib is not declared read-only")
+    assert(not packagePage:find('id="package.loadlib"', 1, true), "host loader leaked into the reference")
     local sidebar = assert(page:match('<aside class="nuppdoc%-sidebar".-</aside>'), "the page has a sidebar")
     assert(
         sidebar:find(
@@ -5995,8 +6029,10 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
     for _, library in ipairs(shapes) do
         assert(libraries[library.name], "missing library " .. library.name)
     end
-    for _, name in ipairs({"ffi", "jit.util", "jit.profile", "jit.zone", "jit.vmdef"}) do
-        assert(libraries[name], "missing required builtin " .. name)
+    assert(not libraries.bit, "private bit operations in the public reference")
+    assert(libraries.ffi, "missing required builtin ffi")
+    for _, name in ipairs({"jit", "jit.util", "jit.profile", "jit.zone", "jit.vmdef"}) do
+        assert(not libraries[name], "host module in the public reference: " .. name)
     end
     for _, name in ipairs({
         "print",
@@ -6023,16 +6059,15 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
         "load",
         "loadstring",
         "loadfile",
-        "setfenv",
-        "getfenv",
         "dofile",
-        "gcinfo",
-        "newproxy",
         "_G",
         "_VERSION",
         "warn"
     }) do
         assert(globals[name], "lost a callable, array, value or function global: " .. name)
+    end
+    for _, name in ipairs({"bit", "gcinfo", "getfenv", "setfenv", "newproxy"}) do
+        assert(not globals[name], "unavailable global in the reference: " .. name)
     end
     assert(not globals.arg, "raw host argv became a checked public global")
     assert(not globals.__nuppCloseFile, "compiler helper became a public global")
@@ -6102,7 +6137,7 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
     )
     local api = assert(sidebar:match('>API reference</a></summary>(.*)'))
     assert(api:find('data-module="io"><details open>', 1, true), "the current module's parent must be open")
-    assert(api:find('data-module="jit"><details>', 1, true), "an unrelated module branch starts open")
+    assert(api:find('data-module="example"><details>', 1, true), "an unrelated module branch starts open")
     local rootPage = readFile(dir .. "/site/modules/io/index.html")
     assert(rootPage:find('data-module="io"><details open>', 1, true), "the current module must show its children")
     local deepPage = readFile(dir .. "/site/modules/example/tools/widget/index.html")
@@ -6119,8 +6154,6 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
         "string",
         "table",
         "coroutine",
-        "bit",
-        "jit",
         "debug",
         "package",
         "ffi"
@@ -6128,9 +6161,8 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
         local _, count = api:gsub('data%-module="' .. name .. '"', '')
         assert(count == 1, name .. " has " .. count .. " roots")
     end
-    for _, name in ipairs({"jit.util", "jit.profile", "jit.zone", "jit.vmdef"}) do
-        assert(api:find('data-module="' .. name .. '"', 1, true), "missing nested builtin " .. name)
-    end
+    assert(not api:find('data-module="jit', 1, true), "retired host module in the sidebar")
+    assert(not api:find('data-module="bit"', 1, true), "retired bit module in the sidebar")
     assert(api:find('>functions</a>', 1, true), "global functions need their own group")
     assert(api:find('>globals</a>', 1, true), "global variables need their own group")
     assert(
@@ -6225,8 +6257,8 @@ function warn.emit(): nil end
 return warn
 ]=],
         [
-            "src/jit/zone.nupp"
-        ] = [=[module jit.zone
+            "src/debug/zone.nupp"
+        ] = [=[module debug.zone
 --[[Describes profiler zones.]]
 record Zone
     --- A user extension.
@@ -6239,7 +6271,26 @@ end
     local original, extractions = stdlib.page, 0
     stdlib.page = function(...)
         extractions = extractions + 1
-        return original(...)
+        local page = original(...)
+        -- Exercise projection and merging without exposing a host-only module.
+        local zone = assert(
+            doc.extract(
+                [[
+record Zone
+    metamethod __call: function(z: Zone, name: string?): string?
+    get: function(z: Zone): string?
+end
+local zone: Zone
+return zone
+]],
+                "zone.nupp",
+                "debug.zone",
+                {returnedAsModule = true}
+            )
+        )
+        page.modules[#page.modules + 1] = zone
+
+        return page
     end
     local ok, result = pcall(doc.build, dir, {include = {"src"}}, settings, {format = "both", output = "site"})
     stdlib.page = original
@@ -6279,21 +6330,19 @@ end
     local ffi = readFile(dir .. "/site/modules/ffi/index.html")
     assert(ffi:find('id="ffi.new"', 1, true), "returned record was not projected into the library")
     assert(not ffi:find('id="ffi.ffi"', 1, true), "private returned wrapper became public")
-    local util = readFile(dir .. "/site/modules/jit/util/index.html")
-    assert(util:find('id="jit.util.funcinfo"', 1, true), "typed returned binding was not projected")
-    local zone = readFile(dir .. "/site/modules/jit/zone/index.html")
-    for _, anchor in ipairs({"jit.zone.__call", "jit.zone.Zone", "jit.zone.Zone.extra", "jit.zone.Zone.get"}) do
+    local zone = readFile(dir .. "/site/modules/debug/zone/index.html")
+    for _, anchor in ipairs({"debug.zone.__call", "debug.zone.Zone", "debug.zone.Zone.extra", "debug.zone.Zone.get"}) do
         assert(zone:find('id="' .. anchor .. '"', 1, true), "lost a returned callable/type member: " .. anchor)
     end
-    local zoneText = readFile(dir .. "/site/modules/jit/zone/llms.txt")
+    local zoneText = readFile(dir .. "/site/modules/debug/zone/llms.txt")
     assert(zoneText:find("### `zone` _function_", 1, true), "module call was not promoted")
     assert(zoneText:find("function(name: string?): string?", 1, true), "module call retained its receiver")
     assert(not zoneText:find("### `__call` _function_", 1, true), "metamethod leaked into module functions")
-    local jitText = readFile(dir .. "/site/modules/jit/llms.txt")
-    assert(jitText:find("[`zone`](#jit.zone.__call)", 1, true), "parent module is missing the callable")
+    local debugText = readFile(dir .. "/site/modules/debug/llms.txt")
+    assert(debugText:find("[`zone`](#debug.zone.__call)", 1, true), "parent module is missing the callable")
     local index = readFile(dir .. "/site/reference/lua/llms.txt")
     assert(not index:find('<a id="ffi.ffi.new"></a>', 1, true), "obsolete wrapper anchor retained")
-    for _, name in ipairs({"io", "debug.bench", "string.extension", "assert", "io.cli", "ffi", "jit.util"}) do
+    for _, name in ipairs({"io", "debug.bench", "string.extension", "assert", "io.cli", "ffi"}) do
         assert(index:find("[`" .. name .. "`](", 1, true), "index misses module " .. name)
     end
     assert(not index:find("```nupp\nlocal open:", 1, true), "index duplicates library signatures")
@@ -6346,7 +6395,7 @@ end
     end
     assert(globalAssert and globalAssert.lua, "callable globals with named function types need Lua identity")
 
-    assert(modules.ffi and not modules["string.buffer"] and modules["jit.vmdef"])
+    assert(modules.ffi and not modules["string.buffer"] and not modules.jit and not modules["jit.vmdef"])
     assert(not modules.re and not modules.lpeg and not modules.number)
     os.execute("rm -rf '" .. dir .. "'")
 end

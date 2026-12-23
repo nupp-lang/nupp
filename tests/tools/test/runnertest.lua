@@ -59,6 +59,82 @@ do
     end
 end
 
+-- base-passes: the shell setup is in tests/run.lua and moves with the test files.
+function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen()
+    local source = read(ROOT .. "/tests/run.lua")
+    local first = assert(source:find("-- The suites predate Windows support", 1, true))
+    local last = assert(source:find("local caseDefinitions", first, true))
+    local setup = assert(
+        loadstring(
+            "local _G, package, os, io, require = ...\n" .. source:sub(
+                first,
+                last - 1
+            ) .. "\nreturn runnerShell.popen, runnerShell.execute",
+            "@nupp:test-runner"
+        )
+    )
+
+    local temporary = os.tmpname()
+    os.remove(temporary)
+    local packageMock = {config = "\\", loaded = {}}
+    local processIo = {open = io.open}
+    local received
+    local closes = 0
+    local executed
+    local args = {
+        getenv = function(name)
+            return name == "NUPP_BASH" and "C:/Program Files/Git/bin/bash.exe" or nil
+        end,
+        tmpname = function()
+            return temporary
+        end,
+        remove = os.remove,
+        execute = function(command)
+            executed = command
+            return 0
+        end,
+    }
+
+    local function standardPopen(command, mode)
+        received = {command, mode}
+        return {
+            read = function()
+                return "piece report"
+            end,
+            close = function()
+                closes = closes + 1
+                return true
+            end,
+        }
+    end
+
+    local function standardIo(name)
+        test.eq(name, "nupp.runtime.standardio")
+        processIo.popen = standardPopen
+        return {popen = standardPopen}
+    end
+
+    local popen, execute = setup({}, packageMock, args, processIo, standardIo)
+    test(processIo.popen ~= standardPopen, "the test wrapper installs over the provider")
+    processIo.popen = function()
+        error("the suite's replacement is not the runner's shell")
+    end
+    args.execute = processIo.popen
+
+    local pipe = popen("printf 'piece report'", "r")
+    test.eq(read(temporary .. ".sh"), "printf 'piece report'\n")
+    test.eq(pipe:read("*a"), "piece report")
+    pipe:_drop()
+    test.eq(pipe:close(), true)
+    test.eq(closes, 1)
+    test.eq(received[1][1], "C:/Program Files/Git/bin/bash.exe")
+    test.eq(received[1][2], temporary .. ".sh")
+    test.eq(received[2], "r")
+    test.eq(io.open(temporary .. ".sh", "rb"), nil)
+    test.eq(execute("printf 'piece report'"), 0)
+    test(executed:find("C:/Program Files/Git/bin/bash.exe", 1, true))
+end
+
 -- The suite's records as data. Decoded here rather than through the runner's
 -- own codec, which only a running runner preloads.
 local function decode(text)
@@ -978,12 +1054,10 @@ function M.processAndSharedWorkersRunAtTheSameTime()
     local shellMarker = dir .. "/shell-ready"
     local sharedMarker = dir .. "/shared-ready"
 
-    -- Each side waits on the wall clock, and long enough for the other to start.
-    -- The shell lane joins once the Nupp workers have claimed their pieces, and
-    -- its process worker boots after that: on a loaded four-core runner the two
-    -- together have taken over five seconds. The wait ends when the marker
-    -- appears, so the bound costs nothing when the lanes overlap. `os.clock` is
-    -- CPU time across every thread of the process, not elapsed time.
+    -- Each side waits on the wall clock, and long enough for the other to start. A
+    -- worker can take several seconds to boot on a loaded machine. The wait ends when
+    -- the marker appears, so the bound costs nothing when the lanes overlap. `os.clock`
+    -- is CPU time across every thread of the process, not elapsed time.
     local function suite(marker, other, shell)
         return (
             [=[
@@ -1034,7 +1108,13 @@ return M
     test.eq(invocation.status, 0, "the overlapping run succeeded" .. evidence(invocation))
     test.eq(report.total, 3, "all three execution lanes ran")
     test.eq(report.passed, 3, "isolated work ran first and shell work overlapped")
-    test.eq(#report.shards, 6, "each execution lane reported both planned slices")
+    local workers = {shared = 0, shell = 0, isolated = 0}
+    for _, shard in ipairs(report.shards) do
+        workers[shard.executionLane] = workers[shard.executionLane] + 1
+    end
+    test.eq(workers.isolated, 2, "isolated work has both slots before the other queues start")
+    test.eq(workers.shared, 1, "a shared worker leaves room for the shell worker")
+    test.eq(workers.shell, 1, "the two overlapping queues share the two slots")
     local reportedLanes = {}
     for _, suite in ipairs(report.suites) do
         if suite.executionLane then
@@ -1042,6 +1122,32 @@ return M
         end
     end
     test(reportedLanes.isolated and reportedLanes.shared and reportedLanes.shell)
+    os.execute("rm -rf " .. string.format("%q", dir))
+end
+
+-- base-passes: test strength copies the new scheduler in tests/run.lua over the base.
+function M.fullQueuesTakeTurnsWithinTheWorkerLimit()
+    local dir = copiedRunner()
+    local suite = "return {runs = function() %s end}\n"
+    for i = 1, 2 do
+        write(dir .. "/tests/base" .. i .. "test.lua", suite:format("assert(true)"))
+        write(dir .. "/tests/shell" .. i .. "test.lua", suite:format("assert(os.execute ~= nil)"))
+    end
+    local report = decode(runJson(dir, "--jobs=2 --json --timings=0 --no-color"))
+    test.eq(report.passed, 4)
+    local lastShared, firstShell = 0, math.huge
+    local workers = {shared = 0, shell = 0}
+    for _, shard in ipairs(report.shards) do
+        workers[shard.executionLane] = workers[shard.executionLane] + 1
+        if shard.executionLane == "shared" then
+            lastShared = math.max(lastShared, shard.collectedAt)
+        else
+            firstShell = math.min(firstShell, shard.startedAt)
+        end
+    end
+    test.eq(workers.shared, 2)
+    test.eq(workers.shell, 2)
+    test(lastShared <= firstShell, "both shared workers finish before two shell workers start")
     os.execute("rm -rf " .. string.format("%q", dir))
 end
 
@@ -1079,6 +1185,97 @@ return M
     test.eq(invocation.status, 0, "every piece found its handles" .. evidence(invocation))
     test.eq(report.passed, 3)
     os.execute("rm -rf " .. string.format("%q", dir))
+end
+
+-- base-passes: the shared-lane code moves with tests/run.lua.
+function M.aSharedProcessKeepsModulesAndTheirPublishedGlobals()
+    local dir = copiedRunner()
+    local queue = dir .. "/queue"
+    assert(os.execute("mkdir -p " .. string.format("%q", queue)) == 0)
+    write(dir .. "/tests/lanekept.lua", [[
+local M = {loads = 0}
+M.output = function() end
+_G.print = M.output
+return M
+]])
+    write(
+        dir .. "/tests/afirstloadtest.lua",
+        [[
+return {loadModule = function()
+    _G.laneLeakedGlobal = "left behind"
+    require("lanekept").loads = 1
+end}
+]]
+    )
+    write(
+        dir .. "/tests/bsecondloadtest.lua",
+        [[
+return {checkModule = function()
+    local kept = require("lanekept")
+    assert(kept.loads == 1, "the module loaded again")
+    assert(print == kept.output, "a loaded module's global was reset")
+    assert(rawget(_G, "laneLeakedGlobal") == nil, "a suite's global escaped")
+end}
+]]
+    )
+    write(queue .. "/order", "afirstloadtest\nbsecondloadtest\n")
+    write(queue .. "/piece-1", "afirstloadtest\n")
+    write(queue .. "/piece-2", "bsecondloadtest\n")
+
+    local output, invocation = capturedRun(
+        (
+            "cd %q && NUPP_TEST_SHARED_LANE=1 NUPP_TEST_BUILD=build %q --json --queue=%q 2>/dev/null"
+        ):format(dir, RUNNER, queue)
+    )
+    os.execute("rm -rf " .. string.format("%q", dir))
+    test.eq(invocation.status, 0, evidence(invocation))
+    test.eq(decode(output).passed, 2, output)
+end
+
+function M.aNuppSuiteLoadsCarriedAndCheckedProjectModules()
+    local dir = copiedRunner()
+    assert(os.execute("mkdir -p " .. string.format("%q", dir .. "/src")) == 0)
+    write(dir .. "/nupp.lua", 'return {include = {"src"}}\n')
+    write(
+        dir .. "/src/createvalue.lua",
+        [[
+return function()
+    local source = assert(io.open("src/typedvalue.nupp", "wb"))
+    source:write("module typedvalue\nexport const value: integer = missingRuntimeProjectValue\n")
+    source:close()
+    local valid = assert(io.open("src/goodvalue.nupp", "wb"))
+    valid:write("module goodvalue\nexport const value: integer = 42\n")
+    valid:close()
+end
+]]
+    )
+    write(
+        dir .. "/tests/carriedtest.nupp",
+        [[
+local function loadsEvents(): nil
+    local name = "ev" .. "ents"
+    local loaded = require(name) as any
+    assert(loaded.MessageBus ~= nil)
+end
+local function refusesAnUncheckedProjectModule(): nil
+    local create = require("createvalue") as any
+    create()
+    local valid = "good" .. "value"
+    assert((require(valid) as any).value == 42)
+    local name = "typed" .. "value"
+    local ok, problem = pcall(function(): any
+        return require(name)
+    end)
+    assert(not ok, "require accepted an invalid project module")
+    assert(tostring(problem):find("missingRuntimeProjectValue", 1, true), tostring(problem))
+end
+return {loadsEvents = loadsEvents, refusesAnUncheckedProjectModule = refusesAnUncheckedProjectModule}
+]]
+    )
+    local output, invocation = capturedRun(("cd %q && %s test --json 2>/dev/null"):format(dir, NUPP))
+    os.execute("rm -rf " .. string.format("%q", dir))
+    test.eq(invocation.status, 0, evidence(invocation))
+    test.eq(decode(output).passed, 2, output)
 end
 
 function M.nestedRunnerTemporaryNamesStayProcessDistinct()
@@ -1180,10 +1377,15 @@ function M.unknownRunnerOptionIsRejectedBeforeDiscovery()
     test.eq(output:find("suites across", 1, true), nil, "an unknown option does not start the suite")
 end
 
-function M.fixedWidthRuntimeUsesTheFreshProcessLane()
-    local isolated, isolatedRun = runRepositoryRunner("fixedwidthtest --lane=isolated --list-suites")
+-- base-passes: test strength copies the new lane rules in tests/run.lua over the base.
+function M.processStateSuitesUseTheFreshProcessLane()
+    local suites = "fixedwidthtest pegraphstagetest hostfacadestest pathtest"
+    local isolated, isolatedRun = runRepositoryRunner(suites .. " --scope=all --lane=isolated --list-suites")
     test.eq(isolatedRun.status, 0, "isolated lane listing failed" .. evidence(isolatedRun))
     test.matches(isolated, "fixedwidthtest")
+    test.matches(isolated, "pegraphstagetest")
+    test.matches(isolated, "hostfacadestest")
+    test.matches(isolated, "pathtest")
 
     local shell, shellRun = runRepositoryRunner("fixedwidthtest --lane=shell --list-suites")
     test.eq(shellRun.status, 0, "shell lane listing failed" .. evidence(shellRun))

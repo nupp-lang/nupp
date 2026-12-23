@@ -33,8 +33,12 @@ collected objects. Frame stores require no heap barrier: rescan their roots
 before completing marking. Heap mutations use the existing Nupp shading/
 barrier discipline so a new black-to-white edge cannot escape the cycle.
 
-Marking, weak-key/weak-value handling, ephemeron reachability, finalization and
-sweeping retain their required ordering. Object layout visitors are shared
+Keep marking, weak keys and values, ephemeron reachability and sweeping
+correct through the [cleanup migration](../language/nupp-language-contract.md#introspection-and-lifetime).
+While application finalizers exist, preserve their ordering and roots.
+After their callers migrate, reclaim native resources without reentering
+application code. The collector owns pacing and mode selection. Public
+statistics and explicit collection remain available. Object layout visitors are shared
 with transfer and snapshot traversal while each operation applies its own
 resource policy. Payload storage has a clear owner; a view retains that owner.
 Unmapping/resetting scoped memory is forbidden while a root, borrow, cleanup,
@@ -313,7 +317,7 @@ graph TD
     - [x] `collector-typed-pointers` Preserve typed pointer results across lowering
       - Carry pointer-result INTERNAL signatures, retaining checked pointee and nullability contracts through source, graph and owned sink. A machine pointer class alone must not authorize dereferencing a different physical type.
   - [ ] `collector-root-ownership` Check safepoint roots and closure code ownership
-    - [ ] `collector-safepoint-effects` Define final-core allocation/safepoint effects and root publication/recovery
+    - [x] `collector-safepoint-effects` Define final-core allocation/safepoint effects and root publication/recovery
       - A collector unit under `tests/core/units/nupp/core/` publishes roots against the final State/Frame owners, calls an allocating collector service, finds every root after it, and refuses a call whose frame ownership verification fails. Nonallocating INTERNAL leaf proofs do not establish managed-call safety. The existing VM recovery helper contract is not authority for a new core tuple; preserve frame ownership verification instead of bypassing it.
     - [ ] `collector-closure-ownership` Bind closure function identity to retained, traced code/image ownership.
       - Bind closure function identity to retained, traced code/image ownership.

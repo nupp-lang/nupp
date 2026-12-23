@@ -280,11 +280,11 @@ object identity, execute code from the input, or save process handles.
 registry of entry names, bindings, versions, and migrations, and any codec
 carries the snapshot through `document.storebinding()`.
 
-A value with no binding uses `serde.native.encodevalue` and `decodevalue`,
-which write LuaJIT's own binary serialization of a plain Lua value with no
-frame. `encodevalueinto` and `decodevaluefrom` append to and consume from a
-`bytes.Buffer`, one value at a time, so values can share a stream with raw
-bytes:
+A value with no binding uses `serde.native.encodevalue` and `decodevalue`.
+The native core reads and writes LuaJIT's plain-value wire format without a
+binding frame. `encodevalueinto` appends a value to a `bytes.Buffer`, and
+`decodevaluefrom` reads one value at a time. Values can share a stream with
+raw bytes.
 
 ```nupp
 local native = serde.native
@@ -295,8 +295,8 @@ assert(native.decodevaluefrom(stream).count == 3)
 assert(stream:get(3) == "\1\2\3" and #stream == 0)
 ```
 
-These values carry no version or member names, so a reader decides what the
-bytes mean. Decode only bytes from a source you trust.
+Unbound values carry no schema identifier or version. The application decides
+how to use the decoded value. Decode only bytes from a source you trust.
 
 The frame is not compatible with the previous JSON store snapshot format.
 Read old snapshots with the previous codec and write them through an explicit
@@ -305,7 +305,7 @@ versions rather than guessing a layout.
 
 ## Runtime support
 
-JSON and native persistence both run on the VM. Custom adapters use the
+JSON and native persistence both run on the native core. Custom adapters use the
 visitor path.
 
 ## Migration

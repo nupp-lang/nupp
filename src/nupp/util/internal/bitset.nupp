@@ -1,100 +1,24 @@
 module nupp.util.internal.bitset
 
-local bit: any = require("nupp.runtime.bitops")
-const band: function(number, number): integer = bit.band
-const bnot: function(number): integer = bit.bnot
-const bor: function(number, number): integer = bit.bor
-const bxor: function(number, number): integer = bit.bxor
-const lshift: function(number, number): integer = bit.lshift
-const rshift: function(number, number): integer = bit.rshift
-const tobit: function(number): integer = bit.tobit or function(value: number): integer
-    return band(value, -1) as integer
-end
 const BITS_PER_WORD = 32
 const WORD_SHIFT = 5
 const BIT_MASK = 31
 const ALL_ONES = 0xFFFFFFFF
 const DEFAULT_BITS = 64
 
--- The highest position a set holds. Word and bit offsets come from 32-bit `bit`
--- operations, which are exact only below 2^31: past it a position wraps onto a
--- small one, and a growth check computed the same way wraps to "no growth
--- needed" and lets a write land hundreds of megabytes past the storage.
+-- Keep positions in the signed 32-bit range. Validate before narrowing a
+-- position to a word index, including when the input is an integral float.
 const MAX_INDEX = 0x7FFFFFFF
 
-const HALF_MASK = 0xFFFF
-const HALF_SHIFT = 16
-
--- Half-word rather than byte tables: two probes per word instead of four. That
--- measured 1.58 times faster for the population count and 1.20 for the lowest
--- bit, against 128KB of static tables and the loop below that fills them. The
--- multiply-free SWAR population count was a wash, and the usual multiply form
--- cannot be spelled here because a Lua multiply goes through a double and loses
--- the low bits it depends on.
---
--- Nothing in Lua closes the rest of the gap: the machine has one instruction for
--- each of these and the bit library exposes neither.
---
--- They are built by the first construction rather than by loading this module,
--- because 128KB and the two loops below are a cost a program that never builds a
--- set should not pay. Every word helper below runs only on a set that exists, so
--- the constructor is the one place that has to ask.
-local POPCOUNT_HALF = nil as uint8[?]?
-local CTZ_HALF = nil as uint8[?]?
-
-local function buildTables(): nil
-    if POPCOUNT_HALF ~= nil then
-        return
-    end
-    local physical = require("nupp.runtime.storage")
-    local population = physical.allocateBytes(65536) as uint8[?]
-    local trailing = physical.allocateBytes(65536) as uint8[?]
-    @unsafe do
-        -- Each half is built from the one below it: the population of a value is
-        -- the population of the value without its lowest bit, plus one.
-        population[0] = 0
-        for value = 1, 65535 do
-            population[value] = population[band(value, value - 1)] + 1
-        end
-
-        -- A half with nothing set has no trailing-zero answer; 16 makes a caller
-        -- that probes the other half land on the right offset without a separate
-        -- test.
-        trailing[0] = 16
-        for value = 1, 65535 do
-            trailing[value] = band(value, 1) == 1 ? 0 : trailing[rshift(value, 1)] + 1
-        end
-    end
-    POPCOUNT_HALF = population
-    CTZ_HALF = trailing
+local function wordIndex(position: number): integer
+    return (position as integer) >> WORD_SHIFT
 end
 
---- Set bits in a word.
----
---- The cast is how a word helper reads a table `buildTables` has already filled:
---- only a set reaches here, and constructing one built them.
-local function popcount(word: integer): integer
-    local halves = POPCOUNT_HALF as uint8[?]
-    @unsafe do
-        return (halves[band(word, HALF_MASK)] + halves[band(rshift(word, HALF_SHIFT), HALF_MASK)]) as integer
-    end
+local function offsetOf(position: number): integer
+    return (position as integer) & BIT_MASK
 end
 
---- The position of the lowest set bit of a non-zero word.
-local function lowestBit(word: integer): integer
-    local halves = CTZ_HALF as uint8[?]
-    @unsafe do
-        local half = band(word, HALF_MASK)
-        if half ~= 0 then
-            return halves[half]
-        end
-
-        return (HALF_SHIFT + halves[band(rshift(word, HALF_SHIFT), HALF_MASK)]) as integer
-    end
-end
-
---- The number of words needed to hold `bits` bits, at least one. Ordinary
---- arithmetic rather than a shift, which would wrap for a count near 2^32.
+--- The number of words needed to hold `bits` bits, at least one.
 local function wordsFor(bits: integer): integer
     local words = ((bits + BIT_MASK) // BITS_PER_WORD)
     return words >= 1 ? words : 1
@@ -140,7 +64,7 @@ export record Bitset is Set<integer>
     @private population: integer
 
     --- Whether `population` needs recomputing. Set algebra marks it rather than
-    --- paying two popcounts per word to keep a number most callers never read.
+    --- updating the count for each word when most callers never read it.
     @private stale: boolean
 
     --- Creates an empty set.
@@ -154,7 +78,6 @@ export record Bitset is Set<integer>
         if bits > MAX_INDEX + 1 then
             error("nupp: bitset cannot hold more than 2^31 bits", 2)
         end
-        buildTables()
         local words = wordsFor(bits)
         local physical = require("nupp.runtime.storage")
         self.words = physical.allocateArray(physical.scalar("uint32"), words) as uint32[?]
@@ -192,24 +115,20 @@ export record Bitset is Set<integer>
     --- @param index the bit position, counting from 0
     --- @raises string when index is negative, past 2^31 - 1, or not an integer
     function set(self, index: number): nil
-        -- `rshift` is unsigned, so a negative index names a word near 2^27, and
-        -- one past `MAX_INDEX` wraps; either way the store below would land
-        -- outside the array. `get` and `clear` read such an index as absent and
-        -- answer with nothing; a write has no such reading, so it is refused.
         if not isPosition(index) then
             error("nupp: bitset index cannot be negative, fractional or past 2^31 - 1", 2)
         end
 
-        local word = rshift(index, WORD_SHIFT)
+        local word = wordIndex(index)
         if word >= self.capacity then
             self:reserve(index + 1)
         end
 
         @unsafe do
-            local previous = tobit(self.words[word])
-            local mask = lshift(1, band(index, BIT_MASK))
-            if band(previous, mask) == 0 then
-                self.words[word] = bor(previous, mask)
+            local previous = self.words[word]
+            local mask = math.u32.shiftleft(1, offsetOf(index))
+            if math.u32.andbits(previous, mask) == 0 then
+                self.words[word] = math.u32.orbits(previous, mask)
                 if not self.stale then
                     self.population = self.population + 1
                 end
@@ -228,16 +147,16 @@ export record Bitset is Set<integer>
         if not isPosition(index) then
             return
         end
-        local word = rshift(index, WORD_SHIFT)
+        local word = wordIndex(index)
         if word >= self.used then
             return
         end
 
         @unsafe do
-            local previous = tobit(self.words[word])
-            local mask = lshift(1, band(index, BIT_MASK))
-            if band(previous, mask) ~= 0 then
-                self.words[word] = band(previous, bnot(mask))
+            local previous = self.words[word]
+            local mask = math.u32.shiftleft(1, offsetOf(index))
+            if math.u32.andbits(previous, mask) ~= 0 then
+                self.words[word] = math.u32.andbits(previous, math.u32.notbits(mask))
                 if not self.stale then
                     self.population = self.population - 1
                 end
@@ -253,13 +172,13 @@ export record Bitset is Set<integer>
         if not isPosition(index) then
             return false
         end
-        local word = rshift(index, WORD_SHIFT)
+        local word = wordIndex(index)
         if word >= self.used then
             return false
         end
 
         @unsafe do
-            return band(tobit(self.words[word]), lshift(1, band(index, BIT_MASK))) ~= 0
+            return math.u32.andbits(self.words[word], math.u32.shiftleft(1, offsetOf(index))) ~= 0
         end
     end
 
@@ -283,12 +202,12 @@ export record Bitset is Set<integer>
 
         self:reserve(high + 1)
 
-        local firstWord = rshift(low, WORD_SHIFT)
-        local lastWord = rshift(high, WORD_SHIFT)
-        local lowBit = band(low, BIT_MASK)
-        local highBit = band(high, BIT_MASK)
-        local head = bnot(lshift(1, lowBit) - 1)
-        local tail = highBit == BIT_MASK ? ALL_ONES : lshift(1, highBit + 1) - 1
+        local firstWord = wordIndex(low)
+        local lastWord = wordIndex(high)
+        local lowBit = offsetOf(low)
+        local highBit = offsetOf(high)
+        local head = math.u32.shiftleft(ALL_ONES, lowBit)
+        local tail = math.u32.shiftrightlogical(ALL_ONES, BIT_MASK - highBit)
 
         -- Whole words are written at a time, so the population moves by the
         -- difference across the touched words rather than by one per bit. That
@@ -307,18 +226,18 @@ export record Bitset is Set<integer>
         local used = self.used
         @unsafe do
             if firstWord == lastWord then
-                local old = tobit(words[firstWord])
-                local new = bor(old, band(head, tail))
+                local old = words[firstWord]
+                local new = math.u32.orbits(old, math.u32.andbits(head, tail))
                 words[firstWord] = new
                 if exact then
-                    added = popcount(new) - popcount(old)
+                    added = math.u32.popcount(new) - math.u32.popcount(old)
                 end
             else
-                local old = tobit(words[firstWord])
-                local new = bor(old, head)
+                local old = words[firstWord]
+                local new = math.u32.orbits(old, head)
                 words[firstWord] = new
                 if exact then
-                    added = popcount(new) - popcount(old)
+                    added = math.u32.popcount(new) - math.u32.popcount(old)
                 end
 
                 -- Middle words that already hold bits, and then the ones known
@@ -328,7 +247,7 @@ export record Bitset is Set<integer>
                 local counted = reached < firstWord ? firstWord : reached
                 if exact then
                     for word = firstWord + 1, counted do
-                        added = added + BITS_PER_WORD - popcount(tobit(words[word]))
+                        added = added + BITS_PER_WORD - math.u32.popcount(words[word])
                         words[word] = ALL_ONES
                     end
                     if counted < lastMiddle then
@@ -343,11 +262,11 @@ export record Bitset is Set<integer>
                     end
                 end
 
-                old = tobit(words[lastWord])
-                new = bor(old, tail)
+                old = words[lastWord]
+                new = math.u32.orbits(old, tail)
                 words[lastWord] = new
                 if exact then
-                    added = added + popcount(new) - popcount(old)
+                    added = added + math.u32.popcount(new) - math.u32.popcount(old)
                 end
             end
 
@@ -376,7 +295,7 @@ export record Bitset is Set<integer>
         local total = 0
         @unsafe do
             for word = 0, self.used - 1 do
-                total = total + popcount(tobit(words[word]))
+                total = total + math.u32.popcount(words[word])
             end
         end
         local resolved = total as integer
@@ -436,7 +355,7 @@ export record Bitset is Set<integer>
         end
 
         @unsafe do
-            return tobit(self.words[position])
+            return math.u32.toi32(self.words[position])
         end
     end
 
@@ -451,32 +370,27 @@ export record Bitset is Set<integer>
         if not isPosition(start) then
             return -1
         end
-        local first = rshift(start, WORD_SHIFT)
+        local first = wordIndex(start)
         local used = self.used
         if first >= used then
             return -1
         end
 
         local words = self.words
-        -- A bounded `for` rather than an unbounded loop over the words. An
-        -- unbounded one is an inner loop LuaJIT re-detects on every pass of
-        -- whatever loop the walk sits in, and the thrash costs far more than the
-        -- scan: the first shape of this measured nine times slower than the
-        -- stateful scan it replaced.
         @unsafe do
-            local partial = tobit(words[first])
-            local offset = band(start, BIT_MASK)
+            local partial = words[first]
+            local offset = offsetOf(start)
             if offset ~= 0 then
-                partial = band(partial, bnot(lshift(1, offset) - 1))
+                partial = math.u32.andbits(partial, math.u32.shiftleft(ALL_ONES, offset))
             end
             if partial ~= 0 then
-                return lshift(first, WORD_SHIFT) + lowestBit(partial)
+                return (first << WORD_SHIFT) + math.u32.trailingzeros(partial)
             end
 
             for word = first + 1, used - 1 do
-                local bits = tobit(words[word])
+                local bits = words[word]
                 if bits ~= 0 then
-                    return lshift(word, WORD_SHIFT) + lowestBit(bits)
+                    return (word << WORD_SHIFT) + math.u32.trailingzeros(bits)
                 end
             end
         end
@@ -510,7 +424,7 @@ export record Bitset is Set<integer>
         if not (start <= MAX_INDEX) then
             return 0, -1
         end
-        local first = rshift(start, WORD_SHIFT)
+        local first = wordIndex(start)
         local used = self.used
         if first >= used then
             return 0, -1
@@ -520,25 +434,23 @@ export record Bitset is Set<integer>
         end
 
         local words = self.words
-        local offset = band(start, BIT_MASK)
+        local offset = offsetOf(start)
         local written = 0
-        -- Both loops are bounded. The inner one cannot run past a word's width,
-        -- and an unbounded loop here would be an inner loop LuaJIT re-detects on
-        -- every pass of whatever loop the extraction sits in.
+        -- Each pass clears one bit, so a word takes at most 32 passes.
         @unsafe do
             for word = first, used - 1 do
-                local bits = tobit(words[word])
+                local bits = words[word]
                 if word == first and offset ~= 0 then
-                    bits = band(bits, bnot(lshift(1, offset) - 1))
+                    bits = math.u32.andbits(bits, math.u32.shiftleft(ALL_ONES, offset))
                 end
 
-                local base = lshift(word, WORD_SHIFT)
+                local base = (word << WORD_SHIFT)
                 for _ = 1, BITS_PER_WORD do
                     if bits == 0 then
                         break
                     end
 
-                    local position = base + lowestBit(bits)
+                    local position = base + math.u32.trailingzeros(bits)
                     if written >= capacity then
                         return written as integer, position
                     end
@@ -546,7 +458,7 @@ export record Bitset is Set<integer>
                     written = (written + 1) as integer
                     -- Clearing the lowest set bit is cheaper than masking the
                     -- word again from the position just reported.
-                    bits = band(bits, bits - 1)
+                    bits = math.u32.andbits(bits, math.u32.sub(bits, 1))
                 end
             end
         end
@@ -568,8 +480,8 @@ export record Bitset is Set<integer>
         local words, theirWords = self.words, other.words
         @unsafe do
             for word = 0, shared - 1 do
-                local theirs = tobit(theirWords[word])
-                if band(tobit(words[word]), theirs) ~= theirs then
+                local theirs = theirWords[word]
+                if math.u32.andbits(words[word], theirs) ~= theirs then
                     return false
                 end
             end
@@ -577,7 +489,7 @@ export record Bitset is Set<integer>
             -- bit, words beyond this set's bound may all be zero and therefore
             -- still form a subset.
             for word = shared, otherUsed - 1 do
-                if tobit(theirWords[word]) ~= 0 then
+                if theirWords[word] ~= 0 then
                     return false
                 end
             end
@@ -596,7 +508,7 @@ export record Bitset is Set<integer>
         local words, theirWords = self.words, other.words
         @unsafe do
             for word = 0, limit - 1 do
-                if band(tobit(words[word]), tobit(theirWords[word])) ~= 0 then
+                if math.u32.andbits(words[word], theirWords[word]) ~= 0 then
                     return true
                 end
             end
@@ -656,7 +568,7 @@ export record Bitset is Set<integer>
         local words, theirWords = self.words, other.words
         @unsafe do
             for word = 0, otherUsed - 1 do
-                words[word] = bor(tobit(words[word]), tobit(theirWords[word]))
+                words[word] = math.u32.orbits(words[word], theirWords[word])
             end
         end
 
@@ -679,7 +591,7 @@ export record Bitset is Set<integer>
         local words, theirWords = self.words, other.words
         @unsafe do
             for word = 0, shared - 1 do
-                words[word] = band(tobit(words[word]), tobit(theirWords[word]))
+                words[word] = math.u32.andbits(words[word], theirWords[word])
             end
             for word = shared, used - 1 do
                 words[word] = 0
@@ -704,7 +616,7 @@ export record Bitset is Set<integer>
         local words, theirWords = self.words, other.words
         @unsafe do
             for word = 0, limit - 1 do
-                words[word] = band(tobit(words[word]), bnot(tobit(theirWords[word])))
+                words[word] = math.u32.andbits(words[word], math.u32.notbits(theirWords[word]))
             end
         end
 
@@ -725,7 +637,7 @@ export record Bitset is Set<integer>
         local words, theirWords = self.words, other.words
         @unsafe do
             for word = 0, otherUsed - 1 do
-                words[word] = bxor(tobit(words[word]), tobit(theirWords[word]))
+                words[word] = math.u32.xorbits(words[word], theirWords[word])
             end
         end
 

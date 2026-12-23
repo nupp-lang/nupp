@@ -1,0 +1,9 @@
+module nupp.graphics.transport.encode
+
+local fixture = require("nupp.graphics.transport.fixture")
+local args = io.cli.args
+local root = assert(args[1], "pass a fixture directory")
+local path = assert(args[2], "pass an output packet path")
+local output = assert(io.open(path, "wb"))
+assert(output:write(fixture.encode(root)))
+assert(output:close())

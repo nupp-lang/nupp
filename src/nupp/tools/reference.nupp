@@ -830,7 +830,7 @@ return m
 
     reference.Section(
         title = "Associated types",
-        codes = {"NUPP2127", "NUPP2128", "NUPP2129", "NUPP2134", "NUPP2135"},
+        codes = {"NUPP2127", "NUPP2128", "NUPP2129", "NUPP2134", "NUPP2135", "NUPP2150", "NUPP2151"},
         body = [=[
 An interface may state a type it does not name. Whatever takes the contract
 names it, and the name is reached through whatever answered it: `T.Item` on a
@@ -862,6 +862,11 @@ projection is legal only once it resolves concretely where a C layout is needed,
 and an interface leaving one unsettled cannot carry `satisfies`. `== any` is
 fixed and still settles nothing. An answer whose head inference never reached is
 checked as `any` and reported by `erased-projection`.
+
+A generic function can follow its result types with `where A.Item == B.Item`
+or `where A.Item == string`. Separate multiple equalities with commas. In the
+body, equal projections are interchangeable. A call must prove the equalities
+from its inferred or explicit type arguments. The clause erases at runtime.
 ]=],
         example = [=[
 local m = {}
@@ -2897,12 +2902,13 @@ and NaN and the infinities have no literal form.
 
 A block reads only its own locals and the compile-time environment. A runtime
 local, an upvalue, module state, or a global is `NUPP2410`, and it may not write
-to one either. The environment is an allowlist: `assert`, `error`, `ipairs`,
-`pairs`, `select`, `tonumber`, `tostring`, `type`, and named members of `math`,
-`string`, `table` and `bit`. A member the allowlist leaves out is `NUPP2411` and
-says which. There is no `io`, `os`, `require`, `ffi`, `debug`, `load`, clock, or
-randomness. Determinism also excludes platform-varying libm functions and
-table-address `tostring`, and `pairs` is sorted.
+to one either. The environment allows `assert`, `error`, `ipairs`, `pairs`,
+`select`, `tonumber`, `tostring`, `type`, and named members of `math`, `string`,
+and `table`. Use bitwise operators inside the block. The checker reports
+unavailable members by name (`NUPP2411`). There is no `io`, `os`, `require`,
+`ffi`, `debug`, `load`, clock, or randomness. Determinism also excludes
+platform-varying libm functions and table-address `tostring`, and `pairs` is
+sorted.
 
 Evaluation runs in an isolated, cancellable worker with step, call-depth, time,
 memory, result, and protocol limits, so a crash or an oversized result fails

@@ -485,8 +485,9 @@ duplicate instead of letting one selector run two different measurements.
 Order is shuffled, and reshuffled every fork round: running one benchmark's
 replicates back to back would hand it a contiguous slice of the machine's
 thermal history, which is the confound replication exists to break. `--seed N`
-reproduces an order. Each child has a 120-second deadline, and `--timeout-ms`
-sets another.
+reproduces an order with the same Nupp version and benchmark selection.
+The run records both the seed and the version. Each child has a 120-second
+deadline, and `--timeout-ms` sets another.
 
 ## Run gates
 
@@ -532,6 +533,7 @@ benchmarks[].summary                fork summaries, and the interval or why it
                                     was withheld
 benchmarks[].summary.intervalWithheld   below-minimum-forks | trend-warning
 root.forks, root.seed               replication and the permutation order
+root.nuppVersion                    Nupp version used for that order
 root.machineKey                     what durations may be compared across
 root.comparison                     interleaved | observational
 ```

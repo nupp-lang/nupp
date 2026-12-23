@@ -428,7 +428,7 @@ export record Access<T is own.Copyable>
         local value: any
         if self.constructor ~= nil then
             local construct = target["__nuppCtor" .. tostring(self.constructor)]
-            value = construct(unpack(arguments, 1, #self.parameters))
+            value = construct(table.unpack(arguments, 1, #self.parameters))
         else
             value = self.info.types[self.typeindex].kind == "struct" and target() or setmetatable({}, target)
             for _, parameter in ipairs(self.parameters) do

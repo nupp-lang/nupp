@@ -80,6 +80,31 @@ static int receive (uint64_t endpoint) {
   return reply(text);
 }
 
+static int reporting (uint64_t sender) {
+  if (!nupp_worker_progress_due() ||
+      nupp_worker_progress_publish("first", 5) != 1 ||
+      nupp_channel_send(sender, "r", 1, 1) != NUPP_CHANNEL_SENT) {
+    return 1;
+  }
+
+  while (!nupp_worker_cancelled()) {
+    if (!await()) {
+      return 1;
+    }
+  }
+
+  if (nupp_worker_progress_due() ||
+      nupp_worker_progress_publish("x", NUPP_WORKER_PROGRESS_LIMIT + 1) !=
+          -EINVAL ||
+      nupp_worker_progress_publish("final", 5) != 2) {
+    return 1;
+  }
+
+  nupp_channel_close(sender);
+
+  return reply("progress");
+}
+
 /* The bundle a worker enters: its request's first byte says what it does. */
 static int runner (void) {
   char request[64] = {0};
@@ -105,6 +130,9 @@ static int runner (void) {
       }
 
       return reply("stopped");
+
+    case 'p':
+      return reporting(strtoull(request + 1, NULL, 10));
 
     case 'r':
       return receive(strtoull(request + 1, NULL, 10));
@@ -142,6 +170,52 @@ static void replies (void) {
   finished(echo, 0, "echo");
   finished(fail, 1, NULL);
   check(nupp_worker_status(echo) == -ESRCH, "a released worker is gone");
+}
+
+static void progress (void) {
+  int64_t key = nupp_channel_create(1, 1);
+  check(key > 0, "the worker readiness channel opens");
+  uint64_t sender = (uint64_t)key * 2 + 1, receiver = (uint64_t)key * 2;
+  char request[64];
+  snprintf(request, sizeof request, "p%llu", (unsigned long long)sender);
+  uint64_t id = start(request);
+  char ready;
+  int64_t taken;
+
+  while ((taken = nupp_channel_take(receiver, &ready, 1)) == -EAGAIN) {
+    nupp_channel_subscribe(receiver);
+
+    if (nupp_channel_ready(receiver, 0) == 1 && !await()) {
+      break;
+    }
+  }
+
+  check(taken == 1 && ready == 'r', "a running worker published");
+  check(nupp_worker_progress_configure(id, UINT64_MAX) == 0,
+        "the owner sets the cadence");
+  check(nupp_worker_progress_sequence(id) == 1, "the first sequence is read");
+  check(nupp_worker_progress_bytes(id, 1) == 5, "the first size is read");
+  char text[8] = {0};
+  check(nupp_worker_progress_copy(id, 1, text, 2) == -ENOBUFS && !text[0],
+        "a short buffer leaves the report untouched");
+  check(nupp_worker_progress_copy(id, 1, text, sizeof text) == 5 &&
+            !memcmp(text, "first", 5),
+        "a report is observable before settlement");
+
+  check(nupp_worker_cancel(id) == 0, "the reporting worker is cancelled");
+  check(nupp_worker_join(id) == 0,
+        "the last report is forced before the reply");
+  check(nupp_worker_progress_sequence(id) == 2, "the last sequence is read");
+  check(nupp_worker_progress_bytes(id, 1) == -EAGAIN &&
+            nupp_worker_progress_copy(id, 1, text, sizeof text) == -EAGAIN,
+        "both steps reject a replaced sequence");
+  check(nupp_worker_progress_copy(id, 2, text, sizeof text) == 5 &&
+            !memcmp(text, "final", 5),
+        "the final report replaces the first");
+  finished(id, 0, "progress");
+  check(nupp_worker_progress_sequence(id) == -ESRCH,
+        "releasing the worker removes its report");
+  check(nupp_channel_close(receiver) == 0, "the readiness channel closes");
 }
 
 static void queues (void) {
@@ -289,6 +363,7 @@ int main (void) {
   check(nupp_worker_request_bytes() == -1, "the process is not a worker");
   check(nupp_worker_wake_descriptor() >= 0, "the process has a wake pipe");
   replies();
+  progress();
   queues();
   bounds();
   described();

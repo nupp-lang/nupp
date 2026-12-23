@@ -133,8 +133,8 @@ is permanent.
 2.6 A table created untyped has no shape. It may be passed to a parameter of
 table type `{V}` or `{[K]: V}` only through a `TAGCHECK` that walks it once
 and then stamps it with the element types, after which untyped writes into
-it check those types as 2.5 does. A `.d.nupp` declaration for a `.lua` module
-is a promise checked the same way, on the write side, at the first boundary.
+it check those types as 2.5 does. An adapter for a dynamic provider
+checks its promised interface the same way at the first typed boundary.
 
 2.7 Nominal acceptance: a parameter of record type R accepts an object whose
 shape is R or a declared subtype whose layout extends R's as a prefix. Field
@@ -275,7 +275,7 @@ placement from the relocated keys and keeps the entry order. Record
 overflow parts are the same table. The array part and `#` are unchanged.
 Decided 2026-10-14 over content hashing with a per-object serial, which
 would have needed a header word the 32-byte layout does not have; a serial
-for snapshot deltas (snapshot plan section 4) remains a separate decision.
+for snapshot deltas (snapshot plan section 4) is decided in 4.15.
 Representation: a dense entry array of (key, value) in insertion order and
 an index of entry positions probed by the hash; `next` finds the entry
 through the index and continues from the following position. Gate: the
@@ -297,11 +297,11 @@ signatures, nominal shape identities, and dependency digests. Cross-image
 function values identify both image and function, rather than treating a local
 index as process-global. An incompatible or missing import is a load error;
 it cannot silently become an `any` call. Source-only plugins are checked and
-compiled to this same image format before loading. Loading a plugin
-invalidates compiled code whose call-target assumptions it breaks (5.3). A
-typed plugin's code tiers up like the program's own; code compiled from Lua
-source at run time, a Lua plugin's or a `load` chunk's, runs only in the
-interpreter.
+compiled to this same image format before loading. Resolve imports for
+each instance before publishing its bindings. Installing an independent
+instance leaves linked imports intact. Explicit replacement invalidates
+dependent code (5.3). See the [runtime evaluation rules](../../../todo/language/nupp-language-contract.md#runtime-evaluation)
+for source units, imports and diagnostics.
 
 3.2 Register classes: value, integer, float, vector-by-species. An operand
 names a class by the opcode and an index within the class. The verifier
@@ -504,6 +504,30 @@ check costs the same as a plain store with root push and pop (1.01 against
 against 0.79 ns per object); the deciding fact is that runtime data never
 enters the heap.
 
+4.15 Snapshot identity (2026-12-22). Objects never move (4.1, 4.9), so an
+address names one object for its whole life and only slot reuse can confuse
+it. A small object's snapshot identity is its heap's owner, the heap's
+epoch, its slot address and that slot's reuse count; a large object's
+replaces the count with a serial it takes when mapped, since a later mapping
+may land at the same address. The counts are one `uint32` per slot in a
+side array each chunk maps, recorded in `ChunkHeader.counts`, and the
+allocator raises a slot's count when it hands the slot out again. The header
+stays 32 bytes. Identity is off unless `heap.enableIdentity` turns it on for
+a heap; off, no array is mapped and the allocator only tests one pointer
+when it reuses a slot. A count at its limit restarts at 0 and raises the
+epoch, which changes every identity in the heap at once, so no identity
+repeats and a history consumer takes a keyframe. Identities are per heap,
+because heaps exchange copied values, never references (10.10).
+Not chosen: an 8-byte header word holding a serial. Measured on an Apple
+M5 Pro (macOS 26.7) on the parser workload (18 largest compiler, tool and
+core sources, 2.7 MB) and the checker workload (`project/query.nupp`, median
+of seven), three alternating runs each: parse and check times stayed within
+run-to-run noise for both (0.91 to 1.02 s, 35 to 39 ms). Peak RSS was
+328.5 MiB with identity off, 335.2 MiB (+2.0%) with the counts on, and
+352.5 MiB (+7.3%) with the header word emulated as 8 more bytes per object,
+which also grew chunk mappings from 115.9 to 142.6 MiB as objects moved up a
+size class. The word pays that on every heap whether history is on or not.
+
 ### 5. Interpreter and execution transfer
 
 5.1 Frames are records on a per-task frame stack, not native frames. A frame
@@ -603,10 +627,10 @@ store only into pages it mapped and has not yet write-protected or freed,
 and into the request records the compiler took.
 Compiled code speculates on call
 targets and hot paths in typed code, never on the tag, shape or metamethods
-of an `any` value. Loading code that breaks a call target compiled code
-assumed invalidates that code, and frames running it leave through its
-exits. Bytecode compiled from Lua source at run time never tiers up
-(amended 2026-12-13, partial-evaluation compiler D15 and D16).
+of an `any` value. Checked Nupp functions loaded at run time follow the
+same tiering rules as bundled functions. Replacing a recorded call target
+at a safe point invalidates dependent code. Active frames leave through
+its exits. Loading unrelated code leaves those assumptions intact.
 
 5.4 Typed registers in compiled code are machine registers and spill slots;
 their values enter the interpreter's frame record only at a park (5.6) or a
@@ -743,8 +767,8 @@ body on a worker lane and its `await` parks the caller.
 
 ### 7. FFI
 
-7.1 An `extern` declaration in a `.d.nupp` file names a symbol, a library,
-and a signature in the language's types; the compiler computes the C layout
+7.1 A `cdef function` in an ordinary module declares the symbol and its
+signature. The binding identifies the library. The compiler computes the C layout
 of every struct it mentions with `targetlayout`. `CCALL` carries a signature
 id; the JIT emits a direct call under the platform ABI; the interpreter
 calls through a per-signature trampoline generated at load.

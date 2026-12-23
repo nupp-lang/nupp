@@ -69,8 +69,8 @@ programs below replace the job.
   included.
 - `pedifferentialtest` starts at seed 1 in every run, so CI has only ever
   run the same 300 programs.
-- Its independent oracle, reference Lua 5.5, is skipped in CI. No
-  workflow sets `NUPP_LUA_REFERENCE`.
+- The Nupp corpus needs independent expected results even when the optional
+  shared-subset comparison cannot run.
 
 ### Random programs
 
@@ -86,12 +86,16 @@ gains:
   and unsigned, and are written from more than one width, or as a Boolean
   and then an integer through `and` and `or`.
 
-The Lua twin renders an owner as a `<close>` local whose `__close` logs
-the same id, and a move clears its flag. Lua then says independently
-which owners close, once each, and in what order. Lua integers have no
-unsigned form, so the twin spells `uint64` order, division and text with
-`math.ult` and integer arithmetic. Lua has no native units: interpretation
-is their oracle.
+Generate expected cleanup logs from the owners in scope and their moves.
+Each exit closes the remaining owners once, in reverse order. Check unsigned
+order, division and text against independent integer fixtures. Compare
+native units with interpretation.
+
+Use the existing Lua twin only as an independent check where both languages
+deliberately agree. Keep a mismatch in that subset a failure. Give divergent
+cases a Nupp fixture and an explicit expected result. Never change Nupp to
+satisfy an incidental Lua result. See the
+[Nupp language contract](../language/nupp-language-contract.md#requirements).
 
 A clean refusal is counted and is not a failure when the construct is
 listed as refused. A fault raised inside the compiler always fails.
@@ -140,7 +144,7 @@ import, at one to three modules' distance from the reader. Both bugs of
 chunk lacks, and it runs only on the nightly Mac. A suite on Linux loads
 chunks that between them hold every opcode `chunkadmission` admits. For
 each operand whose bound admission can check, the value one past it must
-make `load` answer nil and "bad binary format". A chunk with the value
+fail internal binary admission before execution. A chunk with the value
 just inside must load. It then runs in a child process, where it may
 finish, raise, or end as an invalid program, and nothing else: memory
 on both sides of the stacks and arrays it was given holds a pattern that
@@ -256,7 +260,7 @@ it. The [landing order](../planning/rewrite-nupp.md#design) lists it.
 graph TD
   subgraph phase_compiler_checks_ready["compiler-checks-ready Make the checks that exist run, vary and fit"]
     compiler_checks_nightly["compiler-checks-nightly Make the nightly core guest legs pass"]
-    compiler_checks_seeds["compiler-checks-seeds Run new programs and the reference interpreter"]
+    compiler_checks_seeds["compiler-checks-seeds Run new programs against independent results"]
     compiler_checks_limit["compiler-checks-limit Hold a check to 60 s of wall time"]
   end
   subgraph phase_compiler_checks_generated["compiler-checks-generated Compare generated programs, graphs, edits and chunks"]
@@ -292,12 +296,12 @@ graph TD
 ## Tasks
 
 - [ ] `compiler-checks-ready` Make the checks that exist run, vary and fit (**PHASE**)
-  - [ ] `compiler-checks-nightly` Make the nightly core guest legs pass
+  - [x] `compiler-checks-nightly` Make the nightly core guest legs pass
     - `tests/core/guests/inventory.json` lists every guest case the harness runs, no listed case is missing from a run, and `unit:harness` and `guest:harness` pass.
     - The eight `macOS arm64 / core guests` legs pass on a dispatched run, linked from the PR body.
-  - [ ] `compiler-checks-seeds` Run new programs and the reference interpreter
+  - [ ] `compiler-checks-seeds` Run new programs against independent results
     - On a pull request `pedifferentialtest` takes its first seed from the head commit and prints it. A merge group runs the committed corpus and seeds 1 to 300. The nightly run takes its seed from its commit.
-    - The Linux arm64 leg sets `NUPP_LUA_REFERENCE` to a Lua 5.5 pinned by digest, and fails when the reference does not run. Other hosts skip it, as today.
+    - Require the Nupp corpus and independent expected results on Linux arm64. Report shared-subset comparisons separately when the reference interpreter is available. Test a deliberate mismatch and verify that missing Lua skips no Nupp case.
   - [ ] `compiler-checks-limit` Hold a check to 60 s of wall time
     - One runner starts each check, stops it at 60 s from the start of its command, prints what it did not reach, and fails it under its floor of cases.
     - CI makes one leg after `build-linux` of each file under `tests/compiler/checks/`, and `required-ci` requires every leg the change selects. `cichangeclassifiertest` and `.github/ci-coverage.json` cover the job, and a test adds a check by adding a file alone.
@@ -307,7 +311,7 @@ graph TD
 - [ ] `compiler-checks-generated` Compare generated programs, graphs, edits and chunks (**PHASE**)
   - [ ] `compiler-checks-kinds` Generate the cases reviews found bugs in (**PARALLEL**)
     - [ ] `compiler-checks-programs` Generate owners, unsigned words and native widths
-      - `generator.lua` makes each construct the design lists, and the Lua twin logs the same closes in the same order.
+      - `generator.lua` makes each construct the design lists. Compare the order and count of closes with the expected log, including moves and early exits. Cover unsigned limits with independent fixtures.
       - A fault inside the compiler fails, and a refusal fails unless its construct is listed as refused.
       - The PR body gives the check's time in three CI runs, each at most 60 s, and the number of programs each ran.
       - It is a file under `tests/compiler/checks/`, and its leg is required.

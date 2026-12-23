@@ -76,6 +76,46 @@ function M.aHalfCloseIsTheEndInOneDirectionOnly()
     listener:close()
 end
 
+-- base-passes: ports the pending read check to the existing native socket provider.
+function M.aQuietStreamParksUntilItsPeerWrites()
+    local listener, client, served = pair()
+    local suspensionHost = require("coroutine.host")
+    local wrote = false
+    local installation = suspensionHost.install({
+        canpark = function()
+            return true
+        end,
+        shutdown = function()
+        end,
+        park = function(_, waiting, cancel)
+            local started = os.clock()
+            if not wrote then
+                assert(not waiting:ready(), "the read is pending before the peer writes")
+                wrote = true
+                assert(client:write("ping"))
+            end
+            while not waiting:ready() do
+                suspensionHost.poll()
+                if os.clock() - started > 5 then
+                    cancel()
+                    error("the loopback read did not become ready", 0)
+                end
+            end
+        end,
+    })
+    local ok, data = pcall(function()
+        return assert(served:read(4))
+    end)
+    installation:close()
+    served:close()
+    client:close()
+    listener:close()
+
+    assert(ok, data)
+    assert(wrote, "the peer wrote from inside the park")
+    testAssert.eq(data, "ping")
+end
+
 function M.aLargeValueCrossesInPieces()
     -- Larger than the send bound and larger than one read, so both the write
     -- loop and the read loop have to come back for the rest.
@@ -793,6 +833,30 @@ function M.streamSpansPreservePayloadAndEndOfStream()
     listener:close()
     payload:close();
     result:close()
+end
+
+-- base-passes: pins the lease contract across the direct TCP read.
+function M.streamReadLeasesCommitPartialProgressAndPreserveBytesOnFailure()
+    local listener, client, server = pair()
+    assert(client:write("abc"))
+    assert(client:shutdownwrite())
+    local output = require("bytes").Buffer.create("prefix")
+    local total = 0
+    while total < 3 do
+        local count, reason = server:readinto(output:reserve(12))
+        assert(count and count > 0, reason)
+        total = total + count
+    end
+    test.eq(server:readinto(output:reserve(12)), 0)
+    test.eq(output:tostring(), "prefixabc")
+    server:close()
+    local count, failure = server:readinto(output:reserve(12))
+    test.eq(count, nil)
+    assert(type(failure) == "string" and #failure > 0, tostring(failure))
+    test.eq(output:tostring(), "prefixabc")
+    output:close()
+    client:close()
+    listener:close()
 end
 
 return M

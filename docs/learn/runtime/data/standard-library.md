@@ -91,8 +91,7 @@ intrinsic namespaces and the declared modules:
 - `io.window` opens one window and pumps its frames on the process main thread.
 - `io.gamepad` reports attached gamepads by slot, with typed events and level queries.
 - [](os.randombytes) provides cryptographically secure random bytes.
-  [](math.Xoshiro128) owns deterministic pseudo-random sequences with explicit,
-  serializable state.
+  `math.Random` generates [repeatable sequences](../math.md#random-sequences).
 - [](coroutine.suspend) waits for a callback result. [](coroutine) owns
   application task scopes, and [](coroutine.Scope.work) provides isolated worker
   lanes. [](coroutine.source) registers readiness sources.
@@ -103,6 +102,43 @@ intrinsic namespaces and the declared modules:
 
 See [gpu.md](../../performance/ahead-of-time/gpu.md) for GPU kernels, and [workers.md](../concurrency/workers.md) for the worker
 scheduler and sendable values.
+
+### Filling a table range
+
+`table.fill(t, value, first, last)` assigns the same value to an inclusive range
+of integer keys in a mutable general table. The bounds default to 1 and the raw
+length at entry. Supply both bounds when filling a sparse range. Each bound
+you supply must be a positive integer. A nonempty range covers
+`last - first + 1` keys. Reversed bounds select an empty range. The runtime
+checks the bounds and the range size before writing any keys.
+
+Passing nil clears the selected keys. Reference values remain shared. The
+operation uses raw entries and skips indexing and length metamethods. Sets,
+closed records, and packed storage require their own operations.
+
+```nupp
+local states: {string} = {"queued", "queued", "queued"}
+table.fill(states, "ready", 1, 2)
+```
+
+### Reserving table capacity
+
+`table.reserve(t, nseq, nrec)` requests a minimum number of sequence slots and
+space for at least `nrec` hash entries. Omit either count to leave that region's
+requirement unchanged. Counts must be nonnegative integers. The core may round
+them up. Reserving space preserves all entries, and failure leaves the table's
+existing storage intact.
+
+`table.capacity(t)` returns the allocated sequence slots and the number of hash
+entries the table can accommodate under its load policy. It reads both counts
+without scanning entries or allocating. The counts include unused slots and
+use the same units as `table.reserve`. Frozen general tables allow inspection.
+
+These operations support general tables with open integer keys on the native
+core. Packed arrays, sets, and closed records use their own operations.
+`table.fill`, `table.reserve`, and `table.capacity` are available on macOS
+ARM64, Linux ARM64 and x86-64, and Windows ARM64 and x86-64. Portable Lua and
+the browser target lack these operations.
 
 ## Availability and initialization
 

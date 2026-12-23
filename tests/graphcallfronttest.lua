@@ -629,6 +629,10 @@ function M.closedGuestFixtureRetainsOuterComparisonAcrossLogicalRHS()
     assert(#reached == 1 and reached[1] == first, "the outer comparison lost its computed left operand")
 end
 
+function M.projectBitModuleKeepsItsOwnIdentity()
+    assert(graph.coremodule("bit") == "bit")
+end
+
 function M.coreClocksUseTheSharedTimerProvider()
     assert(graph.coremodule("nupp.vm.clock") == "nupp.runtime.provider.coreclock")
     assert(graph.coremodule("nupp.runtime.provider.wallclock") == "nupp.runtime.provider.coreclock")

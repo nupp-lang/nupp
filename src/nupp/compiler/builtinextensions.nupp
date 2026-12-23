@@ -8,7 +8,7 @@ local native = require("nupp.compiler.native")
 local extensions = {}
 
 local ROOTS = {
-    math = {module = "nupp.runtime.standardmath", members = {Xoshiro128 = true}},
+    math = {module = "nupp.runtime.standardmath", members = {Random = true}},
     -- The global is the module: no generated prologue installs `debug.log`
     -- at startup on the VM, so a read of `warn` loads it.
     warn = {module = "warn", direct = true},
@@ -52,8 +52,12 @@ local ROOTS = {
             Submitted = true,
             Parameters = true,
             Scope = true,
+            ScopeSnapshot = true,
+            TaskSnapshot = true,
+            ProgressReport = true,
             scope = true,
             checkpoint = true,
+            report = true,
             deadline = true,
             gather = true,
             race = true,

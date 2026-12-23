@@ -7,11 +7,10 @@
 -- particular internals.
 
 local check = require("assert")
-local bit = require("bit")
 local bitset = require("bytes")
 local WORD_BITS = 32
 
-local FAR = bit.lshift(1, 20)
+local FAR = 2 ^ 20
 
 local M = {}
 
@@ -131,8 +130,7 @@ local function assertSame(set, want, label)
     for word = 0, set:wordcount() - 1 do
         local bits = set:wordat(word)
         for offset = 0, WORD_BITS - 1 do
-            local mask = bit.lshift(1, offset)
-            if bit.band(bits, mask) ~= 0 then
+            if math.floor(bits / 2 ^ offset) % 2 ~= 0 then
                 fromWords = fromWords + 1
                 check(
                     want:get(word * WORD_BITS + offset),

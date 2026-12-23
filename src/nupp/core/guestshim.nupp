@@ -194,7 +194,7 @@ export function build(
         found += 1
     end
     assert(found == count, "guest selected inventory")
-    local extent = linker.assembleTrusted({}, roots, functions, scratchBytes - spillOffset).callBytes
+    local extent, finish = linker.prepareTrusted(roots, functions, scratchBytes - spillOffset)
     assert(extent > 0 and extent % 16 == 0)
     local words: {integer} = {}
     local refusals: {{
@@ -756,8 +756,7 @@ export function build(
             words[at] = arm.adr(4, (keyHeader - at) * 4)
         end
     end
-    local linked = linker.assembleTrusted(words, roots, functions, scratchBytes - spillOffset)
-    assert(linked.callBytes == extent)
+    local linked = finish(words)
     for index, call in ipairs(servicesCalls) do
         local target = linked.offsets[servicesIndex + index - 1] as integer
         linked.words[call] = arm.bl(target - (call - 1) * 4)

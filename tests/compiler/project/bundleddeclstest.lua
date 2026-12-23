@@ -30,11 +30,8 @@ end
 
 -- Every module the compiler ships a declaration for.
 local BUNDLED = {
+    "nupp.runtime.bitops",
     "ffi",
-    "jit.util",
-    "jit.profile",
-    "jit.zone",
-    "jit.vmdef",
     "nupp.mem.span",
     "nupp.array",
     "nupp.array.internal.api",
@@ -66,6 +63,63 @@ local function diagsUnderPrelude(source)
 end
 
 local M = {}
+
+function M.onlyImplementedInspectionAndLibraryCallsAreDeclared()
+    for _, name in ipairs({"bit", "gcinfo", "getfenv", "setfenv", "newproxy"}) do
+        testAssert.eq(diagsUnderPrelude("print(" .. name .. ")"), "NUPP2105:1", name)
+    end
+    for _, name in ipairs({
+        "debug.gethook",
+        "debug.sethook",
+        "debug.getlocal",
+        "debug.setlocal",
+        "debug.getupvalue",
+        "debug.setupvalue",
+        "debug.upvaluejoin",
+        "debug.getmetatable",
+        "debug.setmetatable",
+        "debug.getregistry",
+        "table.maxn",
+        "package.loadlib",
+        "package.searchers",
+        "string.dump"
+    }) do
+        testAssert.eq(diagsUnderPrelude("print(" .. name .. ")"), "NUPP2004:1", name)
+    end
+    testAssert.eq(
+        diagsUnderPrelude(
+            [[
+local info = debug.getinfo
+local trace = debug.traceback
+print(info(1, "S"), trace("here"), collectgarbage("count"))
+debug.log.info("ready")
+print(debug.reload.generation())
+]]
+        ),
+        ""
+    )
+end
+
+function M.ffiImportsExposeOnlyTheRemainingHostOperations()
+    local imports = 'local ffi = require("ffi")\nlocal alias = ffi\n'
+    for _, name in ipairs({"typeinfo", "offsetof", "metatype", "errno"}) do
+        local reads = "print(ffi." .. name .. ")\nprint(alias." .. name .. ")"
+        testAssert.eq(diagsUnderPrelude(imports .. reads), "NUPP2004:3 NUPP2004:4", name)
+        testAssert.eq(diagsUnderPrelude('local {' .. name .. '} = require("ffi")'), "NUPP2004:1", name)
+    end
+    testAssert.eq(
+        diagsUnderPrelude(
+            imports
+            .. [[
+local witness: ctype<uint8> = ffi.typeof<uint8>()
+local alignment: integer = alias.alignof("int")
+local little: boolean = alias.abi("le")
+print(witness, alignment, little)
+]]
+        ),
+        ""
+    )
+end
 
 function M.tlsOverviewExampleChecksAgainstItsPublicApi()
     local source = assert(require("nupp.compiler.bundled").source("/io/net/init.nupp"))
@@ -208,6 +262,66 @@ function M.retiredNamespacesAreNotBundled()
     end
 end
 
+function M.retiredVmServicesHaveNoCheckedExports()
+    local env = strictEnv()
+    for _, name in ipairs({"nupp.tools.bytecodecache", "nupp.vm.ownedCoroutine"}) do
+        testAssert(not env.bundled[name], name)
+        testAssert.eq(envMod.findModulePath(env, name), nil, name)
+        testAssert.eq(env.resolveModuleExports(env, name), nil, name)
+    end
+end
+
+local function carriedSources()
+    local manifest = assert(loadfile(ROOT .. "/nupp.lua"))()
+    local resources = {}
+    for _, resource in ipairs(manifest.build.targets.dist.resources) do
+        if type(resource) == "table" then
+            resources[resource.output] = resource.source
+        end
+    end
+
+    return resources
+end
+
+function M.vmSourcesAndPackagedProvidersUseTheSameModule()
+    local env = envMod.new(ROOT, {config = {include = {"vm/decls", "vm/lib", "src"}}})
+    local packaged = envMod.new("/private/tmp/nupp-vm-provider-consumer", {cache = false, typeRoots = {}})
+    local resources = carriedSources()
+    for _, name in ipairs({
+        "nupp.cli.internal.terminalhost",
+        "nupp.compiler.hostpid",
+        "nupp.compiler.nativehash",
+        "nupp.runtime.provider.nativestorage",
+        "nupp.digest.internal.sha256",
+        "nupp.vm.cryptobinding",
+        "nupp.vm.storagebinding",
+        "nupp.vm.systembinding",
+    }) do
+        local path = "/" .. name:gsub("%.", "/") .. ".nupp"
+        local source = assert(envMod.findModulePath(env, name))
+        local origin = "/src" .. path
+        testAssert.eq(source:sub(-#origin), origin, name)
+        testAssert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
+        testAssert.eq(packaged.bundledImplementation(name), path, name)
+        testAssert.eq(packaged.bundledInternal(name), true, name)
+        local loaded = assert(packaged.loadBundledModule(name), name)
+        testAssert(loaded.declared and not loaded.declarationOnly, name)
+    end
+end
+
+function M.vmAdaptersExportTheirDeclaredProviderTypes()
+    local env = envMod.new("/private/tmp/nupp-vm-adapter-consumer", {cache = false, typeRoots = {}})
+    local contracts = assert(env.resolveModuleExports(env, "nupp.runtime.contracts"))
+    for name, contract in pairs({
+        ["nupp.vm.cryptobinding"] = "EntropyProvider",
+        ["nupp.vm.storagebinding"] = "CstorageProvider",
+        ["nupp.vm.systembinding"] = "SystemProvider",
+    }) do
+        local actual = assert(env.resolveModule(env, name), name)
+        testAssert.eq(actual, assert(contracts.types[contract]), name)
+    end
+end
+
 function M.reIsNotACompilerProvidedModule()
     local env = envMod.new("/private/tmp/nupp-retired-re-consumer", {
         memoryOnly = true,
@@ -227,13 +341,7 @@ function M.reIsNotACompilerProvidedModule()
 end
 
 function M.compilerCarriesEveryFeatureRuntimeSource()
-    local manifest = assert(loadfile(ROOT .. "/nupp.lua"))()
-    local resources = {}
-    for _, resource in ipairs(manifest.build.targets.dist.resources) do
-        if type(resource) == "table" then
-            resources[resource.output] = true
-        end
-    end
+    local resources = carriedSources()
     local native = require("nupp.compiler.native")
     for _, effect in ipairs(native.effectNames()) do
         local feature = native.feature(effect)
@@ -606,10 +714,24 @@ function M.everyBundledDeclarationResolvesUnderStrict()
             ", "
         )
     )
-    local util = assert(env.resolveModule(env, "jit.util"))
-    testAssert.eq(util.byname.traceir.rets[1].hasNil, true, "an absent trace has no IR mode")
-    testAssert.eq(util.byname.tracek.rets[2].hasNil, true, "an absent IR constant has no type")
-    testAssert.eq(util.byname.ircalladdr.rets[1].hasNil, true, "an absent IR call has no address")
+end
+
+function M.bitOperationsStayPrivate()
+    local env = strictEnv()
+    testAssert(not env.bundled.bit, "the former bit library is no longer bundled")
+    testAssert.eq(env.resolveModuleExports(env, "bit"), nil)
+    local ops = assert(env.bundled["nupp.runtime.bitops"])
+    testAssert(not ops.declarationOnly)
+    testAssert.eq(ops.resource, "/nupp/runtime/bitops.nupp")
+end
+
+function M.hostJitControlsAreNotPartOfThePrelude()
+    testAssert.eq(diagsUnderPrelude("print(jit)"), "NUPP2105:1")
+    local env = strictEnv()
+    for _, name in ipairs({"jit", "jit.opt", "jit.util", "jit.profile", "jit.zone", "jit.vmdef"}) do
+        testAssert(not env.bundled[name], name)
+        testAssert.eq(env.resolveModuleExports(env, name), nil, name)
+    end
 end
 
 function M.stringBufferKeepsItsMembersUnderStrict()
@@ -781,6 +903,58 @@ end
         terminal = terminal or constant:match("#__nuppCloseFile$") ~= nil
     end
     assert(terminal, "the public File terminal runs at lexical scope exit")
+end
+
+-- base-passes: the compiler already follows the current debug hook.
+function M.bundledDirectoryTracksTheCurrentSourceName()
+    local bundled = require("nupp.compiler.bundled")
+    local saved = debug.getinfo
+    local source = "@/one/two.lua"
+    debug.getinfo = function()
+        return {source = source}
+    end
+    local ok, err = pcall(function()
+        testAssert.eq(bundled.moduleDir(), "/one")
+        testAssert.eq(bundled.moduleDir(), "/one")
+        source = "@C:\\two\\three.lua"
+        testAssert.eq(bundled.moduleDir(), "C:\\two")
+        source = "=embedded"
+        testAssert.eq(bundled.moduleDir(), ".")
+        source = "@/one/two.lua"
+        testAssert.eq(bundled.moduleDir(), "/one")
+    end)
+    debug.getinfo = saved
+    assert(ok, err)
+end
+
+function M.compilerRootDoesNotNeedAProjectToFindTheCheckout()
+    local bundled = require("nupp.compiler.bundled")
+    local getinfo, getenv = debug.getinfo, os.getenv
+    local source = "@C:\\tree\\src\\nupp\\compiler\\bundled.nupp"
+    local root = "/active"
+    debug.getinfo = function()
+        return {source = source}
+    end
+    os.getenv = function(key)
+        if key == "NUPP_COMPILER_ROOT" then
+            return root
+        end
+
+        return getenv(key)
+    end
+    local ok, err = pcall(function()
+        testAssert.eq(bundled.compilerRoot(), root)
+        testAssert.eq(envMod.compilerRoot(), root)
+        root = ""
+        testAssert.eq(bundled.compilerRoot(), "C:/tree")
+        root, source = nil, "@/checkout/src/nupp/compiler/bundled.nupp"
+        testAssert.eq(bundled.compilerRoot(), "/checkout")
+        source = "=embedded"
+        testAssert.eq(bundled.compilerRoot(), nil)
+        testAssert.eq(envMod.compilerRoot(), nil)
+    end)
+    debug.getinfo, os.getenv = getinfo, getenv
+    assert(ok, err)
 end
 
 function M.runnerResourceMapsToItsManifestSource()

@@ -8,8 +8,10 @@
 local test = require("assert")
 local paths = require("helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
+local bitfacts = require("nupp.compiler.pe.bitfacts")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local graphrun = dofile(paths.tests .. "/compiler/pe/graphrun.lua")
+local checkMerge = dofile(paths.tests .. "/compiler/pe/mergecheck.lua")
 local M = {}
 
 local CONTEXT = 0x100
@@ -225,6 +227,174 @@ local function same(g, reference, contexts, label)
             test.eq(memory[address], word, ("%s: context %d, word at %d"):format(label, at, address))
         end
     end
+end
+
+local function mergeFixture()
+    local make = builder()
+    local g = make.g
+    g.source = {path = "merge.nupp", module = "fixture.merge", name = "arith"}
+    local entry, first, second, other, join = make.block(0), make.block(2), make.block(2), make.block(2), make.block(2)
+    local input = make.load(entry, INPUT)
+    local bound = make.load(entry, BOUND)
+    local positive = make.emit(entry, "NativeICmp", {input, make.literal(entry, 0), ">"}, "boolean")
+    make.branch(entry, positive, first, {bound, input}, other, {bound, input})
+
+    local total = make.emit(first, "IAdd", first.params, "int64")
+    make.store(first, WORD, total)
+    make.jump(first, second, {first.params[2], total})
+
+    local firstStore = graph.position(g, 10, 1)
+    local lastStore = graph.position(g, 11, 1)
+    local offset = make.literal(second, WORD)
+    graph.emitNative(g, second, "NativeStore", {5, offset, second.params[1], STORE}, nil, firstStore)
+    graph.emitNative(g, second, "NativeStore", {5, offset, second.params[2], STORE}, nil, lastStore)
+    make.jump(second, join, {second.params[2], second.params[1]})
+    second.term.pos = graph.position(g, 12, 1)
+
+    make.jump(other, join, other.params)
+    local result = make.emit(join, "ISub", join.params, "int64")
+    make.answer(join, result)
+
+    return g
+end
+
+function M.oneBlockMergePreservesClosedValuesAndEffects()
+    local before, after = mergeFixture(), mergeFixture()
+    graph.verify(before)
+    test.eq(ran(after, "merge"), 1)
+    test(checkMerge(before, after, 2))
+    same(after, before, {{[INPUT] = 3, [BOUND] = 8}, {[INPUT] = -3, [BOUND] = 8}}, "checked merge")
+end
+
+function M.theMergeCheckerRejectsUnprovedRewrites()
+    local before = mergeFixture()
+
+    local function rejected(mutate, why)
+        local after = mergeFixture()
+        test.eq(ran(after, "merge"), 1)
+        mutate(after)
+        local accepted, problem = checkMerge(before, after, 2)
+        test.eq(accepted, false)
+        test(tostring(problem):find(why, 1, true), tostring(problem))
+    end
+
+    rejected(
+        function(after)
+            local body = after.blocks[2]
+            local first, second = #body.op - 1, #body.op
+            body.args[first], body.args[second] = body.args[second], body.args[first]
+        end,
+        "instruction operand changed"
+    )
+    rejected(
+        function(after)
+            local body = after.blocks[2]
+            body.args[#body.op][3] = before.blocks[3].params[2]
+        end,
+        "SSA value used outside its closed block"
+    )
+    rejected(
+        function(after)
+            local body = after.blocks[2]
+            body.args[#body.op][4] = {kind = "int64", signed = true, source = "borrowed", width = 4, write = true}
+        end,
+        "instruction operand changed"
+    )
+    rejected(
+        function(after)
+            local args = after.blocks[2].term.edges[1].args
+            args[1], args[2] = args[2], args[1]
+        end,
+        "terminator or successor arguments changed"
+    )
+    rejected(
+        function(after)
+            local body = after.blocks[2]
+            body.pos[#body.pos] = body.pos[#body.pos - 1]
+        end,
+        "instruction metadata changed"
+    )
+    rejected(
+        function(after)
+            after.positions[1].line = 99
+        end,
+        "graph metadata changed"
+    )
+    rejected(
+        function(after)
+            after.blocks[2].op[#after.blocks[2].op] = "NativeHelperCall"
+        end,
+        "unsupported opcode"
+    )
+
+    local after = mergeFixture()
+    test.eq(ran(after, "merge"), 1)
+    before.blocks[4].term.edges[1].target = 3
+    local accepted, problem = checkMerge(before, after, 2)
+    test.eq(accepted, false)
+    test(tostring(problem):find("target lacks one predecessor", 1, true), tostring(problem))
+
+    before = mergeFixture()
+    before.certificates[1] = {}
+    accepted, problem = checkMerge(before, after, 2)
+    test.eq(accepted, false)
+    test(tostring(problem):find("unsupported instruction certificates", 1, true), tostring(problem))
+end
+
+-- The scalar lowerer already avoids the trivial forwarding blocks in these
+-- graphs. Put one at the true edge of the first branch, passing its original
+-- arguments through unchanged, so the merge moves actual lowered code.
+local function addForwardingBlock(g)
+    local branch = g.blocks[1].term
+    if branch.kind == "jump" then
+        branch = g.blocks[branch.edges[1].target].term
+    end
+    test.eq(branch.kind, "branch")
+    local edge = branch.edges[1]
+    local previousTarget = g.blocks[edge.target]
+    test(#previousTarget.op > 0, "the merge must move lowered instructions")
+    local relay = graph.block(g)
+    for i, value in ipairs(previousTarget.params) do
+        relay.params[i] = graph.nativeValue(g, g.exactTypes[value])
+    end
+    edge.target = relay.id
+    relay.term = {kind = "jump", edges = {{target = previousTarget.id, args = relay.params}}, pos = 0}
+
+    return relay.id
+end
+
+function M.theMergeCheckerAcceptsLoweredScalarGraphs()
+    local now = assert(os.monotonic)
+    local start = now()
+    local nativeunit = require("nupp.compiler.vm.nativeunit")
+    local units = require("nupp.compiler.pe.units")
+    local native = require("nupp.compiler.vm.nativegraph")
+    -- The session snapshots its project. Only this fixture contributes
+    -- declarations to the two scalar graphs under the time limit.
+    local root, name = paths.root .. "/tests/compiler/pe/merge", "nupp.core.pemerge"
+    local session = nativeunit.session(
+        root,
+        {{moduleName = name, path = root .. "/nupp/core/pemerge.nupp"}},
+        "aarch64-apple-darwin",
+        {"."},
+        true
+    )
+    local fixture = session.module(name)
+    for fn, inputs in pairs({adjust = {{7, 4, 3}, {2, 4, 6}}, progress = {{0, 3, 0}, {4, 3, 13}, {5, 1, 15}}}) do
+        local owner = assert(fixture.exports[fn])
+        local options = session.options(owner, "leaf")
+        local before, after = units.graph(owner, options, native), units.graph(owner, options, native)
+        local source = addForwardingBlock(before)
+        test.eq(addForwardingBlock(after), source)
+        graph.verify(before)
+        test.eq(ran(after, "merge"), 1)
+        test(checkMerge(before, after, source))
+        for _, input in ipairs(inputs) do
+            test.eq(graphrun.run(before, {input[1], input[2]}), input[3], fn)
+            test.eq(graphrun.run(after, {input[1], input[2]}), input[3], fn)
+        end
+    end
+    test(now() - start <= 60000, "block merge verification exceeded 60 seconds")
 end
 
 local function count(b, name)
@@ -497,6 +667,76 @@ function M.test_bits_decides_a_test_the_bits_of_a_word_settle()
     test.eq(ran(bare, "bits"), 1, "bare: the mask alone")
     test.eq(bareEntry.term.kind, "branch", "a word nothing is known of is still tested")
     same(bare, testing(true), contexts, "bare")
+end
+
+-- The reader is listed before its predecessor, so its parameter gains a
+-- fact after the reader's first visit.
+local function lateBitFact()
+    local make = builder()
+    local emit, literal = make.emit, make.literal
+    local entry = make.block(0)
+    local reader = make.block(1)
+    local provider = make.block(0)
+    local yes, no = make.block(0), make.block(0)
+    make.jump(entry, provider, {})
+    local word = make.load(provider, INPUT)
+    local mask = literal(provider, 0x1000)
+    local tagged = emit(provider, "IOr", {word, mask}, "int64")
+    make.jump(provider, reader, {tagged})
+    local test = emit(reader, "NativeICmp", {reader.params[1], literal(reader, 0), "~="}, "boolean")
+    make.branch(reader, test, yes, {}, no, {})
+    make.answer(yes, literal(yes, 1))
+    make.answer(no, literal(no, 0))
+
+    return make.g, reader, yes
+end
+
+-- base-passes: preserves late-edge propagation.
+function M.test_bits_revisits_a_block_after_a_late_edge()
+    local g, reader, yes = lateBitFact()
+    test.eq(ran(g, "bits"), 1)
+    test.eq(reader.term.kind, "jump")
+    test.eq(reader.term.edges[1].target, yes.id)
+    same(g, lateBitFact(), {{[INPUT] = 0}, {[INPUT] = -1}}, "bits through a late edge")
+end
+
+-- base-passes: the back edge must weaken an initially exact value.
+function M.test_bits_revisits_reads_when_a_self_edge_weakens_a_fact()
+    local make = builder()
+    local entry, loop, done = make.block(0), make.block(1), make.block(1)
+    make.jump(entry, loop, {make.literal(entry, 3)})
+    local low = make.emit(loop, "IAnd", {loop.params[1], make.literal(loop, 1)}, "int64")
+    local again = make.emit(loop, "NativeICmp", {make.load(loop, INPUT), make.literal(loop, 0), "~="}, "boolean")
+    make.branch(loop, again, loop, {make.literal(loop, 2)}, done, {low})
+    make.answer(done, done.params[1])
+    graph.verify(make.g)
+    local facts = assert(bitfacts.collect(make.g))
+    test.eq(facts.ones[loop.params[1]], 2)
+    test.eq(facts.ones[low], 0)
+    test.eq(facts.zeros[low], -2)
+    test.eq(facts.ones[done.params[1]], 0)
+end
+
+-- base-passes: the last round must show no change before using the facts.
+function M.test_bits_observes_the_round_limit_for_backward_edges()
+    local function chain(length)
+        local make = builder()
+        local entry, reader = make.block(0), make.block(1)
+        make.answer(reader, reader.params[1])
+        local target = reader
+        for _ = 2, length do
+            local sender = make.block(1)
+            make.jump(sender, target, {sender.params[1]})
+            target = sender
+        end
+        make.jump(entry, target, {make.literal(entry, 42)})
+        graph.verify(make.g)
+
+        return bitfacts.collect(make.g)
+    end
+
+    test.eq(chain(64) ~= nil, true)
+    test.eq(chain(65), nil)
 end
 
 -- A block that writes value-window slot 1, calls `callee` with the context

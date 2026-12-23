@@ -1,0 +1,58 @@
+module nupp.graphics.transport.framebenchmark
+
+const fixture = require("nupp.graphics.transport.fixture")
+const json = require("nupp.codec.json.provider")
+const packet = require("nupp.graphics.transport.packet")
+const replay = require("nupp.graphics.transport.replay")
+
+const arguments = (rawget(_G, "arg") or {}) as {string}
+const shape = arguments[1]
+const transport = arguments[2]
+const mode = arguments[3]
+assert(shape == "tecs-shapes" or shape == "vertex-triangle", "unknown graphics fixture")
+assert(transport == "direct" or transport == "packet", "unknown graphics transport")
+assert(
+    mode == "timing" or mode == "crossings" or mode == "allocation-zero" or mode == "allocation-one",
+    "unknown graphics measurement"
+)
+
+const root = "fixtures/" .. shape
+const direct = fixture.direct(root)
+const input = fixture.frameInput(root)
+local encode: (function(): string)?
+if transport == "packet" then
+    encode = function(): string
+        return packet.encodeFrame(input)
+    end
+end
+
+if mode == "allocation-zero" or mode == "allocation-one" then
+    replay.allocationProbe(
+        direct,
+        function(): packet.Packet
+            return encode and packet.decode(encode()) or direct
+        end,
+        mode == "allocation-one"
+    )
+else
+    if mode == "timing" then
+        replay.measure(direct, encode, false)
+    end
+    const result = replay.measure(direct, encode, mode == "crossings")
+    -- The timing interval ends at submit. The readback is only a parity check.
+    print(
+        json.encode({
+            buildMilliseconds = result.buildMilliseconds,
+            decodeMilliseconds = result.decodeMilliseconds,
+            replayMilliseconds = result.replayMilliseconds,
+            submitMilliseconds = result.submitMilliseconds,
+            cpuFrameMilliseconds = result.cpuFrameMilliseconds,
+            queueCompletionMilliseconds = result.queueCompletionMilliseconds,
+            packetBytes = result.packetBytes,
+            submissions = result.submissions,
+            crossings = result.crossings,
+            crossingCalls = result.crossingCalls
+        })
+    )
+    io.write(result.pixels)
+end

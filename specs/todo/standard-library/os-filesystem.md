@@ -58,8 +58,8 @@ Types: `os.Path` (union alias), `os.AppPath`, `os.TemporaryPath`,
   does at the call site.
 - `os.list` types as `function(): (string?, os.FileKind)`, matching how `pairs`
   reads, because the generic `for` narrows only its first variable.
-- A loop that breaks out of `os.list` leaves the directory to the collector
-  (`ffi.gc` on the handle box), as an unfinished `io.lines` leaves its file.
+- Close directory and file handles when iteration ends. Reclaim abandoned
+  `os.list` and `io.lines` handles internally without application callbacks.
   Abandoning 2,000 listings exhausts nothing in the suite.
 - `exists` uses a dedicated native call (`Path::try_exists`) with no output
   buffer; absence returns `NUPP_NATIVE_FILES_ABSENT`, failure a status.
@@ -70,8 +70,9 @@ Types: `os.Path` (union alias), `os.AppPath`, `os.TemporaryPath`,
 - App roots keep their stored names (`configuration`, `data`, `cache`) under
   the shorter selectors, so browser storage locations do not move. The root
   cache resets when the app id changes and still recreates a removed root.
-- `fscaps` is built once per provider. Typed code cannot write it (`@readonly`
-  fields); untyped Lua can, as with every record.
+- `fscaps` is built once per provider. Its `@readonly` fields follow the
+  [record write rules](../runtime/nupp-native-runtime/nupp-native-runtime.md#tasks)
+  through dynamic access too.
 - `os` loads the filesystem implementation on first call, through
   `@requires-dynamically io.internal.files`; a clock-only program carries none
   of it at any optimization level.
@@ -80,7 +81,7 @@ Types: `os.Path` (union alias), `os.AppPath`, `os.TemporaryPath`,
 
 UUID generation is one public function: `os.uuid(4)` selects random UUIDs
 and `os.uuid(7)` selects time-ordered UUIDs. The required parameter has type
-`4 | 7`, so checked calls reject other versions. Unchecked Lua calls keep
+`4 | 7`, so checked calls reject other versions. Dynamic calls keep
 runtime validation before invoking the helper. Feature discovery and aliases
 use the single function. The private provider keeps its version-specific
 contract. The selector needs no options table or dispatch-table allocation;
@@ -151,9 +152,9 @@ graph TD
     - Door: one-way: `os.glob` changes from returning an array and an error to a raising iterator, which breaks every caller.
     - `os.glob` returns the iterator described above through the native and browser providers, and its callers use it.
     - Tests cover traversal order, every pattern form, zero matches, opening and traversal failures, early abandonment and bounded retained storage on each platform.
-  - [ ] `filesystem-stage-zero` Move the stage zero pin, then retire its helpers
+  - [x] `filesystem-stage-zero` Move the stage zero pin, then retire its helpers
     - [x] `filesystem-stage-zero-pin` Pin stage zero to a release with the `os` filesystem functions (**MANUAL**)
       - `STAGE0_IMAGE_TAG` names a release whose `os` has the filesystem functions.
-    - [ ] `filesystem-stage-zero-helpers` Retire filesystem helpers retained for stage zero
+    - [x] `filesystem-stage-zero-helpers` Retire filesystem helpers retained for stage zero
       - Compiler, tool and benchmark callers use `os.*`, the header declares none of the four unused native exports, and the files binding has its typed export again.
       - A cold rebuild from the pinned stage zero succeeds.

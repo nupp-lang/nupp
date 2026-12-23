@@ -437,4 +437,5 @@ function OwnershipAudit.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = OwnershipAudit}
+@allow("private-export-type")
+export const commandType = OwnershipAudit

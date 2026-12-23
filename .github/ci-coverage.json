@@ -24,7 +24,7 @@
       "runs the Windows legs marked `pr` in compose-integration-matrix.lua, and",
       "`required-ci` waits on them because the selection names `windows-integration`."
     ],
-    "selections": ["docs-site", "fast-checks", "linux-integration", "gpu-linux", "proofs"]
+    "selections": ["docs-site", "fast-checks", "linux-integration", "linux-x64", "gpu-linux", "proofs"]
   },
   "boundaries": {
     "comment": [
@@ -75,6 +75,10 @@
         {
           "name": "Validate selected-job aggregation",
           "guarantees": ["a selected correctness job cannot pass by being skipped or absent"]
+        },
+        {
+          "name": "Check the local validation driver",
+          "guarantees": ["changes to the local coordinator exercise its selection and failure handling"]
         },
         {
           "name": "Validate the workflow against the classifier",
@@ -163,13 +167,23 @@
         }
       ]
     },
-    "build-windows": {
+    "build-windows-arm64-seed": {
+      "platforms": ["windows"],
+      "selectedBy": "windows-integration, gpu-windows",
+      "steps": [
+        {
+          "name": "Build the compiler on the pinned Windows ARM64 core",
+          "guarantees": ["the first self-build starts on the native Windows ARM64 core seed without Rust"]
+        }
+      ]
+    },
+    "build-windows-arm64": {
       "platforms": ["windows"],
       "selectedBy": "windows-integration, gpu-windows",
       "steps": [
         {
           "name": "Build the compiler",
-          "guarantees": ["the compiler builds from these sources, once, for every Windows leg"]
+          "guarantees": ["the compiler builds from these sources, once, for every Windows ARM64 leg"]
         }
       ]
     },
@@ -195,9 +209,19 @@
         }
       ]
     },
+    "build-linux-x64": {
+      "platforms": ["linux"],
+      "selectedBy": "linux-x64",
+      "steps": [
+        {
+          "name": "Build the compiler",
+          "guarantees": ["the Linux x64 backend checks share one compiler built from these sources"]
+        }
+      ]
+    },
     "owned-backend-linux-x64": {
       "platforms": ["linux"],
-      "selectedBy": "linux-integration",
+      "selectedBy": "linux-x64",
       "steps": [
         {
           "name": "Run the x86-64 encoder and graph differentials",
@@ -207,10 +231,18 @@
           ]
         },
         {
-          "name": "Run x86-64 guest publication and recovery",
+          "name": "Run the x86-64 checked guest",
+          "guarantees": ["the x86-64 guest runtime admits, runs and retires a checked program"]
+        },
+        {
+          "name": "Run x86-64 interpreter recovery",
           "guarantees": [
-            "the x86-64 guest runtime admits, runs and retires a checked program",
-            "a checked x86-64 function forced out at each instruction boundary resumes with the interpreted result",
+            "a checked x86-64 function forced out at each instruction boundary resumes with the interpreted result"
+          ]
+        },
+        {
+          "name": "Run x86-64 code publication",
+          "guarantees": [
             "a checked loop enters x86-64 code published by the bridge and resumes from the interpreter state recovered on a budget exit"
           ]
         },
@@ -284,6 +316,14 @@
           ]
         },
         {
+          "name": "Run the Linux checked guest tier suite",
+          "platforms": ["linux"],
+          "groups": ["tier-up"],
+          "guarantees": [
+            "checked guests publish hot loops and recover interpreter state at their exit boundaries"
+          ]
+        },
+        {
           "name": "Run the Windows x64 checked guest tier",
           "platforms": ["windows"],
           "guarantees": [
@@ -308,7 +348,7 @@
           "name": "Run the compiler suite",
           "lanes": ["shared", "isolated", "shell"],
           "excludes": {
-            "groups": ["external-corpus", "windows-preflight", "measurement", "native-runtime", "awaits-core", "tree-format"]
+            "groups": ["external-corpus", "windows-preflight", "measurement", "tier-up", "native-runtime", "awaits-core", "tree-format"]
           },
           "guarantees": [
             "every suite no group-named step of this job runs, each lane dealt across shards that partition it"
@@ -321,7 +361,7 @@
       "selectedBy": "macos-integration",
       "sharesStepsOf": "integration-linux"
     },
-    "integration-windows": {
+    "integration-windows-arm64": {
       "platforms": ["windows"],
       "selectedBy": "windows-integration",
       "sharesStepsOf": "integration-linux"

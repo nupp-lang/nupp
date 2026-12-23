@@ -353,6 +353,31 @@ function M.authoredSourcesAreNotClaimedAsCompilerRuntime()
     end
 end
 
+function M.coldPassesBoundEachRequestAndKeepCatalogOrder()
+    local names, records, sources = {}, {}, {}
+    for i = 1, 18 do
+        local name = "module" .. i
+        names[i] = name
+        records[name] = {path = name .. ".nupp"}
+        sources[records[name].path] = {bytes = i == 9 and 300000 or 100}
+    end
+    local at, sizes = 1, {}
+    repeat
+        local batch, after = parallelcheck.coreBatch(names, at, records, sources)
+        testAssert.eq(after, at + #batch)
+        assert(after > at)
+        for index, name in ipairs(batch) do
+            testAssert.eq(name, names[at + index - 1])
+        end
+        sizes[#sizes + 1] = #batch
+        at = after
+    until at > #names
+    testAssert.deepeq(sizes, {8, 1, 8, 1})
+    local empty, nextAt = parallelcheck.coreBatch({}, 1, {}, {})
+    testAssert.eq(#empty, 0)
+    testAssert.eq(nextAt, 1)
+end
+
 function M.workerPolicyKeepsSmallChecksSerialAndCapsAutomaticParallelism()
     testAssert.eq(parallelcheck.plan(63, 1048576, 8, nil).workers, 1, "module floor")
     testAssert.eq(parallelcheck.plan(64, 262143, 8, nil).workers, 1, "byte floor")
@@ -381,6 +406,55 @@ local function busiest(modules, place, lanes)
     end
 
     return most
+end
+
+function M.coldSupportResumesWithoutRecheckingMovedTrees()
+    local modules, moved, checked, support, wanted = {}, {}, {}, {}, {}
+    for i = 1, 51 do
+        local module = {name = "m" .. i}
+        modules[i] = module
+        if i <= 17 then
+            moved[i] = module.name
+        elseif i <= 34 then
+            checked[module.name] = module
+        end
+    end
+    local included, scanned = {}, {}
+    local work = 0
+
+    local function include(name)
+        work = work + 1
+        testAssert.eq(support[name], nil)
+        testAssert.eq(checked[name], nil)
+        included[#included + 1] = name
+        support[name] = {name = name, definitionsOnly = true}
+
+        return true
+    end
+
+    local function scan(module)
+        work = work + 1
+        testAssert.eq(module.definitionsOnly, nil)
+        testAssert.eq(#included, 17)
+        scanned[#scanned + 1] = module.name
+        wanted[module.name] = true
+        wanted["m" .. (51 - ((#scanned - 1) % 17))] = true
+    end
+
+    local advance = require(
+        "nupp.tools.build.catalogsupport"
+    ).steps(modules, moved, checked, support, wanted, include, scan)
+    repeat
+        work = 0
+        local done = advance()
+        testAssert.eq(work <= 16 and (done or work > 0), true)
+    until done
+    testAssert.eq(#included, 34)
+    testAssert.eq(#scanned, 34)
+    for i = 1, 34 do
+        testAssert.eq(scanned[i], "m" .. i)
+        testAssert.eq(included[i], "m" .. (i <= 17 and i or i + 17))
+    end
 end
 
 function M.coldLoweringMovesModulesOffTheBusiestLane()
@@ -687,6 +761,52 @@ end
     assert(table.concat(linked.components[1], ",") == "schema.nupp")
     assert(table.concat(linked.components[2], ",") == "caller.nupp")
     assert(linked.dependencies[2][1] == 1)
+end
+
+function M.retainedWorkersSeeUnqueuedHeadersBeforeChecking()
+    local moduleobject = require("nupp.tools.build.moduleobject")
+    local temporary = require("helpers.tempproject")
+    local incremental = require("nupp.compiler.project.incremental")
+    local digest = fingerprint.contentDigest(true)
+    local source = "module edited\nexport const value = 42\n"
+    local root = temporary.create({
+        ["src/edited.nupp"] = source,
+        ["src/other.nupp"] = "module other\nexport const old = 1\n",
+    })
+    local ok, err = pcall(function()
+        local function session(readOnly)
+            return incremental.new(root, {
+                cache = true,
+                cacheReadOnly = readOnly,
+                nativeCompilerServices = false,
+                config = {include = {"src"}, build = {outDir = "build"}},
+            })
+        end
+
+        local coordinator = session(false)
+        local edited = assert(coordinator.modulePath("edited"))
+        local other = assert(coordinator.modulePath("other"))
+        local object = {path = edited, sourceHash = digest(source), header = coordinator.projectHeader(edited)}
+        local sources = {[edited] = {}}
+        local stale = {path = edited, sourceHash = digest("stale"), header = object.header}
+        local rejected = moduleobject.prepareHeaders(coordinator, {stale}, sources, true)
+        testAssert.eq(rejected, nil)
+        testAssert.eq(session(true).cachedHeader(other), nil, "a failed scan publishes nothing")
+        local sent = assert(moduleobject.prepareHeaders(coordinator, {object}, sources, true))
+        testAssert.eq(#sent, 1, "only the queued module crosses the worker channel")
+        testAssert.eq(sources[edited].hash, digest(source))
+
+        local worker = session(true)
+        testAssert.eq(worker.modulePath("other"), other)
+        testAssert.eq(worker.q.stats.parse or 0, 0, "resolving a saved interface needs no fresh parses")
+        temporary.write(other, "module other\nexport const changed = 2\n")
+        local later = session(true)
+        testAssert.eq(later.cachedHeader(other), nil, "an edit invalidates the saved header")
+        testAssert.eq(later.modulePath("other"), other)
+        testAssert.eq(later.q.stats.parse, 1, "only the edited file needs parsing")
+    end)
+    os.remove(root, true)
+    assert(ok, err)
 end
 
 function M.retainedModulesCarryDependenciesBetweenQueuedModules()

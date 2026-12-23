@@ -232,4 +232,5 @@ function Migrate.reportSchema(): any
     return REPORT_SCHEMA
 end
 
-export = {commandType = Migrate}
+@allow("private-export-type")
+export const commandType = Migrate

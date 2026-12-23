@@ -19,7 +19,7 @@
 local composer = {}
 
 -- What a platform's lanes leave to the legs that run a group by name.
-local GROUPED = "external-corpus,measurement,native-runtime,awaits-core"
+local GROUPED = "external-corpus,measurement,tier-up,native-runtime,awaits-core"
 -- The fast checks already require canonical formatting for the whole tree.
 if os.getenv("SELECTED_FAST_CHECKS") == "true" then
     GROUPED = GROUPED .. ",tree-format"
@@ -39,6 +39,16 @@ local WINDOWS_SHELL_CASES = SHELL_CASES .. ",parallelchecktest,hotreloadtest,bui
 -- the set holding it, in about half the runs of 8 December.
 local SHARED_CASES = "serdedocumentcontracttest,serdebindingcontracttest,serdeprotocolcontracttest,builtinclosuretest,"
     .. "guestartifactcallstest"
+
+-- These suites check the same typed import. One worker pays for serde.xml
+-- once. The external conformance corpus stays in its own group.
+local XML_SUITES = "xmlcodecdecodetest xmlcodecencodetest xmldifferentialtest xmlencodingtest xmlfeedstest"
+    .. " xmlnamespacestest xmlreadertest xmlstreamingtest xmltreetest xmlwritertest"
+local SHARED_EXCLUSIONS = SHARED_CASES .. "," .. XML_SUITES:gsub(" ", ",")
+
+local function xmlLeg()
+    return {kind = "lane", title = "xml", select = XML_SUITES, jobs = 1}
+end
 
 local function caseLeg(title, suites, shards)
     return {kind = "lane", title = title, select = "--case-shards=" .. suites, shards = shards, jobs = 1}
@@ -127,7 +137,7 @@ composer.platforms = {
                 shards = 2,
                 jobs = 1
             }),
-            deadline(35, lane("shared", GROUPED, 4, 32, 0, false, SHARED_CASES)),
+            deadline(35, lane("shared", GROUPED, 4, 32, 0, false, SHARED_EXCLUSIONS)),
             deadline(25, caseLeg("shared cases", SHARED_CASES, 7)),
             -- The delivery suite builds native bundles inside each worker.
             -- A runner shut down when four builds from that suite ran together.
@@ -157,11 +167,10 @@ composer.platforms = {
             -- workers now lives through eight suites, two apiece; the lowest
             -- free memory was 6.4 GB with ten (run 48452433073). Batches cost
             -- time, each waiting on its slowest suite: three legs took up to
-            -- 13.7 minutes, so the lane has four. The fourth leg is one more
-            -- job against the plan's 60 at once: a full run is 131 legs, Linux
-            -- 42, where it was 130 and 41.
+            -- 13.7 minutes, so the lane has four.
             deadline(30, lane("shell", GROUPED, 4, 8, 0, false, SHELL_CASES)),
             deadline(35, caseLeg("shell cases", SHELL_CASES, 6)),
+            deadline(35, xmlLeg()),
         },
     },
     {
@@ -231,21 +240,26 @@ composer.platforms = {
         },
     },
     {
-        key = "windows",
-        variable = "SELECTED_WINDOWS",
-        name = "Windows x64",
-        target = "x86_64-pc-windows-gnu",
-        -- The longest leg deadline, for the legs a suite-only change deals.
+        key = "windows-arm64",
+        variable = "SELECTED_WINDOWS_ARM64",
+        name = "Windows ARM64",
+        target = "aarch64-pc-windows-gnullvm",
+        -- The default deadline for the legs a suite-only change deals.
         timeout = 65,
-        -- The native core waits on the object's unwind and stack-walking
-        -- behavior here, and these legs wait on an ARM64 Windows toolchain,
-        -- seed and C libraries to move to ARM64 runners (#134).
         legs = {
             -- A single Windows LSP suite can occupy a shell worker for 17 minutes.
             -- Deal its independent cases into the existing case jobs.
             deadline(30, lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2, false, WINDOWS_SHELL_CASES)),
             deadline(65, caseLeg("shell cases", WINDOWS_SHELL_CASES, 7)),
-            deadline(50, pr({kind = "gates", title = "native gates"})),
+            -- The two Win64 tier cases under emulation can take about an hour
+            -- on top of native preparation and the cold x64 bridge build.
+            deadline(
+                100,
+                pr({
+                    kind = "gates",
+                    title = "native gates"
+                })
+            ),
             pr({
                 kind = "lane",
                 title = "native preflight",
@@ -287,23 +301,9 @@ composer.platforms = {
                     prOnly = true
                 })
             ),
-            -- A changed compiler took 37 minutes to build on this runner.
-            -- The three lanes then took 102, 79 and 79 runner-minutes. Deal
-            -- those suites across jobs targeting 15-18 minutes of work each.
-            -- In merge group 48328177264 the shared, shared case, isolated and
-            -- shell legs ran up to 16.5, 17.2, 13.5 and 11.7 minutes; these
-            -- counts bring each near ten, the longest single case.
-            deadline(35, lane("shared", GROUPED .. ",windows-preflight", 18, 32, 0, false, SHARED_CASES)),
-            deadline(35, caseLeg("shared cases", SHARED_CASES, 12)),
-            {
-                kind = "lane",
-                title = "isolated",
-                select = "--lane=isolated --exclude-group=" .. GROUPED .. ",windows-preflight --exclude=bundletest",
-                shards = 10,
-                timeout = 30
-            },
-            -- The isolated bundle suite once occupied two workers for over
-            -- an hour. Its cases each own their fixtures and can run apart.
+            -- Bundle cases finished last in six consecutive full queue
+            -- runs through 50889122200. Start them ahead of the shorter
+            -- shared shards so the final wave has less work to do.
             deadline(
                 60,
                 pr({
@@ -314,6 +314,16 @@ composer.platforms = {
                     jobs = 2
                 })
             ),
+            deadline(35, caseLeg("shared cases", SHARED_CASES, 12)),
+            {
+                kind = "lane",
+                title = "isolated",
+                select = "--lane=isolated --exclude-group=" .. GROUPED .. ",windows-preflight --exclude=bundletest",
+                shards = 10,
+                timeout = 30
+            },
+            deadline(35, lane("shared", GROUPED .. ",windows-preflight", 17, 32, 0, false, SHARED_EXCLUSIONS)),
+            deadline(35, xmlLeg()),
         },
     },
 }
@@ -379,7 +389,7 @@ composer.SLICE_LEGS = 16
 
 --- A platform's legs when a change touches only suite files, or nil when it
 --- must run every lane. A reached suite in a group the lanes leave to their
---- own legs (the external corpus, measurements, the native runtime, the
+--- own legs (the external corpus, measurements, tier-up, the native runtime,
 --- worker channels, Windows' preflight) runs every lane. Otherwise the
 --- platform runs its native gates; every shard of each lane that deals a
 --- reached suite by case, since those suites are too long for one leg
@@ -474,7 +484,7 @@ if invokedDirectly then
     local builds = {
         linux = selected.linux or os.getenv("SELECTED_LINUX_COMPILER") == "true",
         macos = selected.macos or os.getenv("SELECTED_MACOS_SMOKE") == "true",
-        windows = selected.windows or os.getenv("SELECTED_WINDOWS_COMPILER") == "true",
+        ["windows-arm64"] = selected["windows-arm64"] or os.getenv("SELECTED_WINDOWS_ARM64_COMPILER") == "true",
     }
 
     local suites = {}
@@ -488,7 +498,7 @@ if invokedDirectly then
     for _, platform in ipairs(composer.platforms) do
         local legs = {}
         if selected[platform.key] then
-            local subset = platform.key == "windows" and os.getenv("NUPP_CI_WINDOWS_PR") == "true"
+            local subset = platform.key == "windows-arm64" and os.getenv("NUPP_CI_WINDOWS_PR") == "true"
             legs = #suites > 0 and composer.changedSuites(platform, suites, groups)
                 or composer.compose(
                     platform,

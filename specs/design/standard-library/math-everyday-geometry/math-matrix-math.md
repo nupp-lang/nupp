@@ -72,8 +72,7 @@ components as multiple values and there is no reason `vec3` should not.
 
 `math` supplies `i32`, `u32`, `u64`, `f32`, `vec2` and `quat`
 (`src/nupp/compiler/runtime/math.nupp:308`, `:375`, `:494`, `:559`, `:777`,
-`:944`), declared as `nupp.MathLibrary` at
-`src/nupp/compiler/decls/prelude.d.nupp:2889`. There is no `vec3` and no `mat4`.
+`:944`). At this baseline the flat API lacks `vec3` and `mat4`.
 
 `quat` landed on `main` between `0f803472` and `31825753` and already reaches
 across the boundary this plan closes:
@@ -147,23 +146,16 @@ than `vec2.cross`'s scalar. Rotation and signed-angle operations are not copied:
 in three dimensions they require an axis or another convention this family
 does not choose.
 
-Inherit `vec2`'s degenerate-value contract verbatim
-(`src/nupp/compiler/decls/prelude.d.nupp:212`): normalizing a zero vector
+Inherit `vec2`'s degenerate-value contract. Normalizing a zero vector
 answers `(0, 0, 0)`, and reflection across a zero normal answers the original
 vector. Two families disagreeing about zero would be worse than either rule.
 
 #### Where it lives
 
-`src/nupp/compiler/runtime/math.nupp` with a declaration in
-`src/nupp/compiler/decls/prelude.d.nupp`, as `Vec3Library` and `Mat4Library`
-records added to `nupp.MathLibrary` beside `vec2` and `quat`.
-
-Note what this commits to. That module's header states the contract: the
-compiler recognizes qualified `math` paths and lowers them, so the Lua
-half is "the same arithmetic written twice ... and the two have to agree bit for
-bit." Nothing here needs a lowering on day one — `vec2` and `quat` are already
-library-only — but adding to `math` rather than to a new module is what
-makes a later lowering a compiler change rather than a surface change.
+Define the functions beside `vec2` and `quat` in the ordinary math module.
+Derive the public interface from its checked exports. Start with library
+calls. If the compiler later specializes these operations, compare the
+lowered results bit for bit with calls through function values.
 
 The stage-zero rule applies: this is `src/`, so the implementation uses only
 what the pinned release understands, and `nupp fixpoint` is what catches a

@@ -131,6 +131,23 @@ local function u64bytes(n: uint64): string
     return u32bytes((n & 0xFFFFFFFFULL) as integer) .. u32bytes(((n >> 32ULL) & 0xFFFFFFFFULL) as integer)
 end
 
+local function objectRef(id: integer): string
+    return string.char(REF_OBJ, id & BYTE_MASK, (id >> 8) & BYTE_MASK, (id >> 16) & BYTE_MASK, (id >> 24) & BYTE_MASK)
+end
+
+local bitsTag = string.char(REF_BITS)
+local nilRef = bitsTag .. u64bytes(NIL_BITS)
+local trueRef = bitsTag .. u64bytes(TRUE_BITS)
+local falseRef = bitsTag .. u64bytes(FALSE_BITS)
+
+-- Small counts and immediate integers repeat throughout a graph.
+local lengths: {[integer]: string} = {}
+local smallRefs: {[integer]: string} = {}
+for value = 0, BYTE_MASK do
+    lengths[value] = u32bytes(value)
+    smallRefs[value] = bitsTag .. u64bytes(INTEGER_BITS | (value as uint64))
+end
+
 local function u32at(text: string, at: integer): integer
     local a, b, c, d = string.byte(text, at, at + WORD_BYTES - 1)
     if d == nil then
@@ -144,27 +161,8 @@ local function u64at(text: string, at: integer): uint64
     return (u32at(text, at) as uint64) | ((u32at(text, at + WORD_BYTES) as uint64) << 32ULL)
 end
 
---- The VM's bits for an immediate value, or nil when `value` is an object.
-local function immediateBits(value: any): uint64?
-    if value == nil then
-        return NIL_BITS
-    elseif value == false then
-        return FALSE_BITS
-    elseif value == true then
-        return TRUE_BITS
-    elseif math.type(value) == "integer" then
-        local n = value as integer
-        if n >= -INLINE_LIMIT and n < INLINE_LIMIT then
-            return INTEGER_BITS | ((n as uint64) & PAYLOAD)
-        end
-
-        return nil
-    elseif math.type(value) == "float" then
-        -- The VM keeps one NaN, the quiet one `floatbytes` writes.
-        return u64at(imagebytes.floatbytes(value as number), 1)
-    end
-
-    return nil
+local function inlineInteger(n: integer): boolean
+    return n >= -INLINE_LIMIT and n < INLINE_LIMIT
 end
 
 local function floatFromBits(bits: uint64): number
@@ -316,8 +314,8 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     local ids: {[any]: integer} = {}
     local objects: {Pending} = {}
     -- Strings used as table keys are interned on the VM, which looks keys up
-    -- by identity.
-    local keyed: {[string]: boolean} = {}
+    -- by identity. Keep each key's encoded reference within this frame.
+    local keyed: {[string]: string} = {}
     local frameKind = PLAIN_GRAPH
     local schemas: {RecordSchema} = {}
     local shapeIds: {[any]: integer} = {}
@@ -333,10 +331,18 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     local executable = false
 
     local function discover(item: any): nil
-        if immediateBits(item) ~= nil or ids[item] ~= nil then
+        local kind = type(item)
+        if kind == "nil" or kind == "boolean" then
             return
         end
-        local kind = type(item)
+        -- Discovery needs only the distinction between immediate numbers
+        -- and boxed integers. Encode the value bits once, when writing it.
+        if kind == "number" and (math.type(item) == "float" or inlineInteger(item as integer)) then
+            return
+        end
+        if ids[item] ~= nil then
+            return
+        end
         if captureBinding ~= nil then
             local resource, descriptor = captureBinding(item)
             if resource ~= nil then
@@ -465,6 +471,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             end
             local list: {any} = {}
             local sorted: {any}? = ordered and {} or nil
+            local stringsOnly = true
             local key, item = next(tableValue)
             while key ~= nil do
                 if (slotNames == nil or not slotNames[key])
@@ -474,7 +481,11 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
                         list[#list + 1] = key
                         list[#list + 1] = item
                     else
-                        if rawget(keyRanks, type(key)) == nil then
+                        local keyType = type(key)
+                        if keyType ~= "string" then
+                            stringsOnly = false
+                        end
+                        if rawget(keyRanks, keyType) == nil then
                             error("ordered plain data requires scalar keys", 0)
                         end
                         sorted[#sorted + 1] = key
@@ -483,7 +494,13 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
                 key, item = next(tableValue, key)
             end
             if sorted ~= nil then
-                table.sort(sorted, keyBefore)
+                if #sorted > 1 then
+                    if stringsOnly then
+                        table.sort(sorted)
+                    else
+                        table.sort(sorted, keyBefore)
+                    end
+                end
                 for _, key in ipairs(sorted) do
                     list[#list + 1] = key
                     list[#list + 1] = rawget(tableValue, key)
@@ -502,10 +519,10 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             end
             for offset = 1, #list, 2 do
                 local key = list[offset]
-                if type(key) == "string" then
-                    keyed[key as string] = true
-                end
                 discover(key)
+                if type(key) == "string" and keyed[key as string] == nil then
+                    keyed[key as string] = objectRef(assert(ids[key]))
+                end
                 discover(list[offset + 1])
             end
             pending.array = array
@@ -542,21 +559,41 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     end
 
     local function ref(item: any): nil
-        local bits = immediateBits(item)
-        if bits ~= nil then
-            put(string.char(REF_BITS))
-            put(u64bytes(bits as uint64))
-        else
-            put(string.char(REF_OBJ))
-            put(u32bytes(ids[item] as integer))
+        local kind = type(item)
+        if kind == "nil" then
+            put(nilRef)
+            return
+        elseif kind == "boolean" then
+            put(item and trueRef or falseRef)
+            return
+        elseif kind == "number" then
+            if math.type(item) == "float" then
+                -- The VM keeps one NaN, the quiet one floatbytes writes.
+                put(bitsTag)
+                put(imagebytes.floatbytes(item as number))
+                return
+            elseif inlineInteger(item as integer) then
+                local saved = smallRefs[item as integer]
+                if saved then
+                    put(saved)
+                else
+                    put(bitsTag)
+                    put(u64bytes(INTEGER_BITS | ((item as uint64) & PAYLOAD)))
+                end
+                return
+            end
+        elseif kind == "string" and keyed[item as string] then
+            put(assert(keyed[item as string]))
+            return
         end
+        put(objectRef(assert(ids[item])))
     end
 
     local function refs(list: {any}, count: integer): nil
         if count > ITEMS then
             error("collection length exceeds limit", 0)
         end
-        put(u32bytes(count))
+        put(lengths[count] or u32bytes(count))
         for i = 1, count do
             ref(list[i])
         end

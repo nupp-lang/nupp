@@ -39,6 +39,19 @@ local function fileImplementation(name: string): any
     return require(name)
 end
 
+--- Copies a string into the beginning of a caller's span.
+export function copyStringToSpan(exclusive destination: span.ByteWriteSpan, text: string): nil
+    local count = #text
+    if count == 0 then
+        return
+    end
+    if count > #destination then
+        error("nupp: string exceeds destination span", 2)
+    end
+    local input = span.fromstring(text)
+    physical.copy(destination:ref(), input:ref(), count)
+end
+
 --- Reads fixed-width numbers from a source of bytes.
 --- @export
 export interface ScalarReader is own.Closeable

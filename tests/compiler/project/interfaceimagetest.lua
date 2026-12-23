@@ -2,6 +2,7 @@ local testAssert = require("assert")
 local T = require("nupp.compiler.types")
 local generics = require("nupp.compiler.types.generics")
 local interfaceimage = require("nupp.compiler.project.interfaceimage")
+local interfacehash = require("nupp.compiler.project.interfacehash")
 local reflection = require("nupp.compiler.reflection")
 local stable = require("nupp.compiler.stable")
 
@@ -1252,6 +1253,28 @@ function M.selfContainedInputsSurviveNarrowingAndKeepTheirMethodIdentity()
         methodslots.parameters(stringInput) ~= methodslots.parameters(numberInput),
         "different self-contained payloads must not share an overload slot"
     )
+end
+
+function M.roundTripsGenericFunctionEqualities()
+    local arg = T.typevar("S", "interface-test:source")
+    local item = T.projection(arg, "Item")
+    local original = T.funcWith(
+        T.func({arg, item}, {
+            item
+        }),
+        {
+            typeParams = {arg},
+            equalities = {{left = item, right = T.string}},
+        }
+    )
+    local restored = roundTrip(original)
+    testAssert.eq(T.tostring(restored.equalities[1].left), "S.Item")
+    testAssert.eq(restored.equalities[1].left.of, restored.typeParams[1])
+    testAssert.eq(restored.equalities[1].right, T.string)
+    testAssert.eq(T.tostring(restored), T.tostring(original))
+    testAssert.eq(interfacehash.typeText(restored), interfacehash.typeText(original))
+    local changed = T.funcWith(original, {equalities = {{left = item, right = T.integer}}})
+    assert(interfacehash.typeText(changed) ~= interfacehash.typeText(original))
 end
 
 return M

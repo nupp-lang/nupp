@@ -1,8 +1,9 @@
 -- Every benchmark project under `bench/` still checks against the tree it sits in.
 --
--- A benchmark project includes `../../src`, so a library change reaches it the way it
--- reaches any caller, and nothing else checks most of them: the SIMD conformance rows
--- build narrow entries of a few, and the rest are run by hand when someone measures.
+-- Projects import the library carried by the compiler built from this tree.
+-- They check their own sources without checking every compiler module again.
+-- The SIMD conformance rows build narrow entries of a few projects. Most
+-- others run only when someone measures them.
 -- `bench/serde-spike` gathered eighteen "Buffer is not a Buffer" errors that way when
 -- the JSON writer moved to `nupp.text` buffers, and `bench/simd-json` two more, with
 -- no suite noticing either.
@@ -15,13 +16,8 @@
 --
 -- Name each check so CI can deal independent benchmark projects to different
 -- runners. Each project still checks its own manifest and source tree.
-local HERE = require("helpers.paths").absoluteTests
-if HERE:sub(1, 1) ~= "/" and not HERE:match("^%a:[/\\]") then
-    local pipe = assert(io.popen("pwd"))
-    HERE = assert(pipe:read("*l")) .. "/" .. HERE
-    pipe:close()
-end
-local ROOT = HERE .. "/.."
+local fs = require("nupp.compiler.fs")
+local ROOT = require("helpers.paths").root
 
 local M = {}
 
@@ -67,16 +63,15 @@ local function nativePackagesResolve(manifest)
 end
 
 local function projects()
-    local pipe = assert(io.popen("cd '" .. ROOT .. "/bench' && ls -d */"))
     local names = {}
-    for line in pipe:lines() do
-        local name = line:gsub("/$", "")
-        local dir = ROOT .. "/bench/" .. name
-        if exists(dir .. "/nupp.lua") and not exists(dir .. "/prepare.sh") then
-            names[#names + 1] = name
+    for name, kind in fs.children(ROOT .. "/bench") do
+        if (kind == "directory" or kind == "symlink") and name:sub(1, 1) ~= "." then
+            local dir = ROOT .. "/bench/" .. name
+            if exists(dir .. "/nupp.lua") and not exists(dir .. "/prepare.sh") then
+                names[#names + 1] = name
+            end
         end
     end
-    pipe:close()
     table.sort(names)
 
     return names

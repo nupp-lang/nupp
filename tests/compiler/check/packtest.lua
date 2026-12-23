@@ -622,6 +622,28 @@ function M.unpackPreservesTupleAndArrayElementTypes()
     )
 end
 
+function M.tableUnpackPreservesTupleSlicesOnlyOnThePrelude()
+    clean(
+        [[
+local function slice(tuple: {number, string, boolean}): (string, boolean)
+    return table.unpack(tuple, 2, 3)
+end
+local table = {unpack = function(tuple: {number, string}): boolean return true end}
+local function custom(tuple: {number, string}): boolean
+    return table.unpack(tuple)
+end
+]]
+    )
+    testAssert.eq(
+        codes([[
+local function wrong(tuple: {number, string})
+    local s: number = table.unpack(tuple, 2)
+end
+]]),
+        "NUPP2001"
+    )
+end
+
 function M.coroutineStartAndResumePacksFollowTheLocalHandlePhase()
     local declaration = table.concat(
         {

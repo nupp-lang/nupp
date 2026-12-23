@@ -1027,6 +1027,18 @@ function M.theAvoozlPinIsReadFromAgentsMd()
     test.eq(avoozl.pin("no pin here"), nil)
 end
 
+function M.aCommitPinFetchesTheExactRevisionWithoutATag()
+    local sha = "0123456789abcdef0123456789abcdef01234567"
+    local ref, commit = avoozl.pin("pinned to commit `" .. sha .. "`. Don't")
+    test.eq(ref, sha)
+    test.eq(commit, sha)
+    test.eq(avoozl.pin("pinned to commit `012345678`"), nil)
+    test.eq(avoozl.pin("pinned to commit `" .. sha .. "a`"), nil)
+    local cmd = avoozl.fetchCommand("build/avoozl/" .. sha, ref)
+    test(cmd:find("'" .. sha .. "'", 1, true), cmd)
+    test.eq(cmd:find("refs/tags/", 1, true), nil)
+end
+
 -- The pre-push hook runs with GIT_DIR naming the pushing checkout. The fetch
 -- drops it before any git command, or it fetches into that checkout and
 -- moves its HEAD.

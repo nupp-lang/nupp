@@ -21,6 +21,11 @@ module nupp.compiler.bundled
 
 local bundled = {}
 
+-- The directory depends only on the source name. A host can replace its
+-- debug hook between calls, so check the name before reusing the last path.
+local lastSource: string? = nil
+local lastDirectory = "."
+
 -- Guarded the way `os` is below. An embedded compiler host may omit `debug`; a
 -- build carrying declarations inside itself has no checkout path to discover.
 local function moduleDir(): string
@@ -30,7 +35,12 @@ local function moduleDir(): string
     end
     local source = hostDebug.getinfo(1, "S").source
 
-    return source:match("^@(.*)[/\\]") or "."
+    if source ~= lastSource then
+        lastDirectory = source:match("^@(.*)[/\\]") or "."
+        lastSource = source
+    end
+
+    return lastDirectory
 end
 
 -- Guarded like the reads around it. An embedded host may have no `io` or
@@ -179,19 +189,32 @@ function bundled.staleDeclarations(): {string}
     return staleRelative
 end
 
--- A compiler running from `src` itself, as an image lowered from the checkout
--- does, finds what a build would have carried where the build copies it from.
--- The library itself rather than the global: the native core publishes `_G.os`
--- only once its os module starts, and a host without one reads nil either way.
-local function sourceCheckout(): string?
-    local hostOs: any = os
+-- Reflection needs the checkout to make declaration keys portable. Keep
+-- that lookup here so checking reflection never imports the checker itself.
+local function compilerCheckout(hostOs: any): string?
     local named = hostOs and hostOs.getenv("NUPP_COMPILER_ROOT") or nil
+    if named ~= nil and named ~= "" then
+        return named
+    end
+    local dir = moduleDir():gsub("\\", "/")
 
-    return namedCheckout
-        or named ~= nil
-        and named ~= ""
-        and named
-        or moduleDir():gsub("\\", "/"):match("^(.*)/src/nupp/compiler$")
+    return dir:match("^(.*)/src/nupp/compiler$")
+end
+
+--- The source checkout containing the running compiler, when it has one. A stamped
+--- compiler deliberately returns nil: it can compile a project, but it cannot promise
+--- source it did not carry inside its one-file payload.
+---
+--- `NUPP_COMPILER_ROOT` wins when it is set: a VM image names the absolute paths of
+--- the checkout it was lowered in, and one built elsewhere -- a pinned stage zero,
+--- seeding a fresh checkout -- would otherwise look for its sources there.
+function bundled.compilerRoot(): string?
+    return compilerCheckout(rawget(_G, "os"))
+end
+
+-- The native core can read declarations before it publishes _G.os.
+local function sourceCheckout(): string?
+    return namedCheckout or compilerCheckout(os)
 end
 
 --- The source of a declaration the compiler carries, or nil when it carries no such

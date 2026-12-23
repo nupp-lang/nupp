@@ -1,0 +1,79 @@
+@!internal
+module nupp.graphics.transport.fixture
+
+local json = require("nupp.codec.json.provider")
+local packet = require("nupp.graphics.transport.packet")
+
+export function read(path: string): string
+    local file = assert(io.open(path, "rb"))
+    local contents = assert(file:read("*a"))
+    file:close()
+    return contents
+end
+
+local function assets(value: any, root: string, result: {[string]: string}): nil
+    if type(value) ~= "table" or value == json.NULL then
+        return
+    end
+    if type(value.File) == "string" then
+        local basename: string = value.File
+        assert(basename:match("^[%w_%-][%w_%.%-]*$"), "invalid graphics fixture asset name")
+        if result[basename] == nil then
+            result[basename] = read(root .. "/" .. basename)
+        end
+        return
+    end
+    for _, child in pairs(value) do
+        assets(child, root, result)
+    end
+end
+
+export function encode(root: string): string
+    local source = read(root .. "/frame.json")
+    local files: {[string]: string} = {}
+    assets(json.decode(source), root, files)
+    return packet.encode(source, files)
+end
+
+export function frameInput(root: string): packet.Packet
+    local metadata = json.decode(read(root .. "/frame.json"))
+    assert(metadata.schema == 1 and json.isarray(metadata.frame), "invalid graphics fixture")
+    local frame: {any} = metadata.frame
+    metadata.setup, metadata.frame = nil, nil
+    local files: {[string]: string} = {}
+    assets(frame, root, files)
+
+    return {metadata = metadata, setup = {}, frame = frame, assets = files}
+end
+
+-- A captured reference starts at its first generation before commands run.
+local function initialGenerations(value: any): nil
+    if type(value) ~= "table" or value == json.NULL then
+        return
+    end
+    local id = value.PointerId
+    if type(id) == "table" and next(value, "PointerId") == nil then
+        assert(#id == 1 and math.tointeger(id[1]) ~= nil and id[1] > 0, "invalid fixture resource ID")
+        id[2] = 1
+        return
+    end
+    for _, child in pairs(value) do
+        initialGenerations(child)
+    end
+end
+
+-- Build an in-memory command stream for the direct-call prototype.
+export function direct(root: string): packet.Packet
+    local metadata = json.decode(read(root .. "/frame.json"))
+    assert(
+        metadata.schema == 1 and json.isarray(metadata.setup) and json.isarray(metadata.frame),
+        "invalid graphics fixture"
+    )
+    local files: {[string]: string} = {}
+    assets(metadata, root, files)
+    initialGenerations(metadata)
+    local setup: {any}, frame: {any} = metadata.setup, metadata.frame
+    metadata.setup, metadata.frame = nil, nil
+
+    return {metadata = metadata, setup = setup, frame = frame, assets = files}
+end

@@ -40,6 +40,39 @@ local background = require("nupp.compiler.pe.background")
 local tierup = require("nupp.compiler.pe.tierup")
 local M = {}
 
+function M.guestWordsKeepAllFourBytesInLittleEndianOrder()
+    local words = {0, 0x89abcdef, 0x1020304, 0x89abcdef, -1}
+    local expected = "\0\0\0\0\239\205\171\137\4\3\2\1\239\205\171\137\255\255\255\255"
+    test.eq(transport.wordBytes(words), expected)
+    test.eq(transport.wordBytes({}), "")
+end
+
+function M.theGuestPrefixUsesTheMeasuredCallExtent()
+    local link = require("nupp.core.link")
+    local arm = require("nupp.compiler.s0.arm64")
+    local root = {
+        frameBytes = 16,
+        words = {0},
+        fixupWord = {1},
+        fixupKind = {selector.BL26},
+        fixupName = {"callee"},
+        fixupAddend = {0},
+    }
+    local callee = {frameBytes = 32, words = {42}, fixupWord = {}, fixupKind = {}, fixupName = {}, fixupAddend = {},}
+    local functions = {callee = callee}
+    local ok, err = pcall(link.prepareTrusted, {root}, functions, 47)
+    test(not ok and tostring(err):find("core link call-chain spill extent", 1, true), "reject before emitting")
+    local extent, finish = link.prepareTrusted({root}, functions, 48)
+    test.eq(extent, 48)
+    local linked = finish({99, extent})
+    test.eq(linked.words[2], linked.callBytes)
+    test.eq(linked.offsets[1], 8)
+    test.eq(linked.named.callee, 12)
+    test.eq(linked.words[3], arm.bl(4))
+    test.eq(linked.words[4], 42)
+    test.eq(root.words[1], 0)
+end
+
 local LINUX_X64, WINDOWS_X64, DARWIN_X64 = "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "x86_64-apple-darwin"
 local MEASURE = os.getenv("NUPP_PE_MEASURE") == "1"
 local REPORT = paths.root .. "/build/pe-tierup-measure.md"
@@ -153,16 +186,6 @@ local function height(code, functions, seen)
     return extent
 end
 
--- `words`, each four little-endian bytes.
-local function wordBytes(words)
-    local parts = {}
-    for index, word in ipairs(words) do
-        parts[index] = string.char(word & 255, (word >> 8) & 255, (word >> 16) & 255, (word >> 24) & 255)
-    end
-
-    return table.concat(parts)
-end
-
 local function readWord(bytes, first)
     local word = 0
     for at = first + 7, first, -1 do
@@ -181,8 +204,10 @@ local function guestBundle(source, output, outputs, stale)
         end
     end
 
-    return transport.encode("aarch64", output.entry, wordBytes(output.words), packed.bytes, SCRATCH, outputs)
+    return transport.encode("aarch64", output.entry, transport.wordBytes(output.words), packed.bytes, SCRATCH, outputs)
 end
+
+local x64Guest
 
 -- The program at `fixture`, a path under the checkout without its `.nupp`,
 -- as the bundle the bridge runs with the bundle runtime, and the kit its
@@ -200,8 +225,8 @@ local function program(fixture, chunk, opcodes, target)
     -- places in it.
     local named, spilled
     if target then
-        local build = dofile(paths.tests .. "/compiler/pe/x64guestharness.lua")
-        source = build(paths.root, target, case)
+        x64Guest = x64Guest or dofile(paths.tests .. "/compiler/pe/x64guestharness.lua")
+        source = x64Guest(paths.root, target, case)
         local image, linked = source.emit()
         bundle, scopes = image, source.scopes
         dispatch, extent, named = linked.dispatch, linked.extent, linked.symbols
@@ -368,6 +393,8 @@ local function stageLibrary(dir, target)
     local library
     if target == DARWIN_X64 then
         library = assert(os.getenv("NUPP_TEST_ROSETTA_LIBFFI"), "the Rosetta bridge needs its x86-64 libffi")
+    elseif target == WINDOWS_X64 and os.getenv("NUPP_TEST_WIN64_LIBFFI") then
+        library = os.getenv("NUPP_TEST_WIN64_LIBFFI")
     elseif target then
         local runtimePath = assert(os.getenv("NUPP_CORE_RUNTIME"), "the core runtime is not installed")
         library = assert(runtimePath:match("^(.*)[/\\][^/\\]+$")) .. "/lib/" .. libffi
@@ -411,6 +438,9 @@ end
 local function x64Target()
     if os.getenv("NUPP_TEST_ROSETTA_BRIDGE") then
         return DARWIN_X64
+    end
+    if os.getenv("NUPP_TEST_WIN64_LIBFFI") then
+        return WINDOWS_X64
     end
     local target = targetlayout.hostKey()
     if target == LINUX_X64 or target == WINDOWS_X64 then

@@ -138,13 +138,16 @@ local function buildextras(): {string}
     return list
 end
 
--- What the compiler the core runs carries beside what `nupp build` needs:
--- the CLIF graph emitter, which nothing in the compiler requires but the
--- native lowering suites do. Carried, no test process compiles it from
--- source (about 70 s on the core, nupp.runtime.luaload).
+-- Native lowering, tier-up and the x64 guest harness also load modules
+-- outside the CLI's dependency graph. Carry them in the compiler so a
+-- fresh test process can use the image. The worker service stays on disk
+-- for the source admission tests.
 local function compilerextras(): {string}
     local list = buildextras()
     list[#list + 1] = "src/nupp/compiler/clif/graph"
+    list[#list + 1] = "src/nupp/compiler/pe/tierup"
+    list[#list + 1] = "src/nupp/compiler/s0/x64entry"
+    list[#list + 1] = "src/nupp/core/x64runtime"
 
     return list
 end
@@ -925,7 +928,8 @@ end
 -- carry `nupp.runtime.luawarn`, which gives both their Nupp side. A word
 -- anywhere counts; carrying it needlessly costs a module that loads first.
 local function readswarn(source: string): boolean
-    return source:find("__gc", 1, true) ~= nil or source:find("%f[%w_]warn%f[^%w_]") ~= nil
+    return source:find("__gc", 1, true) ~= nil
+        or source:find("warn", 1, true) ~= nil and source:find("%f[%w_]warn%f[^%w_]") ~= nil
 end
 
 -- Lua's loaders, which `nupp.runtime.luaload` carries.
@@ -1468,7 +1472,8 @@ local type ProjectEntry = {
     inspect: function({any}, string)?,
     pathBudget: function(integer)?,
     -- The Lua modules the target's rock dependencies bundle, by name.
-    rocks: {[string]: string}?
+    rocks: {[string]: string}?,
+    producers: {[string]: any}?
 }
 
 -- The chunk name of a project module at `path`: "@" and the path below the
@@ -1520,7 +1525,8 @@ local function moduleRequests(
     syntax: {string},
     projectEntry: ProjectEntry?,
     projectNames: {[string]: string},
-    portableLibraries: {[string]: boolean}
+    portableLibraries: {[string]: boolean},
+    projectScope: any?
 ): {string}
     local reached: {string} = {}
 
@@ -1533,7 +1539,8 @@ local function moduleRequests(
     for _, name in ipairs(required) do
         local sourcePath: string? = nil
         if projectEntry ~= nil and graph.coremodule(name) == name then
-            sourcePath = projectEntry.inc.modulePath(name)
+            local project = projectScope or projectEntry.inc
+            sourcePath = project.modulePath(name)
             if sourcePath ~= nil and (sourcePath as string):match("%.d%.nupp$") then
                 sourcePath = nil
             end
@@ -2427,8 +2434,10 @@ local function programCatalog(
         -- program of one fixture, which reaches it only now: an environment
         -- that indexes no project types its own requires as any.
         local checkingProject: any = project
-        if projectEntry ~= nil and projectNames[name] ~= nil then
-            checkingProject = projectEntry.inc
+        local projectModule = projectNames[name]
+        if projectEntry ~= nil and projectModule ~= nil then
+            local producers = projectEntry.producers
+            checkingProject = producers and producers[projectModule] or projectEntry.inc
         end
         if checkingProject == nil and libraryModule(name) then
             checkingProject = checkedProject(root)
@@ -2466,10 +2475,7 @@ local function programCatalog(
         -- compiler, as the VM's binaries do, so the program names nothing of
         -- where it or the compiler was built and builds the same anywhere.
         if projectEntry ~= nil then
-            module.chunkname = projectChunkname(
-                projectNames[name] ~= nil and projectEntry.inc.env.rootDir or root,
-                path
-            )
+            module.chunkname = projectChunkname(projectNames[name] ~= nil and checkingProject.env.rootDir or root, path)
         end
 
         return module, moduleRequests(
@@ -2481,7 +2487,8 @@ local function programCatalog(
             syntax,
             projectEntry,
             projectNames,
-            portableLibraries
+            portableLibraries,
+            projectNames[name] ~= nil and checkingProject or nil
         )
     end
 
@@ -3053,7 +3060,8 @@ export function projectGuest(
     inspect: function({any}, string)?,
     rocks: {[string]: string}?,
     catalog: boolean?,
-    pathBudget: function(integer)?
+    pathBudget: function(integer)?,
+    producers: {[string]: any}?
 ): any
     local fixture = require("nupp.compiler.fs").absolute(path)
     local caseName = "project:" .. fixture
@@ -3062,7 +3070,15 @@ export function projectGuest(
         fixture,
         8,
         nil,
-        {module = name, inc = inc, embedded = embedded, inspect = inspect, pathBudget = pathBudget, rocks = rocks,},
+        {
+            module = name,
+            inc = inc,
+            embedded = embedded,
+            inspect = inspect,
+            pathBudget = pathBudget,
+            rocks = rocks,
+            producers = producers,
+        },
         target
     )
     if catalog then

@@ -12,18 +12,9 @@ module nupp.compiler.project.carried
 -- Bundled module declarations (require("ffi") etc.). One relative path
 -- reaches them whether they are on disk beside the compiled modules or carried
 -- inside the stage-0 bundle.
-export const declarations: {[string]: string} = {
-    ["bit"] = "/decls/bit.d.nupp",
-    ["ffi"] = "/decls/ffi.d.nupp",
-    -- The jit.* submodules are require()-only: LuaJIT registers them under
-    -- package.loaded without putting them on the `jit` table, so they are modules
-    -- here rather than fields in the prelude.
-    ["jit.util"] = "/decls/jit/util.d.nupp",
-    ["jit.profile"] = "/decls/jit/profile.d.nupp",
-    ["jit.zone"] = "/decls/jit/zone.d.nupp",
-    ["jit.vmdef"] = "/decls/jit/vmdef.d.nupp",
-    ["nupp.workers.native"] = "/nupp/workers/native.d.nupp",
-}
+export const declarations: {
+    [string]: string
+} = {["ffi"] = "/decls/ffi.d.nupp", ["nupp.workers.native"] = "/nupp/workers/native.d.nupp",}
 
 -- The standard library, which is this compiler's own Nupp rather than a description
 -- of someone else's C. It is typed already, so there is nothing to declare a second
@@ -55,6 +46,7 @@ export const implementations: {
     ["types.reflect"] = "/types/reflect.nupp",
     ["own"] = "/own.nupp",
     ["nupp.runtime.workersprovider"] = "/nupp/runtime/workersprovider.nupp",
+    ["nupp.runtime.schedulerinspection"] = "/nupp/runtime/schedulerinspection.nupp",
     ["nupp.runtime.workerlanes"] = "/nupp/runtime/workerlanes.nupp",
     ["nupp.runtime.workerentry"] = "/nupp/runtime/workerentry.nupp",
     ["nupp.runtime.timeprovider"] = "/nupp/runtime/timeprovider.nupp",
@@ -66,12 +58,15 @@ export const implementations: {
     ["nupp.runtime.provider.gpudevice"] = "/nupp/runtime/provider/gpudevice.nupp",
     ["nupp.runtime.provider.wgpu"] = "/nupp/runtime/provider/wgpu.nupp",
     ["nupp.runtime.provider.wgpumemory"] = "/nupp/runtime/provider/wgpumemory.nupp",
+    ["nupp.runtime.provider.wgpurender"] = "/nupp/runtime/provider/wgpurender.nupp",
     ["nupp.gpu.contracts"] = "/nupp/gpu/contracts.nupp",
     ["nupp.gpu.api"] = "/nupp/gpu/api.nupp",
     ["nupp.gpu.types"] = "/nupp/gpu/types.nupp",
     ["nupp.runtime.provider.nativehttp"] = "/nupp/runtime/provider/nativehttp.nupp",
     ["bytes._representation"] = "/bytes/_representation.nupp",
     ["nupp.workers.contracts"] = "/nupp/workers/contracts.nupp",
+    ["nupp.workers.inspection"] = "/nupp/workers/inspection.nupp",
+    ["nupp.workers.progress"] = "/nupp/workers/progress.nupp",
     ["nupp.workers.internal.support"] = "/nupp/workers/internal/support.nupp",
     ["nupp.workers.internal.channeltypes"] = "/nupp/workers/internal/channeltypes.nupp",
     ["nupp.workers.internal.valuecodec"] = "/nupp/workers/internal/valuecodec.nupp",
@@ -119,6 +114,9 @@ export const implementations: {
     ["nupp.runtime.provider.nativepath"] = "/nupp/runtime/provider/nativepath.nupp",
     ["nupp.runtime.provider.nativeuri"] = "/nupp/runtime/provider/nativeuri.nupp",
     ["nupp.runtime.contracts"] = "/nupp/runtime/contracts.nupp",
+    ["nupp.vm.cryptobinding"] = "/nupp/vm/cryptobinding.nupp",
+    ["nupp.vm.storagebinding"] = "/nupp/vm/storagebinding.nupp",
+    ["nupp.vm.systembinding"] = "/nupp/vm/systembinding.nupp",
     ["serde.json.internal.contracts"] = "/serde/json/internal/contracts.nupp",
     ["nupp.codec.json.number"] = "/nupp/codec/json/number.nupp",
     ["nupp.codec.json.internal.writerprotocol"] = "/nupp/codec/json/internal/writerprotocol.nupp",
@@ -157,6 +155,7 @@ export const implementations: {
     ["math.geometry"] = "/math/geometry/init.nupp",
     ["math.geometry.f32"] = "/math/geometry/f32.nupp",
     ["math.geometry.f64"] = "/math/geometry/f64.nupp",
+    ["math.geometry.camera"] = "/math/geometry/camera.nupp",
     ["math.geometry.internal.norm"] = "/math/geometry/internal/norm.nupp",
     ["math.geometry.internal.vector32"] = "/math/geometry/internal/vector32.nupp",
     ["math.geometry.internal.vector64"] = "/math/geometry/internal/vector64.nupp",
@@ -313,6 +312,7 @@ export const implementations: {
     ["nupp.digest.internal.context"] = "/nupp/digest/internal/context.nupp",
     ["nupp.digest.internal.catalog"] = "/nupp/digest/internal/catalog.nupp",
     ["nupp.digest.internal.builtin"] = "/nupp/digest/internal/builtin.nupp",
+    ["nupp.digest.internal.sha256"] = "/nupp/digest/internal/sha256.nupp",
     ["nupp.digest.internal.words"] = "/nupp/digest/internal/words.nupp",
     ["nupp.digest.internal.constants"] = "/nupp/digest/internal/constants.nupp",
     ["nupp.digest.internal.checksumprovider"] = "/nupp/digest/internal/checksumprovider.nupp",
@@ -325,6 +325,7 @@ export const implementations: {
     ["nupp.compression"] = "/nupp/compression.nupp",
     ["nupp.compression.contracts"] = "/nupp/compression/contracts.nupp",
     ["nupp.runtime.provider.nativecompression"] = "/nupp/runtime/provider/nativecompression.nupp",
+    ["nupp.runtime.provider.zstd"] = "/nupp/runtime/provider/zstd.nupp",
     ["nupp.runtime.core.compressioncodec"] = "/nupp/runtime/core/compressioncodec.nupp",
     ["sqlite"] = "/sqlite/init.nupp",
     ["sqlite.internal.contracts"] = "/sqlite/internal/contracts.nupp",
@@ -346,6 +347,8 @@ export const implementations: {
     ["nupp.foreign"] = "/nupp/foreign.nupp",
     ["nupp.suspension"] = "/nupp/suspension/init.nupp",
     ["nupp.suspension.host"] = "/nupp/suspension/host.nupp",
+    ["nupp.compiler.hostpid"] = "/nupp/compiler/hostpid.nupp",
+    ["nupp.compiler.nativehash"] = "/nupp/compiler/nativehash.nupp",
     ["nupp.compiler.runtime.math"] = "/nupp/compiler/runtime/math.nupp",
     ["nupp.compiler.runtime.reflect"] = "/nupp/compiler/runtime/reflect.nupp",
     ["nupp.compiler.runtime.typewitness"] = "/nupp/compiler/runtime/typewitness.nupp",
