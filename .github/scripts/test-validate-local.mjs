@@ -490,25 +490,42 @@ if [ "$PWD" -ef "$PRIMARY" ]; then lane=first; else lane=second; fi
 echo "$lane $*" >> "$CALLS"
 if [ "$NUPP_LOCAL_LINUX_LANES" = 2 ] && [ -z "$FAIL" ]; then
     ${waitForBoth}
+    # Hold the first group until its sibling has taken the third group.
+    if [ "$lane" = first ]; then
+        remaining=100
+        until [ "$(grep -c '^second ' "$CALLS")" -ge 2 ]; do
+            [ "$remaining" -gt 0 ] || { echo "idle checkout did not take waiting work" >&2; exit 1; }
+            remaining=$((remaining-1))
+            sleep 0.05
+        done
+    fi
 fi
 if [ "$FAIL" = "$lane" ]; then exit 1; fi
+if [ "$FAIL" = later ] && [ "$(wc -l < "$CALLS")" -gt 2 ]; then exit 1; fi
 if [ "$FAIL" = dirty ] && [ "$lane" = second ]; then echo changed >> .gitignore; fi`);
     const base = commit('.ci-corpus/teal/tl.lua');
     const head = commit('tests/new case.lua');
     write('.git/history', 'snapshot\n');
     const env = {PRIMARY: file(''), NUPP_LOCAL_TEST_JOBS: '3', NUPP_LOCAL_HISTORY: file('.git/history')};
     const groups = plan(head).linux.filter(leg => leg.shard === 1 && leg.kind !== 'gates');
-    assert.ok(groups.length > 1);
+    assert.ok(groups.length > 2);
     for (const lanes of ['1', '2']) {
         write('.git/calls');
         run(validator, [base, head], 0, {...env, NUPP_LOCAL_LINUX_LANES: lanes, FAIL: ''});
-        const expected = groups.map((leg, index) => [
-            lanes === '2' && index % 2 ? 'second' : 'first',
-            'all', leg.shards, leg.batch, leg.jobs || 3, leg.select
-        ].join(' ').trim());
-        assert.deepEqual(read('.git/calls').trim().split('\n').sort(), expected.sort());
+        const expected = groups.map(leg => ['all', leg.shards, leg.batch, leg.jobs || 3, leg.select].join(' ').trim());
+        const calls = read('.git/calls').trim().split('\n');
+        if (lanes === '1') {
+            assert.deepEqual(calls, expected.map(args => 'first ' + args));
+        } else {
+            const args = prefix => expected[groups.findIndex(leg => leg.id.startsWith(prefix))];
+            assert.ok(calls.includes('first ' + args('linux-isolated-')));
+            assert.ok(calls.includes('second ' + args('linux-shell-1')));
+            assert.ok(calls.includes('second ' + args('linux-shell-cases-')));
+            assert.deepEqual(calls.map(line => line.replace(/^(first|second) /, '')).sort(), expected.sort());
+        }
     }
-    for (const FAIL of ['first', 'second', 'dirty']) {
+    for (const FAIL of ['first', 'second', 'dirty', 'later']) {
+        write('.git/calls');
         run(validator, [base, head], 1, {...env, NUPP_LOCAL_LINUX_LANES: '2', FAIL});
     }
     run(validator, [base, head], 2, {...env, NUPP_LOCAL_LINUX_LANES: '0'});
