@@ -486,6 +486,8 @@ local CASES = {
     -- A module instance's record taking a default from an interface in a
     -- module its chunk does not carry, through the instance's require.
     {"instancedefaults", 0x7FFF000000000003},
+    -- An interface default method calling through an associated type.
+    {"associateddefaults", 0x7FFF000000000003},
     -- The bench harness's own entry (bench/vm/workloads.bench.nupp under
     -- debug.bench), measuring fib: its record is checked (OUTPUT); the
     -- entry exports nothing.
