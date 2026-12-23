@@ -21,8 +21,9 @@ runtime runs as a vectorized memory search, so every kind here leans on it:
 - Otherwise each byte is looked up in the table of bytes a match can start
   with, and the same columns are checked.
 
-A prefilter remembers occurrences in the last subject it searched, so a
-compiled pattern carries one and reuses it from search to search.
+A prefilter is a plan a compiled pattern keeps; what searches of one subject
+learn, such as where each string occurs next, lives in a cursor that one
+pass over the subject carries from search to search.
 ]]
 module regex.internal.prefilter
 
@@ -57,7 +58,13 @@ export record Prefilter
     --- For each checked column, from the first, which bytes may sit there,
     --- indexed by byte plus one.
     columns: {{boolean}}
+end
 
+--- What searches of one subject remember between them: where each needle
+--- occurs next and whether asking has paid. A cursor belongs to one pass
+--- over a subject, such as one `each`, so nothing keeps the subject alive
+--- once that pass is dropped.
+export record Cursor
     --- The subject the remembered occurrences are in.
     subject: string?
 
@@ -67,9 +74,8 @@ export record Prefilter
 
     found: {integer}
 
-    --- How often a search over the current subject has asked, how many
-    --- bytes the answers skipped, and whether that proved too few to be
-    --- worth asking.
+    --- How often a search over the subject has asked, how many bytes the
+    --- answers skipped, and whether that proved too few to be worth asking.
     calls: integer = 0
 
     skipped: integer = 0
@@ -114,14 +120,19 @@ for byte = 0, 255 do
 end
 
 local function make(kind: integer, needles: {string}, columns: {{boolean}}): Prefilter
+    return Prefilter(kind = kind, needles = needles, columns = columns)
+end
+
+--- A cursor for searches with `filter`, remembering nothing yet.
+export function cursor(filter: Prefilter): Cursor
     local from: {integer} = {}
     local found: {integer} = {}
-    for index = 1, #needles do
+    for index = 1, #filter.needles do
         from[index] = 0
         found[index] = 0
     end
 
-    return Prefilter(kind = kind, needles = needles, columns = columns, from = from, found = found)
+    return Cursor(from = from, found = found)
 end
 
 local function emptycolumn(): {boolean}
@@ -214,37 +225,37 @@ export function build(prog: Program): Prefilter?
 end
 
 -- The next occurrence of needle `index` at or after `at`, or zero.
-local function occurrence(filter: Prefilter, s: string, index: integer, at: integer): integer
-    local from = filter.from[index]
-    local found = filter.found[index]
+local function occurrence(filter: Prefilter, state: Cursor, s: string, index: integer, at: integer): integer
+    local from = state.from[index]
+    local found = state.found[index]
     if from == 0 or from > at or (found ~= 0 and found < at) then
         found = string.find(s, filter.needles[index], at, true) ?? 0
-        filter.from[index] = at
-        filter.found[index] = found
+        state.from[index] = at
+        state.found[index] = found
     end
 
     return found
 end
 
-local function forget(filter: Prefilter, s: string): nil
-    if filter.subject ~= s then
-        filter.subject = s
-        filter.calls = 0
-        filter.skipped = 0
-        filter.useless = false
-        for index = 1, #filter.from do
-            filter.from[index] = 0
+local function forget(state: Cursor, s: string): nil
+    if state.subject ~= s then
+        state.subject = s
+        state.calls = 0
+        state.skipped = 0
+        state.useless = false
+        for index = 1, #state.from do
+            state.from[index] = 0
         end
     end
 end
 
 -- The earliest occurrence of any needle at or after `at`, or zero, and the
 -- first needle in order that occurs there.
-local function earliest(filter: Prefilter, s: string, at: integer): (integer, integer)
+local function earliest(filter: Prefilter, state: Cursor, s: string, at: integer): (integer, integer)
     local best: integer = 0
     local which: integer = 0
     for index = 1, #filter.needles do
-        local found = occurrence(filter, s, index, at)
+        local found = occurrence(filter, state, s, index, at)
         if found ~= 0 and (best == 0 or found < best) then
             best = found
             which = index
@@ -269,22 +280,22 @@ end
 --- The next position at or after `at` where a match could start, or zero
 --- when no match can start there or later, and for `ONE` and `FEW` which
 --- string occurs there first in order.
-export function first(filter: Prefilter, s: string, at: integer): (integer, integer)
+export function first(filter: Prefilter, state: Cursor, s: string, at: integer): (integer, integer)
     local kind = filter.kind
     if kind == NEVER then
         return 0, 0
     end
-    forget(filter, s)
+    forget(state, s)
     if kind == ONE then
-        local found = occurrence(filter, s, 1, at)
+        local found = occurrence(filter, state, s, 1, at)
         return found, found ~= 0 and 1 or 0
     elseif kind == FEW then
-        return earliest(filter, s, at)
+        return earliest(filter, state, s, at)
     elseif kind == BYTES then
         local offset = filter.offset
         local position = at
         while true do
-            local found = earliest(filter, s, position + offset)
+            local found = earliest(filter, state, s, position + offset)
             if found == 0 then
                 return 0, 0
             end
@@ -310,7 +321,7 @@ export function first(filter: Prefilter, s: string, at: integer): (integer, inte
 end
 
 --- The next position at or after `at` where a match could start, or zero.
-export function find(filter: Prefilter, s: string, at: integer): integer
-    local position = first(filter, s, at)
+export function find(filter: Prefilter, state: Cursor, s: string, at: integer): integer
+    local position = first(filter, state, s, at)
     return position
 end

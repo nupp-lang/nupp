@@ -150,7 +150,7 @@ end
 
 function M.workLimitStopsALongSearch(): nil
     local re = regex.compile("(a|aa)*b", {worklimit = 10000})
-    local ok, message = pcall(re.test, re, string.rep("a", 5000))
+    local ok, message = pcall(re.test, re, string.rep("a", 50000))
     test(not ok and string.find(tostring(message), "work limit", 1, true) ~= nil)
     local polls = 0
     local cancelling = regex.compile("(a|aa)*b", {
@@ -159,7 +159,7 @@ function M.workLimitStopsALongSearch(): nil
             return true
         end
     })
-    local stopped, why = pcall(cancelling.test, cancelling, string.rep("a", 50000))
+    local stopped, why = pcall(cancelling.test, cancelling, string.rep("a", 200000))
     test(not stopped and polls == 1 and string.find(tostring(why), "cancelled", 1, true) ~= nil)
 end
 

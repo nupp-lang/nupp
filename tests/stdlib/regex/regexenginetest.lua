@@ -84,9 +84,10 @@ local function reference(program, groups, s, filter)
     local found = {}
     local at = 1
     local lastend = -1
+    local cursor = filter and prefilter.cursor(filter)
     while at <= #s + 1 do
         local out = {}
-        if not pikevm.search(program, scratch, s, at, false, slots, out, nil, filter) then
+        if not pikevm.search(program, scratch, s, at, false, slots, out, nil, filter, cursor) then
             break
         end
         local after = out[2]
@@ -119,7 +120,7 @@ local function anchored(source, program, s)
     local tracker = backtrack.new()
     for at = 1, #s + 1 do
         local want, got = {}, {}
-        local found = pikevm.search(program, scratch, s, at, true, program.slots, want, nil, nil)
+        local found = pikevm.search(program, scratch, s, at, true, program.slots, want, nil, nil, nil)
         local tracked = backtrack.search(program, tracker, s, at, #s + 1, program.slots, got)
         local same = found == tracked
         if found and tracked then

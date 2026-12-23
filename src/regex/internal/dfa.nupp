@@ -37,7 +37,7 @@ const looks = require("regex.internal.looks")
 const prefilter = require("regex.internal.prefilter")
 const work = require("regex.internal.work")
 const {type Program} = require("regex.internal.program")
-const {type Prefilter} = require("regex.internal.prefilter")
+const {type Prefilter, type Cursor} = require("regex.internal.prefilter")
 const {type Account} = require("regex.internal.work")
 const {MATCH, TRANS, SPLIT, SAVE, LOOK, EMPTY} = require("regex.internal.program")
 const {CLASSEND, CLASSES} = require("regex.internal.looks")
@@ -433,13 +433,15 @@ local MINSKIP: integer = 4
 --- it answers the first position where any match ends instead. A `filter`
 --- lets it jump over bytes where no match can start while no thread runs,
 --- when it searches with `string.find` and until it proves to skip too
---- little to pay for itself.
+--- little to pay for itself; `cursor` remembers that, and where its strings
+--- occur, across the searches of one pass over `s`.
 export function forward(
     dfa: Dfa,
     s: string,
     at: integer,
     earliest: boolean,
     filter: Prefilter?,
+    cursor: Cursor?,
     account: Account?
 ): integer
     local n = #s
@@ -451,21 +453,22 @@ export function forward(
     local position = at
     local last: integer = NOMATCH
     local counted = at
-    if filter ~= nil and (filter.useless or filter.kind == prefilter.SCAN) then
+    if cursor == nil or (filter ~= nil and (cursor.useless or filter.kind == prefilter.SCAN)) then
         -- A byte-by-byte scan costs what a transition does.
         filter = nil
     end
     while position <= n do
         if filter ~= nil and idle[base] == true then
-            local candidate = prefilter.find(filter, s, position)
+            local remembered = cursor as Cursor
+            local candidate = prefilter.find(filter, remembered, s, position)
             if candidate == 0 then
                 spend(account, position - counted)
                 return last
             end
-            filter.calls += 1
-            filter.skipped += candidate - position
-            if filter.calls >= JUDGEAFTER and filter.skipped < MINSKIP * filter.calls then
-                filter.useless = true
+            remembered.calls += 1
+            remembered.skipped += candidate - position
+            if remembered.calls >= JUDGEAFTER and remembered.skipped < MINSKIP * remembered.calls then
+                remembered.useless = true
                 filter = nil
             end
             if candidate > position then

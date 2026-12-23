@@ -73,7 +73,7 @@ const text = require("regex.internal.text")
 const work = require("regex.internal.work")
 const {type Program} = require("regex.internal.program")
 const {type Scratch} = require("regex.internal.pikevm")
-const {type Prefilter} = require("regex.internal.prefilter")
+const {type Prefilter, type Cursor} = require("regex.internal.prefilter")
 const {type Dfa} = require("regex.internal.dfa")
 const {type Backtracker} = require("regex.internal.backtrack")
 
@@ -333,14 +333,27 @@ export record Regex
         return work.new(limit ?? math.maxinteger, self._cancelled)
     end
 
+    -- A cursor for one pass of searches over a subject, or nil when the
+    -- pattern has nothing for one to remember.
+    function _cursor(self): Cursor?
+        local filter = self._exact ?? self._prefilter
+        if filter == nil then
+            return nil
+        end
+
+        return prefilter.cursor(filter)
+    end
+
     -- The slots of the first match at or after `at`, every group's when
-    -- the pattern has groups, so a match never searches again.
-    function _locate(self, s: string, at: integer): {integer}?
+    -- the pattern has groups, so a match never searches again. `cursor`
+    -- carries what earlier searches of `s` learned.
+    function _locate(self, s: string, at: integer, cursor: Cursor?): {integer}?
         local exact = self._exact
         if exact ~= nil then
             local position: integer = at
+            local remembered = cursor ?? prefilter.cursor(exact)
             while true do
-                local found, which = prefilter.first(exact, s, position)
+                local found, which = prefilter.first(exact, remembered, s, position)
                 if found == 0 then
                     return nil
                 end
@@ -356,7 +369,7 @@ export record Regex
         local account = self:_account()
         local forward = self:_dfas()
         if forward ~= nil then
-            local stop = dfa.forward(forward, s, at, false, self._prefilter, account)
+            local stop = dfa.forward(forward, s, at, false, self._prefilter, cursor, account)
             if stop == dfa.NOMATCH then
                 return nil
             end
@@ -374,13 +387,13 @@ export record Regex
                     if backtrack.search(program, tracker, s, first, stop, slots, out) then
                         return out
                     end
-                elseif pikevm.search(program, self._scratch, s, first, true, slots, out, account, nil) then
+                elseif pikevm.search(program, self._scratch, s, first, true, slots, out, account, nil, nil) then
                     return out
                 end
             end
             self._gaveup += 1
         end
-        if pikevm.search(program, self._scratch, s, at, false, slots, out, account, self._prefilter) then
+        if pikevm.search(program, self._scratch, s, at, false, slots, out, account, self._prefilter, cursor) then
             return out
         end
 
@@ -422,12 +435,23 @@ export record Regex
     ---     limit
     function test(self, s: string, init: integer?): boolean
         local at = position(s, init)
+        local cursor = self:_cursor()
         if self._exact ~= nil then
-            return self:_locate(s, at) ~= nil
+            return self:_locate(s, at, cursor) ~= nil
         end
         local account = self:_account()
+        local forward = self:_dfas()
+        if forward ~= nil then
+            local stop = dfa.forward(forward, s, at, true, self._prefilter, cursor, account)
+            if stop == dfa.NOMATCH then
+                return false
+            elseif stop >= 0 and text.boundary(s, stop) then
+                return true
+            end
+            self._gaveup += 1
+        end
 
-        return pikevm.search(self._program, self._scratch, s, at, false, 0, {}, account, self._prefilter)
+        return pikevm.search(self._program, self._scratch, s, at, false, 0, {}, account, self._prefilter, cursor)
     end
 
     --- The first match in `s` at or after `init`, or nil.
@@ -435,7 +459,7 @@ export record Regex
     --- @raises string when `init` is not an integer, or the search exceeds its work
     ---     limit
     function find(self, s: string, init: integer?): Match?
-        local out = self:_locate(s, position(s, init))
+        local out = self:_locate(s, position(s, init), self:_cursor())
         if out == nil then
             return nil
         end
@@ -450,13 +474,15 @@ export record Regex
         local at = position(s, init)
         local lastend: integer = -1
         local finished = false
+        local cursor = self:_cursor()
+
         return function(): Match?
             while not finished do
                 if at > #s + 1 then
                     finished = true
                     break
                 end
-                local out = self:_locate(s, at)
+                local out = self:_locate(s, at, cursor)
                 if out == nil then
                     finished = true
                     break
