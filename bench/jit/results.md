@@ -472,3 +472,29 @@ blocks in graph order and abandons the analysis after 64 rounds.
 The pass reported the same transformations. Graph instruction counts,
 machine instruction counts and emitted native bytes and relocations
 matched in all four fixtures.
+
+## Guards on composed calls
+
+What `petieruptest/loopsContinueThroughTheirCalls` compiles: the loops of
+`tests/compiler/pe/tierup/calls.nupp`, each continued into the functions
+its calls enter. A composed call carries two guards and no others:
+
+| Guard | Count per composed call | A failed guard |
+| --- | ---: | --- |
+| The function id of the frame entered | 1 | leaves for the interpreter in the callee's frame |
+| The instruction the callee returns to | 1 | leaves for the interpreter at the return |
+
+| Program | Kind of call | Calls composed in its loop |
+| --- | --- | ---: |
+| `direct` | typed, of a named function | 1 |
+| `captured` | typed, of a closure that reads a captured local | 1 |
+| `dynamic` | of a function value the call does not name | 1 |
+| `alternating` | of a function value that is one of two in turn | 1, of whichever the compiler saw |
+| `iterated` | of a closure used as an iterator | 1 |
+| `recursive` | of a function that calls itself | 1, never into its own code |
+
+A value typed `any` gets no tag, shape or metamethod guard: the composed
+code is the handlers' own code, which tests what the interpreter tests. A
+call of a stable import is guarded on the function id like any other; a
+reload of the function invalidates the code (`tiering.invalidate`), so no
+guard watches for ambient replacement.

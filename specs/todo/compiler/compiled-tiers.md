@@ -95,13 +95,13 @@ graph TD
   - A bundle carries compiled code for its functions, the loader checks its key and maps it, and a cold load with the code absent or stale runs interpreted with the same results.
   - The compiler bundle is compiled this way: self-build time and the backend's time per machine instruction both drop, and `nupp fixpoint` is byte-identical.
 - [ ] `pe-specialization` Speculate on calls, tier up loaded Nupp and fuse generators (**PHASE**)
-  - [ ] `call-target-speculation` Speculate on call targets in typed code
+  - [x] `call-target-speculation` Speculate on call targets in typed code
     - A typed call site, interface site or method call whose profile shows one or a few targets compiles to guarded direct calls that the graph stage inlines, and a failed guard takes the dynamic call or exits to the interpreter.
     - Values typed `any` get no speculative tag, shape or metamethod guards. Record guard counts by kind for typed and dynamic Nupp calls in `bench/jit/results.md`. Stable imports need no guard against ambient replacement.
-  - [ ] `plugin-invalidation` Invalidate compiled code when loaded code breaks its assumptions
+  - [x] `plugin-invalidation` Invalidate compiled code when loaded code breaks its assumptions
     - A compiled function records the call targets it assumed or inlined. A test under `nupp run --watch` hot-reloads one of them at `debug.reload.poll()`: the compiled function is invalidated, frames running it exit to the interpreter at the same pc with the same values, and the function compiles again once it is hot.
     - Loading a separate module or reloading an unrelated target invalidates nothing. A rejected replacement leaves the old code callable.
-  - [ ] `runtime-nupp-tiering` Tier up checked Nupp loaded at run time
+  - [x] `runtime-nupp-tiering` Tier up checked Nupp loaded at run time
     - Load an eligible checked module after startup. Under `NUPP_CORE_JIT=1` its hot loop enters compiled code and agrees with the same module bundled at build time and with interpretation. Without a JIT it stays interpreted.
     - A retained closure survives collection. A rejected image publishes no callable target or compiled code.
   - [ ] `generator-fusion` Fuse generators through inlining and escape analysis
