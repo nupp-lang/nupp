@@ -460,7 +460,14 @@ worker() {
             export NUPP_LUAROCKS
         fi
     fi
-    export CI=true NUPP_CORE_SECOND_STAGE=1 NUPP_CI_PR_PROFILE=false
+    # Match the merge group for the candidate and the test-strength base.
+    # Fixpoint rebuilds the compiler separately. Windows runs its tests
+    # with the compiler lowered a second time.
+    export CI=true NUPP_CI_PR_PROFILE=false
+    case "$target" in
+        *-pc-windows-*) export NUPP_CORE_SECOND_STAGE=1 ;;
+        *) export NUPP_CORE_SECOND_STAGE=0 ;;
+    esac
     if [[ $target == aarch64-unknown-linux-gnu ]]; then
         # A killed worker may have left a manually installed pair. It
         # cannot prove what sources it came from, even in a clean checkout.

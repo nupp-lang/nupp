@@ -337,7 +337,7 @@ esac`);
     install('scripts/toolchain', 'echo /unused');
     install('scripts/core-bridge', 'echo "bridge $*" >> "$CALLS"; echo /bridge');
     install('scripts/native-libraries', 'echo /ffi');
-    install('bin/nupp', 'echo "$* bridge=${NUPP_CORE_BRIDGE:-}" >> "$CALLS"');
+    install('bin/nupp', 'test "$NUPP_CORE_SECOND_STAGE" = 1\necho "$* bridge=${NUPP_CORE_BRIDGE:-}" >> "$CALLS"');
     for (const name of ['scripts/core-cli', '.github/scripts/run-suite-shard.sh',
                         '.github/scripts/test-gpu-conformance-windows.sh', 'scripts/setup-win64']) {
         install(name, ':');
@@ -531,6 +531,21 @@ if [ "$FAIL" = dirty ] && [ "$lane" = second ]; then echo changed >> .gitignore;
     run(validator, [base, head], 2, {...env, NUPP_LOCAL_LINUX_LANES: '0'});
 });
 
+test('macOS smoke uses the first compiler stage for packaging', t => {
+    const {install, commit, run, read, base} = host(t);
+    install('scripts/nupp-validation-host', `case "$1" in
+    aarch64-apple-darwin) bash ;;
+    *) cat >/dev/null; echo "validated $1 $3" ;;
+esac`);
+    install('scripts/stage0-runtime', 'echo aarch64-apple-darwin');
+    install('scripts/core-cli', 'test "$1" = current');
+    install('scripts/core-bridge', 'test "$1" = --test');
+    install('bin/nupp', 'echo "$NUPP_CORE_SECOND_STAGE $1" >> "$CALLS"');
+    const head = commit('src/nupp/tools/build/package.nupp');
+    run(validator, [base, head], 0, {NUPP_CORE_SECOND_STAGE: '1'});
+    assert.equal(read('.git/calls'), '0 --version\n0 test\n');
+});
+
 test('Linux x64 runs both tier-up fixtures together and checks their result', t => {
     const {install, read, commit, run, base} = host(t);
     install('scripts/nupp-validation-host', `case "$1" in
@@ -538,7 +553,7 @@ test('Linux x64 runs both tier-up fixtures together and checks their result', t 
     *) cat >/dev/null; echo "validated $1 $3" ;;
 esac`);
     install('scripts/stage0-runtime', 'echo x86_64-unknown-linux-gnu');
-    install('scripts/core-cli', ':');
+    install('scripts/core-cli', 'test "$NUPP_CORE_SECOND_STAGE" = 0');
     install('bin/nupp', `echo "$*" >> "$CALLS"
 case "$*" in
     *anX64TierUpRequest*) exit "\${PUBLISH_STATUS:-0}" ;;
@@ -579,6 +594,7 @@ bash`);
 shift 5
 test "$1" = ./bin/nupp
 test "$2" = --version
+test "$NUPP_CORE_SECOND_STAGE" = 0
 git rev-parse HEAD >> "$CALLS.boot"
 exec "$@"`);
     install('scripts/stage0-runtime', 'echo aarch64-unknown-linux-gnu');
