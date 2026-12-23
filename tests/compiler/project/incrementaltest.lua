@@ -1093,8 +1093,7 @@ function M.bundledModulesAreLoadedWhenSomethingAsksForThem()
         return original(result, filename, ...)
     end
 
-    local dir = "/tmp/nupp-lazy-decls-" .. tostring(os.time())
-    os.execute("mkdir -p '" .. dir .. "'")
+    local provider = "nupp.host.internal.ffi"
 
     -- Whatever happens, the checker goes back. Counting what gets checked
     -- means replacing `check.check` for the length of this test, and a failure
@@ -1102,15 +1101,15 @@ function M.bundledModulesAreLoadedWhenSomethingAsksForThem()
     -- after it -- which does not read as this test's fault when the suite
     -- crashes four tests later.
     local ok, err = pcall(function()
-        local env = envMod.new(dir, {cache = false})
-        testAssert.eq(checked["ffi"], nil, "building an environment does not check ffi")
+        local env = envMod.new(".", {cache = false, typeRoots = {}})
+        testAssert.eq(checked[provider], nil, "building an environment does not check ffi")
         testAssert.eq(checked["nupp.events"], nil, "nor the standard library")
 
         -- Asking is what loads it, and asking twice does not check it twice.
         assert(env.bundled["ffi"], "ffi is still there when wanted")
-        testAssert.eq(checked["ffi"], 1, "asking for ffi checks it")
-        assert(env.bundled["ffi"], "and it is still there the second time")
-        testAssert.eq(checked["ffi"], 1, "asking again does not check it again")
+        testAssert.eq(checked[provider], 1, "asking for ffi checks it")
+        testAssert.eq(env.bundled.ffi, env.bundled[provider], "both names reuse the same checked source")
+        testAssert.eq(checked[provider], 1, "asking again does not check it again")
 
         -- A name nothing bundles is remembered as absent rather than looked for
         -- again, which is what every unresolved name in a project would
@@ -1120,7 +1119,6 @@ function M.bundledModulesAreLoadedWhenSomethingAsksForThem()
     end)
 
     check.check = original
-    os.execute("rm -rf '" .. dir .. "'")
     if not ok then
         error(err, 0)
     end
