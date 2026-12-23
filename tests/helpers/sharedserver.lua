@@ -1,6 +1,6 @@
 -- The sharing pilot's disposable local server. Its clients are in sharedclient.lua.
 --
--- specs/todo/compiler/shared-incremental-compiler.md compares one-shot commands
+-- specs/done/compiler/shared-incremental-compiler.md compares one-shot commands
 -- with one retained compiler served to several clients at once. This is that
 -- server: one language session, the state owner for one project, behind a
 -- local socket. It has no discovery, autostart, lifecycle or public protocol;

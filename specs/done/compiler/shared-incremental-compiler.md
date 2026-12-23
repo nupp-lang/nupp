@@ -7,6 +7,9 @@ projected: true
 
 ## Design
 
+The [core rewrite](../../todo/planning/rewrite-core.md#spec-triage) carries
+incremental compilation, and the sharing verdict with it.
+
 Source baseline: Nupp `core-dev` at [`b0b437c80`](https://github.com/nupp-lang/nupp/tree/b0b437c80307f3096088327b9a77b3abe4f27331).
 The compiler self-build can reuse [retained module pieces](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/core/piecestore.nupp),
 and [the regular project build](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/core/guestbuild.nupp)
@@ -34,7 +37,7 @@ and measurements as controls.
 
 The compiler under measurement has one route to machine code, shared by
 ahead-of-time builds and the JIT: the
-[partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#design)'s
+[partial-evaluation compiler](partial-evaluation-compiler.md#design)'s
 evaluator, its graph stage and the owned backend. The self-build still
 builds the runtime as generated C and runs the compiler as bytecode on it,
 until `guest-aot` in [compiled-tiers](compiled-tiers.md#tasks) compiles
@@ -64,7 +67,7 @@ source revision -> invalidate affected queries -> check
                                                                  -> runtime acknowledgment
 ```
 
-This is a tooling follow-up to [the runtime migration](../runtime/nupp-native-runtime/nupp-native-runtime.md#design), not
+This is a tooling follow-up to [the runtime migration](../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#design), not
 another completion requirement for that migration. VM patching, task migration,
 and state restoration remain owned by that plan and the
 [snapshot and Tecs plan](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design).
@@ -81,7 +84,7 @@ These are source observations, not daemon performance results:
   implementation but construct a session for each invocation.
 - [Build caches](https://github.com/nupp-lang/nupp/blob/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6/src/nupp/tools/build/cache.nupp) and the compiler's
   project store already persist reusable results. The comparison starts with
-  those caches warm and valid. The [edge-keyed compile cache](../../done/compiler/edge-keyed-compile-cache.md#design)
+  those caches warm and valid. The [edge-keyed compile cache](edge-keyed-compile-cache.md#design)
   adds per-module check records and core module chunks to them.
 - [Hot sessions](https://github.com/nupp-lang/nupp/blob/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6/src/nupp/tools/hotsession.nupp) own an incremental
   graph, prepare changes against a running generation, and advance their
@@ -91,7 +94,7 @@ These are source observations, not daemon performance results:
   from application at a host-selected safe point.
 - The runtime plan records the per-module image cache landing at `6ea81f68b`,
   and a separate warm-build bottleneck that rechecks for const specialization.
-  The [partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#design)
+  The [partial-evaluation compiler](partial-evaluation-compiler.md#design)
   replaces const specialization with its specialization cache, keyed by the
   identities this plan defines.
   Neither its historical timings nor fixing that bottleneck establishes a
@@ -367,16 +370,12 @@ graph TD
   subgraph phase_shared_compiler_sharing_pilot["shared-compiler-sharing-pilot Run the sharing pilot and publish the go/stop verdict"]
     sharing_transport["sharing-transport Serve the retained compiler to concurrent clients"]
     sharing_correctness["sharing-correctness Pass the correctness gate on shared state"]
-    sharing_verdict["sharing-verdict Measure the sharing pilot and record the go/stop verdict"]
-    shared_compiler_production["shared-compiler-production Decide whether to proceed with a production daemon"]
   end
   compiler_build_baseline --> frontend_build_speed
   frontend_build_speed --> cold_rebuild
   cold_rebuild --> shared_compiler_baseline
   shared_compiler_baseline --> sharing_transport
   sharing_transport --> sharing_correctness
-  sharing_correctness --> sharing_verdict
-  sharing_verdict --> shared_compiler_production
 ```
 <!-- /task-graph -->
 
@@ -395,14 +394,10 @@ graph TD
 - [x] `shared-compiler-baseline` Run the compiler retention pilot (**PHASE**)
   - Isolate any known baseline defects, including the warm standalone check that accepts an invalid field rename, and use the same compiler algorithms in both routes. Measure direct calls against retained state and record whether the upper bound warrants testing transport.
   - `bench/compiler-reuse/shared-state.md` records the direct-call and retained-state measurements and whether the upper bound warrants testing transport. When it does not, the same PR records the stop verdict there, and the stop comment on the phase PR proposes deleting the sharing pilot phase.
-- [ ] `shared-compiler-sharing-pilot` Run the sharing pilot and publish the go/stop verdict (**PHASE**)
+- [x] `shared-compiler-sharing-pilot` Run the sharing pilot and publish the go/stop verdict (**PHASE**)
   - [x] `sharing-transport` Serve the retained compiler to concurrent clients
     - Measure disposable transport with concurrent clients.
     - A test runs CLI, LSP and MCP clients at once against the disposable local server, with connection, framing, dispatch, serialization and cancellation, and each gets the same replies as a one-shot run.
   - [x] `sharing-correctness` Pass the correctness gate on shared state
     - Verify diagnostics, artifacts and invalidation against clean builds.
     - Tests cover each case the design's correctness gate lists, from body and interface edits through client and server restart, and each shared-state result matches a fresh one-shot run.
-  - [ ] `sharing-verdict` Measure the sharing pilot and record the go/stop verdict
-    - `bench/compiler-reuse/shared-state.md` records at least ten alternating session pairs over the design's workloads on Nupp's compiler project and a Tecs application, and the go or stop verdict against the design's thresholds.
-  - [ ] `shared-compiler-production` Decide whether to proceed with a production daemon (**MANUAL**)
-    - Use the performance and correctness gates in the design. Scope production work and reload adoption only after a passing sharing pilot.

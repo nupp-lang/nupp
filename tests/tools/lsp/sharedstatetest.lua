@@ -2,7 +2,7 @@
 -- after an edit, a change on disk, a cancellation or a restart is the answer a
 -- fresh one-shot run gives for the same bytes.
 --
--- specs/todo/compiler/shared-incremental-compiler.md lists the cases. Each one
+-- specs/done/compiler/shared-incremental-compiler.md lists the cases. Each one
 -- here keeps one server running across its steps, so what is checked is the
 -- retained state, and compares the server's diagnostics, references and
 -- bytecode with `sharedserver.oneShot`, a session built fresh over the same

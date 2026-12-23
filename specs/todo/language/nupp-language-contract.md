@@ -22,10 +22,12 @@ another argument or printing a different error creates no work for Nupp.
 
 - Define behavior in Nupp's reference and test it against Nupp programs.
   A difference from Lua alone is neither a bug nor a release gate.
-- Keep local functions, closures, multiple returns, tables, method calls,
-  coroutines, dynamic values and protected calls. Preserve short names such
-  as `string.find`, `table.move`, `io.open` and `require`. Use typed arguments,
-  results, effects and ownership where the operation calls for them.
+- Keep local functions, closures, multiple returns, method calls and
+  coroutines. The [language core](../../design/planning/rewrite-core/language-core.md)
+  defines values, collections, errors and the boundary of `any`. Preserve
+  short names such as `string.find`, `io.open` and `require`. Use typed
+  arguments, results, effects and ownership where the operation calls for
+  them.
 - Use one ordinary `.nupp` module for an implementation and its checked
   exports. Drop `.d.nupp` and the separate declaration-file mode.
 - Use the [library inventory](../../design/standard-library/nupp-library-inventory.md)
@@ -40,6 +42,12 @@ another argument or printing a different error creates no work for Nupp.
 
 ## Design
 
+The [language core](../../design/planning/rewrite-core/language-core.md)
+defines the value model: numbers, strings, records, structs, interfaces,
+collections, errors and effects. Where a rule below differs from it, the
+language core governs. This spec holds the source, tooling, library and
+diagnostics rules that build on it.
+
 The rules below govern new work immediately. The tasks migrate existing
 callers before removing behavior. Keep the pinned seed, the test runner
 and the repository's packaged programs working throughout the migration.
@@ -51,18 +59,16 @@ A program can use familiar syntax without promising that every Lua program
 parses, checks or runs. Reserve names when a Nupp feature needs them. Give
 existing Nupp callers a diagnostic and a migration for a breaking change.
 
-Treat `.lua` as a legacy input with no general compatibility guarantee.
-Support the subset existing consumers need while they migrate. Keep
-compatibility logic out of new features and optimizations. Track uses
-separately for source dependencies, generated inputs, manifests, tooling,
-tests and scripts run by an external host. A Lua script run by CI imposes
-no requirement on the Nupp VM.
+`.lua` is a legacy input with no compatibility guarantee, accepted until
+the new core becomes the default, as
+[editions and migration](editions-and-migration.md) plans. Keep
+compatibility logic out of new features and optimizations. A Lua script run
+by CI imposes no requirement on the Nupp VM.
 
-Keep `nupp.lua` readable by the pinned seed. Keep mixed projects, test
-discovery, vendored modules and the annotation importer usable during the
-transition. Move a consumer when it needs a retired behavior. Avoid a bulk
-test rewrite or a second compiler. Keep tests of Nupp syntax, diagnostics
-and round trips even when their input also happens to be Lua.
+Editions and migration owns the manifest: `nupp.nupp` replaces `nupp.lua`,
+which stays readable by the pinned seed until the pin moves. The
+[test suite reset](../testing/test-suite-reset.md) moves the tests to Nupp.
+Keep tests of Nupp syntax, diagnostics and round trips.
 
 ### One interface per module
 
@@ -185,7 +191,7 @@ suspended frames and snapshots. Loading another unit cannot replace an
 existing target. Explicit reload verifies the interface and invalidates
 dependent compiled calls at a safe point.
 See [runtime contracts](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design)
-for image admission and [compiled tiers](../compiler/compiled-tiers.md#design)
+for image admission and [compiled tiers](../../done/compiler/compiled-tiers.md#design)
 for execution. Keep binary installation internal. Retire the public Lua
 `load` family and `string.dump` after their callers have replacements.
 

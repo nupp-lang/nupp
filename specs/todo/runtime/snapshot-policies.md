@@ -38,6 +38,11 @@ local image = assert(nupp.snapshot.capture(game, {drain = 2.0}))
 
 ## Design
 
+`snapshot-dirty-tracking` and `snapshot-delta-capture` build on the shared
+barrier in [placement and the collector](../../design/planning/rewrite-core/placement-and-collector.md),
+so they start once the [core rewrite](../planning/rewrite-core.md#phases)
+lands that barrier.
+
 The [snapshot design](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design)
 holds the decisions: [capturability](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#capturability),
 [restore policies](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#restore-policies),

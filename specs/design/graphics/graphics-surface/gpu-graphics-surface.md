@@ -26,7 +26,7 @@ stale-handle rejection and byte-range validation over them. The repository
 has no Rust. Compilation is one route: the partial evaluator builds a graph
 and the Nupp-owned backend emits machine code from it. Generated C is
 scheduled for deletion by the `delete-cemit` task of the
-[owned runtime plan](../../../todo/compiler/owned-runtime.md#tasks).
+[owned runtime plan](../../../done/compiler/owned-runtime.md#tasks).
 Graphics and presentation remain proposed.
 
 Relationship to other plans:

@@ -4,7 +4,7 @@ specs/done/compiler/partial-evaluation-compiler.md.
 
 An entry is keyed by the function, the profile it was evaluated under, the
 pattern of its known arguments, and two identities in the sense
-specs/todo/compiler/shared-incremental-compiler.md gives them: the body's,
+specs/done/compiler/shared-incremental-compiler.md gives them: the body's,
 which is the core form of the function itself, and its dependencies', which
 are the bodies of every function it can call. A changed callee therefore
 misses even though the caller's text did not change.

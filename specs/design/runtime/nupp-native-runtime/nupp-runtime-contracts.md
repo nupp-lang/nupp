@@ -50,6 +50,9 @@ services. Keep ownership, recovery and lifetime contracts common.
 
 ### 1. Values
 
+The [language core](../../planning/rewrite-core/language-core.md) defines
+values for the new core. This section describes the current core.
+
 1.1 A value is 64 bits. A binary64 float is itself; other values occupy
 quiet-NaN space with a 3-bit tag at bits 48..50 and a 48-bit payload. The tags
 are nil, false, true, function handle, heap object, parked execution, and signed
@@ -88,6 +91,11 @@ most 40 bytes; two interned strings are equal iff their pointers are. Field
 names are interned strings, so a shape lookup is pointer comparison.
 
 ### 2. Objects, shapes, and typed access
+
+The [language core](../../planning/rewrite-core/language-core.md) defines
+records, structs and collections for the new core, and [placement and the
+collector](../../planning/rewrite-core/placement-and-collector.md) defines
+where they live. This section describes the current core.
 
 2.1 Every heap object has a header at a fixed layout: kind, color, epoch,
 a pointer to its payload (slots, array part, storage, bytes) and that
@@ -284,6 +292,10 @@ typed tier probe the table inline.
 
 ### 3. Bytecode and the verifier
 
+The [typed bytecode contract](../../planning/rewrite-core/typed-bytecode.md)
+defines the new core's bytecode, image format and verifier. This section
+describes the current core.
+
 3.1 The image is a list of functions, each with a signature, register counts
 per class, a constant pool, a code array, a debug map from instruction to
 source position, and a table of cited facts (3.4). Functions are referred to
@@ -401,6 +413,11 @@ reference's bytecode listing shows beside the source line, replacing the
 line-identical Lua property.
 
 ### 4. Collector
+
+[Placement and the
+collector](../../planning/rewrite-core/placement-and-collector.md) defines
+the new core's allocation placement, barrier and collector. This section
+describes the current core.
 
 4.1 Precise, incremental, non-moving tri-color mark-sweep, one heap per
 worker, no concurrent mutation of a heap by another thread.
@@ -529,6 +546,10 @@ which also grew chunk mappings from 115.9 to 142.6 MiB as objects moved up a
 size class. The word pays that on every heap whether history is on or not.
 
 ### 5. Interpreter and execution transfer
+
+[Handlers and staging](../../planning/rewrite-core/handlers-and-staging.md)
+defines the new core's interpreter, tiers and deoptimization. This section
+describes the current core.
 
 5.1 Frames are records on a per-task frame stack, not native frames. A frame
 is inline on one stack of words per task: four header words (function and

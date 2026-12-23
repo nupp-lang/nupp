@@ -11,7 +11,7 @@ The same six workloads in five forms, to see where Nupp stands:
 | c | `workloads.c` built with `clang -O2` |
 
 There is no AOT column for guest code: it is not compiled ahead of time yet
-(the `guest-aot` task in `specs/todo/compiler/compiled-tiers.md`). The only
+(the `guest-aot` task in `specs/done/compiler/compiled-tiers.md`). The only
 ahead-of-time path for a workload is none: `cemit` emits the runtime, not
 guest code, as C. The cemit column is that runtime's ahead-of-time build, not
 an AOT build of the workload, and is labeled so. Add an AOT column when

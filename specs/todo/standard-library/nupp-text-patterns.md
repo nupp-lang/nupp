@@ -237,6 +237,11 @@ serialization are later APIs.
 
 ### Specialization
 
+The specialization tasks, and the optimization and timing tasks that
+measure them, wait on the [core rewrite](../planning/rewrite-core.md#phases).
+The matcher is specialized by the rewrite's staged handlers and optimizing
+tier, and each wait names that tier's spec once it exists.
+
 The matcher is written so that specialization removes its interpretive
 overhead. With the AST known, specialization folds every node dispatch,
 class test on a known set, literal comparison, capture-slot index and
@@ -419,8 +424,7 @@ graph TD
     patterns_timing["patterns-timing Measure paired timing against corepattern.nupp and Rust regex"]
     patterns_adoption["patterns-adoption Complete Pattern adoption and migrate remaining legacy callers"]
   end
-  spec_graph_stage[["spec graph-stage"]]
-  spec_compiled_tiers[["spec compiled-tiers"]]
+  spec_rewrite_core[["spec rewrite-core"]]
   patterns_syntax --> patterns_parser_ast
   patterns_parser_ast --> patterns_regular_automaton
   patterns_regular_automaton --> patterns_legacy_class
@@ -439,11 +443,11 @@ graph TD
   patterns_optimization --> patterns_timing
   patterns_resource_gates --> patterns_timing
   patterns_timing --> patterns_adoption
-  spec_graph_stage --> patterns_static_specialization
-  spec_graph_stage --> patterns_dynamic_templates
-  spec_compiled_tiers --> patterns_dynamic_specialization
-  spec_compiled_tiers --> patterns_optimization
-  spec_compiled_tiers --> patterns_timing
+  spec_rewrite_core --> patterns_static_specialization
+  spec_rewrite_core --> patterns_dynamic_templates
+  spec_rewrite_core --> patterns_dynamic_specialization
+  spec_rewrite_core --> patterns_optimization
+  spec_rewrite_core --> patterns_timing
 ```
 <!-- /task-graph -->
 
@@ -490,24 +494,24 @@ matcher's graph. A slug and its issue (#751) never change.
     - A person ticks this task on the phase PR once the owner lets the matcher specialization start.
   - [ ] `patterns-specialization` Specialize the matcher with the partial evaluator (**PARALLEL**)
     - [ ] `patterns-static-specialization` Specialize the matcher on static patterns at build time
-      - Depends on spec: `graph-stage`
+      - Depends on spec: `rewrite-core`
       - The graph stage folds reads of a known, deeply immutable object at build time, the evaluator tracks no field values, and a static pattern call compiles to the matcher's residual graph with the pattern known, which reads no Pattern AST node.
       - `docs/learn/performance/patterns.md` records the matcher's residual graph size and instructions run with and without that folding.
       - A program whose patterns are all static parses and specializes no pattern at startup.
       - Specialized and unspecialized runs agree on matches, captures, errors, positions and work charged on the semantic fixtures, and two builds of the same input are byte-identical.
     - [ ] `patterns-dynamic` Specialize dynamic patterns through the graph stage
       - [ ] `patterns-dynamic-templates` Specialize the matcher's graph on a dynamic Pattern
-        - Depends on spec: `graph-stage`
+        - Depends on spec: `rewrite-core`
         - The bundle carries the matcher's graph, and the graph stage gains a rule that folds reads of a known, deeply immutable object, which it applies to the Pattern AST. No per-node template and no stitcher is added.
         - The graph stage specializes the matcher on a Pattern parsed at run time, the owned backend lowers the result, and the code agrees with the unspecialized matcher on matches, captures, errors, positions and work charged on the semantic fixtures.
       - [ ] `patterns-dynamic-specialization` Publish specialized code for hot dynamic patterns
-        - Depends on spec: `compiled-tiers`
+        - Depends on spec: `rewrite-core`
         - With the JIT on, a hot dynamic Pattern is compiled on the worker, its code is published through the bridge's code export with the Pattern as its traced owner, and later calls run it.
         - With the JIT off, or with the pattern code-size cap exhausted, the unspecialized matcher runs the pattern with the same matches, captures, errors, positions and work charged.
 - [ ] `patterns-finish` Optimize, test, time and adopt Pattern (**PHASE**)
   - [ ] `nupp-text-patterns-group-3` Optimize and test side by side (**PARALLEL**)
     - [ ] `patterns-optimization` Optimize the matcher's specialized code
-      - Depends on spec: `compiled-tiers`
+      - Depends on spec: `rewrite-core`
       - Outputs and bounded-work properties of specialized and unspecialized runs are unchanged by optimization.
       - Each kept optimization has a paired measured benefit on its intended workload.
     - [ ] `patterns-tests` Test patterns, including the resource gates
@@ -516,7 +520,7 @@ matcher's graph. A slug and its issue (#751) never change.
       - [ ] `patterns-resource-gates` Test every resource gate in both matching classes
         - Every resource gate in the design passes in both matching classes, specialized and unspecialized.
   - [ ] `patterns-timing` Measure paired timing against `corepattern.nupp` and Rust regex
-    - Depends on spec: `compiled-tiers`
+    - Depends on spec: `rewrite-core`
     - `docs/learn/performance/patterns.md` records the paired timing of specialized and unspecialized runs against `corepattern.nupp` and Rust regex, in a section separate from the work-counter complexity results.
   - [ ] `patterns-adoption` Complete Pattern adoption and migrate remaining legacy callers
     - Migrated callers use `string.pattern` and the standard string functions. Verify the package closure stays free of the retired regex provider.

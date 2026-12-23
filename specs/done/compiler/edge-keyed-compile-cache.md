@@ -14,7 +14,7 @@ from source by every process that requires it:
 keeps each compiled module chunk on disk, keyed by what its compile actually
 read, so a new process reuses it when those reads are unchanged. It is part
 of the disk half of the retained state that
-[shared incremental compilation](../../todo/compiler/shared-incremental-compiler.md#design)
+[shared incremental compilation](shared-incremental-compiler.md#design)
 measures; that plan's daemon experiment starts with these caches warm.
 
 Checking is not the cost it looked like. A guest build's first library setup
@@ -136,7 +136,7 @@ Lowering reads things the checker does not. Each is recorded as an edge:
   is not a record edge, so a body it reads from another module is recorded
   as one.
 - Compiled code kept with a chunk (`guest-aot` in
-  [compiled-tiers](../../todo/compiler/compiled-tiers.md#tasks)). It is derived
+  [compiled-tiers](compiled-tiers.md#tasks)). It is derived
   from the chunk's graph by the graph stage and the owned backend, which are
   compiler code, so the compiler edge covers it.
 - Compile-time code and generators. Their inputs are external inputs, and

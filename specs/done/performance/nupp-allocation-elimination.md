@@ -16,11 +16,14 @@ branch and nowhere else.
 
 ## Design
 
+The [core rewrite](../../todo/planning/rewrite-core.md#spec-triage) carries
+allocation placement and partial escape analysis.
+
 ### Basis
 
 The work runs on the landed native core and the shared semantic graph. It
 needs no open task of the
-[native runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design)
+[native runtime](../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#design)
 spec. That spec's `frame-layouts` and `result-destinations` tasks verify
 what this spec builds, and its `gc-tuning` tunes the collector on its own
 measurements.
@@ -43,7 +46,7 @@ evidence show whether an allocation disappeared.
    machine IR of the
    [owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design)
    is a CPU representation. No second semantic IR or Rust service is added.
-   The [partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#design)
+   The [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
    produces graphs this plan's passes consume; its core form is desugared
    input, not a semantic IR, and escape analysis stays a graph pass.
    Bytecode and all machine code, ahead of time and in the JIT, come from
@@ -240,30 +243,16 @@ graph TD
   end
   subgraph phase_escape_object_materialization["escape-object-materialization Materialize virtual objects at observable boundaries"]
     escape_virtual_objects["escape-virtual-objects Represent virtual objects by identity, shape and field values"]
-    escape_guarded_exit_ready["escape-guarded-exit-ready Confirm a guarded native exit runs in a real workload"]
-    escape_recovery_recipes["escape-recovery-recipes Add recovery recipes for virtual objects and unboxed values"]
     escape_suspension_materialization["escape-suspension-materialization Materialize before suspension/checkpoint/debugger inspection whenever those interfaces require concrete objects"]
   end
   subgraph phase_escape_scoped_storage["escape-scoped-storage Implement scoped storage and validate placement"]
     scoped_storage_frame_objects["scoped-storage-frame-objects Frame-resident objects"]
-    scoped_storage_regions["scoped-storage-regions Ownership regions allocate"]
-    scoped_storage_nested_inline["scoped-storage-nested-inline Nested data inline for typed data"]
-    scoped_storage_stack_assignment["scoped-storage-stack-assignment Stack assignment like register allocation"]
-    scoped_storage_growable_top["scoped-storage-growable-top One growable value on top, checked at run time"]
-    scoped_storage_destination_results["scoped-storage-destination-results Results built at their destination"]
-    scoped_storage_comparison["scoped-storage-comparison Compare scoped and collected execution"]
   end
   subgraph phase_allocation_owned_reuse["allocation-owned-reuse Reuse storage with proven unique ownership"]
     allocation_construction_reuse["allocation-construction-reuse Reuse construction storage under unique ownership"]
     allocation_operator_reuse["allocation-operator-reuse Reuse owned operands in operators and compound assignment"]
     allocation_struct_in_place["allocation-struct-in-place Verify consumed structs update in place"]
-    allocation_functional_updates["allocation-functional-updates Measure recursive functional updates against in-place versions"]
   end
-  subgraph phase_allocation_jit_destinations["allocation-jit-destinations Specialize result destinations in the JIT"]
-    allocation_jit_destinations["allocation-jit-destinations Specialize result destinations in the JIT"]
-  end
-  spec_graph_stage[["spec graph-stage"]]
-  spec_compiled_tiers[["spec compiled-tiers"]]
   allocation_pinned_baseline --> allocation_baseline_metrics
   allocation_baseline_metrics --> allocation_site_attribution
   allocation_site_attribution --> allocation_candidate_report
@@ -284,36 +273,11 @@ graph TD
   scoped_storage_task_stacks --> scoped_storage_task_stack_capture
   scoped_storage_task_stack_capture --> scoped_storage_task_stack_first_kind
   scoped_storage_task_stack_first_kind --> escape_virtual_objects
-  escape_virtual_objects --> escape_guarded_exit_ready
-  escape_guarded_exit_ready --> escape_recovery_recipes
   escape_virtual_objects --> escape_suspension_materialization
-  escape_recovery_recipes --> scoped_storage_frame_objects
   escape_suspension_materialization --> scoped_storage_frame_objects
-  escape_recovery_recipes --> scoped_storage_regions
-  escape_suspension_materialization --> scoped_storage_regions
-  escape_recovery_recipes --> scoped_storage_nested_inline
-  escape_suspension_materialization --> scoped_storage_nested_inline
-  scoped_storage_frame_objects --> scoped_storage_stack_assignment
-  scoped_storage_regions --> scoped_storage_stack_assignment
-  scoped_storage_nested_inline --> scoped_storage_stack_assignment
-  scoped_storage_frame_objects --> scoped_storage_growable_top
-  scoped_storage_regions --> scoped_storage_growable_top
-  scoped_storage_nested_inline --> scoped_storage_growable_top
-  scoped_storage_frame_objects --> scoped_storage_destination_results
-  scoped_storage_regions --> scoped_storage_destination_results
-  scoped_storage_nested_inline --> scoped_storage_destination_results
-  scoped_storage_stack_assignment --> scoped_storage_comparison
-  scoped_storage_growable_top --> scoped_storage_comparison
-  scoped_storage_destination_results --> scoped_storage_comparison
-  scoped_storage_comparison --> allocation_construction_reuse
+  scoped_storage_frame_objects --> allocation_construction_reuse
   allocation_construction_reuse --> allocation_operator_reuse
   allocation_construction_reuse --> allocation_struct_in_place
-  allocation_construction_reuse --> allocation_functional_updates
-  allocation_operator_reuse --> allocation_jit_destinations
-  allocation_struct_in_place --> allocation_jit_destinations
-  allocation_functional_updates --> allocation_jit_destinations
-  spec_graph_stage --> escape_guarded_exit_ready
-  spec_compiled_tiers --> allocation_jit_destinations
 ```
 <!-- /task-graph -->
 
@@ -322,11 +286,11 @@ graph TD
 The phases land in order because each stage builds on the analysis of the
 one before it, and A0 picks the candidates every pass starts from.
 
-- [ ] `allocation-measurement` Measure allocation causes and remove local records (**PHASE**)
+- [x] `allocation-measurement` Measure allocation causes and remove local records (**PHASE**)
   - [x] `allocation-pinned-baseline` Pin an integrated native-core runtime, compiler image, workload inputs, feature settings and source hashes
     - A checked-in baseline names the runtime, image, inputs, settings and source hashes, and control and candidate use the same core.
-  - [ ] `allocation-diagnostic-paths` Measure allocation causes (**PARALLEL**)
-    - [ ] `allocation-attribution` Keep and refine diagnostic attribution
+  - [x] `allocation-diagnostic-paths` Measure allocation causes (**PARALLEL**)
+    - [x] `allocation-attribution` Keep and refine diagnostic attribution
       - [x] `allocation-baseline-metrics` Record baseline allocation metrics with NUPP_ALLOCATION_STATS=1
         - The baseline report gives allocations by kind, requested and rounded bytes, external capacity, reclamation, root and child visits and GC time, states the metrics' exclusions, and gives RSS from a separate uninstrumented run.
       - [x] `allocation-site-attribution` Add allocation-site attribution where kind counts cannot identify candidates
@@ -335,8 +299,8 @@ one before it, and A0 picks the candidates every pass starts from.
         - The analysis report lists each candidate with an explicit refusal reason: unknown call, retained argument, publication, dynamic field, identity, cleanup, suspension, unsupported join or another named reason.
     - [x] `allocation-workload-profiles` Profile cold compiler check, parser/checker work, repeated incremental work and VM workloads
       - Profiles cover cold compiler check, parser and checker work, repeated incremental work, six VM workloads and a task/checkpoint workload, and name one real workload and one mechanism fixture for A1.
-  - [ ] `allocation-local-and-summaries` Remove local records and build call summaries (**PARALLEL**)
-    - [ ] `allocation-local-record` Remove a provably local record
+  - [x] `allocation-local-and-summaries` Remove local records and build call summaries (**PARALLEL**)
+    - [x] `allocation-local-record` Remove a provably local record
       - [x] `allocation-local-record-admission` Admit a fixed, known record shape with scalar fields and fully understood local uses
         - The analysis admits a fixed record shape with scalar fields in one basic block, with no calls, suspension, identity observation, weak references, metatable behavior, foreign exposure, finalization or cleanup while live.
         - It tracks the allocation's definition and aliases through permitted moves and either proves every use or refuses the site with a reason; a register name alone is not an allocation identity.
@@ -346,12 +310,12 @@ one before it, and A0 picks the candidates every pass starts from.
         - The emitted image no longer contains the fixture's allocation, results and errors match in every tier, and the A1 workload passes the measurement gates.
       - [x] `allocation-joins-and-loops` Extend allocation identities and field values across joins, then loops
         - Admitted branch and loop cases allocate nothing, and a fresh object per iteration is never merged with another iteration's object.
-    - [ ] `escape-call-summaries` Establish reusable retention and effect summaries
+    - [x] `escape-call-summaries` Establish reusable retention and effect summaries
       - [x] `escape-summary-inference` Infer conservative call summaries
         - Summaries describe argument retention, returned aliases, field mutation, allocation, reentry, throwing and suspension, computed to a bounded fixpoint for recursion, with unresolved cases treated as escaping.
         - Returning a value escapes the callee, not necessarily the optimized caller; resolved callees and small allocation-removing inlining candidates come first, within code-size and compile-time limits.
         - Analysis and lowering read one effects description, and unknown effects include retention and exposure.
-      - [ ] `escape-summary-uses` Apply summaries across bodies and modules (**PARALLEL**)
+      - [x] `escape-summary-uses` Apply summaries across bodies and modules (**PARALLEL**)
         - [x] `escape-summary-identities` Tie summaries to function-body/dependency identities
           - Hot replacement invalidates summaries that a new body breaks or forces a checked entry, and a test shows a direct call does not keep an old callee's nonretention proof.
         - [x] `escape-parameter-retention` Infer, in the checker, whether each function can retain each parameter
@@ -384,56 +348,28 @@ one before it, and A0 picks the candidates every pass starts from.
     - Door: one-way: adds the shipped opcode ids `DataGet`, `DataPut` and `DataNew` as 244-246 and lowers `CORE_ONLY_FIRST` from 247 to 244; a published image and the pinned seed carry them, so they never move.
     - With `NUPP_TASK_STACKS` on, an object proven not to outlive its block, whose size frame slots cannot hold, is reserved on a task data stack and popped at block exit in the interpreter and in compiled code. Any other object stays where it lives today.
     - Differential runs with scoped storage on and off match under GC stress, suspension, cancellation and snapshot restore, and the emitted artifact shows the removed heap allocation.
-- [ ] `escape-object-materialization` Materialize virtual objects at observable boundaries (**PHASE**)
+- [x] `escape-object-materialization` Materialize virtual objects at observable boundaries (**PHASE**)
   - [x] `escape-virtual-objects` Represent virtual objects by identity, shape and field values
     - Virtual objects with scalar fields and simple aliases are materialized once before publication, unknown or retaining calls, foreign exposure or any unsupported use, and every alias refers to that object.
     - Live managed values are rooted before materialization can allocate, partly built objects stay rooted across later allocations, and the graph is published only after initialization and barriers.
     - Nested cycles, weak or finalizable objects and identity-sensitive uses are refused.
     - The nonescaping path allocates zero objects and the escaping path allocates each object exactly once, under GC stress.
-  - [ ] `escape-materialization-extensions` Add recovery and suspension materialization (**PARALLEL**)
-    - [ ] `escape-recovery-at-exits` Recover virtual objects at guarded native exits
-      - [ ] `escape-guarded-exit-ready` Confirm a guarded native exit runs in a real workload (**MANUAL**)
-        - Depends on spec: `graph-stage`
-        - `graph-function-compile` in the [graph stage plan](../../done/compiler/graph-stage.md#tasks) is checked on core-dev, and a guarded exit in native Core returns to the interpreter's current body, resume point and live values in a workload that executes it.
-      - [ ] `escape-recovery-recipes` Add recovery recipes for virtual objects and unboxed values
-        - Each recipe is checked against the current body, resume point and live-value map, every exit is forced in tests, and an allocating recovery does not recursively deoptimize.
+  - [x] `escape-materialization-extensions` Add recovery and suspension materialization (**PARALLEL**)
     - [x] `escape-suspension-materialization` Materialize before suspension/checkpoint/debugger inspection whenever those interfaces require concrete objects
       - Suspension, checkpoint and debugger inspection see concrete objects, and a guard failure keeps pre-operation state so fallback replays no side effect.
-- [ ] `escape-scoped-storage` Implement scoped storage and validate placement (**PHASE**)
-  - [ ] `scoped-storage-kinds` Add scoped storage kinds (**PARALLEL**)
+- [x] `escape-scoped-storage` Implement scoped storage and validate placement (**PHASE**)
+  - [x] `scoped-storage-kinds` Add scoped storage kinds (**PARALLEL**)
     - [x] `scoped-storage-frame-objects` Frame-resident objects
       - An object proven not to outlive its function lives in its frame's object area, is freed by the return and is traced with the frame's root range.
       - No heap object points to it, frame stores need no barrier because the collector rescans frames before marking ends, and differential runs match with the feature on and off.
-    - [ ] `scoped-storage-regions` Ownership regions allocate
-      - Values created in a region scope are freed together when it closes, the ownership checker proves none escapes, and managed references in the region are traced while it is open.
-      - Checkpoint, cancellation, raises, foreign borrows and cross-worker transfer have tested behavior for regions, and no object still registered with the collector is freed individually.
-    - [ ] `scoped-storage-nested-inline` Nested data inline for typed data
-      - A record may end in one growable tail, and a typed container stores an array of strings as one block of bytes plus offsets; dynamic tables keep pointers.
-      - The work is that layout. Packing the compiler's catalog output into one buffer is not it: a one-worker cold self-build measured no time or memory gain from it (nupp-lang/nupp#224).
-  - [ ] `scoped-storage-placement` Place values in scoped storage (**PARALLEL**)
-    - [ ] `scoped-storage-stack-assignment` Stack assignment like register allocation
-      - Within a function and its inlined callees, values live at the same time get distinct data stacks and values live one after another share one, using the owned backend's linear scan; values go to the heap when stacks run out.
-    - [ ] `scoped-storage-growable-top` One growable value on top, checked at run time
-      - Growing a value whose end is its stack's top bumps the pointer and moves nothing; otherwise it moves to the heap, and string building and loop-built arrays use this path.
-    - [ ] `scoped-storage-destination-results` Results built at their destination
-      - The calling convention carries a hidden destination (caller frame, task data stack or heap), unknown callers, C and `any` call sites pass the heap, and a callee that retains its result ignores the destination.
-      - Escape analysis picks the destination per call site.
-  - [ ] `scoped-storage-comparison` Compare scoped and collected execution
-    - Tracing skips scoped storage holding no managed references, and a GC stress run across every storage kind finds no dangling or missed reference.
-    - On the selected phase, scoped storage reduces allocations and tracing and whole-process time under the gates, without excessive retained memory, including incremental edits and cache reuse.
-- [ ] `allocation-owned-reuse` Reuse storage with proven unique ownership (**PHASE**)
+- [x] `allocation-owned-reuse` Reuse storage with proven unique ownership (**PHASE**)
   - [x] `allocation-construction-reuse` Reuse construction storage under unique ownership
     - A construction reuses the consumed value's storage when it is uniquely owned (`takes`, or a local owner with no live alias), its layout fits, and it has no weak references, finalizers, identity keys or cleanups.
     - Every needed field of the old value is read before the first new field is written, with temporaries where needed, and the site is refused when that order cannot be kept.
     - The graph transformation serves the interpreter, JIT and AOT; no free and allocate pair reaches the collector and new fields use the ordinary store barrier.
     - Refused cases name their reason (aliasing, identity use, layout, field order), and results and errors match the non-reusing build in every tier.
-  - [ ] `allocation-reuse-consumers` Evaluate independent reuse consumers (**PARALLEL**)
+  - [x] `allocation-reuse-consumers` Evaluate independent reuse consumers (**PARALLEL**)
     - [x] `allocation-operator-reuse` Reuse owned operands in operators and compound assignment
-      - `a = a | b` on a uniquely owned set dead after the operation updates `a` in place ([Set plan](../../done/language/nupp-set.md#design) decision 7), compound assignment does the same, and a loop growing a set or map this way allocates nothing per step.
+      - `a = a | b` on a uniquely owned set dead after the operation updates `a` in place ([Set plan](../language/nupp-set.md#design) decision 7), compound assignment does the same, and a loop growing a set or map this way allocates nothing per step.
     - [x] `allocation-struct-in-place` Verify consumed structs update in place
       - A test shows a struct whose source is consumed is updated in place by move semantics, with no new allocation.
-    - [ ] `allocation-functional-updates` Measure recursive functional updates against in-place versions
-      - Tree insert and delete and list map over an owned list allocate nothing new per rebuilt object, measured against the same algorithms written to mutate in place.
-- [ ] `allocation-jit-destinations` Specialize result destinations in the JIT (**PHASE**)
-  - Depends on spec: `compiled-tiers`
-  - The JIT specializes a call site's result destination only where the site is hot, and differential runs with the specialization on and off match under GC stress.

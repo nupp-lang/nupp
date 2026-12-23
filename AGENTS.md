@@ -376,9 +376,9 @@ above.
   [Ride-along fixes](https://github.com/mtdowling/avoozl/blob/a7d7ec948b35f23f6c7306b62ed38fe46662bfec/skill/rules.md#ride-along-fixes) says, rather than
   opening a small PR. A fix that opens a one-way door, or that `main`
   needs now, such as a red base, still gets its own PR.
-- When several phases are open, take one from the lowest stage of the
-  [landing order](specs/todo/planning/rewrite-nupp.md#landing-order)
-  first. Stages are a priority. Between specs, only a `Depends on spec:`
+- When several phases are open, take the one that comes first in the
+  [landing order](specs/todo/planning/rewrite-core.md#landing-order).
+  The order is a priority. Between specs, only a `Depends on spec:`
   bullet makes a phase wait.
 - Check a spec before you build a phase from it, as the work loop's
   [Check the spec](https://github.com/mtdowling/avoozl/blob/a7d7ec948b35f23f6c7306b62ed38fe46662bfec/skill/work-loop/SKILL.md#check-the-spec)

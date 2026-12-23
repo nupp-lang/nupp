@@ -289,8 +289,8 @@ dropped while generated C built all ahead-of-time code.
 Ahead-of-time code has since come back to this backend without object
 writers: guest code in its bundle (`guest-aot`) and
 the runtime as assembler data (`owned-runtime`), tracked in
-[compiled-tiers](../../../todo/compiler/compiled-tiers.md#tasks) and
-[owned-runtime](../../../todo/compiler/owned-runtime.md#tasks). The live
+[compiled-tiers](../../../done/compiler/compiled-tiers.md#tasks) and
+[owned-runtime](../../../done/compiler/owned-runtime.md#tasks). The live
 work is E5, pulled by the [graph stage](../../../done/compiler/graph-stage.md#tasks).
 E4 is `owned-x86-64` in
 [owned-backend-x86-64](../../../done/compiler/owned-backend-x86-64.md#tasks),

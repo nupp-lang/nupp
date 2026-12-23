@@ -6,6 +6,9 @@ category: Testing
 
 ## Design
 
+The [test suite reset](../../todo/testing/test-suite-reset.md) carries the
+compiler checks.
+
 Every compiler PR waits for an adversarial review. The goal is to stop
 requiring one, by moving what those reviews find into checks. On 20
 blocked compiler, runtime and build PRs from
@@ -15,7 +18,7 @@ from [#829](https://github.com/nupp-lang/nupp/pull/829) to
 [#861](https://github.com/nupp-lang/nupp/pull/861), reviews raised 75
 blocking findings. Fifteen were wrong results, crashes, leaks or memory
 safety, and 13 were behavior no test held. The
-[author checks](../../done/testing/author-checks.md#design) already own
+[author checks](author-checks.md#design) already own
 most of the text findings. This spec adds the rest.
 
 ### Sixty seconds
@@ -95,7 +98,7 @@ Use the existing Lua twin only as an independent check where both languages
 deliberately agree. Keep a mismatch in that subset a failure. Give divergent
 cases a Nupp fixture and an explicit expected result. Never change Nupp to
 satisfy an incidental Lua result. See the
-[Nupp language contract](../language/nupp-language-contract.md#requirements).
+[Nupp language contract](../../todo/language/nupp-language-contract.md#requirements).
 
 A clean refusal is counted and is not a failure when the construct is
 listed as refused. A fault raised inside the compiler always fails.
@@ -260,86 +263,13 @@ it. The [landing order](../planning/rewrite-nupp.md#design) lists it.
 graph TD
   subgraph phase_compiler_checks_ready["compiler-checks-ready Make the checks that exist run, vary and fit"]
     compiler_checks_nightly["compiler-checks-nightly Make the nightly core guest legs pass"]
-    compiler_checks_seeds["compiler-checks-seeds Run new programs against independent results"]
-    compiler_checks_limit["compiler-checks-limit Hold a check to 60 s of wall time"]
   end
-  subgraph phase_compiler_checks_generated["compiler-checks-generated Compare generated programs, graphs, edits and chunks"]
-    compiler_checks_programs["compiler-checks-programs Generate owners, unsigned words and native widths"]
-    compiler_checks_passes["compiler-checks-passes Run random graphs before and after each pass"]
-    compiler_checks_warm["compiler-checks-warm Compare a warm check with a fresh one after random edits"]
-    compiler_checks_hostile["compiler-checks-hostile Load altered chunks that hold every admitted opcode"]
-  end
-  subgraph phase_compiler_checks_change["compiler-checks-change Check what a change adds and deletes"]
-    compiler_checks_reach["compiler-checks-reach Fail a changed branch no test takes"]
-    compiler_checks_rows["compiler-checks-rows Add the processes, exports, deleted names and deleted cases rows"]
-  end
-  subgraph phase_compiler_checks_end_review["compiler-checks-end-review Prove the checks and stop requiring review"]
-    compiler_checks_old_bugs["compiler-checks-old-bugs Put the old bugs back"]
-    compiler_checks_review_paths["compiler-checks-review-paths Require review only where the design keeps it"]
-  end
-  compiler_checks_nightly --> compiler_checks_seeds
-  compiler_checks_seeds --> compiler_checks_limit
-  compiler_checks_limit --> compiler_checks_programs
-  compiler_checks_limit --> compiler_checks_passes
-  compiler_checks_limit --> compiler_checks_warm
-  compiler_checks_limit --> compiler_checks_hostile
-  compiler_checks_programs --> compiler_checks_reach
-  compiler_checks_passes --> compiler_checks_reach
-  compiler_checks_warm --> compiler_checks_reach
-  compiler_checks_hostile --> compiler_checks_reach
-  compiler_checks_reach --> compiler_checks_rows
-  compiler_checks_rows --> compiler_checks_old_bugs
-  compiler_checks_old_bugs --> compiler_checks_review_paths
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
-- [ ] `compiler-checks-ready` Make the checks that exist run, vary and fit (**PHASE**)
+- [x] `compiler-checks-ready` Make the checks that exist run, vary and fit (**PHASE**)
   - [x] `compiler-checks-nightly` Make the nightly core guest legs pass
     - `tests/core/guests/inventory.json` lists every guest case the harness runs, no listed case is missing from a run, and `unit:harness` and `guest:harness` pass.
     - The eight `macOS arm64 / core guests` legs pass on a dispatched run, linked from the PR body.
-  - [ ] `compiler-checks-seeds` Run new programs against independent results
-    - On a pull request `pedifferentialtest` takes its first seed from the head commit and prints it. A merge group runs the committed corpus and seeds 1 to 300. The nightly run takes its seed from its commit.
-    - Require the Nupp corpus and independent expected results on Linux arm64. Report shared-subset comparisons separately when the reference interpreter is available. Test a deliberate mismatch and verify that missing Lua skips no Nupp case.
-  - [ ] `compiler-checks-limit` Hold a check to 60 s of wall time
-    - One runner starts each check, stops it at 60 s from the start of its command, prints what it did not reach, and fails it under its floor of cases.
-    - CI makes one leg after `build-linux` of each file under `tests/compiler/checks/`, and `required-ci` requires every leg the change selects. `cichangeclassifiertest` and `.github/ci-coverage.json` cover the job, and a test adds a check by adding a file alone.
-    - The random programs run in the first leg, the `Differential` job is removed, and every chunk, module instance and graph-stage program it ran still runs in `pechunktest` or `pegraphstagetest`. `pedifferentialtest` leaves the ordinary lanes on Linux arm64, and `.github/review.md` names the new legs in place of the job.
-    - A test covers the stop, the list and the floor in process, with a stand-in clock.
-    - The PR body gives the leg's time in three CI runs, each at most 60 s.
-- [ ] `compiler-checks-generated` Compare generated programs, graphs, edits and chunks (**PHASE**)
-  - [ ] `compiler-checks-kinds` Generate the cases reviews found bugs in (**PARALLEL**)
-    - [ ] `compiler-checks-programs` Generate owners, unsigned words and native widths
-      - `generator.lua` makes each construct the design lists. Compare the order and count of closes with the expected log, including moves and early exits. Cover unsigned limits with independent fixtures.
-      - A fault inside the compiler fails, and a refusal fails unless its construct is listed as refused.
-      - The PR body gives the check's time in three CI runs, each at most 60 s, and the number of programs each ran.
-      - It is a file under `tests/compiler/checks/`, and its leg is required.
-    - [ ] `compiler-checks-passes` Run random graphs before and after each pass
-      - Every pass `graphpasses` runs is applied alone, and the owned backend's lowering is compared through its oracle, on graphs of the shapes the design lists.
-      - The PR body gives the check's time in three CI runs, each at most 60 s, and the number of graphs each ran.
-      - It is a file under `tests/compiler/checks/`, and its leg is required.
-    - [ ] `compiler-checks-warm` Compare a warm check with a fresh one after random edits
-      - Each kind of edit the design lists runs at one, two and three modules' distance, in process.
-      - The PR body gives the check's time in three CI runs, each at most 60 s, and the number of edits each ran.
-      - It is a file under `tests/compiler/checks/`, and its leg is required.
-    - [ ] `compiler-checks-hostile` Load altered chunks that hold every admitted opcode
-      - The suite reads the admitted opcodes from the generated opcode table and fails by name on one no chunk holds.
-      - One past each bound admission checks is refused as a bad binary format, and a chunk at the bound loads and ends in one of the ways the design lists with the guard patterns unchanged, on Linux.
-      - The PR body gives the check's time in three CI runs, each at most 60 s.
-      - It is a file under `tests/compiler/checks/`, and its leg is required.
-- [ ] `compiler-checks-change` Check what a change adds and deletes (**PHASE**)
-  - [ ] `compiler-checks-reach` Fail a changed branch no test takes
-    - The PR body gives the time to compile and run `src/nupp/compiler/pe/evaluate.nupp` and `src/nupp/compiler/s0/allocate.nupp` with counters. When either cannot fit in 60 s, the check is not added, and the design records the times.
-    - When it fits, `authorcheckstest` covers a side no case took, both markers and a change with no branch, three CI runs take at most 60 s each, and its leg is required.
-  - [ ] `compiler-checks-rows` Add the processes, exports, deleted names and deleted cases rows
-    - `authorcheckstest` covers each row with a fixture that passes, one that fails and one whose problem is on the base.
-    - The PR body gives each row's time in three CI runs, each at most 60 s.
-- [ ] `compiler-checks-end-review` Prove the checks and stop requiring review (**PHASE**)
-  - [ ] `compiler-checks-old-bugs` Put the old bugs back
-    - `docs/evidence/compiler-checks/README.md` lists each bug the design names, the patch that puts it back, kept beside the list, the check that failed, its seed and its seconds.
-    - Every listed bug fails its check in at least nine of ten runs with different seeds.
-  - [ ] `compiler-checks-review-paths` Require review only where the design keeps it
-    - The workflow passes `review` only as the design says: from the base's copy, on listed paths alone, with no public change found and no doors heading, and never over a reviewer's status.
-    - A test of its decision covers a compiler-only change, each kind of reviewed path, a path on no list, a rename out of a reviewed path, an edit to the workflow itself, an edit to a check's suite, a file list cut short, a named door, a fork, another base branch, a shared head, and an edited body.
-    - `AGENTS.md` and `.github/review.md` say which PRs need a review.

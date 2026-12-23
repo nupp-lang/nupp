@@ -10,7 +10,7 @@ projected: true
 The public API batches through A41 are on `core-dev`, and the
 [native runtime receipt](../../done/runtime/native-core-landing.md#native-runtime-landing)
 records acceptance of the integrated engine. Changes after the branch
-split are part of [main promotion](../planning/rewrite-nupp.md#tasks). The
+split are part of [main promotion](../../done/planning/rewrite-nupp.md#tasks). The
 tasks below finish the last caller and reference updates, then check the
 browser packages.
 

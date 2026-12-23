@@ -20,7 +20,7 @@ Date: 2026-10-19
 
 Related: [runtime contracts](nupp-runtime-contracts.md#design) 1.2, 2.2, 2.9,
 4.2, 7.2; runtime plan G04 (removed);
-[partial escape contracts](../../../todo/performance/nupp-allocation-elimination.md#recovery-and-partial-escape-contracts).
+[partial escape contracts](../../../done/performance/nupp-allocation-elimination.md#recovery-and-partial-escape-contracts).
 
 ### Decision
 
