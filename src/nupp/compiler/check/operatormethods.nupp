@@ -1,0 +1,144 @@
+--[[
+Operator methods: a record method named for an operator defines it.
+
+A method in a record's body whose name is one the runtime calls an operator
+through (`__add`, `__eq`, `__call`, ...) is that operator for every value of
+the record. Its method table is its values' metatable, so the method is where
+the runtime finds it; this module makes the checker find it there too. Each
+one is held to the shape its operator gives it, and becomes the record's
+contract for that operator unless a `metamethod` declaration in the same body
+already wrote one.
+]]
+module nupp.compiler.check.operatormethods
+
+local T = require("nupp.compiler.types")
+local relations = require("nupp.compiler.types.relations")
+
+--- How an operator method's signature is held, after its receiver.
+---
+--- `binary` takes one operand and answers the record, `compare` takes another
+--- value of the record and answers `boolean`, `unary` takes nothing and answers
+--- the record. `concat` takes one operand and answers one value, `length`
+--- answers an integer, `text` a string, and `call` anything.
+local SHAPES: {
+    [string]: string
+} = {
+    __add = "binary",
+    __sub = "binary",
+    __mul = "binary",
+    __div = "binary",
+    __mod = "binary",
+    __idiv = "binary",
+    __pow = "binary",
+    __band = "binary",
+    __bor = "binary",
+    __bxor = "binary",
+    __shl = "binary",
+    __shr = "binary",
+    __unm = "unary",
+    __bnot = "unary",
+    __concat = "concat",
+    __len = "length",
+    __eq = "compare",
+    __lt = "compare",
+    __le = "compare",
+    __call = "call",
+    __tostring = "text",
+}
+
+--- What each shape asks for, as a diagnostic says it.
+local WANTED: {
+    [string]: string
+} = {
+    binary = "take one operand and return %s",
+    compare = "take another %s and return boolean",
+    unary = "take no operand and return %s",
+    concat = "take one operand and return one value",
+    length = "take no operand and return integer",
+    text = "take no operand and return string",
+}
+
+--- Whether `name` is an operator method's name.
+export function isOperator(name: string): boolean
+    return SHAPES[name] ~= nil
+end
+
+local function single(ft: T.Func): T.Type?
+    if #ft.rets ~= 1 or ft.retPack.tail ~= nil then
+        return nil
+    end
+
+    return ft.rets[1]
+end
+
+local function sameType(a: T.Type, b: T.Type): boolean
+    return relations.isA(a, b) and relations.isA(b, a)
+end
+
+--- Whether `ft`, a method of the record whose values are `self`, fits the
+--- operator `name`.
+local function fits(name: string, ft: T.Func, self: T.Type): boolean
+    local shape = SHAPES[name]
+    if shape == "call" then
+        return true
+    end
+    local operands = #ft.params - 1
+    local result = single(ft)
+    if ft.paramPack.tail ~= nil or result == nil then
+        return false
+    end
+    local answer = result as T.Type
+    if shape == "binary" then
+        return operands == 1 and sameType(answer, self)
+    elseif shape == "compare" then
+        return operands == 1 and relations.isA(self, ft.params[2]) and sameType(answer, T.boolean)
+    elseif shape == "unary" then
+        return operands == 0 and sameType(answer, self)
+    elseif shape == "concat" then
+        return operands == 1
+    elseif shape == "length" then
+        return operands == 0 and relations.isA(answer, T.integer)
+    end
+
+    return operands == 0 and relations.isA(answer, T.string)
+end
+
+--- Publishes the record's operator methods as its operator contracts.
+---
+--- `signatures` holds each instance method's signatures by name and
+--- `declarations` its first entry, `declared` the names a `metamethod` in the
+--- same body contracts for, and `skip` names another rule publishes. `self` is
+--- the record's own instance. An overloaded operator method is refused, since
+--- one operator has one function behind it at run time.
+export function publish(
+    c: any,
+    n: any,
+    self: T.Type,
+    signatures: {[string]: {any}},
+    declarations: {[string]: any},
+    declared: {[string]: any},
+    skip: {[string]: boolean}
+): nil
+    local names: {string} = {}
+    for name in pairs(signatures) do
+        if SHAPES[name] ~= nil and declared[name] == nil and not skip[name] then
+            names[#names + 1] = name
+        end
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        local group = signatures[name] as {any}
+        local at = declarations[name].name
+        if #group ~= 1 then
+            c.diag("NUPP2118", at, ("operator method %s cannot be overloaded"):format(name))
+        else
+            local ft = T.unwrapOwnership(group[1]) as T.Func
+            if ft.tag == "func" and fits(name, ft, self) then
+                n.metamethods[name] = group[1]
+            else
+                local wanted = WANTED[SHAPES[name] as string] as string
+                c.diag("NUPP2118", at, ("operator method %s must " .. wanted):format(name, T.tostring(self)))
+            end
+        end
+    end
+end

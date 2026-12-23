@@ -57,6 +57,16 @@ export const metamethod = {
     [".."] = "__concat",
 } as {[string]: string}
 
+--- The operator method a bitwise operator consults when its operands are not
+--- integers.
+const BITWISE_METHOD = {
+    ["&"] = "__band",
+    ["|"] = "__bor",
+    ["~"] = "__bxor",
+    ["<<"] = "__shl",
+    [">>"] = "__shr",
+} as {[string]: string}
+
 --- The metamethods a declaration may contract for.
 export const contractMetamethod = {
     __call = true,
@@ -535,6 +545,10 @@ export function install(c: state.Checker): state.ExprHandlers
                 (node as any).simdIntrinsic = op
                 return t
             end
+            local mm = c.metamethodOf(t, "__bnot")
+            if mm then
+                return c.applyContract(mm, {t}, {operand}, node, "__bnot")
+            end
             local wide = t.tag == "int64" or t.tag == "uint64"
             capabilities.demand(c, wide and "int64" or "bitops", opTok)
             if wide then
@@ -695,7 +709,7 @@ export function install(c: state.Checker): state.ExprHandlers
             end
         end
         if arith[op] then
-            local mmName = op ~= "//" and metamethod[op] or nil
+            local mmName = op == "//" and "__idiv" or metamethod[op]
             if op == "//" and simdFamily(lt) == "Vector" then
                 -- A vector has no `__idiv` to find: floor division takes the
                 -- operands `/` takes and answers the same vector.
@@ -825,6 +839,11 @@ export function install(c: state.Checker): state.ExprHandlers
             elseif rightFamily ~= nil then
                 c.diag("NUPP2003", node, "explicit SIMD bitwise operands need the vector or mask on the left")
                 return T.any
+            end
+            local bitName = BITWISE_METHOD[op]
+            local bitContract = bitName and (c.metamethodOf(lt, bitName) or c.metamethodOf(rt, bitName)) or nil
+            if bitContract then
+                return c.applyContract(bitContract, {lt, rt}, {lhs, rhs}, node, bitName as string)
             end
             local wide = lt.tag == "int64" and lt
                 or lt.tag == "uint64" and lt

@@ -1311,6 +1311,18 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             which = guestmeta.META_TOSTRING
         elseif word == librarycalls.UNM then
             which = guestmeta.META_UNM
+        elseif word == bitlibrary.BAND then
+            which = guestmeta.META_BAND
+        elseif word == bitlibrary.BOR then
+            which = guestmeta.META_BOR
+        elseif word == bitlibrary.BXOR then
+            which = guestmeta.META_BXOR
+        elseif word == bitlibrary.SHL then
+            which = guestmeta.META_SHL
+        elseif word == bitlibrary.SHR then
+            which = guestmeta.META_SHR
+        elseif word == bitlibrary.BNOT then
+            which = guestmeta.META_BNOT
         elseif word == tablelibrary.TABLE_CONTAINS then
             local receiver = tableHeader(a)
             if receiver == 0ULL then
@@ -1322,7 +1334,7 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         end
         if which ~= 0ULL or setRoute ~= values.NIL then
             local second = b
-            if word == librarycalls.TOSTRING or word == librarycalls.UNM then
+            if word == librarycalls.TOSTRING or word == librarycalls.UNM or word == bitlibrary.BNOT then
                 second = a
             end
             local other = second

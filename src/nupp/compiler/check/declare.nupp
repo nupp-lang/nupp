@@ -20,6 +20,7 @@ local settypes = require("nupp.compiler.types.settypes")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local operators = require("nupp.compiler.check.operators")
+local operatormethods = require("nupp.compiler.check.operatormethods")
 local predicate = require("nupp.compiler.types.predicate")
 local methodslots = require("nupp.compiler.check.methodslots")
 local state = require("nupp.compiler.check.state")
@@ -3102,15 +3103,32 @@ export function install(
                 checkInheritedRefinements(stat, n)
                 local globals = c.env and c.env.globalTypes
                 local set = globals and globals.Set
-                if stat.declKind == "record" and set and set.tag == "nominal" and inheritsDeclaration(n, set) then
+                local setRecord = stat.declKind == "record"
+                    and set ~= nil
+                    and set.tag == "nominal"
+                    and inheritsDeclaration(n, set)
+                local setOwned: {[string]: boolean} = {}
+                if setRecord then
                     -- The pinned compiler can build an inline operator body. Only
                     -- the current compiler can read its explicit Set contract.
                     for _, name in ipairs(setOverrides) do
                         local signatures = inlineSignatures[name]
+                        setOwned[name] = true
                         if n.metamethods[name] == nil and signatures and #signatures == 1 then
                             n.metamethods[name] = signatures[1]
                         end
                     end
+                end
+                if stat.declKind == "record" and not stat.isAnnotationDefinition then
+                    operatormethods.publish(
+                        c,
+                        n,
+                        generics.ownInstance(n),
+                        inlineSignatures,
+                        inlineDeclarations,
+                        localMetamethods,
+                        setOwned
+                    )
                 end
                 -- The declaration's surface is complete. Its applications made while
                 -- it was being filled are completed as one made now would be, and

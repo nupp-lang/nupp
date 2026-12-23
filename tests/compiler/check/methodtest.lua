@@ -2548,4 +2548,71 @@ end
 ]]), "NUPP2208:3")
 end
 
+-- A method named for an operator is held to the operator's shape, and once it
+-- fits, applying the operator to a value of the record answers what it does.
+function M.operatorMethodsAreHeldToTheirOperator()
+    local function record(body)
+        return "local record V\n    x: integer\n" .. body .. "end\n"
+    end
+
+    assertClean(
+        record(
+            [[
+    function __add(self, other: V): V
+        return V(x = self.x + other.x)
+    end
+    function __eq(self, other: V): boolean
+        return self.x == other.x
+    end
+    function __len(self): integer
+        return self.x
+    end
+    function __call(self, k: integer): string
+        return tostring(k)
+    end
+]]
+        )
+        .. "local v = V(x = 1)\nlocal w: V = v + v\nlocal n: integer = #v\nlocal s: string = v(2)\n"
+        .. "return w, n, s, v == w\n"
+    )
+    testAssert.eq(
+        diagsOf(record([[
+    function __add(self, other: V): integer
+        return other.x
+    end
+]])),
+        "NUPP2118:3"
+    )
+    testAssert.eq(
+        diagsOf(record([[
+    function __lt(self, other: V): integer
+        return other.x
+    end
+]])),
+        "NUPP2118:3"
+    )
+    testAssert.eq(diagsOf(record([[
+    function __unm(self, other: V): V
+        return other
+    end
+]])), "NUPP2118:3")
+    testAssert.eq(diagsOf(record([[
+    function __tostring(self): integer
+        return self.x
+    end
+]])), "NUPP2118:3")
+    testAssert.eq(
+        diagsOf(
+            record(
+                [[
+    function __add(self, other: V): V
+        return other
+    end
+]]
+            ) .. "local v = V(x = 1)\nlocal n: integer = v + v\nreturn n\n"
+        ),
+        "NUPP2001:8"
+    )
+end
+
 return M

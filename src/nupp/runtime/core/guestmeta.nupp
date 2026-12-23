@@ -54,6 +54,14 @@ export const META_FIELDS: uint64 = 21ULL
 export const META_CONTAINS: uint64 = 22ULL
 export const META_SET_OPERATION: uint64 = 23ULL
 
+-- The bitwise operators an operator method defines on a record.
+export const META_BAND: uint64 = 24ULL
+export const META_BOR: uint64 = 25ULL
+export const META_BXOR: uint64 = 26ULL
+export const META_SHL: uint64 = 27ULL
+export const META_SHR: uint64 = 28ULL
+export const META_BNOT: uint64 = 29ULL
+
 -- The field kinds a record declaration checks a store against: any number,
 -- a boolean, a string.
 const FIELD_NUMBER: uint64 = 1ULL
@@ -120,6 +128,18 @@ local function makeMetaKey(ctx: voidptr, which: uint64): uint64
         elseif which == META_CONTAINS then
             refused = strings.appendWord(h, builder, 0x6961746e6f635f5fULL, 8ULL)
                 | strings.appendWord(h, builder, 0x736eULL, 2ULL)
+        elseif which == META_BAND then
+            refused = strings.appendWord(h, builder, 0x646e61625f5fULL, 6ULL)
+        elseif which == META_BOR then
+            refused = strings.appendWord(h, builder, 0x726f625f5fULL, 5ULL)
+        elseif which == META_BXOR then
+            refused = strings.appendWord(h, builder, 0x726f78625f5fULL, 6ULL)
+        elseif which == META_SHL then
+            refused = strings.appendWord(h, builder, 0x6c68735f5fULL, 5ULL)
+        elseif which == META_SHR then
+            refused = strings.appendWord(h, builder, 0x7268735f5fULL, 5ULL)
+        elseif which == META_BNOT then
+            refused = strings.appendWord(h, builder, 0x746f6e625f5fULL, 6ULL)
         elseif which == META_SET_OPERATION then
             refused = strings.appendWord(h, builder, 0x706f74657300ULL, 6ULL)
         else
