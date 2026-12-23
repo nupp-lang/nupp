@@ -125,6 +125,8 @@ local function calls(g, id)
     return n
 end
 
+-- base-passes: the fixture's graphs verified before; this holds the new forms to the
+-- same.
 function M.graphsVerify()
     for _, g in ipairs(built.graphs) do
         graph.verify(g)
@@ -158,6 +160,8 @@ function M.returnedLibraryResultsFillTheScopePack()
     test.eq(calls(graphs.found, corelibrary.id("STRING_FIND_ALL")), 0)
 end
 
+-- base-passes: the program answered the same before; this holds the new forms to that
+-- answer.
 function M.interpretationAnswersTheProgram()
     local core = coreform.desugar(input.parsed.root, PATH)
     local state = interpret.instance(core)
