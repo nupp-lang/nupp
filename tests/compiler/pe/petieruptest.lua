@@ -907,12 +907,15 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
     end
     -- The programs whose loops are of opcodes the kit has graphs for get
     -- code, `loaded`'s, which a loaded chunk made, among them; the others
-    -- leave the kit on every turn or at the header.
+    -- leave the kit on every turn or at the header. `wraps` multiplies and
+    -- adds in one expression past what an integer holds: its shortcut call
+    -- is compiled as the two operators, which leave where it overflows.
     local compiles = {
         integers = true,
         floats = true,
         branches = true,
         nested = true,
+        wraps = true,
         early = true,
         texts = true,
         counted = true,

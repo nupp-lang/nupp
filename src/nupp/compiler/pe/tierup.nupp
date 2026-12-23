@@ -86,6 +86,8 @@ const NO_LOOP = "no loop is left in the code"
 
 -- How often a header is answered to ask again.
 const RETRIES = 2
+-- How a refusal for the frame begins.
+const TALL = "a frame of "
 
 -- nupp_core_code's operations (`enum codeoperation` in main.c).
 const MAP = 0
@@ -227,19 +229,19 @@ local function compileSpan(
     local need = (emitted.frameBytes as integer) + deepest
     if need > (kit.extent as integer) then
         return nil, (
-            "a frame of %d bytes, %d of them under %s, past the handlers' %d"
+            TALL .. "%d bytes, %d of them under %s, past the handlers' %d"
         ):format(need, deepest, tallest, kit.extent as integer)
     end
 
     return compiled, nil
 end
 
--- `code` with each library call `kit.shortcuts` names made the instruction
+--- `code` with each library call `kit.shortcuts` names made the instruction
 -- that sets its result nil. Such a call is a shortcut the bytecode takes
 -- for the interpreter's sake: it answers what the instructions after it
 -- would compute, or nil to have them compute it. Compiled, those
 -- instructions cost less than the call.
-local function unchained(kit: any, code: string): string
+export function unchained(kit: any, code: string): string
     local shortcuts = kit.shortcuts
     if shortcuts == nil then
         return code
@@ -319,7 +321,6 @@ export function compile(kit: any, code: string, count: integer, header: integer,
     if header < 0 or header >= count or #code ~= count * INSTRUCTION_BYTES then
         return nil, "the header is outside the function"
     end
-    code, calls = unchained(kit, code), unchainedCalls(kit, calls)
     if kit.graphs[string.byte(code, header * INSTRUCTION_BYTES + 1)] == nil then
         return nil, "the header's opcode has no handler graph"
     end
@@ -328,7 +329,23 @@ export function compile(kit: any, code: string, count: integer, header: integer,
         return nil, "no back edge to the header"
     end
 
-    return compileSpan(kit, code, header, last as integer, true, nil, calls)
+    -- A shortcut's instructions hold more values at once than its call
+    -- does, and every one has its own place in the frame: a loop too tall
+    -- with them inline keeps its shortcut calls.
+    local made, reason = compileSpan(
+        kit,
+        unchained(kit, code),
+        header,
+        last as integer,
+        true,
+        nil,
+        unchainedCalls(kit, calls)
+    )
+    if made == nil and kit.shortcuts ~= nil and (reason as string):sub(1, #TALL) == TALL then
+        return compileSpan(kit, code, header, last as integer, true, nil, calls)
+    end
+
+    return made, reason
 end
 
 --- A compiler for the requests of the program it is in, with `kit`.
