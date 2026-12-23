@@ -50,12 +50,15 @@ module regex
 
 const parser = require("regex.internal.parser")
 const compiler = require("regex.internal.compiler")
+const literals = require("regex.internal.literals")
 const pikevm = require("regex.internal.pikevm")
+const prefilter = require("regex.internal.prefilter")
 const text = require("regex.internal.text")
 const work = require("regex.internal.work")
 const {type Program} = require("regex.internal.program")
 const {type Ast} = require("regex.internal.syntax")
 const {type Scratch} = require("regex.internal.pikevm")
+const {type Prefilter} = require("regex.internal.prefilter")
 
 --- How a pattern is compiled and searched.
 export type Options = {
@@ -281,6 +284,15 @@ export record Regex
     @private _program: Program
     @private _ast: Ast
     @private _scratch: Scratch
+
+    --- Where a match could start, when that can be found faster than by
+    --- running the program.
+    @private _prefilter: Prefilter?
+
+    --- When the pattern is only a few strings, them, in the order it
+    --- prefers them, so a search needs nothing else.
+    @private _exact: Prefilter?
+
     @private _worklimit: integer?
     @private _cancelled: (function(): boolean)?
 
@@ -296,10 +308,25 @@ export record Regex
     -- The slots of the first match at or after `at`, every group's when
     -- the pattern has groups, so a match never searches again.
     function _locate(self, s: string, at: integer): {integer}?
+        local exact = self._exact
+        if exact ~= nil then
+            local position: integer = at
+            while true do
+                local found, which = prefilter.first(exact, s, position)
+                if found == 0 then
+                    return nil
+                end
+                if text.boundary(s, found) then
+                    return {found, found + #exact.needles[which]}
+                end
+                position = found + 1
+            end
+        end
         local out: {integer} = {}
         local program = self._program
         local slots = self.groups > 0 and program.slots or 2
-        if pikevm.search(program, self._scratch, s, at, false, slots, out, self:_account()) then
+        local account = self:_account()
+        if pikevm.search(program, self._scratch, s, at, false, slots, out, account, self._prefilter) then
             return out
         end
 
@@ -325,7 +352,12 @@ export record Regex
     ---     limit
     function test(self, s: string, init: integer?): boolean
         local at = position(s, init)
-        return pikevm.search(self._program, self._scratch, s, at, false, 0, {}, self:_account())
+        if self._exact ~= nil then
+            return self:_locate(s, at) ~= nil
+        end
+        local account = self:_account()
+
+        return pikevm.search(self._program, self._scratch, s, at, false, 0, {}, account, self._prefilter)
     end
 
     --- The first match in `s` at or after `init`, or nil.
@@ -506,13 +538,17 @@ export function trycompile(source: string, options: Options?): (Regex?, Error?)
     for name, index in pairs(ast.names) do
         names[name] = index
     end
+    local program = compiler.lower(ast)
+    local strings = ast.groups == 1 and literals.exact(program, prefilter.MAXFEW) or nil
     local compiled = Regex(
         source = source,
         groups = ast.groups - 1,
         names = names,
-        _program = compiler.lower(ast),
+        _program = program,
         _ast = ast,
         _scratch = pikevm.scratch(),
+        _prefilter = prefilter.build(program),
+        _exact = strings ~= nil and prefilter.strings(strings) or nil,
         _worklimit = selected.worklimit ~= nil and limit(selected.worklimit, 0, "worklimit") or nil,
         _cancelled = selected.cancelled
     )

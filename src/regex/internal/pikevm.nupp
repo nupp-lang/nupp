@@ -25,6 +25,8 @@ const text = require("regex.internal.text")
 const work = require("regex.internal.work")
 const {type Program} = require("regex.internal.program")
 const {type Account} = require("regex.internal.work")
+const prefilter = require("regex.internal.prefilter")
+const {type Prefilter} = require("regex.internal.prefilter")
 const {MATCH, TRANS, SPLIT, SAVE, LOOK, EMPTY} = require("regex.internal.program")
 
 export record Threads
@@ -144,7 +146,9 @@ end
 --- matches. With `slots` above zero the match's captures, positions or -1,
 --- land in `out[1..slots]`: the whole match is `out[1]` to `out[2]`, end
 --- exclusive. With `slots` zero the search stops at the first match it sees,
---- which answers whether there is one and nothing else.
+--- which answers whether there is one and nothing else. A `filter` lets an
+--- unanchored search jump over bytes where no match can start whenever no
+--- thread is running.
 export function search(
     prog: Program,
     sc: Scratch,
@@ -153,7 +157,8 @@ export function search(
     anchored: boolean,
     slots: integer,
     out: {integer},
-    account: Account?
+    account: Account?,
+    filter: Prefilter?
 ): boolean
     local n = #s
     local op = prog.op
@@ -170,6 +175,13 @@ export function search(
     local at = start
     local pending: integer = 0
     while true do
+        if filter ~= nil and clist.n == 0 and not matched and not anchored then
+            local candidate = prefilter.find(filter, s, at)
+            if candidate == 0 then
+                break
+            end
+            at = candidate
+        end
         if not matched and (not anchored or at == start) and text.boundary(s, at) then
             for k = 1, slots do
                 cur[k] = -1
