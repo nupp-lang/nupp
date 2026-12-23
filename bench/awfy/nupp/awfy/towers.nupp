@@ -1,0 +1,88 @@
+--[[
+The towers of Hanoi with thirteen disks. Ported from Are We Fast Yet's Towers
+(MIT, see bench/awfy/notices/).
+]]
+module awfy.towers
+
+local benchmark = require("awfy.benchmark")
+
+export record TowersDisk
+    size: integer
+
+    next: TowersDisk?
+
+    function pileSize(self): integer
+        local next = self.next
+        if next == nil then
+            return 1
+        end
+
+        return 1 + next:pileSize()
+    end
+end
+
+export record Towers is benchmark.Benchmark<integer>
+    piles: {TowersDisk?} = {}
+
+    movesDone: integer = 0
+
+    --- @raises string when a disk would sit on a smaller one
+    function pushDisk(self, disk: TowersDisk, pile: integer): nil
+        local top = self.piles[pile]
+        if top ~= nil and disk.size >= top.size then
+            error("Cannot put a big disk on a smaller one")
+        end
+        disk.next = top
+        self.piles[pile] = disk
+    end
+
+    --- @raises string when the pile is empty
+    function popDiskFrom(self, pile: integer): TowersDisk
+        local top = self.piles[pile]
+        if top == nil then
+            error("Attempting to remove a disk from an empty pile")
+        end
+        self.piles[pile] = top.next
+        top.next = nil
+
+        return top
+    end
+
+    function moveTopDisk(self, fromPile: integer, toPile: integer): nil
+        self:pushDisk(self:popDiskFrom(fromPile), toPile)
+        self.movesDone += 1
+    end
+
+    function buildTowerAt(self, pile: integer, disks: integer): nil
+        for i = disks, 1, -1 do
+            self:pushDisk(TowersDisk(size = i, next = nil), pile)
+        end
+    end
+
+    function moveDisks(self, disks: integer, fromPile: integer, toPile: integer): nil
+        if disks == 1 then
+            self:moveTopDisk(fromPile, toPile)
+        else
+            local otherPile = (6 - fromPile) - toPile
+            self:moveDisks(disks - 1, fromPile, otherPile)
+            self:moveTopDisk(fromPile, toPile)
+            self:moveDisks(disks - 1, otherPile, toPile)
+        end
+    end
+
+    function benchmark(self): integer
+        self.piles = table.new(3, 0)
+        self:buildTowerAt(1, 13)
+        self.movesDone = 0
+        self:moveDisks(13, 1, 2)
+
+        return self.movesDone
+    end
+
+    function verifyResult(self, result: integer): boolean
+        local piles = self.piles
+        local middle = piles[2]
+
+        return result == 8191 and piles[1] == nil and middle ~= nil and middle:pileSize() == 13 and piles[3] == nil
+    end
+end

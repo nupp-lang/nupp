@@ -1,0 +1,15 @@
+# Are We Fast Yet in Rust (bench/awfy/README.md), built by the pinned
+# toolchain `bench/gates/toolchain rust` prints.
+[package]
+name = "awfy"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
