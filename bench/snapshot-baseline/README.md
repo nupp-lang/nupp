@@ -16,23 +16,32 @@ bench/snapshot-baseline/run.sh
 
 ## Results
 
-Apple M5 Pro, interpreted, 22 December 2026:
+Apple M5 Pro, interpreted, 22 December 2026, with the checkpoint written by
+the core's native walk (`checkpointencoder`):
+
+| Measure | p50 | p99 | max |
+| --- | ---: | ---: | ---: |
+| Pause | 11.2 ms | 17.8 ms | 21.1 ms |
+| Bytes per capture | 1,990 KiB | 1,992 KiB | 1,992 KiB |
+
+The same machine, with the plain codec writing the checkpoint in guest code:
 
 | Measure | p50 | p99 | max |
 | --- | ---: | ---: | ---: |
 | Pause | 729.5 ms | 784.4 ms | 823.3 ms |
 | Bytes per capture | 1,990 KiB | 1,992 KiB | 1,992 KiB |
 
-A full capture takes about 45 frames, so the game cannot be captured every
-frame. The capture's size and pause barely change from frame to frame,
-because each capture encodes the whole world whatever changed.
+The bytes are the same either way: the walk writes what the codec writes. A
+full capture still takes about one frame, and its size and pause barely
+change from frame to frame, because each capture encodes the whole world
+whatever changed.
 
 ## Targets
 
 The tasks that follow in `snapshot-deltas` are measured against these:
 
 - Pause: under 2 ms at p99 and under 5 ms max, keyframes included. That is
-  about 390 times below the baseline's p99.
+  about nine times below the native walk's p99.
 - Bytes: a delta should hold what a frame changes, not the whole world. A
   frame here changes 1,000 entities and 2,000 column values, roughly 24 KiB of
   numbers plus framing, against the 1,990 KiB a full capture holds.
