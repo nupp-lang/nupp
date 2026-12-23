@@ -2,6 +2,7 @@
 -- executes every instruction the graph stage leaves to the interpreter.
 module nupp.core.guestaot
 
+local bytecode = require("nupp.compiler.vm.corebytecode")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local hash = require("nupp.compiler.hash")
 local runtimegraphs = require("nupp.compiler.pe.runtimegraphs")
@@ -84,7 +85,9 @@ local OPCODES: {
     "Ret",
     "NewCell",
     "SetCell",
-    "NewClosure"
+    "NewClosure",
+    "CallK",
+    "RetN"
 }
 
 --- Emits a sorted set of native entries for the requested catalog owners.
@@ -110,7 +113,33 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
 
     local select = runtimegraphs.open(assert(source.aotUnits))
     local runtime = select(OPCODES)
-    local options = {effects = runtime.effects, reread = true, context = {[runtime.context.TEMPLATES.value] = 0}}
+    local functions = source.executable.functions
+    local callK = bytecode.describe("CallK")
+    local calleeAt: integer = callK.fields[1].offset
+    local options = {
+        effects = runtime.effects,
+        reread = true,
+        context = {[runtime.context.TEMPLATES.value] = 0},
+        -- A call continues into the catalog function its instruction names,
+        -- tested by the id in the frame the call made. An owner tells one
+        -- function's code from another's.
+        functionId = runtime.calls.functionId,
+        callee = function(_: integer, code: string, i: integer): any
+            local at = i * graphstage.INSTRUCTION_BYTES
+            if string.byte(code, at + 1) ~= callK.id then
+                return nil
+            end
+            -- Catalog ids fit four bytes; the unknown callee is all ones.
+            local a, b, c, d = string.byte(code, at + calleeAt + 1, at + calleeAt + 4)
+            local id: integer = a | (b << 8) | (c << 16) | (d << 24)
+            local body = functions[id + 1]
+            if body == nil or body.owner ~= id or body.instructionCount == nil then
+                return nil
+            end
+
+            return {address = id, code = body.code, count = body.instructionCount, id = id}
+        end
+    }
     local target = {
         machine = graphstage.MACHINE,
         dispatch = runtime.context.DISPATCH_TABLE.value,
@@ -128,6 +157,7 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
         elseif runtime.graphs[opcode] == nil then
             refuse(body, "unsupported-entry-opcode", tostring(opcode))
         else
+            options.address = owner
             local compiled = graphstage.compile(
                 runtime.graphs,
                 body.code,
