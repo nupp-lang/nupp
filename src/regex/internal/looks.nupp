@@ -122,3 +122,100 @@ export function holds(look: integer, s: string, at: integer): boolean
         else -> false
     end
 end
+
+--- What sits on one side of a position, as far as an assertion can tell
+--- from one byte: nothing, `\n`, `\r`, an ASCII word byte, another ASCII
+--- byte, or a byte of a multi-byte scalar.
+export const CLASSEND = 1
+
+export const CLASSLF = 2
+export const CLASSCR = 3
+export const CLASSWORD = 4
+export const CLASSOTHER = 5
+export const CLASSHIGH = 6
+
+--- The class of each byte, indexed by byte plus one.
+export const CLASSES: {integer} = {}
+
+for byte = 0, 255 do
+    local class: integer = CLASSOTHER
+    if byte == 10 then
+        class = CLASSLF
+    elseif byte == 13 then
+        class = CLASSCR
+    elseif byte >= 128 then
+        class = CLASSHIGH
+    elseif asciiword[byte] == true then
+        class = CLASSWORD
+    end
+    CLASSES[byte + 1] = class
+end
+
+--- The class of the byte at `at` of `s`, `CLASSEND` outside it.
+export function classat(s: string, at: integer): integer
+    if at < 1 then
+        return CLASSEND
+    end
+    local byte = string.byte(s, at)
+    if byte == nil then
+        return CLASSEND
+    end
+
+    return CLASSES[byte + 1]
+end
+
+-- Whether a Unicode word assertion holds between classes, or nil when a
+-- side is part of a multi-byte scalar the assertion needs.
+local function unicodebetween(look: integer, before: integer, after: integer): boolean?
+    local beforehigh = before == CLASSHIGH
+    local afterhigh = after == CLASSHIGH
+    local wordbefore = before == CLASSWORD
+    local wordafter = after == CLASSWORD
+    if look == LOOKWORDSTARTHALF then
+        if beforehigh then
+            return nil
+        end
+        return not wordbefore
+    elseif look == LOOKWORDENDHALF then
+        if afterhigh then
+            return nil
+        end
+        return not wordafter
+    elseif beforehigh or afterhigh then
+        return nil
+    end
+
+    return switch look do
+        case LOOKWORD -> wordbefore ~= wordafter
+        case LOOKNOTWORD -> wordbefore == wordafter
+        case LOOKWORDSTART -> not wordbefore and wordafter
+        case LOOKWORDEND -> wordbefore and not wordafter
+        else -> false
+    end
+end
+
+--- Whether an assertion holds between bytes of classes `before` and
+--- `after`: 1 when it does, 0 when it does not and -1 when it depends on a
+--- multi-byte scalar the classes do not name.
+export function holdsbetween(look: integer, before: integer, after: integer): integer
+    local result: boolean? = switch look do
+        case LOOKSTART -> before == CLASSEND
+        case LOOKEND -> after == CLASSEND
+        case LOOKSTARTLINE -> before == CLASSEND or before == CLASSLF
+        case LOOKENDLINE -> after == CLASSEND or after == CLASSLF
+        case LOOKSTARTCRLF -> before == CLASSEND or before == CLASSLF or (before == CLASSCR and after ~= CLASSLF)
+        case LOOKENDCRLF -> after == CLASSEND or after == CLASSCR or (after == CLASSLF and before ~= CLASSCR)
+        case LOOKWORDASCII -> (before == CLASSWORD) ~= (after == CLASSWORD)
+        case LOOKNOTWORDASCII -> (before == CLASSWORD) == (after == CLASSWORD)
+        case LOOKWORDSTARTASCII -> before ~= CLASSWORD and after == CLASSWORD
+        case LOOKWORDENDASCII -> before == CLASSWORD and after ~= CLASSWORD
+        case LOOKWORDSTARTHALFASCII -> before ~= CLASSWORD
+        case LOOKWORDENDHALFASCII -> after ~= CLASSWORD
+        else -> unicodebetween(look, before, after)
+    end
+    if result == nil then
+        return -1
+    end
+
+    return result and 1 or 0
+end

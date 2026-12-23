@@ -50,6 +50,8 @@ module regex
 
 const parser = require("regex.internal.parser")
 const compiler = require("regex.internal.compiler")
+const backtrack = require("regex.internal.backtrack")
+const dfa = require("regex.internal.dfa")
 const literals = require("regex.internal.literals")
 const pikevm = require("regex.internal.pikevm")
 const prefilter = require("regex.internal.prefilter")
@@ -59,6 +61,8 @@ const {type Program} = require("regex.internal.program")
 const {type Ast} = require("regex.internal.syntax")
 const {type Scratch} = require("regex.internal.pikevm")
 const {type Prefilter} = require("regex.internal.prefilter")
+const {type Dfa} = require("regex.internal.dfa")
+const {type Backtracker} = require("regex.internal.backtrack")
 
 --- How a pattern is compiled and searched.
 export type Options = {
@@ -293,6 +297,18 @@ export record Regex
     --- prefers them, so a search needs nothing else.
     @private _exact: Prefilter?
 
+    --- The DFAs that find a match's end and then its start, built on the
+    --- first search that needs them.
+    @private _forward: Dfa?
+
+    @private _backward: Dfa?
+
+    --- How many searches the DFAs have given up on; past a few, every
+    --- search runs the Pike VM.
+    @private _gaveup: integer = 0
+
+    @private _backtracker: Backtracker?
+
     @private _worklimit: integer?
     @private _cancelled: (function(): boolean)?
 
@@ -326,11 +342,53 @@ export record Regex
         local program = self._program
         local slots = self.groups > 0 and program.slots or 2
         local account = self:_account()
+        local forward = self:_dfas()
+        if forward ~= nil then
+            local stop = dfa.forward(forward, s, at, false, self._prefilter, account)
+            if stop == dfa.NOMATCH then
+                return nil
+            end
+            local first = stop >= 0 and dfa.backward(self._backward as Dfa, s, stop, at, account) or dfa.GAVEUP
+            if first >= 0 and (first < stop or text.boundary(s, first)) then
+                if self.groups == 0 then
+                    return {first, stop}
+                end
+                if backtrack.fits(program, first, stop) then
+                    local tracker = self._backtracker
+                    if tracker == nil then
+                        tracker = backtrack.new()
+                        self._backtracker = tracker
+                    end
+                    if backtrack.search(program, tracker, s, first, stop, slots, out) then
+                        return out
+                    end
+                elseif pikevm.search(program, self._scratch, s, first, true, slots, out, account, nil) then
+                    return out
+                end
+            end
+            self._gaveup += 1
+        end
         if pikevm.search(program, self._scratch, s, at, false, slots, out, account, self._prefilter) then
             return out
         end
 
         return nil
+    end
+
+    -- The forward DFA, building both on first use, or nil once they have
+    -- given up too often.
+    function _dfas(self): Dfa?
+        if self._gaveup > 4 then
+            return nil
+        end
+        local forward = self._forward
+        if forward == nil then
+            forward = dfa.new(self._program, false)
+            self._forward = forward
+            self._backward = dfa.new(self._program, true)
+        end
+
+        return forward
     end
 
     function _match(self, s: string, out: {integer}): Match

@@ -11,6 +11,7 @@ local pikevm = require("regex.internal.pikevm")
 local text = require("regex.internal.text")
 local literals = require("regex.internal.literals")
 local prefilter = require("regex.internal.prefilter")
+local backtrack = require("regex.internal.backtrack")
 
 local M = {}
 
@@ -74,8 +75,9 @@ local function public(re, s)
     return table.concat(found, " ")
 end
 
--- Every match from the program alone, with no prefilter or fast path.
-local function reference(program, groups, s)
+-- Every match from the Pike VM alone, with no fast path, and a prefilter
+-- when given one.
+local function reference(program, groups, s, filter)
     local scratch = pikevm.scratch()
     local slots = program.slots
     local found = {}
@@ -83,7 +85,7 @@ local function reference(program, groups, s)
     local lastend = -1
     while at <= #s + 1 do
         local out = {}
-        if not pikevm.search(program, scratch, s, at, false, slots, out, nil, nil) then
+        if not pikevm.search(program, scratch, s, at, false, slots, out, nil, filter) then
             break
         end
         local after = out[2]
@@ -109,6 +111,25 @@ local function reference(program, groups, s)
     return table.concat(found, " ")
 end
 
+-- The backtracker and the anchored Pike VM agree on the match starting at
+-- every position.
+local function anchored(source, program, s)
+    local scratch = pikevm.scratch()
+    local tracker = backtrack.new()
+    for at = 1, #s + 1 do
+        local want, got = {}, {}
+        local found = pikevm.search(program, scratch, s, at, true, program.slots, want, nil, nil)
+        local tracked = backtrack.search(program, tracker, s, at, #s + 1, program.slots, got)
+        local same = found == tracked
+        if found and tracked then
+            same = table.concat(want, ",", 1, program.slots) == table.concat(got, ",", 1, program.slots)
+        end
+        if not same then
+            error(string.format("%q on %q at %d: the backtracker disagrees with the Pike VM", source, s, at), 0)
+        end
+    end
+end
+
 local function compare(source, subjects)
     local re = regex.trycompile(source)
     if re == nil then
@@ -116,12 +137,18 @@ local function compare(source, subjects)
     end
     local ast = assert(parser.parse(source, parser.Flags(), parser.Limits()))
     local program = compiler.lower(ast)
+    local filter = prefilter.build(program)
     for _, s in ipairs(subjects) do
         local want = reference(program, re.groups, s)
         local got = public(re, s)
         if want ~= got then
             error(string.format("%q on %q: engines report %s, the Pike VM %s", source, s, got, want), 0)
         end
+        local filtered = reference(program, re.groups, s, filter)
+        if want ~= filtered then
+            error(string.format("%q on %q: a prefilter reports %s, the Pike VM %s", source, s, filtered, want), 0)
+        end
+        anchored(source, program, s)
         check(re:test(s) == (want ~= ""), string.format("%q on %q: test disagrees", source, s))
     end
 
@@ -150,6 +177,18 @@ function M.literalPatternsAgreeWithThePikeVM()
         "abc|b|c|d|e|f|g|h|i|j", "(?i)ſ", "\\w+wise", "[ab]+",
     }) do
         compare(source, {haystack, "", "s", "samwis", haystack .. "sam"})
+    end
+end
+
+function M.searchesThatLeaveTheDfaAgreeWithThePikeVM()
+    -- Unicode word boundaries beside multi-byte scalars, and empty matches
+    -- that could fall inside one.
+    local haystack = "héllo wörld ſtraße \xff\xe2\x82 K-12 αβγ"
+    for _, source in ipairs({
+        "\\b\\w+\\b", "\\B", "\\b", "", "x*", "(?:)", "\\b{start}\\w", "\\w\\b{end}", "(\\w+)\\b",
+        "(?-u:\\b)\\w", "(?m)^\\w*$", "(?i)STRASSE|straße", "(?:é|\\b)*",
+    }) do
+        compare(source, {haystack, "é", "\xe2\x82", ""})
     end
 end
 
