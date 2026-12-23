@@ -157,7 +157,19 @@ local function bundleBytes(source: any, capacity: integer, owners: {integer}?): 
     if owners ~= nil then
         local compiled, refusals = guestaot.compile(source, owners)
         entries = compiled
+        local reasons: {[string]: integer} = {}
         for _, refusal in ipairs(refusals) do
+            reasons[refusal.reason] = (reasons[refusal.reason] or 0) + 1
+        end
+        -- A whole catalog's refusals are counted; a selection's are named.
+        local named: {any} = #refusals <= 64 and refusals or {}
+        if #named == 0 and #refusals > 0 then
+            io.stderr:write(("guest AOT compiled %d of %d functions\n"):format(#compiled, #owners))
+            for reason, count in pairs(reasons) do
+                io.stderr:write(("guest AOT fallback for %d functions: %s\n"):format(count, reason))
+            end
+        end
+        for _, refusal in ipairs(named) do
             io.stderr:write(
                 (
                     "guest AOT fallback for owner %d at %s:%s: %s%s\n"
@@ -184,15 +196,27 @@ end
 
 --- The bundle of the bundled runtime for `caseName`, with a native entry for
 --- each owner `aotOwners` or `profile` requests that the graph stage compiles.
-export function bundled(caseName: string, capacity: integer, aotOwners: {integer}?, profile: string?): string
+export function bundled(
+    caseName: string,
+    capacity: integer,
+    aotOwners: {integer}?,
+    profile: string?,
+    every: boolean?
+): string
     local names = profile and guestaot.readProfile(profile) or nil
     local named = names ~= nil and #names > 0
-    local aot = named or aotOwners ~= nil and #aotOwners > 0
+    local aot = every == true or named or aotOwners ~= nil and #aotOwners > 0
     local kernels = sharedcache.directory("kernels")
     local source = guestbuild.guest(caseName, "normal", kernels, false, false, nil, aot, named)
     assert(#source.chunks == 0, "a bundle carries no binary chunks: " .. caseName)
     local requested = aotOwners
-    if named and names ~= nil then
+    if every then
+        local all: {integer} = {}
+        for _, body in ipairs(source.executable.functions) do
+            all[#all + 1] = body.owner as integer
+        end
+        requested = all
+    elseif named and names ~= nil then
         local owners = assert(
             corelink.profileOwners(source.executable),
             "ahead-of-time profiles require a linked program"
@@ -211,16 +235,22 @@ end
 --- `capacity` bytes of scratch: the guest's runtime and program, selected,
 --- linked and encoded as `selectUnits` does. A case that loads binary chunks
 --- has none to load beside a bundle, and is refused.
-export function bundle(caseName: string, capacity: integer, aotOwners: {integer}?, profile: string?): string
+export function bundle(
+    caseName: string,
+    capacity: integer,
+    aotOwners: {integer}?,
+    profile: string?,
+    every: boolean?
+): string
     if os.getenv("NUPP_CORE_CATALOG") == "1" then
         assert(
-            (aotOwners == nil or #aotOwners == 0) and profile == nil,
+            (aotOwners == nil or #aotOwners == 0) and profile == nil and not every,
             "ahead-of-time entries require the bundled runtime"
         )
         return catalogBytes(guestbuild.guest(caseName, "normal", nil, false, true), capacity)
     end
 
-    return bundled(caseName, capacity, aotOwners, profile)
+    return bundled(caseName, capacity, aotOwners, profile, every)
 end
 
 export function projectBundle(

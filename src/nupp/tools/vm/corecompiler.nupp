@@ -156,11 +156,14 @@ export function main(argv: {string}): integer
         local mode = os.getenv("NUPP_CORE_CATALOG") or ""
         local selection = mode:match("^bundled:(.*)$")
         local profile = selection and selection:match("^@(.+)$") or nil
+        -- `bundled:all` asks for an entry for every function of the catalog.
+        local every = selection == "all"
         local bytes = producer.bundle(
             caseName,
             SCRATCH,
-            not profile and aotOwners(selection) or nil,
-            profile and assert(fs.readFile(profile)) or nil
+            not profile and not every and aotOwners(selection) or nil,
+            profile and assert(fs.readFile(profile)) or nil,
+            every
         )
         assert(fs.exists(output as string) or fs.mkdir(output as string), "cannot create " .. output)
         local path = fs.join(output, name)
