@@ -523,6 +523,7 @@ worker() {
 }
 
 planfile=$work/plan
+if surface vscode-manifest; then node editors/vscode/scripts/check-extension.js; fi
 targets=()
 if [[ -s "$work/cases" ]] || selected linux-integration || selected fast-checks || selected docs-site || selected fixpoint || selected gpu-linux || selected proofs; then
     targets+=(aarch64-unknown-linux-gnu)
