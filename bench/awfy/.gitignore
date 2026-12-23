@@ -1,0 +1,3 @@
+# The Nupp harness project's build output; bench/awfy/build is ignored from
+# the root.
+/nupp/build/
