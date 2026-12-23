@@ -34,7 +34,7 @@ and grows to three, four, six, eight and twelve.
 The allocator and the collector are a twentieth of the cost. The rest is
 ten interpreted instructions and one library call, so the cuts are the
 compiler's: native code for the stores
-([the owned backend](../../../specs/todo/performance/nupp-owned-backend.md)),
+([the owned backend](../../../specs/design/compiler/partial-evaluation-compiler/nupp-owned-backend.md)),
 and no instance at all where a record does not escape (stage A1 to A3 of
 [allocation elimination](../../../specs/todo/performance/nupp-allocation-elimination.md)).
 
