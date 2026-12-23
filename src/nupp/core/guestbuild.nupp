@@ -7,6 +7,7 @@ module nupp.core.guestbuild
 -- proven (runtime plan, "Direction"): nothing here issues final-frame proofs.
 local service = require("nupp.compiler.vm.nativeservice")
 local runner = require("nupp.core.unitrunner")
+local guestlayout = require("nupp.core.guestlayout")
 local parser = require("nupp.compiler.syntax.parser")
 local lexer = require("nupp.compiler.syntax.lexer")
 local checker: any = require("nupp.compiler.check")
@@ -743,7 +744,7 @@ end
 -- those take the handler ABI. The bundle's runtime and the C runtime
 -- (nupp.compiler.cemit) are both built from these, with the dispatched
 -- handlers derived from the step function.
-export function runtimeUnits(root: string, audited: boolean): (any, any, any)
+export function runtimeUnits(root: string, audited: boolean, aot: boolean?): (any, any, any)
     local fixtures = {}
     for _, name in ipairs(RUNTIME) do
         fixtures[
@@ -762,6 +763,9 @@ export function runtimeUnits(root: string, audited: boolean): (any, any, any)
     end
     roots[#roots + 1] = {"nupp.runtime.core.guestuncaught", "recover"}
     roots[#roots + 1] = {"nupp.runtime.core.guestops", "allocationSite"}
+    if aot then
+        roots[#roots + 1] = {"nupp.runtime.core.guesthash", "matchesDigest"}
+    end
     if audited then
         fixtures[
             #fixtures + 1
@@ -801,10 +805,10 @@ local function runtimeScopes(units: any, audited: boolean): any
     return scopes
 end
 
-local function checkedRuntime(audited: boolean): (any, any)
+local function checkedRuntime(audited: boolean, aot: boolean?): (any, any)
     local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
-    local fixtures, roots, handlers = runtimeUnits(root, audited)
-    local kind = audited and "audited" or "primary"
+    local fixtures, roots, handlers = runtimeUnits(root, audited, aot)
+    local kind = audited and "audited" or aot and "aot" or "primary"
     sessions[kind] = sessions[kind] or service.buildUnits(fixtures, roots, handlers)
 
     return sessions[kind], handlers
@@ -829,14 +833,14 @@ export function catalogRuntimeFacts(units: any): any
     return {facts = writer.catalogFacts(input.scopes), raises = input.raises}
 end
 
-local function runtime(mode: string, cacheDirectory: string?, audited: boolean): any
-    local kind = audited and "audited" or "primary"
+local function runtime(mode: string, cacheDirectory: string?, audited: boolean, aot: boolean?): any
+    local kind = audited and "audited" or aot and "aot" or "primary"
     local held = runtimes[kind .. ":" .. mode]
     if held then
         return held
     end
     local began = os.time()
-    local units, handlers = checkedRuntime(audited)
+    local units, handlers = checkedRuntime(audited, aot)
     progress(("guest runtime session %ds\n"):format(os.time() - began))
     memory("runtime session")
     local phases = {}
@@ -851,7 +855,8 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean):
             progress(("guest runtime %s %ds\n"):format(name, os.time() - began))
         end,
         units.session.module("nupp.runtime.core.context"),
-        dispatchedHandlers()
+        dispatchedHandlers(),
+        aot and guestlayout.FRAME_DISPATCH_OFFSET or nil
     )
     local names, metrics = {}, {}
     for name in pairs(chosen.codes) do
@@ -877,7 +882,8 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean):
         scopes = runtimeScopes(units, audited),
         timings = phases,
         metrics = metrics,
-        raises = chosen.raises
+        raises = chosen.raises,
+        aotUnits = aot and units or nil
     }
     runtimes[kind .. ":" .. mode] = held
     memory("runtime selection")
@@ -1623,7 +1629,8 @@ local function compileRetained(
     jobs: number,
     follow: boolean,
     staging: boolean,
-    target: coretarget.Snapshot
+    target: coretarget.Snapshot,
+    keepNames: boolean?
 ): (any, boolean?)
     local record = kept.record
     local cyclic: {[string]: boolean} = {}
@@ -1867,7 +1874,7 @@ local function compileRetained(
             lowered += 1
         end
     end
-    local ok, linked = pcall(corelink.link, pieces, entry)
+    local ok, linked = pcall(corelink.link, pieces, entry, nil, keepNames)
     if not ok then
         progress("guest module workers: ", tostring(linked), "\n")
 
@@ -2110,7 +2117,8 @@ local function discoverCold(
     staging: boolean,
     target: coretarget.Snapshot,
     emit: boolean?,
-    lowerAll: boolean?
+    lowerAll: boolean?,
+    keepNames: boolean?
 ): ({any}?, {[string]: any}?, any?, string?)
     local fs = require("nupp.compiler.fs")
     local parallelcheck = require("nupp.tools.build.parallelcheck")
@@ -2223,7 +2231,7 @@ local function discoverCold(
             pieces[index] = kept and kept.reused[index] or assert(result.corePieces[module.name])
             reused += kept and kept.reused[index] and 1 or 0
         end
-        local ok, problem = pcall(corelink.link, pieces, plan.entry)
+        local ok, problem = pcall(corelink.link, pieces, plan.entry, nil, keepNames)
         if not ok and reused > 0 then
             -- A kept piece no longer links: what it read of another module,
             -- an initializer's result or a callee's signature, has changed.
@@ -2242,7 +2250,8 @@ local function discoverCold(
                 staging,
                 target,
                 emit,
-                true
+                true,
+                keepNames
             )
         elseif not ok then
             error(problem, 0)
@@ -2280,7 +2289,8 @@ local function programCatalog(
     fresh: boolean?,
     projectEntry: ProjectEntry?,
     compileJobs: number?,
-    observePieces: boolean?
+    observePieces: boolean?,
+    keepNames: boolean?
 ): (any, any?)
     local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
     local names = {fixture}
@@ -2512,7 +2522,8 @@ local function programCatalog(
                     compileJobs,
                     follow,
                     staging,
-                    target
+                    target,
+                    keepNames
                 )
                 if linked ~= nil then
                     project.persist()
@@ -2546,7 +2557,9 @@ local function programCatalog(
                     follow,
                     staging,
                     target,
-                    automatic or probe == "emit"
+                    automatic or probe == "emit",
+                    nil,
+                    keepNames
                 )
                 if declined ~= nil then
                     if not automatic then
@@ -2735,12 +2748,15 @@ local function compileProgram(
     version: integer,
     fresh: boolean?,
     projectEntry: ProjectEntry?,
-    target: coretarget.Snapshot?
+    target: coretarget.Snapshot?,
+    keepNames: boolean?
 ): any
     local snapshot = target or coretarget.capture()
     local began = os.clock()
     local compileJobs: number? = nil
-    if single and os.getenv("NUPP_CORE_CATALOG") == "1" then
+    local catalogMode = os.getenv("NUPP_CORE_CATALOG") or ""
+    local nativeBuild = catalogMode == "1" or catalogMode:match("^bundled:") ~= nil
+    if single and nativeBuild then
         local requested = os.getenv("NUPP_CORE_BUILD_JOBS")
         local jobs = tonumber(requested or "") or 1
         if requested == nil and caseName == "corecompiler" and projectEntry == nil then
@@ -2760,7 +2776,8 @@ local function compileProgram(
         fresh,
         projectEntry,
         compileJobs,
-        version == corepiece.VERSION and projectEntry == nil
+        version == corepiece.VERSION and projectEntry == nil,
+        keepNames
     )
     if workerExecutable ~= nil then
         return workerExecutable
@@ -2831,9 +2848,7 @@ local function compileProgram(
     -- Native catalog bundles only read the encoded code and line tables.
     -- Whole-program comparisons still inspect decoded instruction details.
     local compare = os.getenv("NUPP_GUEST_PIECES") == "compare"
-    local retainInstructionDetails = not (
-        single and caseName == "corecompiler" and os.getenv("NUPP_CORE_CATALOG") == "1" and not compare
-    )
+    local retainInstructionDetails = not (single and caseName == "corecompiler" and nativeBuild and not compare)
     local pieces: {any}?, reused = nil, 0
     if not catalog.kept or keptcatalog.unchanged(catalog, store) then
         pieces, reused = piecesOf(catalog, store, keys, false, retainInstructionDetails)
@@ -2842,7 +2857,7 @@ local function compileProgram(
         -- What the kept catalog stands for changed, or a piece it needs is
         -- gone: the whole program is checked and described again.
         progress("guest pieces: checking ", caseName, " afresh\n")
-        return compileProgram(caseName, fixture, version, true, projectEntry, snapshot)
+        return compileProgram(caseName, fixture, version, true, projectEntry, snapshot, keepNames)
     end
     progress(
         (
@@ -2874,10 +2889,10 @@ local function compileProgram(
         end
     end
     local built = os.clock()
-    local ok, result = pcall(corelink.link, pieces, entry)
+    local ok, result = pcall(corelink.link, pieces, entry, nil, keepNames)
     if not ok and kept then
         progress("guest pieces: checking ", caseName, " afresh: ", tostring(result), "\n")
-        return compileProgram(caseName, fixture, version, true, projectEntry, snapshot)
+        return compileProgram(caseName, fixture, version, true, projectEntry, snapshot, keepNames)
     elseif not ok and reused > 0 then
         -- A kept piece no longer links: what it read of another module, a
         -- callee's signature or an initializer's result, has changed. Every
@@ -2885,7 +2900,7 @@ local function compileProgram(
         -- build refuses.
         progress("guest pieces: compiling ", caseName, " afresh: ", tostring(result), "\n")
         pieces = assert(piecesOf(catalog, store, keys, true, retainInstructionDetails))
-        result = corelink.link(pieces, entry)
+        result = corelink.link(pieces, entry, nil, keepNames)
     elseif not ok then
         error(result, 0)
     end
@@ -3105,9 +3120,12 @@ export function guest(
     cacheDirectory: string?,
     audited: boolean?,
     catalog: boolean?,
-    runtimeTarget: coretarget.Snapshot?
+    runtimeTarget: coretarget.Snapshot?,
+    aot: boolean?,
+    keepNames: boolean?
 ): any
     local target = runtimeTarget or coretarget.capture()
+    assert(not aot or not (catalog or audited), "ahead-of-time code requires the bundled runtime")
     -- Generated oracle programs (tests/core/guests/oracle.lua) live under build.
     local case = CASES[caseName]
     if case == nil and caseName:match("^generated%d+$") then
@@ -3132,8 +3150,8 @@ export function guest(
         or assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/tests/core/" .. case.fixture .. ".nupp"
     local key = table.concat({caseName, coretarget.cacheInput(targetDigest, target), read(fixturePath)}, "\0")
     local cached = programs[key]
-    if cached == nil then
-        cached = compileProgram(caseName, case.fixture, case.version, nil, nil, target)
+    if cached == nil or (keepNames and corelink.profileOwners(cached) == nil) then
+        cached = compileProgram(caseName, case.fixture, case.version, nil, nil, target, keepNames)
         programs[key] = cached
         if single then
             sharedProjects = {}
@@ -3182,7 +3200,7 @@ export function guest(
         chunks[#chunks + 1] = {name = name, bytes = assert(bytes, problem)}
     end
     local compiled = os.clock()
-    local held = runtime(mode, cacheDirectory, audited == true)
+    local held = runtime(mode, cacheDirectory, audited == true, aot)
     timings.compile = (timings.compile or 0) + compiled - began
     timings.runtime = (timings.runtime or 0) + os.clock() - compiled
     local resolved = {}
@@ -3207,6 +3225,7 @@ export function guest(
         metrics = held.metrics,
         -- The runtime's literal raises, whose texts the guest's errors carry.
         raises = held.raises,
+        aotUnits = held.aotUnits,
         chunks = chunks
     }
 end

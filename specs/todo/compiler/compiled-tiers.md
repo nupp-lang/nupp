@@ -90,7 +90,7 @@ graph TD
   - Door: one-way: `CODE_MAP` answers 0 when its page list cannot grow, and callers will rely on that answer.
   - A hot loop tiers up into graph-stage code behind `NUPP_CORE_JIT=1`, agrees with the interpreter, and nothing compiles without the variable.
   - `pe/codetemplate.nupp` and `pe/stitch.nupp` are deleted, with the template modules that only they used.
-- [ ] `guest-aot` Compile guest functions ahead of time (**PHASE**)
+- [x] `guest-aot` Compile guest functions ahead of time (**PHASE**)
   - Door: one-way: adds compiled code to the persisted bundle format, which a shipped loader must keep reading.
   - A bundle carries compiled code for its functions, the loader checks its key and maps it, and a cold load with the code absent or stale runs interpreted with the same results.
   - The compiler bundle is compiled this way: self-build time and the backend's time per machine instruction both drop, and `nupp fixpoint` is byte-identical.

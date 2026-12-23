@@ -64,6 +64,22 @@ plan_workers() {
     fi
 }
 
+publish_runtime() {
+    bridge=$1
+    suffix=
+    [ ! -f "$bridge/nupp-core.exe" ] || suffix=.exe
+    cp "$bridge/nupp-core$suffix" "$output/runtime$suffix"
+    for directory in lib notices; do
+        if [ -d "$bridge/$directory" ]; then
+            mkdir -p "$output/$directory"
+            cp -RP "$bridge/$directory/." "$output/$directory/"
+        fi
+    done
+    for dll in "$bridge"/*.dll; do
+        [ ! -f "$dll" ] || cp "$dll" "$output/"
+    done
+}
+
 # A stage ships its executor beside its catalog and libraries.
 build_runtime() {
     runtime_source="$output/.runtime-source"
@@ -77,24 +93,23 @@ build_runtime() {
         bridge_option="--c-runtime=$runtime_source"
     fi
     bridge=$(NUPP_CORE_BRIDGE_DIR="$output/.bridge" sh "$ROOT/scripts/core-bridge" "$bridge_option")
-    suffix=
-    [ ! -f "$bridge/nupp-core.exe" ] || suffix=.exe
-    cp "$bridge/nupp-core$suffix" "$output/runtime$suffix"
-    for directory in lib notices; do
-        if [ -d "$bridge/$directory" ]; then
-            mkdir -p "$output/$directory"
-            cp -RP "$bridge/$directory/." "$output/$directory/"
-        fi
-    done
-    for dll in "$bridge"/*.dll; do
-        [ ! -f "$dll" ] || cp "$dll" "$output/"
-    done
+    publish_runtime "$bridge"
     if [ -n "${bootstrap_bundle:-}" ]; then
         mv -f "$runtime_source/compiler.catalog.bundle" "$bootstrap_bundle"
     fi
     rm -rf "$runtime_source" "$output/.bridge"
 }
 
+# Ahead-of-time entries use the bundled native handler ABI. An empty list
+# builds the same runtime with only its ordinary interpreter.
+build_bundled() {
+    "$@" __core-compiler "$output"
+    # Mach-O debug maps contain temporary object paths and timestamps.
+    bridge=$(NUPP_CORE_C_FLAGS="${NUPP_CORE_C_FLAGS:+$NUPP_CORE_C_FLAGS }-g0" \
+        NUPP_CORE_BRIDGE_DIR="$output/.bridge" sh "$ROOT/scripts/core-bridge")
+    publish_runtime "$bridge"
+    rm -rf "$output/.bridge"
+}
 
 stage_runtime() (
     output=$runtime_stage
@@ -198,7 +213,11 @@ case "${1:-}" in
         NUPP_COMPILER_ROOT="$ROOT"
         export NUPP_COMPILER_ROOT NUPP_CORE_RUNTIME NUPP_CORE_COMPILER
         plan_workers
-        if "$NUPP_CORE_RUNTIME" --catalog-runtime >/dev/null 2>&1; then
+        if [ "${NUPP_CORE_GUEST_AOT_OWNERS+x}" = x ]; then
+            export NUPP_CORE_CATALOG="bundled:$NUPP_CORE_GUEST_AOT_OWNERS"
+            export NUPP_CORE_SELF_BUILD_TARGET=1
+            build_bundled "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
+        elif "$NUPP_CORE_RUNTIME" --catalog-runtime >/dev/null 2>&1; then
             export NUPP_CORE_CATALOG=1
             build_catalog "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
         else
