@@ -193,6 +193,21 @@ function M.searchesThatLeaveTheDfaAgreeWithThePikeVM()
     end
 end
 
+function M.matchesAtEveryVectorWidthAgree()
+    -- Candidates and matches straddling the widths a vectorized byte search
+    -- works in, at the start, the end and between them.
+    local subjects = {}
+    for _, width in ipairs({1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129}) do
+        local filler = string.rep("x", width - 1)
+        subjects[#subjects + 1] = filler .. "sam" .. filler
+        subjects[#subjects + 1] = filler .. "Samwise" .. filler .. "é" .. "SAM"
+        subjects[#subjects + 1] = filler .. "1"
+    end
+    for _, source in ipairs({"sam", "(?i)sam", "samwise|sam|wise", "\\d", "x\\d", "[sS]am\\w*", "(?i)samwise|é"}) do
+        compare(source, subjects)
+    end
+end
+
 local function program(source)
     local ast = assert(parser.parse(source, scanner.Flags(), scanner.Limits()))
     return compiler.lower(ast)
