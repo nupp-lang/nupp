@@ -39,11 +39,10 @@ A spec uses the list form that the
 skill reads. Each leaf is one task, its plain bullets are its acceptance,
 and the list order says which task waits on which.
 
-- Each top-level item ends in `(**PHASE**)` and is one phase. One PR
-  builds and lands a whole phase, and phases land in list order. Write a
-  spec as one phase, with no `(**PHASE**)` items, unless a later part must
-  wait on another spec or a person, so that the spec lands as one PR, as
-  [AGENTS.md](../AGENTS.md#work-loop-sessions) says.
+- Each top-level item ends in `(**PHASE**)` and is one phase. Phases
+  land in list order, and one PR builds as many in a row as it can, up to
+  the whole spec, as [AGENTS.md](../AGENTS.md#work-loop-sessions) says.
+  It stops early only at a phase that waits on another spec or a person.
 - A task slug never changes. A new task gets a new slug.
 - `(**PARALLEL**)` on a group lets its tasks run side by side.
 - `(**MANUAL**)` marks a task a person does. The phase PR gets `hold` when

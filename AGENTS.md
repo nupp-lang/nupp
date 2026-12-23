@@ -347,7 +347,7 @@ above.
 
 - Read the skills from a checkout of
   [mtdowling/avoozl](https://github.com/mtdowling/avoozl), under `skill/`,
-  pinned to commit `4169645673b4cea9e93d491f81c6a2c4f321cd2c`. Don't copy them into
+  pinned to commit `a7d7ec948b35f23f6c7306b62ed38fe46662bfec`. Don't copy them into
   `.agents/skills/`.
 - Every PR a session opens, a phase PR, a small PR or a red base fix,
   lands through the work loop's `land` script, which marks it ready and
@@ -364,15 +364,19 @@ above.
   or a `(**MANUAL**)` task: its review checks the tasks the PR ticks and that `main`
   works without the rest, and the phase stays open, so claim it again for
   what is left, after deleting the landed PR's local branch and review log.
-- A work-loop PR lands one phase, so write a new spec as one phase, with
-  no `(**PHASE**)` items, unless a later part has to wait on another spec
-  or on a person. A spec with no `(**PHASE**)` items lands as one PR.
+- With `PR_SCOPE` `spec`, a phase PR goes on into the spec's next phase
+  once one is done, up to the whole spec, and lands early only where the
+  work loop's Build the phase step 6 says. Split a spec into phases where
+  a reader should see the steps, not to keep PRs small.
+- Fold a related fix into the phase PR you are building as a ride-along
+  fix, its own commit and a line in the body's `## Fixes` section, as
+  the Avoozl rules' Ride-along fixes says, rather than opening a small PR.
 - When several phases are open, take one from the lowest stage of the
   [landing order](specs/todo/planning/rewrite-nupp.md#landing-order)
   first. Stages are a priority. Between specs, only a `Depends on spec:`
   bullet makes a phase wait.
 - Check a spec before you build a phase from it, as the work loop's
-  [Check the spec](https://github.com/mtdowling/avoozl/blob/4169645673b4cea9e93d491f81c6a2c4f321cd2c/skill/work-loop/SKILL.md#check-the-spec)
+  [Check the spec](https://github.com/mtdowling/avoozl/blob/a7d7ec948b35f23f6c7306b62ed38fe46662bfec/skill/work-loop/SKILL.md#check-the-spec)
   says.
 - `main` requires every review thread to be resolved. Once the push
   that fixes a finding is up, reply on its thread and resolve it.
@@ -388,9 +392,10 @@ above.
 - `INTEGRATION_MODE`: github
 - `LOCAL_VALIDATE`: scripts/validate-local
 - `LOCAL_BATCH_MAX`: 4
+- `PR_SCOPE`: spec
 
 GitHub lands the PRs while Avoozl runs in shadow. On the coordinating
-host, follow [local integration](https://github.com/mtdowling/avoozl/blob/4169645673b4cea9e93d491f81c6a2c4f321cd2c/skill/work-loop/local-integration.md#shadow-validation)
+host, follow [local integration](https://github.com/mtdowling/avoozl/blob/a7d7ec948b35f23f6c7306b62ed38fe46662bfec/skill/work-loop/local-integration.md#shadow-validation)
 with the merge group's exact run ID and the validator on the base.
 Compare the required jobs, cases, results and elapsed time, including
 retries and runner waits. Exclude canceled, superseded or incomplete
