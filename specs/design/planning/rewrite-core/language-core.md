@@ -368,7 +368,10 @@ partial evaluation treat it as explicit state.
 `any` remains for the edges: the foreign function interface, serde and plugin
 boundaries. An `any` is boxed with its type, nothing converts from `any`
 implicitly, and reaching a typed value from one is a checked narrowing.
-Ordinary code never sees `any` in a hot path.
+Narrowing is the only operation an `any` has: it can be stored, passed and
+narrowed, and fields and methods are reached on the narrowed value. Data whose
+shape is only known at run time, such as a JSON document, is a typed enum
+rather than an `any`. Ordinary code never sees `any` in a hot path.
 
 ### Coroutines
 
