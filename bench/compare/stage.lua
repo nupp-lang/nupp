@@ -23,6 +23,8 @@ local units = require("nupp.compiler.pe.units")
 local handlers = require("nupp.compiler.pe.handlers")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local background = require("nupp.compiler.pe.background")
+local metadata = require("nupp.compiler.vm.metadata")
+local targetlayout = require("nupp.compiler.targetlayout")
 
 local paths = {root = assert(os.getenv("PWD"), "run from the repository root")}
 
@@ -85,7 +87,14 @@ local COMPILED = {
     "Jmp",
     "JmpIf",
     "JmpIfNot",
-    "GetCell"
+    "GetCell",
+    -- What a loop that calls functions holds besides: the calls, the returns,
+    -- and what its callees read of their closures.
+    "CallK",
+    "Ret",
+    "RetN",
+    "GetUpval",
+    "SetCell"
 }
 local BRANCHES = {"Jmp", "JmpIf", "JmpIfNot"}
 -- The runtime modules, and the one function, whose leaf graphs are inlined
@@ -174,11 +183,46 @@ local function derived()
         return coreform.exportedConstants(build.session.tree(module).root)
     end
 
+    -- The byte `field` of struct `name` in `module` starts at on this host.
+    local function offset(module, name, field)
+        for _, block in ipairs(build.session.tree(module).root.blocks) do
+            for _, item in ipairs(block.stats) do
+                local declaration = item.kind == "exportStmt" and item.stat or item
+                if declaration.name and declaration.name.text == name then
+                    local layout = metadata.structLayout(declaration, targetlayout.hostKey())
+                    assert(layout.supported, "no layout of " .. name .. ": " .. tostring(layout.error))
+                    for _, member in ipairs(layout.fields) do
+                        if member.name == field then
+                            return member.offset
+                        end
+                    end
+                end
+            end
+        end
+        error("no field " .. name .. "." .. field .. " in " .. module, 0)
+    end
+
+    -- Where the call cache is (nupp.runtime.core.guestops.prepare), as the
+    -- kit's `calls` names it for tier-up's compiler.
+    local context = constants("nupp.runtime.core.context")
+    local scope, ops = constants("nupp.runtime.core.guestscope"), constants("nupp.runtime.core.guestops")
     runtime = {
         graphs = graphs,
         effects = effects,
-        context = constants("nupp.runtime.core.context"),
-        tiering = constants("nupp.runtime.core.tiering")
+        context = context,
+        tiering = constants("nupp.runtime.core.tiering"),
+        calls = {
+            scope = context.SERVICE_SCOPE.value,
+            entries = offset("nupp.runtime.core.guestscope", "Services", "calls"),
+            slots = scope.CALL_SLOTS.value,
+            bytes = scope.CALL_BYTES.value,
+            shift = ops.INSTRUCTION_SHIFT.value,
+            pc = ops.CALL_PC.value,
+            info = ops.CALL_INFO.value,
+            code = offset("nupp.runtime.core.frames", "FunctionInfo", "code"),
+            count = offset("nupp.runtime.core.frames", "FunctionInfo", "instructionCount"),
+            id = offset("nupp.runtime.core.frames", "FunctionInfo", "id")
+        }
     }
 
     return runtime
@@ -272,7 +316,8 @@ local function program(fixture)
         symbols = symbols,
         heights = heights,
         extent = output.callBytes,
-        options = {speculate = true}
+        options = {speculate = true},
+        calls = r.calls
     }
 
     return bundle, kit
