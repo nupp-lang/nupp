@@ -276,12 +276,16 @@ local function compiled(
     tierup.refuse(state)
     local answer = run()
     local before = state.compiled as integer
+    local refusals = #state.refusals
     local asked = tierup.stage(state)
     while tierup.schedule(state, requests) do
         while state.pending ~= nil do
             run()
             tierup.receive(state, responses)
         end
+    end
+    for at = refusals + 1, #state.refusals do
+        io.stderr:write("tierup refused in reload ", what, ": ", state.refusals[at] as string, "\n")
     end
     io.stderr:write(
         "tierup reload ",
