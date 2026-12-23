@@ -10,8 +10,8 @@
 -- Every loop answers what the
 -- interpreter answers for it, a loop the compiler has no graph for is
 -- refused and stays interpreted, a loop in a function a loaded chunk made
--- never asks, and without the variable nothing is asked for and nothing
--- compiles.
+-- gets code as the program's own do, and without the variable nothing is
+-- asked for and nothing compiles.
 --
 -- `NUPP_PE_MEASURE=1 ./bin/nupp test petieruptest` also times the loops of
 -- tests/compiler/pe/tierup/measure.nupp both ways, with each compile's
@@ -918,8 +918,8 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
         )
     end
     -- The programs whose loops are of opcodes the kit has graphs for get
-    -- code; the others leave the kit on every turn or at the header, and
-    -- `loaded`'s loop, which a loaded chunk made, never asks.
+    -- code, `loaded`'s, which a loaded chunk made, among them; the others
+    -- leave the kit on every turn or at the header.
     local compiles = {
         integers = true,
         floats = true,
@@ -927,7 +927,8 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
         nested = true,
         early = true,
         texts = true,
-        counted = true
+        counted = true,
+        loaded = true
     }
     for _, name in ipairs({
         "integers",
@@ -952,11 +953,11 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
             name .. " gets code only where the kit holds its loop: " .. tiered.text
         )
     end
-    test.eq(tiered.asked.loaded, 0, "a loaded chunk's loop asks for nothing: " .. tiered.text)
+    test.eq(tiered.asked.loaded, 1, "a loaded chunk's loop asks for its code: " .. tiered.text)
     -- The compiler's own loops claim most of the header records before
     -- `nested` runs: both its loops still find one.
     test.eq(tiered.asked.nested, 2, "nested asks for both its loops: " .. tiered.text)
-    test((tiered.answered or 0) >= 7, "the compiler answers the hot loops with code: " .. tiered.text)
+    test((tiered.answered or 0) >= 8, "the compiler answers the hot loops with code: " .. tiered.text)
     test.eq(tiered.compiled, tiered.answered, "the runtime publishes what the compiler answered: " .. tiered.text)
     test((tiered.entered or 0) > 1000, "later back edges enter the code: " .. tiered.text)
     local refused = {}
