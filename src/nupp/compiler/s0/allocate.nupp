@@ -732,6 +732,11 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
         end
     end
     if saving then
+        -- A save slot is free once its value's interval has ended: `values`
+        -- is in order of start, so a later value of the same kind takes it.
+        -- Without this a function that continues through calls keeps a slot
+        -- for every value it ever saved.
+        local freed: {integer} = {}
         for _, v in ipairs(values) do
             local location = a.location[v]
             if location > 0
@@ -740,9 +745,22 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
                     or a.acrossC[v] and not target.preservedC[location]
                 )
             then
-                a.spillSlots = a.spillSlots + 1
-                a.spillKinds[a.spillSlots], a.spillValues[a.spillSlots] = f.valueKinds[v], v
-                a.saveSlot[v] = a.spillSlots
+                local taken: integer = 0
+                for at, candidate in ipairs(freed) do
+                    local holder = a.spillValues[candidate]
+                    if a.finish[holder] < a.start[v] and a.spillKinds[candidate] == f.valueKinds[v] then
+                        taken = candidate
+                        table.remove(freed, at)
+                        break
+                    end
+                end
+                if taken == 0 then
+                    a.spillSlots = a.spillSlots + 1
+                    taken = a.spillSlots
+                end
+                a.spillKinds[taken], a.spillValues[taken] = f.valueKinds[v], v
+                a.saveSlot[v] = taken
+                freed[#freed + 1] = taken
             end
         end
     end
