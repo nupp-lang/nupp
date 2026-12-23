@@ -684,6 +684,40 @@ function M.theProducerSealsTheEntriesItCompiles()
     discard(dir, {"program.bundle", "in.bin", "out.bin"})
 end
 
+-- Every function of a program with a native entry: the run repeats the
+-- interpreter's answer through returns, cells, closures and the calls
+-- between them, which leave compiled code and come back at the next entry.
+function M.aProgramRunsWithEveryFunctionCompiled()
+    if not supported() then
+        return
+    end
+    local producer = require("nupp.core.guestprogramproducer")
+    local fixture = "tests/compiler/pe/tierup/everyfunction"
+    local case = guestbuild.declareProgram(fixture)
+    local source = guestbuild.guest(case, "normal", sharedcache.directory("kernels"), false, false, nil, true)
+    -- The program's own functions, with the closure.
+    local owners = {}
+    for _, body in ipairs(source.executable.functions) do
+        local named = body.source and body.source:gsub("^@", ""):match("([^/]+)$") == "everyfunction.nupp"
+        -- The module body opens with a table, which stays bytecode.
+        if named and body.defined and body.defined[1] > 0 then
+            owners[#owners + 1] = body.owner
+        end
+    end
+    test(#owners >= 6, "the program's functions are in the catalog")
+    local entries, refused = guestaot.compile(source, owners)
+    test.eq(#refused, 0, refused[1] and refused[1].reason .. " " .. tostring(refused[1].detail))
+    test.eq(#entries, #owners)
+    local dir, tool = directory(), bridge()
+    write(dir .. "/program.bundle", producer.bundled(case, SCRATCH))
+    local expected = interpretFunction(tool, dir, {{}})[1]
+    write(dir .. "/program.bundle", producer.bundled(case, SCRATCH, owners))
+    local result = run(tool, dir, false, {})
+    test.eq(result.status, 0, result.text)
+    test.eq(assert(read(dir .. "/out.bin")):sub(1, 8), expected)
+    discard(dir, {"program.bundle", "in.bin", "out.bin"})
+end
+
 local SCALAR_CORPUS = paths.tests .. "/compiler/pe/corpus/"
 
 -- Use the scalar evaluator's definitions and inputs. An environment choice

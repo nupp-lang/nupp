@@ -80,7 +80,11 @@ local OPCODES: {
     "GetUpval",
     "GetIdx",
     "SetIdx",
-    "Len"
+    "Len",
+    "Ret",
+    "NewCell",
+    "SetCell",
+    "NewClosure"
 }
 
 --- Emits a sorted set of native entries for the requested catalog owners.
