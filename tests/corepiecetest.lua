@@ -691,6 +691,28 @@ function M.unchangedPiecesRelinkAfterAnEarlyModuleGainsAFunction()
     same(corelink.link(after, "pieces.main"), expected)
 end
 
+function M.aotProfilesFindTheSameDefinitionAfterOwnerNumbersMove()
+    local guestaot = require("nupp.core.guestaot")
+    local text = "nupp-aot-profile/1\npieces.beta\tsixfold\npieces.main\tremoved\n"
+    local names = guestaot.readProfile(text)
+    local before = corelink.link(pieces(), "pieces.main", nil, true)
+    local edited = ALPHA:gsub(
+        "^module pieces.alpha\n",
+        "module pieces.alpha\nexport function zero(): integer return 0 end\n"
+    )
+    local after = corelink.link(pieces(edited), "pieces.main", nil, true)
+    local first, absent = guestaot.resolveProfile(names, corelink.profileOwners(before))
+    local shifted, stillAbsent = guestaot.resolveProfile(names, corelink.profileOwners(after))
+    test.eq(#first, 1)
+    test.eq(shifted[1], first[1] + 1)
+    test.eq(absent[1], "pieces.main\tremoved")
+    test.eq(stillAbsent[1], absent[1])
+    local moved, kept = after.functions[shifted[1] + 1], before.functions[first[1] + 1]
+    test.eq(moved.source, kept.source)
+    test.eq(moved.defined[1], kept.defined[1])
+    test.eq(writer.encode(after, {0}, 16, nil).bytes, writer.encode(whole(edited), {0}, 16, nil).bytes)
+end
+
 function M.linkingHoldsSymbolsToTheirTargets()
     local before = pieces()
     local renamed = alone(ALPHA:gsub("bump", "raise"))
