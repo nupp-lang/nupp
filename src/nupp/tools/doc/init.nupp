@@ -996,7 +996,8 @@ local function loadModules(root, config, settings, requested)
         -- imported type. Resolve it in the shape and every overload.
         if (value.kind == "function" or value.kind == "variable") and not hiddenModule(module) then
             for name in pairs(module.importedMembers or {}) do
-                if value.signature:find(name, 1, true) then
+                local origin = byName[module.imports[name]]
+                if origin and hiddenModule(origin) and value.signature:find(name, 1, true) then
                     return true
                 end
             end
@@ -1033,6 +1034,11 @@ local function loadModules(root, config, settings, requested)
         -- Rename the declaration before resolving its references so a public name
         -- cannot be mistaken for an unrelated declaration in the origin module.
         local signature, declarationOffset = renamed(expanded.signature, candidate.name:match("([%w_]+)$"), item.name)
+        -- Only a re-export changes the declaration name. A function
+        -- defined on a public table keeps its qualified receiver.
+        if candidate == item then
+            signature = expanded.signature
+        end
         expanded.signature = displayReferences(signature, context, module, binders, declarationOffset)
         local documented, seen = item, {}
         while documented and not seen[documented] do
