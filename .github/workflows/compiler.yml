@@ -114,15 +114,18 @@ env:
       && 'full'
       || (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch')
       && 'smoke' || 'off' }}
-  # Pull requests and task branches test the compiler the trunk's builder
-  # produced from their sources, without rebuilding it with its own lowering:
-  # that rebuild is what the trunk's fixpoint checks. Trunk, nightly and
-  # dispatch runs keep the second stage.
+  # Pull requests, task branches and merge candidates test the compiler the
+  # trunk's builder produced from their sources, without rebuilding it with
+  # its own lowering. That rebuild costs a cold catalog whenever compiler
+  # sources change, and the fixpoint job already rebuilds it to check that it
+  # reproduces itself. Trunk, nightly and dispatch runs keep the second stage,
+  # so the nightly is the first to run the suites on it. Windows builds its own
+  # second stage in the queue (`windows-second-stage` below).
   NUPP_CORE_SECOND_STAGE: >-
     ${{ ((github.event_name == 'push'
       && github.ref_type == 'branch' && github.ref_name != 'main' && github.ref_name != 'core-dev'
       && github.ref_name != github.event.repository.default_branch)
-      || github.event_name == 'pull_request') && '0' || '' }}
+      || github.event_name == 'pull_request' || github.event_name == 'merge_group') && '0' || '' }}
 
 jobs:
   # Everything a run can decide before it provisions anything. This is the job
@@ -1055,6 +1058,15 @@ jobs:
     if: needs.classify.outputs.build-windows-arm64 == 'true'
     runs-on: windows-11-arm
     timeout-minutes: 150
+    # A merge candidate's Windows compiler is the PR's stage zero rebuilt with
+    # its own lowering (windows-current-compiler.sh), so the queue keeps the
+    # second stage here. The other Windows jobs share this setting.
+    env:
+      NUPP_CORE_SECOND_STAGE: &windows-second-stage >-
+        ${{ ((github.event_name == 'push'
+          && github.ref_type == 'branch' && github.ref_name != 'main' && github.ref_name != 'core-dev'
+          && github.ref_name != github.event.repository.default_branch)
+          || github.event_name == 'pull_request') && '0' || '' }}
     outputs:
       generation: ${{ steps.current.outputs.generation }}
     steps:
@@ -1261,6 +1273,8 @@ jobs:
     # A pull request builds this only for the Windows subset, and the queue's
     # budget is the same.
     timeout-minutes: 150
+    env:
+      NUPP_CORE_SECOND_STAGE: *windows-second-stage
     outputs:
       compiler-artifact: ${{ steps.compiler.outputs.artifact }}
     steps:
@@ -2205,6 +2219,7 @@ jobs:
     needs: [classify, build-windows-arm64]
     env:
       NUPP_CI_HANDOFF_NAME: ${{ needs.build-windows-arm64.outputs.compiler-artifact }}
+      NUPP_CORE_SECOND_STAGE: *windows-second-stage
     if: needs.classify.outputs.windows-integration == 'true'
     runs-on: windows-11-arm
     timeout-minutes: ${{ matrix.timeout }}
@@ -2509,6 +2524,7 @@ jobs:
     needs: [classify, build-windows-arm64]
     env:
       NUPP_CI_HANDOFF_NAME: ${{ needs.build-windows-arm64.outputs.compiler-artifact }}
+      NUPP_CORE_SECOND_STAGE: *windows-second-stage
     if: needs.classify.outputs.gpu-windows == 'true'
     runs-on: windows-11-arm
     timeout-minutes: 25
