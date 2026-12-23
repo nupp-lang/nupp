@@ -1,5 +1,6 @@
 -- The compiler installs the three namespaces of this record into each
 -- checked environment. The VM and the compiler provide the operations.
+@!internal
 module nupp.prelude
 
 ----------------------------------------------------------------------------
@@ -61,7 +62,7 @@ local record Namespaces
     --- Compiler-provided facilities. The namespace is always present; native members
     --- are linked automatically when source reaches them.
     ---
-    --- @namespace nupp
+    --- @internal
     nupp: {
 
         --- Compiler-internal materialization conformance surface.

@@ -766,6 +766,7 @@ return {
                 kind = "docs",
                 sources = {
                     "src/nupp",
+                    "vm/prelude/namespaces.nupp",
                     "src/serde",
                     "src/sqlite",
                     "src/bytes",

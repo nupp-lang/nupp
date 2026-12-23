@@ -229,7 +229,8 @@ printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
         write(dir .. "/nupp.lua", "return {}")
         write(
             dir .. "/vm/prelude/namespaces.nupp",
-            [[module nupp.prelude
+            [[@!internal
+module nupp.prelude
 local record Namespaces
     nupp: {}
     types: {}
@@ -288,6 +289,9 @@ export = Globals
                 '    exit 0',
                 'fi',
                 'test "$4" = __core-compiler || exit 1',
+                legacy
+                and '! grep -q "^@!internal" "$NUPP_COMPILER_ROOT/src/nupp/compiler/decls/prelude.d.nupp" || exit 1'
+                or ':',
                 legacy
                 and 'grep -q "^local types: {}$" "$NUPP_COMPILER_ROOT/src/nupp/compiler/decls/prelude.d.nupp" || exit 1'
                 or ':',

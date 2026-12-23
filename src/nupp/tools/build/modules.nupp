@@ -43,7 +43,7 @@ local readFile, writeFile = fs.readFile, fs.writeFile
 local stable = require("nupp.compiler.stable")
 local interfacehash = require("nupp.compiler.project.interfacehash")
 local hashFile, jsonArray = fingerprint.hashFile, cache.jsonArray
-local expandGlob = deps.expandGlob
+local sources = require("nupp.tools.build.sources")
 local isFatal, printErrors = diagnosticMod.isFatal, diagnosticMod.report
 
 local modules = {}
@@ -105,66 +105,6 @@ function modules.currentCarriedArtifact(
     end
 
     return nil
-end
-
-local function hiddenDirectory(name: string): boolean
-    return name:sub(1, 1) == "."
-end
-
---- The source set one explicitly scoped target owns.
----
---- `sources` has always meant project-relative files or directories to the docs
---- target. Module targets use the same source form and recursion here; the only
---- difference is the file kinds they can compile. A glob may select files, while a
---- directory selected without a glob is walked recursively. Every selection has to
---- name something so a misspelling cannot quietly produce a smaller artifact.
-local function selectedSourceFiles(root: string, target: Target): ({string}?, string?)
-    if target.sources == nil then
-        return nil
-    end
-
-    local selected, seen = {}, {}
-    for _, source in ipairs(target.sources) do
-        local normalized = normalize(source)
-        if normalized == ""
-            or normalized:sub(1, 1) == "/"
-            or normalized:match("^[A-Za-z]:/")
-            or ("/" .. normalized .. "/"):find("/../", 1, true)
-        then
-            return nil, "build.sources must stay inside the project: " .. source
-        end
-        local matches = expandGlob(root, normalized)
-        if #matches == 0 then
-            return nil, "build.sources matched nothing: " .. source
-        end
-        local candidates: {string} = {}
-        for _, matched in ipairs(matches) do
-            if os.stat(matched) == "directory" then
-                for _, path in ipairs(fs.listFiles(matched, hiddenDirectory)) do
-                    candidates[#candidates + 1] = path
-                end
-            else
-                candidates[#candidates + 1] = matched
-            end
-        end
-        local accepted = 0
-        for _, path in ipairs(candidates) do
-            path = normalize(path)
-            if (path:match("%.nupp$")) or path:match("%.lua$") then
-                accepted = accepted + 1
-                if not seen[path] then
-                    seen[path] = true
-                    selected[#selected + 1] = path
-                end
-            end
-        end
-        if accepted == 0 then
-            return nil, "build.sources selected no compilable source: " .. source
-        end
-    end
-    table.sort(selected)
-
-    return selected
 end
 
 -- Named by module path rather than required: what these say is wanted at compile time
@@ -1129,7 +1069,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
         -- line does, so it is seeded first and the source set is added around it. A
         -- target that names `sources` owns exactly that selected set plus dependencies
         -- discovered below; an ordinary target retains the whole-project contract.
-        local sourceSet, sourceSetErr = selectedSourceFiles(root, target)
+        local sourceSet, sourceSetErr = sources.selected(root, target)
         if sourceSetErr then
             return nil, sourceSetErr
         end
@@ -1988,7 +1928,7 @@ local function targetScope(root: string, target: Target, session: modules.Sessio
         end
         seed(path as string)
     end
-    local selected, selectedErr = selectedSourceFiles(root, target)
+    local selected, selectedErr = sources.selected(root, target)
     if selectedErr then
         return nil, selectedErr
     end

@@ -141,6 +141,7 @@ seed_compiler() (
     done
     export NUPP_COMPILER_ROOT="$view"
     awk '
+        /^@!internal$/ { next }
         /^module nupp[.]prelude$/ || /^export = Namespaces$/ || /^local types = Namespaces[.]types$/ { next }
         /^local record Namespaces$/ { fields = 1; next }
         fields && /^end$/ { fields = 0; next }
