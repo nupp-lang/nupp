@@ -108,6 +108,73 @@ function M.theUnsizedNamesAreRetiredForTheWidthsTheyMean()
     noErrors(src, 1, "edition 1 keeps them")
 end
 
+function M.anIntegerConstantDefaultsToI64InEditionTwo()
+    -- Edition 1 widens an inferred integer to `number`, which a closure reading
+    -- the local sees; edition 2 binds `i64`.
+    local function source(width)
+        return "local count = 1\nlocal function later(): " .. width .. "\n    return count\nend\nreturn later\n"
+    end
+
+    testAssert.eq(#errorsOf(source("int64"), 1), 1, "edition 1 binds number")
+    noErrors(source("i64"), 2, "edition 2 binds i64")
+end
+
+function M.aConstantIsHeldToTheTypeItMeetsExactly()
+    local fits = {
+        "local small: u8 = 255",
+        "local least: i8 = -128",
+        "local most: i64 = 9223372036854775807",
+        "local least: i64 = -9223372036854775808",
+        "local wide: u64 = 18446744073709551615",
+        "local mask: u32 = 0xFFFFFFFF",
+        "local ratio: f32 = 0.5",
+        "local count = 9223372036854775807",
+    }
+    for _, line in ipairs(fits) do
+        testAssert.eq(#withCode(line .. "\nreturn 0\n", 2, "NUPP2155"), 0, line)
+    end
+    local refused = {
+        {"local small: u8 = 256", "the constant 256 does not fit u8"},
+        {"local least: i8 = -129", "the constant -129 does not fit i8"},
+        {"local positive: u32 = -1", "the constant -1 does not fit u32"},
+        {"local wide: u64 = 18446744073709551616", "the constant 18446744073709551616 does not fit u64"},
+        {"local count = 9223372036854775808", "the constant 9223372036854775808 does not fit i64"},
+        {"local mask: u32 = 0x100000000", "the constant 0x100000000 does not fit u32"},
+        {"local huge = 1e400", "the constant 1e400 does not fit f64"},
+    }
+    for _, case in ipairs(refused) do
+        local found = withCode(case[1] .. "\nreturn 0\n", 2, "NUPP2155")
+        testAssert.eq(#found, 1, case[1])
+        testAssert.eq(found[1].msg, case[2], case[1])
+        testAssert.eq(found[1].line, 1, "at the literal")
+    end
+    testAssert.eq(#withCode("local count = 9223372036854775808\nreturn count\n", 1, "NUPP2155"), 0, "edition 1 rounds")
+end
+
+function M.anEmptyTableWithNoTypeIsAnnotatedByItsFirstUse()
+    local cases = {
+        {"local names = {}\nnames[#names + 1] = \"ada\"\nreturn names\n", "names: {string}"},
+        {"local ages = {}\nages[\"ada\"] = 36\nreturn ages\n", "ages: {[string]: i64}"},
+        {"local seen = {}\nseen.ada = true\nreturn seen\n", "seen: {[string]: boolean}"},
+        {"local list = {}\ntable.insert(list, 0.5)\nreturn list\n", "list: {f64}"},
+        {"local bag = {}\nreturn bag\n", "bag: {any}"},
+    }
+    for _, case in ipairs(cases) do
+        local found = withCode(case[1], 2, "NUPP2154")
+        testAssert.eq(#found, 1, "an empty {} is refused\n" .. case[1])
+        local _, text = onlyFix(found[1])
+        testAssert.eq(text, case[2], "the fix annotates it by its use\n" .. case[1])
+        testAssert.eq(#withCode(case[1], 1, "NUPP2154"), 0, "edition 1 keeps the untyped table\n" .. case[1])
+    end
+    for _, src in ipairs({
+        "local names: {string} = {}\nreturn names\n",
+        "local point = {x = 1}\nreturn point\n",
+        "local function take(names: {string}): {string}\n    return names\nend\nreturn take({})\n",
+    }) do
+        testAssert.eq(#withCode(src, 2, "NUPP2154"), 0, "a {} with a type to take\n" .. src)
+    end
+end
+
 -- What the manifest says reaches the checker through the package: one source,
 -- two manifests, two results.
 function M.thePackageManifestChoosesTheEdition()

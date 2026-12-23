@@ -1,0 +1,148 @@
+--[[
+The annotation an edition 2 empty `{}` is missing.
+
+Edition 2 has no untyped table: a `{}` takes the type its destination expects,
+and an empty one bound to a local with no annotation has none to take. The
+checker refuses it, and the fix writes the annotation the local's first use
+implies, read once the whole file has been typed:
+
+- `t[#t + 1] = v` or `table.insert(t, v)` make it an array of `v`'s type;
+- `t[k] = v` makes it a map from `k`'s type to `v`'s;
+- `t.name = v` makes it a map from `string` to `v`'s type.
+
+A local whose uses say none of these is given `{any}`, which states that the
+table holds anything rather than leaving it to be guessed.
+]]
+module nupp.compiler.check.editiontables
+
+local T = require("nupp.compiler.types")
+local editiontypes = require("nupp.compiler.check.editiontypes")
+
+--- The annotation offered when no use implies one.
+local FALLBACK: string = "{any}"
+
+--- One `local t = {}` waiting for its uses to be typed.
+export record Pending
+    --- The `local` statement.
+    stat: any
+
+    --- The name it binds, whose token carries the binding's definition.
+    name: any
+
+    --- The block holding the statement, whose later statements are searched.
+    block: any
+end
+
+--- Whether `node` reads the local `name` declares.
+local function names(node: any, name: any): boolean
+    if not node or node.kind ~= "name" or not node.token then
+        return false
+    end
+    local definition = name.definition
+    if definition ~= nil then
+        return node.token.definition == definition
+    end
+
+    return node.token.text == name.text
+end
+
+--- An edition 2 spelling of a value's type, widened from the literal it may be.
+local function typeName(t: T.Type?): string
+    if not t then
+        return "any"
+    end
+    local base = t.tag == "literal" and (t.base or T.string) or t
+    if base == T.number then
+        return "f64"
+    end
+    local text = T.tostring(base)
+
+    return (text:gsub("%f[%w_]([%w_]+)%f[^%w_]", function(word: string): string
+        return editiontypes.shortName(word) or word
+    end))
+end
+
+--- Whether `key` is `#t + 1`, the append idiom.
+local function appends(key: any, name: any): boolean
+    return key ~= nil
+        and key.kind == "binop"
+        and key.op ~= nil
+        and key.op.kind == "+"
+        and key.lhs ~= nil
+        and key.lhs.kind == "unop"
+        and key.lhs.op ~= nil
+        and key.lhs.op.kind == "#"
+        and names(key.lhs.operand, name)
+        and key.rhs ~= nil
+        and key.rhs.kind == "number"
+        and key.rhs.token ~= nil
+        and key.rhs.token.text == "1"
+end
+
+--- The annotation one statement implies for the local, or nil when it says none.
+local function implied(stat: any, name: any): string?
+    if stat.kind == "assignStmt" then
+        local target = stat.targets[1]
+        local value = stat.exprs[1]
+        if not target or not value then
+            return nil
+        end
+        if target.kind == "bracketIndex" and names(target.obj, name) then
+            if appends(target.expr, name) then
+                return "{" .. typeName(value.inferredType) .. "}"
+            end
+            local key = target.expr and target.expr.inferredType
+            return "{[" .. typeName(key) .. "]: " .. typeName(value.inferredType) .. "}"
+        elseif target.kind == "dotIndex" and names(target.obj, name) then
+            return "{[string]: " .. typeName(value.inferredType) .. "}"
+        end
+    elseif stat.kind == "callStmt" then
+        local call = stat.expr
+        local callee = call and call.kind == "call" and call.obj
+        local args = call and call.args and call.args.exprs
+        if callee
+            and callee.kind == "dotIndex"
+            and callee.name ~= nil
+            and callee.name.text == "insert"
+            and callee.obj ~= nil
+            and callee.obj.kind == "name"
+            and callee.obj.token ~= nil
+            and callee.obj.token.text == "table"
+            and args ~= nil
+            and #args >= 2
+            and names(args[1], name)
+        then
+            return "{" .. typeName(args[#args].inferredType) .. "}"
+        end
+    end
+
+    return nil
+end
+
+--- The annotation the first use after `pending.stat` implies, or `{any}`.
+export function annotation(pending: Pending): string
+    local stats = pending.block and pending.block.stats or {}
+    local after = false
+    for _, stat in ipairs(stats) do
+        if after then
+            local found = implied(stat, pending.name)
+            if found then
+                return found
+            end
+        elseif stat == pending.stat then
+            after = true
+        end
+    end
+
+    return FALLBACK
+end
+
+--- The block a statement checked in `scope` belongs to.
+export function enclosingBlock(scope: any): any
+    local current = scope
+    while current and not current.block do
+        current = current.parent
+    end
+
+    return current and current.block or nil
+end

@@ -855,6 +855,30 @@ return use
         docs = "docs/learn/projects/build.md#editions",
     },
     {
+        code = "NUPP2154",
+        summary = "An empty `{}` in an edition 2 package has no type to take",
+        rule = "Edition 2 has no untyped table: a `{}` takes the type its destination expects, "
+        .. "and an empty one bound to a local with no annotation has none. Annotate the local; "
+        .. "the fix writes the annotation its first use implies.",
+        wrong = "local names = {}\nnames[#names + 1] = \"ada\"\nreturn names\n",
+        right = "local names: {string} = {}\nnames[#names + 1] = \"ada\"\nreturn names\n",
+        edition = 2,
+        related = {"NUPP2152"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
+        code = "NUPP2155",
+        summary = "A numeric constant does not fit the type it meets",
+        rule = "An edition 2 numeric literal is an exact constant that takes the type its "
+        .. "destination expects, or `i64` or `f64` when nothing expects one. A constant that type "
+        .. "cannot hold is an error at the literal, never a wrap or a rounding.",
+        wrong = "local wide = 9223372036854775808\nreturn wide\n",
+        right = "local wide: u64 = 9223372036854775808\nreturn wide\n",
+        edition = 2,
+        related = {"NUPP2152"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
         code = "NUPP2136",
         summary = "A sealed interface is implemented outside its owning module",
         rule = "A sealed interface carries hidden invariants that its public shape cannot "

@@ -388,6 +388,14 @@ export record Checker
     --- initializer implies.
     retiredNumbers: {any}
 
+    --- The edition 2 `local t = {}` bindings with no annotation, reported once the
+    --- uses that imply one have been typed.
+    untypedTables: {any}
+
+    --- The numeric literals and negated literals an edition 2 file wrote, held to
+    --- the type each meets once the file is typed.
+    editionConstants: {any}
+
     --- Dependency-sensitive type reductions cached only for this checker revision.
     reducerMemo: any
 

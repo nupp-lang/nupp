@@ -277,7 +277,7 @@ graph TD
     - In-process tests cover `a[0]`, `#a`, `ipairs`, `table.insert`,
       `table.remove` and `string.sub` under both editions, and an array
       built in edition 1 reads correctly from edition 2.
-  - [ ] `edition-literals` Type `{}` and constants by their destination (R2)
+  - [x] `edition-literals` Type `{}` and constants by their destination (R2)
     - An edition 2 `{}` takes its expected type, and an empty `{}` with no
       expected type reports a new diagnostic with a fix and an `explain`
       entry.

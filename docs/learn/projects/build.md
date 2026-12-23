@@ -94,6 +94,21 @@ sized types take short names, `i8` to `i64`, `u8` to `u64`, `f32` and `f64`,
 and the edition 1 names such as `int32`, `float64`, `integer` and `float` are
 refused with a fix that writes the short one (`NUPP2153`).
 
+A numeric literal is an exact constant that takes the type it meets, and `i64`
+or `f64` when nothing expects one, so `local count = 1` is an `i64` rather than
+a `number`. A constant the type cannot hold is an error at the literal
+(`NUPP2155`), judged on its digits over the whole `i64` and `u64` range:
+
+```text
+local mask: u32 = 4294967295
+local wide: u64 = 18446744073709551615
+```
+
+A `{}` takes the type its destination expects. An empty one bound to a local
+with no annotation has none, and is refused with a fix that writes the
+annotation its first use implies, such as `{string}` for a local appended
+strings (`NUPP2154`).
+
 ## Targets and outputs
 
 A target names its kind, where execution starts, and the inputs it needs:
