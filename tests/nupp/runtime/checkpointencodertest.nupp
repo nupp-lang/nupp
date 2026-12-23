@@ -1,0 +1,184 @@
+-- The native checkpoint walk (nupp.runtime.provider.checkpointencoder)
+-- writes the bytes the plain codec writes for the same checkpoint. Each case
+-- suspends a coroutine holding a graph and saves it both ways: by the walk
+-- alone, which refuses the codec's fallback, and by the codec.
+local coresnapshot = require("nupp.runtime.provider.coresnapshot")
+local storage = require("nupp.runtime.storage")
+-- The suspended closures reach the library through these upvalues rather
+-- than the suite's environment, which holds the runner's open files.
+local yield = coroutine.yield
+local M = {}
+
+local record Point
+    x: number
+    y: number
+    label: string
+end
+
+local record Segment
+    from: Point
+    to: Point
+    weight: any
+end
+
+-- Where two byte strings first differ, for the failure message.
+local function firstDifference(left: string, right: string): integer
+    for index = 1, math.max(#left, #right) do
+        if left:byte(index) ~= right:byte(index) then
+            return index
+        end
+    end
+
+    return 0
+end
+
+local function suspended(graph: any): thread
+    local thread = coroutine.create(function(): any
+        local held = graph
+        yield()
+
+        return held
+    end)
+    assert(coroutine.resume(thread))
+
+    return thread
+end
+
+-- Saves `thread` both ways and answers the walk's bytes, which must be the
+-- codec's.
+local function sameBytes(thread: thread): string
+    local native = coresnapshot.saveThread(thread, "only")
+    local reference = coresnapshot.saveThread(thread, "reference")
+    if native ~= reference then
+        error(
+            (
+                "the native walk wrote %d bytes, the codec %d; they differ at byte %d"
+            ):format(#native, #reference, firstDifference(native, reference))
+        )
+    end
+
+    return native
+end
+
+local function restored(bytes: string): any
+    local copy = coresnapshot.loadThread(bytes)
+    local ok, value = coroutine.resume(copy)
+    assert(ok, value)
+
+    return value
+end
+
+function M.scalarsStringsAndSharedTablesMatchTheCodec(): nil
+    local long = string.rep("long text ", 20)
+    local huge = string.rep("x", 5000)
+    local shared = {1, 2, 3}
+    local cyclic: {[string]: any} = {}
+    cyclic.self = cyclic
+    local graph = {
+        small = 7,
+        negative = -1,
+        edge = 140737488355327,
+        boxed = 140737488355328,
+        boxedNegative = -140737488355329,
+        widest = math.maxinteger,
+        narrowest = math.mininteger,
+        half = 1.5,
+        nan = 0 / 0,
+        negativeZero = -0.0,
+        infinity = math.huge,
+        negativeInfinity = -math.huge,
+        tiny = 4.9406564584124654e-324,
+        yes = true,
+        no = false,
+        empty = "",
+        long = long,
+        again = long .. "",
+        huge = huge,
+        hugeAgain = string.rep("x", 5000),
+        [long] = "a long key",
+        shared = shared,
+        alias = shared,
+        cyclic = cyclic,
+        holes = {1, nil, 3, [10] = 10, [-1] = -1, [0.5] = "half", [true] = "yes"},
+        list = {"a", "b", "c", "a"},
+        nested = {{{{"deep"}}}}
+    }
+    local bytes = sameBytes(suspended(graph))
+    local value = restored(bytes)
+    assert(value.alias == value.shared and value.cyclic.self == value.cyclic)
+    assert(value.boxed == 140737488355328 and value.widest == math.maxinteger and value.nan ~= value.nan)
+    assert(value.huge == huge and value[long] == "a long key" and value.holes[10] == 10)
+end
+
+function M.recordsSetsAndMetatablesMatchTheCodec(): nil
+    local origin = Point(x = 0.0, y = 0.0, label = "origin")
+    local points: {Point} = {}
+    for index = 1, 300 do
+        points[index] = Point(x = index * 0.5, y = -index * 1.0, label = "p" .. tostring(index))
+    end
+    local methods = {describe = "a plain metatable"}
+    local graph = {
+        origin = origin,
+        points = points,
+        segment = Segment(from = origin, to = points[1], weight = {1, 2}),
+        members = table.createset(1, 2, "three", origin),
+        decorated = setmetatable({value = 1}, methods),
+        alsoDecorated = setmetatable({value = 2}, methods)
+    }
+    local value = restored(sameBytes(suspended(graph)))
+    assert(value.segment.from == value.origin and value.points[300].label == "p300")
+    assert(getmetatable(value.decorated) == getmetatable(value.alsoDecorated))
+end
+
+function M.closuresCellsAndThreadsMatchTheCodec(): nil
+    local count: integer = 0
+
+    local function step(): integer
+        count = count + 1
+        return count
+    end
+
+    local function peek(): integer
+        return count
+    end
+
+    local worker = coroutine.create(function(): nil
+        while true do
+            step()
+            yield()
+        end
+    end)
+    assert(coroutine.resume(worker))
+    local graph = {step = step, peek = peek, worker = worker, workers = {worker, worker}}
+    local value = restored(sameBytes(suspended(graph)))
+    assert(value.peek() == 1 and value.step() == 2 and value.peek() == 2)
+    assert(value.workers[1] == value.worker)
+end
+
+function M.numericStorageAndPackedColumnsMatchTheCodec(): nil
+    local owner: any = storage.allocateBytes(6)
+    storage.copy(owner, "abcdef", 6)
+    local scores: any = storage.allocateArray(storage.scalar("int32"), 2)
+    scores[0], scores[1] = -1234, 2345
+    local xs: {number} = {}
+    local ids: {integer} = {}
+    for index = 1, 1000 do
+        xs[index] = index * 0.25
+        ids[index] = index * 1000000000000
+    end
+    local graph = {owner = owner, tail = owner + 2, scores = scores, xs = xs, ids = ids}
+    local value = restored(sameBytes(suspended(graph)))
+    assert(value.tail[0] == 99 and value.scores[1] == 2345 and value.xs[1000] == 250.0)
+    assert(value.ids[1000] == 1000000000000000)
+end
+
+function M.manyObjectsGrowTheWalkAndMatchTheCodec(): nil
+    local rows: {any} = {}
+    for index = 1, 20000 do
+        rows[index] = {id = index, name = "row" .. tostring(index), tags = {"t" .. tostring(index % 7)}}
+    end
+    local value = restored(sameBytes(suspended({rows = rows})))
+    assert(#value.rows == 20000 and value.rows[20000].name == "row20000")
+end
+
+return M

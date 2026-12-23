@@ -16,6 +16,7 @@ local filetransfers = require("nupp.runtime.filetransfers")
 local streams = require("nupp.runtime.luastreams")
 local channels = require("nupp.runtime.provider.corechannels")
 local workers = require("nupp.runtime.provider.coreworkers")
+local encoder = require("nupp.runtime.provider.checkpointencoder")
 local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
 
 local function tableMetatable(object: any): any
@@ -259,6 +260,28 @@ end
 
 local CHECKPOINT_RECORD_PREFIX = "declaration:"
 
+-- The native walk's check of a field of `tag` (checkpointencoder), or nil
+-- for one only the guest's check makes.
+local function nativeCheck(tag: string, target: any): any
+    if tag == "any" then
+        return encoder.CHECK_ANY
+    elseif target ~= nil then
+        -- The walk compares the field's own metatable, which getmetatable
+        -- answers only while the owner hides none behind __metatable.
+        return rawget(target, "__metatable") == nil and target or nil
+    end
+    local kind = primitive[tag]
+    if kind == "number" then
+        return encoder.CHECK_NUMBER
+    elseif kind == "string" then
+        return encoder.CHECK_STRING
+    elseif kind == "boolean" then
+        return encoder.CHECK_BOOLEAN
+    end
+
+    return nil
+end
+
 local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolean?): any
     local shapes = reflection.snapshotShapes()
     local byOwner, byName = recordPolicies(shapes, policies)
@@ -348,6 +371,24 @@ local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolea
     end
 
     return {
+        -- The field names and checks the native walk saves a record of
+        -- `owner` with, when its saving runs no policy.
+        recordFields = function(owner: any): ({string}?, {any}?)
+            if shapes[owner] == nil or byOwner[owner] ~= nil or rawget(owner, "__metatable") ~= nil then
+                return nil, nil
+            end
+            local schema = schemaFor(owner)
+            local specs: {any} = {}
+            for index, _ in ipairs(schema.fields) do
+                local spec = nativeCheck(schema.types[index], targets[owner][index])
+                if spec == nil then
+                    return nil, nil
+                end
+                specs[index] = spec
+            end
+
+            return schema.fields, specs
+        end,
         expectedOwner = function(name: string): any
             return namedRecord(shapes, name, nil) or ownerNamed(name)
         end,
@@ -609,6 +650,46 @@ local function bindCheckpointResource(kind: string, descriptor: string): any
     return nil
 end
 
+-- How a checkpoint is written (saveThread): by the native walk, falling back
+-- to the codec for a graph it cannot write; by it alone; or by the codec.
+local type CheckpointMode = "native" | "only" | "reference"
+
+local checkpointMode: CheckpointMode = "native"
+
+-- The checkpoint graph under `value`, written by the native walk where it
+-- can (checkpointencoder): the scheduler's bindings it saves by name, and
+-- the tables of channels, tasks and tracked resources it leaves to the hooks.
+local function encodeCheckpoint(value: any, graphOptions: codec.Options, record: any): string
+    local active = checkpointing
+    if checkpointMode == "reference" or active == nil then
+        return codec.encode(value, false, graphOptions)
+    end
+    local checked = active.checked
+    local reached = active.reached
+    local found = reached ~= nil and #reached or 0
+    local endpoints, states = channels.checkpointMaps()
+    local bytes = encoder.encode(value, graphOptions, {
+        bound = active.bindings,
+        boundKind = RUNTIME_BINDING,
+        asks = {tracked, endpoints, states},
+        askMetatables = {[workers.taskMetatable()] = true},
+        recordFields = record.recordFields
+    })
+    if bytes ~= nil then
+        return bytes
+    end
+    assert(checkpointMode ~= "only", "snapshot: the native walk cannot write this checkpoint")
+    -- The hooks run again for the codec, as for the first time.
+    active.checked = checked
+    if reached ~= nil then
+        for index = #reached, found + 1, -1 do
+            reached[index] = nil
+        end
+    end
+
+    return codec.encode(value, false, graphOptions)
+end
+
 local function saveGraph(
     value: any,
     policies: any,
@@ -620,8 +701,7 @@ local function saveGraph(
 ): string
     local record = copyTableField == nil and recordCodec(policies, carried ~= nil, checkpoint) or nil
     local byKind = registrations(resources)
-
-    return codec.encode(value, false, {
+    local graphOptions: codec.Options = {
         strict = true,
         checksum = options.checksum,
         recordSchema = record and record.recordSchema,
@@ -655,7 +735,12 @@ local function saveGraph(
 
             return kind, descriptor
         end
-    })
+    }
+    if checkpoint and record ~= nil then
+        return encodeCheckpoint(value, graphOptions, record)
+    end
+
+    return codec.encode(value, false, graphOptions)
 end
 
 export function save(value: any, policies: any, resources: any): string
@@ -786,12 +871,16 @@ export function prepare(
     return prepareGraph(bytes, shape, policies, resources, nil, executable ~= false)
 end
 
--- A portable continuation for the supervised checkpoint provider.
-export function saveThread(value: thread): string
+-- A portable continuation for the supervised checkpoint provider. `mode`
+-- is for tests that compare the native walk's bytes with the codec's:
+-- "only" refuses the codec's fallback, "reference" writes with it alone.
+export function saveThread(value: thread, mode: CheckpointMode?): string
     local status = coroutine.status(value) as string
     assert(status ~= "normal" and status ~= "running", "snapshot: capture a stopped chain driver")
     local bindings, objects = runtimeBindings()
     local previous = checkpointing
+    local previousMode = checkpointMode
+    checkpointMode = mode or "native"
     checkpointing = {
         root = value,
         bindings = bindings,
@@ -823,6 +912,7 @@ export function saveThread(value: thread): string
     end)
     workers.resumeAll()
     checkpointing = previous
+    checkpointMode = previousMode
     if not saved then
         error(bytes, 0)
     end

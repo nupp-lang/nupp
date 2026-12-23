@@ -592,6 +592,12 @@ export function anyLive(): boolean
     return false
 end
 
+--- The metatable of every task, whose tables a checkpoint captures one by
+--- one (`checkpointTask`).
+export function taskMetatable(): any
+    return Task
+end
+
 export function isTask(value: any): boolean
     return type(value) == "table" and getmetatable(value) == Task
 end
