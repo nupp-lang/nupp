@@ -67,6 +67,26 @@ that every possible computed name is present.
 Every source entry must match at least one compilable file inside the project.
 The normalized set participates in the target cache key.
 
+## Editions
+
+A package names the edition of the language its modules are written in with
+the manifest's `edition` key. A manifest without the key is edition 1, the
+language as it stands, and `edition = 2` opts the package into the next one.
+The manifest refuses any other value.
+
+```lua
+return {
+   include = { "src" },
+   edition = 2,
+}
+```
+
+The edition belongs to the package, not to a file: every module under the
+package's include roots is checked and lowered by it, and a module never
+chooses its own. A dependency, a declaration package and the standard library
+are each checked by their own edition, so a package moves to edition 2 without
+waiting for the code it calls.
+
 ## Targets and outputs
 
 A target names its kind, where execution starts, and the inputs it needs:

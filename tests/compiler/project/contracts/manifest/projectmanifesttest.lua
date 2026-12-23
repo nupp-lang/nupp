@@ -669,6 +669,32 @@ function M.fmtManifestKeyIsValidated()
     assert(nameErr and nameErr:find('fmt has no key "methodParen"; did you mean "methodParens"?', 1, true), nameErr)
 end
 
+-- A package names the edition its modules are written in, and one that names
+-- none is edition 1.
+function M.editionManifestKeyIsValidated()
+    local edition = require("nupp.compiler.edition")
+
+    local function load(extra)
+        local dir = tempProject({["nupp.lua"] = 'return {include = {"src"}' .. extra .. '}\n'})
+        local config, err = project.loadManifest(dir)
+        remove(dir)
+        return config, err
+    end
+
+    local absent = assert(load(""))
+    testAssert.eq(absent.edition, nil, "an absent key stays absent")
+    testAssert.eq(edition.of(absent), 1, "and means edition 1")
+    for _, value in ipairs({1, 2}) do
+        local config = assert(load(", edition = " .. value))
+        testAssert.eq(edition.of(config), value, "edition " .. value .. " is accepted")
+    end
+    for _, value in ipairs({"3", "0", '"2"', "2.5"}) do
+        local config, err = load(", edition = " .. value)
+        testAssert.eq(config, nil, "edition = " .. value .. " is refused")
+        assert(err and err:find("edition must be 1 or 2", 1, true), tostring(err))
+    end
+end
+
 -- A docs target is still a build target, so what any target takes belongs on
 -- one too. This project's declares the rocks `nupp doc` renders with.
 function M.aDocsTargetKeepsTheKeysEveryTargetTakes()

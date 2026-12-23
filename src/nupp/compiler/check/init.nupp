@@ -1061,6 +1061,11 @@ function checkMod.check(
     result.moduleName = opts and opts.moduleName
         or env and env.moduleNameForPath and env.moduleNameForPath(env, filename)
         or nil
+    -- The edition comes from the module's package, never from the module, so two
+    -- files of one package always mean the same thing by the same source.
+    result.edition = opts and opts.edition
+        or env and env.editionForPath and filename and env.editionForPath(env, filename)
+        or 1
     local declaredModuleName, declaredModuleNode = cst.declaredModule(result.root)
     result.declaredModuleName = declaredModuleName
     local registry = opts and opts.annotations or env and env.annotations or annotationMod.default()
@@ -1080,6 +1085,7 @@ function checkMod.check(
         filename = filename,
         env = env,
         opts = opts,
+        edition = result.edition,
         reducerMemo = {},
         comptimeDepth = 0,
         comptimeFunctionDepth = 0,
