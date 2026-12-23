@@ -1,0 +1,16 @@
+# Benchmark, default inner iterations (the suite's rebench.conf) and smallest
+# inner iterations its own test configuration runs (test.conf).
+DeltaBlue 12000 1
+Richards 100 1
+Json 100 1
+CD 250 10
+Havlak 1500 1
+Bounce 1500 1
+List 1500 1
+Mandelbrot 500 1
+NBody 250000 1
+Permute 1000 1
+Queens 1000 1
+Sieve 3000 1
+Storage 1000 1
+Towers 600 1
