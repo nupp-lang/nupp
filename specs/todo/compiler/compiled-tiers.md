@@ -90,10 +90,10 @@ graph TD
   - Door: one-way: `CODE_MAP` answers 0 when its page list cannot grow, and callers will rely on that answer.
   - A hot loop tiers up into graph-stage code behind `NUPP_CORE_JIT=1`, agrees with the interpreter, and nothing compiles without the variable.
   - `pe/codetemplate.nupp` and `pe/stitch.nupp` are deleted, with the template modules that only they used.
-- [ ] `guest-aot` Compile guest functions ahead of time (**PHASE**)
+- [x] `guest-aot` Compile guest functions ahead of time (**PHASE**)
   - Door: one-way: adds compiled code to the persisted bundle format, which a shipped loader must keep reading.
   - A bundle carries compiled code for its functions, the loader checks its key and maps it, and a cold load with the code absent or stale runs interpreted with the same results.
-  - The compiler bundle is compiled this way: self-build time and the backend's time per machine instruction both drop, and `nupp fixpoint` is byte-identical.
+  - The compiler bundle can be compiled this way, and `nupp fixpoint` is byte-identical. The owner waived the speed criterion on 2026-12-22: with 21 compiler functions compiled, paired cold self-builds took 288.9 to 293.9 s interpreted and 290.3 to 291.4 s compiled, and the backend took 69.5 to 69.8 µs and 69.9 to 70.5 µs per machine instruction. `jit-goals` measures the speed.
 - [ ] `pe-specialization` Speculate on calls, tier up loaded Nupp and fuse generators (**PHASE**)
   - [ ] `call-target-speculation` Speculate on call targets in typed code
     - A typed call site, interface site or method call whose profile shows one or a few targets compiles to guarded direct calls that the graph stage inlines, and a failed guard takes the dynamic call or exits to the interpreter.
