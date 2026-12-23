@@ -252,15 +252,15 @@ a call through a known type is a direct call.
 | `__drop` | Release by the owner | `(takes self)`, exactly once |
 
 An operator tries the left operand's method, then the right operand's, so
-`2 * v` uses `v`'s `__mul`. `nupp.protocol` publishes the methods as structural
-interfaces: `Eq`, `Hash`, `Ord`, `Add<R, O>` and its siblings, `Neg<O>`,
+`2 * v` uses `v`'s `__mul`. Each method is published as a structural
+interface at the root, beside `Array` and `Map`, since these are the language's
+own vocabulary: `Eq`, `Hash`, `Ord`, `Add<R, O>` and its siblings, `Neg<O>`,
 `Numeric`, `Bits`, `Concat<R, O>`, `Len`, `Index<K, V>`, `IndexMut<K, V>`,
 `Iterator<A, B>`, `Iterable<A, B>`, `ToString`, `FromLiteral<T>`,
-`FromMapLiteral<K, V>`, `Close` and `Drop`.
+`FromMapLiteral<K, V>`, `Close`, `Drop` and `Ordered`. A local declaration of
+the same name shadows a root one.
 
 ```nupp
-local protocol = require("nupp.protocol")
-
 local struct Vec2
     x: f32
     y: f32
@@ -270,7 +270,7 @@ local struct Vec2
     end
 end
 
-local function sum<T is protocol.Add<T, T>>(items: Span<T>, zero: T): T
+local function sum<T is Add<T, T>>(items: Span<T>, zero: T): T
     local total = zero
     for _, item in items do
         total = total + item
@@ -288,8 +288,11 @@ A record without `__eq` compares by identity and hashes by identity. A struct
 compares and hashes field by field unless it defines `__eq` and `__hash` or
 opts out. Numbers, booleans and strings satisfy `Eq`, `Hash` and `Ord` without
 methods; floats order by IEEE comparison and refuse NaN as a key. Hashing and
-iteration order never depend on addresses: `Map` and `Set` iterate in
-insertion order.
+iteration order never depend on addresses: every `Map` and `Set`
+implementation iterates in an order fixed by its keys, its hash seed and the
+operations applied to it, and the seed is state a snapshot captures. Which
+order that is belongs to the implementation. `Ordered` promises one, as
+[Collections](#collections) says.
 
 ### Collections
 
@@ -302,8 +305,20 @@ can use:
 | `Span<T>` | A borrowed view, readonly or writable: a pointer and a length |
 | `T[N]` | A fixed-size value stored inline, for struct fields, locals and C layouts |
 | `Columns<T>` | Structure-of-arrays storage of a struct type, one column per field |
-| `Map<K, V>` | Hashed by `K`'s `Hash`, insertion ordered |
-| `Set<T>` | Hashed by `T`'s `Hash`, insertion ordered |
+| `Map<K, V>` | An interface: lookup, insertion, removal and iteration by key |
+| `Set<T>` | An interface: membership, insertion, removal and iteration |
+| `HashMap<K, V>`, `HashSet<T>` | The default implementations, hashed by `Hash` and insertion ordered |
+| `SortedMap<K, V>`, `SortedSet<T>` | Ordered by the key's `Ord` |
+
+A keyed literal with no expected type, or with `Map<K, V>` or `Set<T>` as
+its expected type, builds a `HashMap` or `HashSet`, and code that names
+`Map<K, V>` as a type accepts any implementation. An implementation may
+leave its order unspecified, such as a compact hash table that iterates in
+bucket order. One that promises an order declares `Ordered` by giving its
+`order` constant, `Order.Insertion` or `Order.Sorted`. Interfaces are
+structural, so a marker with no members would be satisfied by every type; the
+constant makes the promise something a declaration states. Code that depends
+on the order says so in its bound, such as `M is Map<K, V> & Ordered`.
 
 Every array-like value coerces to `Span<T>`: an `Array<T>`, a `T[N]`, a
 `string` or `bytes` as `Span<u8>`, and a foreign pointer with a length.

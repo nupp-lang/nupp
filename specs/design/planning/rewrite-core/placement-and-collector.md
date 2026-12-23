@@ -234,8 +234,9 @@ could observe about a collection would make a replay diverge.
   are reclaimed without reentering the program.
 - A weak reference is cleared only at a deterministic point, a capture or a
   keyframe, or the state holding it is excluded from replayable state.
-- Hashing, ordering and iteration never depend on an address. Maps iterate in
-  insertion order.
+- Hashing, ordering and iteration never depend on an address. A map or set
+  iterates in an order fixed by its keys, its hash seed and its operations,
+  and the seed is captured state.
 - Collector statistics are diagnostics. A program that branches on them has no
   replay guarantee.
 
