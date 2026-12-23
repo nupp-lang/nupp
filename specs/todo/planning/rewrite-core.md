@@ -65,7 +65,7 @@ scripts that report each gate.
 | Gate | Measured on | Bar | Owning phase |
 | --- | --- | --- | --- |
 | Rebuild | The baseline measured in phase 0 | About 100 ms from a body edit to the first diagnostic and about 500 ms to a runnable dev binary; cold self-build and peak memory as ratios against the baseline | `core-rebuild-gate` |
-| Throughput checkpoint | Are We Fast Yet | Geometric mean at or below 1.0 of the dynamic-language reference. A checkpoint at the start of the optimizing tier | `core-throughput-gate` |
+| Throughput checkpoint | Are We Fast Yet | Geometric mean at or below 1.0 of HotSpot limited to its C1 tier. A checkpoint at the start of the optimizing tier | `core-throughput-gate` |
 | Stencil speedup | The generated interpreter on the same fixtures | At least 2x the interpreter, or tier 1 is dropped. The earlier stitching attempt recorded in partial-evaluation-compiler Decision 11 was no faster than the interpreter because untyped operands went through frame memory | `core-rebuild-gate` |
 | Throughput | Are We Fast Yet, at steady state | Geometric mean at or below 1.0 of the managed-runtime reference | `core-throughput-gate` |
 | Native throughput | Idiomatic Benchmarks Game programs | Geometric mean within about 1.2 of the native reference | `core-throughput-gate` |

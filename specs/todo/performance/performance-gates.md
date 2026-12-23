@@ -45,7 +45,7 @@ compiler emits one, is unavailable, and an unavailable gate is not a pass.
 
 | Gate | Fixtures | Bar |
 | --- | --- | --- |
-| `throughput-checkpoint` | Are We Fast Yet, with the dynamic-language reference | Geometric mean of Nupp's time over the reference's at or below 1.0 |
+| `throughput-checkpoint` | Are We Fast Yet, with HotSpot limited to its C1 baseline compiler | Geometric mean of Nupp's time over the reference's at or below 1.0 |
 | `throughput` | Are We Fast Yet, with the managed-runtime references | Geometric mean at or below 1.0 against the faster reference on each benchmark |
 | `native-throughput` | Benchmarks Game subset, with the native reference | Geometric mean at or below 1.2 |
 | `tail-latency` | Frame and server fixtures, with the native reference | p99 and p999 each at or below 1.1 times the reference's |
@@ -80,8 +80,8 @@ Linux and arm64 Linux:
 
 | Toolchain | Reference role | Pin |
 | --- | --- | --- |
-| LuaJIT | Dynamic language | The existing pin |
 | HotSpot | Managed runtime | The newest JDK LTS release (JDK 25 at the time of writing), run with C2 and default flags apart from a fixed heap size |
+| HotSpot C1 | Baseline compiler | The same JDK with `-XX:TieredStopAtLevel=1`, so only its C1 tier compiles: a fast compiler for statically typed bytecode, and the checkpoint before the optimizing tier |
 | GraalVM | Managed runtime | GraalVM Community for the same JDK, its JIT on the JVM |
 | Rust | Native | The newest stable `rustc`, built with `-O` (`--release`) and no target-specific flags |
 | Load generator | Harness | wrk2, an open-loop HTTP generator that records HdrHistogram output with coordinated-omission correction, built from source against the repository's pinned LuaJIT, OpenSSL and zlib |
@@ -91,12 +91,12 @@ Linux and arm64 Linux:
 [Are We Fast Yet](https://github.com/smarr/are-we-fast-yet) (Marr,
 Daloze and Mössenböck, "Cross-Language Compiler Benchmarking: Are We Fast
 Yet?", DLS 2016) defines fourteen benchmarks once and implements them in
-several languages under one set of rules, including Lua and Java. Its micro
+several languages under one set of rules, including Java. Its micro
 benchmarks are Bounce, List, Mandelbrot, NBody, Permute, Queens, Sieve,
 Storage and Towers, and its macro benchmarks CD, DeltaBlue, Havlak, Json and
 Richards.
 
-- The Lua and Java versions are vendored from a pinned commit under
+- The Java versions are vendored from a pinned commit under
   `bench/awfy/`, with the project's MIT license under `notices/`.
 - The Nupp versions are ports that follow the same rules and are written
   as idiomatic typed Nupp: records and structural interfaces where the
@@ -280,7 +280,7 @@ graph TD
     - The run refuses to start on a loaded machine, as [Machine control](#machine-control) says.
 - [x] `gates-fixtures` Build the fixtures (**PHASE**) (**PARALLEL**)
   - [x] `gates-awfy` Port Are We Fast Yet
-    - `bench/awfy/` holds the fourteen benchmarks in Nupp and Rust, and the Lua and Java versions vendored from a pinned commit with the MIT license under `notices/`.
+    - `bench/awfy/` holds the fourteen benchmarks in Nupp and Rust, and the Java versions vendored from a pinned commit with the MIT license under `notices/`.
     - Every version passes `verifyResult` at the default and the smallest input size, and a run stops when two versions disagree.
   - [x] `gates-benchmarks-game` Write the Benchmarks Game subset
     - `bench/benchmarks-game/` holds binary-trees, fannkuch-redux, fasta, k-nucleotide, mandelbrot, n-body, reverse-complement and spectral-norm in Nupp, Java and Rust, single-threaded, without explicit SIMD or `unsafe`.
@@ -297,7 +297,7 @@ graph TD
     - The `collector-fallbacks` gate counts fallbacks on hot paths from a recorded report in an in-process test, and reports unavailable when no compiler emits the report.
 - [ ] `gates-baselines` Record the baselines (**PHASE**)
   - [ ] `gates-baseline-runs` Run every gate on today's compiler
-    - `bench/gates/results/m5-pro.md` and `bench/gates/results/x86-64-linux.md` hold a report for every gate with today's fastest Nupp configuration, LuaJIT, HotSpot, GraalVM and Rust, and the host details [Machine control](#machine-control) lists.
+    - `bench/gates/results/m5-pro.md` and `bench/gates/results/x86-64-linux.md` hold a report for every gate with today's fastest Nupp configuration, HotSpot C1, HotSpot, GraalVM and Rust, and the host details [Machine control](#machine-control) lists.
   - [ ] `gates-bars-approval` Fix the gate bars against the baselines (**MANUAL**)
     - Door: one-way: every later phase of the rewrite lands or stops on these bars.
     - The owner fixes the rebuild budgets as numbers and confirms or changes each other bar in the [rewrite plan's gates](../planning/rewrite-core.md#gates), and the plan records the result.

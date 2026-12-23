@@ -2,7 +2,7 @@
 
 The fourteen benchmarks of [Are We Fast Yet](https://github.com/smarr/are-we-fast-yet)
 (Marr, Daloze and Mössenböck, "Cross-Language Compiler Benchmarking: Are We
-Fast Yet?", DLS 2016) in Nupp, Lua, Java and Rust, for the throughput gates
+Fast Yet?", DLS 2016) in Nupp, Java and Rust, for the throughput gates
 in the [performance gates spec](../../specs/todo/performance/performance-gates.md).
 The micro benchmarks are Bounce, List, Mandelbrot, NBody, Permute, Queens,
 Sieve, Storage and Towers; the macro benchmarks are CD, DeltaBlue, Havlak,
@@ -10,15 +10,14 @@ Json and Richards.
 
 | Directory | What it holds |
 | --- | --- |
-| `lua/` | The suite's Lua versions and harness, copied unchanged |
 | `java/` | The suite's Java versions and harness, copied unchanged |
 | `nupp/` | Ports to typed Nupp: records and structural interfaces for the classes, typed collections for the arrays, and the suite's `som` library as `awfy.som`; `nupp.lua` and `tests/` make `bench/awfy` their project |
 | `rust/` | Ports to safe Rust (`#![forbid(unsafe_code)]`), with no dependencies |
 | `notices/` | The suite's MIT license and authors |
 | `sizes` | Each benchmark's default, smallest and quick inner iterations |
 
-`awfy.pins` names the commit the Lua and Java files come from. To move it,
-copy `benchmarks/Lua/*.lua` and `benchmarks/Java/src/` from the new commit,
+`awfy.pins` names the commit the Java files come from. To move it, copy
+`benchmarks/Java/src/` from the new commit,
 then carry any change over into the Nupp and Rust ports.
 
 The ports follow the suite's rules: the same algorithms and data structures,
@@ -35,13 +34,13 @@ when an answer is wrong.
 
 ```sh
 (cd bench/awfy && ../../bin/nupp build) && bench/awfy/build/nupp/awfy Richards 10 100
-(cd bench/awfy/lua && "$(sh ../../../scripts/toolchain luajit)/bin/luajit" harness.lua Richards 10 100)
 (cd bench/awfy/rust && R=$(sh ../../gates/toolchain rust) && PATH=$R/bin:$PATH cargo run --release -- Richards 10 100)
 ```
 
 Java builds with `javac -d OUT $(find bench/awfy/java/src -name '*.java')`
 from `bench/gates/toolchain java` and runs as `java -cp OUT Harness Richards
-10 100`.
+10 100`. The throughput checkpoint runs the same classes with
+`-XX:TieredStopAtLevel=1`, HotSpot's C1 baseline compiler alone.
 
 `bench/gates/fixtures/awfy/run RESULT` builds every version, checks each
 answer at the smallest size, times them and writes the result
@@ -55,7 +54,5 @@ fixture's own check covers.
 
 ## Timing
 
-The Lua harness times with `os.clock`, processor time, since LuaJIT has no
-wall clock finer than a second; the others time wall-clock. The benchmarks
-are single-threaded, so the two agree apart from time spent waiting, which a
-quiet machine — the gate refuses a loaded one — does not have.
+Every harness times wall-clock. The benchmarks are single-threaded, and the
+gate refuses a loaded machine.
