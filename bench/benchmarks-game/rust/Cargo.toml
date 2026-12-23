@@ -1,0 +1,10 @@
+# The Rust versions of the Benchmarks Game subset: std only, single-threaded,
+# no `unsafe` and no explicit SIMD.
+[package]
+name = "bgame"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[profile.release]
+codegen-units = 1
