@@ -257,7 +257,8 @@ local function derived(names)
         info = ops.CALL_INFO.value,
         code = offset("nupp.runtime.core.frames", "FunctionInfo", "code"),
         count = offset("nupp.runtime.core.frames", "FunctionInfo", "instructionCount"),
-        id = offset("nupp.runtime.core.frames", "FunctionInfo", "id")
+        id = offset("nupp.runtime.core.frames", "FunctionInfo", "id"),
+        opcodes = {[opcode("CallK")] = true}
     }
     local graphs, effects = {}, {}
     runtime = function(requested)
@@ -397,6 +398,7 @@ local function program(fixture, chunk, opcodes, target)
             answerBytes = r.tiering.RECORD_ANSWER_BYTES.value
         },
         refused = r.tiering.REFUSED.value,
+        again = r.tiering.AGAIN.value,
         anchor = {opcode = jmp, offset = dispatch[jmp + 1]},
         symbols = symbols,
         heights = heights,

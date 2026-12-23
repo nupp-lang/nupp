@@ -70,6 +70,11 @@ const RECORD_HELD: int64 = 56
 --- The answer of a compiler that will not compile the loop.
 export const REFUSED: uint64 = 1ULL
 
+--- The answer of a compiler that could not compile the loop from what the
+--- interpreter held of it then, the functions its calls enter for one: the
+--- header counts its back edges again and asks again.
+export const AGAIN: uint64 = 2ULL
+
 -- The records: HEADERS of them, 2 to the HEADER_BITS, probed linearly up
 -- to PROBES from where the header's instruction number hashes to. Every
 -- header whose loop takes a back edge claims one, the compiler's own among
@@ -184,6 +189,10 @@ local function answered(services: voidptr, s: voidptr, record: uint64): uint64
     native.store64(r, RECORD_HELD, 0ULL)
     if codes == 0ULL then
         return DONE
+    end
+    if answer == AGAIN then
+        local _ = compiled.release(codes, number)
+        return 0ULL
     end
     if answer <= WAITING then
         local _ = compiled.release(codes, number)

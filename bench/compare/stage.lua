@@ -225,7 +225,8 @@ local function derived()
             info = ops.CALL_INFO.value,
             code = offset("nupp.runtime.core.frames", "FunctionInfo", "code"),
             count = offset("nupp.runtime.core.frames", "FunctionInfo", "instructionCount"),
-            id = offset("nupp.runtime.core.frames", "FunctionInfo", "id")
+            id = offset("nupp.runtime.core.frames", "FunctionInfo", "id"),
+            opcodes = {[opcode("CallK")] = true}
         }
     }
 
@@ -316,6 +317,7 @@ local function program(fixture)
             answerBytes = r.tiering.RECORD_ANSWER_BYTES.value
         },
         refused = r.tiering.REFUSED.value,
+        again = r.tiering.AGAIN.value,
         anchor = {opcode = jmp, offset = output.dispatch[jmp + 1]},
         symbols = symbols,
         heights = heights,
