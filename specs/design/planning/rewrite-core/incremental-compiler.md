@@ -188,7 +188,6 @@ compiler that falls back to maps of maps cannot meet the memory budget above.
 
 | Record | Change |
 | --- | --- |
-| Shared incremental compiler | Replaced. Its baseline measurements remain the controls. Sharing compiler state across CLI, LSP and hot reload stays a measured experiment: a daemon is built only if retained queries beat a cold process with a warm disk cache by its gates |
 | [Edge-keyed compile cache](../../../done/compiler/edge-keyed-compile-cache.md#design) | Built on. Its edge kinds, its rule that a miss recomputes and its plain-data records carry over, keyed per declaration instead of per module |
 | [Query graph](../../../../src/nupp/compiler/project/incremental.nupp) | Its interface cutoff becomes per-declaration cutoff, with facts keyed apart from signatures |
 

@@ -53,7 +53,7 @@ The same handlers serve every output:
 handler ADD.I64(pc: static Pc, frame: Frame)
     const a = frame.raw(pc.b)
     const b = frame.raw(pc.c)
-    const sum, overflow = int64.addChecked(a, b)
+    const sum, overflow = i64.addChecked(a, b)
     if overflow then
         runtime.panicOverflow(pc)
     end
@@ -147,6 +147,52 @@ need:
 - no handler calls the evaluator or another handler recursively;
 - a static loop ranges over a finite static set;
 - `assume` applies only to an operand with a profile site.
+
+### Source layout and extension
+
+The core grows by adding files, not by editing shared ones, and the
+structure that makes that possible costs nothing at run time.
+
+- **One declaration per instruction.** An instruction is declared once,
+  beside its handler: its name, operand formats and kinds, result kinds,
+  whether it may suspend or allocate, and its verifier rule. A family that
+  varies only by type, such as `ADD` over every integer and float width,
+  is one declaration over a static set of types.
+- **One file per family.** Declarations live in
+  `src/nupp/core/handlers/<family>.nupp`, one file for each family in
+  [Typed opcodes](typed-bytecode.md#typed-opcodes). A family that grows past
+  the repository's thousand-line limit splits into files along its
+  sub-families.
+- **Generated, never written by hand.** A generator in `src/` collects the
+  declarations at build time and writes the opcode numbering, decoder,
+  verifier table, `nupp bc` names, interpreter dispatch, specialized-opcode
+  table, stencil list and builder registry. Its output is closed: a dense
+  `switch` and constant tables, the code someone would write by hand, with
+  no registration or lookup by name at run time. The generator follows the
+  stage-zero rules like the rest of `src/`, and its output is not checked
+  in.
+- **Stable numbering.** A checked-in list fixes each opcode's number. A new
+  instruction appends to it, and the generator refuses to renumber an
+  existing one within an image format version, so adding an instruction
+  never invalidates images by accident.
+- **Every backend works on day one.** A backend that has no selection of
+  its own for an instruction lowers it as a call to the instruction's
+  handler, so a new instruction is correct everywhere as soon as it lands
+  and a backend selects it inline when a measurement asks for that.
+- **Backends are closed records.** A backend is one directory implementing
+  the `Backend` record: target description, registers and calling
+  conventions, selection rules per graph operation family, register
+  allocator, encoder and object writer. The build picks backends at build
+  time, so no call goes through a backend table per instruction. Adding a
+  target adds its directory and one entry in the backend list.
+- **Completeness is a test.** A test enumerates the declarations and fails
+  when an instruction lacks a verifier rule, a disassembly name or a
+  conformance case, or when a backend leaves a graph operation without a
+  selection or a handler call.
+
+Adding an instruction therefore changes its family file, the numbering
+list and its tests. Adding a handler variant changes its family file.
+Adding a backend adds a directory.
 
 ### Outputs
 
@@ -349,6 +395,11 @@ The rewrite deletes, as `core-interpreter`, `stencil-tier` and
   off cliffs that are hard to explain.
 - **A hand-written template JIT or a single-pass baseline compiler.** Each
   is a second implementation of every opcode.
+- **One handler file or a hand-written opcode table.** Every new
+  instruction would edit the same files, and the dispatch, verifier and
+  disassembler would drift from the handlers.
+- **Registering handlers or backends at run time.** It moves dispatch
+  behind a dynamic lookup the compiler cannot see through.
 - **One optimizing compiler with a fast mode.** It either caps the
   ceiling or slows rebuilds.
 - **Sea of nodes.** The graph stage is already a control-flow graph in SSA

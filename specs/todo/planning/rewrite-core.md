@@ -15,6 +15,12 @@ semantics through one edition flip.
 - Define every operation's meaning once, in handlers. The interpreter, the
   stencil tier, the optimizing tier, ahead-of-time builds and comptime are all
   derived from those handlers, and nothing restates their semantics by hand.
+- Keep the core easy to read and extend. An instruction, a handler variant
+  or a backend is added in its own files without editing a shared dispatch
+  file, and that structure costs nothing at run time, because the build
+  resolves everything it composes into closed tables and switches, as
+  [source layout and extension](../../design/planning/rewrite-core/handlers-and-staging.md#source-layout-and-extension)
+  says.
 - Carry what the checker proves into typed bytecode, so no tier rediscovers a
   type, a layout, a bound or an effect the checker already knew.
 - Meet the throughput and tail-latency bars in [Gates](#gates) by proving
@@ -94,7 +100,7 @@ is still needed.
 
 | Phase | Deleted |
 | --- | --- |
-| 1 | The old edition, once nothing in the repository uses it |
+| 1 | The old edition, the `edition` key and the migration tool, once nothing in the repository uses them |
 | 3 | `src/nupp/compiler/pe/interpret.nupp` and the comptime evaluator built on it, once comptime runs on the new interpreter |
 | 4 | The untyped bytecode and the `gueststep` handlers, once the compiler builds itself on the new core |
 | 5 | The core-form route (`pe/evaluate.nupp`'s per-construct rules, `pe/policy.nupp`) and generated C, once the optimizing tier matches the old route's speed |
@@ -308,7 +314,7 @@ graph TD
   - Every gate in [Gates](#gates) reports a result for today's compiler, with each reference implementation beside it on both machines.
 - [ ] `core-edition` Move the repository to the new edition (**PHASE**)
   - Depends on spec: `editions-and-migration`
-  - Every package in the repository declares the new edition, the old edition is deleted, and the stage-zero pin names a seed that understands the new one.
+  - Every package in the repository is in the new edition, the old edition, the `edition` key and the migration tool are deleted, and the stage-zero pin names a seed that understands the new one.
 - [ ] `core-tests` Reset the test suite (**PHASE**)
   - Depends on spec: `test-suite-reset`
   - The conformance suite runs in-process in Nupp, every suite holds its time budget, and no Lua test remains that tests retired semantics.
@@ -316,6 +322,7 @@ graph TD
   - [ ] `core-interpreter-spec` Write the core interpreter spec
     - Writes spec: `specs/todo/compiler/core-interpreter.md`
     - The spec has `## Requirements`, `## Design` and `## Tasks`, builds the typed bytecode, the handlers and the interpreter derived from them, encodes placement in the bytecode, and moves comptime onto the interpreter.
+    - It lays the handlers out as [source layout and extension](../../design/planning/rewrite-core/handlers-and-staging.md#source-layout-and-extension) says, and one of its tasks adds an instruction whose diff touches only its family file, the numbering list and its tests.
     - Its last phase deletes `src/nupp/compiler/pe/interpret.nupp` and the comptime evaluator built on it.
   - [ ] `incremental-core-spec` Write the incremental core spec
     - Writes spec: `specs/todo/compiler/incremental-core.md`
@@ -344,6 +351,7 @@ graph TD
   - [ ] `owned-backend-arm64-spec` Write the arm64 owned backend spec
     - Writes spec: `specs/todo/compiler/owned-backend-arm64.md`
     - The spec has `## Requirements`, `## Design` and `## Tasks`, and holds arm64 output to `clang -O2` on the same graph as the x86-64 backend's spec does.
+    - The backend implements the `Backend` record in its own directory, and the x86-64 backend is moved onto the same record.
   - [ ] `core-runtime-tasks-moved` Take over the native runtime's core tasks
     - Each core task the triage removed from `nupp-native-runtime` (values, records, numbers, image, collector, tiers, `hot-reload`, `benchmark-suite`, `target-parity`) and `rewrite-nupp-runtime` is a task of optimizing-tier or collector-and-barrier, or is recorded in this spec as not needed with the reason.
     - Paused waits on rewrite-core in nupp-text-patterns' `text-regex-specialized`, parallel-game-storage, vectorization and x64-register-allocation name optimizing-tier instead.

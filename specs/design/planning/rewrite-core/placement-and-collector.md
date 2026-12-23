@@ -135,7 +135,7 @@ Objects with no references inside are allocated in chunks the collector never
 scans: `Array`, `Map` and `Set` of scalars or plain-data structs, strings, which
 are immutable UTF-8 with no references, and plain-data structs on their own.
 They are collected when unreachable and counted in the heap's bytes. A
-collection type's layout decides its tracing, so `Array<float32>` costs nothing to
+collection type's layout decides its tracing, so `Array<f32>` costs nothing to
 trace and `Array<Entity>` traces its references and nothing else.
 
 ### Dirty tracking
@@ -279,16 +279,13 @@ the collector side of this record and is held to these budgets.
 
 | Record | Section | Change |
 | --- | --- | --- |
-| Core collector | Design | Replaced. Non-moving generations, deterministic roots, isolated worker heaps, non-moving typed storage, the allocation failure path and the rejection of a copying nursery carry over. The Lua 5.4 framing, card bits only on large old tables, frozen tables, weak modes and finalizer ordering are replaced by the sections above. Its open tasks move to collector-and-barrier |
-| Allocation elimination | Architecture decision 3, stages A1 to A6 | Replaced. Static placement is decided before bytecode and serves every tier. The graph keeps only speculative partial escape. Decision 7 becomes `@nogc` and the fallback report. A4b carries over. A7 is answered: the collector stays non-moving and no nursery is built |
-| Allocation elimination | Recovery and partial escape contracts | Moved to [handlers and staging](handlers-and-staging.md) |
-| [Runtime contracts](../../runtime/nupp-native-runtime/nupp-runtime-contracts.md#4-collector) | 4.4 | Amended by [Safepoints](#safepoints) |
+| [Runtime contracts](../../runtime/nupp-native-runtime/nupp-runtime-contracts.md#4-collector) | 4.4 | Changed by [Safepoints](#safepoints) |
 | Runtime contracts | 4.8a | Realized by the collector card table |
-| Runtime contracts | 4.9 | Amended: no generational nursery moves objects, so ordinary objects never move either |
-| Runtime contracts | 4.10 | Amended: pacing counts collected-heap bytes only, and slices are host-scheduled |
+| Runtime contracts | 4.9 | Changed: no generational nursery moves objects, so ordinary objects never move either |
+| Runtime contracts | 4.10 | Changed: pacing counts collected-heap bytes only, and slices are host-scheduled |
 | Runtime contracts | 4.12 | Kept for runtime-internal weak tables. Public weak references follow [Weak references](#weak-references) |
 | Runtime contracts | 4.1, 4.2, 4.14, 4.15 | Kept |
-| [Snapshots, rewind and Tecs](../../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#incremental-representation) | Incremental representation, dirty tracking item 1 | Amended: the "changed since last capture" mark is the snapshot card table, set by every store including scalar stores |
+| [Snapshots, rewind and Tecs](../../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#incremental-representation) | Incremental representation, dirty tracking item 1 | Changed: the "changed since last capture" mark is the snapshot card table, set by every store including scalar stores |
 | Snapshots, rewind and Tecs | Identity, dirty tracking items 2 and 3, keyframes off the game thread | Kept |
 
 ### Rejected alternatives

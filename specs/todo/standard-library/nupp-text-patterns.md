@@ -153,7 +153,7 @@ branch documents.
 
 `.`, `\w`, `\d`, `\s`, `\b` and case folding work on scalars by default, and
 `(?-u)` switches a pattern to bytes. A `regex` search over `bytes` or a
-`Span<uint8>` uses byte semantics for classes that are not marked Unicode,
+`Span<u8>` uses byte semantics for classes that are not marked Unicode,
 which is where binary data goes once it leaves `string`.
 
 ### Retiring Lua patterns
@@ -261,7 +261,7 @@ graph TD
   - [ ] `text-pattern-translation` Translate patterns in the migration tool (R6)
     - The migration tool rewrites a pattern built from the items [Retiring Lua patterns](#retiring-lua-patterns) names into a `regex` that matches the same spans on a shared case list, and flags one that uses `%b` or `%f`.
   - [ ] `text-regex-bytes` Search `bytes` with `regex` (R4)
-    - `find`, `each`, `test`, `replace` and `split` accept `bytes` and `Span<uint8>`, and a byte-semantics class matches a byte that is not valid UTF-8.
+    - `find`, `each`, `test`, `replace` and `split` accept `bytes` and `Span<u8>`, and a byte-semantics class matches a byte that is not valid UTF-8.
 - [ ] `text-lua-patterns-removed` Delete the Lua pattern matcher (**PHASE**)
   - Depends on spec: `editions-and-migration`
   - `src/nupp/runtime/core/corepattern.nupp` and the pattern forms of `string.find`, `string.match`, `string.gmatch` and `string.gsub` are gone, and the library inventory lists them as retired.

@@ -27,7 +27,7 @@ return Manifest(
 - R2. The new edition means what the
   [language core](../../design/planning/rewrite-core/language-core.md)
   contract says: 0-based indexing and positions, typed `{}` literals, no
-  `number`, untyped constants with `int64` and `float64` defaults, and validated
+  `number`, untyped constants with `i64` and `f64` defaults, and validated
   UTF-8 strings beside `bytes`.
 - R3. The current compiler implements both editions, so the pinned seed
   can build a compiler that builds a tree in either one.
@@ -38,8 +38,10 @@ return Manifest(
   every suite and `nupp fixpoint --runtime core` passing on its head.
 - R6. `nupp.nupp`, a literal checked against a manifest record type,
   replaces the executable `nupp.lua`.
-- R7. The old edition and the generated `nupp.lua` are deleted once nothing
-  in the repository reads them.
+- R7. The old edition, the generated `nupp.lua`, the `edition` key and the
+  migration tool are deleted once nothing in the repository reads them. A
+  later breaking change that needs the seed to build both languages adds a
+  temporary edition again and deletes it the same way.
 
 ## Design
 
@@ -53,8 +55,10 @@ migration is the package: the tool runs over one, and a dependency keeps
 its own edition until its owner moves it.
 
 The old edition is edition 1 and the new one is edition 2. A manifest
-without the key is edition 1 until the old edition is deleted, then the key
-becomes required.
+without the key is edition 1 until the old edition is deleted, and edition
+2 after. Once the pinned seed reads a manifest without the key as edition
+2, the key, the checker's edition switch and the migration tool are
+deleted, and the compiler has one language again.
 
 ### Index base in lowering
 
@@ -104,15 +108,18 @@ annotation the use implies.
 `src/nupp/compiler/types/init.nupp`, which also maps `integer`, `float32`
 and `float64` onto it. Edition 2 refuses `number` and offers the integer
 or float type the language core contract names, chosen from the binding's
-uses.
+uses. The sized types take short names in edition 2: `int8` to `int64`
+become `i8` to `i64`, `uint8` to `uint64` become `u8` to `u64`, and
+`float32` and `float64` become `f32` and `f64`, which already name the
+`math.i32` family of modules.
 
 A numeric literal is an untyped constant. It and any expression made only
 of constants stay exact until they meet a type, take the expected type
-when there is one, and default to `int64` for an integer and `float64` for a
+when there is one, and default to `i64` for an integer and `f64` for a
 float otherwise. A constant out of range for its type is an error.
 `src/nupp/compiler/types/consteval.nupp` holds exact integers only to
 2^53 (`MAX_EXACT`), and `src/nupp/compiler/types/fixedwidth.nupp` owns the
-literal membership test. Untyped constants need the full `int64` and `uint64`
+literal membership test. Untyped constants need the full `i64` and `u64`
 range, so the exact domain grows.
 
 ### Strings
@@ -145,6 +152,8 @@ rewrites it to edition 2 from the checked types:
   shifts by one, when the tool can follow it from the call to its use.
 - `number` becomes the type its uses imply, and an untyped `{}` gets the
   annotation its use implies.
+- `int32`, `uint8`, `float64` and the other sized type names become `i32`,
+  `u8`, `f64` and the rest.
 - A string that holds binary data becomes `bytes` when every use is a
   byte operation.
 
@@ -217,10 +226,11 @@ graph TD
     edition_text_ready["edition-text-ready Wait for edition 2 text matching"]
     edition_flip_repo["edition-flip-repo Migrate every package in one pull request (R5)"]
   end
-  subgraph phase_edition_retire["edition-retire Delete the old edition and the generated manifests"]
+  subgraph phase_edition_retire["edition-retire Delete the old edition and the edition mechanism"]
     edition_old_removed["edition-old-removed Delete edition 1 (R7)"]
     edition_manifest_seed["edition-manifest-seed Publish a seed that reads nupp.nupp"]
     edition_lua_manifest_removed["edition-lua-manifest-removed Delete the generated nupp.lua files"]
+    edition_mechanism_removed["edition-mechanism-removed Delete the edition key and the migration tool (R7)"]
   end
   edition_metatables_landed --> edition_manifest_key
   edition_manifest_key --> edition_indexing
@@ -238,6 +248,7 @@ graph TD
   edition_flip_repo --> edition_old_removed
   edition_old_removed --> edition_manifest_seed
   edition_manifest_seed --> edition_lua_manifest_removed
+  edition_lua_manifest_removed --> edition_mechanism_removed
 ```
 <!-- /task-graph -->
 
@@ -270,12 +281,15 @@ graph TD
     - An edition 2 `{}` takes its expected type, and an empty `{}` with no
       expected type reports a new diagnostic with a fix and an `explain`
       entry.
-    - Numeric literals are untyped constants with `int64` and `float64` defaults,
-      exact over the full `int64` and `uint64` range, and an out-of-range
+    - Numeric literals are untyped constants with `i64` and `f64` defaults,
+      exact over the full `i64` and `u64` range, and an out-of-range
       constant is an error at the literal.
   - [ ] `edition-no-number` Refuse `number` in edition 2 (R2)
     - `number` in an edition 2 module reports a diagnostic whose fix names
       the integer or float type the binding's uses imply.
+    - An edition 2 module spells sized types `i8` to `i64`, `u8` to `u64`,
+      `f32` and `f64`, and the long names report a diagnostic whose fix
+      writes the short one.
     - Edition 1 checking is unchanged, which the existing suites show.
   - [ ] `edition-utf8` Validate strings in edition 2 (R2)
     - A string made from bytes, a file read or a C value is validated where
@@ -326,17 +340,23 @@ graph TD
     - Every suite and `nupp fixpoint --runtime core` pass on its head.
     - `bench/edition-migration/dry-run.md` records the flagged sites fixed
       by hand and the defects the suites found after the tool ran.
-- [ ] `edition-retire` Delete the old edition and the generated manifests (**PHASE**)
+- [ ] `edition-retire` Delete the old edition and the edition mechanism (**PHASE**)
   - [ ] `edition-old-removed` Delete edition 1 (R7)
     - Door: one-way: edition 1 programs stop compiling.
     - The compiler refuses `edition = 1` with a diagnostic that names
-      `nupp migrate`, the `edition` key becomes required, and the edition 1
-      lowering, bindings and checker rules are gone.
+      `nupp migrate`, reads a manifest without the key as edition 2, and
+      the edition 1 lowering, bindings and checker rules are gone.
   - [ ] `edition-manifest-seed` Publish a seed that reads `nupp.nupp` (**MANUAL**)
     - Door: one-way: a published release that later pins fetch.
-    - The release reads `nupp.nupp` and runs on every host in
-      `STAGE0_CORE_HOSTS`.
+    - The release reads `nupp.nupp`, reads a manifest without `edition` as
+      edition 2, and runs on every host in `STAGE0_CORE_HOSTS`.
   - [ ] `edition-lua-manifest-removed` Delete the generated `nupp.lua` files
     - The pin names the release from `edition-manifest-seed`, no `nupp.lua`
       remains in the repository, and the generation check is gone.
     - `nupp fixpoint --runtime core` passes from that pin.
+  - [ ] `edition-mechanism-removed` Delete the edition key and the migration tool (R7)
+    - Door: one-way: `nupp migrate` and the `edition` key stop being accepted.
+    - No manifest has an `edition` key, the manifest record type has no
+      such field, and the checker and lowerings have no edition switch.
+    - `nupp migrate`, the migration tool and their suites are gone, and
+      `nupp fixpoint --runtime core` passes from the pin.

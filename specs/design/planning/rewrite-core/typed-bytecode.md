@@ -35,8 +35,8 @@ so a typed program still pays tag checks wherever an operation reaches a
 value register.
 
 This format replaces it, along with sections 1 and 3 of the runtime
-contracts. Section 10's image framing is amended by
-[Image format](#image-format).
+contracts, and [Image format](#image-format) changes section 10's image
+framing.
 
 ### Instruction words
 
@@ -102,6 +102,12 @@ alone. Representative families:
 | Suspension | `YIELD`, `AWAIT`, permitted only in a function flagged as suspending |
 | Failure | `PANIC`, which unwinds to the task or worker boundary |
 | Dynamic edge | `ANYGET`, `ANYCALL`, `ANYCAST`, used only where code holds an `any` |
+
+Each family is declared in its own file beside its handlers, and the opcode
+numbering, decoder and verifier table are generated from those
+declarations, as
+[source layout and extension](handlers-and-staging.md#source-layout-and-extension)
+says.
 
 Protocol operators such as `__add` on a record are not opcodes. The checker
 resolves them, and the lowering emits `CALL` to the method.

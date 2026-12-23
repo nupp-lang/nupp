@@ -28,12 +28,11 @@ Related: [typed bytecode](typed-bytecode.md#design),
 
 ### Scope
 
-This contract replaces the language rules of the
-[language contract](../../../todo/language/nupp-language-contract.md#requirements),
-whose requirement to keep tables, dynamic values and protected calls no
-longer holds, and the tables and objects design.
-It folds in [byte types](../../runtime/nupp-native-runtime/byte-types.md#design)
-and replaces the struct reference rules with value semantics. It absorbs the method protocol of the
+This contract sets the language rules the
+[language contract](../../../todo/language/nupp-language-contract.md#requirements)
+follows. It folds in
+[byte types](../../runtime/nupp-native-runtime/byte-types.md#design), gives
+structs value semantics, and absorbs the method protocol of the
 `retire-metatables` spec on the `retire-metatables` branch.
 
 Nupp defines these semantics on its own terms. A difference from Lua is
@@ -46,39 +45,39 @@ arithmetic:
 
 | Type | Values |
 | --- | --- |
-| `int8`, `int16`, `int32`, `int64` | Two's complement signed integers |
-| `uint8`, `uint16`, `uint32`, `uint64` | Unsigned integers |
-| `float32`, `float64` | IEEE 754 binary floats |
+| `i8`, `i16`, `i32`, `i64` | Two's complement signed integers |
+| `u8`, `u16`, `u32`, `u64` | Unsigned integers |
+| `f32`, `f64` | IEEE 754 binary floats |
 | `boolean` | `true` and `false`, never a number |
 
-`number` and `integer` are retired. No width is storage-only: `int8` and
-`uint16` are ordinary locals, parameters and results, and arithmetic on them
+`number` and `integer` are retired. No width is storage-only: `i8` and
+`u16` are ordinary locals, parameters and results, and arithmetic on them
 stays in their width. No integer is boxed.
 
 ```nupp
-local count: int32 = 3
-local scale: float32 = 0.5
-local total = count * 4          -- int32
-local half = float32(count) * scale
+local count: i32 = 3
+local scale: f32 = 0.5
+local total = count * 4          -- i32
+local half = f32(count) * scale
 ```
 
 #### Untyped constants
 
 A numeric literal, and an expression built only from literals and named
 constants, is an untyped constant. It is exact, takes the type its context
-expects, and defaults to `int64` for an integer constant and `float64` for one
+expects, and defaults to `i64` for an integer constant and `f64` for one
 with a fraction or exponent when the context expects none. A constant that does
 not fit the type it meets is a compile error, not a wrap:
 
 ```nupp
-local small: uint8 = 255
+local small: u8 = 255
 const MASK = 1 << 40             -- exact until used
-local wide = MASK                -- int64
-local ratio = 1 / 3.0            -- float64
+local wide = MASK                -- i64
+local ratio = 1 / 3.0            -- f64
 ```
 
 ```nupp:refused
-local tooBig: uint8 = 256        -- the constant does not fit uint8
+local tooBig: u8 = 256        -- the constant does not fit u8
 ```
 
 The `LL` and `ULL` suffixes are retired: the expected type, or an explicit
@@ -116,7 +115,7 @@ byte offsets and every library function that takes or returns a position.
 `#value` is a length and never a last index.
 
 ```nupp
-local scores: Array<int32> = {10, 20, 30}
+local scores: Array<i32> = {10, 20, 30}
 assert(scores[0] == 10)
 assert(scores[#scores - 1] == 30)
 
@@ -153,7 +152,7 @@ for offset, point in name:codes() do
 end
 ```
 
-`bytes` holds arbitrary binary data, and `Span<uint8>` views either one.
+`bytes` holds arbitrary binary data, and `Span<u8>` views either one.
 Binary data never travels as a `string`. Validation is a vector routine on
 every target that has one.
 
@@ -191,10 +190,10 @@ never gains a method by satisfying an interface.
 
 ```nupp
 local record Vec
-    x: float64
-    y: float64
+    x: f64
+    y: f64
 
-    function length(self): float64
+    function length(self): f64
         return math.sqrt(self.x * self.x + self.y * self.y)
     end
 end
@@ -234,21 +233,21 @@ a call through a known type is a direct call.
 | Method | Used by | Signature and rules |
 | --- | --- | --- |
 | `__eq` | `==`, `~=` | `(self, other: self): boolean`. `~=` is its negation |
-| `__hash` | Keys of `Map` and `Set` | `(self): uint64`. Defined together with `__eq` |
-| `__cmp` | `<`, `<=`, `>`, `>=`, sorting | `(self, other: self): int32`, negative, zero or positive. Requires `__eq` |
+| `__hash` | Keys of `Map` and `Set` | `(self): u64`. Defined together with `__eq` |
+| `__cmp` | `<`, `<=`, `>`, `>=`, sorting | `(self, other: self): i32`, negative, zero or positive. Requires `__eq` |
 | `__add`, `__sub`, `__mul`, `__div`, `__idiv`, `__mod`, `__pow` | Arithmetic | `(self, other: R): O` |
 | `__unm` | Unary `-` | `(self): O` |
 | `__band`, `__bor`, `__bxor`, `__shl`, `__shr` | Bitwise | `(self, other: R): O` |
 | `__bnot` | Unary `~` | `(self): O` |
 | `__concat` | `..` | `(self, other: R): O` |
-| `__len` | `#` | `(self): int64` |
+| `__len` | `#` | `(self): i64` |
 | `__index` | `x[k]` | `(self, key: K): V`. Real indexing, not a fallback lookup |
 | `__newindex` | `x[k] = v` | `(self, key: K, value: V)` |
 | `__call` | `x(...)` | Any signature |
 | `__iter` | `for a, b in x` | `(self): I`, where `I` has `__next` |
 | `__next` | Each step of a loop | `(self): (A?, B?)`. The loop ends when the first result is `nil` |
 | `__tostring` | `tostring`, `print`, formatting | `(self): string` |
-| `__literal` | `{...}` where the type is expected | Static `(count: int64): self`, then `__push` for positional entries and `__newindex` for keyed ones |
+| `__literal` | `{...}` where the type is expected | Static `(count: i64): self`, then `__push` for positional entries and `__newindex` for keyed ones |
 | `__close` | End of the owning scope | `(takes self)`. The value is affine with `__close` as its cleanup |
 | `__drop` | Release by the owner | `(takes self)`, exactly once |
 
@@ -263,8 +262,8 @@ interfaces: `Eq`, `Hash`, `Ord`, `Add<R, O>` and its siblings, `Neg<O>`,
 local protocol = require("nupp.protocol")
 
 local struct Vec2
-    x: float32
-    y: float32
+    x: f32
+    y: f32
 
     function __add(self, other: Vec2): Vec2
         return Vec2(x = self.x + other.x, y = self.y + other.y)
@@ -307,7 +306,7 @@ can use:
 | `Set<T>` | Hashed by `T`'s `Hash`, insertion ordered |
 
 Every array-like value coerces to `Span<T>`: an `Array<T>`, a `T[N]`, a
-`string` or `bytes` as `Span<uint8>`, and a foreign pointer with a length.
+`string` or `bytes` as `Span<u8>`, and a foreign pointer with a length.
 Library code that only reads or writes elements takes a `Span<T>`. A
 `Columns<T>` cannot give out element addresses, so it shares the indexing and
 iteration interfaces but not `Span<T>`.
@@ -328,7 +327,7 @@ empty `{}` with no expected type is a compile error. There is no untyped table.
 
 ```nupp
 local names: Set<string> = {"ada", "grace"}
-local ages: Map<string, uint8> = {["ada"] = 36}
+local ages: Map<string, u8> = {["ada"] = 36}
 local origin: Vec2 = {x = 0, y = 0}
 ```
 
