@@ -1,0 +1,187 @@
+#!/bin/sh
+# Runs Are We Fast Yet (bench/awfy/) in Nupp, LuaJIT, HotSpot, GraalVM and
+# Rust and writes the `awfy` result the throughput gates read.
+#
+#   bench/gates/fixtures/awfy/run RESULT
+#
+# Every version first runs each benchmark once at its smallest size, and the
+# run stops at the first version whose answer fails its benchmark's
+# verifyResult. Then each process runs one benchmark for a number of
+# iterations, which still checks every answer, and the result lists each
+# process's iteration times in microseconds. Processes interleave the
+# implementations, so a drift in the machine reaches all of them alike.
+#
+#   AWFY_PROCESSES        processes per benchmark and implementation (3)
+#   AWFY_ITERATIONS       iterations per process (20); AWFY_ITERATIONS_NAME
+#                         sets one benchmark's, as AWFY_ITERATIONS_Havlak
+#   AWFY_SIZE             default, smallest or quick: the sizes column timed
+#   AWFY_BENCHMARKS       the benchmarks to run, by default all fourteen
+#   AWFY_IMPLEMENTATIONS  nupp luajit hotspot graalvm rust, or a subset
+#   AWFY_HEAP             the JVMs' fixed heap (2g)
+#   AWFY_NUPP             a Nupp harness to run in place of the one built here
+#   AWFY_QUICK=1          a smoke run: one process of four iterations at the
+#                         quick size, the fewest the gates classify
+set -eu
+[ "$#" -eq 1 ] || { printf 'usage: bench/gates/fixtures/awfy/run RESULT\n' >&2; exit 2; }
+ROOT=$(CDPATH='' cd -- "$(dirname "$0")/../../../.." && pwd)
+AWFY="$ROOT/bench/awfy"
+BUILD="$AWFY/build"
+mkdir -p "$(dirname "$1")"
+result="$(CDPATH='' cd -- "$(dirname "$1")" && pwd)/$(basename "$1")"
+
+die() {
+    printf 'awfy: %s\n' "$*" >&2
+    exit 1
+}
+note() { printf 'awfy: %s\n' "$*" >&2; }
+
+if [ "${AWFY_QUICK:-}" = 1 ]; then
+    processes=${AWFY_PROCESSES:-1} iterations=${AWFY_ITERATIONS:-4} size=${AWFY_SIZE:-quick}
+else
+    processes=${AWFY_PROCESSES:-3} iterations=${AWFY_ITERATIONS:-20} size=${AWFY_SIZE:-default}
+fi
+case "$size" in
+    default) column=2 ;;
+    smallest) column=3 ;;
+    quick) column=4 ;;
+    *) die "AWFY_SIZE is default, smallest or quick, not $size" ;;
+esac
+implementations=${AWFY_IMPLEMENTATIONS:-nupp luajit hotspot graalvm rust}
+benchmarks=${AWFY_BENCHMARKS:-$(awk '!/^#/ && NF { print $1 }' "$AWFY/sizes")}
+heap=${AWFY_HEAP:-2g}
+
+# The inner iterations benchmark $1 runs at in sizes column $2.
+size_of() {
+    found=$(awk -v name="$1" -v column="$2" '$1 == name { print $column }' "$AWFY/sizes")
+    [ -n "$found" ] || die "bench/awfy/sizes has no benchmark $1"
+    printf '%s' "$found"
+}
+
+# Whether anything under the paths after $1 is newer than the file $1.
+stale() {
+    target=$1
+    shift
+    [ ! -e "$target" ] || [ -n "$(find "$@" -newer "$target" | head -n 1)" ]
+}
+
+build_nupp() {
+    if [ -n "${AWFY_NUPP:-}" ]; then
+        nupp_harness=$AWFY_NUPP
+        return
+    fi
+    nupp_harness="$AWFY/nupp/build/awfy"
+    if stale "$nupp_harness" "$AWFY/nupp/src" "$AWFY/nupp/nupp.lua"; then
+        note "building the Nupp harness"
+        (cd "$AWFY/nupp" && "$ROOT/bin/nupp" build >&2) || die "the Nupp harness does not build"
+    fi
+}
+
+build_luajit() {
+    luajit="$(sh "$ROOT/scripts/toolchain" luajit)/bin/luajit"
+}
+
+build_hotspot() {
+    java_home=$(sh "$ROOT/bench/gates/toolchain" java)
+    classes="$BUILD/java"
+    if stale "$classes/Harness.class" "$AWFY/java/src"; then
+        note "compiling the Java benchmarks"
+        rm -rf "$classes"
+        mkdir -p "$classes"
+        find "$AWFY/java/src" -name '*.java' > "$BUILD/java-sources"
+        "$java_home/bin/javac" -nowarn -d "$classes" "@$BUILD/java-sources" >&2 ||
+            die "the Java benchmarks do not compile"
+    fi
+}
+
+build_graalvm() {
+    graalvm_home=$(sh "$ROOT/bench/gates/toolchain" graalvm)
+    [ -n "${classes:-}" ] || build_hotspot
+}
+
+build_rust() {
+    rust=$(sh "$ROOT/bench/gates/toolchain" rust)
+    note "building the Rust benchmarks"
+    (cd "$AWFY/rust" && PATH="$rust/bin:$PATH" CARGO_TARGET_DIR="$BUILD/rust" \
+        "$rust/bin/cargo" build --release --quiet >&2) || die "the Rust benchmarks do not build"
+    rust_harness="$BUILD/rust/release/awfy"
+}
+
+# Runs implementation $1's harness on benchmark $2 for $3 iterations of
+# inner size $4, printing its output.
+harness() {
+    case "$1" in
+        nupp) "$nupp_harness" "$2" "$3" "$4" ;;
+        luajit) (cd "$AWFY/lua" && "$luajit" harness.lua "$2" "$3" "$4") ;;
+        hotspot) "$java_home/bin/java" "-Xms$heap" "-Xmx$heap" -cp "$classes" Harness "$2" "$3" "$4" ;;
+        graalvm) "$graalvm_home/bin/java" "-Xms$heap" "-Xmx$heap" -cp "$classes" Harness "$2" "$3" "$4" ;;
+        rust) "$rust_harness" "$2" "$3" "$4" ;;
+    esac
+}
+
+# Runs the harness and stops the whole run when it fails, which is how a
+# wrong answer surfaces; prints the iteration times, one per line.
+measure() {
+    log="$BUILD/last-run.log"
+    if ! harness "$@" > "$log" 2>&1; then
+        tail -n 20 "$log" >&2
+        die "$1 failed $2 at inner size $4; stopping, since the versions disagree"
+    fi
+    times=$(sed -n 's/^.*: iterations=1 runtime: \([0-9.]*\)us$/\1/p' "$log")
+    [ "$(printf '%s\n' "$times" | grep -c .)" -eq "$3" ] ||
+        die "$1 printed no time for each of $2's $3 iterations"
+    printf '%s\n' "$times"
+}
+
+mkdir -p "$BUILD"
+for implementation in $implementations; do
+    case "$implementation" in
+        nupp | luajit | hotspot | graalvm | rust) "build_$implementation" ;;
+        *) die "no implementation named $implementation" ;;
+    esac
+done
+
+note "verifying every version at the smallest size"
+for benchmark in $benchmarks; do
+    smallest=$(size_of "$benchmark" 3)
+    for implementation in $implementations; do
+        measure "$implementation" "$benchmark" 1 "$smallest" > /dev/null
+    done
+done
+
+series="$BUILD/series"
+rm -rf "$series"
+mkdir -p "$series"
+process=1
+while [ "$process" -le "$processes" ]; do
+    for benchmark in $benchmarks; do
+        inner=$(size_of "$benchmark" "$column")
+        count=$(eval "printf '%s' \"\${AWFY_ITERATIONS_$benchmark:-$iterations}\"")
+        for implementation in $implementations; do
+            note "process $process/$processes: $implementation $benchmark x$count at $inner"
+            # Not a pipeline, whose subshell would keep a failure from
+            # stopping the run.
+            measure "$implementation" "$benchmark" "$count" "$inner" > "$BUILD/times"
+            paste -sd, "$BUILD/times" >> "$series/$benchmark.$implementation"
+        done
+    done
+    process=$((process + 1))
+done
+
+{
+    printf '{"size": "%s", "benchmarks": [' "$size"
+    separator=
+    for benchmark in $benchmarks; do
+        printf '%s\n{"name": "%s", "inner": %s, "runs": {' "$separator" "$benchmark" "$(size_of "$benchmark" "$column")"
+        inner_separator=
+        for implementation in $implementations; do
+            printf '%s"%s": [' "$inner_separator" "$implementation"
+            awk 'NR > 1 { printf ", " } { printf "[%s]", $0 }' "$series/$benchmark.$implementation"
+            printf ']'
+            inner_separator=', '
+        done
+        printf '}}'
+        separator=,
+    done
+    printf '\n]}\n'
+} > "$result"
+note "wrote $result"
