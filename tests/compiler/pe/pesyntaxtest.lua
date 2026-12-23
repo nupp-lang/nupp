@@ -244,7 +244,7 @@ function M.functionsCallAsRecorded()
         pluckedPath = "0 0 1 3 0",
         pragmas = "0 0 0 0 0",
         reassigned = "0 0 1 0 0",
-        runs = "0 0 1 1 0",
+        runs = "0 2 1 1 0",
         safeCalled = "0 0 1 0 0",
         safeClosed = "0 0 1 1 0",
         safeComputed = "0 0 1 1 0",
