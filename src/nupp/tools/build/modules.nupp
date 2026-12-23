@@ -22,7 +22,6 @@ const {type Value} = require("nupp.compiler.project.store")
 
 local envMod = require("nupp.compiler.project.env")
 local requires = require("nupp.tools.build.requires")
-local hash = require("nupp.compiler.hash")
 local incremental = require("nupp.compiler.project.incremental")
 local diagnosticMod = require("nupp.compiler.diagnostics")
 local lexer = require("nupp.compiler.syntax.lexer")
