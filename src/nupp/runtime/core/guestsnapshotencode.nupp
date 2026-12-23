@@ -298,9 +298,12 @@ end
 -- Room for `count` more bytes; answers the address they go at.
 local function room(e: voidptr, count: uint64): uint64
     local body = bodyOf(e)
-    local base = scratch.reserveBytes(body, count)
+    local length = native.load64(body, native.fieldOffset<scratch.Run>("length"))
+    if length + count <= native.load64(body, native.fieldOffset<scratch.Run>("capacity")) then
+        return native.load64(body, native.fieldOffset<scratch.Run>("base")) + length
+    end
 
-    return base + scratch.runLength(body)
+    return scratch.reserveBytes(body, count) + length
 end
 
 local function wrote(e: voidptr, count: uint64): nil
@@ -482,9 +485,18 @@ end
 
 -- Writes the pairs of `t` in traversal order (`next`'s): the array part in
 -- order, then the hash part in insertion order. Answers how many words.
-local function putPairs(e: voidptr, t: uint64, length: uint64, fields: uint64): uint64
+local function putPairs(e: voidptr, t: uint64, length: uint64, fields: uint64, present: uint64): uint64
     local count: uint64 = 0ULL
     local body = tableBody(t)
+    -- A record whose `present` fields with values are all its hash part holds,
+    -- and that has no array part, has no other pairs.
+    if fields ~= 0ULL
+        and tables.packedkind(t) == 0ULL
+        and native.load64(body, native.fieldOffset<heap.TableBody>("arrayLen")) == 0ULL
+        and native.load64(body, native.fieldOffset<heap.TableBody>("hashLen")) == present
+    then
+        return 0ULL
+    end
     if tables.packedkind(t) ~= 0ULL then
         local packed = tables.length(t)
         -- The keys up to `length` are the array part's.
@@ -580,7 +592,7 @@ local function putArray(e: voidptr, t: uint64): uint64
     return length
 end
 
-local function writeTableParts(e: voidptr, kind: uint64, t: uint64, meta: uint64, fields: uint64): nil
+local function writeTableParts(e: voidptr, kind: uint64, t: uint64, meta: uint64, fields: uint64, present: uint64): nil
     local lengthAt = placeholder(e)
     local length: uint64 = 0ULL
     if kind ~= KIND_SET then
@@ -588,7 +600,7 @@ local function writeTableParts(e: voidptr, kind: uint64, t: uint64, meta: uint64
     end
     patch(e, lengthAt, length)
     local pairsAt = placeholder(e)
-    local count = putPairs(e, t, length, fields)
+    local count = putPairs(e, t, length, fields, present)
     patch(e, pairsAt, count)
     if length > ITEMS or count > ITEMS then
         fail(e)
@@ -606,7 +618,7 @@ local function writeTable(e: voidptr, kind: uint64, t: uint64, meta: uint64): ni
         needLegacy(e)
     end
     putByte(e, kind)
-    writeTableParts(e, kind, t, meta, 0ULL)
+    writeTableParts(e, kind, t, meta, 0ULL, 0ULL)
 end
 
 -- Whether a record field holding `value` passes the check `spec`.
@@ -632,16 +644,25 @@ end
 -- run holds.
 local function writeRecord(e: voidptr, t: uint64, shape: uint64, count: uint64): nil
     needLegacy(e)
-    putByte(e, KIND_RECORD)
-    putWord(e, shape)
-    putWord(e, count)
+    local start = room(e, 9ULL + count * REF_BYTES)
+    local header = native.pointer(start)
+    native.store8(header, 0, KIND_RECORD)
+    native.store32(header, 1, native.index(shape & 0xffffffffULL))
+    native.store32(header, 5, native.index(count & 0xffffffffULL))
+    local at = start + 9ULL
     local slots = slotsOf(e)
+    local present: uint64 = 0ULL
     local index: uint64 = 0ULL
     while index < count do
-        local _ = putRef(e, scratch.wordAt(slots, index))
+        local value = scratch.wordAt(slots, index)
+        if value ~= values.NIL then
+            present = present + 1ULL
+        end
+        at = at + refAt(e, at, value)
         index = index + 1ULL
     end
-    writeTableParts(e, KIND_RECORD, t, values.NIL, count)
+    wrote(e, at - start)
+    writeTableParts(e, KIND_RECORD, t, values.NIL, count, present)
 end
 
 -- How many fields records of `shape` have, with their names and then their
