@@ -17,9 +17,12 @@ local tasks = coroutine
 --- The most bytes one read asks for.
 local READ_BYTES: integer = 16384
 
---- How many connections are served at once: one task accepts and serves each,
---- so this bounds the open connections the load generator may hold.
-local ACCEPTORS: integer = 256
+--- How many connections are served at once. One task accepts and serves each,
+--- so this is the 64 keep-alive connections the load generator holds: one
+--- parked task per open connection, as a task spawned per connection would
+--- be. The scheduler's cost grows with the tasks it holds parked, so a pool
+--- larger than the load would charge the server for connections nobody opens.
+local ACCEPTORS: integer = 64
 
 local counts: {[string]: integer} = {}
 local size: integer = 0
