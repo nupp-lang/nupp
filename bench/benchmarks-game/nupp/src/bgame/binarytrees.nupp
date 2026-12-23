@@ -1,0 +1,54 @@
+--[[
+binary-trees: allocate and walk perfect binary trees of many depths, keeping
+one long-lived tree alive throughout.
+]]
+module bgame.binarytrees
+
+local MIN_DEPTH: integer = 4
+
+local record Node
+    left: Node?
+
+    right: Node?
+end
+
+local function bottomUp(depth: integer): Node
+    if depth == 0 then
+        return Node()
+    end
+
+    return Node(left = bottomUp(depth - 1), right = bottomUp(depth - 1))
+end
+
+local function check(node: Node): integer
+    local left = node.left
+    local right = node.right
+    if left == nil or right == nil then
+        return 1
+    end
+
+    return 1 + check(left) + check(right)
+end
+
+--- The program's output for depth `n`.
+export function run(n: integer, input: string): string
+    local maxDepth: integer = math.max(MIN_DEPTH + 2, n)
+    local out: {string} = {}
+    local stretch = maxDepth + 1
+    out[#out + 1] = string.format("stretch tree of depth %d\t check: %d\n", stretch, check(bottomUp(stretch)))
+
+    local longLived = bottomUp(maxDepth)
+    local depth = MIN_DEPTH
+    while depth <= maxDepth do
+        local iterations: integer = 1 << (maxDepth - depth + MIN_DEPTH)
+        local total: integer = 0
+        for _ = 1, iterations do
+            total = total + check(bottomUp(depth))
+        end
+        out[#out + 1] = string.format("%d\t trees of depth %d\t check: %d\n", iterations, depth, total)
+        depth = depth + 2
+    end
+    out[#out + 1] = string.format("long lived tree of depth %d\t check: %d\n", maxDepth, check(longLived))
+
+    return table.concat(out)
+end

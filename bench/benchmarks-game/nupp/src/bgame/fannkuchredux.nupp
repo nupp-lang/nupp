@@ -1,0 +1,66 @@
+--[[
+fannkuch-redux: flip prefixes of every permutation of `n` items, reporting the
+most flips any permutation takes and a checksum over them all.
+]]
+module bgame.fannkuchredux
+
+--- The program's output for `n` items.
+export function run(n: integer, input: string): string
+    local perm: {integer} = {}
+    local perm1: {integer} = {}
+    local count: {integer} = {}
+    for i = 1, n do
+        perm[i] = 0
+        perm1[i] = i - 1
+        count[i] = 0
+    end
+
+    local maxFlips: integer = 0
+    local checksum: integer = 0
+    local permutation: integer = 0
+    local r = n
+    while true do
+        while r ~= 1 do
+            count[r] = r
+            r = r - 1
+        end
+
+        for i = 1, n do
+            perm[i] = perm1[i]
+        end
+        local flips: integer = 0
+        local k = perm[1]
+        while k ~= 0 do
+            local low: integer = 1
+            local high: integer = k + 1
+            while low < high do
+                local held = perm[low]
+                perm[low] = perm[high]
+                perm[high] = held
+                low = low + 1
+                high = high - 1
+            end
+            flips = flips + 1
+            k = perm[1]
+        end
+        maxFlips = math.max(maxFlips, flips)
+        checksum = permutation % 2 == 0 and checksum + flips or checksum - flips
+
+        while true do
+            if r == n then
+                return string.format("%d\nPfannkuchen(%d) = %d\n", checksum, n, maxFlips)
+            end
+            local first = perm1[1]
+            for i = 1, r do
+                perm1[i] = perm1[i + 1]
+            end
+            perm1[r + 1] = first
+            count[r + 1] = count[r + 1] - 1
+            if count[r + 1] > 0 then
+                break
+            end
+            r = r + 1
+        end
+        permutation = permutation + 1
+    end
+end

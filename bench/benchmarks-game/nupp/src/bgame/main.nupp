@@ -1,0 +1,58 @@
+--[[
+Runs one program of the subset several times in one process.
+
+    bgame NAME N ITERATIONS OUTPUT [INPUT]
+
+Reads INPUT once, before the first iteration, writes the first iteration's
+output to OUTPUT, and prints each iteration's wall time in seconds, one line
+each. An iteration whose output differs in length from the first stops the run.
+]]
+local programs = require("bgame.programs")
+
+const args = io.cli.args
+
+local function fail(message: string): never
+    io.stderr:write("bgame: ", message, "\n")
+    os.exit(2)
+    error(message)
+end
+
+local name = args[1]
+local size = math.tointeger(tonumber(args[2] or ""))
+local iterations = math.tointeger(tonumber(args[3] or ""))
+local outputPath = args[4]
+if name == nil or size == nil or iterations == nil or outputPath == nil then
+    fail("usage: bgame NAME N ITERATIONS OUTPUT [INPUT]")
+end
+local program = programs.find(name) or fail("no program named " .. name)
+
+local input = ""
+local inputPath = args[5]
+if inputPath ~= nil then
+    local file = io.open(inputPath, "rb")
+    if file == nil then
+        fail("cannot read " .. inputPath)
+    end
+    input = file:read("*a")
+    file:close()
+end
+
+local length: integer = 0
+for iteration = 1, iterations do
+    local started = os.monotonic()
+    local output = program(size, input)
+    local elapsed = os.monotonic() - started
+    if iteration == 1 then
+        local file = io.open(outputPath, "wb")
+        if file == nil then
+            fail("cannot write " .. outputPath)
+        end
+        file:write(output)
+        file:close()
+        length = #output
+    elseif #output ~= length then
+        fail(string.format("iteration %d wrote %d bytes, not %d", iteration, #output, length))
+    end
+    io.stdout:write(string.format("%.9f\n", elapsed / 1000.0))
+    io.stdout:flush()
+end
