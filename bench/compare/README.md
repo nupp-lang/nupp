@@ -1,6 +1,6 @@
 # Nupp comparison
 
-The same six workloads in five forms, to see where Nupp stands:
+The same eight workloads in five forms, to see where Nupp stands:
 
 | column | what runs |
 | --- | --- |
@@ -18,7 +18,9 @@ an AOT build of the workload, and is labeled so. Add an AOT column when
 `guest-aot` lands.
 
 The workloads are `sumsq`, `lcg`, `branchy` and `floats` (integer and float
-loops), `fib` (calls) and `sieve` (a table). Each checksum must agree in every
+loops), `fib` (recursion), `sieve` (a table), `calls` (a loop calling a named
+function) and `closures` (a loop calling a closure that writes what it
+captured). Each checksum must agree in every
 column, or the run stops. `ops` is what one ns is per: loop turns, calls of
 `fib`, or sieve slots.
 
@@ -53,7 +55,7 @@ are made by hand on a quiet host.
 
 ## Paired runs
 
-`workloads.bench.nupp` is the same six workloads as `debug.bench` cases, for
+`workloads.bench.nupp` is the same eight workloads as `debug.bench` cases, for
 the paired protocol: it tells whether a change to the compiler or runtime moved
 them, with two Nupp executables on one source.
 
@@ -70,6 +72,8 @@ Each case asserts its answer, so a copy that drifts from the others fails.
 
 - `stage.lua` repeats the staging of `tests/compiler/pe/petieruptest.lua`
   rather than sharing it. Share it when that test moves it into a helper.
-- The tier-up compiler handles a few opcodes. Loops that use others, calls
-  and tables stay interpreted, so the jit column equals the interpreted one
-  for them. That is a measurement, not a harness fault.
+- The tier-up compiler handles a few opcodes. A loop continues through its
+  calls into the functions they enter and makes library calls; loops that
+  use other opcodes, tables among them, stay interpreted, and `fib` has no
+  loop to tier up, so the jit column equals the interpreted one for them.
+  That is a measurement, not a harness fault.

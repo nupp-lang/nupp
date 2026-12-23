@@ -72,6 +72,40 @@ local function sieve(n)
     return count
 end
 
+local function mix(x, i)
+    return (x + i) % 65521
+end
+
+local function calls(n)
+    local s = 1
+    for i = 1, n do
+        s = mix(s, i)
+    end
+
+    return s
+end
+
+local function accumulator(step)
+    local total = 0
+
+    return function(x)
+        local scaled = x * step
+        total = (total + scaled) % 1000003
+
+        return total
+    end
+end
+
+local function closures(n)
+    local add = accumulator(3)
+    local s = 0
+    for i = 1, n do
+        s = add(i)
+    end
+
+    return s
+end
+
 local WORKLOADS = {
     {"sumsq", sumsq, 3000000, 3000000},
     {"lcg", lcg, 3000000, 3000000},
@@ -79,6 +113,8 @@ local WORKLOADS = {
     {"floats", floats, 3000000, 3000000},
     {"fib", fibonacci, 30, 2692537},
     {"sieve", sieve, 2000000, 2000000},
+    {"calls", calls, 3000000, 3000000},
+    {"closures", closures, 3000000, 3000000},
 }
 
 local reps = tonumber(os.getenv("BENCH_REPS")) or 5
