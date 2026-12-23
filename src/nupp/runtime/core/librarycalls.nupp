@@ -419,6 +419,42 @@ export function libraryname(id: uint64): uint64
         return 164ULL
     elseif id == 257ULL then
         return 165ULL
+    elseif id == 259ULL then
+        return 166ULL
+    elseif id == 260ULL then
+        return 167ULL
+    elseif id == 261ULL then
+        return 168ULL
+    elseif id == 262ULL then
+        return 169ULL
+    elseif id == 263ULL then
+        return 170ULL
+    elseif id == 264ULL then
+        return 171ULL
+    elseif id == 265ULL then
+        return 171ULL
+    elseif id == 266ULL then
+        return 172ULL
+    elseif id == 267ULL then
+        return 172ULL
+    elseif id == 268ULL then
+        return 173ULL
+    elseif id == 269ULL then
+        return 173ULL
+    elseif id == 270ULL then
+        return 174ULL
+    elseif id == 271ULL then
+        return 175ULL
+    elseif id == 272ULL then
+        return 176ULL
+    elseif id == 273ULL then
+        return 177ULL
+    elseif id == 274ULL then
+        return 178ULL
+    elseif id == 275ULL then
+        return 132ULL
+    elseif id == 276ULL then
+        return 179ULL
     end
 
     return 0ULL

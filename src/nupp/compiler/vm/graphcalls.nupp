@@ -895,6 +895,21 @@ local coreLibrary: {[string]: boolean} = {
     ["string.find"] = true,
     ["string.match"] = true,
     ["string.gsub"] = true,
+    ["string.index"] = true,
+    ["string.rindex"] = true,
+    ["string.has"] = true,
+    ["string.startswith"] = true,
+    ["string.endswith"] = true,
+    ["string.cutprefix"] = true,
+    ["string.cutsuffix"] = true,
+    ["string.replace"] = true,
+    ["string.split"] = true,
+    ["string.fields"] = true,
+    ["string.trim"] = true,
+    ["string.trimstart"] = true,
+    ["string.trimend"] = true,
+    ["string.count"] = true,
+    ["string.fromcodes"] = true,
     ["coroutine.create"] = true,
     ["coroutine.resume"] = true,
     ["coroutine.yield"] = true,
@@ -949,6 +964,21 @@ local libraryValues: {[string]: boolean} = {
     ["string.rep"] = true,
     ["string.format"] = true,
     ["string.gsub"] = true,
+    ["string.index"] = true,
+    ["string.rindex"] = true,
+    ["string.has"] = true,
+    ["string.startswith"] = true,
+    ["string.endswith"] = true,
+    ["string.cutprefix"] = true,
+    ["string.cutsuffix"] = true,
+    ["string.replace"] = true,
+    ["string.split"] = true,
+    ["string.fields"] = true,
+    ["string.trim"] = true,
+    ["string.trimstart"] = true,
+    ["string.trimend"] = true,
+    ["string.count"] = true,
+    ["string.fromcodes"] = true,
     ["table.concat"] = true,
     ["table.insert"] = true,
     ["table.move"] = true,
@@ -1172,9 +1202,9 @@ for _, subject in ipairs(corelibrary.subjects()) do
     for _, operation in ipairs(subject.calls) do
         if operation.scalar and operation.call then
             coreLibrary[operation.call] = true
-            local family = operation.scalar:match("^([^.]+)%.")
-            if family then
-                scalarNamespaces[family] = true
+            local parts = operation.scalar:split(".", 2)
+            if #parts == 2 then
+                scalarNamespaces[parts[1]] = true
             end
         end
     end
@@ -1529,6 +1559,21 @@ const aliasable: {
     ["string.reverse"] = true,
     ["string.sub"] = true,
     ["string.upper"] = true,
+    ["string.index"] = true,
+    ["string.rindex"] = true,
+    ["string.has"] = true,
+    ["string.startswith"] = true,
+    ["string.endswith"] = true,
+    ["string.cutprefix"] = true,
+    ["string.cutsuffix"] = true,
+    ["string.replace"] = true,
+    ["string.split"] = true,
+    ["string.fields"] = true,
+    ["string.trim"] = true,
+    ["string.trimstart"] = true,
+    ["string.trimend"] = true,
+    ["string.count"] = true,
+    ["string.fromcodes"] = true,
     ["math.abs"] = true,
     ["math.ceil"] = true,
     ["math.floor"] = true,
@@ -1690,6 +1735,9 @@ local packedlibrary: {
     ["string.match"] = true,
     ["string.byte"] = true,
     ["string.gsub"] = true,
+    ["string.cutprefix"] = true,
+    ["string.cutsuffix"] = true,
+    ["string.replace"] = true,
     ["table.unpack"] = true,
     ["table.clear"] = true,
     next = true,

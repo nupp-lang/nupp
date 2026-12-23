@@ -1,0 +1,786 @@
+module nupp.runtime.core.guestsearch
+
+-- The literal string helpers on the core: plain-text search (index, rindex,
+-- has, count), the prefix and suffix tests and cuts, replace, split,
+-- fields, the trims and fromcodes. Offsets are 1-based byte offsets and
+-- read as string.sub's do, a negative one counting from the end.
+--
+-- A search scans for the needle's first byte a word at a time, then checks
+-- its last byte and compares the rest a word at a time. White space is
+-- Unicode's White_Space, read byte by byte with an ASCII fast path. Strings
+-- are not yet held to UTF-8, so a byte that starts no valid sequence is a
+-- unit of its own wherever scalars are read.
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const strings = require("nupp.runtime.core.corestrings")
+const tables = require("nupp.runtime.core.coretables")
+const guestscope = require("nupp.runtime.core.guestscope")
+const texts = require("nupp.runtime.core.guesttexts")
+const librarytexts = require("nupp.runtime.core.librarytexts")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const gueststrings = require("nupp.runtime.core.gueststrings")
+const stringlibrary = require("nupp.runtime.core.stringlibrary")
+
+-- A word's bytes, the word with 1 in each byte and with each byte's high bit.
+const WORD: uint64 = 8ULL
+const ONES: uint64 = 0x0101010101010101ULL
+const HIGHS: uint64 = 0x8080808080808080ULL
+-- How far the top byte of a word is from its bottom.
+const TOP_SHIFT: uint64 = 56ULL
+-- What a search answers when the needle does not occur: no string's address.
+const MISSING: uint64 = 0xffffffffffffffffULL
+-- What `limit` is when a call gives none.
+const UNLIMITED: int64 = 0x7fffffffffffffff
+
+-- The bytes of the white space: ASCII's, then the leads and continuations of
+-- the rest of Unicode's White_Space (U+0085, U+00A0, U+1680, U+2000 to
+-- U+200A, U+2028, U+2029, U+202F, U+205F and U+3000).
+const SPACE: uint64 = 0x20ULL
+const TAB: uint64 = 0x09ULL
+const CARRIAGE_RETURN: uint64 = 0x0dULL
+const LEAD_C2: uint64 = 0xc2ULL
+const LEAD_E1: uint64 = 0xe1ULL
+const LEAD_E2: uint64 = 0xe2ULL
+const LEAD_E3: uint64 = 0xe3ULL
+const NEXT_LINE: uint64 = 0x85ULL
+const NO_BREAK: uint64 = 0xa0ULL
+const OGHAM_SECOND: uint64 = 0x9aULL
+const CONTINUATION_80: uint64 = 0x80ULL
+const CONTINUATION_81: uint64 = 0x81ULL
+const EN_QUAD_LAST: uint64 = 0x8aULL
+const LINE_SEPARATOR: uint64 = 0xa8ULL
+const PARAGRAPH_SEPARATOR: uint64 = 0xa9ULL
+const NARROW_NO_BREAK: uint64 = 0xafULL
+const MATHEMATICAL_SPACE: uint64 = 0x9fULL
+
+-- UTF-8: the first byte of a two-, three- and four-byte sequence, the end of
+-- the leads, continuation bytes, and the bounds that refuse overlong forms,
+-- surrogates and scalars past U+10FFFF.
+const ASCII_END: uint64 = 0x80ULL
+const TWO_LEAD: uint64 = 0xc2ULL
+const THREE_LEAD: uint64 = 0xe0ULL
+const FOUR_LEAD: uint64 = 0xf0ULL
+const LEAD_END: uint64 = 0xf5ULL
+const SURROGATE_LEAD: uint64 = 0xedULL
+const LAST_LEAD: uint64 = 0xf4ULL
+const CONTINUATION_LOW: uint64 = 0x80ULL
+const CONTINUATION_HIGH: uint64 = 0xbfULL
+const THREE_LOW: uint64 = 0xa0ULL
+const SURROGATE_HIGH: uint64 = 0x9fULL
+const FOUR_LOW: uint64 = 0x90ULL
+const FOUR_HIGH: uint64 = 0x8fULL
+const CONTINUATION_BITS: uint64 = 0x3fULL
+const TWO_BITS: uint64 = 0x1fULL
+const THREE_BITS: uint64 = 0x0fULL
+const FOUR_BITS: uint64 = 0x07ULL
+const CONTINUATION_SHIFT: uint64 = 6ULL
+const TWO_PREFIX: uint64 = 0xc0ULL
+const THREE_PREFIX: uint64 = 0xe0ULL
+const FOUR_PREFIX: uint64 = 0xf0ULL
+const TWO_LIMIT: uint64 = 0x800ULL
+const THREE_LIMIT: uint64 = 0x10000ULL
+const SCALAR_LIMIT: int64 = 0x110000
+const SURROGATE_FIRST: int64 = 0xd800
+const SURROGATE_LAST: int64 = 0xdfff
+-- A decoded unit: its width above UNIT_SHIFT, beside a scalar or, flagged
+-- INVALID, the one byte that starts no valid sequence.
+const UNIT_SHIFT: uint64 = 32ULL
+const UNIT_MASK: uint64 = 0xffffffffULL
+const INVALID: uint64 = 0x80000000ULL
+-- The ASCII units a trim's set holds, as two 64-bit masks.
+const MASK_BITS: uint64 = 64ULL
+
+-- The byte at address `at`.
+local function byteat(at: uint64): uint64
+    @unsafe do
+        return native.word(native.load8(native.pointer(at), 0))
+    end
+end
+
+-- The index of the lowest byte of `flags` with its high bit set. The bits
+-- below that one are the bytes before it, all ones, and seven ones of its
+-- own; one low bit from each of those bytes, summed by multiplying by ONES
+-- into the top byte, counts them and that byte too.
+local function firstflagged(flags: uint64): uint64
+    local below = (flags & (0ULL - flags)) - 1ULL
+
+    return (((below & ONES) * ONES) >> TOP_SHIFT) - 1ULL
+end
+
+-- The first address in [at, finish) holding byte `c`, or `finish`: eight
+-- bytes at a time while a word fits. A byte equal to `c` is zero in
+-- `x = word ~ pattern`, and the lowest byte with its high bit set in
+-- `(x - ONES) & ~x & HIGHS` is the first such byte.
+local function scanbyte(at: uint64, finish: uint64, c: uint64): uint64
+    @unsafe do
+        local pattern = c * ONES
+        local scan = at
+        while scan + WORD <= finish do
+            local x = native.load64(native.pointer(scan), 0) ~ pattern
+            local found = (x - ONES) & ~x & HIGHS
+            if found ~= 0ULL then
+                return scan + firstflagged(found)
+            end
+            scan = scan + WORD
+        end
+        while scan < finish do
+            if byteat(scan) == c then
+                return scan
+            end
+            scan = scan + 1ULL
+        end
+
+        return finish
+    end
+end
+
+-- Whether the `n` bytes at `a` and at `b` agree.
+local function same(a: uint64, b: uint64, n: uint64): boolean
+    @unsafe do
+        local k: uint64 = 0ULL
+        while k + WORD <= n do
+            if native.load64(native.pointer(a + k), 0) ~= native.load64(native.pointer(b + k), 0) then
+                return false
+            end
+            k = k + WORD
+        end
+        while k < n do
+            if byteat(a + k) ~= byteat(b + k) then
+                return false
+            end
+            k = k + 1ULL
+        end
+
+        return true
+    end
+end
+
+-- The first address in [at, finish) where the `n` bytes at `needle` occur
+-- whole, or MISSING. `n` is at least 1.
+local function locate(at: uint64, finish: uint64, needle: uint64, n: uint64): uint64
+    if at > finish or n > finish - at then
+        return MISSING
+    end
+    local last = finish - n
+    local first = byteat(needle)
+    local tail = byteat(needle + n - 1ULL)
+    local scan = at
+    while scan <= last do
+        scan = scanbyte(scan, last + 1ULL, first)
+        if scan > last then
+            return MISSING
+        end
+        if byteat(scan + n - 1ULL) == tail and same(scan, needle, n) then
+            return scan
+        end
+        scan = scan + 1ULL
+    end
+
+    return MISSING
+end
+
+-- The last address in [start, latest] where the `n` bytes at `needle`
+-- occur, or MISSING; the needle fits at `latest`.
+local function locatelast(start: uint64, latest: uint64, needle: uint64, n: uint64): uint64
+    local first = byteat(needle)
+    local scan = latest
+    while true do
+        if byteat(scan) == first and same(scan, needle, n) then
+            return scan
+        end
+        if scan == start then
+            return MISSING
+        end
+        scan = scan - 1ULL
+    end
+
+    return MISSING
+end
+
+-- A string result: the original string value when the slice is all of it.
+local function slice(ctx: voidptr, s: uint64, from: uint64, count: uint64): uint64
+    if from == strings.bytes(s) and count == strings.length(s) then
+        return values.TAG_OBJ | s
+    end
+
+    return values.TAG_OBJ | guestscope.makeString(ctx, from, count)
+end
+
+local function truth(condition: boolean): uint64
+    if condition then
+        return values.TRUE
+    end
+
+    return values.FALSE
+end
+
+-- The search string a call's argument `position` gives, refused when empty.
+local function searcharg(ctx: voidptr, value: uint64, position: uint64, empty: uint64): uint64
+    local x = guestvalues.strarg(ctx, value, position)
+    if strings.length(x) == 0ULL then
+        texts.argumentError(ctx, position, 0ULL, empty, value)
+    end
+
+    return x
+end
+
+-- A count argument: UNLIMITED when absent, refused below `least`.
+local function limit(ctx: voidptr, value: uint64, position: uint64, least: int64): int64
+    if value == values.NIL then
+        return UNLIMITED
+    end
+    local n = guestvalues.intarg(ctx, value, UNLIMITED, position)
+    if n < least then
+        texts.argumentError(ctx, position, 0ULL, librarytexts.TEXT_VALUE_RANGE, value)
+    end
+
+    return n
+end
+
+-- string.index(s, x [, init]).
+local function index(ctx: voidptr, value: uint64, xv: uint64, a: uint64): uint64
+    local s = guestvalues.strarg(ctx, value, 1ULL)
+    local x = guestvalues.strarg(ctx, xv, 2ULL)
+    local length = native.index(strings.length(s))
+    local init = gueststrings.startPosition(guestvalues.intarg(ctx, a, 1, 3ULL), length)
+    if init > length + 1 then
+        return values.NIL
+    end
+    if strings.length(x) == 0ULL then
+        return values.TAG_INTEGER | native.word(init)
+    end
+    local base = strings.bytes(s)
+    local found = locate(base + native.word(init - 1), base + strings.length(s), strings.bytes(x), strings.length(x))
+    if found == MISSING then
+        return values.NIL
+    end
+
+    return values.TAG_INTEGER | (found - base + 1ULL)
+end
+
+-- string.rindex(s, x [, init]): the last start at or before init, which is
+-- past the end by default.
+local function rindex(ctx: voidptr, value: uint64, xv: uint64, a: uint64): uint64
+    local s = guestvalues.strarg(ctx, value, 1ULL)
+    local x = guestvalues.strarg(ctx, xv, 2ULL)
+    local length = native.index(strings.length(s))
+    local init = gueststrings.startPosition(guestvalues.intarg(ctx, a, length + 1, 3ULL), length)
+    if init > length + 1 then
+        init = length + 1
+    end
+    local n = native.index(strings.length(x))
+    if n == 0 then
+        return values.TAG_INTEGER | native.word(init)
+    end
+    local latest = length - n + 1
+    if init < latest then
+        latest = init
+    end
+    if latest < 1 then
+        return values.NIL
+    end
+    local base = strings.bytes(s)
+    local found = locatelast(base, base + native.word(latest - 1), strings.bytes(x), strings.length(x))
+    if found == MISSING then
+        return values.NIL
+    end
+
+    return values.TAG_INTEGER | (found - base + 1ULL)
+end
+
+-- string.has(s, x).
+local function has(ctx: voidptr, value: uint64, xv: uint64): uint64
+    local s = guestvalues.strarg(ctx, value, 1ULL)
+    local x = guestvalues.strarg(ctx, xv, 2ULL)
+    if strings.length(x) == 0ULL then
+        return values.TRUE
+    end
+    local base = strings.bytes(s)
+
+    return truth(locate(base, base + strings.length(s), strings.bytes(x), strings.length(x)) ~= MISSING)
+end
+
+-- Whether string `s` starts (or with `suffix`, ends) with string `x`.
+local function affixed(s: uint64, x: uint64, suffix: boolean): boolean
+    local n = strings.length(x)
+    if n > strings.length(s) then
+        return false
+    end
+    local at = strings.bytes(s)
+    if suffix then
+        at = at + strings.length(s) - n
+    end
+
+    return same(at, strings.bytes(x), n)
+end
+
+-- string.startswith(s, x) and string.endswith(s, x).
+local function startsorends(ctx: voidptr, value: uint64, xv: uint64, suffix: boolean): uint64
+    local s = guestvalues.strarg(ctx, value, 1ULL)
+    local x = guestvalues.strarg(ctx, xv, 2ULL)
+
+    return truth(affixed(s, x, suffix))
+end
+
+-- string.cutprefix(s, x) and string.cutsuffix(s, x): the rest and whether
+-- `x` was there, the rest alone, or both in a pack for `all`.
+local function cut(ctx: voidptr, value: uint64, xv: uint64, suffix: boolean, all: boolean): uint64
+    @unsafe do
+        local pack: uint64 = 0ULL
+        if all then
+            pack = guestscope.resultPack(ctx, guestscope.RESULTS_PACK)
+            guestscope.hold(ctx, values.TAG_OBJ | pack)
+        end
+        local h = guestvalues.guestheap(ctx)
+        local s = guestvalues.strarg(ctx, value, 1ULL)
+        local x = guestvalues.strarg(ctx, xv, 2ULL)
+        local found = affixed(s, x, suffix)
+        local rest = values.TAG_OBJ | s
+        if found then
+            local from = strings.bytes(s)
+            if not suffix then
+                from = from + strings.length(x)
+            end
+            rest = slice(ctx, s, from, strings.length(s) - strings.length(x))
+        end
+        if pack ~= 0ULL then
+            guestvalues.packput(h, pack, 1ULL, rest)
+            guestvalues.packput(h, pack, 2ULL, truth(found))
+        end
+
+        return guestvalues.packed(h, pack, 2ULL, rest)
+    end
+end
+
+-- string.replace(s, old, new [, n]): the string and, for `all`, a pack of it
+-- and the count.
+local function replace(ctx: voidptr, value: uint64, oldv: uint64, newv: uint64, nv: uint64, all: boolean): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local pack: uint64 = 0ULL
+        if all then
+            pack = guestscope.resultPack(ctx, guestscope.RESULTS_PACK)
+            guestscope.hold(ctx, values.TAG_OBJ | pack)
+        end
+        local h = guestvalues.guestheap(ctx)
+        local s = guestvalues.strarg(ctx, value, 1ULL)
+        local old = searcharg(ctx, oldv, 2ULL, librarytexts.TEXT_EMPTY_SEARCH)
+        local replacement = guestvalues.strarg(ctx, newv, 3ULL)
+        local most = limit(ctx, nv, 4ULL, 0)
+        local base = strings.bytes(s)
+        local finish = base + strings.length(s)
+        local m = strings.length(old)
+        local found = MISSING
+        if most ~= 0 then
+            found = locate(base, finish, strings.bytes(old), m)
+        end
+        local result = values.TAG_OBJ | s
+        local count: int64 = 0
+        if found ~= MISSING then
+            local builderLifetime = strings.open(h, state as strings.Builder*)
+            local builder = state as strings.Builder*
+            local cursor = base
+            local refused: uint64 = 0ULL
+            while found ~= MISSING do
+                refused = refused | strings.append(h, builder, cursor, found - cursor)
+                refused = refused | strings.appendString(h, builder, replacement)
+                count = count + 1
+                cursor = found + m
+                if refused ~= 0ULL or count == most then
+                    break
+                end
+                found = locate(cursor, finish, strings.bytes(old), m)
+            end
+            refused = refused | strings.append(h, builder, cursor, finish - cursor)
+            if refused ~= 0ULL then
+                strings.release(builder)
+                error("not enough memory")
+            end
+            result = values.TAG_OBJ | strings.finish(h, builder)
+        end
+        if pack ~= 0ULL then
+            guestvalues.packput(h, pack, 1ULL, result)
+            guestvalues.packput(h, pack, 2ULL, values.TAG_INTEGER | native.word(count))
+        end
+
+        return guestvalues.packed(h, pack, 2ULL, result)
+    end
+end
+
+-- string.split(s, sep [, n]): a fresh sequence of the pieces.
+local function split(ctx: voidptr, value: uint64, sepv: uint64, nv: uint64): uint64
+    @unsafe do
+        local s = guestvalues.strarg(ctx, value, 1ULL)
+        local sep = searcharg(ctx, sepv, 2ULL, librarytexts.TEXT_EMPTY_SEPARATOR)
+        local most = limit(ctx, nv, 3ULL, 1)
+        local t = guestscope.newTable(ctx)
+        guestscope.hold(ctx, values.TAG_OBJ | t)
+        local h = guestvalues.guestheap(ctx)
+        local base = strings.bytes(s)
+        local finish = base + strings.length(s)
+        local m = strings.length(sep)
+        local cursor = base
+        local k: int64 = 0
+        while k + 1 ~= most do
+            local found = locate(cursor, finish, strings.bytes(sep), m)
+            if found == MISSING then
+                break
+            end
+            k = k + 1
+            guestvalues.storeat(h, t, k, values.TAG_OBJ | strings.make(h, cursor, found - cursor))
+            cursor = found + m
+        end
+        guestvalues.storeat(h, t, k + 1, values.TAG_OBJ | strings.make(h, cursor, finish - cursor))
+        tables.drain(h)
+
+        return values.TAG_OBJ | t
+    end
+end
+
+-- The width of the white space scalar at `at`, before `finish`, or 0.
+local function spacewidth(at: uint64, finish: uint64): uint64
+    local c = byteat(at)
+    if c == SPACE or c >= TAB and c <= CARRIAGE_RETURN then
+        return 1ULL
+    end
+    if c < ASCII_END or at + 1ULL >= finish then
+        return 0ULL
+    end
+    local d = byteat(at + 1ULL)
+    if c == LEAD_C2 then
+        if d == NEXT_LINE or d == NO_BREAK then
+            return 2ULL
+        end
+
+        return 0ULL
+    end
+    if at + 2ULL >= finish then
+        return 0ULL
+    end
+    local e = byteat(at + 2ULL)
+    local wide = false
+    if c == LEAD_E1 then
+        wide = d == OGHAM_SECOND and e == CONTINUATION_80
+    elseif c == LEAD_E2 and d == CONTINUATION_80 then
+        wide = e >= CONTINUATION_80 and e <= EN_QUAD_LAST
+            or e == LINE_SEPARATOR
+            or e == PARAGRAPH_SEPARATOR
+            or e == NARROW_NO_BREAK
+    elseif c == LEAD_E2 and d == CONTINUATION_81 then
+        wide = e == MATHEMATICAL_SPACE
+    elseif c == LEAD_E3 then
+        wide = d == CONTINUATION_80 and e == CONTINUATION_80
+    end
+    if wide then
+        return 3ULL
+    end
+
+    return 0ULL
+end
+
+-- The width of the white space scalar ending at `finish`, after `start`, or 0.
+local function spacebefore(start: uint64, finish: uint64): uint64
+    local c = byteat(finish - 1ULL)
+    if c < ASCII_END then
+        return spacewidth(finish - 1ULL, finish)
+    end
+    if finish - start >= 2ULL and spacewidth(finish - 2ULL, finish) == 2ULL then
+        return 2ULL
+    end
+    if finish - start >= 3ULL and spacewidth(finish - 3ULL, finish) == 3ULL then
+        return 3ULL
+    end
+
+    return 0ULL
+end
+
+-- string.fields(s): a fresh sequence of the runs between white space.
+local function fields(ctx: voidptr, value: uint64): uint64
+    @unsafe do
+        local s = guestvalues.strarg(ctx, value, 1ULL)
+        local t = guestscope.newTable(ctx)
+        guestscope.hold(ctx, values.TAG_OBJ | t)
+        local h = guestvalues.guestheap(ctx)
+        local cursor = strings.bytes(s)
+        local finish = cursor + strings.length(s)
+        local k: int64 = 0
+        while cursor < finish do
+            local width = spacewidth(cursor, finish)
+            if width ~= 0ULL then
+                cursor = cursor + width
+            else
+                -- A field: up to the next white space. Continuation bytes
+                -- start none, so stepping a byte at a time stays in step.
+                local start = cursor
+                while cursor < finish and spacewidth(cursor, finish) == 0ULL do
+                    cursor = cursor + 1ULL
+                end
+                k = k + 1
+                guestvalues.storeat(h, t, k, values.TAG_OBJ | strings.make(h, start, cursor - start))
+            end
+        end
+        tables.drain(h)
+
+        return values.TAG_OBJ | t
+    end
+end
+
+local function continuation(c: uint64, low: uint64, high: uint64): boolean
+    return c >= low and c <= high
+end
+
+-- The unit at `at`, before `finish`: its width beside the scalar a valid
+-- UTF-8 sequence there spells, or, flagged INVALID, its first byte alone.
+local function decode(at: uint64, finish: uint64): uint64
+    local c = byteat(at)
+    if c < ASCII_END then
+        return (1ULL << UNIT_SHIFT) | c
+    end
+    local invalid = (1ULL << UNIT_SHIFT) | INVALID | c
+    if c < TWO_LEAD or c >= LEAD_END then
+        return invalid
+    end
+    local room = finish - at
+    if c < THREE_LEAD then
+        if room < 2ULL or not continuation(byteat(at + 1ULL), CONTINUATION_LOW, CONTINUATION_HIGH) then
+            return invalid
+        end
+
+        return (2ULL << UNIT_SHIFT) | ((c & TWO_BITS) << CONTINUATION_SHIFT) | (byteat(at + 1ULL) & CONTINUATION_BITS)
+    end
+    local low = CONTINUATION_LOW
+    local high = CONTINUATION_HIGH
+    if c == THREE_LEAD then
+        low = THREE_LOW
+    elseif c == SURROGATE_LEAD then
+        high = SURROGATE_HIGH
+    elseif c == FOUR_LEAD then
+        low = FOUR_LOW
+    elseif c == LAST_LEAD then
+        high = FOUR_HIGH
+    end
+    if c < FOUR_LEAD then
+        if room < 3ULL
+            or not continuation(byteat(at + 1ULL), low, high)
+            or not continuation(byteat(at + 2ULL), CONTINUATION_LOW, CONTINUATION_HIGH)
+        then
+            return invalid
+        end
+
+        return (3ULL << UNIT_SHIFT)
+            | ((c & THREE_BITS) << (2ULL * CONTINUATION_SHIFT))
+            | ((byteat(at + 1ULL) & CONTINUATION_BITS) << CONTINUATION_SHIFT)
+            | (byteat(at + 2ULL) & CONTINUATION_BITS)
+    end
+    if room < 4ULL
+        or not continuation(byteat(at + 1ULL), low, high)
+        or not continuation(byteat(at + 2ULL), CONTINUATION_LOW, CONTINUATION_HIGH)
+        or not continuation(byteat(at + 3ULL), CONTINUATION_LOW, CONTINUATION_HIGH)
+    then
+        return invalid
+    end
+
+    return (4ULL << UNIT_SHIFT)
+        | ((c & FOUR_BITS) << (3ULL * CONTINUATION_SHIFT))
+        | ((byteat(at + 1ULL) & CONTINUATION_BITS) << (2ULL * CONTINUATION_SHIFT))
+        | ((byteat(at + 2ULL) & CONTINUATION_BITS) << CONTINUATION_SHIFT)
+        | (byteat(at + 3ULL) & CONTINUATION_BITS)
+end
+
+-- The unit ending at `finish`, after `start`: the sequence a lead byte up to
+-- three bytes back begins when it ends there, else the last byte alone.
+local function decodebefore(start: uint64, finish: uint64): uint64
+    local back = finish - 1ULL
+    while back > start and finish - back < 4ULL and continuation(byteat(back), CONTINUATION_LOW, CONTINUATION_HIGH) do
+        back = back - 1ULL
+    end
+    local unit = decode(back, finish)
+    if unit >> UNIT_SHIFT == finish - back then
+        return unit
+    end
+
+    return decode(finish - 1ULL, finish)
+end
+
+-- The ASCII units of a trim's set `chars` below MASK_BITS, or with `upper`
+-- from MASK_BITS to ASCII_END, as a mask of bits.
+local function asciimask(chars: uint64, upper: boolean): uint64
+    local mask: uint64 = 0ULL
+    local at = strings.bytes(chars)
+    local finish = at + strings.length(chars)
+    while at < finish do
+        local unit = decode(at, finish)
+        local code = unit & UNIT_MASK
+        if not upper and code < MASK_BITS then
+            mask = mask | (1ULL << code)
+        elseif upper and code >= MASK_BITS and code < ASCII_END then
+            mask = mask | (1ULL << (code - MASK_BITS))
+        end
+        at = at + (unit >> UNIT_SHIFT)
+    end
+
+    return mask
+end
+
+-- Whether a trim's set `chars`, read through its masks `low` and `high`,
+-- holds `unit`.
+local function member(chars: uint64, low: uint64, high: uint64, unit: uint64): boolean
+    local code = unit & UNIT_MASK
+    if code < MASK_BITS then
+        return low & (1ULL << code) ~= 0ULL
+    elseif code < ASCII_END then
+        return high & (1ULL << (code - MASK_BITS)) ~= 0ULL
+    end
+    local at = strings.bytes(chars)
+    local finish = at + strings.length(chars)
+    while at < finish do
+        local other = decode(at, finish)
+        if other & UNIT_MASK == code then
+            return true
+        end
+        at = at + (other >> UNIT_SHIFT)
+    end
+
+    return false
+end
+
+-- string.trim, trimstart and trimend: the leading units (`front`) and the
+-- trailing ones (`back`) removed while they are white space or in `chars`.
+local function trim(ctx: voidptr, value: uint64, charsv: uint64, front: boolean, back: boolean): uint64
+    local s = guestvalues.strarg(ctx, value, 1ULL)
+    local start = strings.bytes(s)
+    local finish = start + strings.length(s)
+    if charsv == values.NIL then
+        while front and start < finish do
+            local width = spacewidth(start, finish)
+            if width == 0ULL then
+                break
+            end
+            start = start + width
+        end
+        while back and finish > start do
+            local width = spacebefore(start, finish)
+            if width == 0ULL then
+                break
+            end
+            finish = finish - width
+        end
+    else
+        local chars = guestvalues.strarg(ctx, charsv, 2ULL)
+        local low = asciimask(chars, false)
+        local high = asciimask(chars, true)
+        while front and start < finish do
+            local unit = decode(start, finish)
+            if not member(chars, low, high, unit) then
+                break
+            end
+            start = start + (unit >> UNIT_SHIFT)
+        end
+        while back and finish > start do
+            local unit = decodebefore(start, finish)
+            if not member(chars, low, high, unit) then
+                break
+            end
+            finish = finish - (unit >> UNIT_SHIFT)
+        end
+    end
+
+    return slice(ctx, s, start, finish - start)
+end
+
+-- string.count(s, x): the non-overlapping occurrences.
+local function count(ctx: voidptr, value: uint64, xv: uint64): uint64
+    local s = guestvalues.strarg(ctx, value, 1ULL)
+    local x = searcharg(ctx, xv, 2ULL, librarytexts.TEXT_EMPTY_SEARCH)
+    local cursor = strings.bytes(s)
+    local finish = cursor + strings.length(s)
+    local m = strings.length(x)
+    local n: uint64 = 0ULL
+    local found = locate(cursor, finish, strings.bytes(x), m)
+    while found ~= MISSING do
+        n = n + 1ULL
+        found = locate(found + m, finish, strings.bytes(x), m)
+    end
+
+    return values.TAG_INTEGER | n
+end
+
+-- string.fromcodes(code): one scalar as UTF-8.
+local function fromcodes(ctx: voidptr, a: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local n = guestvalues.intarg(ctx, a, -1, 1ULL)
+        if n < 0 or n >= SCALAR_LIMIT or n >= SURROGATE_FIRST and n <= SURROGATE_LAST then
+            texts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_SCALAR_RANGE, a)
+        end
+        local code = native.word(n)
+        local word = code
+        local width: uint64 = 1ULL
+        if code >= THREE_LIMIT then
+            word = (FOUR_PREFIX | (code >> (3ULL * CONTINUATION_SHIFT)))
+                | ((CONTINUATION_LOW | ((code >> (2ULL * CONTINUATION_SHIFT)) & CONTINUATION_BITS)) << 8ULL)
+                | ((CONTINUATION_LOW | ((code >> CONTINUATION_SHIFT) & CONTINUATION_BITS)) << 16ULL)
+                | ((CONTINUATION_LOW | (code & CONTINUATION_BITS)) << 24ULL)
+            width = 4ULL
+        elseif code >= TWO_LIMIT then
+            word = (THREE_PREFIX | (code >> (2ULL * CONTINUATION_SHIFT)))
+                | ((CONTINUATION_LOW | ((code >> CONTINUATION_SHIFT) & CONTINUATION_BITS)) << 8ULL)
+                | ((CONTINUATION_LOW | (code & CONTINUATION_BITS)) << 16ULL)
+            width = 3ULL
+        elseif code >= ASCII_END then
+            word = (TWO_PREFIX | (code >> CONTINUATION_SHIFT))
+                | ((CONTINUATION_LOW | (code & CONTINUATION_BITS)) << 8ULL)
+            width = 2ULL
+        end
+        local h = guestvalues.guestheap(ctx)
+        local builderLifetime = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
+        if strings.appendWord(h, builder, word, width) ~= 0ULL then
+            strings.release(builder)
+            error("not enough memory")
+        end
+
+        return values.TAG_OBJ | strings.finish(h, builder)
+    end
+end
+
+-- Library call `id`, from STRINGHELPERS_FIRST to STRINGHELPERS_LAST.
+export function call(ctx: voidptr, id: uint64, a: uint64, b: uint64, c: uint64, d: uint64): uint64
+    if id == stringlibrary.STRING_INDEX then
+        return index(ctx, a, b, c)
+    elseif id == stringlibrary.STRING_HAS then
+        return has(ctx, a, b)
+    elseif id == stringlibrary.STRING_STARTSWITH then
+        return startsorends(ctx, a, b, false)
+    elseif id == stringlibrary.STRING_ENDSWITH then
+        return startsorends(ctx, a, b, true)
+    elseif id == stringlibrary.STRING_SPLIT then
+        return split(ctx, a, b, c)
+    elseif id == stringlibrary.STRING_REPLACE then
+        return replace(ctx, a, b, c, d, false)
+    elseif id == stringlibrary.STRING_REPLACE_ALL then
+        return replace(ctx, a, b, c, d, true)
+    elseif id == stringlibrary.STRING_TRIM then
+        return trim(ctx, a, b, true, true)
+    elseif id == stringlibrary.STRING_TRIMSTART then
+        return trim(ctx, a, b, true, false)
+    elseif id == stringlibrary.STRING_TRIMEND then
+        return trim(ctx, a, b, false, true)
+    elseif id == stringlibrary.STRING_CUTPREFIX then
+        return cut(ctx, a, b, false, false)
+    elseif id == stringlibrary.STRING_CUTPREFIX_ALL then
+        return cut(ctx, a, b, false, true)
+    elseif id == stringlibrary.STRING_CUTSUFFIX then
+        return cut(ctx, a, b, true, false)
+    elseif id == stringlibrary.STRING_CUTSUFFIX_ALL then
+        return cut(ctx, a, b, true, true)
+    elseif id == stringlibrary.STRING_RINDEX then
+        return rindex(ctx, a, b, c)
+    elseif id == stringlibrary.STRING_FIELDS then
+        return fields(ctx, a)
+    elseif id == stringlibrary.STRING_COUNT then
+        return count(ctx, a, b)
+    end
+
+    return fromcodes(ctx, a)
+end

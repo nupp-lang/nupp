@@ -186,7 +186,25 @@ local texts: {Text} = {
     {name = "TEXT_UPVALUE", id = 157, text = "upvalue"},
     {name = "TEXT_ITERATOR", id = 158, text = "for iterator"},
     {name = "TEXT_BOOLEAN", id = 159, text = "boolean"},
-    {name = "TEXT_NIL", id = 160, text = "nil"}
+    {name = "TEXT_NIL", id = 160, text = "nil"},
+    -- The literal string helpers' names, and what their refusals say.
+    {name = "NAME_INDEX", id = 166, text = "index"},
+    {name = "NAME_RINDEX", id = 167, text = "rindex"},
+    {name = "NAME_HAS", id = 168, text = "has"},
+    {name = "NAME_STARTSWITH", id = 169, text = "startswith"},
+    {name = "NAME_ENDSWITH", id = 170, text = "endswith"},
+    {name = "NAME_CUTPREFIX", id = 171, text = "cutprefix"},
+    {name = "NAME_CUTSUFFIX", id = 172, text = "cutsuffix"},
+    {name = "NAME_REPLACE", id = 173, text = "replace"},
+    {name = "NAME_SPLIT", id = 174, text = "split"},
+    {name = "NAME_FIELDS", id = 175, text = "fields"},
+    {name = "NAME_TRIM", id = 176, text = "trim"},
+    {name = "NAME_TRIMSTART", id = 177, text = "trimstart"},
+    {name = "NAME_TRIMEND", id = 178, text = "trimend"},
+    {name = "NAME_FROMCODES", id = 179, text = "fromcodes"},
+    {name = "TEXT_EMPTY_SEPARATOR", id = 180, text = "empty separator"},
+    {name = "TEXT_EMPTY_SEARCH", id = 181, text = "empty search string"},
+    {name = "TEXT_SCALAR_RANGE", id = 182, text = "not a Unicode scalar value"}
 }
 
 local byName: {[string]: Text} = {}

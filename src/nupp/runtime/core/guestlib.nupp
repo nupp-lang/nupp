@@ -3,7 +3,7 @@ module nupp.runtime.core.guestlib
 -- Lua library functions the final core implements, reached through the
 -- core-only LibCall opcode: the handler passes up to four argument values and
 -- `call` answers the result value, from the subject modules (gueststrings,
--- guesttables, guestnumbers) or the basic library's calls here: print,
+-- guestsearch, guesttables, guestnumbers) or the basic library's calls here: print,
 -- select, the vararg packs, getenv and pairs' step. Unsupported forms raise
 -- rather than answer something Lua would not.
 const native = require("nupp.runtime.vm.intrinsics")
@@ -17,6 +17,7 @@ const librarycalls = require("nupp.runtime.core.librarycalls")
 const exactintegerlibrary = require("nupp.runtime.core.exactintegerlibrary")
 const tablelibrary = require("nupp.runtime.core.tablelibrary")
 const stringfills = require("nupp.runtime.core.stringfills")
+const stringlibrary = require("nupp.runtime.core.stringlibrary")
 const loadlibrary = require("nupp.runtime.core.loadlibrary")
 const debuglibrary = require("nupp.runtime.core.debuglibrary")
 const snapshotlibrary = require("nupp.runtime.core.snapshotlibrary")
@@ -27,6 +28,7 @@ const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const gueststrings = require("nupp.runtime.core.gueststrings")
+const guestsearch = require("nupp.runtime.core.guestsearch")
 const guesttables = require("nupp.runtime.core.guesttables")
 const guestnumbers = require("nupp.runtime.core.guestnumbers")
 const guesterrors = require("nupp.runtime.core.guesterrors")
@@ -310,6 +312,8 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     guestscope.nameLibrary(ctx, librarycalls.libraryname(id))
     if id >= librarycalls.BUFFERS_FIRST and id <= librarycalls.BUFFERS_LAST then
         return guestbuffer.call(ctx, id, a, b, c, d)
+    elseif id >= stringlibrary.STRINGHELPERS_FIRST and id <= stringlibrary.STRINGHELPERS_LAST then
+        return guestsearch.call(ctx, id, a, b, c, d)
     elseif id == librarycalls.TOSTRING then
         return guestvalues.tostring(ctx, a)
     elseif id == librarycalls.STRING_FORMAT then
