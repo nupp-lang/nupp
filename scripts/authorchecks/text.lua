@@ -467,6 +467,7 @@ end
 --- Ticked tasks keep their box and lines, but for a wait on a spec the head
 --- no longer has, which the graph would refuse; a phase PR changes its spec
 --- only by ticks and relative links retargeted during a verified archive move.
+--- Deleting a whole spec deletes its ticked tasks with it.
 function M.ticked(c, ctx)
     local problems = {}
     local names
@@ -507,7 +508,9 @@ function M.ticked(c, ctx)
             ) do
                 if task.ticked then
                     local now = heads[task.slug]
-                    if not now then
+                    if not now and file.status == "D" then
+                        -- The spec is deleted, and its landed tasks with it.
+                    elseif not now then
                         problems[
                             #problems + 1
                         ] = ("%s:%d: removes ticked task `%s`"):format(file.old, task.line, task.slug)
