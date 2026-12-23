@@ -12,6 +12,8 @@ local runtimegraphs = require("nupp.compiler.pe.runtimegraphs")
 -- convention. Advance it when the cached native entry contract changes.
 export const VERSION = 4
 export const KEY_WORDS = 8
+-- A long compilation says how far it is each this many functions.
+const PROGRESS = 512
 
 export type Refusal = {
     owner: integer,
@@ -89,7 +91,9 @@ local OPCODES: {
     "NewClosure",
     "CallK",
     "RetN",
-    "LibCall"
+    "LibCall",
+    "NewTable",
+    "CallV"
 }
 
 --- Emits a sorted set of native entries for the requested catalog owners.
@@ -167,9 +171,9 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
             local opcode = string.byte(code, i * graphstage.INSTRUCTION_BYTES + 1) as integer
             if returnsTo[before] and runtime.graphs[opcode] ~= nil then
                 entered.entry = i
-                local compiled = graphstage.compile(runtime.graphs, code, 0, last, entered, machine)
-                local linked = true
-                for _, call in ipairs(compiled.code.calls) do
+                local built, compiled = pcall(graphstage.compile, runtime.graphs, code, 0, last, entered, machine)
+                local linked = built
+                for _, call in ipairs(built and compiled.code.calls or {}) do
                     linked = linked and source.selected[call.name] ~= nil
                 end
                 if linked then
@@ -183,9 +187,13 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
     end
 
     local previous = -1
-    for _, owner in ipairs(requested) do
+    local began = os.clock()
+    for at, owner in ipairs(requested) do
         assert(owner > previous, "native entries require ascending, distinct owners")
         previous = owner
+        if at % PROGRESS == 0 then
+            io.stderr:write(("guest AOT: %d of %d functions in %.0fs\n"):format(at, #requested, os.clock() - began))
+        end
         local body = assert(source.executable.functions[owner + 1], "native entry is outside the catalog")
         assert(body.owner == owner, "native entry owner differs from the catalog")
         local opcode = string.byte(body.code, 1)
@@ -195,7 +203,10 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
             refuse(body, "unsupported-entry-opcode", tostring(opcode))
         else
             options.address = owner
-            local compiled = graphstage.compile(
+            -- Code the graph stage cannot make of a body leaves it bytecode,
+            -- and says why.
+            local built, compiled = pcall(
+                graphstage.compile,
                 runtime.graphs,
                 body.code,
                 0,
@@ -203,8 +214,11 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
                 options,
                 target
             )
-            local linked = true
-            for _, call in ipairs(compiled.code.calls) do
+            local linked = built
+            if not built then
+                refuse(body, "compiler-error", tostring(compiled))
+            end
+            for _, call in ipairs(built and compiled.code.calls or {}) do
                 if source.selected[call.name] == nil then
                     refuse(body, "missing-runtime-callee", call.name)
                     linked = false
