@@ -1,0 +1,411 @@
+--[[
+Each gate's fixtures and bar, and the verdict a set of fixture results gives.
+
+Fixture results are the decoded JSON each fixture writes, keyed by fixture
+name, in the shapes [Fixture results](../../../../specs/todo/performance/performance-gates.md#fixture-results)
+describes. A gate is passed or failed only when every fixture it names has a
+result; otherwise it is unavailable, and an unavailable gate is not a pass.
+Every ratio is Nupp over the reference, so lower is better, and a measure
+passes when its point estimate is at or below its bar. The interval is
+reported beside it.
+]]
+module gates.rules
+
+local bootstrap = require("gates.bootstrap")
+local histogram = require("gates.histogram")
+local steady = require("gates.steady")
+
+--- Bootstrap draws for latency intervals, which resample whole runs.
+local LATENCY_RESAMPLES: integer = 2000
+
+--- How far above its bar, relative to it, a point may sit and still be at it.
+--- A geometric mean goes through `log` and `exp`, so a ratio exactly at its
+--- bar can come back one rounding step above it.
+local ROUNDING: number = 1e-9
+
+--- One number a gate is decided on.
+export record Measure
+    name: string
+
+    point: number
+
+    low: number
+
+    upper: number
+
+    bar: number
+
+    passed: boolean
+end
+
+--- One benchmark's line in a throughput report.
+export record Benchmark
+    name: string
+
+    --- Which reference it was measured against.
+    reference: string
+
+    ratio: number
+
+    --- Processes of each class across both sides, `flat` first.
+    flat: integer
+
+    warmup: integer
+
+    slowdown: integer
+
+    noSteadyState: integer
+end
+
+--- What a gate concluded.
+export record Verdict
+    gate: string
+
+    --- `passed`, `failed` or `unavailable`.
+    status: string
+
+    --- Why it is unavailable or failed, or empty.
+    reason: string
+
+    fixtures: {string}
+
+    measures: {Measure}
+
+    benchmarks: {Benchmark}
+end
+
+--- A gate's fixtures and how it decides.
+export record Gate
+    name: string
+
+    fixtures: {string}
+
+    description: string
+end
+
+--- The gates, in report order.
+export const GATES: {
+    Gate
+} = {
+    Gate(
+        name = "throughput-checkpoint",
+        fixtures = {"awfy"},
+        description = "Are We Fast Yet against the dynamic-language reference, geometric mean at or below 1.0"
+    ),
+    Gate(
+        name = "throughput",
+        fixtures = {"awfy"},
+        description = "Are We Fast Yet against the faster managed runtime per benchmark, geometric mean at or below 1.0"
+    ),
+    Gate(
+        name = "native-throughput",
+        fixtures = {"benchmarks-game"},
+        description = "Benchmarks Game subset against the native reference, geometric mean at or below 1.2"
+    ),
+    Gate(
+        name = "tail-latency",
+        fixtures = {"frame", "server"},
+        description = "Frame and server fixtures, p99 and p999 each at or below 1.1 times the native reference"
+    ),
+    Gate(
+        name = "collector-fallbacks",
+        fixtures = {"fallbacks"},
+        description = "No collector fallback on a hot path of the idiomatic fixtures"
+    ),
+    Gate(name = "rebuild", fixtures = {"compile"}, description = "Compile fixtures within the owner's budgets"),
+}
+
+--- The gate named `name`, or nothing.
+export function find(name: string): Gate?
+    for _, gate in ipairs(GATES) do
+        if gate.name == name then
+            return gate
+        end
+    end
+
+    return nil
+end
+
+local function verdict(
+    gate: Gate,
+    status: string,
+    reason: string,
+    measures: {Measure},
+    benchmarks: {Benchmark}
+): Verdict
+    return Verdict(
+        gate = gate.name,
+        status = status,
+        reason = reason,
+        fixtures = gate.fixtures,
+        measures = measures,
+        benchmarks = benchmarks
+    )
+end
+
+local function decided(gate: Gate, measures: {Measure}, benchmarks: {Benchmark}): Verdict
+    for _, measure in ipairs(measures) do
+        if not measure.passed then
+            return verdict(gate, "failed", measure.name .. " is above its bar", measures, benchmarks)
+        end
+    end
+
+    return verdict(gate, "passed", "", measures, benchmarks)
+end
+
+local function atOrBelow(value: number, bar: number): boolean
+    return value <= bar + ROUNDING * math.abs(bar)
+end
+
+local function measure(name: string, estimate: bootstrap.Estimate, bar: number): Measure
+    return Measure(
+        name = name,
+        point = estimate.point,
+        low = estimate.low,
+        upper = estimate.upper,
+        bar = bar,
+        passed = atOrBelow(estimate.point, bar)
+    )
+end
+
+--- The processes one implementation ran, each classified.
+local function classified(runs: any): {steady.Classification}?
+    if type(runs) ~= "table" or #runs == 0 then
+        return nil
+    end
+    local processes: {steady.Classification} = {}
+    for _, series in ipairs(runs) do
+        local times: {number} = {}
+        for _, time in ipairs(series) do
+            times[#times + 1] = time as number
+        end
+        processes[#processes + 1] = steady.classify(times)
+    end
+
+    return processes
+end
+
+local function count(processes: {steady.Classification}, kind: string): integer
+    local total: integer = 0
+    for _, process in ipairs(processes) do
+        if process.kind == kind then
+            total = total + 1
+        end
+    end
+
+    return total
+end
+
+local function steadyTimes(processes: {steady.Classification}): {number}
+    local times: {number} = {}
+    for _, process in ipairs(processes) do
+        times[#times + 1] = process.steady
+    end
+
+    return times
+end
+
+--- A throughput gate over `fixture`, Nupp against the fastest of `references`
+--- on each benchmark.
+local function throughput(gate: Gate, result: any, references: {string}, bar: number): Verdict
+    local pairs: {bootstrap.Pair} = {}
+    local benchmarks: {Benchmark} = {}
+    for _, entry in ipairs(result.benchmarks or {}) do
+        local name: string = entry.name
+        local candidate = classified(entry.runs and entry.runs.nupp)
+        if candidate == nil then
+            return verdict(gate, "unavailable", name .. " has no Nupp result", {}, {})
+        end
+
+        local chosen: string = ""
+        local reference: {steady.Classification} = {}
+        local fastest = math.huge
+        for _, implementation in ipairs(references) do
+            local processes = classified(entry.runs[implementation])
+            if processes ~= nil and steady.steadyTime(processes) < fastest then
+                fastest = steady.steadyTime(processes)
+                chosen = implementation
+                reference = processes
+            end
+        end
+        if chosen == "" then
+            return verdict(
+                gate,
+                "unavailable",
+                name .. " has no " .. table.concat(references, " or ") .. " result",
+                {},
+                {}
+            )
+        end
+
+        local pair = bootstrap.Pair(name = name, candidate = steadyTimes(candidate), reference = steadyTimes(reference))
+        pairs[#pairs + 1] = pair
+        local both: {steady.Classification} = {}
+        for _, process in ipairs(candidate) do
+            both[#both + 1] = process
+        end
+        for _, process in ipairs(reference) do
+            both[#both + 1] = process
+        end
+        benchmarks[
+            #benchmarks + 1
+        ] = Benchmark(
+            name = name,
+            reference = chosen,
+            ratio = bootstrap.ratio(pair),
+            flat = count(both, "flat"),
+            warmup = count(both, "warmup"),
+            slowdown = count(both, "slowdown"),
+            noSteadyState = count(both, "no-steady-state")
+        )
+    end
+    if #pairs == 0 then
+        return verdict(gate, "unavailable", gate.fixtures[1] .. " has no benchmark", {}, {})
+    end
+
+    return decided(gate, {measure("geometric mean", bootstrap.geometricMean(pairs), bar)}, benchmarks)
+end
+
+--- One run's histogram from its `[value, count]` rows.
+local function histogramOf(rows: any): histogram.Histogram
+    local result = histogram.Histogram()
+    for _, row in ipairs(rows) do
+        result:record(math.tointeger(row[1]) as integer, math.tointeger(row[2]) as integer)
+    end
+
+    return result
+end
+
+local function merged(runs: {histogram.Histogram}): histogram.Histogram
+    local result = histogram.Histogram()
+    for _, run in ipairs(runs) do
+        result:merge(run)
+    end
+
+    return result
+end
+
+local function resampled(runs: {histogram.Histogram}, random: math.Random): histogram.Histogram
+    local result = histogram.Histogram()
+    for _ = 1, #runs do
+        result:merge(runs[random:integer(#runs)])
+    end
+
+    return result
+end
+
+local function quantile(sorted: {number}, fraction: number): number
+    local position = fraction * (#sorted - 1) + 1
+    local below = math.floor(position) as integer
+    local above: integer = math.min(below + 1, #sorted) as integer
+    local weight = position - below
+
+    return sorted[below] * (1.0 - weight) + sorted[above] * weight
+end
+
+--- The ratio of Nupp's percentile to the reference's over merged runs, with an
+--- interval bootstrapped over runs.
+local function percentileRatio(
+    candidate: {histogram.Histogram},
+    reference: {histogram.Histogram},
+    fraction: number
+): bootstrap.Estimate
+    local point = merged(candidate):percentile(fraction) / merged(reference):percentile(fraction)
+    local random = math.Random(bootstrap.DEFAULT_SEED)
+    local draws: {number} = {}
+    for draw = 1, LATENCY_RESAMPLES do
+        draws[draw] = resampled(candidate, random):percentile(fraction)
+            / resampled(reference, random):percentile(fraction)
+    end
+    table.sort(draws)
+
+    return bootstrap.Estimate(point = point, low = quantile(draws, 0.025), upper = quantile(draws, 0.975))
+end
+
+local function runsOf(value: any): {histogram.Histogram}?
+    if type(value) ~= "table" or #value == 0 then
+        return nil
+    end
+    local runs: {histogram.Histogram} = {}
+    for _, rows in ipairs(value) do
+        runs[#runs + 1] = histogramOf(rows)
+    end
+
+    return runs
+end
+
+local function latency(gate: Gate, results: any, bar: number): Verdict
+    local measures: {Measure} = {}
+    for _, fixture in ipairs(gate.fixtures) do
+        local before = #measures
+        for _, configuration in ipairs(results[fixture].configurations or {}) do
+            if configuration.gated ~= false then
+                local name: string = fixture .. " " .. configuration.name
+                local candidate = runsOf(configuration.runs and configuration.runs.nupp)
+                local reference = runsOf(configuration.runs and configuration.runs.rust)
+                if candidate == nil or reference == nil then
+                    return verdict(gate, "unavailable", name .. " is missing a side", {}, {})
+                end
+                measures[#measures + 1] = measure(name .. " p99", percentileRatio(candidate, reference, 0.99), bar)
+                measures[#measures + 1] = measure(name .. " p999", percentileRatio(candidate, reference, 0.999), bar)
+            end
+        end
+        if #measures == before then
+            return verdict(gate, "unavailable", fixture .. " has no gated configuration", {}, {})
+        end
+    end
+
+    return decided(gate, measures, {})
+end
+
+local function exact(name: string, value: number, bar: number): Measure
+    return Measure(name = name, point = value, low = value, upper = value, bar = bar, passed = atOrBelow(value, bar))
+end
+
+local function fallbacks(gate: Gate, result: any): Verdict
+    local hot = result.hotFallbacks
+    if type(hot) ~= "table" then
+        return verdict(gate, "unavailable", "the fallback report lists no hot paths", {}, {})
+    end
+
+    return decided(gate, {exact("hot-path fallbacks", #hot, 0.0)}, {})
+end
+
+local function rebuild(gate: Gate, result: any, budgets: any): Verdict
+    if type(budgets) ~= "table" then
+        return verdict(gate, "unavailable", "no rebuild budgets are fixed yet", {}, {})
+    end
+    local measures: {Measure} = {}
+    for _, entry in ipairs(result.measures or {}) do
+        local budget = budgets[entry.name]
+        if budget == nil then
+            return verdict(gate, "unavailable", "no budget for " .. tostring(entry.name), {}, {})
+        end
+        measures[#measures + 1] = exact(entry.name, entry.seconds as number, budget as number)
+    end
+    if #measures == 0 then
+        return verdict(gate, "unavailable", "the compile fixtures recorded no measure", {}, {})
+    end
+
+    return decided(gate, measures, {})
+end
+
+--- The verdict of `gate` on fixture `results`, keyed by fixture name.
+---
+--- @param budgets the rebuild budgets by measure name, once the owner fixes them
+export function evaluate(gate: Gate, results: {[string]: any}, budgets: any): Verdict
+    for _, fixture in ipairs(gate.fixtures) do
+        if results[fixture] == nil then
+            return verdict(gate, "unavailable", "the " .. fixture .. " fixture has no result", {}, {})
+        end
+    end
+
+    return switch gate.name do
+        case "throughput-checkpoint" -> throughput(gate, results.awfy, {"luajit"}, 1.0)
+        case "throughput" -> throughput(gate, results.awfy, {"hotspot", "graalvm"}, 1.0)
+        case "native-throughput" -> throughput(gate, results["benchmarks-game"], {"rust"}, 1.2)
+        case "tail-latency" -> latency(gate, results, 1.1)
+        case "collector-fallbacks" -> fallbacks(gate, results.fallbacks)
+        else -> rebuild(gate, results.compile, budgets)
+    end
+end

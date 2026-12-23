@@ -34,9 +34,11 @@ bench/gates/run --machine m5-pro --gate throughput build/gates
 
 ### Gate harness
 
-`bench/gates/run` is a Nupp program. It runs the fixtures a gate names,
-applies the statistics below, and writes `report.json` and `report.md`
-under its output directory. A gate is passed or failed only when every
+`bench/gates/run --gate NAME OUT` checks the machine, runs the fixtures
+the gate names, and hands their results to `gates.main`, the Nupp program
+under `bench/gates/src/`, which applies the statistics below and writes
+`report.json` and `report.md` under OUT. `--report NAME OUT` reports on
+the results already in OUT without running anything. A gate is passed or failed only when every
 fixture it names produced a result on that machine. A gate whose input
 does not exist yet, such as the collector fallback report before a
 compiler emits one, is unavailable, and an unavailable gate is not a pass.
@@ -53,6 +55,20 @@ compiler emits one, is unavailable, and an unavailable gate is not a pass.
 Every ratio is Nupp over the reference, so lower is better, and the report
 gives each ratio's 95% confidence interval beside the point estimate. The
 bars are the plan's; this spec only measures against them.
+
+### Fixture results
+
+Each fixture's runner, `bench/gates/fixtures/FIXTURE/run RESULT`, writes
+one JSON document, and the harness reads `OUT/results/FIXTURE.json`. Times
+and latencies are in whatever unit the fixture chooses, the same on both
+sides, since every gate compares ratios.
+
+| Fixture | Shape |
+| --- | --- |
+| `awfy`, `benchmarks-game` | `benchmarks[]` of `name` and `runs`, where `runs.IMPLEMENTATION` lists one series of iteration times per process, for `nupp` and each reference that ran |
+| `frame`, `server` | `configurations[]` of `name`, `gated` (false for a configuration reported but not gated) and `runs.nupp` and `runs.rust`, each a list of runs of `[value, count]` histogram rows |
+| `fallbacks` | `hotFallbacks[]`, one entry per collector fallback on a hot path |
+| `compile` | `measures[]` of `name` and `seconds`, checked against the budget of the same name in `bench/gates/budgets.json` |
 
 ### Toolchains
 
@@ -252,7 +268,7 @@ graph TD
   - [x] `gates-statistics` Implement the throughput and latency statistics
     - An in-process Nupp test classifies synthetic series that are flat, warm up, slow down and never settle, and each gets the classification Barrett et al. would give it.
     - An in-process test checks the bootstrapped geometric-mean interval against a closed-form case, and that merging HdrHistograms and correcting for coordinated omission give the expected percentiles on a recorded series.
-  - [ ] `gates-report` Report each gate as passed, failed or unavailable
+  - [x] `gates-report` Report each gate as passed, failed or unavailable
     - `bench/gates/run --gate NAME OUT` writes `report.json` and `report.md` with each fixture's numbers, ratio, interval and verdict, and `--schema` prints the JSON Schema of `report.json`.
     - A gate missing a fixture result reports unavailable, and an in-process test holds each gate in [Gate harness](#gate-harness) to its bar on recorded inputs at, just under and just over it.
     - The run refuses to start on a loaded machine, as [Machine control](#machine-control) says.
