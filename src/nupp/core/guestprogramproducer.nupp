@@ -7,8 +7,10 @@ require("nupp.compiler.project.env")
 require("nupp.compiler.vm.programgraph")
 require("nupp.compiler.vm.taggedprofile")
 local shim = require("nupp.core.guestshim")
+local guestaot = require("nupp.core.guestaot")
 local guestbuild = require("nupp.core.guestbuild")
 local coretarget = require("nupp.compiler.vm.coretarget")
+local corelink = require("nupp.compiler.vm.corelink")
 local auditshim = require("nupp.core.guestauditshim")
 local writer = require("nupp.core.guestartifact")
 local sharedcache = require("nupp.core.sharedcache")
@@ -149,29 +151,76 @@ local function catalogBytes(source: any, capacity: integer): string
     return transport.catalog(packed.bytes, capacity, BUNDLE_OUTPUT_WORDS, worker)
 end
 
-local function bundleBytes(source: any, capacity: integer): string
+local function bundleBytes(source: any, capacity: integer, owners: {integer}?): string
     assert(capacity == 65536 or capacity == 131072 or capacity == 1048576, "explicit guest scratch capacity")
-    local output = shim.build(source, source.selected, capacity)
+    local entries: {any}? = nil
+    if owners ~= nil then
+        local compiled, refusals = guestaot.compile(source, owners)
+        entries = compiled
+        for _, refusal in ipairs(refusals) do
+            io.stderr:write(
+                (
+                    "guest AOT fallback for owner %d at %s:%s: %s%s\n"
+                ):format(
+                    refusal.owner,
+                    refusal.source or "<unknown source>",
+                    tostring(refusal.line or "?"),
+                    refusal.reason,
+                    refusal.detail and string.format(" %q", refusal.detail) or ""
+                )
+            )
+        end
+    end
+    local output = shim.build(source, source.selected, capacity, nil, entries)
     local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
+    if output.aotKey then
+        guestaot.seal(output, packed)
+    end
     local code = transport.wordBytes(output.words)
     guestbuild.memory("bundle")
 
     return transport.encode("aarch64", output.entry, code, packed.bytes, capacity, BUNDLE_OUTPUT_WORDS)
 end
 
+--- The bundle of the bundled runtime for `caseName`, with a native entry for
+--- each owner `aotOwners` or `profile` requests that the graph stage compiles.
+export function bundled(caseName: string, capacity: integer, aotOwners: {integer}?, profile: string?): string
+    local names = profile and guestaot.readProfile(profile) or nil
+    local named = names ~= nil and #names > 0
+    local aot = named or aotOwners ~= nil and #aotOwners > 0
+    local kernels = sharedcache.directory("kernels")
+    local source = guestbuild.guest(caseName, "normal", kernels, false, false, nil, aot, named)
+    assert(#source.chunks == 0, "a bundle carries no binary chunks: " .. caseName)
+    local requested = aotOwners
+    if named and names ~= nil then
+        local owners = assert(
+            corelink.profileOwners(source.executable),
+            "ahead-of-time profiles require a linked program"
+        )
+        local selected, missing = guestaot.resolveProfile(names, owners)
+        requested = selected
+        for _, name in ipairs(missing) do
+            io.stderr:write("guest AOT profile target is absent: " .. name .. "\n")
+        end
+    end
+
+    return bundleBytes(source, capacity, requested)
+end
+
 --- The core bundle the C bridge runs for case `caseName` in normal mode with
 --- `capacity` bytes of scratch: the guest's runtime and program, selected,
 --- linked and encoded as `selectUnits` does. A case that loads binary chunks
 --- has none to load beside a bundle, and is refused.
-export function bundle(caseName: string, capacity: integer): string
+export function bundle(caseName: string, capacity: integer, aotOwners: {integer}?, profile: string?): string
     if os.getenv("NUPP_CORE_CATALOG") == "1" then
+        assert(
+            (aotOwners == nil or #aotOwners == 0) and profile == nil,
+            "ahead-of-time entries require the bundled runtime"
+        )
         return catalogBytes(guestbuild.guest(caseName, "normal", nil, false, true), capacity)
     end
-    local kernels = sharedcache.directory("kernels")
-    local source = guestbuild.guest(caseName, "normal", kernels, false)
-    assert(#source.chunks == 0, "a bundle carries no binary chunks: " .. caseName)
 
-    return bundleBytes(source, capacity)
+    return bundled(caseName, capacity, aotOwners, profile)
 end
 
 export function projectBundle(
