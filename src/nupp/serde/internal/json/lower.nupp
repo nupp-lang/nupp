@@ -12,7 +12,15 @@ export record Recipe<T>
 end
 
 export interface Resolver<M is core.Member>
-    resolve: function<T>(self, adapter: core.Adapter<T, M>, plan: plans.Plan<M>, path: string): Recipe<T>?
+    --- Lowers an adapter. `present` says the caller has already read a null,
+    --- so a nullable plan's value is known to be there.
+    resolve: function<T>(
+        self,
+        adapter: core.Adapter<T, M>,
+        plan: plans.Plan<M>,
+        path: string,
+        present: boolean?
+    ): Recipe<T>?
 end
 
 local json = require("nupp.serde.internal.json.values")
@@ -26,10 +34,51 @@ export record Budget
         end
     end
 end
+
+--- The bytes one encoding pass appends, in order, joined once at the end.
+---
+--- A selected encoding writes its own syntax: object braces, the field
+--- separators and key bytes it worked out when it was selected, and each
+--- scalar's token. Nothing checks token order as it goes, because the
+--- encoding's shape is what makes the order right.
+export record Out
+    @readonly parts: {string}
+    count: integer = 0
+
+    function put(self, text: string): nil
+        local count = self.count + 1
+        self.count = count
+        self.parts[count] = text
+    end
+
+    function text(self): string
+        return table.concat(self.parts, "", 1, self.count)
+    end
+end
+
+--- A fresh, empty output.
+export function out(): Out
+    return Out(parts = {})
+end
+
 export interface Encoding<T>
     @readonly dynamic: boolean
+
+    --- Writes the value through a checked writer, naming the path of a failure.
     write: function(self, borrows value: T, exclusive sink: json.Writer, budget: Budget?): nil
+
+    --- Appends the value's bytes. A failure raises without a path; a caller that
+    --- needs one runs `write` on the same value to find it.
+    emit: function(self, borrows value: T, out: Out, budget: Budget?): nil
 end
 export interface EncodeResolver<M is core.Member>
-    resolve: function<T>(self, adapter: core.Adapter<T, M>, plan: plans.Plan<M>, path: string): Encoding<T>?
+    --- Lowers an adapter. `present` says the caller writes the null itself,
+    --- so a nullable plan's value is known to be there.
+    resolve: function<T>(
+        self,
+        adapter: core.Adapter<T, M>,
+        plan: plans.Plan<M>,
+        path: string,
+        present: boolean?
+    ): Encoding<T>?
 end
