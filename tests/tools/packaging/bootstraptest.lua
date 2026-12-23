@@ -622,7 +622,7 @@ end
 -- the seed lowered, by its older sources' lowering, and the installed
 -- compiler is the second stage. The first stays the builder. The build is a
 -- stand-in that names its builder.
-local function buildASecondStage(pinned, handoff)
+local function buildASecondStage(pinned, handoff, repair)
     coreHost()
     local dir = os.tmpname()
     os.remove(dir)
@@ -674,6 +674,8 @@ local function buildASecondStage(pinned, handoff)
         "755"
     )
     plant("checkout/src/a.nupp", "one\n")
+    local catalog = "src/nupp/compiler/vm/corelibrary.nupp"
+    plant("checkout/" .. catalog, "original operation\n")
     assert(os.execute(("git -C '%s' init -q"):format(checkout)) == 0)
 
     local ok, problem = pcall(function()
@@ -707,6 +709,26 @@ local function buildASecondStage(pinned, handoff)
             local _, count = assert(readFile(dir .. "/builders")):gsub("\n", "")
             assert(count == 3, "each handoff builds exactly one stage")
 
+            return
+        end
+        if repair then
+            plant("seed/runtime.refuse", "1")
+            local command = ("%s NUPP_CORE_AUTO_REBUILD=1 sh '%s/bin/nupp' version 2>&1"):format(environment, checkout)
+            local result, success = capture(command)
+            assert(success and result:find("rebuilding with the new compiler", 1, true), result)
+            local _, kept = assert(readFile(cli .. "/builder")):match("^(%S+) (%x+)\n$")
+            local selected = assert(readFile(cli .. "/current")):match("%x+")
+            assert(selected ~= kept, "the incompatible producer must never be selected")
+            local repairPath = assert(readFile(dir .. "/builders")):match("([^\n]+)\n$")
+            local expected = cli .. "/" .. kept .. "/compiler.bundle"
+            assert(fromShell(repairPath) == expected, "the repair must write pieces under its installed identity")
+            plant("checkout/src/a.nupp", "two\n")
+            assert(os.remove(cli .. "/stamp"))
+            local changed, built = capture(command)
+            assert(built, changed)
+            local calls = assert(readFile(dir .. "/builders"))
+            local _, count = calls:gsub("\n", "")
+            assert(count == 3 and calls:match("([^\n]+)\n$") == repairPath, "the next edit must reuse that producer")
             return
         end
         if pinned then
@@ -780,6 +802,21 @@ local function buildASecondStage(pinned, handoff)
             assert(rebuilt, edited)
             local latest = assert(readFile(dir .. "/builders")):match("([^\n]+)\n$")
             assert(readFile(fromShell(assert(latest))) == readFile(builders[2]), "reuse the first stage after an edit")
+
+            -- Sibling branches can add library calls while keeping the same seed.
+            -- A new checkout must skip the incompatible builder, and publishing
+            -- the new one must leave the original branch's builder available.
+            assert(os.rename(other .. "/.nupp", dir .. "/old-contract"))
+            plant("other/" .. catalog, "additional operation\n")
+            local different, created = capture(command)
+            assert(created and not different:find("with the stored builder", 1, true), different)
+            assert(os.rename(other .. "/.nupp", dir .. "/new-contract"))
+            plant("other/" .. catalog, "original operation\n")
+            plant("other/src/a.nupp", "original operations, another edit\n")
+            local previous, restored = capture(command)
+            assert(restored and previous:find("with the stored builder", 1, true), previous)
+            local reusedBuilder = assert(readFile(dir .. "/builders")):match("([^\n]+)\n$")
+            assert(fromShell(assert(reusedBuilder)) == other .. "/.nupp/core-cli/" .. kept .. "/compiler.bundle")
 
             -- Even a valid builder for the same seed must match the
             -- generation's recorded producer before the checkout uses it.
@@ -858,6 +895,10 @@ end
 
 function M.anExternalBuilderOnlySelectsACompatibleResult()
     buildASecondStage(true, true)
+end
+
+function M.aRepairKeepsPiecesUnderTheNextEditsBuilder()
+    buildASecondStage(true, false, true)
 end
 
 function M.aColdCoreBootstrapBuildsASecondStage()
