@@ -288,7 +288,14 @@ local function deferGuest(root: string, getenv: any, options: any): string?
     end
     local hash = require("nupp.compiler.hash")
     local inputs = {root, tostring(options.target)}
-    for _, file in ipairs({"native-libraries", "toolchain.pins"}) do
+    for _, file in ipairs({
+        "toolchain",
+        "host-machine",
+        "native-libraries",
+        "toolchain.pins",
+        "c-libraries/openssl.sh",
+        "c-libraries/opensslmingwarm64.conf"
+    }) do
         inputs[#inputs + 1] = hash.digest(fs.readFile(fs.join(root, "scripts/" .. file)) or "")
     end
     for _, name in ipairs({

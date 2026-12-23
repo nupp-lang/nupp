@@ -796,8 +796,19 @@ function M.guestLibrariesWaitForAnImport()
     local bindings = libraries.resolve(root, config, options).bindings
     assert(not bindings.unknown)
     local before = libraries.fingerprint(bindings)
-    fixture.write(root .. "/scripts/toolchain.pins", "OPENSSL_VERSION=2\n")
-    assert(libraries.fingerprint(libraries.resolve(root, config, options).bindings) ~= before)
+    for _, file in ipairs({
+        "toolchain.pins",
+        "c-libraries/openssl.sh",
+        "c-libraries/opensslmingwarm64.conf",
+        "native-libraries",
+        "toolchain",
+        "host-machine"
+    }) do
+        fixture.write(root .. "/scripts/" .. file, "changed\n")
+        local after = libraries.fingerprint(libraries.resolve(root, config, options).bindings)
+        assert(after ~= before, file)
+        before = after
+    end
     testAssert.eq(count, 0, "checking a guest without crypto must not build OpenSSL")
     assert(bindings.nuppssl.error)
     testAssert.eq(bindings.nuppssl.dependencies[1], "nuppcrypto")
