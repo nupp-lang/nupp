@@ -12,7 +12,7 @@ Json and Richards.
 | --- | --- |
 | `lua/` | The suite's Lua versions and harness, copied unchanged |
 | `java/` | The suite's Java versions and harness, copied unchanged |
-| `nupp/` | Ports to typed Nupp: records and structural interfaces for the classes, typed collections for the arrays, and the suite's `som` library as `awfy.som` |
+| `nupp/` | Ports to typed Nupp: records and structural interfaces for the classes, typed collections for the arrays, and the suite's `som` library as `awfy.som`; `nupp.lua` and `tests/` make `bench/awfy` their project |
 | `rust/` | Ports to safe Rust (`#![forbid(unsafe_code)]`), with no dependencies |
 | `notices/` | The suite's MIT license and authors |
 | `sizes` | Each benchmark's default, smallest and quick inner iterations |
@@ -34,7 +34,7 @@ Every harness takes `BENCHMARK [NUM_ITERATIONS [INNER_ITERATIONS]]` and prints
 when an answer is wrong.
 
 ```sh
-(cd bench/awfy/nupp && ../../../bin/nupp build) && bench/awfy/nupp/build/awfy Richards 10 100
+(cd bench/awfy && ../../bin/nupp build) && bench/awfy/build/nupp/awfy Richards 10 100
 (cd bench/awfy/lua && "$(sh ../../../scripts/toolchain luajit)/bin/luajit" harness.lua Richards 10 100)
 (cd bench/awfy/rust && R=$(sh ../../gates/toolchain rust) && PATH=$R/bin:$PATH cargo run --release -- Richards 10 100)
 ```
@@ -49,7 +49,7 @@ answer at the smallest size, times them and writes the result
 the environment variables that set the process and iteration counts;
 `AWFY_QUICK=1` is the smoke run.
 
-`nupp test` in `bench/awfy/nupp` checks every Nupp benchmark's answer at its
+`nupp test` in `bench/awfy` checks every Nupp benchmark's answer at its
 smallest size, except Havlak, which takes seconds there and which the
 fixture's own check covers.
 
