@@ -1,0 +1,34 @@
+-- Frame times bucketed as gates.histogram buckets them.
+local test = require("assert")
+local latency = require("frame.latency")
+local suite = {}
+
+function suite.smallValuesAreExact(): nil
+    local times = latency.Latency()
+    for value = 1, 100 do
+        times:record(value)
+    end
+    test(times:percentile(0.5) == 50, "p50")
+    test(times:percentile(0.99) == 99, "p99")
+    test(times.largest == 100, "max")
+end
+
+function suite.theLargestValueIsARowOfItsOwn(): nil
+    local times = latency.Latency()
+    times:record(5000)
+    times:record(5001)
+    times:record(100)
+    -- 5000 and 5001 share the bucket at 5000, two wide.
+    test(times:rows() == "[[100,1],[5000,1],[5001,1]]", times:rows())
+    test(times:percentile(1.0) == 5001, "the maximum caps its bucket")
+end
+
+function suite.largeValuesKeepThreeDigits(): nil
+    local times = latency.Latency()
+    times:record(16000000)
+    test(times:rows() == "[[16000000,1]]", times:rows())
+    times:record(16001234)
+    test(times:rows() == "[[15998976,1],[16001234,1]]", times:rows())
+end
+
+return suite

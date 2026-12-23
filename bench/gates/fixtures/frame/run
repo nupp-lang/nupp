@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Runs the frame fixture and writes the tail-latency gate's `frame` result.
+
+    bench/gates/fixtures/frame/run RESULT
+
+Builds the Nupp version (`nupp.internal.framefixture`) and the Rust version
+(`rust/`, with the pinned toolchain), then runs each configuration
+`FRAME_RUNS` times (3) for both, alternating them:
+
+- `update`, gated: each frame's update, paced to 60 Hz. Every run of both
+  versions must reach the same world checksum, or the fixture fails.
+- `snapshot`, reported but not gated: a whole-game capture after each of
+  `FRAME_SNAPSHOT_FRAMES` frames (600) after `FRAME_SNAPSHOT_WARMUP` (30).
+  When the Nupp runtime refuses the capture, the configuration says why under
+  `unavailable` and holds the Rust runs alone.
+
+`FRAME_QUICK=1` runs 600 frames after 60, and 30 captures after 3, unpaced
+and twice, unless the other `FRAME_*` settings say otherwise. The programs
+read the `FRAME_*` sizes themselves.
+
+Each run's own output and log are kept in `frame/` beside RESULT.
+"""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[3]
+BUILD = HERE / "build"
+CONFIGURATIONS = [("update", True), ("snapshot", False)]
+
+
+def newer_than(target, sources):
+    if not target.exists():
+        return True
+    built = target.stat().st_mtime
+    for source in sources:
+        for path in [source] if source.is_file() else source.rglob("*"):
+            if path.is_file() and path.stat().st_mtime > built:
+                return True
+
+    return False
+
+
+def build():
+    nupp = BUILD / "frame"
+    if newer_than(nupp, [HERE / "src", HERE / "nupp.lua"]):
+        subprocess.run([str(ROOT / "bin/nupp"), "build"], cwd=HERE, check=True, stdout=sys.stderr)
+    prefix = subprocess.check_output(["sh", str(ROOT / "bench/gates/toolchain"), "rust"], text=True).strip()
+    env = dict(os.environ, PATH=prefix + "/bin" + os.pathsep + os.environ["PATH"], CARGO_TARGET_DIR=str(BUILD / "rust"))
+    subprocess.run(
+        ["cargo", "build", "--release", "--offline", "--quiet"], cwd=HERE / "rust", env=env, check=True, stdout=sys.stderr
+    )
+
+    return {"nupp": nupp, "rust": BUILD / "rust/release/frame"}
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: bench/gates/fixtures/frame/run RESULT")
+    result = Path(sys.argv[1]).resolve()
+    env = dict(os.environ)
+    quick = env.get("FRAME_QUICK") == "1"
+    quick_settings = [
+        ("FRAME_FRAMES", "600"),
+        ("FRAME_WARMUP", "60"),
+        ("FRAME_SNAPSHOT_FRAMES", "30"),
+        ("FRAME_SNAPSHOT_WARMUP", "3"),
+        ("FRAME_PACE", "0"),
+        ("FRAME_RUNS", "2"),
+    ]
+    for name, value in quick_settings:
+        if quick:
+            env.setdefault(name, value)
+    runs = int(env.get("FRAME_RUNS", "3"))
+    programs = build()
+    work = result.parent / "frame"
+    work.mkdir(parents=True, exist_ok=True)
+
+    configurations = []
+    checksums = set()
+    for name, gated in CONFIGURATIONS:
+        sides = {"nupp": [], "rust": []}
+        unavailable = None
+        for run in range(1, runs + 1):
+            for side, program in programs.items():
+                if side == "nupp" and unavailable is not None:
+                    continue
+                out = work / f"{name}-{side}-{run}.json"
+                log = work / f"{name}-{side}-{run}.log"
+                with log.open("w") as stderr:
+                    code = subprocess.run([str(program), name, str(out)], env=env, stderr=stderr).returncode
+                sys.stderr.write(log.read_text())
+                if code != 0:
+                    if not gated and side == "nupp":
+                        unavailable = log.read_text().strip().splitlines()[-1:] or ["the run failed"]
+                        unavailable = unavailable[0]
+                        continue
+                    sys.exit(f"frame fixture: {side} {name} run {run} failed; see {log}")
+                report = json.loads(out.read_text())
+                if report["checksum"] is not None:
+                    checksums.add(report["checksum"])
+                sides[side].append(report["rows"])
+        configuration = {"name": name, "gated": gated, "runs": {side: rows for side, rows in sides.items() if rows}}
+        if unavailable is not None:
+            configuration["unavailable"] = unavailable
+        configurations.append(configuration)
+
+    if len(checksums) != 1:
+        sys.exit(f"frame fixture: the versions disagree on the world checksum: {sorted(checksums)}")
+    result.write_text(json.dumps({"checksum": checksums.pop(), "configurations": configurations}) + "\n")
+
+
+main()
