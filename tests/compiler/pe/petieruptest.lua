@@ -654,6 +654,35 @@ function M.aColdBundleChecksItsAheadOfTimeEntries()
     discard(dir, {"program.bundle", "in.bin", "out.bin"})
 end
 
+-- The producer's own path to a bundle with native entries: it compiles the
+-- requested owner, links it and seals the key, as the test above does by hand.
+function M.theProducerSealsTheEntriesItCompiles()
+    if not supported() then
+        return
+    end
+    local producer = require("nupp.core.guestprogramproducer")
+    local fixture = "tests/compiler/pe/tierup/compiledfunction"
+    local case = guestbuild.declareProgram(fixture)
+    local source = guestbuild.guest(case, "normal", sharedcache.directory("kernels"), false, false, nil, true)
+    local body = assert(bodiesFor(source, fixture, {twice = true}).twice)
+    local entries, refused = guestaot.compile(source, {body.owner})
+    test.eq(#entries, 1)
+    test.eq(#refused, 0)
+    local sealed = guestBundle(source, shim.build(source, source.selected, SCRATCH, nil, entries), 1)
+    local unsealed = guestBundle(source, shim.build(source, source.selected, SCRATCH), 1)
+    local produced = producer.bundled(case, SCRATCH, {body.owner})
+    test.eq(produced == sealed, true, "the producer links and seals the requested entry")
+    test.eq(produced == unsealed, false)
+    local dir, tool = directory(), bridge()
+    write(dir .. "/program.bundle", unsealed)
+    local expected = interpretFunction(tool, dir, {{}})[1]
+    write(dir .. "/program.bundle", produced)
+    local result = run(tool, dir, false, {})
+    test.eq(result.status, 0, result.text)
+    test.eq(assert(read(dir .. "/out.bin")):sub(1, 8), expected)
+    discard(dir, {"program.bundle", "in.bin", "out.bin"})
+end
+
 local SCALAR_CORPUS = paths.tests .. "/compiler/pe/corpus/"
 
 -- Use the scalar evaluator's definitions and inputs. An environment choice

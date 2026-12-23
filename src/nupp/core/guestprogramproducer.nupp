@@ -182,18 +182,12 @@ local function bundleBytes(source: any, capacity: integer, owners: {integer}?): 
     return transport.encode("aarch64", output.entry, code, packed.bytes, capacity, BUNDLE_OUTPUT_WORDS)
 end
 
---- The core bundle the C bridge runs for case `caseName` in normal mode with
---- `capacity` bytes of scratch: the guest's runtime and program, selected,
---- linked and encoded as `selectUnits` does. A case that loads binary chunks
---- has none to load beside a bundle, and is refused.
-export function bundle(caseName: string, capacity: integer, aotOwners: {integer}?, profile: string?): string
+--- The bundle of the bundled runtime for `caseName`, with a native entry for
+--- each owner `aotOwners` or `profile` requests that the graph stage compiles.
+export function bundled(caseName: string, capacity: integer, aotOwners: {integer}?, profile: string?): string
     local names = profile and guestaot.readProfile(profile) or nil
     local named = names ~= nil and #names > 0
     local aot = named or aotOwners ~= nil and #aotOwners > 0
-    if os.getenv("NUPP_CORE_CATALOG") == "1" then
-        assert(not aot, "ahead-of-time entries require the bundled runtime")
-        return catalogBytes(guestbuild.guest(caseName, "normal", nil, false, true), capacity)
-    end
     local kernels = sharedcache.directory("kernels")
     local source = guestbuild.guest(caseName, "normal", kernels, false, false, nil, aot, named)
     assert(#source.chunks == 0, "a bundle carries no binary chunks: " .. caseName)
@@ -211,6 +205,22 @@ export function bundle(caseName: string, capacity: integer, aotOwners: {integer}
     end
 
     return bundleBytes(source, capacity, requested)
+end
+
+--- The core bundle the C bridge runs for case `caseName` in normal mode with
+--- `capacity` bytes of scratch: the guest's runtime and program, selected,
+--- linked and encoded as `selectUnits` does. A case that loads binary chunks
+--- has none to load beside a bundle, and is refused.
+export function bundle(caseName: string, capacity: integer, aotOwners: {integer}?, profile: string?): string
+    if os.getenv("NUPP_CORE_CATALOG") == "1" then
+        assert(
+            (aotOwners == nil or #aotOwners == 0) and profile == nil,
+            "ahead-of-time entries require the bundled runtime"
+        )
+        return catalogBytes(guestbuild.guest(caseName, "normal", nil, false, true), capacity)
+    end
+
+    return bundled(caseName, capacity, aotOwners, profile)
 end
 
 export function projectBundle(
