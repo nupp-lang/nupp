@@ -33,8 +33,7 @@ Time is the process's CPU time in all four columns. `results.json` also holds `j
 process, before its code is published, with tier-up counting on. It is kept to
 compare with `interpreted`, and is not a table column. The JIT runs on ARM64
 only. Do not run this on a pull request: a hosted or shared machine's timings
-are noise to a gate. Run it by hand on a quiet Linux machine (`run.lua` reads `/proc/loadavg`;
-macOS is untested).
+are noise to a gate. Run it by hand on a quiet machine: `run.lua` records the load average.
 
 ## Running it
 
