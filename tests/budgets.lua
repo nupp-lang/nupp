@@ -35,7 +35,27 @@ M.DECLARED = {
         seconds = 11,
         reason = "6.4 s on the hosted Linux arm64 runner on 23 December 2026, 1% of it in its cases"
     },
+    conformancebytecodetest = {
+        seconds = 10,
+        reason = "new on 23 December 2026, before a hosted-runner time: compiling the suite and the programs its cases compile"
+    },
     conformancecoveragetest = {
+        seconds = 10,
+        reason = "new on 23 December 2026, before a hosted-runner time: compiling the suite and the programs its cases compile"
+    },
+    conformancehandlerstest = {
+        seconds = 10,
+        reason = "new on 23 December 2026, before a hosted-runner time: compiling the suite and the programs its cases compile"
+    },
+    conformanceincrementaltest = {
+        seconds = 10,
+        reason = "new on 23 December 2026, before a hosted-runner time: compiling the suite and the programs its cases compile"
+    },
+    conformancelanguagetest = {
+        seconds = 10,
+        reason = "new on 23 December 2026, before a hosted-runner time: compiling the suite and the programs its cases compile"
+    },
+    conformanceplacementtest = {
         seconds = 10,
         reason = "new on 23 December 2026, before a hosted-runner time: compiling the suite and the programs its cases compile"
     },

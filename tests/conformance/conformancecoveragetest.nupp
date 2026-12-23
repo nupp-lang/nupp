@@ -48,11 +48,21 @@ local function pendingCounts(): {[string]: integer}
         for name, spec in text:gmatch("local ([%u_]+) = {pending = \"([^\"]+)\"}") do
             marks[name] = spec
         end
-        for close in text:gmatch("\nend, ([^\n]+)%)\n") do
+
+        -- A case's options follow its body, on the line after `end,` as the
+        -- formatter writes a case, or on the same line.
+        local function count(close: string): nil
             local spec = marks[close] or close:match("^{pending = \"([^\"]+)\"}$")
             if spec ~= nil then
                 counts[spec] = (counts[spec] or 0) + 1
             end
+        end
+
+        for close in text:gmatch("\n    end,\n    ([^\n]+)\n%)") do
+            count(close)
+        end
+        for close in text:gmatch("\nend, ([^\n]+)%)\n") do
+            count(close)
         end
     end
 

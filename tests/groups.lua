@@ -743,6 +743,11 @@ enable(
     "conformance",
     [[
 conformance
+conformance/handlers-and-staging
+conformance/incremental-compiler
+conformance/language-core
+conformance/placement-and-collector
+conformance/typed-bytecode
 ]]
 )
 enable(

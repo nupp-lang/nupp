@@ -1,0 +1,216 @@
+-- The typed bytecode contract
+-- (specs/design/planning/rewrite-core/typed-bytecode.md), a case or more for
+-- each of its sections, read from the opcodes the core lowering writes and
+-- from the bytecode sources the core interpreter adds.
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+
+local INTERPRETER = {pending = "core-interpreter"}
+
+local ADD = [[
+local function add(a: i64, b: i64): i64
+    return a + b
+end
+return add(1, 2)
+]]
+
+conformance.case(
+    "typed-bytecode#format-replaced",
+    "no tag dispatched or table opcode remains",
+    function(): nil
+        local counts = conformance.opcodes(
+            [[
+local function build(): Array<i64>
+    local items: Array<i64> = {1, 2}
+    items[0] = items[1] + 1
+    return items
+end
+return build
+]]
+        )
+        for _, retired in ipairs({"Add", "NewTable", "GetIdx", "SetIdx", "PCall", "Len"}) do
+            test(counts[retired] == nil, retired .. " is a retired opcode")
+        end
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#instruction-words",
+    "instructions are encoded as fixed words",
+    function(): nil
+        conformance.present("src/nupp/core/bytecode/*.nupp")
+        conformance.holds("src/nupp/core/handlers/opcodes.list", "EXT")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#slots-and-kinds",
+    "only an any is boxed",
+    function(): nil
+        local counts = conformance.opcodes(
+            [[
+local function mixed(n: i64, boxed: any): i64
+    local text = boxed as string
+    return n + #text
+end
+return mixed
+]]
+        )
+        test(counts["ANYCAST"] == 1, "the any is narrowed once")
+        test(counts["ANYBOX"] == nil, "no typed value is boxed")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "an opcode names its operand types",
+    function(): nil
+        local counts = conformance.opcodes(ADD)
+        test(counts["ADD.I64"] == 1, "integer addition is ADD.I64")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "a protocol operator lowers to a call",
+    function(): nil
+        local counts = conformance.opcodes(
+            [[
+local struct Money
+    cents: i64
+
+    function __add(self, other: Money): Money
+        return Money(cents = self.cents + other.cents)
+    end
+end
+local function sum(a: Money, b: Money): Money
+    return a + b
+end
+return sum
+]]
+        )
+        test(counts["CALL"] ~= nil, "the operator is a direct call to its method")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#frame-layout-table",
+    "each function carries a frame layout table",
+    function(): nil
+        conformance.present("src/nupp/core/bytecode/framelayout.nupp")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#generic-instantiations",
+    "a generic compiles once per instantiation",
+    function(): nil
+        local counts = conformance.opcodes(
+            [[
+local function twice<T is Add<T, T>>(value: T): T
+    return value + value
+end
+return twice(2) + i64(twice(1.5))
+]]
+        )
+        test(counts["ADD.I64"] ~= nil and counts["ADD.F64"] ~= nil, "each instantiation has its own typed body")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#placement-in-the-bytecode",
+    "an allocation opcode names its storage class",
+    function(): nil
+        local counts = conformance.opcodes(
+            [[
+local record Pair
+    left: i64
+    right: i64
+end
+local function sum(): i64
+    local pair = Pair(left = 1, right = 2)
+    return pair.left + pair.right
+end
+return sum
+]]
+        )
+        test(counts["ADD.I64"] ~= nil, "the sum is typed")
+        test(counts["NEW.GC"] == nil, "a pair that never escapes is not collected")
+    end,
+    INTERPRETER
+)
+
+conformance.case("typed-bytecode#suspension", "a block that may not suspend is refused a yield", function(): nil
+    conformance.refuses(
+        "@nosuspend do\n    local step = 1\nend\nreturn 1\n",
+        "@nosuspend do\n    coroutine.yield()\nend\nreturn 1\n"
+    )
+end)
+
+conformance.case(
+    "typed-bytecode#suspension",
+    "only a suspending function holds YIELD",
+    function(): nil
+        local counts = conformance.opcodes(
+            [[
+local function plain(n: i64): i64
+    return n + 1
+end
+local function stepper(): nil
+    coroutine.yield()
+end
+return plain, stepper
+]]
+        )
+        test(counts["YIELD"] == 1, "the one suspending function yields")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#canonical-suspended-frame",
+    "a suspended frame is written in the canonical layout",
+    function(): nil
+        conformance.present("src/nupp/core/interp/frames.nupp")
+    end,
+    INTERPRETER
+)
+
+conformance.case("typed-bytecode#constants-and-source-positions", "each instruction maps to its source line", function(): nil
+    local lines = conformance.lines(
+        [[
+local function join(a: string, b: string): string
+    return a .. b
+end
+return join("a", "b")
+]]
+    )
+    test(lines[2] and lines[4], "the concatenation and the call keep their lines")
+end)
+
+conformance.case(
+    "typed-bytecode#image-format",
+    "an image carries a frozen region section",
+    function(): nil
+        conformance.holds("src/nupp/core/bytecode/image.nupp", "frozen")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#verification-and-trust",
+    "the loader verifies every image",
+    function(): nil
+        conformance.present("src/nupp/core/bytecode/verify.nupp")
+    end,
+    INTERPRETER
+)
+
+return conformance.suite()
