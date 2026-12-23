@@ -68,9 +68,10 @@ end
 local SOURCES: {
     Source
 } = {
-    Source(file = "/decls/lua.d.nupp"),
-    Source(file = "/decls/prelude.d.nupp"),
-    Source(file = "/decls/ffi.d.nupp", required = "ffi"),
+    Source(file = "/prelude/globals.nupp"),
+    Source(file = "/prelude/namespaces.nupp"),
+    Source(file = "/prelude/libraries.nupp"),
+    Source(file = "/nupp/host/internal/ffi.nupp", required = "ffi"),
 }
 
 -- Lua standard-library names from the Lua 5.1 through 5.5 manual indexes.
@@ -479,9 +480,9 @@ export function page(settings: Settings?): Page?
             local module, _, libraries = extractMod.extract(text, path, source.required or "globals", {
                 shapesAsModules = source.required == nil,
                 returnedAsModule = source.required ~= nil,
-                publicNames = source.file == "/decls/lua.d.nupp" and {_G = true, _VERSION = true} or nil
+                publicNames = source.file == "/prelude/globals.nupp" and {_G = true, _VERSION = true} or nil
             })
-            if source.file == "/decls/lua.d.nupp" then
+            if source.file == "/prelude/globals.nupp" then
                 -- Internal interfaces can still describe the call of a public global.
                 local all = extractMod.extract(text, path, "globals", {includePrivate = true})
                 for _, item in ipairs(all and all.items or {}) do

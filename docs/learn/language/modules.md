@@ -43,8 +43,8 @@ A final `/init` is erased. See [build.md](../projects/build.md) for where a
 project's include roots are configured.
 
 Only that canonical name may be used by static imports. This prevents one file
-from being initialized twice under different `package.loaded` keys. A `.d.nupp`
-file describes an external interface and cannot declare a source module.
+from being initialized twice under different `package.loaded` keys. Keep the interface
+with the [source that provides it](file-types.md#migrating-a-declaration-file).
 
 One name belongs to one file. When two files derive the same name -- the same
 path under two include roots, or `util.nupp` beside `util/init.nupp` -- neither

@@ -1,0 +1,4 @@
+@!internal
+module nupp.vm.process
+
+export = require("nupp.runtime.provider.coreprocesshost")

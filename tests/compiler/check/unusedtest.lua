@@ -198,15 +198,11 @@ return work
     testAssert.eq(table.concat(codes, " "), "", "automatic cleanup is meaningful use and needs no ownership repair")
 end
 
-function M.aDeclarationFileDeclaresWhatLivesElsewhere()
-    local result = parser.parse("local helper: number\n", "test.d.nupp")
-    local found = {}
-    for _, diag in ipairs(check.check(result, "iface.d.nupp", envMod.new("."), {})) do
-        if diag.code == "NUPP2507" then
-            found[#found + 1] = diag
-        end
-    end
-    testAssert.eq(#found, 0, "nothing in a declaration file has a reader here")
+function M.retiredFilesCannotSuppressChecking()
+    local result = parser.parse("local helper: number\n", "iface.d.nupp")
+    testAssert.eq(result.errors[1].code, "NUPP1002")
+    assert(result.errors[1].msg:find("iface.nupp", 1, true))
+    assert(check.strictByDefault("iface.d.nupp"))
 end
 
 function M.anAllowSilencesIt()

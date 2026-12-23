@@ -187,16 +187,16 @@ end
 
 -- A module is checked against the carried declarations as much as against the
 -- checker, and they are not modules, so the subsystem stamp never reached them. An
--- edit to `lua.d.nupp` then left every module's stored diagnostics believed while a
+-- edit to `globals.nupp` then left every module's stored diagnostics believed while a
 -- fresh file checked clean, until `checks.buf` was deleted by hand.
 function M.theModuleStampMovesWhenACarriedDeclarationChanges()
     local list = function()
-        return {"/decls/lua.d.nupp", "/decls/prelude.d.nupp"}
+        return {"/prelude/globals.nupp", "/prelude/namespaces.nupp"}
     end
 
     local function reader(sort)
         return function(path)
-            if path == "/decls/lua.d.nupp" then
+            if path == "/prelude/globals.nupp" then
                 return "sort: " .. sort
             end
             return "prelude"
@@ -246,7 +246,7 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges()
     local list = function(prefix)
         assert(prefix == "", "the carried tree was listed under " .. tostring(prefix))
         return {
-            "/decls/lua.d.nupp",
+            "/prelude/globals.nupp",
             "/serde/json/init.nupp",
             "/nupp/serde/internal/binarycodec.lua",
             "/nupp/test/runner.lua",

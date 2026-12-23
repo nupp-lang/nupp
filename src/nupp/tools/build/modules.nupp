@@ -25,6 +25,7 @@ local requires = require("nupp.tools.build.requires")
 local hash = require("nupp.compiler.hash")
 local incremental = require("nupp.compiler.project.incremental")
 local diagnosticMod = require("nupp.compiler.diagnostics")
+local lexer = require("nupp.compiler.syntax.lexer")
 local lints = require("nupp.compiler.lints")
 local fs = require("nupp.compiler.fs")
 local cache = require("nupp.tools.build.cache")
@@ -78,7 +79,7 @@ function modules.linkPackagedRuntime(name: string, context: modules.RuntimeSourc
         return
     end
     local path = context.checked[name] and existing or context.stage(name)
-    if path ~= nil and not path:match("%.d%.nupp$") then
+    if path ~= nil then
         context.linked[name] = true
         context.packaged[name] = true
         local record = context.records[name]
@@ -149,7 +150,7 @@ local function selectedSourceFiles(root: string, target: Target): ({string}?, st
         local accepted = 0
         for _, path in ipairs(candidates) do
             path = normalize(path)
-            if (path:match("%.nupp$") and not path:match("%.d%.nupp$")) or path:match("%.lua$") then
+            if (path:match("%.nupp$")) or path:match("%.lua$") then
                 accepted = accepted + 1
                 if not seen[path] then
                     seen[path] = true
@@ -204,7 +205,7 @@ type modules.Result = {
 --- A check asked about named files rather than about the project.
 ---
 --- `paths` is what it was asked about, and `unchecked` is filled in with the ones this
---- walk cannot reach: a declaration file, a `.lua`, a file from outside the project.
+--- walk cannot reach, such as a Lua file or a path outside the project.
 --- Those are still worth checking and the caller still has to, so they are handed back
 --- rather than refused. It is filled in as they are found, not on the way out, because
 --- a run whose named files have errors returns early and the caller needs the list
@@ -460,7 +461,7 @@ local function openSession(
         -- over a vendored library, and that library is plain Lua the compiler carries
         -- rather than Nupp it compiles. Staging it is what puts it on the ordinary
         -- path: linked like any dependency, carried into the artifact like any module.
-        for _, suffix in ipairs({".nupp", "/init.nupp", ".d.nupp", ".lua"}) do
+        for _, suffix in ipairs({".nupp", "/init.nupp", ".lua"}) do
             resource = "/" .. name:gsub("%.", "/") .. suffix
             source = carried.source(resource)
             if source ~= nil then
@@ -478,10 +479,7 @@ local function openSession(
             inc.env.roots[#inc.env.roots + 1] = stagedRoot
             stagedReady = true
         end
-        local suffix = resource:match("/init%.nupp$") and "/init.nupp"
-            or resource:match("%.d%.nupp$") and ".d.nupp"
-            or resource:match("%.lua$") and ".lua"
-            or ".nupp"
+        local suffix = resource:match("/init%.nupp$") and "/init.nupp" or resource:match("%.lua$") and ".lua" or ".nupp"
         local path = join(stagedRoot, name:gsub("%.", "/") .. suffix)
         if not isolated then
             local wrote, problem = writeFile(path, source)
@@ -580,7 +578,7 @@ type modules.CompileJob = {
     target: Target,
     checkOnly: boolean,
 
-    --- A declaration file or a dependency's types: checked, never generated.
+    --- A dependency's types are checked but never generated.
     external: boolean,
 
     constSelection: any?,
@@ -939,7 +937,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
         end
         linkingRuntimeSource[name] = true
         local path = inc.modulePath(name) or stageBundled(name)
-        if path ~= nil and not path:match("%.d%.nupp$") then
+        if path ~= nil then
             linkedModules[name] = true
             if enqueueLinked ~= nil then
                 enqueueLinked(name)
@@ -969,7 +967,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
         end
         stagingPackagedChecks[name] = true
         local path = stageBundled(name, true)
-        if path ~= nil and not path:match("%.d%.nupp$") then
+        if path ~= nil then
             packagedCheckSources[name] = true
             for _, dependency in ipairs(moduleDependencies(name, path)) do
                 stagePackagedChecks(dependency)
@@ -1072,11 +1070,28 @@ local function buildModules(root: string, outDir: string, config: Config, target
     -- and
     -- still in the stored state, which is what `asked` carries down to the two places
     -- that would otherwise treat "not visited" as "not there".
+    local function retired(path: string): boolean
+        local problem = lexer.retiredSource(path)
+        if not problem then
+            return false
+        end
+        if diagnostics then
+            diagnostics[#diagnostics + 1] = problem
+        else
+            printErrors({problem})
+        end
+
+        return true
+    end
+
     local asked = nil
     if narrow and #narrow.paths > 0 then
         asked = {}
         for _, path in ipairs(narrow.paths) do
             local file = normalize(path)
+            if retired(file) then
+                return nil, "project has errors"
+            end
             local name = envMod.moduleNameForPath(inc.env, file)
             if name then
                 asked[name] = true
@@ -1090,6 +1105,9 @@ local function buildModules(root: string, outDir: string, config: Config, target
             local path, name
             if entry:match("%.nupp$") or entry:find("[/\\]") then
                 path = join(root, entry)
+                if retired(path) then
+                    return nil, "project has errors"
+                end
                 name = envMod.moduleNameForPath(inc.env, path)
             else
                 name = entry
@@ -1115,7 +1133,10 @@ local function buildModules(root: string, outDir: string, config: Config, target
         if sourceSetErr then
             return nil, sourceSetErr
         end
-        for _, path in ipairs(sourceSet or envMod.listSourceFiles(inc.env, false)) do
+        for _, path in ipairs(sourceSet or envMod.listSourceFiles(inc.env)) do
+            if retired(path) then
+                return nil, "project has errors"
+            end
             local name = envMod.moduleNameForPath(inc.env, path)
             if name then
                 seed(name, path)
@@ -1217,7 +1238,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
         if carriedSourceText[name] == nil then
             local bundled = require("nupp.compiler.bundled")
             local source: string? = nil
-            for _, suffix in ipairs({".nupp", "/init.nupp", ".d.nupp", ".lua"}) do
+            for _, suffix in ipairs({".nupp", "/init.nupp", ".lua"}) do
                 source = bundled.source("/" .. name:gsub("%.", "/") .. suffix)
                 if source ~= nil then
                     break
@@ -1372,8 +1393,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
     local linkCompiled: function(name: string, record: any): nil
 
     local function compile(name, path, sourceHash)
-        local external = path:match("%.d%.nupp$") ~= nil
-            or envMod.isDependencyTypePath(inc.env, path) and not linkedModules[name]
+        local external = envMod.isDependencyTypePath(inc.env, path) and not linkedModules[name]
         local result = inc.checkFile(path)
         stats.checkedModules = stats.checkedModules + 1
         local compiled = modules.compileChecked({
@@ -1452,8 +1472,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                 report:step(item.name)
                 local sourceHash = sourceContentHash(path)
                 local previous = oldState.modules[item.name]
-                local external = path:match("%.d%.nupp$") ~= nil
-                    or envMod.isDependencyTypePath(inc.env, path) and not linkedModules[item.name]
+                local external = envMod.isDependencyTypePath(inc.env, path) and not linkedModules[item.name]
                 local output: string? = nil
                 if not external then
                     output = join(root, join(outDir, item.name:gsub("%.", "/") .. ".lua"))

@@ -307,9 +307,8 @@ package namespace. See [internal modules](../language/modules.md#internal-module
 `--include-private` changes documentation visibility only; it does not grant
 import access.
 
-A `.d.nupp` declaration file documents in full without `--include-private`,
-because `local` there is not privacy. Its bindings are the interface it
-describes. Mark one `@local` to keep it out.
+Export a binding to include it in the public module reference. Use
+`@local` to omit a binding from the public page.
 
 ### Cleanup names
 

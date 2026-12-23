@@ -474,10 +474,7 @@ end
 --- @param mode the mode to open it in, "r" by default
 --- @return the owned file handle, or nil on failure
 --- @return a failure reason, when unsuccessful
-export const open = openFile as function(
-    path: string | Path,
-    mode: string?
-): (affine(io.File, __nuppCloseFile)?, string?)
+export const open = openFile as function(path: string | Path, mode: string?): (io.__OwnedFile?, string?)
 
 --- Iterates over a named file, closing it at EOF, or reads the default input.
 ---

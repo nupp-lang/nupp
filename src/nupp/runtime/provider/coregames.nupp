@@ -47,15 +47,6 @@ end
 
 local nextGame: integer = 1
 
-export record Game is own.Closeable
-    @private _state: State
-end
-
-export record PreparedVm is own.Closeable
-    @private _state: State
-    @private _candidate: Lane?
-end
-
 local function token(state: State): string
     return tostring(state.id) .. ":" .. tostring(state.epoch)
 end
@@ -167,15 +158,6 @@ local function candidate(checkpoint: string): Lane
     return result as Lane
 end
 
-local function start(checkpoint: string): affine(Game)
-    local state = State(id = nextGame, epoch = 1, preparing = false, exchanging = false)
-    nextGame = nextGame + 1
-    local game: affine(Game) = Game(_state = state)
-    state.lane = candidate(checkpoint)
-
-    return game
-end
-
 local function checkClock(now: number): nil
     assert(
         now >= 0 and now <= MAX_EXACT_TIME and math.floor(now) == now,
@@ -193,116 +175,134 @@ local function capture(thread: thread, terminal: Event?, files: any, now: number
     })
 end
 
-export function spawn<A..., R...>(body: function(A...): R..., ...: any): affine(Game)
-    local thread = raw.create(body, ...)
+export record PreparedVm is own.Closeable
+    @private _state: State
+    @private _candidate: Lane?
 
-    return start(capture(thread, nil, nil, 0, nil))
-end
-
-function Game.generation(borrows self): string
-    return token(self._state)
-end
-
-function Game.step(borrows self, generation: string, now: number): nil
-    local state = self._state
-    assert(generation == token(state), "retired VM routing generation")
-    checkClock(now)
-    local lane = active(state)
-    assert(now >= lane.now, "scheduler clock cannot move backward")
-    if lane.pending or state.event ~= nil then
-        return
-    end
-    local status = lane.sender:trysend({kind = "step", now = now})
-    assert(status == "sent", "supervised core instance could not start a step")
-    lane.now = now
-    lane.pending = true
-end
-
-function Game.poll(borrows self, generation: string): (string?, string?)
-    local state = self._state
-    assert(generation == token(state), "retired VM routing generation")
-    local lane = active(state)
-    local event = state.event
-    if event ~= nil then
-        state.event = nil
-    elseif lane.pending then
-        local status, message = lane.receiver:tryreceive()
-        if status ~= "empty" then
-            lane.pending = false
-            assert(status == "value", "supervised core instance ended without a reply")
-            event = answer(message) as Event
+    function close(takes self): nil
+        local released = @unsafe own.release(self)
+        local lane = released._candidate
+        if lane ~= nil then
+            released._state.preparing = false
+            released._candidate = nil
+            local _ = retire(lane)
         end
     end
-    if event == nil then
-        return nil, nil
+end
+
+export record Game is own.Closeable
+    @private _state: State
+
+    function start(checkpoint: string): affine(Game)
+        local state = State(id = nextGame, epoch = 1, preparing = false, exchanging = false)
+        nextGame = nextGame + 1
+        local game: affine(Game) = Game(_state = state)
+        state.lane = candidate(checkpoint)
+
+        return game
     end
 
-    return event.status, event.payload
-end
-
-function Game.capture(borrows self): string
-    return exchange(self._state, {kind = "capture"}) as string
-end
-
-function Game.fork(borrows self, checkpoint: string): affine(Game)
-    assert(self._state.lane ~= nil, "game is closed")
-
-    return start(checkpoint)
-end
-
-function Game.prepareRestore(borrows self, checkpoint: string): affine(PreparedVm)
-    local state = self._state
-    local lane = active(state)
-    local prepared: affine(PreparedVm) = PreparedVm(_state = state)
-    state.exchanging = true
-    local ok, staged = pcall(function(): Lane
-        settle(state, lane)
-
-        return candidate(checkpoint)
-    end)
-    state.exchanging = false
-    if not ok then
-        error(staged, 0)
+    function generation(borrows self): string
+        return token(self._state)
     end
-    prepared._candidate = staged as Lane
-    state.preparing = true
 
-    return prepared
-end
+    function step(borrows self, generation: string, now: number): nil
+        local state = self._state
+        assert(generation == token(state), "retired VM routing generation")
+        checkClock(now)
+        local lane = active(state)
+        assert(now >= lane.now, "scheduler clock cannot move backward")
+        if lane.pending or state.event ~= nil then
+            return
+        end
+        local status = lane.sender:trysend({kind = "step", now = now})
+        assert(status == "sent", "supervised core instance could not start a step")
+        lane.now = now
+        lane.pending = true
+    end
 
-function Game.replace(borrows self, takes prepared: PreparedVm): (string, string?)
-    local state = self._state
-    assert(prepared._state == state, "preparation belongs to another game")
-    local previous = assert(state.lane, "game is closed")
-    local replacement = assert(prepared._candidate, "preparation is closed")
-    local consumed = @unsafe own.release(prepared)
-    consumed._candidate = nil
-    state.lane = replacement
-    state.epoch = state.epoch + 1
-    state.event = nil
-    state.preparing = false
+    function poll(borrows self, generation: string): (string?, string?)
+        local state = self._state
+        assert(generation == token(state), "retired VM routing generation")
+        local lane = active(state)
+        local event = state.event
+        if event ~= nil then
+            state.event = nil
+        elseif lane.pending then
+            local status, message = lane.receiver:tryreceive()
+            if status ~= "empty" then
+                lane.pending = false
+                assert(status == "value", "supervised core instance ended without a reply")
+                event = answer(message) as Event
+            end
+        end
+        if event == nil then
+            return nil, nil
+        end
 
-    return token(state), retire(previous)
-end
+        return event.status, event.payload
+    end
 
-function Game.close(takes self): nil
-    local released = @unsafe own.release(self)
-    local state = released._state
-    local lane = state.lane
-    state.lane = nil
-    if lane ~= nil then
-        local _ = retire(lane)
+    function capture(borrows self): string
+        return exchange(self._state, {kind = "capture"}) as string
+    end
+
+    function fork(borrows self, checkpoint: string): affine(Game)
+        assert(self._state.lane ~= nil, "game is closed")
+
+        return Game.start(checkpoint)
+    end
+
+    function prepareRestore(borrows self, checkpoint: string): affine(PreparedVm)
+        local state = self._state
+        local lane = active(state)
+        local prepared: affine(PreparedVm) = PreparedVm(_state = state)
+        state.exchanging = true
+        local ok, staged = pcall(function(): Lane
+            settle(state, lane)
+
+            return candidate(checkpoint)
+        end)
+        state.exchanging = false
+        if not ok then
+            error(staged, 0)
+        end
+        prepared._candidate = staged as Lane
+        state.preparing = true
+
+        return prepared
+    end
+
+    function replace(borrows self, takes prepared: PreparedVm): (string, string?)
+        local state = self._state
+        assert(prepared._state == state, "preparation belongs to another game")
+        local previous = assert(state.lane, "game is closed")
+        local replacement = assert(prepared._candidate, "preparation is closed")
+        local consumed = @unsafe own.release(prepared)
+        consumed._candidate = nil
+        state.lane = replacement
+        state.epoch = state.epoch + 1
+        state.event = nil
+        state.preparing = false
+
+        return token(state), retire(previous)
+    end
+
+    function close(takes self): nil
+        local released = @unsafe own.release(self)
+        local state = released._state
+        local lane = state.lane
+        state.lane = nil
+        if lane ~= nil then
+            local _ = retire(lane)
+        end
     end
 end
 
-function PreparedVm.close(takes self): nil
-    local released = @unsafe own.release(self)
-    local lane = released._candidate
-    if lane ~= nil then
-        released._state.preparing = false
-        released._candidate = nil
-        local _ = retire(lane)
-    end
+export function spawn<A..., R...>(body: function(A...): R..., ...: A...): affine(Game)
+    local thread = raw.create(body, ...)
+
+    return Game.start(capture(thread, nil, nil, 0, nil))
 end
 
 local function progress(thread: thread): (Event, number?)

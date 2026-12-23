@@ -42,7 +42,7 @@ scripts/c-libraries scripts/toolchain scripts/toolchain.pins scripts/host-machin
 # What decides how a module lowers, the compiler's lowering of the image's own
 # modules included: a builder whose sources differ here lowers the image
 # differently from the compiler it builds.
-LOWERING='src/nupp/compiler src/nupp/core'
+LOWERING='src/nupp/compiler src/nupp/core vm/prelude'
 # Store generations beside the other per-user build caches. A native target
 # has its own directory even when architectures share a network home.
 # Only commands taking the build lock consult the store. A command with

@@ -97,8 +97,7 @@ export function open(
         for _, directories in ipairs({
             project.env.typeRoots or {},
             project.env.ambientTypeRoots or {},
-            project.env.runtimeSourceRoots or {},
-            {project.env.vmDeclarations}
+            project.env.runtimeSourceRoots or {}
         }) do
             for _, directory in ipairs(directories) do
                 tree(directory, true)

@@ -1,0 +1,4 @@
+@!internal
+module nupp.vm.files
+
+export = require("nupp.runtime.provider.corefiles")

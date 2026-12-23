@@ -1,0 +1,21 @@
+module nupp.compiler.preludecontracts
+
+-- Check primitive values first, then type operations, then the libraries
+-- whose return types depend on format strings and patterns.
+export const files = {"/prelude/globals.nupp", "/prelude/namespaces.nupp", "/prelude/libraries.nupp"}
+export const modules: {
+    [string]: string
+} = {
+    ["/prelude/globals.nupp"] = "nupp.globals",
+    ["/prelude/namespaces.nupp"] = "nupp.prelude",
+    ["/prelude/libraries.nupp"] = "nupp.libraries",
+}
+export const records: {
+    [string]: string
+} = {["nupp.globals"] = "Globals", ["nupp.prelude"] = "Namespaces", ["nupp.libraries"] = "Libraries",}
+
+-- Only the two checked runtime contracts publish library bindings.
+export function runtimeBinding(definition: any): boolean
+    return type(definition) == "table"
+        and (definition.filename == "nupp:globals.nupp" or definition.filename == "nupp:libraries.nupp")
+end

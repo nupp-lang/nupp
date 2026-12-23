@@ -15,6 +15,7 @@ local T = require("nupp.compiler.types")
 
 local HERE = require("helpers.paths").tests
 local ROOT = HERE .. "/.."
+local M = {}
 
 -- An environment the strict checks below run in.
 --
@@ -26,6 +27,35 @@ local function strictEnv()
     strict = strict or envMod.new(ROOT, {config = {include = {"src"}}})
 
     return strict
+end
+
+function M.namespacesComeFromTheCheckedContract()
+    local env = strictEnv()
+    for _, name in ipairs({"nupp", "types", "own"}) do
+        local binding = assert(env.globals[name], name)
+        testAssert.eq(binding.t.tag, "shape", name)
+        testAssert.eq(binding.definition.filename, "nupp:namespaces.nupp", name)
+    end
+    assert(not env.globals.Namespaces and not env.globalTypes.Namespaces)
+    assert(not env.globals.__NuppTypesFormatArguments)
+end
+
+function M.globalsComeFromTheCheckedContract()
+    local env = strictEnv()
+    for _, name in ipairs({"print", "io", "math", "table", "ipairs", "assert", "_G"}) do
+        local binding = assert(env.globals[name], name)
+        testAssert.eq(binding.definition.filename, "nupp:globals.nupp", name)
+        testAssert.eq(binding.constant, name == "table" or name == "ipairs", name)
+    end
+    for _, name in ipairs({"string", "os"}) do
+        testAssert.eq(env.globals[name].definition.filename, "nupp:libraries.nupp")
+    end
+    assert(env.globalTypes.Set)
+    assert(require("nupp.compiler.types.settypes").counted(env.globalTypes["table.Set"]))
+    assert(not env.globals.Libraries and not env.globalTypes.Libraries)
+    assert(not env.globals.Globals and not env.globalTypes.Globals)
+    assert(not env.globals.FileCleanup and not env.globalTypes.FileCleanup)
+    assert(not env.globals.__nuppCloseFile)
 end
 
 -- Every module the compiler ships a declaration for.
@@ -62,8 +92,6 @@ local function diagsUnderPrelude(source)
     return table.concat(out, " ")
 end
 
-local M = {}
-
 function M.onlyImplementedInspectionAndLibraryCallsAreDeclared()
     for _, name in ipairs({"bit", "gcinfo", "getfenv", "setfenv", "newproxy"}) do
         testAssert.eq(diagsUnderPrelude("print(" .. name .. ")"), "NUPP2105:1", name)
@@ -98,6 +126,16 @@ print(debug.reload.generation())
         ),
         ""
     )
+end
+
+function M.theForeignContractCannotSupplyAMissingHostLibrary()
+    local env = envMod.new("/private/tmp/nupp-host-contract", {cache = false, typeRoots = {}})
+    local contract = assert(env.bundled["nupp.host.internal.ffi"])
+    testAssert.eq(contract.declared, true)
+    testAssert.eq(env.bundled.ffi, contract)
+    testAssert.eq(env.bundledImplementation("ffi"), nil)
+    testAssert.eq(envMod.findRuntimeModulePath(env, "ffi"), nil)
+    assert(envMod.moduleAccess(env, "app", "nupp.host.internal.ffi"))
 end
 
 function M.ffiImportsExposeOnlyTheRemainingHostOperations()
@@ -264,7 +302,16 @@ end
 
 function M.retiredVmServicesHaveNoCheckedExports()
     local env = strictEnv()
-    for _, name in ipairs({"nupp.tools.bytecodecache", "nupp.vm.ownedCoroutine"}) do
+    for _, name in ipairs({
+        "nupp.tools.bytecodecache",
+        "nupp.vm.ownedCoroutine",
+        "nupp.vm.coroutine",
+        "nupp.vm.persist",
+        "nupp.foreign",
+        "nupp.vm.foreign",
+        "nupp.vm.tasks",
+        "nupp.vm.taskScope"
+    }) do
         testAssert(not env.bundled[name], name)
         testAssert.eq(envMod.findModulePath(env, name), nil, name)
         testAssert.eq(env.resolveModuleExports(env, name), nil, name)
@@ -283,8 +330,80 @@ local function carriedSources()
     return resources
 end
 
+local function refusedClock(source)
+    local name = "nupp.runtime.clockcalls"
+    local env = envMod.new("/private/tmp/nupp-clock-binding-consumer", {cache = false, typeRoots = {}})
+    local _, errors = envMod.checkModuleSource(env, "src/nupp/runtime/clockcalls.nupp", source, {moduleName = name})
+    testAssert.eq(#errors, 0)
+    local _, diagnostics = envMod.checkModuleSource(
+        env,
+        "src/nupp/clockconsumer.nupp",
+        [[
+module nupp.clockconsumer
+const clock = require("nupp.runtime.clockcalls")
+const now = clock.walltime
+export function read(): number
+    return now()
+end
+]],
+        {moduleName = "nupp.clockconsumer"}
+    )
+    for _, diagnostic in ipairs(diagnostics) do
+        if diagnostic.code == "NUPP2144" and diagnostic.msg:find(name, 1, true) then
+            return
+        end
+    end
+    error("a project implementation must not be replaced with a VM call by name")
+end
+
+function M.registeredOperationsRejectReplacementSources()
+    refusedClock([[
+@!internal
+module nupp.runtime.clockcalls
+export function walltime(): number
+    return 17
+end
+]])
+    local source = assert(require("nupp.compiler.bundled").source("/nupp/runtime/clockcalls.nupp"))
+    for _, replacement in ipairs({"function(): string", "@nosuspend function(): number"}) do
+        local altered, count = source:gsub("function%(%)%: number", replacement)
+        testAssert.eq(count, 1)
+        refusedClock(altered)
+    end
+end
+
+function M.registeredOperationsCarryCheckedModules()
+    local env = envMod.new("/private/tmp/nupp-call-binding-consumer", {cache = false, typeRoots = {}})
+    local resources = carriedSources()
+    local registry = require("nupp.compiler.vm.corelibrary").callmodules()
+    for name in pairs(registry) do
+        local path = "/" .. name:gsub("%.", "/") .. ".nupp"
+        testAssert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
+        testAssert.eq(env.bundledImplementation(name), path, name)
+        local loaded = assert(env.loadBundledModule(name), name)
+        testAssert(loaded.declared and not loaded.declarationOnly, name)
+        testAssert.eq(env.moduleAccess(env, "nupp.consumer", name), nil, name)
+    end
+    local clock = assert(env.resolveModule(env, "nupp.runtime.clockcalls"))
+    testAssert.eq(clock.of.byname.walltime.tag, "func")
+    local _, diagnostics = envMod.checkModuleSource(
+        env,
+        "src/nupp/clockreader.nupp",
+        [[
+module nupp.clockreader
+const clock = require("nupp.runtime.clockcalls")
+const now = clock.walltime
+export function read(): (number, number)
+    return now(), clock.walltime()
+end
+]],
+        {moduleName = "nupp.clockreader"}
+    )
+    testAssert.eq(#diagnostics, 0)
+end
+
 function M.vmSourcesAndPackagedProvidersUseTheSameModule()
-    local env = envMod.new(ROOT, {config = {include = {"vm/decls", "vm/lib", "src"}}})
+    local env = envMod.new(ROOT, {config = {include = {"vm/lib", "src"}}})
     local packaged = envMod.new("/private/tmp/nupp-vm-provider-consumer", {cache = false, typeRoots = {}})
     local resources = carriedSources()
     for _, name in ipairs({
@@ -293,6 +412,17 @@ function M.vmSourcesAndPackagedProvidersUseTheSameModule()
         "nupp.compiler.nativehash",
         "nupp.runtime.provider.nativestorage",
         "nupp.digest.internal.sha256",
+        "nupp.compiler.nativecdecl",
+        "nupp.workers.native",
+        "nupp.generator",
+        "nupp.vm",
+        "nupp.vm.snapshot",
+        "nupp.vm.uri",
+        "nupp.vm.clock",
+        "nupp.vm.files",
+        "nupp.vm.http",
+        "nupp.vm.net",
+        "nupp.vm.process",
         "nupp.vm.cryptobinding",
         "nupp.vm.storagebinding",
         "nupp.vm.systembinding",
@@ -307,6 +437,43 @@ function M.vmSourcesAndPackagedProvidersUseTheSameModule()
         local loaded = assert(packaged.loadBundledModule(name), name)
         testAssert(loaded.declared and not loaded.declarationOnly, name)
     end
+end
+
+function M.vmServicesShareTheirProviderTypes()
+    local env = envMod.new("/private/tmp/nupp-vm-service-consumer", {cache = false, typeRoots = {}})
+    for service, provider in pairs({
+        clock = "coreclock",
+        files = "corefiles",
+        http = "corehttp",
+        net = "corenethost",
+        process = "coreprocesshost",
+        uri = "coreuri",
+    }) do
+        local implementation = assert(env.resolveModule(env, "nupp.runtime.provider." .. provider), provider)
+        local adapter = assert(env.resolveModule(env, "nupp.vm." .. service), service)
+        testAssert.eq(adapter, implementation, service)
+    end
+    local vm = assert(env.resolveModule(env, "nupp.vm"))
+    local games = assert(env.resolveModule(env, "nupp.runtime.provider.coregames"))
+    testAssert.eq(vm.byname.spawn, T.withSendable(games.byname.spawn))
+    testAssert.eq(vm.byname.spawn.tag, "func")
+    testAssert.eq(vm.byname._serve, nil)
+    local snapshot = assert(env.resolveModule(env, "nupp.vm.snapshot"))
+    local core = assert(env.resolveModule(env, "nupp.runtime.provider.coresnapshot"))
+    testAssert.eq(snapshot.byname.save, T.withSendable(core.byname.save))
+    testAssert.eq(snapshot.byname.save.tag, "func")
+    testAssert.eq(snapshot.byname.copyWorkerOutline, nil)
+end
+
+function M.workerBindingOnlyExposesImplementedOperations()
+    local env = envMod.new("/private/tmp/nupp-worker-binding-consumer", {cache = false, typeRoots = {}})
+    local native = assert(env.resolveModule(env, "nupp.workers.native"))
+    local implementation = assert(env.resolveModule(env, "nupp.runtime.provider.coreworkersnative"))
+    testAssert.eq(native, implementation)
+    testAssert.eq(native.byname.endpointReady.tag, "func")
+    testAssert.eq(native.byname.messagePrepare.tag, "func")
+    testAssert.eq(native.byname.workerSpawn, nil)
+    testAssert.eq(native.byname.endpointBind, nil)
 end
 
 function M.vmAdaptersExportTheirDeclaredProviderTypes()
@@ -812,7 +979,7 @@ function M.aTreeInSyncReportsNothingStale()
     -- The risk this carries is the false positive: it would nag on every command in
     -- every checkout, which is worse than the error it explains.
     local bundled = require("nupp.compiler.bundled")
-    for _, relative in ipairs({"/decls/prelude.d.nupp", "/nupp/mem/span.nupp",}) do
+    for _, relative in ipairs({"/prelude/namespaces.nupp", "/nupp/mem/span.nupp",}) do
         assert(bundled.source(relative), "the compiler carries " .. relative)
     end
     local stale = bundled.staleDeclarations()
@@ -823,18 +990,18 @@ function M.embeddedListingsNormalizeBothPackagingRoots()
     local bundled = require("nupp.compiler.bundled")
     local found = bundled.embeddedUnder(
         {
-            ["/compiler/decls/first.d.nupp"] = "first",
-            ["/nupp/compiler/decls/second.d.nupp"] = "second",
-            ["/compiler/decls/shared.d.nupp"] = "shared",
-            ["/nupp/compiler/decls/shared.d.nupp"] = "shared",
+            ["/compiler/prelude/first.nupp"] = "first",
+            ["/nupp/compiler/prelude/second.nupp"] = "second",
+            ["/compiler/prelude/shared.nupp"] = "shared",
+            ["/nupp/compiler/prelude/shared.nupp"] = "shared",
             ["/other/file"] = "other",
         },
-        "/decls"
+        "/prelude"
     )
     table.sort(found)
     testAssert.eq(
         table.concat(found, ","),
-        "/decls/first.d.nupp,/decls/second.d.nupp,/decls/shared.d.nupp",
+        "/prelude/first.nupp,/prelude/second.nupp,/prelude/shared.nupp",
         "both bundle roots list the same relative paths"
     )
 end
@@ -880,6 +1047,10 @@ function M.everyPublicStandardModuleResolves()
 end
 
 function M.openFilesKeepTheirLexicalCleanupAcrossThePublicFacade()
+    for _, root in ipairs({".", "/project/src"}) do
+        local env = {roots = {root}}
+        testAssert.eq(envMod.moduleNameForPath(env, "nupp:globals.nupp"), "nupp:globals")
+    end
     local source = [[
 do
     local file, reason = io.open("input.txt")
@@ -900,7 +1071,7 @@ end
     -- the File terminal at lexical scope exit.
     local terminal = false
     for constant in pairs(program.constants(program.image(parsed, "files-owner"))) do
-        terminal = terminal or constant:match("#__nuppCloseFile$") ~= nil
+        terminal = terminal or constant == "nupp:globals#__nuppCloseFile"
     end
     assert(terminal, "the public File terminal runs at lexical scope exit")
 end

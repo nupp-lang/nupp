@@ -116,6 +116,76 @@ stage_runtime() (
     build_runtime "$@"
 ) > "$runtime_log" 2>&1
 
+# The pinned compiler needs its old input syntax for the first stage.
+# Derive it in a private checkout from the same fields the new checker
+# consumes. No checkout files, caches or installed artifacts use this view.
+seed_compiler() (
+    view="$output/.seed-layout"
+    mkdir "$view"
+    trap 'rm -rf "$view"' EXIT
+    cp -R "$ROOT/src" "$ROOT/vm" "$ROOT/nupp.lua" "$view/"
+    mkdir -p "$view/out" "$view/src/nupp/compiler/decls" "$view/tests" "$view/scripts"
+    if [ -d "$ROOT/tests/core" ]; then
+        cp -R "$ROOT/tests/core" "$view/tests/"
+    fi
+    # Child checkers recognize the paired compiler by its launcher.
+    if [ -d "$ROOT/bin" ]; then
+        cp -R "$ROOT/bin" "$view/"
+        cp "$ROOT/scripts/core-cli" "$view/scripts/"
+    fi
+    # Provision against the real native sources, licenses and pinned cache.
+    export NUPP_BOOTSTRAP_ROOT="$ROOT"
+    for script in native-libraries toolchain; do
+        printf '%s\n' 'cd "$NUPP_BOOTSTRAP_ROOT" || exit 1' \
+            'exec sh "$NUPP_BOOTSTRAP_ROOT/scripts/'"$script"'" "$@"' > "$view/scripts/$script"
+    done
+    export NUPP_COMPILER_ROOT="$view"
+    awk '
+        /^module nupp[.]prelude$/ || /^export = Namespaces$/ || /^local types = Namespaces[.]types$/ { next }
+        /^local record Namespaces$/ { fields = 1; next }
+        fields && /^end$/ { fields = 0; next }
+        fields && /^    (nupp|own|types): / { sub(/^    /, "local "); count++ }
+        { print }
+        END { if (fields || count != 3) exit 1 }
+    ' "$view/vm/prelude/namespaces.nupp" > "$view/src/nupp/compiler/decls/prelude.d.nupp"
+
+    awk '
+        /^module nupp[.](globals|libraries)$/ || /^export = (Globals|Libraries)$/ || /^local __nuppCloseFile = FileCleanup[.]close$/ { next }
+        /^local interface Set</ { sub(/^local /, "") }
+        /^local record FileCleanup$/ { cleanup = 1; next }
+        cleanup && /^    close: / { sub(/^    close: /, "local __nuppCloseFile: "); bound = 1 }
+        cleanup && /^end$/ { cleanup = 0; next }
+        /^local record (Globals|Libraries)$/ { fields = 1; next }
+        fields && /^end$/ { fields = 0; next }
+        fields && /^    @readonly [A-Za-z_][A-Za-z0-9_]*: / { sub(/^    @readonly /, "const "); constants++ }
+        fields && /^    [A-Za-z_][A-Za-z0-9_]*: / { sub(/^    /, "local "); values++ }
+        { print }
+        END { if (fields || cleanup || !bound || !constants || !values) exit 1 }
+    ' "$view/vm/prelude/globals.nupp" "$view/vm/prelude/libraries.nupp" > "$view/src/nupp/compiler/decls/lua.d.nupp"
+
+    # Older emitters need the VM operation records as declarations for
+    # layout only. Restore the source modules before building the bundle.
+    names="atomic frames intrinsics os program slots"
+    if ! "$@" __core-vm-bindings >/dev/null 2>&1; then
+        for name in $names; do
+            file="$view/src/nupp/runtime/vm/$name"
+            test "$(head -n 1 "$file.nupp")" = "module nupp.runtime.vm.$name"
+            sed -e '1d' -e 's/^export = /return /' "$file.nupp" > "$file.d.nupp"
+            rm "$file.nupp"
+        done
+    fi
+    "$@" __core-c "$view/out"
+    test -s "$NUPP_CORE_RUNTIME_FACTS"
+    for name in $names; do
+        file="$view/src/nupp/runtime/vm/$name"
+        if [ -f "$file.d.nupp" ]; then
+            rm "$file.d.nupp"
+            cp "$ROOT/src/nupp/runtime/vm/$name.nupp" "$file.nupp"
+        fi
+    done
+    "$@" __core-compiler "$output"
+)
+
 # A catalog compiler can emit its bundle and the linked runtime independently
 # when it already contains both emitters.
 # Gather in separate directories and publish the runtime's sidecars after
@@ -131,12 +201,21 @@ build_catalog() {
     export NUPP_CORE_RUNTIME_FACTS NUPP_CORE_SELF_BUILD_TARGET
     runtime_status=0
     compiler_status=0
-    if [ "${NUPP_CORE_OWNED_ARM64:-0}" = 1 ] && ! "$@" __core-arm --ready >/dev/null 2>&1; then
+    legacy=0
+    if ! "$@" __core-prelude-bindings >/dev/null 2>&1; then
+        seed_compiler "$@"
+        legacy=1
+    fi
+    if [ "$legacy" = 1 ] ||
+        { [ "${NUPP_CORE_OWNED_ARM64:-0}" = 1 ] && ! "$@" __core-arm --ready >/dev/null 2>&1; }; then
         # The pinned seed supplies the process and interpreter for the new
         # compiler. The current compiler supplies every module of the emitter.
         : > "$runtime_log"
-        "$@" __core-compiler "$output" || compiler_status=$?
+        if [ "$legacy" = 0 ]; then
+            "$@" __core-compiler "$output" || compiler_status=$?
+        fi
         if [ "$compiler_status" -eq 0 ]; then
+            rm -f "$NUPP_CORE_RUNTIME_FACTS"
             (
                 NUPP_CORE_COMPILER="$output/compiler.bundle"
                 export NUPP_CORE_COMPILER

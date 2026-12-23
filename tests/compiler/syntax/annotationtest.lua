@@ -297,11 +297,16 @@ function M.numericRelaxationsRemainExplicitPerFunctionGrants()
     testAssert.eq(declaration.relaxedGuarantees["fp-transcendentals"], true)
 end
 
-function M.constMarksBodylessDeclarationBindings()
-    local source = table.concat({"const service: function(): integer", "return {service = service}",}, "\n")
-    local result = parser.parse(source, "service.d.nupp")
+function M.constMarksTypedFunctionBindings()
+    local source = table.concat(
+        {"const service: function(): integer = function(): integer return 42 end", "return {service = service}",},
+        "\n"
+    )
+    local retired = parser.parse("const service: function(): integer", "service.d.nupp")
+    testAssert.eq(retired.errors[1].code, "NUPP1002")
+    local result = parser.parse(source, "service.nupp")
     testAssert.eq(#result.errors, 0, "syntax")
-    local diags = check.check(result, "service.d.nupp", envMod.new(HERE .. "/.."))
+    local diags = check.check(result, "service.nupp", envMod.new(HERE .. "/.."))
     testAssert.eq(#diags, 0, "diagnostics")
     local declaration = result.root.blocks[1].stats[1]
     testAssert.eq(declaration.isConst, true)
@@ -310,12 +315,12 @@ end
 
 function M.effectContractsAttachToDeclarationBindings()
     local source = table.concat(
-        {'@effects(raises = true)', "const fail: function(message: string): never", "return {fail = fail}",},
+        {'@effects(raises = true)', "const fail: function(message: string): never = error", "return {fail = fail}",},
         "\n"
     )
-    local result = parser.parse(source, "failure.d.nupp")
+    local result = parser.parse(source, "failure.nupp")
     testAssert.eq(#result.errors, 0, "syntax")
-    local diags = check.check(result, "failure.d.nupp", envMod.new(HERE .. "/.."))
+    local diags = check.check(result, "failure.nupp", envMod.new(HERE .. "/.."))
     testAssert.eq(#diags, 0, "diagnostics")
     local declaration = result.root.blocks[1].stats[1].stat
     testAssert.eq(declaration.names[1].definition.effectContract.raises, true)

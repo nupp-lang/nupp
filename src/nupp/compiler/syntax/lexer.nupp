@@ -520,9 +520,33 @@ end
 -- Lexing
 ----------------------------------------------------------------------------
 
+-- Give discovery, explicit input and editor buffers the same migration.
+-- A former declaration must never become a module named "widget.d".
+function lexer.retiredSource(filename: string?): lexer.LexError?
+    if filename == nil or filename:sub(-7) ~= ".d.nupp" then
+        return nil
+    end
+    local ordinary = filename:sub(1, -8) .. ".nupp"
+
+    return {
+        filename = filename,
+        code = "NUPP1002",
+        line = 1,
+        col = 1,
+        offset = 1,
+        length = 0,
+        msg = "declaration files (.d.nupp) are retired. Move the public interface into " .. ordinary,
+        help = "Export checked definitions in the source module and remove the companion file."
+    }
+end
+
 function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.LexError}
     local tokens: {lexer.Token} = {}
     local errors: {lexer.LexError} = {}
+    local retired = lexer.retiredSource(filename)
+    if retired then
+        errors[1] = retired
+    end
     local arena = lexer.arena(source)
     local packed = tokenarena.new(source, arena)
     local appendToken, lineStarts = packed.append, packed.starts

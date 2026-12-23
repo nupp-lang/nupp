@@ -313,12 +313,11 @@ end
 local function borrowedProject(callback, suffix)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/src'") == 0)
     local intrinsicDirectory = dir .. "/src/nupp/runtime/vm"
-    assert(os.execute("mkdir -p '" .. intrinsicDirectory .. "'") == 0)
-    assert(os.execute("mkdir -p '" .. dir .. "/src/nupp/test'") == 0)
-    local intrinsic = assert(io.open(ROOT .. "/src/nupp/runtime/vm/intrinsics.d.nupp", "rb"))
-    local copied = assert(io.open(intrinsicDirectory .. "/intrinsics.d.nupp", "wb"))
+    assert(fs.mkdir(intrinsicDirectory))
+    assert(fs.mkdir(dir .. "/src/nupp/test"))
+    local intrinsic = assert(io.open(ROOT .. "/src/nupp/runtime/vm/intrinsics.nupp", "rb"))
+    local copied = assert(io.open(intrinsicDirectory .. "/intrinsics.nupp", "wb"))
     copied:write(intrinsic:read("*a"));
     copied:close();
     intrinsic:close()
@@ -330,7 +329,7 @@ local function borrowedProject(callback, suffix)
         local session = unit.session(dir, {{path = path, moduleName = "nupp.test.model"}}, TARGET, {"src"})
         callback(session, session.module("nupp.test.model").functions)
     end)
-    os.execute("rm -rf '" .. dir .. "'")
+    os.remove(dir, true)
     if not ok then
         error(problem, 0)
     end

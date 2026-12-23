@@ -2,7 +2,7 @@ module nupp.runtime.core.guestprocess
 
 -- The process layer's calls a program reaches through the file calls' LibCall
 -- (HOST_FILES), from PROCESS_FIRST to PROCESS_LAST (librarylayouts):
--- processcalls.d.nupp's, each answering what the process host did.
+-- processcalls.nupp's, each answering what the process host did.
 -- The one table (nupp.compiler.vm.corelibrary) numbers them.
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")

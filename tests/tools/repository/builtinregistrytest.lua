@@ -120,17 +120,15 @@ local function listProblems(registry, root, standard)
         for _, library in ipairs(builtin.libraries or {}) do
             local bound = standard[library.name]
             if bound == nil then
-                problems[#problems + 1] = ("%s: library %s is missing from libraries.STANDARD"):format(
-                    name,
-                    library.name
-                )
+                problems[
+                    #problems + 1
+                ] = ("%s: library %s is missing from libraries.STANDARD"):format(name, library.name)
             elseif bound.name ~= library.file then
-                problems[#problems + 1] = ("%s: library %s is file %s in libraries.STANDARD, not %s"):format(
-                    name,
-                    library.name,
-                    bound.name,
-                    tostring(library.file)
-                )
+                problems[
+                    #problems + 1
+                ] = (
+                    "%s: library %s is file %s in libraries.STANDARD, not %s"
+                ):format(name, library.name, bound.name, tostring(library.file))
             end
         end
     end
@@ -236,7 +234,7 @@ end
 local function sources(directory)
     local found = {}
     for _, path in ipairs(fs.listFiles(directory)) do
-        if (path:match("%.nupp$") or path:match("%.lua$")) and not path:match("%.d%.nupp$") then
+        if (path:match("%.nupp$") or path:match("%.lua$")) then
             found[#found + 1] = path
         end
     end
@@ -259,7 +257,10 @@ end
 
 function M.everyBuiltinIsInTheStandardLists()
     local problems = listProblems(builtins.REGISTRY, ROOT, libraries.STANDARD)
-    assert(#problems == 0, "the builtin registry disagrees with the standard lists:\n  " .. table.concat(problems, "\n  "))
+    assert(
+        #problems == 0,
+        "the builtin registry disagrees with the standard lists:\n  " .. table.concat(problems, "\n  ")
+    )
 end
 
 function M.noModuleOutsideABuiltinReachesIt()

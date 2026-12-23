@@ -1,6 +1,7 @@
 module nupp.compiler.vm.nativeservice
 
 local unit = require("nupp.compiler.vm.nativeunit")
+local nativebindings = require("nupp.compiler.vm.nativebindings")
 local targetlayout = require("nupp.compiler.targetlayout")
 local nativeos = require("nupp.compiler.vm.nativeos")
 export const MAX_OWNERS: integer = 2048
@@ -3876,7 +3877,7 @@ local function requireClosure(root: string, requested: any, seen: any, found: an
             file:close()
         end
         for name in text:gmatch('require%("(nupp%.runtime%.[%w%.]+)"%)') do
-            if not seen[name] then
+            if not seen[name] and not nativebindings.MODULES[name] then
                 local candidate = root .. "/src/" .. name:gsub("%.", "/") .. ".nupp"
                 if sourceExists(candidate) then
                     seen[name] = true
@@ -3899,8 +3900,8 @@ local function reviewUnchanged(review: any): nil
 end
 
 local policySources = {
-    "src/nupp/runtime/vm/os.d.nupp",
-    "src/nupp/runtime/vm/intrinsics.d.nupp",
+    "src/nupp/runtime/vm/os.nupp",
+    "src/nupp/runtime/vm/intrinsics.nupp",
     "src/nupp/compiler/vm/nativeservice.nupp",
     "src/nupp/compiler/vm/nativeos.nupp"
 }
@@ -4023,8 +4024,8 @@ local function buildX64Startup(systemV: boolean): any
         permitted[name] = true
     end
     local policy = {
-        "src/nupp/runtime/vm/intrinsics.d.nupp",
-        "src/nupp/runtime/vm/os.d.nupp",
+        "src/nupp/runtime/vm/intrinsics.nupp",
+        "src/nupp/runtime/vm/os.nupp",
         "src/nupp/compiler/vm/nativeservice.nupp",
         "src/nupp/compiler/vm/nativeos.nupp",
         "native/corebridge/main.c"

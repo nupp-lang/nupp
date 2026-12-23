@@ -260,11 +260,11 @@ function M.buildReportsErrorsInDependencies()
     os.execute("rm -rf '" .. dir .. "'")
 end
 
-function M.declarationFilesPreservePropertyCapabilities()
+function M.sourceInterfacesPreservePropertyCapabilities()
     local dir = tempProject({
         ["nupp.lua"] = 'return {include = {"."}}\n',
         [
-            "cell.d.nupp"
+            "cell.nupp"
         ] = table.concat(
             {
                 "local cell: {",
@@ -272,7 +272,7 @@ function M.declarationFilesPreservePropertyCapabilities()
                 "    @writeonly value: string | integer,",
                 "    @readonly [string]: string,",
                 "    @writeonly [string]: string | integer",
-                "}",
+                ' } = {value = "ready"}',
                 "return cell",
             },
             "\n"
@@ -294,8 +294,12 @@ function M.declarationFilesPreservePropertyCapabilities()
         ),
     })
     local out = nupp(dir, "check main.nupp")
-    testAssert.eq(out, "", "property capabilities survive declaration files: " .. out)
-    os.execute("rm -rf '" .. dir .. "'")
+    testAssert.eq(out, "", "property capabilities survive an import: " .. out)
+    local fs = require("nupp.compiler.fs")
+    assert(fs.writeFile(dir .. "/cell.d.nupp", 'return {value = "stale"}'))
+    local migration = nupp(dir, "check")
+    assert(migration:find("NUPP1002", 1, true) and migration:find("cell.nupp", 1, true), migration)
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.importCWritesAModule()
@@ -529,7 +533,7 @@ return {
       targets = {
          tools = {kind = "modules", entries = {"tools.main"}},
          app = {kind = "modules", description = "Build the application",
-            entries = {"app.main"}, resources = {"src/app/*.d.nupp"}},
+            entries = {"app.main"}, resources = {"src/app/*.json"}},
       },
    },
    test = {build = "app", argv = {"luajit", "tests/run.lua"},

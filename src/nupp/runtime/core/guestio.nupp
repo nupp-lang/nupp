@@ -183,7 +183,7 @@ local function namesText(ctx: voidptr, fd: uint64): uint64
     return values.NIL
 end
 
--- filecalls' operation `op` with its arguments a, b and c (filecalls.d.nupp):
+-- filecalls' operation `op` with its arguments a, b and c (filecalls.nupp):
 -- a count, descriptor or position, the bytes read, or the negated error
 -- number, as the bridge's system call answered it.
 export function files(ctx: voidptr, op: uint64, a: uint64, b: uint64, c: uint64): uint64

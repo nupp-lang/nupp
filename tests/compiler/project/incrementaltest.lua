@@ -810,31 +810,30 @@ function M.diskWatcherChangesInvalidateQueriesAndProjectFiles()
     os.execute("rm -rf '" .. dir .. "'")
 end
 
--- A declaration answers a `require` but is not in the project's file list, so its
--- arrival and removal reach the modules that name it another way.
-function M.diskWatcherResolvesAnAddedAndDeletedDeclaration()
-    local dir = os.tmpname()
-    os.remove(dir)
-    os.execute("mkdir -p '" .. dir .. "'")
-    local mainPath = dir .. "/main.nupp"
-    local declaredPath = dir .. "/outside.d.nupp"
-
-    local function write(path, text)
-        local f = assert(io.open(path, "wb"))
-        f:write(text)
-        f:close()
-    end
-
-    write(mainPath, 'local outside = require("outside")\nreturn outside.value + 1\n')
+function M.diskWatcherNeverResolvesARetiredCompanion()
+    local fixture = require("helpers.projectfixture")
+    local dir = fixture.tempProject({
+        ["nupp.lua"] = 'return {include = {"src"}}',
+        ["src/main.nupp"] = 'local outside = require("outside")\nreturn outside.value + 1\n',
+    })
+    local main = dir .. "/src/main.nupp"
+    local companion = dir .. "/src/outside.d.nupp"
+    local provider = dir .. "/src/outside.nupp"
     local inc = incremental.new(dir)
-    assert(#inc.checkFile(mainPath).diags > 0, "the module is missing")
-    write(declaredPath, "local outside: {value: integer}\nreturn outside\n")
-    inc.diskChanged(declaredPath, 1)
-    testAssert.eq(#inc.checkFile(mainPath).diags, 0, "a created declaration answers the require")
-    os.remove(declaredPath)
-    inc.diskChanged(declaredPath, 3)
-    assert(#inc.checkFile(mainPath).diags > 0, "and a deleted one no longer does")
-    os.execute("rm -rf '" .. dir .. "'")
+    assert(#inc.checkFile(main).diags > 0)
+    fixture.write(companion, 'return {value = "wrong"}')
+    inc.diskChanged(companion, 1)
+    assert(not inc.modulePath("outside"))
+    assert(#inc.checkFile(main).diags > 0)
+    testAssert.eq(inc.checkFile(companion).diags[1].code, "NUPP1002")
+    fixture.write(provider, "return {value = 1}")
+    inc.diskChanged(provider, 1)
+    testAssert.eq(inc.modulePath("outside"), provider)
+    testAssert.eq(#inc.checkFile(main).diags, 0)
+    assert(os.remove(provider))
+    inc.diskChanged(provider, 3)
+    assert(not inc.modulePath("outside"))
+    fixture.remove(dir)
 end
 
 -- An exported alias moved to another module's record of the same shape changes

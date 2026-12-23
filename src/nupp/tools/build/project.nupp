@@ -58,7 +58,7 @@ type project.BuildOptions = {
     --- check narrows: a build compiles the whole source set whatever it was asked
     --- about.
     ---
-    --- A named file the project does not reach -- a declaration file, a `.lua`, a file
+    --- A named file the project does not reach -- a `.lua` or a file
     --- from outside -- is appended to `unchecked` rather than refused, for the caller
     --- to check on its own.
     paths: {string}?,
@@ -463,7 +463,7 @@ local function buildOne(
     -- edit to a command, to the language server, or to anything else the module build
     -- does not call now leaves the last build's artifacts reusable, where before it
     -- rebuilt the project. The carried declarations are part of it: a module is
-    -- checked against `lua.d.nupp` as much as against the checker.
+    -- checked against `globals.nupp` as much as against the checker.
     newState.moduleCompilerHash = cache.moduleCompilerFingerprint(
         fingerprint.sharedCacheDir(join(root, join(outDir, "cache"))),
         contentDigest

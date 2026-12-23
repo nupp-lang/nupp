@@ -13,12 +13,7 @@ function M.inputs(c, list)
     local changed, folders = {}, {}
     for _, file in ipairs(c.files) do
         local path = file.path
-        if path
-            and file.status ~= "D"
-            and path:match("%.nupp$")
-            and not path:match("%.d%.nupp$")
-            and #file.added > 0
-        then
+        if path and file.status ~= "D" and path:match("%.nupp$") and #file.added > 0 then
             changed[#changed + 1] = path
             folders[path:match("^(.*)/[^/]+$")] = true
         end
@@ -29,7 +24,7 @@ function M.inputs(c, list)
     end
     for folder in pairs(folders) do
         for _, path in ipairs(list(folder)) do
-            if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
+            if path:match("%.nupp$") then
                 set[path] = true
             end
         end

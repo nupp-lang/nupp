@@ -38,14 +38,13 @@ const GUEST_MODULE = "nupp.core.guestbuild"
 const GUEST_LOWERING = "src/nupp/compiler/vm/"
 -- Where the units project (tests/core/units/nupp.lua) resolves modules
 -- from, relative to the checkout root, in its order.
-const SEARCH = {"tests/core/units", "tests/fixtures/nativeheap", "src", "vm/lib", "vm/decls"}
-const SUFFIXES = {".nupp", ".d.nupp", "/init.nupp", ".lua", "/init.lua"}
+const SEARCH = {"tests/core/units", "tests/fixtures/nativeheap", "src", "vm/lib"}
+const SUFFIXES = {".nupp", "/init.nupp", ".lua", "/init.lua"}
 -- What the selection reads besides what it requires: every compiler source,
 -- the owned backend (nupp.compiler.s0) whole among them, the VM's
--- declarations, and the units project's configuration.
+-- operation modules, and the units project's configuration.
 const COMPILER_SOURCES = "src/nupp/compiler"
-const VM_DECLARATIONS = "src/nupp/runtime/vm"
-const DATA_DIRECTORIES = {"src/nupp/compiler/decls", "src/nupp/runtime/vm", "vm/decls"}
+local nativebindings = require("nupp.compiler.vm.nativebindings")
 const UNITS_PROJECT = "tests/core/units/nupp.lua"
 
 local function readFile(path: string): string?
@@ -193,11 +192,31 @@ local function collect(
     return true
 end
 
+-- The native backend reads these contracts even when a kernel has no
+-- ordinary runtime import edge to the operation module.
+local function bindingInputs(root: string, files: {[string]: boolean}): boolean
+    local directory = "src/nupp/runtime/vm"
+    for _, name in pairs(nativebindings.MODULES) do
+        local path = directory .. "/" .. name .. ".nupp"
+        if fs.exists(root .. "/" .. path) then
+            files[path] = true
+        end
+    end
+
+    return fs.exists(root .. "/" .. directory)
+end
+
+local function dataInputs(root: string, files: {[string]: boolean}): boolean
+    local bindings = bindingInputs(root, files)
+
+    return collect(root, "vm/prelude", ".nupp", true, files) and bindings
+end
+
 -- Every input of the kernels' compiler part under `root`, sorted.
 export function inputs(root: string): {string}
     local files = reached(root, {ROOT_MODULE})
     collect(root, COMPILER_SOURCES, ".nupp", true, files)
-    collect(root, VM_DECLARATIONS, ".d.nupp", false, files)
+    bindingInputs(root, files)
     if fs.exists(root .. "/" .. UNITS_PROJECT) then
         files[UNITS_PROJECT] = true
     end
@@ -248,10 +267,7 @@ local function onCore(root: string): (string, boolean)
         return "", false
     end
     local files: {[string]: boolean} = {}
-    local listed = true
-    for _, directory in ipairs(DATA_DIRECTORIES) do
-        listed = collect(root, directory, ".d.nupp", true, files) and listed
-    end
+    local listed = dataInputs(root, files)
     if fs.exists(root .. "/" .. UNITS_PROJECT) then
         files[UNITS_PROJECT] = true
     end
@@ -294,10 +310,7 @@ export function keyed(root: string, observe: (function(): string?)?): (string, b
             local files = producermodules.uncarried(modules, carried)
             -- Complete only when every declaration root and the units project
             -- are there.
-            local listed = true
-            for _, directory in ipairs(DATA_DIRECTORIES) do
-                listed = collect(root, directory, ".d.nupp", true, files) and listed
-            end
+            local listed = dataInputs(root, files)
             if listed and fs.exists(root .. "/" .. UNITS_PROJECT) then
                 files[UNITS_PROJECT] = true
                 return contentDigest(

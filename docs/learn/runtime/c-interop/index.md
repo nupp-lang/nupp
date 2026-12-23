@@ -153,9 +153,7 @@ Given `native/mini.h`, generate a committed Nupp module:
 nupp import-c native/mini.h --lib mini -o src/native/mini.nupp
 ```
 
-Write it to a `.nupp` file rather than a `.d.nupp` one. A declaration file is
-excluded from runtime module resolution, so the `cdef` statements would never
-execute and no binding would exist. Without `-o`, the output is the header's
+Keep the generated bindings in the source module. Without `-o`, the output is the header's
 basename in lowercase luacase with a `.nupp` extension, in the current directory.
 An output path whose module segments are not luacase is refused, since it would
 name a module no build accepts.

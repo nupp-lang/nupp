@@ -2016,7 +2016,7 @@ export function install(
             stat.resolvedType = n
             n.deriveDeclaration = stat
             n.moduleName = c.result.moduleName
-            if c.filename == "nupp:lua.d.nupp" and n.name == "Set" and n.declKind == "interface" then
+            if c.filename == "nupp:globals.nupp" and n.name == "Set" and n.declKind == "interface" then
                 -- The pinned checker also reads the prelude. Install the new
                 -- contracts here until that checker recognizes their names.
                 local element = assert(n.typeParams and n.typeParams[1])
@@ -2029,13 +2029,13 @@ export function install(
             if n.declKind == "interface" and stat.sealedTok then
                 n.sealedModule = n.moduleName or c.filename
             end
-            if (c.filename == "nupp:prelude.d.nupp" or c.result.moduleName == "own")
+            if (c.filename == "nupp:namespaces.nupp" or c.result.moduleName == "own")
                 and n.name == "Affine"
                 and n.declKind == "interface"
             then
                 n.intrinsicAffine = true
             end
-            if (c.filename == "nupp:prelude.d.nupp" or c.result.moduleName == "own")
+            if (c.filename == "nupp:namespaces.nupp" or c.result.moduleName == "own")
                 and n.name == "Copyable"
                 and n.declKind == "interface"
             then

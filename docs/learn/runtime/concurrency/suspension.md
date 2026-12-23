@@ -202,9 +202,11 @@ external I/O, or raise.
 
 An [effect contract](../../language/effects.md) includes suspension in its `suspends` member:
 
-```nupp [transport.d.nupp]
+```nupp:fragment
 @effects(suspends = true, raises = true)
-const receive: function(): string
+function receive(): string
+    return transport.receive()
+end
 ```
 
 Use `@effects` where an API needs a reviewed complete effect summary.

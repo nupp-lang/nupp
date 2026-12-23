@@ -1030,8 +1030,8 @@ jobs:
         shell: bash
         env: &catalog-key-inputs
           CATALOG_INPUTS: >-
-            ${{ hashFiles('src/nupp/compiler/decls/**', 'src/nupp/runtime/vm/**',
-            'vm/decls/**', 'tests/core/units/nupp.lua') }}
+            ${{ hashFiles('vm/prelude/**', 'src/nupp/runtime/vm/**',
+            'tests/core/units/nupp.lua') }}
         run: &catalog-key-script |
           generation=$(cat .nupp/core-cli/current)
           printf 'key=nupp-catalog-kernels-v1-%s-%s-%s-%s\n' \

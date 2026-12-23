@@ -42,7 +42,7 @@ function M.intersectionsBreakBetweenTheirOverloads()
     local src = "local pcall: function<A..., R...>(scoped f: function(A...): R..., A...):"
         .. " ((true, R...) | (false, any)) & function<A..., R...>(takes f: function(A...): R...,"
         .. " A...): ((true, R...) | (false, any))\n"
-    local out = formatter:format(src, "overloads.d.nupp")
+    local out = formatter:format(src, "overloads.nupp")
     local lines = {}
     for line in out:gmatch("(.-)\n") do
         lines[#lines + 1] = line
@@ -56,7 +56,7 @@ function M.intersectionsBreakBetweenTheirOverloads()
         lines[2],
         "    & function<A..., R...>(takes f: function(A...): R..., A...):" .. " ((true, R...) | (false, any))"
     )
-    testAssert.eq(formatter:format(out, "overloads.d.nupp"), out, "and the layout is stable")
+    testAssert.eq(formatter:format(out, "overloads.nupp"), out, "and the layout is stable")
 end
 
 -- Type parameters are part of a signature's header, the way a record's `is` clause is.
@@ -98,11 +98,11 @@ end
 function M.typeParametersStayOnTheSignatureLine()
     local src = "local xpcall: function<E, A..., R...>(scoped f: function(A...): R...,"
         .. " scoped handler: function(any): E, A...): ((true, R...) | (false, E))\n"
-    local out = formatter:format(src, "header.d.nupp")
+    local out = formatter:format(src, "header.nupp")
     if out:find("local xpcall: function<E, A..., R...>(\n", 1, true) == nil then
         error("the type parameters left the header line, got:\n" .. out, 0)
     end
-    testAssert.eq(formatter:format(out, "header.d.nupp"), out, "and the layout is stable")
+    testAssert.eq(formatter:format(out, "header.nupp"), out, "and the layout is stable")
 end
 
 -- A union longer than the width reads as one member per line. It used to be left over
@@ -131,7 +131,7 @@ end
 function M.longUnionsBreakBetweenTheirMembers()
     local src = "local kind: function(v: any): \"nil\" | \"boolean\" | \"number\" | \"string\""
         .. " | \"table\" | \"function\" | \"thread\" | \"userdata\" | \"cdata\"\n"
-    local out = formatter:format(src, "union.d.nupp")
+    local out = formatter:format(src, "union.nupp")
     for line in out:gmatch("(.-)\n") do
         if #line > 120 then
             error("a member per line keeps every one inside the width, got:\n" .. out, 0)
@@ -140,7 +140,7 @@ function M.longUnionsBreakBetweenTheirMembers()
     if out:find("\n    | \"boolean\"\n", 1, true) == nil then
         error("the union did not break between its members, got:\n" .. out, 0)
     end
-    testAssert.eq(formatter:format(out, "union.d.nupp"), out, "and the layout is stable")
+    testAssert.eq(formatter:format(out, "union.nupp"), out, "and the layout is stable")
 end
 
 -- An `if NAME = EXPR then` binding is spaced like an assignment and stays one.
