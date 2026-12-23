@@ -8,7 +8,7 @@ export const result = function(n: integer): number
     local s: integer = 0
     local i: integer = 1
     while i <= n do
-        s = s + i * 3
+        s = s + i
         i = i + 1
     end
 

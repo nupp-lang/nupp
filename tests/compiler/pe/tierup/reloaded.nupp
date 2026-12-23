@@ -4,7 +4,6 @@ module nupp.core.petierupreloaded
 -- petieruptest.lua compiles beside the program: functions a hot loop of the
 -- program calls, and the bodies the program replaces them with
 -- (hostcalls.hotreplace). Each captures one cell, as its replacement does.
-const hostcalls = require("nupp.runtime.hostcalls")
 
 local stepped: integer = 1
 local scaled: integer = 2
@@ -14,7 +13,7 @@ local function original(x: integer): integer
 end
 
 local function replacement(x: integer): integer
-    return x + stepped + 1
+    return x - stepped
 end
 
 local function other(x: integer): integer
@@ -22,19 +21,18 @@ local function other(x: integer): integer
 end
 
 local function otherNext(x: integer): integer
-    return x * scaled + 1
+    return x - scaled
 end
 
--- 0 and 1 answer the two functions; 2 and 3 answer the change that
--- replaces each: its id, its replacement's and the cells they capture.
-export const result = function(operation: integer): any
-    if operation == 0 then
+-- The two functions, then the body that replaces each.
+export const result = function(which: integer): function(integer): integer
+    if which == 0 then
         return original
-    elseif operation == 1 then
+    elseif which == 1 then
         return other
-    elseif operation == 2 then
-        return {assert(hostcalls.snapshotfunctionid(original)), assert(hostcalls.snapshotfunctionid(replacement)), 1}
+    elseif which == 2 then
+        return replacement
     end
 
-    return {assert(hostcalls.snapshotfunctionid(other)), assert(hostcalls.snapshotfunctionid(otherNext)), 1}
+    return otherNext
 end

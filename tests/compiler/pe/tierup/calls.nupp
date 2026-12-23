@@ -21,7 +21,9 @@ local function double(x: integer): integer
 end
 
 local function triple(x: integer): integer
-    return x + x + x
+    local twice = x + x
+
+    return twice + x
 end
 
 -- One call a turn, of a function the call names.
@@ -247,7 +249,12 @@ local function through(f: function(integer): integer, n: integer): number
     return s
 end
 
-local function replace(words: {integer}): boolean
+-- Replaces the body of `before` with `after`'s, which captures one cell
+-- as it does.
+local function replace(before: any, after: any): boolean
+    local words: {
+        integer
+    } = {assert(hostcalls.snapshotfunctionid(before)), assert(hostcalls.snapshotfunctionid(after)), 1}
     local bytes: {string} = {}
     for _, word in ipairs(words) do
         bytes[#bytes + 1] = string.char(word & 255, (word >> 8) & 255, (word >> 16) & 255, (word >> 24) & 255)
@@ -271,12 +278,16 @@ local function compiled(
     tierup.refuse(state)
     local answer = run()
     local before = state.compiled as integer
+    local refusals = #state.refusals
     local asked = tierup.stage(state)
     while tierup.schedule(state, requests) do
         while state.pending ~= nil do
             run()
             tierup.receive(state, responses)
         end
+    end
+    for at = refusals + 1, #state.refusals do
+        io.stderr:write("tierup refused in reload ", what, ": ", state.refusals[at] as string, "\n")
     end
     io.stderr:write(
         "tierup reload ",
@@ -312,11 +323,11 @@ local function reloads(
     sum = fold(fold(sum, first), run())
     -- Another function's reload.
     sum = fold(sum, through(g, 10))
-    assert(replace(chunked(3) as {integer}), "the unrelated replacement is refused")
+    assert(replace(g, chunked(3)), "the unrelated replacement is refused")
     sum = fold(sum, through(g, 10))
     sum = fold(sum, compiled(state, requests, responses, run, "unrelated"))
     -- The reload of the function the loop continues into.
-    assert(replace(chunked(2) as {integer}), "the replacement is refused")
+    assert(replace(f, chunked(2)), "the replacement is refused")
     local changed = compiled(state, requests, responses, run, "replaced")
     if changed == first then
         io.stderr:write("tierup reload kept the old body\n")

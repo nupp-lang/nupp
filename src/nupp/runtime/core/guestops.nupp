@@ -613,8 +613,15 @@ export function prepare(
             c,
             native.fieldOffset<catalog.Catalog>("plans")
         ) + actual * native.sizeOf<frames.WindowPlan>()
-        -- Only a heap closure's id is a function of the callee alone.
-        if entry ~= 0ULL and resolved == target and heapClosures(ctx) == 1ULL then
+        -- Only a heap closure's id is a function of the callee alone. A
+        -- closure whose body a reload replaced enters that body, which is a
+        -- function of its id until the next reload clears the cache
+        -- (replaceBodies), so tier-up finds what the call enters there too.
+        if entry ~= 0ULL
+            and target ~= 0ULL
+            and (resolved == target or reload.body(c, target - 1ULL) + 1ULL == resolved)
+            and heapClosures(ctx) == 1ULL
+        then
             local cached = native.pointer(entry)
             native.store64(cached, CALL_PC, native.address(pc))
             native.store64(cached, CALL_TARGET, target)
