@@ -31,8 +31,7 @@ rewrite is smaller, faster and written in the language it tests.
   `nupp test`'s options and `--json` output.
 - Keep `scripts/test-changed`, the CI change classifier and
   `.github/ci-coverage.json` in agreement with the suites that remain.
-- Take over the [compiler checks](../../done/testing/compiler-checks.md#design) spec's goal:
-  fast checks that replace review on compiler PRs, each within 60 s.
+- Fast checks that replace review on compiler PRs, each within 60 s.
 
 ## Design
 
@@ -152,8 +151,7 @@ that a shared helper or a table would remove.
 
 ### Review checks
 
-The [compiler checks](../../done/testing/compiler-checks.md#design) spec's design moves here:
-each check is one file under `tests/compiler/checks/` with its command,
+Each check is one file under `tests/compiler/checks/` with its command,
 its floor of cases and the paths that select it, runs in its own CI leg,
 stops itself at 60 s and fails below its floor. Checks of the kept
 checker, project model and tooling move as they are. Checks of the core

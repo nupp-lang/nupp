@@ -1,10 +1,10 @@
 -- The sharing pilot's disposable local server. Its clients are in sharedclient.lua.
 --
--- specs/done/compiler/shared-incremental-compiler.md compares one-shot commands
--- with one retained compiler served to several clients at once. This is that
--- server: one language session, the state owner for one project, behind a
--- local socket. It has no discovery, autostart, lifecycle or public protocol;
--- a client connects to the socket it was told about and speaks JSON-RPC.
+-- The sharing pilot compares one-shot commands with one retained compiler
+-- served to several clients at once. This is that server: one language session,
+-- the state owner for one project, behind a local socket. It has no discovery,
+-- autostart, lifecycle or public protocol; a client connects to the socket it
+-- was told about and speaks JSON-RPC.
 --
 -- Framing is the client's: an LSP or CLI client writes `Content-Length`
 -- frames, and an MCP client writes one JSON message per line, as MCP's stdio

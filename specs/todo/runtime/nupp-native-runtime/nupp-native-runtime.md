@@ -16,11 +16,10 @@ LSP latency and HTTP.
 The accepted runtime runs on [`core-dev`](https://github.com/nupp-lang/nupp/tree/b0b437c80307f3096088327b9a77b3abe4f27331).
 Nupp compiles the core to C and a native C toolchain builds it on all five
 bootstrap targets. That is the runtime's build until the owned backend
-builds it (the [owned runtime](../../../done/compiler/owned-runtime.md#tasks) spec),
+builds it (the [core rewrite](../../planning/rewrite-core.md#phases)),
 and generated C is then deleted. Nupp `main` at
 [`07a2b3160`](https://github.com/nupp-lang/nupp/tree/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6) still has
-the Rust workspace. The [rewrite epic](../../../done/planning/rewrite-nupp.md#tasks)
-tracks promotion. The [accepted release milestone](../../../done/runtime/native-core-landing.md#native-runtime-landing)
+the Rust workspace. The [accepted release milestone](../../../done/runtime/native-core-landing.md#native-runtime-landing)
 records the original source revision and validation.
 
 ### Post-landing validation
@@ -34,11 +33,9 @@ reproduces the stage 1 compiler and runtime outputs byte for byte.
 
 The macOS catalog jobs stream results, share compiled kernels and split
 the compiler workloads across jobs. The
-[rollout spec](../../../done/planning/rewrite-nupp.md#tasks) owns the hosted
-catalog run, and the
 [CI plan](../../../done/testing/ci-reliability-and-speed.md#native-core-ci-follow-up)
 owns its timings. The
-[compiler build plan](../../../done/compiler/shared-incremental-compiler.md#tasks)
+[incremental compiler](../../../design/planning/rewrite-core/incremental-compiler.md)
 owns self-build and frontend speed work.
 
 ### Current architecture
@@ -82,7 +79,7 @@ snapshots, reload or release.
   `nupp.snapshot`. Supervised game capture uses `nupp.vm`.
 - The [runtime contracts](../../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design),
   [snapshot plan](../../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design), and
-  [allocation plan](../../../done/performance/nupp-allocation-elimination.md#design)
+  [placement plan](../../../design/planning/rewrite-core/placement-and-collector.md)
   preserve the detailed contracts.
 
 ### HTTP delivery

@@ -8,7 +8,7 @@ category: Language
 
 Status: landed on the native core. Every task below is done, and this
 design records the contract and the decisions behind it. The
-[table and object design](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design)
+[language core](../../design/planning/rewrite-core/language-core.md)
 owns representation, tracing and ordinary table behavior.
 
 ### What it is

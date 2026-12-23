@@ -58,7 +58,7 @@ with every process's value, are in `results.json`.
 - `sieve`'s jit time is 14% above the interpreter's. The process runs with
   tier-up counting on; the extra is not explained.
 - There is no AOT column for guest code. Guest code is not compiled ahead of
-  time yet (`guest-aot` in `specs/done/compiler/compiled-tiers.md`), so there
+  time yet (the optimizing tier in `specs/todo/planning/rewrite-core.md`), so there
   is nothing native to time. The `@aot` functions the language has run on the
   same bytecode runtime as their callers. The cemit column is the runtime's
   ahead-of-time build, not an AOT build of the workload, and is labeled so.

@@ -39,8 +39,7 @@ elsewhere and stay where they are.
 The classes are ordered. A site takes the first class its proof admits, and an
 unproven site takes the collected heap. Placement fails closed: an unresolved
 alias, an unknown callee or an effect summary that widened to `top` keeps the
-allocation on the collected heap, as decision 7 of
-[allocation elimination](../../../done/performance/nupp-allocation-elimination.md#architecture-decisions)
+allocation on the collected heap, as allocation elimination
 already requires.
 
 ### Placement in bytecode
@@ -280,8 +279,8 @@ the collector side of this record and is held to these budgets.
 
 | Record | Section | Change |
 | --- | --- | --- |
-| [Core collector](../../../done/runtime/core-design-collector.md) | Design | Replaced. Non-moving generations, deterministic roots, isolated worker heaps, non-moving typed storage, the allocation failure path and the rejection of a copying nursery carry over. The Lua 5.4 framing, card bits only on large old tables, frozen tables, weak modes and finalizer ordering are replaced by the sections above. Its open tasks move to collector-and-barrier |
-| [Allocation elimination](../../../done/performance/nupp-allocation-elimination.md) | Architecture decision 3, stages A1 to A6 | Replaced. Static placement is decided before bytecode and serves every tier. The graph keeps only speculative partial escape. Decision 7 becomes `@nogc` and the fallback report. A4b carries over. A7 is answered: the collector stays non-moving and no nursery is built |
+| Core collector | Design | Replaced. Non-moving generations, deterministic roots, isolated worker heaps, non-moving typed storage, the allocation failure path and the rejection of a copying nursery carry over. The Lua 5.4 framing, card bits only on large old tables, frozen tables, weak modes and finalizer ordering are replaced by the sections above. Its open tasks move to collector-and-barrier |
+| Allocation elimination | Architecture decision 3, stages A1 to A6 | Replaced. Static placement is decided before bytecode and serves every tier. The graph keeps only speculative partial escape. Decision 7 becomes `@nogc` and the fallback report. A4b carries over. A7 is answered: the collector stays non-moving and no nursery is built |
 | Allocation elimination | Recovery and partial escape contracts | Moved to [handlers and staging](handlers-and-staging.md) |
 | [Runtime contracts](../../runtime/nupp-native-runtime/nupp-runtime-contracts.md#4-collector) | 4.4 | Amended by [Safepoints](#safepoints) |
 | Runtime contracts | 4.8a | Realized by the collector card table |

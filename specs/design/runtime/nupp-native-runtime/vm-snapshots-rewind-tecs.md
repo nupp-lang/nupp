@@ -639,9 +639,6 @@ Full keyframes plus forward deltas:
 - Record new, changed and deleted objects, changed roots, scheduler state and
   changed task frames.
 - **Dirty tracking, cheapest first:**
-  On the new core, the shared card barrier in
-  [placement and the collector](../../planning/rewrite-core/placement-and-collector.md)
-  records these marks, typed numeric stores included.
   1. Small objects: a "changed since last capture" mark. The header's `flags` byte
      has no free bit: all eight are used (`F_INTERNED`, `F_TOMBSTONE`,
      `F_SURVIVAL`, `F_OLD`, `F_TOUCHED`, `F_CARDS`, `F_FROZEN`, `F_LISTED`).

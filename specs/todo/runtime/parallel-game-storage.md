@@ -57,9 +57,7 @@ provide the corresponding static disjoint-borrow contract.
 
 - One CPU budget covers every supported worker path. Measure disjoint
   borrowed views on the current platform runtime.
-- Jobs run the native entries that `guest-aot` in
-  [compiled-tiers](../../done/compiler/compiled-tiers.md#tasks) compiles ahead of
-  time. Effectful
+- Jobs run native entries compiled ahead of time. Effectful
   borrowed helper calls are outside this plan.
 - `partition-worker-lane-jobs` waits on the
   [core rewrite](../planning/rewrite-core.md#phases), whose optimizing tier

@@ -3,11 +3,10 @@ The partial evaluator's specialization cache: layer 5 of the design in
 specs/done/compiler/partial-evaluation-compiler.md.
 
 An entry is keyed by the function, the profile it was evaluated under, the
-pattern of its known arguments, and two identities in the sense
-specs/done/compiler/shared-incremental-compiler.md gives them: the body's,
-which is the core form of the function itself, and its dependencies', which
-are the bodies of every function it can call. A changed callee therefore
-misses even though the caller's text did not change.
+pattern of its known arguments, and two identities: the body's, which is the
+core form of the function itself, and its dependencies', which are the bodies
+of every function it can call. A changed callee therefore misses even though
+the caller's text did not change.
 
 Known values compare by representation, not by `==`: the value's kind and
 exact bits, so `+0.0` and `-0.0` are different keys and an integer never shares
