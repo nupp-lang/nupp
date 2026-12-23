@@ -626,10 +626,15 @@ end
 --- `code` is. A handler that ends by dispatching to that function's first
 --- instruction then continues in its code, compiled as the caller's is, in the
 --- frame the handler made (`Callee`). The code at `options.address` must not
---- change while the graph's code is live. The graph is then optimized
---- (`optimize`, which takes `options.pipeline`, `disabled`, `budget`, `check`
---- and `machine`), and the second result is its report, with `inlined`, the
---- calls it continued through.
+--- change while the graph's code is live. A callee may carry `id`, its
+--- function's id: `assumed` in the report lists the ids continued into, and
+--- with `options.functionId`, the byte of a frame holding its function's id,
+--- the call is tested by that id in the frame it made, not by where the
+--- callee's code is, so code built before the program runs can continue
+--- through its calls; each `address` then only tells functions apart. The
+--- graph is then optimized (`optimize`, which takes `options.pipeline`,
+--- `disabled`, `budget`, `check` and `machine`), and the second result is its
+--- report, with `inlined`, the calls it continued through.
 export function compose(
     graphs: {[integer]: any},
     code: string,
@@ -805,7 +810,20 @@ export function compose(
                 end
             end
             local b = graph.block(g)
-            local matched = test(b, address(b, args[1]), constant(g, b, callee.address as integer, "uint64"), fallback)
+            local matched: any
+            if opts.functionId ~= nil and callee.id ~= nil then
+                -- The frame the call made names its function.
+                local at = constant(g, b, opts.functionId as integer, "int64")
+                local id = graph.nativeValue(g, "uint64")
+                append(b, "NativeLoad", id, {
+                    args[PARAMS],
+                    at,
+                    {source = "live", kind = "uint64", width = 8, signed = false, write = false}
+                })
+                matched = test(b, id, constant(g, b, callee.id as integer, "uint64"), fallback)
+            else
+                matched = test(b, address(b, args[1]), constant(g, b, callee.address as integer, "uint64"), fallback)
+            end
             matched.term = {kind = "jump", edges = {{target = entryOf(made, 0), args = {}}}, pos = 0}
             fallback = b.id
         end

@@ -8,7 +8,10 @@ module nupp.core.petierupcalls
 -- compiler answers, and the program says how many of its loops got code and
 -- how many calls that code continues through; then the loop runs twice
 -- more. Without NUPP_CORE_JIT=1 every run is the interpreter's. The answer
--- folds every result, so the two ways agree when their answers do.
+-- folds every result, so the two ways agree when their answers do. Last,
+-- a loop through a function of a loaded chunk is compiled and the chunk's
+-- functions are replaced (`reloads`).
+const hostcalls = require("nupp.runtime.hostcalls")
 local background = require("nupp.compiler.pe.background")
 local backgroundservice = require("nupp.compiler.pe.backgroundservice")
 local tierup = require("nupp.compiler.pe.tierup")
@@ -229,6 +232,99 @@ local function programs(
     return sum * 16 + repeated
 end
 
+-- The functions of a binary chunk (tests/compiler/pe/tierup/reloaded.nupp,
+-- at NUPP_TIERUP_CHUNK), which the program replaces while it runs.
+local chunkFile = assert(io.open(assert(os.getenv("NUPP_TIERUP_CHUNK")), "rb"))
+local chunked: any = assert(load(chunkFile:read("a") as string, "=reloaded", "b"))
+chunkFile:close()
+
+local function through(f: function(integer): integer, n: integer): number
+    local s: integer = 0
+    for i = 1, n do
+        s = (s + f(i)) % 100003
+    end
+
+    return s
+end
+
+local function replace(words: {integer}): boolean
+    local bytes: {string} = {}
+    for _, word in ipairs(words) do
+        bytes[#bytes + 1] = string.char(word & 255, (word >> 8) & 255, (word >> 16) & 255, (word >> 24) & 255)
+    end
+
+    return hostcalls.hotreplace(table.concat(bytes), false)
+end
+
+-- What `run` answers, the requests it leaves and the loops the compiler
+-- answers them with; without a compiler, what it answers alone.
+local function compiled(
+    state: any,
+    borrows requests: coroutine.Sender<string>?,
+    borrows responses: coroutine.Receiver<string>?,
+    run: function(): number,
+    what: string
+): number
+    if state == nil or requests == nil or responses == nil then
+        return run()
+    end
+    tierup.refuse(state)
+    local answer = run()
+    local before = state.compiled as integer
+    local asked = tierup.stage(state)
+    while tierup.schedule(state, requests) do
+        while state.pending ~= nil do
+            run()
+            tierup.receive(state, responses)
+        end
+    end
+    io.stderr:write(
+        "tierup reload ",
+        what,
+        " ",
+        tostring(asked),
+        " ",
+        tostring((state.compiled as integer) - before),
+        "\n"
+    )
+
+    return answer
+end
+
+-- A loop compiled through a function a loaded chunk made, which a reload
+-- then replaces: reloading another function leaves the loop its code, and
+-- reloading the one it continues into has it ask again, and answer what the
+-- new body does meanwhile. Folds each answer into `sum`.
+local function reloads(
+    state: any,
+    borrows requests: coroutine.Sender<string>?,
+    borrows responses: coroutine.Receiver<string>?,
+    sum: integer
+): integer
+    local f = chunked(0) as function(integer): integer
+    local g = chunked(1) as function(integer): integer
+
+    local function run(): number
+        return through(f, 500)
+    end
+
+    local first = compiled(state, requests, responses, run, "first")
+    sum = fold(fold(sum, first), run())
+    -- Another function's reload.
+    sum = fold(sum, through(g, 10))
+    assert(replace(chunked(3) as {integer}), "the unrelated replacement is refused")
+    sum = fold(sum, through(g, 10))
+    sum = fold(sum, compiled(state, requests, responses, run, "unrelated"))
+    -- The reload of the function the loop continues into.
+    assert(replace(chunked(2) as {integer}), "the replacement is refused")
+    local changed = compiled(state, requests, responses, run, "replaced")
+    if changed == first then
+        io.stderr:write("tierup reload kept the old body\n")
+    end
+
+    return fold(fold(sum, changed), run())
+end
+
 local state = kit()
 local result: integer = 0
 if state ~= nil then
@@ -237,9 +333,11 @@ if state ~= nil then
         borrows responses: coroutine.Receiver<string>
     ): nil
         result = programs(state, requests, responses)
+        result = reloads(state, requests, responses, result // 16) * 16 + result % 16
     end)
 else
     result = programs(state, nil, nil)
+    result = reloads(state, nil, nil, result // 16) * 16 + result % 16
 end
 
 export = result

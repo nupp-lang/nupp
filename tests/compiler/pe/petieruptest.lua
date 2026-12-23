@@ -985,10 +985,11 @@ function M.loopsContinueThroughTheirCalls()
     for _, name in ipairs(CALLING) do
         opcodes[#opcodes + 1] = name
     end
-    local bundle, kit = program("tests/compiler/pe/tierup/calls", nil, opcodes)
+    local bundle, kit, chunk = program("tests/compiler/pe/tierup/calls", "tests/compiler/pe/tierup/reloaded", opcodes)
     local dir = directory()
     write(dir .. "/program.bundle", bundle)
     write(dir .. "/kit.bin", background.encode(kit))
+    write(dir .. "/loaded.chunk", chunk)
     stageLibrary(dir)
     local tool = bridge()
     local interpreted, tiered = run(tool, dir, false), run(tool, dir, true)
@@ -1008,7 +1009,24 @@ function M.loopsContinueThroughTheirCalls()
         test.eq((inlined or 0) > 0, compiled, name .. "'s code continues through its calls: " .. tiered.text)
     end
     test((tiered.entered or 0) > 1000, "later back edges enter the code: " .. tiered.text)
-    discard(dir, {"program.bundle", "kit.bin", "in.bin", "out.bin"})
+    -- A loop through a function of a loaded chunk gets code; reloading
+    -- another function of the chunk leaves it that code, and reloading the
+    -- one it continues into has it ask and get code again. The answers
+    -- agreeing above says each run called the body current then.
+    test.eq(tiered.text:match("tierup reload first (%d+ %d+)"), "1 1", "the loop gets code: " .. tiered.text)
+    test.eq(
+        tiered.text:match("tierup reload unrelated (%d+ %d+)"),
+        "0 0",
+        "an unrelated reload leaves the loop its code: " .. tiered.text
+    )
+    test.eq(
+        tiered.text:match("tierup reload replaced (%d+ %d+)"),
+        "1 1",
+        "the loop compiles again after its callee's reload: " .. tiered.text
+    )
+    test(not tiered.text:find("kept the old body", 1, true), "the reload changes what the loop calls: " .. tiered.text)
+    test(not interpreted.text:find("kept the old body", 1, true), "interpreted, too: " .. interpreted.text)
+    discard(dir, {"program.bundle", "kit.bin", "loaded.chunk", "in.bin", "out.bin"})
 end
 
 -- The loops of tests/compiler/pe/tierup/measure.nupp, timed interpreted
