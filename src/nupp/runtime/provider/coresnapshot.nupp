@@ -159,7 +159,35 @@ local options: codec.Options = {
     end
 }
 
-export function saveData(value: any): string
+-- How a graph is written (saveThread, saveData): by the native walk,
+-- falling back to the codec for a graph it cannot write; by it alone; or by
+-- the codec.
+local type CheckpointMode = "native" | "only" | "reference"
+
+-- What the native walk may decide for plain data itself: nothing but that a
+-- tracked table is the codec's to refuse.
+local plainAccelerator: encoder.Accelerator = {
+    bound = {},
+    boundKind = "",
+    asks = {tracked},
+    askMetatables = {},
+    recordFields = function(_: any): ({string}?, {any}?)
+        return nil, nil
+    end
+}
+
+--- Plain `value` as the codec writes it. `mode` is for tests that compare
+--- the native walk's bytes with the codec's, as saveThread's is.
+export function saveData(value: any, mode: CheckpointMode?): string
+    if mode == "reference" then
+        return codec.encode(value, false, options)
+    end
+    local bytes = encoder.encode(value, options, plainAccelerator)
+    if bytes ~= nil then
+        return bytes
+    end
+    assert(mode ~= "only", "snapshot: the native walk cannot write this data")
+
     return codec.encode(value, false, options)
 end
 
@@ -649,10 +677,6 @@ local function bindCheckpointResource(kind: string, descriptor: string): any
 
     return nil
 end
-
--- How a checkpoint is written (saveThread): by the native walk, falling back
--- to the codec for a graph it cannot write; by it alone; or by the codec.
-local type CheckpointMode = "native" | "only" | "reference"
 
 local checkpointMode: CheckpointMode = "native"
 

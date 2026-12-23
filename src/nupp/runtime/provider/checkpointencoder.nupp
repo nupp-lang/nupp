@@ -54,6 +54,9 @@ export type Accelerator = {
     recordFields: function(any): ({string}?, {any}?)
 }
 
+-- Whether a walk is running.
+local encoding = false
+
 -- The answer the native walk takes for `pending`, read once its object is
 -- written.
 local function answer(pending: codec.Classified, options: codec.Options, schemas: {codec.RecordSchema}): {any}
@@ -85,8 +88,13 @@ end
 --- caller's codec writes instead: the hooks the walk ran have run once.
 --- @raises string when a hook refuses an object, as the codec raises it.
 export function encode(value: any, options: codec.Options, accelerator: Accelerator): string?
+    -- A hook the walk runs may save a graph of its own, which the codec
+    -- writes: one instance has one walk.
+    if encoding then
+        return nil
+    end
     assert(options.copyTableField == nil and options.strict, "snapshot: the native walk writes strict graphs")
-    local tableMetatable = assert(options.tableMetatable)
+    local tableMetatable = options.tableMetatable
     local classifier = codec.classifier(value, options)
     local metas: {[any]: any} = {}
     local fields: {{string}} = {}
@@ -95,13 +103,22 @@ export function encode(value: any, options: codec.Options, accelerator: Accelera
     local held: {any} = {}
     local config: {
         any
-    } = {accelerator.bound, accelerator.boundKind, accelerator.asks, metas, fields, checks, options.callables ~= nil}
+    } = {
+        accelerator.bound,
+        accelerator.boundKind,
+        accelerator.asks,
+        metas,
+        fields,
+        checks,
+        options.callables ~= nil,
+        options.storage ~= nil
+    }
 
     -- Tables with the metatable of the one just classified save alike, so
     -- the walk writes the rest itself.
     local function learn(item: any, pending: codec.Classified): nil
         local kind = pending.kind
-        if kind ~= KIND_TABLE and kind ~= KIND_SET and kind ~= KIND_RECORD then
+        if tableMetatable == nil or kind ~= KIND_TABLE and kind ~= KIND_SET and kind ~= KIND_RECORD then
             return
         end
         local metatable = tableMetatable(item)
@@ -120,6 +137,7 @@ export function encode(value: any, options: codec.Options, accelerator: Accelera
         end
     end
 
+    encoding = true
     local walked, result = pcall(function(): string?
         local status = hostcalls.snapshotencode(BEGIN, value, config, nil)
         while status ~= true do
@@ -140,6 +158,7 @@ export function encode(value: any, options: codec.Options, accelerator: Accelera
         return framed as string
     end)
     hostcalls.snapshotencode(RELEASE, nil, nil, nil)
+    encoding = false
     if not walked then
         error(result, 0)
     end

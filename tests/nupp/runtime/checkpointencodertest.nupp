@@ -181,4 +181,27 @@ function M.manyObjectsGrowTheWalkAndMatchTheCodec(): nil
     assert(#value.rows == 20000 and value.rows[20000].name == "row20000")
 end
 
+-- Plain data the native walk writes as the codec does, a checkpoint's bytes
+-- among it as a capture's envelope holds them.
+function M.plainDataMatchesTheCodec(): nil
+    local continuation = coresnapshot.saveThread(suspended({rows = {1, 2, 3}}))
+    local long = string.rep("abcdefgh", 40)
+    local value = {
+        continuation = continuation,
+        again = continuation,
+        files = {{path = "save.bin", position = 12}},
+        now = 160,
+        wakeAt = 176.5,
+        long = long,
+        [long] = long .. "!",
+        members = table.createset("a", "b", 3),
+        nan = 0 / 0
+    }
+    local native = coresnapshot.saveData(value, "only")
+    local reference = coresnapshot.saveData(value, "reference")
+    assert(native == reference, ("the native walk wrote %d bytes, the codec %d"):format(#native, #reference))
+    local copy = coresnapshot.loadData(native)
+    assert(copy.continuation == continuation and copy[long] == long .. "!" and copy.files[1].position == 12)
+end
+
 return M

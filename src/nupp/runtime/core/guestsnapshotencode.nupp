@@ -72,6 +72,7 @@ export const RELEASE: uint64 = 3ULL
 --   5  by shape number plus one, the record's field names; 6 how each
 --      field is checked (CHECK_), or a metatable the field's table has
 --   7  true when closures, cells and threads may be saved
+--   8  true when numeric storage may be saved
 const CONFIG_BOUND: uint64 = 1ULL
 const CONFIG_BOUND_KIND: uint64 = 2ULL
 const CONFIG_ASKS: uint64 = 3ULL
@@ -79,6 +80,7 @@ const CONFIG_METAS: uint64 = 4ULL
 const CONFIG_FIELDS: uint64 = 5ULL
 const CONFIG_CHECKS: uint64 = 6ULL
 const CONFIG_CALLABLES: uint64 = 7ULL
+const CONFIG_STORAGE: uint64 = 8ULL
 
 -- How a record field's value is checked before it is saved.
 const CHECK_ANY: uint64 = 0ULL
@@ -713,7 +715,9 @@ end
 
 local function nativeStorage(e: voidptr, value: uint64): uint64
     local object = value & values.PAYLOAD
-    if not snapshotstorage.inspectable(object) then
+    if native.load64(e, native.fieldOffset<scratch.Encoder>("storage")) ~= values.TRUE
+        or not snapshotstorage.inspectable(object)
+    then
         return ASK
     end
     local kind = storage.elementkind(object)
@@ -827,6 +831,7 @@ local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
     native.store64(e, native.fieldOffset<scratch.Encoder>("fields"), fields)
     native.store64(e, native.fieldOffset<scratch.Encoder>("checks"), checks)
     native.store64(e, native.fieldOffset<scratch.Encoder>("callables"), configured(config, CONFIG_CALLABLES))
+    native.store64(e, native.fieldOffset<scratch.Encoder>("storage"), configured(config, CONFIG_STORAGE))
     scratch.setRunLength(objectsOf(e), 0ULL)
     scratch.setRunLength(marksOf(e), 0ULL)
     scratch.setRunLength(slotsOf(e), 0ULL)

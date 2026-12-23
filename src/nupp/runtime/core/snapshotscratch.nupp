@@ -85,6 +85,7 @@ export struct Encoder
     fields: uint64
     checks: uint64
     callables: uint64
+    storage: uint64
     -- The last metatable a walk looked up and what `metas` held for it.
     lastMeta: uint64
     lastClass: uint64
