@@ -730,6 +730,7 @@ return {
                 sources = {
                     "src/nupp",
                     "src/serde",
+                    "src/sqlite",
                     "src/bytes",
                     "src/types",
                     "src/own.nupp",
@@ -741,6 +742,7 @@ return {
                     "src/debug",
                     "src/utf8.nupp",
                     "src/assert.nupp",
+                    "src/warn.nupp",
                     "src/simd.nupp",
                     "src/events.nupp"
                 },
