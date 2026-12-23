@@ -25,9 +25,9 @@ export function serve(takes requests: coroutine.Receiver<string>, takes answers:
             if request == "" then
                 break
             end
-            local header, code = background.tierInput(request)
+            local header, code, calls = background.tierInput(request)
             local count = #code // graphstage.INSTRUCTION_BYTES
-            local ok, made, reason = pcall(tierup.compile, kit, code, count, header)
+            local ok, made, reason = pcall(tierup.compile, kit, code, count, header, calls)
             if not ok then
                 reason, made = tostring(made), nil
             end

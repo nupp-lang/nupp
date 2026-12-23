@@ -44,7 +44,18 @@ handed no kit does not tier up. It holds:
 - `symbols`, each callable function's byte in the runtime's code by
   qualified name, `heights`, the arena bytes its call chain spills, and
   `extent`, the arena bytes a handler's chain may spill;
-- `options`, `compose`'s.
+- `options`, `compose`'s;
+- `calls`, where given, where the interpreter's call cache is
+  (guestops.prepare), so that a loop's calls continue into the functions
+  they entered: `scope`, the context's byte holding the service scope;
+  `entries`, the scope's byte holding the cache; `slots` and `bytes`, how
+  many entries it has and how far apart; `shift`, the bits of an
+  instruction's address below its entry's number; `pc` and `info`, an
+  entry's key and function info; `code`, `count` and `id`, a function
+  info's bytecode, instruction count and id; and `depth`, how many calls
+  deep the code continues, 2 when absent. The pages of a loop's code end
+  with the ids of the functions it continued into, then their count, a
+  word each, for a reload to find the loops it breaks (tiering.invalidate).
 ]]
 module nupp.compiler.pe.tierup
 
@@ -124,17 +135,45 @@ end
 --- Whether a reachable block in the native graph can reach itself.
 export const loops = graphloops.hasCycle
 
+-- The resolver `graphstage.compose` takes as `options.callee`, of what
+-- `callees` gathered: the function each call the interpreter made entered.
+local function calleeOf(calls: any): any
+    local byAddress: any = {}
+
+    local function gather(at: integer, found: any): nil
+        if found == nil or byAddress[at] ~= nil then
+            return
+        end
+        byAddress[at] = found
+        for _, callee in pairs(found) do
+            gather(callee.address as integer, callee.calls)
+        end
+    end
+
+    gather(calls.address as integer, calls.calls)
+
+    return function(at: integer, _: string, i: integer): any
+        local found = byAddress[at]
+        return found ~= nil and found[i] or nil
+    end
+end
+
 local function compileSpan(
     kit: any,
     code: string,
     first: integer,
     last: integer,
     requireLoop: boolean,
-    exitAt: integer?
+    exitAt: integer?,
+    calls: any?
 ): (any, string?)
     local options: any = {}
     for k, v in pairs(kit.options or {}) do
         options[k] = v
+    end
+    if calls ~= nil and calls.calls ~= nil then
+        options.address = calls.address
+        options.callee = calleeOf(calls)
     end
     options.entry = first
     options.exitAt = exitAt
@@ -180,7 +219,7 @@ local function compileSpan(
         return nil, ("a frame of %d bytes, past the handlers' %d"):format(need, kit.extent as integer)
     end
 
-    return {code = emitted, last = last, phases = phases}, nil
+    return {code = emitted, last = last, phases = phases, inlined = report.inlined, assumed = report.assumed or {}}, nil
 end
 
 --- Compiles a function from its entry instruction. Returns its native code,
@@ -203,7 +242,10 @@ end
 --- Compiles the loop starting at `header`, returning its native code,
 --- last instruction and pass times, or nil and the reason it was refused.
 --- `poll` places the code in memory.
-export function compile(kit: any, code: string, count: integer, header: integer): (any, string?)
+--- `calls`, where given, is what `snapshot` found of the calls the loop
+--- makes: `address`, where `code` is, and `calls`, by instruction, the
+--- function each entered (`callees`), which the code then continues into.
+export function compile(kit: any, code: string, count: integer, header: integer, calls: any?): (any, string?)
     if header < 0 or header >= count or #code ~= count * INSTRUCTION_BYTES then
         return nil, "the header is outside the function"
     end
@@ -215,7 +257,7 @@ export function compile(kit: any, code: string, count: integer, header: integer)
         return nil, "no back edge to the header"
     end
 
-    return compileSpan(kit, code, header, last as integer, true)
+    return compileSpan(kit, code, header, last as integer, true, nil, calls)
 end
 
 --- A compiler for the requests of the program it is in, with `kit`.
@@ -271,8 +313,54 @@ local function fill(emitted: any, at: integer, size: number, symbols: {[string]:
     end
 end
 
--- Copies the bytecode while its owner holds the closure. The worker receives
--- just the bytecode and indices.
+-- The most instructions of a callee a snapshot copies.
+const CALLEE_LIMIT = 256
+
+-- The functions the interpreter entered from the calls in the `count`
+-- instructions at `at`, as the call cache of the service scope at `scope`
+-- holds them (guestops.prepare): by instruction, `{address, code, count,
+-- calls}`, with the functions each of those entered, `depth` calls on.
+-- Nil where nothing was found or the kit names no cache.
+local function callees(kit: any, scope: integer, at: integer, count: integer, depth: integer): any
+    local cache = kit.calls
+    if cache == nil or depth <= 0 then
+        return nil
+    end
+    local entries = load(scope + (cache.entries as integer))
+    if entries == 0 then
+        return nil
+    end
+    local found: any = nil
+    for i = 0, count - 1 do
+        local pc = at + i * INSTRUCTION_BYTES
+        local entry = entries + (
+            (pc >> (cache.shift as integer)) & ((cache.slots as integer) - 1)
+        ) * (cache.bytes as integer)
+        if load(entry + (cache.pc as integer)) == pc then
+            local info = load(entry + (cache.info as integer))
+            local code = info ~= 0 and load(info + (cache.code as integer)) or 0
+            local n = info ~= 0 and load(info + (cache.count as integer)) or 0
+            if code ~= 0 and n > 0 and n <= CALLEE_LIMIT then
+                found = found or {}
+                found[
+                    i
+                ] = {
+                    address = code,
+                    code = bytes(code, n * INSTRUCTION_BYTES),
+                    count = n,
+                    id = cache.id ~= nil and load(info + (cache.id as integer)) or nil,
+                    calls = callees(kit, scope, code, n, depth - 1)
+                }
+            end
+        end
+    end
+
+    return found
+end
+
+-- Copies the bytecode while its owner holds the closure, with the bytecode
+-- of the functions its calls entered (`callees`). The worker receives just
+-- the bytecode and indices.
 local function snapshot(kit: any, record: integer): (any, string?)
     local fields = kit.record
     local pc = load(record + (fields.pc as integer))
@@ -282,16 +370,35 @@ local function snapshot(kit: any, record: integer): (any, string?)
         return nil, "the request names no instruction"
     end
 
+    local calls: any = nil
+    if kit.calls ~= nil then
+        local context = load(record + (kit.record.context as integer))
+        local scope = load(context + (kit.calls.scope as integer))
+        calls = {address = code, calls = callees(kit, scope, code, count, kit.calls.depth or 2)}
+    end
+
     return {
         code = bytes(code, count * INSTRUCTION_BYTES),
         count = count,
-        header = (pc - code) // INSTRUCTION_BYTES
+        header = (pc - code) // INSTRUCTION_BYTES,
+        calls = calls
     }, nil
+end
+
+-- Ends the `size` bytes of pages at `at` with the ids of the functions
+-- the code was composed into, then their count, a word each, for a reload
+-- to find the loops it breaks (tiering.invalidate).
+local function trail(at: integer, size: integer, assumed: {integer}): nil
+    local last = at + size - 8
+    assert(nupp_core_code(STORE64, last, #assumed) == 1, "tierup: the bridge refused a store")
+    for i, id in ipairs(assumed) do
+        assert(nupp_core_code(STORE64, last - 8 * i, id) == 1, "tierup: the bridge refused a store")
+    end
 end
 
 -- Maps and fills code in the requesting thread at the addresses of that
 -- thread's runtime. A worker's response has no mapped pages or addresses.
-local function place(kit: any, emitted: any, record: integer): (integer?, any)
+local function place(kit: any, emitted: any, record: integer, assumed: {integer}?): (integer?, any)
     local context = load(record + (kit.record.context as integer))
     local dispatch = load(context + (kit.dispatch as integer))
     local base = load(dispatch + (kit.anchor.opcode as integer) * 8) - (kit.anchor.offset as integer)
@@ -304,13 +411,18 @@ local function place(kit: any, emitted: any, record: integer): (integer?, any)
             callees = callees + 1
         end
     end
-    local size = graphstage.extent(emitted, callees)
+    local ids = assumed or {}
+    local code = (graphstage.extent(emitted, callees) + 7) // 8 * 8
+    local size = code + (#ids + 1) * 8
     local at = nupp_core_code(MAP, 0, size) as integer
     if at == 0 then
         return nil, "the bridge mapped no pages"
     end
     -- What fails once the pages are mapped unmaps them before it is raised.
-    local ok, problem = pcall(fill, emitted, at, size, symbols)
+    local ok, problem = pcall(function(): nil
+        fill(emitted, at, code, symbols)
+        trail(at, size, ids)
+    end)
     if not ok then
         nupp_core_code(FREE, at, size)
         error(problem, 0)
@@ -326,7 +438,7 @@ end
 
 local function publish(state: any, record: integer, made: any): nil
     local kit = state.kit
-    local ok, at, size = pcall(place, kit, made.code, record)
+    local ok, at, size = pcall(place, kit, made.code, record, made.assumed)
     if not ok or at == nil then
         refuseRecord(state, record, tostring(ok and size or at))
         return
@@ -351,7 +463,7 @@ local function synchronous(state: any, record: integer): nil
         refuseRecord(state, record, refused as string)
         return
     end
-    local made, why = compile(state.kit, request.code, request.count, request.header)
+    local made, why = compile(state.kit, request.code, request.count, request.header, request.calls)
     if made == nil then
         refuseRecord(state, record, why as string)
         return
@@ -406,7 +518,7 @@ local function submit(kit: any, record: integer, borrows output: coroutine.Sende
     if request == nil then
         return false, reason
     end
-    local status = output:trysend(background.tierRequest(request.header, request.code))
+    local status = output:trysend(background.tierRequest(request.header, request.code, request.calls))
     local sent = status == "sent"
 
     return sent, not sent and "the background compiler cannot take the request" or nil

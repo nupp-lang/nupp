@@ -40,6 +40,7 @@ local handlers = require("nupp.compiler.pe.handlers")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local background = require("nupp.compiler.pe.background")
 local tierup = require("nupp.compiler.pe.tierup")
+local metadata = require("nupp.compiler.vm.metadata")
 local M = {}
 
 function M.guestWordsKeepAllFourBytesInLittleEndianOrder()
@@ -144,6 +145,9 @@ local COMPILED = {
     "GetCell"
 }
 local BRANCHES = {"Jmp", "JmpIf", "JmpIfNot"}
+-- What a loop that calls functions holds besides: the calls, the returns,
+-- and what its callees read of their closures.
+local CALLING = {"CallK", "Ret", "RetN", "GetUpval", "SetCell"}
 -- The runtime modules, and the one function, whose leaf graphs are inlined
 -- into the handlers that call them.
 local INLINED = {
@@ -217,6 +221,41 @@ local function derived(names)
     end
 
     local context, tiering = constants("nupp.runtime.core.context"), constants("nupp.runtime.core.tiering")
+
+    -- The byte `field` of struct `name` in `module` starts at on this host.
+    local function offset(module, name, field)
+        for _, block in ipairs(build.session.tree(module).root.blocks) do
+            for _, item in ipairs(block.stats) do
+                local declaration = item.kind == "exportStmt" and item.stat or item
+                if declaration.name and declaration.name.text == name then
+                    local layout = metadata.structLayout(declaration, targetlayout.hostKey())
+                    assert(layout.supported, "no layout of " .. name .. ": " .. tostring(layout.error))
+                    for _, member in ipairs(layout.fields) do
+                        if member.name == field then
+                            return member.offset
+                        end
+                    end
+                end
+            end
+        end
+        error("no field " .. name .. "." .. field .. " in " .. module, 0)
+    end
+
+    -- Where the call cache is (nupp.runtime.core.guestops.prepare), as the
+    -- kit's `calls` names it for tier-up's compiler.
+    local scope, ops = constants("nupp.runtime.core.guestscope"), constants("nupp.runtime.core.guestops")
+    local calls = {
+        scope = context.SERVICE_SCOPE.value,
+        entries = offset("nupp.runtime.core.guestscope", "Services", "calls"),
+        slots = scope.CALL_SLOTS.value,
+        bytes = scope.CALL_BYTES.value,
+        shift = ops.INSTRUCTION_SHIFT.value,
+        pc = ops.CALL_PC.value,
+        info = ops.CALL_INFO.value,
+        code = offset("nupp.runtime.core.frames", "FunctionInfo", "code"),
+        count = offset("nupp.runtime.core.frames", "FunctionInfo", "instructionCount"),
+        id = offset("nupp.runtime.core.frames", "FunctionInfo", "id")
+    }
     local graphs, effects = {}, {}
     runtime = function(requested)
         local selected, selectedEffects = {}, {}
@@ -238,7 +277,13 @@ local function derived(names)
             end)
         end
 
-        return {graphs = selected, effects = selectedEffects, context = context, tiering = tiering}
+        return {
+            graphs = selected,
+            effects = selectedEffects,
+            context = context,
+            tiering = tiering,
+            calls = calls
+        }
     end
 
     return runtime(names or COMPILED)
@@ -359,6 +404,7 @@ local function program(fixture, chunk, opcodes, target)
         symbols = symbols,
         heights = heights,
         extent = extent,
+        calls = r.calls,
         options = {speculate = true}
     }
 
@@ -920,6 +966,43 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
     test(refused["the header's opcode has no handler graph"], "a header with no graph is refused: " .. tiered.text)
     test(refused["no loop is left in the code"], "a loop that leaves on every turn is refused: " .. tiered.text)
     discard(dir, {"program.bundle", "kit.bin", "loaded.chunk", "in.bin", "out.bin"})
+end
+
+-- Loops that call functions continue into them in the code they get
+-- (graphstage.compose's `callee`): the call cache names what each call
+-- entered, and the code agrees with the interpreter, the turns that enter
+-- another function than the cache holds and the calls past the depth the
+-- code continues to included.
+function M.loopsContinueThroughTheirCalls()
+    if x64Target() ~= nil or not supported() then
+        return
+    end
+    local opcodes = {}
+    for _, name in ipairs(COMPILED) do
+        opcodes[#opcodes + 1] = name
+    end
+    for _, name in ipairs(CALLING) do
+        opcodes[#opcodes + 1] = name
+    end
+    local bundle, kit = program("tests/compiler/pe/tierup/calls", nil, opcodes)
+    local dir = directory()
+    write(dir .. "/program.bundle", bundle)
+    write(dir .. "/kit.bin", background.encode(kit))
+    stageLibrary(dir)
+    local tool = bridge()
+    local interpreted, tiered = run(tool, dir, false), run(tool, dir, true)
+    test.eq(interpreted.status, 0, "interpreted: " .. interpreted.text)
+    test.eq(tiered.status, 0, "tiered: " .. tiered.text)
+    test(interpreted.result ~= nil, "the program answers")
+    test.eq(tiered.result, interpreted.result, "the two ways agree: " .. tiered.text)
+    test.eq(tiered.result & 15, 7, "every tiered loop repeats itself: " .. tiered.text)
+    for _, name in ipairs({"direct", "chain", "captured", "dynamic", "alternating", "iterated", "recursive"}) do
+        local inlined = tonumber(tiered.text:match("tierup loops of " .. name .. " %d+ of %d+ inlined (%d+)"))
+        test((tiered.loops[name] or 0) > 0, name .. " gets code: " .. tiered.text)
+        test((inlined or 0) > 0, name .. "'s code continues through its calls: " .. tiered.text)
+    end
+    test((tiered.entered or 0) > 1000, "later back edges enter the code: " .. tiered.text)
+    discard(dir, {"program.bundle", "kit.bin", "in.bin", "out.bin"})
 end
 
 -- The loops of tests/compiler/pe/tierup/measure.nupp, timed interpreted

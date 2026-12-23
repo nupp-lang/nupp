@@ -36,6 +36,7 @@ const frames = require("nupp.runtime.core.frames")
 const compiled = require("nupp.runtime.core.compiledcode")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const values = require("nupp.runtime.vm.values")
+const reload = require("nupp.runtime.core.guestreload")
 
 --- The back edges a header takes before it is hot.
 const THRESHOLD: uint64 = 64ULL
@@ -204,6 +205,57 @@ local function answered(services: voidptr, s: voidptr, record: uint64): uint64
     )
 
     return answer
+end
+
+-- Whether the code at `base`, of `bytes`, was composed into a function
+-- whose body a reload replaced: its pages end with those functions' ids
+-- and their count (nupp.compiler.pe.tierup).
+local function broken(c: voidptr, base: uint64, bytes: uint64): boolean
+    if bytes < 8ULL then
+        return false
+    end
+    local last = base + bytes - 8ULL
+    local count = native.load64(native.pointer(last), 0)
+    if count > (bytes - 8ULL) // 8ULL then
+        return false
+    end
+    local i: uint64 = 1ULL
+    while i <= count do
+        local id = native.load64(native.pointer(last - 8ULL * i), 0)
+        if reload.body(c, id) ~= id then
+            return true
+        end
+        i = i + 1ULL
+    end
+
+    return false
+end
+
+--- After a reload (guestops.replaceBodies): every loop whose code was
+--- composed into a function the reload replaced counts again from 0, so
+--- it compiles again once it is hot. A frame still running that code exits
+--- to the interpreter at the call whose callee is no longer the one it
+--- composed: its guard on the callee's code fails. Other loops keep theirs.
+export function invalidate(ctx: voidptr): nil
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local state = native.load64(services, native.fieldOffset<guestscope.Services>("jit"))
+    if state == UNASKED or state == OFF then
+        return
+    end
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local headers = field(native.pointer(state), native.fieldOffset<guestscope.Tiering>("headers"))
+    local i: uint64 = 0ULL
+    while i < HEADERS do
+        local r = native.pointer(headers + i * RECORD_BYTES)
+        local held = native.load64(r, RECORD_STATE)
+        if native.load64(r, RECORD_PC) ~= 0ULL
+            and held > WAITING
+            and broken(c, held, native.load64(r, RECORD_ANSWER_BYTES))
+        then
+            native.store64(r, RECORD_STATE, 0ULL)
+        end
+        i = i + 1ULL
+    end
 end
 
 --- A back edge of `frame` to the loop header at `pc`, taken in a context
