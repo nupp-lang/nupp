@@ -13,7 +13,7 @@ local function original(x: integer): integer
 end
 
 local function replacement(x: integer): integer
-    return x + stepped + 1
+    return x - stepped
 end
 
 local function other(x: integer): integer
@@ -21,7 +21,7 @@ local function other(x: integer): integer
 end
 
 local function otherNext(x: integer): integer
-    return x * scaled + 1
+    return x - scaled
 end
 
 -- The two functions, then the body that replaces each.

@@ -21,7 +21,9 @@ local function double(x: integer): integer
 end
 
 local function triple(x: integer): integer
-    return x + x + x
+    local twice = x + x
+
+    return twice + x
 end
 
 -- One call a turn, of a function the call names.
