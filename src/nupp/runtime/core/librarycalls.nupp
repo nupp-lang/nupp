@@ -419,6 +419,10 @@ export function libraryname(id: uint64): uint64
         return 164ULL
     elseif id == 257ULL then
         return 165ULL
+    elseif id == 259ULL then
+        return 40ULL
+    elseif id == 260ULL then
+        return 40ULL
     end
 
     return 0ULL

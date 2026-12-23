@@ -3512,6 +3512,10 @@ local function iteratedLoop(ev: any, s: any, plan: any): nil
     bindNames(ev, s, s.names, readAll(ev, named))
     plannedBody(ev, s, lp, function(): nil
     end)
+    -- What follows the loop is built after its body in block order too, as
+    -- a counted loop's join is: the checked require sites are held to the
+    -- graph in that order (route.refusal).
+    builder.advance(b)
 end
 
 -- A numeric or generic `for`. Its desugared loop runs where the graph is

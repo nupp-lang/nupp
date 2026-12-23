@@ -16,6 +16,7 @@ local scalartypeof = require("nupp.compiler.vm.scalartypeof")
 local ownedclosures = require("nupp.compiler.vm.ownedclosures")
 local construction = require("nupp.compiler.vm.construction")
 local constructionreuse = require("nupp.compiler.vm.constructionreuse")
+local emptytables = require("nupp.compiler.vm.emptytables")
 local setownership = require("nupp.compiler.vm.setownership")
 local taggedstructs = require("nupp.compiler.vm.taggedstructs")
 local exportforwarders = require("nupp.compiler.vm.exportforwarders")
@@ -1673,37 +1674,15 @@ export function hooks(keepRecords: boolean?): any
     -- A loop over a state table advanced by library step `id`, which
     -- answers whether it continues and leaves the bound names from key
     -- `offset + 1` on.
-    local function stepped(stat: any, state: integer, id: integer, offset: integer): any
-        local function step(c: any, node: any, v: any): (integer, boolean)
-            return c.emit(node, "LibCall", {id, v[1]}, "tagged"), false
-        end
-
-        return {
-            values = {state},
-            first = step,
-            test = step,
-            advance = function(c: any, node: any, v: any): (integer, integer?)
-                return v[1], nil
-            end,
-            bind = function(c: any, node: any, v: any): any
-                local bound = {}
-                for index = 1, #stat.names do
-                    local key = c.emit(node, "K", {pool(c, "int64", tostring(offset + index))}, "tagged")
-                    bound[index] = c.emit(node, "GetIdx", {v[1], key}, "tagged")
-                end
-
-                return bound
-            end
-        }
-    end
-
     -- `for i, v in ipairs(t)`: i counts from 1 while t[i] is not nil. The
     -- element is read for the test and again for the body, which only a
     -- metatable could tell apart; the core has none yet.
     profile.genericFor = function(ctx: any, stat: any): any
         local source = stat.exprs[1]
-        -- `for k, v in pairs(t)`: a state table {t, key, k, v} the next
-        -- step advances, leaving the pair at keys 3 and 4.
+        -- `for k, v in pairs(t)`: each step asks for the key after the
+        -- last (PAIRS_NEXT), carried as the loop's control, and reads its
+        -- value raw, so the loop makes no state table. The loop leaves at
+        -- a nil key, whose raw read is nil too.
         if #stat.exprs == 1 and source.kind == "call" and source.resolvedGlobal == "pairs" then
             refuseUnless(#(source.args.exprs or {}) == 1 and #stat.names <= 2, "pairs takes one table")
             local t = ctx.expression(source.args.exprs[1], "tagged")
@@ -1711,17 +1690,28 @@ export function hooks(keepRecords: boolean?): any
                 return nil
             end
             local held = ctx.hold(t)
-            local state = ctx.emit(stat, "NewTable", {}, "tagged")
-            local subjectKey = ctx.emit(
-                stat,
-                "K",
-                {pool(ctx, "int64", tostring(corelibrary.key("PAIRS", "TABLE")))},
-                "tagged"
-            )
-            ctx.emit(stat, "SetIdx", {state, subjectKey, ctx.readHeld(held)}, nil)
+            local controls = {
+                ctx.emit(stat, "Nil", {}, "tagged"),
+                ctx.readHeld(held),
+                ctx.emit(stat, "Nil", {}, "tagged")
+            }
             ctx.release(held)
 
-            return stepped(stat, state, corelibrary.id("NEXT_STEP"), corelibrary.key("PAIRS", "KEY") - 1)
+            return {
+                values = controls,
+                iterate = function(c: any, node: any, v: any): {integer}?
+                    local key = c.emit(node, "LibCall", {corelibrary.id("PAIRS_NEXT"), v[2], v[3]}, "tagged")
+                    if #stat.names < 2 then
+                        return {key}
+                    end
+
+                    return {key, c.emit(node, "LibCall", {corelibrary.id("RAWGET"), v[2], key}, "tagged")}
+                end,
+                ended = function(c: any, node: any, first: integer): integer
+                    local none = c.emit(node, "Nil", {}, "tagged")
+                    return c.emit(node, "Eq", {first, none}, "tagged")
+                end
+            }
         end
         -- `for names in f, s, c`: f(s, c) each step, as Lua runs any
         -- iterator, a wrapped coroutine's included; the loop leaves at a
@@ -2377,7 +2367,12 @@ export function hooks(keepRecords: boolean?): any
             for index, value in ipairs(operands) do
                 held[index] = ctx.hold(value)
             end
-            local pack = taggedcalls.openinvoke(ctx, last)
+            -- The return reads the pack whole as it leaves, so a library call
+            -- may leave its results in the scope's one result pack rather
+            -- than a fresh table, unless cleanups run between the two or a
+            -- module's body keeps its result while finalizers run.
+            local immediate = not taggedvalues.cleanupGraphs[ctx.g] and ctx.fn.kind == "function" and not ctx.fn.main
+            local pack = taggedcalls.openinvoke(ctx, last, immediate)
             if pack == nil or ctx.block == nil then
                 for _, handle in ipairs(held) do
                     ctx.release(handle)
@@ -2980,6 +2975,7 @@ export function hooks(keepRecords: boolean?): any
         if ctx.hasSetUnion then
             setownership.apply(g)
         end
+        emptytables.apply(g)
         graph.verify(g)
         if ctx.hasRecordConstruction then
             localrecord.analyze(g, catalog(ctx), not keepRecords)

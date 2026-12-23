@@ -166,6 +166,9 @@ export struct Services
     -- in (`resultPack`), read at once by the instruction after, or 0 until
     -- one has.
     results: uint64
+    -- The frozen empty table a read-only `x or {}` stands for
+    -- (`emptyTable`), or 0 until one is asked for.
+    emptytable: uint64
     -- The records whose in-place snapshot restore may still roll back.
     snapshotTargets: uint64
     -- The cancellation value a worker can raise while its job is running.
@@ -468,6 +471,7 @@ local function initializeHeap(
         native.store64(services, native.fieldOffset<Services>("pending"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("structtypes"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("results"), 0ULL)
+        native.store64(services, native.fieldOffset<Services>("emptytable"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("snapshotTargets"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("workerCancellation"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("boundedError"), 0ULL)
@@ -804,6 +808,25 @@ export function resultPack(ctx: voidptr, results: uint64): uint64
     end
 
     return t
+end
+
+-- The one frozen empty table (EMPTY_TABLE), made the first time it is
+-- asked for: what an empty constructor the program only reads stands for,
+-- so it allocates nothing each time it runs. Answers its value.
+export function emptyTable(ctx: voidptr): uint64
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local at = native.fieldOffset<Services>("emptytable")
+    local held = native.load64(services, at)
+    if held ~= 0ULL then
+        return held
+    end
+    local t = newTable(ctx)
+    @unsafe do
+        tables.freeze(native.pointer(guestHeap(ctx)) as heap.Heap*, t)
+    end
+    native.store64(services, at, values.TAG_OBJ | t)
+
+    return values.TAG_OBJ | t
 end
 
 -- A fresh table whose array part is packed as `kind` (coretables), with

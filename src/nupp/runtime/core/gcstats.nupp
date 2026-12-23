@@ -175,6 +175,10 @@ local function allocations(buffer: voidptr, metrics: heap.AllocationMetrics*): n
         line(buffer, 0x736976746f6f72ULL, metrics.rootVisits) -- rootvis
         line(buffer, 0x736976646c696863ULL, metrics.childVisits) -- childvis
         line(buffer, 0x736f6e616e6367ULL, metrics.gcNanos) -- gcnanos
+        line(buffer, 0x736f6e616e6e696dULL, metrics.minorNanos) -- minnanos
+        line(buffer, 0x736f6e616e7472ULL, metrics.rootNanos) -- rtnanos
+        line(buffer, 0x736f6e616e6463ULL, metrics.cardNanos) -- cdnanos
+        line(buffer, 0x736f6e616e797773ULL, metrics.sweepNanos) -- swynanos
     end
 end
 

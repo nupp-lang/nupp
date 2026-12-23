@@ -106,6 +106,45 @@ static double sieve (int64_t n) {
   return (double)count;
 }
 
+static int64_t mix (int64_t x, int64_t i) {
+  return (x + i) % 65521;
+}
+
+static double calls (int64_t n) {
+  int64_t s = 1;
+
+  for (int64_t i = 1; i <= n; i++) {
+    s = mix(s, i);
+  }
+
+  return (double)s;
+}
+
+/* What the closure captures, and its body. */
+struct accumulator {
+  int64_t total;
+  int64_t step;
+};
+
+static int64_t accumulate (struct accumulator *self, int64_t x) {
+  int64_t scaled = x * self->step;
+
+  self->total = (self->total + scaled) % 1000003;
+
+  return self->total;
+}
+
+static double closures (int64_t n) {
+  struct accumulator add = {0, 3};
+  int64_t s = 0;
+
+  for (int64_t i = 1; i <= n; i++) {
+    s = accumulate(&add, i);
+  }
+
+  return (double)s;
+}
+
 static const struct {
   const char *name;
   workload run;
@@ -118,6 +157,8 @@ static const struct {
     {"floats", floats, 3000000, 3000000},
     {"fib", fib, 30, 2692537},
     {"sieve", sieve, 2000000, 2000000},
+    {"calls", calls, 3000000, 3000000},
+    {"closures", closures, 3000000, 3000000},
 };
 
 static double now (void) {

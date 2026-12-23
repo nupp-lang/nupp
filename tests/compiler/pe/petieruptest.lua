@@ -284,6 +284,9 @@ local function program(fixture, chunk, opcodes, target)
         },
         refused = r.tiering.REFUSED.value,
         again = r.tiering.AGAIN.value,
+        -- EXACT_INTEGER_CHAIN (nupp.compiler.vm.corelibrary): two integer
+        -- operators answered early, or nil to have their instructions run.
+        shortcuts = {opcode = opcode("LibCall"), ids = {[254] = true}, none = opcode("Nil")},
         anchor = {opcode = jmp, offset = dispatch[jmp + 1]},
         symbols = symbols,
         heights = heights,
@@ -928,12 +931,15 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
     end
     -- The programs whose loops are of opcodes the kit has graphs for get
     -- code, `loaded`'s, which a loaded chunk made, among them; the others
-    -- leave the kit on every turn or at the header.
+    -- leave the kit on every turn or at the header. `wraps` multiplies and
+    -- adds in one expression past what an integer holds: its shortcut call
+    -- is compiled as the two operators, which leave where it overflows.
     local compiles = {
         integers = true,
         floats = true,
         branches = true,
         nested = true,
+        wraps = true,
         early = true,
         texts = true,
         counted = true,

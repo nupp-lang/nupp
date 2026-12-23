@@ -1,0 +1,123 @@
+module nupp.core.catalogloopallocations
+
+-- What the loops and calls that no longer allocate still answer: `pairs`
+-- stepping by key (PAIRS_NEXT), the frozen empty table a read-only `x or {}`
+-- stands for (EMPTY_TABLE), and library results returned through the scope's
+-- one result pack (the `fills` calls).
+local type Node = {
+    items: {integer}?,
+    names: {[string]: integer}?
+}
+
+local function listed(node: Node): integer
+    local sum: integer = 0
+    for _, item in ipairs(node.items or {}) do
+        sum = sum + item
+    end
+
+    return sum
+end
+
+local function counted(node: Node): integer
+    local items = node.items or {}
+
+    return #items + (items[1] or 0)
+end
+
+local function keyed(node: Node): integer
+    local sum: integer = 0
+    for _, value in pairs(node.names or {}) do
+        sum = sum + value
+    end
+
+    return sum
+end
+
+-- The table a store reaches is the function's own, every call.
+local function written(node: Node): {integer}
+    local items = node.items or {}
+    items[#items + 1] = 4
+
+    return items
+end
+
+assert(listed({items = {1, 2}}) == 3 and listed({}) == 0)
+assert(counted({items = {5}}) == 6 and counted({}) == 0)
+assert(keyed({names = {x = 3, y = 4}}) == 7 and keyed({}) == 0)
+local first, second = written({}), written({})
+assert(first ~= second and #first == 1 and #second == 1)
+assert(listed({}) == 0 and counted({}) == 0, "a store elsewhere never reaches the shared empty table")
+
+-- Every pair once, in the order next gives them.
+local mixed: {[any]: any} = {10, 20, 30, x = 1, y = 2, [2.5] = 3, [false] = 4}
+local seen: integer, total: integer = 0, 0
+local order: {any} = {}
+for key, value in pairs(mixed) do
+    seen = seen + 1
+    total = total + (value as integer)
+    order[seen] = key
+end
+assert(seen == 7 and total == 70)
+local after: any = nil
+for index = 1, seen do
+    after = next(mixed, after)
+    assert(after == order[index])
+end
+assert(next(mixed, after) == nil)
+
+-- Assigning the loop's key does not move the loop, and clearing a field
+-- during the traversal is allowed.
+local visits: integer = 0
+for key, value in pairs(mixed) do
+    visits = visits + 1
+    mixed[key] = nil
+    key = "elsewhere"
+end
+assert(visits == 7 and next(mixed) == nil)
+
+-- A loop over one name, a nested loop over the same table, and an early
+-- leave.
+local grid: {[string]: integer} = {a = 1, b = 2, c = 3}
+local pairsSeen: integer = 0
+for outer in pairs(grid) do
+    for inner, value in pairs(grid) do
+        if inner == outer then
+            pairsSeen = pairsSeen + value
+            break
+        end
+    end
+end
+assert(pairsSeen == 6)
+
+-- `pairs` of a value that is no table raises as the iterator does.
+local ok, message = pcall(function(): nil
+    for _ in pairs(nil as any) do
+    end
+end)
+assert(not ok and tostring(message):find("table expected", 1, true) ~= nil)
+
+-- Library results returned whole, read by the caller at once.
+local function found(s: string, pattern: string): ...any
+    return string.find(s, pattern, 1, true)
+end
+
+local function bytes(s: string): ...any
+    return string.byte(s, 1, -1)
+end
+
+local function following(t: {[any]: any}, key: any): ...any
+    return next(t, key)
+end
+
+local from, to = found("hello", "ll")
+assert(from == 3 and to == 4 and found("hello", "z") == nil)
+local a, b, c = bytes("abc")
+assert(a == 97 and b == 98 and c == 99 and select("#", bytes("")) == 0)
+local key, value = following({7}, nil)
+assert(key == 1 and value == 7 and select("#", following({}, nil)) == 1)
+-- One call's results are read before the next fills the pack.
+local packed = {found("hello", "l")}
+local again = {found("hello", "o")}
+assert(packed[1] == 3 and packed[2] == 3 and again[1] == 5 and again[2] == 5)
+
+export const result = 1

@@ -1362,7 +1362,9 @@ export function minorcycle(h: heap.Heap*): nil
         h.minor = 1ULL
         weak.weakCycleReset(h)
         walkRoots(h, true, nil)
+        local afterRoots = startGCTime(metrics)
         cardscan(h)
+        local afterCards = startGCTime(metrics)
         local i: uint64 = 0ULL
         while i < h.remembered.count do
             rememberscan(h, native.pointer(heap.wordAt(h.remembered, i)) as heap.Header*)
@@ -1371,9 +1373,18 @@ export function minorcycle(h: heap.Heap*): nil
         converge(h)
         atomic(h)
         rememberkeep(h)
+        local settling = startGCTime(metrics)
         cardkeep(h)
+        local sweeping = startGCTime(metrics)
         sweepyoung(h)
         h.minor = 0ULL
+        if metrics ~= nil then
+            local ended = nupp_core_monotonic_nanos()
+            metrics.rootNanos = metrics.rootNanos + (afterRoots - started)
+            metrics.cardNanos = metrics.cardNanos + (afterCards - afterRoots) + (sweeping - settling)
+            metrics.sweepNanos = metrics.sweepNanos + (ended - sweeping)
+            metrics.minorNanos = metrics.minorNanos + (ended - started)
+        end
         recordGCTime(metrics, started)
     end
 end

@@ -137,7 +137,7 @@ end
 local loads = {}
 for run = 1, runs do
     io.stderr:write(("run %d of %d\n"):format(run, runs))
-    loads[#loads + 1] = tonumber(first("cut -d' ' -f1 /proc/loadavg"))
+    loads[#loads + 1] = tonumber(first("cut -d' ' -f1 /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg | cut -d' ' -f2"))
     local s, t = capture(("env BENCH_REPS=%s %s"):format(reps, quote(binary)))
     assert(s == 0, t)
     for line in t:gmatch("[^\n]+") do
@@ -179,13 +179,13 @@ end
 local machine = {
     host = first("uname -srm"),
     cpu = first(
-        "sed -n 's/^model name[^:]*: //p;s/^Model name:[ \\t]*//p' /proc/cpuinfo; lscpu | sed -n 's/^Model name:[ \\t]*//p'"
+        "sed -n 's/^model name[^:]*: //p;s/^Model name:[ \\t]*//p' /proc/cpuinfo 2>/dev/null; lscpu 2>/dev/null | sed -n 's/^Model name:[ \\t]*//p'; sysctl -n machdep.cpu.brand_string 2>/dev/null"
     ),
-    cores = first("nproc"),
+    cores = first("nproc 2>/dev/null || sysctl -n hw.ncpu"),
     -- One-minute load average before each run, and after the last.
     loadMin = math.min(unpack(loads)),
     loadMax = math.max(unpack(loads)),
-    loadEnd = tonumber(first("cut -d' ' -f1 /proc/loadavg")),
+    loadEnd = tonumber(first("cut -d' ' -f1 /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg | cut -d' ' -f2")),
     luajit = first(quote(luajit) .. " -v"),
     cc = first(quote(cc) .. " --version"),
     nupp = os.getenv("BENCH_NUPP_REV") or "unknown",
