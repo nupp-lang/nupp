@@ -381,70 +381,63 @@ local function refuse(root: any, item: any, message: string, callables: Callable
     error(message, 0)
 end
 
---- Encodes plain `value` in the VM's plain graph format.
---- `ordered` gives identical bytes for the same graph regardless of key
---- insertion order. Ordered graphs require scalar keys.
---- @raises string when the value holds a function, a thread, a userdata, or
---- more than the format allows.
-export function encode(value: any, ordered: boolean?, options: Options?): string
-    local ids: {[any]: integer} = {}
-    local objects: {Pending} = {}
-    -- Strings used as table keys are interned on the VM, which looks keys up
-    -- by identity. Keep each key's encoded reference within this frame.
-    local keyed: {[string]: string} = {}
-    local frameKind = PLAIN_GRAPH
+--- One object of a graph: what `classify` decided it saves as. Exposed for
+--- an encoder that walks the graph itself (nupp.runtime.provider.checkpointencoder)
+--- and asks the codec only about the objects it cannot classify.
+export type Classified = Pending
+
+--- What a graph's objects have needed so far: its record schemas, in the
+--- order the walk met them, whether the frame must be a legacy one, and
+--- whether it holds executable objects.
+export type Classifier = {
+    classify: function(any, integer): Pending,
+    schemas: {RecordSchema},
+    legacy: boolean,
+    executable: boolean
+}
+
+--- The classification `encode` gives each object it meets under `value`,
+--- given the `count` objects met before it.
+--- @raises string when the object is one the graph cannot contain.
+export function classifier(value: any, options: Options?): Classifier
     local schemas: {RecordSchema} = {}
     local shapeIds: {[any]: integer} = {}
     local recordSchema = options and options.recordSchema
-    local captureSlots = options and options.captureSlots
     local tableMetatable = options and options.tableMetatable
-    local copyTableField = options and options.copyTableField
     local callables = options and options.callables
     local captureBinding = options and options.captureBinding
     local threadBindings = options and options.threads
     local storage = options and options.storage
     local sets = options and options.sets
-    local executable = false
+    local state: Classifier = {
+        classify = function(_: any, _: integer): Pending
+            error("unreachable", 0)
+        end,
+        schemas = schemas,
+        legacy = false,
+        executable = false
+    }
 
-    local function discover(item: any): nil
+    state.classify = function(item: any, count: integer): Pending
         local kind = type(item)
-        if kind == "nil" or kind == "boolean" then
-            return
-        end
-        -- Discovery needs only the distinction between immediate numbers
-        -- and boxed integers. Encode the value bits once, when writing it.
-        if kind == "number" and (math.type(item) == "float" or inlineInteger(item as integer)) then
-            return
-        end
-        if ids[item] ~= nil then
-            return
-        end
         if captureBinding ~= nil then
             local resource, descriptor = captureBinding(item)
             if resource ~= nil then
                 assert(descriptor ~= nil, "snapshot: a binding must have a descriptor")
-                assert(#objects < ITEMS, "too many graph objects")
-                objects[
-                    #objects + 1
-                ] = {kind = KIND_RESOURCE, value = item, resource = resource, descriptor = descriptor}
-                ids[item] = #objects - 1
-                frameKind = LEGACY_GRAPH
-                return
+                assert(count < ITEMS, "too many graph objects")
+                state.legacy = true
+                return {kind = KIND_RESOURCE, value = item, resource = resource, descriptor = descriptor}
             end
         end
         if kind == "thread" and threadBindings ~= nil and callables ~= nil then
-            assert(#objects < ITEMS, "too many graph objects")
-            local state = threadBindings.describe(item)
-            objects[
-                #objects + 1
-            ] = {
-                kind = state == nil and KIND_CHECKPOINT_MAIN or KIND_CHECKPOINT_THREAD,
+            assert(count < ITEMS, "too many graph objects")
+            local checkpoint = threadBindings.describe(item)
+            state.legacy, state.executable = true, true
+            return {
+                kind = checkpoint == nil and KIND_CHECKPOINT_MAIN or KIND_CHECKPOINT_THREAD,
                 value = item,
-                checkpoint = state
+                checkpoint = checkpoint
             }
-            ids[item] = #objects - 1
-            frameKind, executable = LEGACY_GRAPH, true
-            return
         end
         local functionId = (kind == "function" or kind == "userdata")
             and callables ~= nil
@@ -454,16 +447,16 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
         if kind ~= "string" and kind ~= "table" and kind ~= "number" and functionId == nil and raw == nil then
             refuse(value, item, "plain data cannot contain a " .. kind, callables)
         end
-        if #objects >= ITEMS then
+        if count >= ITEMS then
             error("too many graph objects", 0)
         end
         local objectKind = kind == "string" and KIND_STR or kind == "table" and KIND_TABLE or KIND_INTEGER
         if functionId ~= nil then
             objectKind = functionId == CELL_ID and KIND_CELL or KIND_CLOSURE
-            frameKind, executable = LEGACY_GRAPH, true
+            state.legacy, state.executable = true, true
         elseif raw ~= nil then
             objectKind = raw.owner == nil and KIND_TYPED_STORAGE or KIND_STORAGE_VIEW
-            frameKind = LEGACY_GRAPH
+            state.legacy = true
         end
         local resource: string? = nil
         local descriptor: string? = nil
@@ -478,7 +471,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             if resource ~= nil then
                 assert(descriptor ~= nil, "a resource capture must return a descriptor")
                 objectKind = KIND_RESOURCE
-                frameKind = LEGACY_GRAPH
+                state.legacy = true
             end
         end
         local shape: integer? = nil
@@ -497,21 +490,22 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
                     schemas[shape + 1] = schema
                     shapeIds[schema] = shape
                 end
-                objectKind, frameKind, metatable = KIND_RECORD, LEGACY_GRAPH, nil
+                objectKind, metatable = KIND_RECORD, nil
+                state.legacy = true
             elseif metatable ~= nil then
                 if tableMetatable == nil then
                     error("plain data cannot contain records, resources, or metatables", 0)
                 end
                 assert(type(metatable) == "table", "snapshot: metatable must be a table")
-                frameKind = LEGACY_GRAPH
+                state.legacy = true
             end
         end
         if objectKind == KIND_TABLE and sets ~= nil and sets.inspect(item) then
-            objectKind, frameKind = KIND_SET, LEGACY_GRAPH
+            objectKind = KIND_SET
+            state.legacy = true
         end
-        objects[
-            #objects + 1
-        ] = {
+
+        return {
             kind = objectKind,
             value = item,
             resource = resource,
@@ -521,6 +515,64 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             functionId = functionId,
             storage = raw
         }
+    end
+
+    return state
+end
+
+--- The schema section of a graph's payload: each record schema the graph's
+--- records name, in shape order.
+export function schemaSection(schemas: {RecordSchema}): string
+    local parts: {string} = {u32bytes(#schemas)}
+    for _, schema in ipairs(schemas) do
+        parts[#parts + 1] = u32bytes(#schema.name)
+        parts[#parts + 1] = schema.name
+        parts[#parts + 1] = string.char(schema.structural and 1 or 0)
+        parts[#parts + 1] = u32bytes(#schema.fields)
+        for index, field in ipairs(schema.fields) do
+            local tag = schema.types[index]
+            parts[#parts + 1] = u32bytes(#field)
+            parts[#parts + 1] = field
+            parts[#parts + 1] = u32bytes(#tag)
+            parts[#parts + 1] = tag
+        end
+    end
+
+    return table.concat(parts)
+end
+
+--- Encodes plain `value` in the VM's plain graph format.
+--- `ordered` gives identical bytes for the same graph regardless of key
+--- insertion order. Ordered graphs require scalar keys.
+--- @raises string when the value holds a function, a thread, a userdata, or
+--- more than the format allows.
+export function encode(value: any, ordered: boolean?, options: Options?): string
+    local ids: {[any]: integer} = {}
+    local objects: {Pending} = {}
+    -- Strings used as table keys are interned on the VM, which looks keys up
+    -- by identity. Keep each key's encoded reference within this frame.
+    local keyed: {[string]: string} = {}
+    local objectClassifier = classifier(value, options)
+    local schemas = objectClassifier.schemas
+    local classify = objectClassifier.classify
+    local captureSlots = options and options.captureSlots
+    local copyTableField = options and options.copyTableField
+    local callables = options and options.callables
+
+    local function discover(item: any): nil
+        local kind = type(item)
+        if kind == "nil" or kind == "boolean" then
+            return
+        end
+        -- Discovery needs only the distinction between immediate numbers
+        -- and boxed integers. Encode the value bits once, when writing it.
+        if kind == "number" and (math.type(item) == "float" or inlineInteger(item as integer)) then
+            return
+        end
+        if ids[item] ~= nil then
+            return
+        end
+        objects[#objects + 1] = classify(item, #objects)
         ids[item] = #objects - 1
     end
 
@@ -685,23 +737,14 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
         put(value)
     end
 
-    if executable then
+    if objectClassifier.executable then
         local digest = assert(callables).codeIdentity()
         assert(#digest == CODE_DIGEST_BYTES, "snapshot: invalid compiler digest")
         put("\1" .. digest)
     else
         put(string.rep("\0", 1 + CODE_DIGEST_BYTES))
     end
-    put(u32bytes(#schemas))
-    for _, schema in ipairs(schemas) do
-        text(schema.name)
-        put(string.char(schema.structural and 1 or 0))
-        put(u32bytes(#schema.fields))
-        for index, field in ipairs(schema.fields) do
-            text(field)
-            text(schema.types[index])
-        end
-    end
+    put(schemaSection(schemas))
     refs({value}, 1)
     put(u32bytes(#objects))
     for _, pending in ipairs(objects) do
@@ -756,6 +799,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     end
 
     local checksum = options and options.checksum or crc32
+    local frameKind = objectClassifier.legacy and LEGACY_GRAPH or PLAIN_GRAPH
 
     return MAGIC .. string.char(frameKind) .. u64bytes(#payload as uint64) .. u32bytes(checksum(payload)) .. payload
 end
