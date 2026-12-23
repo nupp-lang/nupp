@@ -67,10 +67,10 @@ the migration is open, then use the generated reference for the living API.
 
 ## Coverage
 
-The inventory covers 3,118 names. Keep or change 1,881 operations and
-1,124 types, fields and values. Retire 88 operations and 25 other names.
+The inventory covers 3,118 names. Keep or change 1,877 operations and
+1,124 types, fields and values. Retire 92 operations and 25 other names.
 Count each overload set once and count renamed operations under the new
-name. The proposed compiler calls and types are additional.
+name. Proposed additions are counted separately.
 
 Generate the public modules with the same source list as the site.
 
@@ -87,10 +87,12 @@ A retired name can disappear as soon as its callers migrate.
 
 ### Migration status
 
-The public reference still includes 18 operations marked for retirement.
-The loaders `dofile`, `load`, `loadfile` and `loadstring` and the global
-`unpack` have [callers to migrate](#callers-to-migrate). The other 13
-belong to the optional `ffi` module. Its `errno`, `metatype`, `offsetof`
+The public reference still includes 22 operations marked for retirement.
+The four [string pattern functions](../../todo/standard-library/nupp-text-patterns.md#tasks)
+remain available during migration. The loaders `dofile`, `load`, `loadfile`
+and `loadstring` and the global `unpack` have
+[callers to migrate](#callers-to-migrate). The other 13 belong to the
+optional `ffi` module. Its `errno`, `metatype`, `offsetof`
 and `typeinfo` declarations are gone. The remaining noncallable names are
 `_G`, `_VERSION`, the three `ffi` values and six `package` fields.
 
@@ -145,6 +147,17 @@ adds these to `nupp.snapshot`.
 | --- | --- |
 | `nupp.snapshot` | `RestoreContext`, `SizeReport` |
 
+The [text patterns spec](../../todo/standard-library/nupp-text-patterns.md#tasks)
+adds the following string helpers and regular expressions. Move each
+entry to the public tables when it ships.
+
+| Owner | Operations | Types, fields and values |
+| --- | --- | --- |
+| `string` | `codes`, `count`, `cutprefix`, `cutsuffix`, `endswith`, `fields`, `fromcodes`, `has`, `index`, `lines`, `replace`, `rindex`, `split`, `startswith`, `trim` |  |
+| `regex` | `compile`, `escape`, `trycompile` | `Error`, `Match`, `Options`, `Regex` |
+| `regex.Regex` | `each`, `find`, `replace`, `split`, `test` | `groups`, `names`, `source` |
+| `regex.Match` | `get`, `span` | `start`, `stop`, `text` |
+
 ## Globals and assertions
 
 | Owner | Decision | Operations | Types, fields and values |
@@ -161,7 +174,8 @@ adds these to `nupp.snapshot`.
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
-| `string` | Keep | `byte`, `char`, `find`, `format`, `gmatch`, `gsub`, `len`, `lower`, `match`, `rep`, `reverse`, `sub`, `upper` |  |
+| `string` | Keep | `byte`, `char`, `format`, `len`, `lower`, `rep`, `reverse`, `sub`, `upper` |  |
+| `string` | Retire | `find`, `gmatch`, `gsub`, `match` |  |
 | `table` | Keep | `capacity`, `clear`, `clone`, `concat`, `contains`, `createset`, `fill`, `freeze`, `insert`, `isfrozen`, `keyset`, `move`, `new`, `newhashset` | `Array`, `Pool`, `Set` |
 | `table` | Keep | `pack`, `remove`, `reserve`, `setintersect`, `setsubtract`, `setunion`, `sort`, `unpack` |  |
 | `table.Array` | Keep | `alloc`, `bytes`, `destroy`, `layoutof`, `newarray`, `read`, `scalar`, `write` | `count`, `FieldLayout`, `fingerprint`, `float`, `InstanceLayout`, `int16`, `int32`, `int64`, `int8`, `Layout`, `number`, `Scalar`, `SegmentLayout`, `storagekind` |

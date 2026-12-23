@@ -10,7 +10,7 @@
 --   luajit       workloads.lua on the LuaJIT in $BENCH_LUAJIT
 --   c            workloads.c built by $BENCH_CC at -O2
 -- `aot` is not a column: guest code is not compiled ahead of time yet
--- (specs/todo/compiler/compiled-tiers.md, `guest-aot`), and the table says so.
+-- (the optimizing tier in specs/todo/planning/rewrite-core.md), and the table says so.
 --
 -- Inputs, all from the environment: BENCH_BRIDGE (nupp-core), BENCH_STAGE (a directory
 -- holding program.bundle, kit.bin and lib/, made by stage.lua), BENCH_LUAJIT, BENCH_CC,

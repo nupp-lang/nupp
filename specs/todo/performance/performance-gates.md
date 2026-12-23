@@ -1,0 +1,279 @@
+---
+category: Performance
+---
+
+# Performance gates
+
+The core rewrite stops at gates: throughput, native throughput, tail
+latency, collector fallbacks and rebuild time. This spec builds the fixtures, the measurement method and the scripts that
+report each gate as passed, failed or unavailable, and records today's
+numbers as the baseline every later phase is judged against.
+
+```sh
+bench/gates/run --machine m5-pro --gate throughput build/gates
+```
+
+## Requirements
+
+- Report every gate in the
+  [rewrite plan's gates](../planning/rewrite-core.md#gates) from one
+  command, as pass, fail or unavailable, with the numbers behind the
+  verdict.
+- Run reference implementations of the same programs beside Nupp's, each
+  checked against the others' results, so no column wins by computing
+  something else.
+- Measure throughput at steady state and latency without coordinated
+  omission, so a warmed JIT and an ahead-of-time binary are measured alike.
+- Measure compile time the way a developer feels it: a cold self-build, a
+  body edit, an interface edit, and peak memory.
+- Record a baseline for today's compiler before the rewrite changes it.
+- Run on two pinned machines, an Apple M5 Pro and one x86-64 Linux host,
+  and never on hosted CI runners, whose timings are noise to a gate.
+
+## Design
+
+### Gate harness
+
+`bench/gates/run` is a Nupp program. It runs the fixtures a gate names,
+applies the statistics below, and writes `report.json` and `report.md`
+under its output directory. A gate is passed or failed only when every
+fixture it names produced a result on that machine. A gate whose input
+does not exist yet, such as the collector fallback report before a
+compiler emits one, is unavailable, and an unavailable gate is not a pass.
+
+| Gate | Fixtures | Bar |
+| --- | --- | --- |
+| `throughput-checkpoint` | Are We Fast Yet, with the dynamic-language reference | Geometric mean of Nupp's time over the reference's at or below 1.0 |
+| `throughput` | Are We Fast Yet, with the managed-runtime references | Geometric mean at or below 1.0 against the faster reference on each benchmark |
+| `native-throughput` | Benchmarks Game subset, with the native reference | Geometric mean at or below 1.2 |
+| `tail-latency` | Frame and server fixtures, with the native reference | p99 and p999 each at or below 1.1 times the reference's |
+| `collector-fallbacks` | Fallback report of the idiomatic fixtures | No fallback on a hot path |
+| `rebuild` | Compile fixtures | The budgets the owner fixes in `gates-bars-approval` |
+
+Every ratio is Nupp over the reference, so lower is better, and the report
+gives each ratio's 95% confidence interval beside the point estimate. The
+bars are the plan's; this spec only measures against them.
+
+### Toolchains
+
+The reference toolchains are pinned in `scripts/toolchain.pins` with a
+digest per host, as LuaJIT already is, and `scripts/toolchain` prints each
+one's prefix:
+
+| Toolchain | Reference role | Pin |
+| --- | --- | --- |
+| LuaJIT | Dynamic language | The existing pin |
+| HotSpot | Managed runtime | The newest JDK LTS release (JDK 25 at the time of writing), run with C2 and default flags apart from a fixed heap size |
+| GraalVM | Managed runtime | GraalVM Community for the same JDK, its JIT on the JVM |
+| Rust | Native | The newest stable `rustc`, built with `-O` (`--release`) and no target-specific flags |
+| Load generator | Harness | An open-loop HTTP generator that records HdrHistogram output with coordinated-omission correction |
+
+### Are We Fast Yet
+
+[Are We Fast Yet](https://github.com/smarr/are-we-fast-yet) (Marr,
+Daloze and Mössenböck, "Cross-Language Compiler Benchmarking: Are We Fast
+Yet?", DLS 2016) defines fourteen benchmarks once and implements them in
+several languages under one set of rules, including Lua and Java. Its micro
+benchmarks are Bounce, List, Mandelbrot, NBody, Permute, Queens, Sieve,
+Storage and Towers, and its macro benchmarks CD, DeltaBlue, Havlak, Json and
+Richards.
+
+- The Lua and Java versions are vendored from a pinned commit under
+  `bench/awfy/`, with the project's MIT license under `notices/`.
+- The Nupp versions are ports that follow the same rules and are written
+  as idiomatic typed Nupp: records and structural interfaces where the
+  original uses classes, typed collections where it uses arrays.
+- Rust versions are written to the same rules and reported beside the
+  others. They are reported but not gated, since the native throughput
+  gate uses the Benchmarks Game.
+- Each version runs the benchmark's own `verifyResult`, and the run stops
+  when any version's answer differs.
+
+### Benchmarks Game subset
+
+Eight programs from the Computer Language Benchmarks Game cover allocation,
+integer and float loops, hashing and byte processing: binary-trees,
+fannkuch-redux, fasta, k-nucleotide, mandelbrot, n-body,
+reverse-complement and spectral-norm.
+
+- Each has a Nupp, a Java and a Rust version, single-threaded, using
+  neither explicit SIMD intrinsics nor `unsafe`. The game's fastest
+  entries are tuned by hand; these are the plainest correct programs, so
+  the gate measures the compiler rather than the author.
+- Output is compared with the game's reference output for the input size.
+
+### Frame fixture
+
+The frame fixture runs a game at 60 Hz and records how long each frame
+takes. It extends `bench/snapshot-baseline` from the snapshot policies
+work: 10,000 entity records, four numeric columns of 10,000 values,
+module globals and ten suspended scripts, where each frame updates a tenth
+of the entities.
+
+- One run is 36,000 frames, ten minutes at 60 Hz, after 600 frames of
+  warm-up, so p999 rests on 36 frames.
+- A frame is timed from its start to the end of its update, including any
+  collector work and safepoint the runtime performs in it. A snapshot
+  capture is a separate configuration, reported apart, so its pause is not
+  folded into update time.
+- The Rust version has the same world, the same update and the same
+  allocation pattern, using `Vec` and `HashMap` where Nupp uses `Array`
+  and `Map`.
+
+### Server fixture
+
+The server fixture is an HTTP/1.1 service that parses a JSON request,
+updates an in-memory map and returns a JSON response, on libuv in Nupp and
+on tokio and hyper in Rust.
+
+- The load generator holds 64 keep-alive connections and sends at a fixed
+  rate, open loop, so a slow response delays the measurement rather than
+  the next request.
+- Each run lasts five minutes at 50% and then 80% of the Rust server's
+  saturation throughput on that machine, measured first.
+- Latency is recorded in an HdrHistogram corrected for coordinated
+  omission, and the report gives p50, p99, p999 and max.
+
+### Compile fixtures
+
+The compile fixtures reuse `bench/compiler-reuse`, which already measures
+the self-build's cold, noop, body and layout cases, and add the two
+numbers a developer waits on:
+
+- **Time to first diagnostic** after a private body edit introduces a
+  type error, through `nupp check --json` on a warm cache.
+- **Time to a runnable dev binary** after a private body edit, through the
+  build a developer runs.
+- **Interface edit,** the existing layout case, and peak RSS of the
+  largest process, which `bench/compiler-reuse` already records.
+
+### Collector fallbacks
+
+The fallback report is defined by the
+[placement and collector contract](../../design/planning/rewrite-core/placement-and-collector.md).
+The gate reads it for the idiomatic fixtures (Are We Fast Yet, the
+Benchmarks Game subset, the frame and server fixtures) and counts the
+allocations it lists on a hot path, which is any function the fixture's
+profile places above 1% of samples. Until a compiler emits the report,
+the gate is unavailable.
+
+### Statistics
+
+Throughput follows Kalibera and Jones, "Rigorous Benchmarking in Reasonable
+Time" (ISMM 2013): repeat at the process level and the iteration level, and
+size both from the variance a pilot run measures. Each process runs its
+benchmark for a fixed number of in-process iterations, and steady state is
+found per process by changepoint analysis, classifying each run as flat,
+warm-up, slowdown or no steady state, as Barrett et al., "Virtual Machine
+Warmup Blows Hot and Cold" (OOPSLA 2017) does.
+
+- A benchmark's time is the mean of its final steady segment across
+  processes. A run with no steady state is reported as such, uses the
+  median of its last tenth of iterations, and is marked in the report.
+- Geometric means take one ratio per benchmark, and the confidence
+  interval is bootstrapped over processes.
+- Latency fixtures report percentiles from merged histograms, with the
+  interval bootstrapped over runs.
+
+### Machine control
+
+A run records the host's model, core count, operating system, toolchain
+versions and load. On Linux it reads `/proc/loadavg`, as `bench/compare`
+does, and refuses to start above 0.5 per core; on macOS it reads
+`vm.loadavg` the same way. Each machine's last accepted run is kept under
+`bench/gates/results/` with its raw numbers.
+
+### Baselines
+
+These numbers already exist and set the scale of the work. The phase's
+baseline run replaces them with gate reports.
+
+| Measure | Today | Source |
+| --- | --- | --- |
+| JIT on six loop workloads, relative to LuaJIT | 5.3x to 39.3x the time | `bench/compare/results.md`, Graviton3, 16 December 2026 |
+| Cold self-build | 238 s wall, 609 s CPU | `bench/compiler-reuse/baseline.md`, M5 Pro, 12 December 2026 |
+| Self-build after a private body edit | 67.6 s wall, 1 of 663 modules redone | Same |
+| Self-build after an exported layout edit | 95.5 s wall, 70 of 663 modules redone | Same |
+| Peak RSS of the self-build | 2.30 GiB | Same |
+| Full snapshot capture at 60 Hz | 11.2 ms p50, 17.8 ms p99, 21.1 ms max | `bench/snapshot-baseline`, M5 Pro, 22 December 2026 |
+
+### Limits
+
+- The gates measure single-threaded throughput. Worker scaling is
+  measured by the specs that build workers.
+- Hosted CI runs no fixture. A gate is passed by a run on both pinned
+  machines whose report a phase PR records.
+
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_gates_harness["gates-harness Build the gate harness"]
+    gates_toolchains["gates-toolchains Pin the comparison toolchains"]
+    gates_statistics["gates-statistics Implement the throughput and latency statistics"]
+    gates_report["gates-report Report each gate as passed, failed or unavailable"]
+  end
+  subgraph phase_gates_fixtures["gates-fixtures Build the fixtures"]
+    gates_awfy["gates-awfy Port Are We Fast Yet"]
+    gates_benchmarks_game["gates-benchmarks-game Write the Benchmarks Game subset"]
+    gates_frame_fixture["gates-frame-fixture Build the frame fixture"]
+    gates_server_fixture["gates-server-fixture Build the server fixture"]
+    gates_compile_fixtures["gates-compile-fixtures Add compile-time fixtures"]
+    gates_fallback_reader["gates-fallback-reader Read the collector fallback report"]
+  end
+  subgraph phase_gates_baselines["gates-baselines Record the baselines"]
+    gates_baseline_runs["gates-baseline-runs Run every gate on today's compiler"]
+    gates_bars_approval["gates-bars-approval Fix the gate bars against the baselines"]
+  end
+  gates_toolchains --> gates_statistics
+  gates_statistics --> gates_report
+  gates_report --> gates_awfy
+  gates_report --> gates_benchmarks_game
+  gates_report --> gates_frame_fixture
+  gates_report --> gates_server_fixture
+  gates_report --> gates_compile_fixtures
+  gates_report --> gates_fallback_reader
+  gates_awfy --> gates_baseline_runs
+  gates_benchmarks_game --> gates_baseline_runs
+  gates_frame_fixture --> gates_baseline_runs
+  gates_server_fixture --> gates_baseline_runs
+  gates_compile_fixtures --> gates_baseline_runs
+  gates_fallback_reader --> gates_baseline_runs
+  gates_baseline_runs --> gates_bars_approval
+```
+<!-- /task-graph -->
+
+## Tasks
+
+- [ ] `gates-harness` Build the gate harness (**PHASE**)
+  - [ ] `gates-toolchains` Pin the comparison toolchains
+    - `scripts/toolchain.pins` pins HotSpot, GraalVM, Rust and the load generator with a SHA-256 per host for the M5 Pro and x86-64 Linux, and `scripts/toolchain java`, `graalvm`, `rust` and `loadgen` print each prefix after verifying its digest.
+  - [ ] `gates-statistics` Implement the throughput and latency statistics
+    - An in-process Nupp test classifies synthetic series that are flat, warm up, slow down and never settle, and each gets the classification Barrett et al. would give it.
+    - An in-process test checks the bootstrapped geometric-mean interval against a closed-form case, and that merging HdrHistograms and correcting for coordinated omission give the expected percentiles on a recorded series.
+  - [ ] `gates-report` Report each gate as passed, failed or unavailable
+    - `bench/gates/run --gate NAME OUT` writes `report.json` and `report.md` with each fixture's numbers, ratio, interval and verdict, and `--schema` prints the JSON Schema of `report.json`.
+    - A gate missing a fixture result reports unavailable, and an in-process test holds each gate in [Gate harness](#gate-harness) to its bar on recorded inputs at, just under and just over it.
+    - The run refuses to start on a loaded machine, as [Machine control](#machine-control) says.
+- [ ] `gates-fixtures` Build the fixtures (**PHASE**) (**PARALLEL**)
+  - [ ] `gates-awfy` Port Are We Fast Yet
+    - `bench/awfy/` holds the fourteen benchmarks in Nupp and Rust, and the Lua and Java versions vendored from a pinned commit with the MIT license under `notices/`.
+    - Every version passes `verifyResult` at the default and the smallest input size, and a run stops when two versions disagree.
+  - [ ] `gates-benchmarks-game` Write the Benchmarks Game subset
+    - `bench/benchmarks-game/` holds binary-trees, fannkuch-redux, fasta, k-nucleotide, mandelbrot, n-body, reverse-complement and spectral-norm in Nupp, Java and Rust, single-threaded, without explicit SIMD or `unsafe`.
+    - Each program's output matches the reference output for its input size.
+  - [ ] `gates-frame-fixture` Build the frame fixture
+    - The Nupp and Rust versions run 36,000 frames after 600 frames of warm-up and report p50, p99, p999 and max frame time, with snapshot capture as a separate configuration.
+    - Both versions reach the same world checksum after the last frame.
+  - [ ] `gates-server-fixture` Build the server fixture
+    - The Nupp server on libuv and the Rust server on tokio and hyper answer the same requests with byte-identical responses.
+    - A run measures the Rust server's saturation throughput, then reports p50, p99, p999 and max at 50% and 80% of it for both servers from coordinated-omission-corrected histograms.
+  - [ ] `gates-compile-fixtures` Add compile-time fixtures
+    - `bench/gates/run --gate rebuild` reports the cold self-build, body-edit and layout-edit self-builds and peak RSS from `bench/compiler-reuse`, plus time to first diagnostic and time to a runnable dev binary after a private body edit.
+  - [ ] `gates-fallback-reader` Read the collector fallback report
+    - The `collector-fallbacks` gate counts fallbacks on hot paths from a recorded report in an in-process test, and reports unavailable when no compiler emits the report.
+- [ ] `gates-baselines` Record the baselines (**PHASE**)
+  - [ ] `gates-baseline-runs` Run every gate on today's compiler
+    - `bench/gates/results/m5-pro.md` and `bench/gates/results/x86-64-linux.md` hold a report for every gate with today's fastest Nupp configuration, LuaJIT, HotSpot, GraalVM and Rust, and the host details [Machine control](#machine-control) lists.
+  - [ ] `gates-bars-approval` Fix the gate bars against the baselines (**MANUAL**)
+    - Door: one-way: every later phase of the rewrite lands or stops on these bars.
+    - The owner fixes the rebuild budgets as numbers and confirms or changes each other bar in the [rewrite plan's gates](../planning/rewrite-core.md#gates), and the plan records the result.

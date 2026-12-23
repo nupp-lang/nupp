@@ -35,6 +35,11 @@ its generated programs with `vectorize` disabled, and the scalar corpus
 (`tests/compiler/pe/corpus/scalar.nupp`) does not yet go through the
 graph stage.
 
+`vector-loop-shapes` and `simd-native-route` wait on the
+[core rewrite](../planning/rewrite-core.md#phases). Their tasks are
+rewritten against the optimizing tier's graph before they start, and the
+wait then names that spec.
+
 <!-- task-graph -->
 ```mermaid
 graph TD
@@ -52,11 +57,13 @@ graph TD
   end
   spec_graph_stage[["spec graph-stage"]]
   spec_owned_backend_x86_64[["spec owned-backend-x86-64"]]
+  spec_rewrite_core[["spec rewrite-core"]]
   graph_vectorize --> vector_x86_64
   vector_x86_64 --> vector_loop_shapes
   vector_loop_shapes --> simd_native_route
   spec_graph_stage --> graph_vectorize
   spec_owned_backend_x86_64 --> vector_x86_64
+  spec_rewrite_core --> vector_loop_shapes
 ```
 <!-- /task-graph -->
 
@@ -73,6 +80,7 @@ graph TD
   - The `vectorize` pass runs on x86-64, and the scalar corpus and generated programs agree with the interpreter with the pass on and off on Linux x64 and Windows x64.
   - `pegraphstagetest`'s `wsum` on x86-64 is no slower than the pinned `clang -O2` on the same graph, measured through `clang-comparison`'s rendering, and `docs/evidence/backend-quality/` records the run.
 - [ ] `vector-loop-shapes` Vectorize float reductions, map loops and the other integer reductions (**PHASE**)
+  - Depends on spec: `rewrite-core`
   - The graph stage's vector operations gain float64 lanes and a store that `graph.verify` checks, and the owned backend selects them on ARM64 and x86-64.
   - The `vectorize` pass rewrites an innermost counted loop that stores an element-wise result of contiguous arrays into a contiguous array. It proves the destination does not overlap a source or guards on it at loop entry, and a test with overlapping arrays gets the scalar loop's result.
   - It rewrites integer reductions by wrapping sum over 8, 16 and 32-bit elements and by `and`, `or`, `xor`, minimum and maximum.

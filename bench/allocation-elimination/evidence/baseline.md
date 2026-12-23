@@ -1,6 +1,6 @@
 # Native allocation baseline
 
-Use the native-core fixpoint at `e1c677c6a5287ecf963e5badcb0bd18d6516f4d7` as the control for [allocation elimination](../../../specs/todo/performance/nupp-allocation-elimination.md). Stage 2 reproduced the compiler image and runtime outputs from stage 1 byte for byte on arm64 macOS 26.6 (build `25G72`).
+Use the native-core fixpoint at `e1c677c6a5287ecf963e5badcb0bd18d6516f4d7` as the control for allocation elimination. Stage 2 reproduced the compiler image and runtime outputs from stage 1 byte for byte on arm64 macOS 26.6 (build `25G72`).
 
 ## Core artifacts
 

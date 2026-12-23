@@ -12,6 +12,11 @@ affects. Each project's sources are checked once per build, and the
 projects that depend on it reuse that result. A workspace manifest at the
 repository root runs any command across every member.
 
+[Editions and migration](../../language/editions-and-migration.md) owns the
+manifest format, including `nupp.nupp` replacing `nupp.lua`. A manifest key
+this spec adds lands in that format, and both specs agree on it before
+either changes the manifest.
+
 ## Background
 
 Today a project is the directory `nupp` starts in. Every CLI command uses
