@@ -131,6 +131,9 @@ device-track has no stage. Take it whenever someone is free for it.
 These are the waits between specs beyond each member spec's own:
 
 - editions-and-migration waits on retire-metatables landing on `main`.
+- core-interpreter and incremental-core run beside editions-and-migration and
+  test-suite-reset. The lowering reads whichever edition a package declares,
+  and the interpreter runs the conformance cases that exist when it starts.
 - snapshot-policies' `snapshot-dirty-tracking` and `snapshot-delta-capture`
   wait on collector-and-barrier, which builds the barrier they mark. A note
   in its Design says so until collector-and-barrier exists.
@@ -145,8 +148,8 @@ graph TD
   performance_gates["performance-gates"] --> editions_and_migration["editions-and-migration"]
   retire_metatables["retire-metatables"] --> editions_and_migration
   editions_and_migration --> test_suite_reset["test-suite-reset"]
-  test_suite_reset --> core_interpreter["core-interpreter"]
-  test_suite_reset --> incremental_core["incremental-core"]
+  performance_gates --> core_interpreter["core-interpreter"]
+  performance_gates --> incremental_core["incremental-core"]
   core_interpreter --> stencil_tier["stencil-tier"]
   incremental_core --> stencil_tier
   stencil_tier --> optimizing_tier["optimizing-tier"]
