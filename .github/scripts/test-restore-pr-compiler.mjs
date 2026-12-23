@@ -167,6 +167,59 @@ test('a stale receipt or a different builder never publishes the TAR', async con
     assert.equal(existsSync(wrongBuilder.destination), false);
 });
 
+function singleBuild(context, overrides = {}) {
+    const setup = fixture(context, {
+        overrides: {
+            [`core-cli/${anchor}/source`]: '6'.repeat(64),
+            [`core-cli/${anchor}/lowering`]: '7'.repeat(64),
+            ...overrides,
+        },
+    });
+    const cache = join(setup.root, 'restored-ancestor');
+    mkdirSync(join(cache, anchor), { recursive: true });
+    writeFileSync(join(cache, 'builder'), `${'2'.repeat(64)} ${anchor}\n`);
+    const files = {
+        format: 'nupp-core-cli-1', source: '6'.repeat(64), lowering: '7'.repeat(64),
+        runtime: 'anchor runtime', 'compiler.bundle': 'anchor image',
+    };
+    for (const [name, data] of Object.entries(files)) writeFileSync(join(cache, anchor, name), data);
+    setup.options.environment.NUPP_CORE_SECOND_STAGE = '0';
+    setup.options.environment.NUPP_QUEUE_ANCESTOR = cache;
+    return { ...setup, cache };
+}
+
+test('the single-build Linux queue accepts the exact ancestor that produced the PR compiler', async context => {
+    const setup = singleBuild(context);
+    await setup.restore();
+    assert.deepEqual(readFileSync(join(setup.destination, 'core-cli.tar')), readFileSync(setup.tar));
+});
+
+test('a different producer, missing cache or changed source records require a fresh build', async context => {
+    for (const path of ['builder', 'source', 'lowering', 'runtime', 'compiler.bundle', 'format']) {
+        const setup = singleBuild(context);
+        writeFileSync(path === 'builder' ? join(setup.cache, path) : join(setup.cache, anchor, path), 'changed');
+        await assert.rejects(setup.restore(), /builder/);
+        assert.equal(existsSync(setup.destination), false);
+    }
+    const missing = singleBuild(context);
+    rmSync(missing.cache, { recursive: true });
+    await assert.rejects(missing.restore());
+    assert.equal(existsSync(missing.destination), false);
+
+    const corrupt = singleBuild(context, { [`core-cli/${selected}/source`]: 'invalid' });
+    await assert.rejects(corrupt.restore(), /source/);
+    assert.equal(existsSync(corrupt.destination), false);
+});
+
+test('an older builder cannot supply a self-lowered build, Windows, or an unbound cache', async context => {
+    for (const change of [{ NUPP_CORE_SECOND_STAGE: '' }, { RUNNER_OS: 'Windows' }, { NUPP_QUEUE_ANCESTOR: '' }]) {
+        const setup = singleBuild(context);
+        Object.assign(setup.options.environment, change);
+        await assert.rejects(setup.restore());
+        assert.equal(existsSync(setup.destination), false);
+    }
+});
+
 test('bounds the transport and TAR and leaves no destination after a refusal', async context => {
     const setup = fixture(context);
     await assert.rejects(setup.restore({ downloadLimit: 10 }), /metadata exceeds the download limit/);

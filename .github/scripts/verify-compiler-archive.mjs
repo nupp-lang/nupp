@@ -1,6 +1,7 @@
 // Inspect the regular USTAR and GNU TAR members produced by the compiler jobs.
 import { createHash } from 'node:crypto';
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { join } from 'node:path';
 
 export const MAX_TAR_BYTES = 256 * 1024 * 1024;
 const BLOCK_BYTES = 512;
@@ -140,7 +141,23 @@ function windowsProducer(stage) {
     }
 }
 
-export function requireSelfHosted(path, suffix, windowsStage) {
+// A PR built once can have a builder from older sources. The queue
+// restores its own ancestor before downloading the PR archive. Compare
+// both the builder records and the bytes with that independent copy.
+function matchAncestor(cache, record, anchor, producer) {
+    for (const name of ['builder', `${anchor}/format`, `${anchor}/source`, `${anchor}/lowering`]) {
+        if (readFileSync(join(cache, name), 'utf8').trim() !== record(name)) {
+            throw new HandoffUnavailable('compiler builder differs from the restored ancestor');
+        }
+    }
+    const digest = createHash('sha256');
+    for (const name of ['runtime', 'compiler.bundle']) digest.update(readFileSync(join(cache, anchor, name)));
+    if (digest.digest('hex') !== producer) {
+        throw new HandoffUnavailable('compiler builder bytes differ from the restored ancestor');
+    }
+}
+
+export function requireCompilerProducer(path, suffix, windowsStage, ancestor) {
     const fd = openSync(path, 'r');
     try {
         const table = membersOf(fd);
@@ -172,19 +189,26 @@ export function requireSelfHosted(path, suffix, windowsStage) {
             if (builder.length !== 2 || !GENERATION.test(pin) || !GENERATION.test(anchor) || selected === anchor) {
                 throw new HandoffUnavailable('missing distinct compiler builder');
             }
+            let sameSources = true;
             for (const identity of ['source', 'lowering']) {
                 const value = record(`${selected}/${identity}`);
-                if (!GENERATION.test(value) || value !== record(`${anchor}/${identity}`)) {
-                    throw new HandoffUnavailable('compiler builder came from different sources');
+                const previous = record(`${anchor}/${identity}`);
+                if (!GENERATION.test(value) || !GENERATION.test(previous)) {
+                    throw new HandoffUnavailable('invalid compiler source or lowering record');
                 }
+                if (value !== previous) sameSources = false;
             }
             if (record(`${anchor}/format`) !== 'nupp-core-cli-1') {
                 throw new HandoffUnavailable('unknown compiler generation format');
             }
             producer = pairDigest(fd, table, `${anchor}/`, suffix);
+            if (!sameSources) {
+                if (!ancestor || suffix) throw new HandoffUnavailable('compiler builder came from different sources');
+                matchAncestor(ancestor, record, anchor, producer);
+            }
         }
         if (record(`${selected}/builder`) !== `core ${producer}`) {
-            throw new HandoffUnavailable('compiler builder digest differs from its current-source builder');
+            throw new HandoffUnavailable('compiler builder digest differs from its recorded producer');
         }
     } finally {
         closeSync(fd);

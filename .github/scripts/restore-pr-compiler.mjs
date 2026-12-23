@@ -1,4 +1,4 @@
-// Recover a self-hosted PR compiler for the identical merge-group tree.
+// Recover a verified PR compiler for the identical merge-group tree.
 import { execFileSync, spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -6,7 +6,7 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 
-import { HandoffUnavailable, MAX_TAR_BYTES, requireSelfHosted } from './verify-compiler-archive.mjs';
+import { HandoffUnavailable, MAX_TAR_BYTES, requireCompilerProducer } from './verify-compiler-archive.mjs';
 
 const MAX_DOWNLOAD = 64 * 1024 * 1024;
 const DOWNLOAD_SECONDS = 45;
@@ -139,7 +139,7 @@ async function restoreArtifact(destination, artifact, receipt, suffix, options) 
     try {
         const { raw, zipBytes, tarBytes } = await unpack(workspace, 'compiler', artifact, receipt, options);
         const stage = options.seed && await unpack(workspace, 'windows-stage', options.seed, options.windowsStageKey, options);
-        requireSelfHosted(raw, suffix, stage?.raw);
+        requireCompilerProducer(raw, suffix, stage?.raw, options.ancestor);
         mkdirSync(destination, { recursive: true });
         if (stage) renameSync(join(workspace, 'compiler', 'compiler-key'), join(destination, 'compiler-key'));
         renameSync(raw, join(destination, 'core-cli.tar'));
@@ -163,6 +163,8 @@ export async function restore(name, destination, receipt, options = {}) {
     if (windowsStageKey !== undefined && (suffix !== '.exe' || environment.RUNNER_ARCH !== 'ARM64' || !windowsStageKey)) {
         throw new HandoffUnavailable('only Windows ARM64 can supply a separate seed');
     }
+    const ancestor = environment.RUNNER_OS === 'Linux' && environment.NUPP_CORE_SECOND_STAGE === '0'
+        && receipt.endsWith('-stage-0') && environment.NUPP_QUEUE_ANCESTOR;
     for (const run of prRuns(request, repo, base, number, parent, tree)) {
         const artifact = findArtifact(request, repo, run, name, downloadLimit);
         if (!artifact) continue;
@@ -170,9 +172,9 @@ export async function restore(name, destination, receipt, options = {}) {
         if (windowsStageKey && !seed) continue;
         const started = performance.now();
         const { zipBytes, tarBytes } = await restoreArtifact(destination, artifact, receipt, suffix,
-            { fetch, repo, downloadLimit, tarLimit, seed, windowsStageKey });
+            { fetch, repo, downloadLimit, tarLimit, seed, windowsStageKey, ancestor });
         const seconds = ((performance.now() - started) / 1000).toFixed(2);
-        process.stdout.write(`Restored self-hosted compiler from PR #${number} run ${run} for tree ${tree} in ${seconds}s (${zipBytes} ZIP bytes, ${tarBytes} TAR bytes).\n`);
+        process.stdout.write(`Restored verified compiler from PR #${number} run ${run} for tree ${tree} in ${seconds}s (${zipBytes} ZIP bytes, ${tarBytes} TAR bytes).\n`);
         return;
     }
     throw new HandoffUnavailable('matching completed PR compiler archive is missing');

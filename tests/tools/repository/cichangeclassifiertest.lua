@@ -323,6 +323,22 @@ function M.windowsChecksReachTrunkAfterAQueueRun()
     test(gate:find("name: *windows-check-key", 1, true))
 end
 
+function M.linuxQueueCanCheckTheProducerBeforeUnpackingThePrCompiler()
+    local action = workflowText(".github/actions/prepare/action.yml")
+    local cache = assert(action:find("id: corecli", 1, true))
+    local start = assert(action:find("Recover the PR compiler", 1, true))
+    local unpack = assert(action:find("Unpack the compiler handoff", 1, true))
+    test(cache < start and start < unpack)
+    local restore = action:sub(start, assert(action:find("\n    - ", start, true)))
+    test(restore:find("github.event_name == 'merge_group'", 1, true))
+    test(restore:find("steps.corecli.outputs.cache-hit != 'true'", 1, true))
+    test(not restore:find("NUPP_CORE_SECOND_STAGE != '0'", 1, true))
+    local ancestor = assert(restore:match("NUPP_QUEUE_ANCESTOR: ([^\n]+)"))
+    test(ancestor:find("steps.keys.outputs.mode == 'ancestor'", 1, true))
+    test(ancestor:find("steps.corecli.outputs.cache-matched-key != '' && '.nupp/core-cli'", 1, true))
+    test(restore:find('"$COMPILER_CACHE_KEY-stage-0"', 1, true))
+end
+
 function M.temporaryRefsPassCompilerPiecesToTrunkWithoutSavingPrivateCopies()
     local action = workflowText(".github/actions/prepare/action.yml")
     local store = assert(action:match("\n    %- name: Save reusable compiler pieces\n(.-)\n    %- "))
