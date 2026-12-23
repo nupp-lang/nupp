@@ -321,12 +321,12 @@ graph TD
   - Depends on spec: `test-suite-reset`
   - The conformance suite runs in-process in Nupp, every suite holds its time budget, and no Lua test remains that tests retired semantics.
 - [ ] `core-interpreter-plan` Write the interpreter and incremental specs (**PHASE**) (**PARALLEL**)
-  - [ ] `core-interpreter-spec` Write the core interpreter spec
+  - [x] `core-interpreter-spec` Write the core interpreter spec
     - Writes spec: `specs/todo/compiler/core-interpreter.md`
     - The spec has `## Requirements`, `## Design` and `## Tasks`, builds the typed bytecode, the handlers and the interpreter derived from them, encodes placement in the bytecode, and moves comptime onto the interpreter.
     - It lays the handlers out as [source layout and extension](../../design/planning/rewrite-core/handlers-and-staging.md#source-layout-and-extension) says, and one of its tasks adds an instruction whose diff touches only its family file, the numbering list and its tests.
     - Its last phase deletes `src/nupp/compiler/pe/interpret.nupp` and the comptime evaluator built on it.
-  - [ ] `incremental-core-spec` Write the incremental core spec
+  - [x] `incremental-core-spec` Write the incremental core spec
     - Writes spec: `specs/todo/compiler/incremental-core.md`
     - The spec has `## Requirements`, `## Design` and `## Tasks`, and builds the queries, early cutoff, flat data and arenas the incremental compiler contract fixes.
 - [ ] `core-interpreter-landed` Run the conformance suite on the new interpreter (**PHASE**)

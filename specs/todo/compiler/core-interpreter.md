@@ -1,0 +1,412 @@
+---
+category: Compiler
+---
+
+# Core interpreter
+
+The checker lowers to typed bytecode, one handler per opcode defines what each
+instruction does, and the interpreter is generated from those handlers. This
+spec builds that core beside today's route, runs the conformance suite and
+comptime on it, and deletes the all-known evaluator comptime runs on today.
+It is phase 3 of the [core rewrite](../planning/rewrite-core.md#phases), and
+it builds what [typed bytecode](../../design/planning/rewrite-core/typed-bytecode.md),
+[handlers and staging](../../design/planning/rewrite-core/handlers-and-staging.md)
+and [placement and collector](../../design/planning/rewrite-core/placement-and-collector.md)
+fix for the interpreter.
+
+```text
+checked module
+  lower            typed bytecode, frame layout tables, placement operands
+  verify           one linear pass per function
+  interpret        generated dispatch over src/nupp/core/handlers/*.nupp
+```
+
+## Requirements
+
+- R1. Every opcode has one handler, written once in Nupp, and the interpreter
+  is generated from the handlers. Nothing else defines what an opcode does.
+- R2. Typed values carry no tags. Only `any` is boxed, and no handler outside
+  the dynamic-edge family reads a type tag.
+- R3. An instruction is added by editing its family file, the numbering list
+  and its tests, and nothing else. The generated decoder, verifier table,
+  `nupp bc` names, dispatch and completeness test follow from the
+  declaration, and the structure costs nothing at run time.
+- R4. The lowering records each allocation's storage class in its opcode, and
+  the interpreter honors it.
+- R5. The loader verifies every image by one linear pass per function before
+  any of it runs.
+- R6. Every conformance case passes on the new interpreter, or is `pending`
+  on a later member spec that its section names.
+- R7. Comptime runs on the new interpreter in-process, and its results enter
+  the program as frozen heap data in the image, with sharing, cycles and
+  non-finite floats kept.
+- R8. The new interpreter runs Are We Fast Yet at or below today's guest
+  interpreter's time by geometric mean.
+- R9. `src/nupp/compiler/pe/interpret.nupp`, the comptime evaluator built on
+  it and the quoting of comptime results through source literals are deleted.
+- R10. The handlers and everything this spec adds to `src/` use only what the
+  pinned seed understands, as [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler)
+  requires.
+
+## Design
+
+### Baseline
+
+Today's lowering runs from the checker through a program catalog, the core
+form and the partial evaluator into a graph whose values are all of the boxed
+class `v`, then into fixed 16-byte instructions
+([`vm/corebytecode.nupp`](../../../src/nupp/compiler/vm/corebytecode.nupp)).
+The checker's types choose operations while the graph is built and are gone
+after it: `Add`, `Lt` and `GetIdx` dispatch on tags at run time.
+
+[`runtime/core/gueststep.nupp`](../../../src/nupp/runtime/core/gueststep.nupp),
+2,913 lines, is the step function, an `if` chain over opcode constants that
+calls the tag-dispatching guest operations. Nothing calls it.
+[`pe/handlers.nupp`](../../../src/nupp/compiler/pe/handlers.nupp) evaluates it
+with the opcode known, and each result is lowered to native code by either
+generated C (`cemit/handlergraph.nupp`) or the owned backend (`compiler/s0`),
+as a handler that tail-calls the next through a 256-entry table. There is no
+interpreter loop in C.
+
+Comptime runs in a worker process over a JSON protocol
+([`comptime/init.nupp`](../../../src/nupp/compiler/comptime/init.nupp),
+`worker.nupp`), on the all-known evaluator `pe/interpret.nupp` through
+`comptime/execute.nupp`. `quote` writes a result as Lua source, and
+`taggedprofile.comptime` loads it back. Quoting refuses a table reachable by
+two paths, NaN and the infinities (`NUPP2413`).
+
+| Directory | Lines |
+| --- | ---: |
+| `src/nupp/compiler/vm/` | 49,606 |
+| `src/nupp/compiler/pe/` | 20,553 |
+| `src/nupp/runtime/core/` | 40,673 |
+| `src/nupp/compiler/comptime/` | 6,916 |
+
+### Where the core lives
+
+| Directory | Holds |
+| --- | --- |
+| `src/nupp/core/bytecode/` | Instruction words, constant pools, frame layout tables, the image encoder, decoder and verifier |
+| `src/nupp/core/handlers/` | One file per opcode family: its declarations and handlers |
+| `src/nupp/core/lower/` | The lowering from checked declarations to typed bytecode |
+| `src/nupp/core/interp/` | Frames, the interpreter entry, calls into and out of the interpreter, and comptime's entry |
+| `build/generated/nupp/core/` | The generator's output, never checked in |
+
+The old route keeps running beside it. The compiler is built and run by
+today's core until phase 4 of the core rewrite, and `nupp run --core typed`
+and `nupp build --core typed` run a program on the new one. The option is
+removed once the new core builds the compiler.
+
+### Declarations and handlers
+
+A family file declares each instruction and holds its handler. Handlers are
+ordinary Nupp functions, so they need no syntax the pinned seed lacks:
+
+```nupp
+local declare = require("nupp.core.declare")
+
+export const ADD = declare.family({
+    name = "ADD",
+    form = "ABC",
+    types = {"I32", "I64", "U32", "U64", "F32", "F64"},
+    operands = {a = "raw", b = "raw", c = "raw"},
+    allocates = false,
+    suspends = false,
+    verify = declare.sameKind("a", "b", "c"),
+})
+
+export function add_i64(pc: Static<Pc>, frame: Frame): Pc
+    const sum, overflow = i64.addChecked(frame.raw(pc.b), frame.raw(pc.c))
+    if overflow then
+        runtime.panicOverflow(pc)
+    end
+    frame.setRaw(pc.a, sum)
+
+    return next(pc)
+end
+```
+
+`Static<T>` is a transparent alias of `T`, so today's checker accepts it and
+the interpreter, which treats every value as dynamic, ignores it. The binding
+time check runs in the generator: it refuses a dynamic value flowing into a
+`Static<T>` position and holds each handler to the
+[handler rules](../../design/planning/rewrite-core/handlers-and-staging.md#handler-rules).
+The stencil tier is the first output that reads binding times, and it uses the
+same check. A language-level `static` parameter is a later edition's syntax for
+the same mechanism.
+
+The families are those of [typed opcodes](../../design/planning/rewrite-core/typed-bytecode.md#typed-opcodes),
+plus `control` for moves, constants, jumps and returns:
+
+| File | Family |
+| --- | --- |
+| `control.nupp` | `MOV.*`, `K.*`, `JMP`, `RET`, `EXT`, `WIDE` |
+| `arith.nupp` | Integer and float arithmetic, wrapping and saturating forms, bitwise operations |
+| `compare.nupp` | Fused compare and branch |
+| `convert.nupp` | Width and integer-float conversions |
+| `vector.nupp` | Vector arithmetic, loads, shuffles, masks and reductions |
+| `field.nupp` | Field loads and stores by storage class |
+| `element.nupp` | Span element access with a bounds check or a fact citation |
+| `call.nupp` | `CALL`, `CALLI`, `CALLF`, `CALLIMPORT`, `CALLC` |
+| `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.OWNED`, `NEW.GC` |
+| `suspend.nupp` | `YIELD`, `AWAIT` |
+| `failure.nupp` | `PANIC` |
+| `dynamic.nupp` | `ANYBOX`, `ANYCAST` |
+
+### The generator
+
+`src/nupp/build/declarations/` reads declaration files and writes closed
+tables and switches into `build/generated/`. For the handlers it writes the
+opcode numbering, the decoder, the verifier table, the `nupp bc` names, the
+interpreter dispatch, the specialized-opcode table and the completeness test's
+inventory. `nupp.lua` lists `build/generated` beside `src` under `include`, a
+key the pinned seed already reads, and `bin/nupp`, `scripts/core-cli` and CI
+run the generator before a build whenever a declaration file is newer than its
+output. The generator is ordinary Nupp under the stage-zero rules, so the seed
+runs it on a fresh checkout.
+
+The [incremental core](incremental-core.md) declares its query kinds and syntax
+productions through the same generator. Whichever spec's task reaches it first
+builds it, and the other adds its declaration kind.
+
+`src/nupp/core/handlers/opcodes.list` fixes each opcode's number. A new opcode
+appends a line, and the generator refuses to renumber one within an image
+format version.
+
+### Frames and dispatch
+
+A frame is one array of 64-bit slots whose kinds come from the frame layout
+table. The interpreter output compiles each handler with every operand decoded
+at run time and ends it in a tail call through the generated dispatch table,
+which is the shape today's derived handlers already have, so the existing
+native lowering builds it with either backend. Moving from today's 16-byte
+recipes to 32-bit words makes decoding a mask.
+
+A call into the interpreter from today's core, and a call out of it, cross at a
+typed boundary: arguments and results are converted once by their declared
+types. The conformance runner and comptime enter through it while the compiler
+still runs on today's core.
+
+### Lowering
+
+The lowering reads checked declarations and writes typed bytecode. It keeps
+everything the checker proved: slot kinds from types, struct ranges from
+layouts, bounds facts as citations on element access, the may-suspend flag from
+[`check/nosuspend.nupp`](../../../src/nupp/compiler/check/nosuspend.nupp), and
+placement from the effect facts in
+[`compiler/escapeeffects.nupp`](../../../src/nupp/compiler/escapeeffects.nupp).
+
+- **Placement.** A site takes the first class its proof admits, in the order
+  [storage classes](../../design/planning/rewrite-core/placement-and-collector.md#storage-classes)
+  gives, and an unproven site takes `NEW.GC`. Today's frame arrays
+  (`vm/framearrays.nupp`) and local record decisions (`vm/localrecord.nupp`)
+  are the first proofs it reads.
+- **Generics.** Each instantiation is lowered once per build and shared across
+  instantiations of the same layout, and a cold one takes the dictionary
+  variant, as
+  [generic instantiations](../../design/planning/rewrite-core/typed-bytecode.md#generic-instantiations)
+  says.
+- **Protocol operators** lower to `CALL` of the method the checker bound.
+
+### Images and verification
+
+An image holds the sections [image format](../../design/planning/rewrite-core/typed-bytecode.md#image-format)
+lists. The runtime keeps today's decoder until the pin moves past this format.
+The loader runs the verifier over every function before running any, and an
+image from an untrusted source is always verified. `nupp bc --core typed`
+prints typed bytecode beside its source lines, and `nupp lsp artifact --kind
+bytecode` shows it when the file is built with the new core.
+
+### Frozen data
+
+Comptime results and assets enter the image's frozen region in the typed
+encoding that [`snapshot-typed-encoding`](../runtime/snapshot-policies.md#tasks)
+uses for saves. Whichever of the two lands first builds the encoder and
+decoder, and the other uses them. The encoding keeps identity, so a table
+reached by two paths stays one object and a cycle is written once.
+
+### Comptime
+
+A `comptime` block, an `@comptime` function and a `const` parameter's
+evaluation lower like any other code and run on the interpreter in the
+compiler's process, through the same entry the conformance runner uses. Their
+budgets count calls and back edges, never time, so a result is the same on
+every machine. The environment stays the one the reference describes: no
+`io`, `os`, `require`, clock or randomness. A panic inside a block becomes the
+block's diagnostic, so isolating a block needs no worker process or JSON
+protocol.
+
+Today's partial evaluator also folds all-known calls with `interpret.apply`
+(`pe/evaluate.nupp`, `interpretWithin`). Those folds call the comptime entry
+instead, until the core-form route is deleted in phase 5.
+
+### Specialized opcodes
+
+A `CALLI` or `ANYCAST` site that keeps seeing one receiver type is rewritten in
+place to the specialized opcode the generator built for it, with its guard
+inside, and a miss rewrites it back, as
+[specialized opcodes](../../design/planning/rewrite-core/handlers-and-staging.md#specialized-opcodes)
+says.
+
+### Measurement
+
+`bench/gates/fixtures/awfy/run` takes `AWFY_NUPP_CORE=typed`, which builds the
+Nupp side with `--core typed`. The phase PR that lands the interpreter
+reports the ratio of the new interpreter to today's guest interpreter, with
+`NUPP_CORE_JIT` unset on both, from `bench/gates/run --report` on both
+machines.
+
+### Deleted
+
+The last phase deletes:
+
+- `src/nupp/compiler/pe/interpret.nupp`;
+- `src/nupp/compiler/comptime/execute.nupp`, the comptime worker and its
+  protocol;
+- `quote` and the `comptime` hook of `vm/taggedprofile.nupp`, with
+  `NUPP2413`'s refusals of sharing, cycles and non-finite floats.
+
+The step function and the untyped bytecode stay until the new core builds the
+compiler, as the [deletion schedule](../planning/rewrite-core.md#deletion-schedule)
+says.
+
+### Rejected alternatives
+
+- **A `handler` declaration form and a `static` keyword now.** Both need a
+  seed release before the handlers could use them, and the interpreter ignores
+  binding times anyway. `Static<T>` and ordinary functions carry the same
+  information with no seed.
+- **Checking the generated tables in.** Every new instruction would then edit
+  shared generated files, which [R3](#requirements) forbids, and the tables
+  could drift from the declarations between regenerations.
+- **An interpreter loop in C.** It would be a second implementation of every
+  opcode, and the native lowering already builds tail-calling handlers.
+- **Keeping the comptime worker process.** The interpreter is memory safe and
+  budgeted, so a process boundary costs start-up and a codec for no isolation
+  it does not already have.
+
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_interp_declarations["interp-declarations Declare the opcodes and generate their tables"]
+    interp_generator["interp-generator Generate closed tables from declaration files (R3, R10)"]
+    interp_binding_times["interp-binding-times Check binding times in the generator (R1)"]
+    interp_format["interp-format Encode instruction words, pools and frame layout tables (R2)"]
+  end
+  subgraph phase_interp_lowering["interp-lowering Lower checked code to typed bytecode"]
+    interp_lower_core["interp-lower-core Lower functions, slots, constants and control flow (R2)"]
+    interp_lower_placement["interp-lower-placement Record placement in the allocation opcodes (R4)"]
+    interp_lower_generics["interp-lower-generics Lower generic instantiations once per build"]
+    interp_verifier["interp-verifier Verify images by one linear pass (R5)"]
+  end
+  subgraph phase_interp_handlers["interp-handlers Write the handlers and generate the interpreter"]
+    interp_handlers_scalar["interp-handlers-scalar Write the control, arithmetic, compare and convert handlers (R1, R2)"]
+    interp_handlers_memory["interp-handlers-memory Write the field, element and allocation handlers (R4)"]
+    interp_handlers_calls["interp-handlers-calls Write the call, failure and dynamic-edge handlers (R2)"]
+    interp_handlers_suspend["interp-handlers-suspend Write the suspension handlers"]
+    interp_handlers_vector["interp-handlers-vector Write the vector handlers"]
+    interp_dispatch["interp-dispatch Generate the interpreter and its typed boundary (R1)"]
+    interp_new_instruction["interp-new-instruction Add POPCNT through its family file alone (R3)"]
+  end
+  subgraph phase_interp_conformance["interp-conformance Pass the conformance suite on the new interpreter"]
+    interp_conformance_run["interp-conformance-run Run every case on the new core (R6)"]
+    interp_specialized["interp-specialized Rewrite monomorphic sites to specialized opcodes"]
+    interp_measured["interp-measured Measure the interpreter against today's (R8)"]
+  end
+  subgraph phase_interp_comptime["interp-comptime Run comptime on the new interpreter"]
+    interp_frozen_encoding["interp-frozen-encoding Write comptime results into the frozen region (R7)"]
+    interp_comptime_entry["interp-comptime-entry Evaluate comptime in-process (R7)"]
+    interp_queries["interp-queries Add the lowering, instantiation and comptime query kinds"]
+  end
+  subgraph phase_interp_deletions["interp-deletions Delete the all-known evaluator"]
+    interp_delete_interpret["interp-delete-interpret Delete pe/interpret.nupp and the comptime evaluator (R9)"]
+  end
+  spec_editions_and_migration[["spec editions-and-migration"]]
+  spec_test_suite_reset[["spec test-suite-reset"]]
+  spec_incremental_core[["spec incremental-core"]]
+  interp_generator --> interp_binding_times
+  interp_binding_times --> interp_format
+  interp_format --> interp_lower_core
+  interp_lower_core --> interp_lower_placement
+  interp_lower_placement --> interp_lower_generics
+  interp_lower_generics --> interp_verifier
+  interp_verifier --> interp_handlers_scalar
+  interp_verifier --> interp_handlers_memory
+  interp_verifier --> interp_handlers_calls
+  interp_verifier --> interp_handlers_suspend
+  interp_verifier --> interp_handlers_vector
+  interp_verifier --> interp_dispatch
+  interp_verifier --> interp_new_instruction
+  interp_handlers_scalar --> interp_conformance_run
+  interp_handlers_memory --> interp_conformance_run
+  interp_handlers_calls --> interp_conformance_run
+  interp_handlers_suspend --> interp_conformance_run
+  interp_handlers_vector --> interp_conformance_run
+  interp_dispatch --> interp_conformance_run
+  interp_new_instruction --> interp_conformance_run
+  interp_conformance_run --> interp_specialized
+  interp_specialized --> interp_measured
+  interp_measured --> interp_frozen_encoding
+  interp_frozen_encoding --> interp_comptime_entry
+  interp_comptime_entry --> interp_queries
+  interp_queries --> interp_delete_interpret
+  spec_editions_and_migration --> interp_generator
+  spec_test_suite_reset --> interp_conformance_run
+  spec_incremental_core --> interp_queries
+```
+<!-- /task-graph -->
+
+## Tasks
+
+- [ ] `interp-declarations` Declare the opcodes and generate their tables (**PHASE**)
+  - [ ] `interp-generator` Generate closed tables from declaration files (R3, R10)
+    - Depends on spec: `editions-and-migration`
+    - `src/nupp/build/declarations/` writes the numbering, decoder, verifier table, `nupp bc` names, dispatch and inventory into `build/generated/`, the seed runs it on a fresh checkout, and `bin/nupp` regenerates when a family file is newer than its output.
+    - Generating twice from the same declarations gives byte-identical output, and renumbering an opcode in `opcodes.list` is a generator error.
+  - [ ] `interp-binding-times` Check binding times in the generator (R1)
+    - `Static<T>` is a transparent alias, and in-process tests show the generator refusing a dynamic value in a static position and each handler rule broken by a fixture handler.
+  - [ ] `interp-format` Encode instruction words, pools and frame layout tables (R2)
+    - In-process tests round-trip every instruction form, `EXT` and `WIDE`, constant pools and frame layout tables through the encoder and decoder.
+- [ ] `interp-lowering` Lower checked code to typed bytecode (**PHASE**)
+  - [ ] `interp-lower-core` Lower functions, slots, constants and control flow (R2)
+    - The lowering writes every function of the compiler's own sources with slot kinds from types and no tagged slot outside `box`, and `nupp bc --core typed` prints them beside their source lines.
+  - [ ] `interp-lower-placement` Record placement in the allocation opcodes (R4)
+    - Each allocation site's opcode names its storage class, an in-process test checks one site per class against the proof that admitted it, and the verifier refuses a store of a `ref.frame`, `ref.region` or `ref.owned` slot into a collected object.
+  - [ ] `interp-lower-generics` Lower generic instantiations once per build
+    - An instantiation is lowered once per build and shared across same-layout type arguments, and a cold one takes the dictionary variant, each shown by an in-process test.
+  - [ ] `interp-verifier` Verify images by one linear pass (R5)
+    - The verifier checks every rule in [verification and trust](../../design/planning/rewrite-core/typed-bytecode.md#verification-and-trust), and an in-process test feeds it one image breaking each rule.
+- [ ] `interp-handlers` Write the handlers and generate the interpreter (**PHASE**) (**PARALLEL**)
+  - [ ] `interp-handlers-scalar` Write the control, arithmetic, compare and convert handlers (R1, R2)
+    - Every declaration in those families has a handler and a conformance case, and integer forms trap on overflow where `WADD` and `SADD` wrap and saturate.
+  - [ ] `interp-handlers-memory` Write the field, element and allocation handlers (R4)
+    - Each storage class allocates in its own storage, the collector finds roots through frame layout tables at every safepoint, and an in-process test collects during a frame that holds every reference kind.
+  - [ ] `interp-handlers-calls` Write the call, failure and dynamic-edge handlers (R2)
+    - `CALLC` calls C through its signature id, `PANIC` unwinds to the task or worker boundary running cleanup records in order, and `ANYCAST` is the only handler that reads a type id.
+  - [ ] `interp-handlers-suspend` Write the suspension handlers
+    - A suspended frame is written in the canonical form, resumed by the scheduler, and walked by a snapshot, each in an in-process test.
+  - [ ] `interp-handlers-vector` Write the vector handlers
+    - Every vector declaration has a handler and a conformance case at each width, with masked tails.
+  - [ ] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
+    - `nupp run --core typed` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
+  - [ ] `interp-new-instruction` Add `POPCNT` through its family file alone (R3)
+    - The diff adds `POPCNT.I32` and `POPCNT.I64` to `arith.nupp`, two lines to `opcodes.list` and their conformance cases, and touches no other file.
+- [ ] `interp-conformance` Pass the conformance suite on the new interpreter (**PHASE**)
+  - [ ] `interp-conformance-run` Run every case on the new core (R6)
+    - Depends on spec: `test-suite-reset`
+    - `./bin/nupp test --group=conformance --core typed` compiles each suite with the new lowering and runs it in-process on the new interpreter, and every case passes or is `pending` on a later member spec.
+  - [ ] `interp-specialized` Rewrite monomorphic sites to specialized opcodes
+    - A `CALLI` and an `ANYCAST` site that see one receiver type run their specialized opcode, and a miss rewrites them back, each in an in-process test.
+  - [ ] `interp-measured` Measure the interpreter against today's (R8)
+    - `bench/gates/run --report throughput-checkpoint` with `AWFY_NUPP_CORE=typed` on both machines shows the new interpreter at or below today's guest interpreter by geometric mean, and the phase PR records both reports.
+- [ ] `interp-comptime` Run comptime on the new interpreter (**PHASE**)
+  - [ ] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
+    - A comptime result holding a shared table, a cycle, NaN and both infinities reaches the program with its identity and values, read from the image's frozen region.
+  - [ ] `interp-comptime-entry` Evaluate comptime in-process (R7)
+    - `comptime` blocks, `@comptime` functions and `const` parameters run on the new interpreter in the compiler's process, every comptime test passes, and a block that loops forever reports its budget as a diagnostic on every machine at the same count.
+  - [ ] `interp-queries` Add the lowering, instantiation and comptime query kinds
+    - Depends on spec: `incremental-core`
+    - Each is a query kind file under `src/nupp/compiler/queries/`, and after the private body edit in `bench/compiler-reuse/edits.py` only the edited function's lowering query reruns.
+- [ ] `interp-deletions` Delete the all-known evaluator (**PHASE**)
+  - [ ] `interp-delete-interpret` Delete `pe/interpret.nupp` and the comptime evaluator (R9)
+    - `pe/interpret.nupp`, `comptime/execute.nupp`, the comptime worker and its protocol, `quote` and the `comptime` hook of `vm/taggedprofile.nupp` are gone, `pe/evaluate.nupp` folds through the comptime entry, and `nupp fixpoint --runtime core` passes.
