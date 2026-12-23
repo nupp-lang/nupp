@@ -142,6 +142,21 @@ local function recursive(n: integer): number
     return s
 end
 
+local function sum(x: integer): integer
+    return x + x + x
+end
+
+-- A callee that makes a library call: a sum of three integers checks its
+-- result through one.
+local function chained(n: integer): number
+    local s: integer = 0
+    for i = 1, n do
+        s = s + sum(i)
+    end
+
+    return s
+end
+
 local PROGRAMS: {
     {any}
 } = {
@@ -151,7 +166,8 @@ local PROGRAMS: {
     {"dynamic", dynamic, 500, 120},
     {"alternating", alternating, 600, 150},
     {"iterated", iterated, 600, 150},
-    {"recursive", recursive, 300, 100}
+    {"recursive", recursive, 300, 100},
+    {"chained", chained, 500, 120}
 }
 
 local function kit(): any

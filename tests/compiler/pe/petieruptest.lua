@@ -147,7 +147,7 @@ local COMPILED = {
 local BRANCHES = {"Jmp", "JmpIf", "JmpIfNot"}
 -- What a loop that calls functions holds besides: the calls, the returns,
 -- and what its callees read of their closures.
-local CALLING = {"CallK", "Ret", "RetN", "GetUpval", "SetCell"}
+local CALLING = {"CallK", "Ret", "RetN", "GetUpval", "SetCell", "LibCall"}
 -- The runtime modules, and the one function, whose leaf graphs are inlined
 -- into the handlers that call them.
 local INLINED = {
@@ -277,13 +277,7 @@ local function derived(names)
             end)
         end
 
-        return {
-            graphs = selected,
-            effects = selectedEffects,
-            context = context,
-            tiering = tiering,
-            calls = calls
-        }
+        return {graphs = selected, effects = selectedEffects, context = context, tiering = tiering, calls = calls}
     end
 
     return runtime(names or COMPILED)
@@ -998,11 +992,28 @@ function M.loopsContinueThroughTheirCalls()
     test(interpreted.result ~= nil, "the program answers")
     test.eq(tiered.result, interpreted.result, "the two ways agree: " .. tiered.text)
     test.eq(tiered.result & 15, 7, "every tiered loop repeats itself: " .. tiered.text)
-    -- A call that names its function keeps its entry in the call cache; a
-    -- call of a function value may have lost it to another call by the time
-    -- the compiler looks, and its loop is then refused as before.
-    local always = {direct = true, chain = true, captured = true, iterated = true, recursive = true}
-    for _, name in ipairs({"direct", "chain", "captured", "dynamic", "alternating", "iterated", "recursive"}) do
+    -- Every program but the one whose call enters two functions in turn
+    -- gets code: that one's cache entry may be either's when the compiler
+    -- looks.
+    local always = {
+        direct = true,
+        chain = true,
+        captured = true,
+        dynamic = true,
+        iterated = true,
+        recursive = true,
+        chained = true
+    }
+    for _, name in ipairs({
+        "direct",
+        "chain",
+        "captured",
+        "dynamic",
+        "alternating",
+        "iterated",
+        "recursive",
+        "chained"
+    }) do
         local inlined = tonumber(tiered.text:match("tierup loops of " .. name .. " %d+ of %d+ inlined (%d+)"))
         local compiled = (tiered.loops[name] or 0) > 0
         test(compiled or not always[name], name .. " gets code: " .. tiered.text)
