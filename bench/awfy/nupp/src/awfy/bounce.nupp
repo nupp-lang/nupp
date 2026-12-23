@@ -4,7 +4,7 @@ bench/awfy/notices/).
 ]]
 module awfy.bounce
 
-local {type Benchmark} = require("awfy.benchmark")
+local benchmark = require("awfy.benchmark")
 local som = require("awfy.som")
 
 local record Ball
@@ -54,7 +54,7 @@ local record Ball
     end
 end
 
-export record Bounce is Benchmark<integer>
+export record Bounce is benchmark.Benchmark<integer>
     function benchmark(self): integer
         local random = som.Random()
         local ballCount: integer = 100

@@ -4,7 +4,7 @@ The towers of Hanoi with thirteen disks. Ported from Are We Fast Yet's Towers
 ]]
 module awfy.towers
 
-local {type Benchmark} = require("awfy.benchmark")
+local benchmark = require("awfy.benchmark")
 
 export record TowersDisk
     size: integer
@@ -21,7 +21,7 @@ export record TowersDisk
     end
 end
 
-export record Towers is Benchmark<integer>
+export record Towers is benchmark.Benchmark<integer>
     piles: {TowersDisk?} = {}
 
     movesDone: integer = 0

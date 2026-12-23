@@ -4,7 +4,7 @@ bench/awfy/notices/).
 ]]
 module awfy.queens
 
-local {type Benchmark} = require("awfy.benchmark")
+local benchmark = require("awfy.benchmark")
 
 local function filled<T>(size: integer, value: T): {T}
     local array: {T} = table.new(size, 0)
@@ -15,7 +15,7 @@ local function filled<T>(size: integer, value: T): {T}
     return array
 end
 
-export record Queens is Benchmark<boolean>
+export record Queens is benchmark.Benchmark<boolean>
     freeMaxs: {boolean} = {}
 
     freeRows: {boolean} = {}

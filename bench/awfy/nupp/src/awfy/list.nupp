@@ -4,7 +4,7 @@ Takeuchi's function over linked lists. Ported from Are We Fast Yet's List
 ]]
 module awfy.list
 
-local {type Benchmark} = require("awfy.benchmark")
+local benchmark = require("awfy.benchmark")
 
 export record Element
     val: integer
@@ -30,7 +30,7 @@ export record Element
     end
 end
 
-export record List is Benchmark<integer>
+export record List is benchmark.Benchmark<integer>
     takCount: integer = 0
 
     function benchmark(self): integer

@@ -5,7 +5,7 @@ bench/awfy/notices/).
 ]]
 module awfy.richards
 
-local {type Benchmark} = require("awfy.benchmark")
+local benchmark = require("awfy.benchmark")
 
 local IDLER: integer = 1
 local WORKER: integer = 2
@@ -445,7 +445,7 @@ export record Scheduler
     end
 end
 
-export record Richards is Benchmark<boolean>
+export record Richards is benchmark.Benchmark<boolean>
     function benchmark(self): boolean
         return Scheduler():start()
     end

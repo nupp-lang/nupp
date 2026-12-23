@@ -4,9 +4,9 @@ Every permutation of seven elements. Ported from Are We Fast Yet's Permute
 ]]
 module awfy.permute
 
-local {type Benchmark} = require("awfy.benchmark")
+local benchmark = require("awfy.benchmark")
 
-export record Permute is Benchmark<integer>
+export record Permute is benchmark.Benchmark<integer>
     count: integer = 0
 
     checksum: integer = 0

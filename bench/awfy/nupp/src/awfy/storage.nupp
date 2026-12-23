@@ -4,10 +4,10 @@ see bench/awfy/notices/).
 ]]
 module awfy.storage
 
-local {type Benchmark} = require("awfy.benchmark")
+local benchmark = require("awfy.benchmark")
 local som = require("awfy.som")
 
-export record Storage is Benchmark<integer>
+export record Storage is benchmark.Benchmark<integer>
     count: integer = 0
 
     leafSum: integer = 0

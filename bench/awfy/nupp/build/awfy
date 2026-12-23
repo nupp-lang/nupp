@@ -1,0 +1,4 @@
+#!/bin/sh
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+bundle="$here"/'awfy.core/ffa996bbe1b24f70e9d2d45773dc070c'
+exec "$bundle/runtime" "$bundle"/'awfy.bundle' /dev/null /dev/null "$@"
