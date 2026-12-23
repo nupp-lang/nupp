@@ -136,11 +136,13 @@ local function truncating(mode: any): string?
     return nil
 end
 
---- The argument a quiet library call runs as a function, by its position.
-const INVOKED_ARGUMENTS: {[string]: integer} = {pcall = 1, xpcall = 1, ["string.gsub"] = 3, ["table.sort"] = 2,}
+--- The arguments a quiet library call runs as functions, by position.
+const INVOKED_ARGUMENTS: {
+    [string]: {integer}
+} = {pcall = {1}, xpcall = {1, 2}, ["string.gsub"] = {3}, ["table.sort"] = {2},}
 
---- The argument a quiet method runs as a function, by its position.
-const INVOKED_METHOD_ARGUMENTS: {[string]: integer} = {gsub = 2,}
+--- The arguments a quiet method runs as functions, by position.
+const INVOKED_METHOD_ARGUMENTS: {[string]: {integer}} = {gsub = {2},}
 
 local libraryEffect: function(identity: string): string?
 
@@ -305,18 +307,24 @@ export function check(c: state.Checker, queries: any, call: any, label: string):
 
     local visitBody: function(any): nil
 
-    --- The argument a library call runs, when the call is one that runs one.
-    local function invokedArgument(node: any): any
-        local position: integer? = nil
+    --- The arguments a library call runs, when the call is one that runs any.
+    local function invokedArguments(node: any): {any}
+        local positions: {integer}? = nil
         if node.kind == "methodCall" then
-            position = INVOKED_METHOD_ARGUMENTS[node.name and node.name.text or ""]
+            positions = INVOKED_METHOD_ARGUMENTS[node.name and node.name.text or ""]
         else
             local identity = apiidentity.expression(c, node.obj)
-            position = identity and INVOKED_ARGUMENTS[identity] or nil
+            positions = identity and INVOKED_ARGUMENTS[identity] or nil
         end
         local args = node.args and node.args.exprs or {}
+        local invoked: {any} = {}
+        for _, position in ipairs(positions or {}) do
+            if args[position] then
+                invoked[#invoked + 1] = args[position]
+            end
+        end
 
-        return position and args[position] or nil
+        return invoked
     end
 
     --- Judges a value a library call runs as if `prepare` called it: a function
@@ -366,12 +374,12 @@ export function check(c: state.Checker, queries: any, call: any, label: string):
                     report(node, effect)
                 end
             end
-            local invoked = invokedArgument(node)
+            local invoked = invokedArguments(node)
             for _, child in ipairs(node) do
                 visit(child, child == node.obj)
             end
-            if invoked then
-                judgeInvoked(invoked)
+            for _, value in ipairs(invoked) do
+                judgeInvoked(value)
             end
             return
         end

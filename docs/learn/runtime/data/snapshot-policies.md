@@ -124,11 +124,11 @@ export const policy = snapshot.policy<Journal, JournalState>({
 
 A function of the same module, whether `prepare` calls it, passes it to `pcall`
 or names it as `prepare` itself, is held to the same rule; any other function
-`pcall`, `xpcall`, `table.sort` or `gsub` runs must be one the checker can prove. A function of another
-module is admitted when its effect summary has no external effect. A `prepare`
-the checker cannot see, one neither written in the policy's table nor named as
-a function of the module, is refused too. Writes belong after the restore is
-published.
+`pcall`, `xpcall`, `table.sort` or `gsub` runs must be one the checker can
+prove. A function of another module is admitted when its effect summary has no
+external effect. A `prepare` the checker cannot see, one neither written in the
+policy's table nor named as a function of the module, is refused too. Writes
+belong after the restore is published.
 
 A host that supervises a game never holds an object inside it. It holds the
 game's handle and the generation it is routing to, and publishing a restore

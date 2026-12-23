@@ -576,11 +576,11 @@ end
 function M.aFunctionPassedThroughAnotherNameIsRefused()
     local found
     local helpers = WIPE .. "\nlocal alias = wipe\nlocal box = {f = wipe}\n"
-    project({["game/log.nupp"] = prepareWith("        pcall(alias, state.path)\n        pcall(box.f, state.path)", helpers)}, function(dir)
+    project({["game/log.nupp"] = prepareWith("        pcall(alias, state.path)\n        pcall(box.f, state.path)\n        xpcall(function(): nil error(\"x\") end, alias)", helpers)}, function(dir)
         local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
         found = diags
     end)
-    testAssert.eq(#found, 2, "values pcall runs that nothing proves")
+    testAssert.eq(#found, 3, "values pcall and xpcall run that nothing proves")
     for _, diag in ipairs(found) do
         assert(diag.msg:find("passes a function whose effects nothing proves", 1, true), diag.msg)
     end
