@@ -161,15 +161,16 @@ export function request(
     })
 end
 
---- The hot loop's header and its function's immutable bytecode.
-export function tierRequest(header: integer, code: string): string
-    return string.char(header & 255, (header >> 8) & 255, (header >> 16) & 255, (header >> 24) & 255) .. code
+--- The hot loop's header, its function's immutable bytecode and what tier-up
+--- found of the calls it makes (`tierup.compile`'s `calls`).
+export function tierRequest(header: integer, code: string, calls: any?): string
+    return encode({header = header, code = code, calls = calls})
 end
 
 --- Reads the work submitted by `tierRequest`.
-export function tierInput(text: string): (integer, string)
-    local a, b, c, d = string.byte(text, 1, 4)
-    return a | (b << 8) | (c << 16) | (d << 24), text:sub(5)
+export function tierInput(text: string): (integer, string, any)
+    local work = decode(text)
+    return work.header as integer, work.code as string, work.calls
 end
 
 -- The handler graphs this state was sent, by key.

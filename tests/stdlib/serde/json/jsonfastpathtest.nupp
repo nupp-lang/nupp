@@ -1,0 +1,179 @@
+-- The typed JSON codec's one-pass encoder and schema decoder. Each answer here
+-- is what the checked writer and reader give, so a fast path that drifts from
+-- them, in bytes or in the error it reports, fails.
+
+local serde = require("serde")
+local json = require("serde.json")
+local test = require("assert")
+local M = {}
+
+local record Nested
+    label: string
+    count: integer
+end
+
+local record Wide
+    name: string
+    count: integer
+    big: integer
+    ratio: number
+    flag: boolean
+    mode: "ALPHA" | "BRAVO"
+    tags: {string}
+    scores: {[string]: integer}
+    nested: Nested
+    note: string?
+    choice: ("ALPHA" | "BRAVO")?
+    child: Nested?
+    items: {Nested} = {}
+end
+
+local wides = serde.binding(Wide)
+
+local function sample(): Wide
+    return Wide(
+        name = "tab\tquote\"slash\\é",
+        count = -3,
+        big = 9007199254740993,
+        ratio = 0.1,
+        flag = false,
+        mode = "BRAVO",
+        tags = {"a", "b"},
+        scores = {one = 1},
+        nested = Nested(label = "n", count = 2),
+        note = nil,
+        choice = "ALPHA",
+        child = Nested(label = "c", count = 4),
+        items = {Nested(label = "i", count = 5)}
+    )
+end
+
+local SAMPLE = '{"name":"tab\\tquote\\"slash\\\\é","count":-3,"big":9007199254740993,"ratio":0.10000000000000001,'
+    .. '"flag":false,"mode":"BRAVO","tags":["a","b"],"scores":{"one":1},"nested":{"label":"n","count":2},'
+    .. '"note":null,"choice":"ALPHA","child":{"label":"c","count":4},"items":[{"label":"i","count":5}]}'
+
+local function message(run: function(): any): string
+    local ok, problem = pcall(run)
+    test(not ok, "expected a failure")
+    return tostring(problem)
+end
+
+function M.encodesEveryMemberKindAsTheWriterDoes(): nil
+    local text = json.encode(wides, sample())
+    test(text == SAMPLE, text)
+    local out = require("bytes").Buffer.create()
+    json.encodeinto(wides, sample(), out)
+    test(out:tostring() == SAMPLE)
+end
+
+function M.decodesWhatItEncodes(): nil
+    local value = json.decode(wides, SAMPLE)
+    test(value.name == "tab\tquote\"slash\\é")
+    test(value.big == 9007199254740993 and math.type(value.big) == "integer")
+    test(value.count == -3 and value.ratio == 0.1 and value.flag == false)
+    test(value.mode == "BRAVO" and value.choice == "ALPHA" and value.note == nil)
+    test(value.tags[2] == "b" and value.scores.one == 1)
+    local child = assert(value.child)
+    test(value.nested.label == "n" and child.count == 4 and value.items[1].label == "i")
+    test(json.encode(wides, value) == SAMPLE)
+end
+
+function M.decodesWhitespaceAndMemberOrder(): nil
+    local text = ' {\n "mode" : "ALPHA", "flag":true ,"ratio":1e2,"count":0,"big":-9223372036854775808,'
+        .. '"name":"x","tags":[ ],"scores":{ },"nested":{"count":1,"label":"y"}} \n'
+    local value = json.decode(wides, text)
+    test(value.ratio == 100 and value.big == math.mininteger and #value.tags == 0)
+    test(value.note == nil and value.child == nil and #value.items == 0)
+end
+
+function M.reportsDecodeFailuresAsTheCheckedReaderDoes(): nil
+    local base = '"count":1,"big":1,"ratio":1,"flag":true,"mode":"ALPHA","tags":[],"scores":{},'
+        .. '"nested":{"label":"n","count":1}'
+    local function decode(text: string): function(): any
+        return function(): any
+            return json.decode(wides, text)
+        end
+    end
+
+    test(message(decode("{" .. base .. ',"name":"x","extra":1}')):find("extra", 1, true) ~= nil)
+    test(message(decode("{" .. base .. "}")):find("name", 1, true) ~= nil)
+    test(message(decode("{" .. base .. ',"name":"x","name":"y"}')):find("duplicate", 1, true) ~= nil)
+    test(message(decode("{" .. base .. ',"name":"\xff"}')):find("UTF-8", 1, true) ~= nil)
+    test(message(decode("{" .. base:gsub('"ALPHA"', '"OTHER"') .. ',"name":"x"}')) ~= "")
+    test(message(decode("{" .. base:gsub('"count":1,"big"', '"count":1.5,"big"') .. ',"name":"x"}')) ~= "")
+    test(message(decode("{" .. base .. ',"name":"x"} trailing')):find("trailing", 1, true) ~= nil)
+    test(message(decode("{" .. base .. ',"name":"x",}')) ~= "")
+end
+
+function M.reportsEncodeFailuresWithTheirPath(): nil
+    local value = sample()
+    value.name = "\xff"
+    local problem = message(function(): any
+        return json.encode(wides, value)
+    end)
+    test(problem:find("UTF-8", 1, true) ~= nil and problem:find("name", 1, true) ~= nil, problem)
+    local nan = sample()
+    nan.ratio = 0 / 0
+    test(
+        message(function(): any
+            return json.encode(wides, nan)
+        end):find("ratio", 1, true) ~= nil
+    )
+end
+
+function M.writesThroughACallersWriter(): nil
+    local out = require("bytes").Buffer.create()
+    local writer = json.Writer.of(out)
+    writer:startarray()
+    json.writevalue(wides, sample(), writer)
+    writer:write(1):endarray()
+    writer:close()
+    test(out:tostring() == "[" .. SAMPLE .. ",1]")
+end
+
+local record Small
+    id: integer
+    name: string
+    active: boolean
+end
+
+local record Page
+    items: {Small}
+    next: string?
+    size: integer = 7
+    label: string? = "none"
+end
+
+local pages = serde.binding(Page)
+
+function M.keepsDefaultsAndNullsInListsOfRecords(): nil
+    local one = Small(id = 1, name = "a", active = true)
+    test(
+        json.encode(
+            pages,
+            Page(items = {one}, next = "token")
+        ) == '{"items":[{"id":1,"name":"a","active":true}],"next":"token","size":7,"label":"none"}'
+    )
+    test(json.encode(pages, Page(items = {})) == '{"items":[],"next":null,"size":7,"label":"none"}')
+    local full = json.decode(pages, '{"items":[{"id":1,"name":"a","active":true}],"next":"t"}')
+    test(getmetatable(full) == Page and getmetatable(full.items[1]) == Small)
+    test(full.items[1].id == 1 and full.next == "t" and full.size == 7 and full.label == "none")
+    local empty = json.decode(pages, '{"items":[],"next":null}')
+    test(#empty.items == 0 and empty.next == nil and empty.size == 7 and empty.label == "none")
+    test(json.decode(pages, '{"items":[],"label":null}').label == nil)
+
+    local function failure(text: string): string
+        return message(function(): any
+            return json.decode(pages, text)
+        end)
+    end
+
+    test(failure('{"items":[],"size":null}'):find('$["size"] at byte 20', 1, true) ~= nil)
+    test(failure('{"items":null}'):find("expected array", 1, true) ~= nil)
+    test(failure('{"items":[null]}'):find('$["items"][1] at byte 11', 1, true) ~= nil)
+    test(failure('{"items":[{"id":1,"name":"a"}]}'):find('$["items"][1] at byte 30', 1, true) ~= nil)
+    local second = '{"items":[{"id":1,"name":"a","active":true},{"id":1.5,"name":"a","active":true}]}'
+    test(failure(second):find('$["items"][2]["id"] at byte 54', 1, true) ~= nil)
+end
+
+return M

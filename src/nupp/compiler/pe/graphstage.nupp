@@ -560,6 +560,51 @@ export function measure(g: any): any
     return out
 end
 
+-- The most callee instructions one compile continues through, and how
+-- many calls deep (`compose`'s `options.callee`).
+const INLINE_INSTRUCTIONS = 256
+const INLINE_DEPTH = 2
+
+-- Hands each value of `carried` to the blocks that read it away from the
+-- block it is made in, as their parameters: a callee's code reads the
+-- values of the call that entered it wherever it is.
+local function close(g: any, carried: {[integer]: boolean}): nil
+    local s = builder.extendNative(g)
+    for bi, b in ipairs(g.blocks) do
+        builder.selectBlock(s, bi)
+        local here: {[integer]: boolean} = {}
+
+        local function resolve(v: integer): integer
+            if carried[v] and not here[v] then
+                return builder.read(s, v) as integer
+            end
+
+            return v
+        end
+
+        for _, p in ipairs(b.params) do
+            if carried[p] then
+                here[p] = true
+                builder.write(s, p, p)
+            end
+        end
+        local ops, dsts, argss, positions, certificates = b.op, b.dst, b.args, b.pos, b.cert
+        b.op, b.dst, b.args, b.pos, b.cert = {}, {}, {}, {}, {}
+        for at, op in ipairs(ops) do
+            append(b, op, dsts[at], mapped(op, argss[at], resolve), positions[at])
+            b.cert[#b.cert] = certificates[at]
+            local dst = dsts[at]
+            if dst ~= 0 and carried[dst] then
+                here[dst] = true
+                builder.write(s, dst, dst)
+            end
+        end
+        renameTerm(b.term, resolve)
+    end
+    builder.finishExtension(s)
+    builder.settle(g)
+end
+
 --- Instructions `first` to `last`, numbered from 0, of bytecode `code` as
 --- one handler-ABI native graph entered at instruction `options.entry`
 --- (`first` when absent: a function has one such graph for each
@@ -573,9 +618,23 @@ end
 --- `options.reread` has `promote` read the window again after a call that
 --- may write it,
 --- `options.inline` is `inline`'s resolver for the handlers' calls, and
---- `options.speculate` leaves by the edges `coldEdges` finds. The graph is
---- then optimized (`optimize`, which takes `options.pipeline`, `disabled`,
---- `budget`, `check` and `machine`), and the second result is its report.
+--- `options.speculate` leaves by the edges `coldEdges` finds.
+---
+--- `options.callee(address, code, i)` names the function a call at
+--- instruction `i` of the code at `address` (`code`'s bytes) is expected to
+--- enter, as `{address, code, count}`, or nil; `options.address` is where
+--- `code` is. A handler that ends by dispatching to that function's first
+--- instruction then continues in its code, compiled as the caller's is, in the
+--- frame the handler made (`Callee`). The code at `options.address` must not
+--- change while the graph's code is live. A callee may carry `id`, its
+--- function's id: `assumed` in the report lists the ids continued into, and
+--- with `options.functionId`, the byte of a frame holding its function's id,
+--- the call is tested by that id in the frame it made, not by where the
+--- callee's code is, so code built before the program runs can continue
+--- through its calls; each `address` then only tells functions apart. The
+--- graph is then optimized (`optimize`, which takes `options.pipeline`,
+--- `disabled`, `budget`, `check` and `machine`), and the second result is its
+--- report, with `inlined`, the calls it continued through.
 export function compose(
     graphs: {[integer]: any},
     code: string,
@@ -587,10 +646,11 @@ export function compose(
         first >= 0 and last >= first and (last + 1) * INSTRUCTION_BYTES <= #code,
         "graphstage: instructions outside the code"
     )
+    local opts: any = options or {}
     -- The instruction the code is entered at.
-    local origin: integer = options ~= nil and options.entry or first
+    local origin: integer = opts.entry or first
     assert(origin >= first and origin <= last, "graphstage: entry outside the instructions")
-    local exitAt: integer? = options ~= nil and options.exitAt or nil
+    local exitAt: integer? = opts.exitAt
     assert(exitAt == nil or exitAt >= first and exitAt <= last, "graphstage: exit outside the instructions")
     local model = assert(
         graphs[string.byte(code, origin * INSTRUCTION_BYTES + 1)],
@@ -599,29 +659,51 @@ export function compose(
     local g = graph.newNative(model.native.params, model.native.result, model.native.abi)
     -- The code is the step function's, as each handler is.
     g.source = model.source
-    g.effects = options ~= nil and options.effects or nil
-    g.reread = options ~= nil and options.reread == true
-    local base = origin * INSTRUCTION_BYTES
+    g.effects = opts.effects
+    g.reread = opts.reread == true
     local entry = graph.block(g)
+    -- The code being compiled, and each callee's (`Callee`).
+    local root: any = {
+        id = 0,
+        code = code,
+        first = first,
+        last = last,
+        origin = origin,
+        address = opts.address,
+        depth = 0,
+        params = {1, 2, 3, 4, 5, 6}
+    }
+    local contexts: {any} = {}
     local entries: {[integer]: integer} = {}
-    local pending: {integer} = {}
+    local pending: {any} = {}
+    local budget: integer = opts.inlineInstructions or INLINE_INSTRUCTIONS
+    local depthLimit: integer = opts.inlineDepth or INLINE_DEPTH
+    local inlined: integer = 0
+    -- The ids of the functions composed into, each once: the code holds
+    -- only while their bodies are the ones the interpreter enters.
+    local assumed: {integer} = {}
+    local seen: {[integer]: boolean} = {}
+    -- The values a callee's code reads of the call that entered it, which
+    -- `close` hands from block to block.
+    local carried: {[integer]: boolean} = {}
 
     local function interpreterExit(args: {integer}): any
         return {kind = "dispatch", args = args, edges = {}, pos = 0, leaves = true}
     end
 
-    -- The block instruction `i`'s code starts at.
-    local function entryOf(i: integer): integer
-        if entries[i] == nil then
-            entries[i] = graph.block(g).id
-            pending[#pending + 1] = i
+    -- The block instruction `i` of context `c`'s code starts at.
+    local function entryOf(c: any, i: integer): integer
+        local key: integer = (c.id as integer) * 0x100000000 + i
+        if entries[key] == nil then
+            entries[key] = graph.block(g).id
+            pending[#pending + 1] = {c, i}
         end
 
-        return entries[i] as integer
+        return entries[key] as integer
     end
 
-    local function compiled(i: integer): boolean
-        return i >= first and i <= last and graphs[string.byte(code, i * INSTRUCTION_BYTES + 1)] ~= nil
+    local function compiled(c: any, i: integer): boolean
+        return i >= c.first and i <= c.last and graphs[string.byte(c.code, i * INSTRUCTION_BYTES + 1)] ~= nil
     end
 
     -- Each opcode's handler graph, with the helpers it calls inlined.
@@ -630,8 +712,8 @@ export function compose(
     local function handler(opcode: integer): any
         if prepared[opcode] == nil then
             local h = graphs[opcode]
-            if options ~= nil and options.inline ~= nil then
-                h = inline(h, options.inline)
+            if opts.inline ~= nil then
+                h = inline(h, opts.inline)
             end
             prepared[opcode] = h
         end
@@ -639,19 +721,131 @@ export function compose(
         return prepared[opcode]
     end
 
+    -- The address value of pointer `v`, in block `b`.
+    local function address(b: any, v: integer): integer
+        local word = graph.nativeValue(g, "uint64")
+        append(b, "NativeAddress", word, {v})
+
+        return word
+    end
+
+    -- Ends `b` by testing `a == want` (words) and makes the block a match goes
+    -- to, which `b` reaches by its first edge; the second edge goes to `other`.
+    local function test(b: any, a: integer, want: integer, other: integer): any
+        local same = graph.nativeValue(g, "boolean")
+        append(b, "NativeICmp", same, {a, want, "=="})
+        local matched = graph.block(g)
+        b.term = {
+            kind = "branch",
+            value = same,
+            edges = {{target = matched.id, args = {}}, {target = other, args = {}}},
+            pos = 0
+        }
+
+        return matched
+    end
+
+    -- A dispatch of `args` out of context `c` at instruction `i`, made in a
+    -- new block: through the call `options.callee` expects into its code,
+    -- back into the caller's code where `c` is a callee returning, and
+    -- otherwise to the interpreter.
+    local function leave(c: any, i: integer, term: any, args: {integer}): integer
+        local out = graph.block(g)
+        out.term = term
+        local fallback = out.id
+        if c.parent ~= nil then
+            -- A return: the caller's frame, window and next instruction.
+            local parent = c.parent
+            local b = graph.block(g)
+            local resume = graph.nativeValue(g, "uint64")
+            append(b, "IAdd", resume, {
+                address(b, parent.params[1]),
+                constant(g, b, ((c.resume as integer) - (parent.origin as integer)) * INSTRUCTION_BYTES, "uint64")
+            })
+            local matched = test(b, address(b, args[1]), resume, fallback)
+            matched = test(matched, address(matched, args[6]), address(matched, parent.params[6]), fallback)
+            matched = test(matched, address(matched, args[2]), address(matched, parent.params[2]), fallback)
+            matched.term = {kind = "jump", edges = {{target = entryOf(parent, c.resume), args = {}}}, pos = 0}
+            fallback = b.id
+        end
+        local callee = opts.callee ~= nil
+            and c.address ~= nil
+            and (c.depth as integer) < depthLimit
+            and opts.callee(c.address, c.code, i)
+            or nil
+        -- A function is not continued into from itself: each turn of a
+        -- recursion would carry the last one's values, and the frame they
+        -- spill to outgrows what the handlers leave.
+        local within: any = c
+        while callee ~= nil and within ~= nil do
+            if within.address == callee.address then
+                callee = nil
+            end
+            within = within.parent
+        end
+        local count: integer = callee ~= nil and callee.count as integer or 0
+        if callee ~= nil and count <= budget and graphs[string.byte(callee.code as string, 1)] ~= nil then
+            budget = budget - count
+            inlined = inlined + 1
+            if callee.id ~= nil and not seen[callee.id as integer] then
+                seen[callee.id as integer] = true
+                assumed[#assumed + 1] = callee.id as integer
+            end
+            local made: any = {
+                id = #contexts + 1,
+                code = callee.code,
+                first = 0,
+                last = count - 1,
+                origin = 0,
+                address = callee.address,
+                depth = (c.depth as integer) + 1,
+                params = args,
+                parent = c,
+                resume = i + 1
+            }
+            contexts[#contexts + 1] = made
+            for _, v in ipairs(args) do
+                if v > PARAMS then
+                    carried[v] = true
+                end
+            end
+            local b = graph.block(g)
+            local matched: any
+            if opts.functionId ~= nil and callee.id ~= nil then
+                -- The frame the call made names its function.
+                local at = constant(g, b, opts.functionId as integer, "int64")
+                local id = graph.nativeValue(g, "uint64")
+                append(b, "NativeLoad", id, {
+                    args[PARAMS],
+                    at,
+                    {source = "live", kind = "uint64", width = 8, signed = false, write = false}
+                })
+                matched = test(b, id, constant(g, b, callee.id as integer, "uint64"), fallback)
+            else
+                matched = test(b, address(b, args[1]), constant(g, b, callee.address as integer, "uint64"), fallback)
+            end
+            matched.term = {kind = "jump", edges = {{target = entryOf(made, 0), args = {}}}, pos = 0}
+            fallback = b.id
+        end
+
+        return fallback
+    end
+
     if exitAt == origin then
         entry.term = interpreterExit({1, 2, 3, 4, 5, 6})
     else
-        entry.term = {kind = "jump", edges = {{target = entryOf(origin), args = {}}}, pos = 0}
+        entry.term = {kind = "jump", edges = {{target = entryOf(root, origin), args = {}}}, pos = 0}
     end
     while #pending > 0 do
-        local i = table.remove(pending) as integer
-        local h = handler(string.byte(code, i * INSTRUCTION_BYTES + 1) as integer)
-        local pc = (i - origin) * INSTRUCTION_BYTES
-        local lat, runs, taken = evaluate(h, code, base, pc, options and options.context)
+        local item = table.remove(pending)
+        local c, i = item[1], item[2] as integer
+        local h = handler(string.byte(c.code, i * INSTRUCTION_BYTES + 1) as integer)
+        local base: integer = (c.origin as integer) * INSTRUCTION_BYTES
+        local pc: integer = i * INSTRUCTION_BYTES - base
+        local lat, runs, taken = evaluate(h, c.code as string, base, pc, opts.context)
         local cold: any = {}
-        if options ~= nil and options.speculate then
-            cold = coldEdges(h, runs, taken, options.integers and integerTests(h) or nil)
+        if opts.speculate then
+            cold = coldEdges(h, runs, taken, opts.integers and integerTests(h) or nil)
             -- What still runs once the cold edges leave.
             local reached: any = {[1] = true}
             local work: {integer} = {1}
@@ -670,7 +864,7 @@ export function compose(
             end
             runs = reached
         end
-        local blocks: {[integer]: any} = {[1] = g.blocks[entries[i]]}
+        local blocks: {[integer]: any} = {[1] = g.blocks[entries[(c.id as integer) * 0x100000000 + i]]}
         for bi in ipairs(h.blocks) do
             if runs[bi] and bi > 1 then
                 blocks[bi] = graph.block(g)
@@ -678,7 +872,7 @@ export function compose(
         end
         local values: any = {}
         for v = 1, PARAMS do
-            values[v] = v
+            values[v] = c.params[v]
         end
         local current: any = nil
         local pcIn: any = {}
@@ -702,16 +896,23 @@ export function compose(
                 return values[v]
             end
             if pcIn[b.id] == nil then
-                local address = graph.nativeValue(g, "uint64")
-                append(b, "NativeAddress", address, {PC})
                 local sum = graph.nativeValue(g, "uint64")
-                append(b, "IAdd", sum, {address, constant(g, b, pc, "uint64")})
+                append(b, "IAdd", sum, {address(b, c.params[PC]), constant(g, b, pc, "uint64")})
                 local id = graph.nativeValue(g, "voidptr")
                 append(b, "NativePointer", id, {sum})
                 pcIn[b.id] = id
             end
 
             return pcIn[b.id]
+        end
+
+        local function mappedParams(): {integer}
+            local args: {integer} = {map(PC)}
+            for p = 2, PARAMS do
+                args[p] = values[p]
+            end
+
+            return args
         end
 
         for bi, hb in ipairs(h.blocks) do
@@ -749,13 +950,13 @@ export function compose(
                     for ei, e in ipairs(hb.term.edges) do
                         if cold[bi] and cold[bi][ei] then
                             -- Leave: the interpreter runs this instruction.
-                            local leave = graph.block(g)
-                            current = leave
+                            local exit = graph.block(g)
+                            current = exit
                             -- `leaves`: through the dispatch table, never to
                             -- this code's own entry for that instruction.
-                            leave.term = interpreterExit({map(PC), 2, 3, 4, 5, 6})
+                            exit.term = interpreterExit(mappedParams())
                             current = b
-                            edges[#edges + 1] = {target = leave.id, args = {}}
+                            edges[#edges + 1] = {target = exit.id, args = {}}
                         elseif taken[bi] == nil or taken[bi] == ei then
                             edges[#edges + 1] = {target = blocks[e.target].id, args = mappedList(e.args, map)}
                         end
@@ -775,15 +976,15 @@ export function compose(
                     for p = 2, PARAMS do
                         same = same and hb.term.args[at + p - 1] == p
                     end
-                    local to = same and origin + (target as integer) // INSTRUCTION_BYTES or -1
-                    if same and to == exitAt then
+                    local to: integer = same and (c.origin as integer) + (target as integer) // INSTRUCTION_BYTES or -1
+                    if same and c == root and to == exitAt then
                         local args: {integer} = {}
                         for p = 1, PARAMS do
                             args[p] = map(hb.term.args[at + p - 1])
                         end
                         term = interpreterExit(args)
-                    elseif same and compiled(to) then
-                        term = {kind = "jump", edges = {{target = entryOf(to), args = {}}}, pos = 0}
+                    elseif same and compiled(c, to) then
+                        term = {kind = "jump", edges = {{target = entryOf(c, to), args = {}}}, pos = 0}
                     else
                         if term.args then
                             term.args = mappedList(hb.term.args, map)
@@ -792,6 +993,16 @@ export function compose(
                             term.value = map(term.value)
                         end
                         term.edges = term.edges and {} or nil
+                        if kind == "dispatch" and not same and (c.parent ~= nil or opts.callee ~= nil) then
+                            -- Where it goes is not known here: a call or
+                            -- a return, perhaps, which `leave` follows.
+                            term.pos = 0
+                            local args: {integer} = {}
+                            for p = 1, PARAMS do
+                                args[p] = term.args[p]
+                            end
+                            term = {kind = "jump", edges = {{target = leave(c, i, term, args), args = {}}}, pos = 0}
+                        end
                     end
                 end
                 term.pos = 0
@@ -799,9 +1010,11 @@ export function compose(
             end
         end
     end
-    local opts: any = options or {}
     if opts.requireLoop == true and not graphloops.hasCycle(g) then
         return nil, nil
+    end
+    if next(carried) ~= nil then
+        close(g, carried)
     end
     local disabled = opts.disabled
     if opts.promote == false then
@@ -815,6 +1028,10 @@ export function compose(
         check = opts.check,
         machine = opts.machine
     })
+    if report ~= nil then
+        report.inlined = inlined
+        report.assumed = assumed
+    end
 
     return compact(g), report
 end
@@ -947,7 +1164,13 @@ export function compile(
     end
     phases.build = os.clock() - began - optimizing
 
-    return {code = emit(graph, target, phases), last = last, phases = phases}
+    return {
+        code = emit(graph, target, phases),
+        last = last,
+        phases = phases,
+        inlined = report.inlined,
+        assumed = report.assumed or {}
+    }
 end
 
 --- The words of `code`, which `emit` answered, placed at byte `codeAt`, its

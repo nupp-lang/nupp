@@ -1683,6 +1683,8 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             slots.writeValue(frame, regs, dst, guestio.systeminteger(ctx, a))
         elseif libraryId == librarycalls.STRING_METATABLE then
             slots.writeValue(frame, regs, dst, guestmeta.stringmeta(ctx, a))
+        elseif libraryId == loadlibrary.STRING_BOUND then
+            slots.writeValue(frame, regs, dst, guestmeta.stringbound(ctx, a, b))
         elseif libraryId == librarycalls.HOST_ARGUMENTS then
             slots.writeValue(frame, regs, dst, guestio.arguments(ctx))
         elseif libraryId >= librarycalls.WIDTHS_FIRST and libraryId <= librarycalls.WIDTHS_LAST then

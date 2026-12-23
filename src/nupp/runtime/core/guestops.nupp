@@ -18,6 +18,7 @@ const report = require("nupp.runtime.core.guestreport")
 const tables = require("nupp.runtime.core.coretables")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const reload = require("nupp.runtime.core.guestreload")
+const tiering = require("nupp.runtime.core.tiering")
 const sites = require("nupp.runtime.vm.allocationsites")
 
 export const INVALID: uint64 = 4ULL
@@ -362,13 +363,15 @@ end
 -- counts; then what the callee's signature and catalog rows say, so a call
 -- the cache answers reads nothing else: its fixed parameters, where their
 -- kinds are, whether it is variadic, and its frame's info and plan.
-const CALL_PC: int64 = 0
+-- Tier-up's compiler reads the key and the info of the calls a hot loop
+-- makes (nupp.compiler.pe.tierup).
+export const CALL_PC: int64 = 0
 const CALL_TARGET: int64 = 8
 const CALL_COUNTS: int64 = 16
 const CALL_FIXED: int64 = 24
 const CALL_KINDS: int64 = 32
 const CALL_VARIADIC: int64 = 40
-const CALL_INFO: int64 = 48
+export const CALL_INFO: int64 = 48
 const CALL_PLAN: int64 = 56
 
 -- The signature record of callee `actual`.
@@ -542,6 +545,7 @@ export function replaceBodies(ctx: voidptr, changes: voidptr, bytes: uint64, pre
             i = i + 1ULL
         end
     end
+    tiering.invalidate(ctx)
 
     return true
 end

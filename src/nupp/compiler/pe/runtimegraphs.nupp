@@ -6,8 +6,10 @@ local bytecode = require("nupp.compiler.vm.corebytecode")
 local coreform = require("nupp.compiler.pe.coreform")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local handlers = require("nupp.compiler.pe.handlers")
+local metadata = require("nupp.compiler.vm.metadata")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
 local service = require("nupp.compiler.vm.nativeservice")
+local targetlayout = require("nupp.compiler.targetlayout")
 local units = require("nupp.compiler.pe.units")
 
 local DEFAULT_INLINING: {
@@ -69,6 +71,43 @@ export function open(build: any, inlined: {[string]: boolean}?): function({strin
 
     local context = constants("nupp.runtime.core.context")
     local tiering = constants("nupp.runtime.core.tiering")
+
+    -- The byte `field` of struct `name` in `module` starts at on this host.
+    local function offset(module: string, name: string, field: string): integer
+        for _, block in ipairs(build.session.tree(module).root.blocks) do
+            for _, item in ipairs(block.stats) do
+                local declaration = item.kind == "exportStmt" and item.stat or item
+                if declaration.name and declaration.name.text == name then
+                    local layout = metadata.structLayout(declaration, targetlayout.hostKey())
+                    assert(layout.supported, "no layout of " .. name .. ": " .. tostring(layout.error))
+                    for _, member in ipairs(layout.fields) do
+                        if member.name == field then
+                            return member.offset as integer
+                        end
+                    end
+                end
+            end
+        end
+        error("no field " .. name .. "." .. field .. " in " .. module, 0)
+    end
+
+    -- Where the call cache is (nupp.runtime.core.guestops.prepare), as a
+    -- kit's `calls` names it for tier-up's compiler.
+    local scope = constants("nupp.runtime.core.guestscope")
+    local ops = constants("nupp.runtime.core.guestops")
+    local calls = {
+        scope = context.SERVICE_SCOPE.value,
+        entries = offset("nupp.runtime.core.guestscope", "Services", "calls"),
+        slots = scope.CALL_SLOTS.value,
+        bytes = scope.CALL_BYTES.value,
+        shift = ops.INSTRUCTION_SHIFT.value,
+        pc = ops.CALL_PC.value,
+        info = ops.CALL_INFO.value,
+        code = offset("nupp.runtime.core.frames", "FunctionInfo", "code"),
+        count = offset("nupp.runtime.core.frames", "FunctionInfo", "instructionCount"),
+        id = offset("nupp.runtime.core.frames", "FunctionInfo", "id"),
+        functionId = offset("nupp.runtime.core.frames", "Frame", "functionId")
+    }
     local graphs: {[integer]: any} = {}
     local effects: {[string]: any} = {}
 
@@ -93,6 +132,6 @@ export function open(build: any, inlined: {[string]: boolean}?): function({strin
             end)
         end
 
-        return {graphs = selected, effects = selectedEffects, context = context, tiering = tiering}
+        return {graphs = selected, effects = selectedEffects, context = context, tiering = tiering, calls = calls}
     end
 end

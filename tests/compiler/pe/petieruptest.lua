@@ -10,8 +10,8 @@
 -- Every loop answers what the
 -- interpreter answers for it, a loop the compiler has no graph for is
 -- refused and stays interpreted, a loop in a function a loaded chunk made
--- never asks, and without the variable nothing is asked for and nothing
--- compiles.
+-- gets code as the program's own do, and without the variable nothing is
+-- asked for and nothing compiles.
 --
 -- `NUPP_PE_MEASURE=1 ./bin/nupp test petieruptest` also times the loops of
 -- tests/compiler/pe/tierup/measure.nupp both ways, with each compile's
@@ -39,6 +39,7 @@ local graphstage = require("nupp.compiler.pe.graphstage")
 local runtimegraphs = require("nupp.compiler.pe.runtimegraphs")
 local background = require("nupp.compiler.pe.background")
 local tierup = require("nupp.compiler.pe.tierup")
+local metadata = require("nupp.compiler.vm.metadata")
 local M = {}
 
 function M.guestWordsKeepAllFourBytesInLittleEndianOrder()
@@ -143,6 +144,9 @@ local COMPILED = {
     "GetCell"
 }
 local BRANCHES = {"Jmp", "JmpIf", "JmpIfNot"}
+-- What a loop that calls functions holds besides: the calls, the returns,
+-- and what its callees read of their closures.
+local CALLING = {"CallK", "Ret", "RetN", "GetUpval", "SetCell"}
 
 local function opcode(name)
     return corebytecode.describe(name).id
@@ -283,6 +287,7 @@ local function program(fixture, chunk, opcodes, target)
         symbols = symbols,
         heights = heights,
         extent = extent,
+        calls = r.calls,
         options = {speculate = true}
     }
 
@@ -897,8 +902,8 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
         )
     end
     -- The programs whose loops are of opcodes the kit has graphs for get
-    -- code; the others leave the kit on every turn or at the header, and
-    -- `loaded`'s loop, which a loaded chunk made, never asks.
+    -- code, `loaded`'s, which a loaded chunk made, among them; the others
+    -- leave the kit on every turn or at the header.
     local compiles = {
         integers = true,
         floats = true,
@@ -906,7 +911,8 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
         nested = true,
         early = true,
         texts = true,
-        counted = true
+        counted = true,
+        loaded = true
     }
     for _, name in ipairs({
         "integers",
@@ -931,11 +937,11 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
             name .. " gets code only where the kit holds its loop: " .. tiered.text
         )
     end
-    test.eq(tiered.asked.loaded, 0, "a loaded chunk's loop asks for nothing: " .. tiered.text)
+    test.eq(tiered.asked.loaded, 1, "a loaded chunk's loop asks for its code: " .. tiered.text)
     -- The compiler's own loops claim most of the header records before
     -- `nested` runs: both its loops still find one.
     test.eq(tiered.asked.nested, 2, "nested asks for both its loops: " .. tiered.text)
-    test((tiered.answered or 0) >= 7, "the compiler answers the hot loops with code: " .. tiered.text)
+    test((tiered.answered or 0) >= 8, "the compiler answers the hot loops with code: " .. tiered.text)
     test.eq(tiered.compiled, tiered.answered, "the runtime publishes what the compiler answered: " .. tiered.text)
     test((tiered.entered or 0) > 1000, "later back edges enter the code: " .. tiered.text)
     local refused = {}
@@ -944,6 +950,66 @@ function M.hotLoopsTierUpAndAgreeWithTheInterpreter()
     end
     test(refused["the header's opcode has no handler graph"], "a header with no graph is refused: " .. tiered.text)
     test(refused["no loop is left in the code"], "a loop that leaves on every turn is refused: " .. tiered.text)
+    discard(dir, {"program.bundle", "kit.bin", "loaded.chunk", "in.bin", "out.bin"})
+end
+
+-- Loops that call functions continue into them in the code they get
+-- (graphstage.compose's `callee`): the call cache names what each call
+-- entered, and the code agrees with the interpreter, the turns that enter
+-- another function than the cache holds and the calls past the depth the
+-- code continues to included.
+function M.loopsContinueThroughTheirCalls()
+    if x64Target() ~= nil or not supported() then
+        return
+    end
+    local opcodes = {}
+    for _, name in ipairs(COMPILED) do
+        opcodes[#opcodes + 1] = name
+    end
+    for _, name in ipairs(CALLING) do
+        opcodes[#opcodes + 1] = name
+    end
+    local bundle, kit, chunk = program("tests/compiler/pe/tierup/calls", "tests/compiler/pe/tierup/reloaded", opcodes)
+    local dir = directory()
+    write(dir .. "/program.bundle", bundle)
+    write(dir .. "/kit.bin", background.encode(kit))
+    write(dir .. "/loaded.chunk", chunk)
+    stageLibrary(dir)
+    local tool = bridge()
+    local interpreted, tiered = run(tool, dir, false), run(tool, dir, true)
+    test.eq(interpreted.status, 0, "interpreted: " .. interpreted.text)
+    test.eq(tiered.status, 0, "tiered: " .. tiered.text)
+    test(interpreted.result ~= nil, "the program answers")
+    test.eq(tiered.result, interpreted.result, "the two ways agree: " .. tiered.text)
+    test.eq(tiered.result & 15, 7, "every tiered loop repeats itself: " .. tiered.text)
+    -- A call that names its function keeps its entry in the call cache; a
+    -- call of a function value may have lost it to another call by the time
+    -- the compiler looks, and its loop is then refused as before.
+    local always = {direct = true, chain = true, captured = true, iterated = true, recursive = true}
+    for _, name in ipairs({"direct", "chain", "captured", "dynamic", "alternating", "iterated", "recursive"}) do
+        local inlined = tonumber(tiered.text:match("tierup loops of " .. name .. " %d+ of %d+ inlined (%d+)"))
+        local compiled = (tiered.loops[name] or 0) > 0
+        test(compiled or not always[name], name .. " gets code: " .. tiered.text)
+        test.eq((inlined or 0) > 0, compiled, name .. "'s code continues through its calls: " .. tiered.text)
+    end
+    test((tiered.entered or 0) > 1000, "later back edges enter the code: " .. tiered.text)
+    -- A loop through a function of a loaded chunk gets code; reloading
+    -- another function of the chunk leaves it that code, and reloading the
+    -- one it continues into has it ask and get code again. The answers
+    -- agreeing above says each run called the body current then.
+    test.eq(tiered.text:match("tierup reload first (%d+ %d+)"), "1 1", "the loop gets code: " .. tiered.text)
+    test.eq(
+        tiered.text:match("tierup reload unrelated (%d+ %d+)"),
+        "0 0",
+        "an unrelated reload leaves the loop its code: " .. tiered.text
+    )
+    test.eq(
+        tiered.text:match("tierup reload replaced (%d+ %d+)"),
+        "1 1",
+        "the loop compiles again after its callee's reload: " .. tiered.text
+    )
+    test(not tiered.text:find("kept the old body", 1, true), "the reload changes what the loop calls: " .. tiered.text)
+    test(not interpreted.text:find("kept the old body", 1, true), "interpreted, too: " .. interpreted.text)
     discard(dir, {"program.bundle", "kit.bin", "loaded.chunk", "in.bin", "out.bin"})
 end
 

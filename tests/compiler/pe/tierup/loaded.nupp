@@ -2,8 +2,8 @@ module nupp.core.petieruploaded
 
 -- The binary chunk tests/compiler/pe/tierup/hot.nupp loads, which
 -- petieruptest.lua compiles beside the program: a loop like `integers`'
--- in a function a loaded chunk made, which tier-up leaves interpreted
--- (partial-evaluation compiler, Decision 16).
+-- in a function a loaded chunk made, which tiers up as the program's own
+-- do (partial-evaluation compiler, Decision 16).
 export const result = function(n: integer): number
     local s: integer = 0
     local i: integer = 1

@@ -619,15 +619,52 @@ end
 
 -- Installing a builtin metatable is distinct from attaching one to a user
 -- table: the builtin string metatable stays mutable, as on Lua and the VM.
+-- The first metatable installed is the library values': a copy of the
+-- functions its __index table holds then is kept, which nothing else
+-- writes, for `stringbound` to test method reads against.
 export function stringmeta(ctx: voidptr, meta: uint64): uint64
     if tableOf(meta) == 0ULL then
         error("string metatable must be a table")
     end
     @unsafe do
-        native.store64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("stringmeta"), meta)
+        local services = guestscope.scopeof(ctx)
+        native.store64(services, native.fieldOffset<guestscope.Services>("stringmeta"), meta)
+        local index = tableOf(tables.get(tableOf(meta), metaKey(ctx, META_INDEX)))
+        if index ~= 0ULL
+            and native.load64(services, native.fieldOffset<guestscope.Services>("stringmethods")) == 0ULL
+        then
+            local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+            local copy = guestscope.newTable(ctx)
+            native.store64(services, native.fieldOffset<guestscope.Services>("stringmethods"), values.TAG_OBJ | copy)
+            local key = tables.nextKey(index, values.NIL)
+            while key ~= values.NIL and key ~= tables.ABSENT do
+                local _ = tables.set(h, copy, key, tables.get(index, key))
+                tables.drain(h)
+                key = tables.nextKey(index, key)
+            end
+        end
     end
 
     return values.NIL
+end
+
+-- Whether `method`, read from a string by `name`, is still the string
+-- library's own function of that name, so a call of it may go to the
+-- library directly. Replacing `string.find`, or the string metatable's
+-- __index, makes the read answer something else, and the call is made as
+-- written. The language seal, which closes that replacement, removes this
+-- test with the one site that emits it (taggedcalls.boundmethod).
+export function stringbound(ctx: voidptr, method: uint64, name: uint64): uint64
+    @unsafe do
+        local methods = tableOf(
+            native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("stringmethods"))
+        )
+        if methods ~= 0ULL and method ~= values.NIL and tables.get(methods, name) == method then
+            return values.TRUE
+        end
+    end
+
+    return values.FALSE
 end
 
 -- A checked record test uses actual construction identity, past __metatable

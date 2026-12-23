@@ -766,16 +766,28 @@ return ('abc'):sub(2), typed('abc'), ('abc'):byte(1, -1)]]
         end
     end
     assert(count == 3)
+    -- A call keeping one result tests that the method it read is the
+    -- library's own: then it calls the library in method form, and
+    -- otherwise the method it read.
+    local core = require("nupp.compiler.vm.corelibrary")
     local compiled = program.compile(p, route.profile())
-    local invoked = 0
+    local invoked, tested, direct = 0, 0, 0
     for _, g in ipairs(compiled.graphs) do
         invoked = invoked + #calls(g)
         for _, op in ipairs(operations(g, "LibCall")) do
-            assert(op.args[1] ~= require("nupp.compiler.vm.corelibrary").id("STRING_SUB"))
-            assert(op.args[1] ~= require("nupp.compiler.vm.corelibrary").id("STRING_BYTE"))
+            assert(op.args[1] ~= core.id("STRING_SUB"))
+            assert(op.args[1] ~= core.id("STRING_BYTE"))
+            if op.args[1] == core.id("STRING_BOUND") then
+                tested = tested + 1
+            elseif op.args[1] == core.immediate(core.id("STRING_SUB"), true)
+                or op.args[1] == core.immediate(core.id("STRING_BYTE"), true)
+            then
+                direct = direct + 1
+            end
         end
     end
     assert(invoked >= 3)
+    assert(tested >= 1 and tested == direct, ("%d tests, %d direct calls"):format(tested, direct))
 end
 
 function M.privateStringIteratorCallsUseCanonicalIds()
