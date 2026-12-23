@@ -2,13 +2,14 @@
 -- byte span of each refusal.
 local check = require("assert")
 local parser = require("regex.internal.parser")
+local scanner = require("regex.internal.scanner")
 local syntax = require("regex.internal.syntax")
 local sets = require("regex.internal.sets")
 
 local M = {}
 
 local function parse(source, flags)
-    return parser.parse(source, flags or parser.Flags(), parser.Limits())
+    return parser.parse(source, flags or scanner.Flags(), scanner.Limits())
 end
 
 local function rootset(source, flags)
@@ -113,11 +114,11 @@ function M.refusalsNameTheBytesAtFault()
 end
 
 function M.limitsAreCheckedWhileParsing()
-    local limits = parser.Limits()
+    local limits = scanner.Limits()
     limits.nesting = 3
-    check(parser.parse("((a))", parser.Flags(), limits) ~= nil)
-    check(parser.parse("((((a))))", parser.Flags(), limits) == nil)
-    check(parser.parse("[[[[a]]]]", parser.Flags(), limits) == nil)
+    check(parser.parse("((a))", scanner.Flags(), limits) ~= nil)
+    check(parser.parse("((((a))))", scanner.Flags(), limits) == nil)
+    check(parser.parse("[[[[a]]]]", scanner.Flags(), limits) == nil)
     local _, problem = parse("((a{64}){64}){64}")
     check(problem.message == "pattern exceeds its compiled size limit")
 end

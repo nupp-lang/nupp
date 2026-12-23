@@ -6,6 +6,7 @@
 local check = require("assert")
 local regex = require("regex")
 local parser = require("regex.internal.parser")
+local scanner = require("regex.internal.scanner")
 local compiler = require("regex.internal.compiler")
 local pikevm = require("regex.internal.pikevm")
 local text = require("regex.internal.text")
@@ -135,7 +136,7 @@ local function compare(source, subjects)
     if re == nil then
         return 0
     end
-    local ast = assert(parser.parse(source, parser.Flags(), parser.Limits()))
+    local ast = assert(parser.parse(source, scanner.Flags(), scanner.Limits()))
     local program = compiler.lower(ast)
     local filter = prefilter.build(program)
     for _, s in ipairs(subjects) do
@@ -193,7 +194,7 @@ function M.searchesThatLeaveTheDfaAgreeWithThePikeVM()
 end
 
 local function program(source)
-    local ast = assert(parser.parse(source, parser.Flags(), parser.Limits()))
+    local ast = assert(parser.parse(source, scanner.Flags(), scanner.Limits()))
     return compiler.lower(ast)
 end
 

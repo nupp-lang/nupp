@@ -49,6 +49,7 @@ the bytes of the pattern at fault.
 module regex
 
 const parser = require("regex.internal.parser")
+const scanner = require("regex.internal.scanner")
 const compiler = require("regex.internal.compiler")
 const backtrack = require("regex.internal.backtrack")
 const dfa = require("regex.internal.dfa")
@@ -566,15 +567,15 @@ end
 --- @raises string when an option has the wrong type
 export function trycompile(source: string, options: Options?): (Regex?, Error?)
     local selected: Options = options ?? {}
-    local defaults = parser.Limits()
-    local limits = parser.Limits(
+    local defaults = scanner.Limits()
+    local limits = scanner.Limits(
         patternbytes = limit(selected.patternlimit, defaults.patternbytes, "patternlimit"),
         nesting = limit(selected.nestlimit, defaults.nesting, "nestlimit"),
         repetition = limit(selected.repetitionlimit, defaults.repetition, "repetitionlimit"),
         size = limit(selected.sizelimit, defaults.size, "sizelimit"),
         sets = defaults.sets
     )
-    local flags = parser.Flags(
+    local flags = scanner.Flags(
         ignorecase = selected.ignorecase == true,
         multiline = selected.multiline == true,
         dotall = selected.dotall == true,
