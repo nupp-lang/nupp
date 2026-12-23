@@ -1,0 +1,35 @@
+-- The world's update and checksum, against numbers the Rust version reaches.
+local test = require("assert")
+local world = require("frame.world")
+local suite = {}
+
+local function played(entities: integer, scripts: integer, frames: integer): integer
+    local game = world.build(entities, scripts)
+    for _ = 1, frames do
+        world.frame(game)
+    end
+
+    return world.checksum(game)
+end
+
+function suite.aFrameMovesATenthOfTheEntities(): nil
+    local game = world.build(100, 1)
+    world.frame(game)
+    local moved = 0
+    for id, entity in ipairs(game.entities) do
+        if entity.x ~= id * 0.5 then
+            moved = moved + 1
+            test(game.xs[id] == entity.x and game.ys[id] == entity.y, "the columns follow the entity")
+        end
+    end
+    test(moved == 10, tostring(moved) .. " entities moved")
+end
+
+-- `bench/gates/fixtures/frame/rust` reaches the same numbers; its own test
+-- holds it to them.
+function suite.theChecksumMatchesTheRustVersion(): nil
+    test(played(20, 2, 3) == 3136, "20 entities, 2 scripts, 3 frames")
+    test(played(100, 3, 7) == 75296, "100 entities, 3 scripts, 7 frames")
+end
+
+return suite

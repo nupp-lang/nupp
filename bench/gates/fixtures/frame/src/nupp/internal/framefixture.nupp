@@ -1,0 +1,190 @@
+--[[
+Runs the frame fixture once and writes its frame times.
+
+    frame update OUT     time each frame's update
+    frame snapshot OUT   time a full capture of the game after each frame
+
+`update` runs the world at 60 Hz and times each frame from its start to the
+end of its update, including any collector work and safepoint the runtime
+performs in it, then sleeps until the next frame is due. `snapshot` runs the
+same game supervised, as `bench/snapshot-baseline` does, and times the pause
+each whole-game capture costs, which is reported apart from update time.
+
+OUT is JSON: the configuration, the frames timed, p50, p99, p999 and max in
+nanoseconds, the world checksum after the last frame (update only) and the
+histogram rows `frame.latency` writes. The environment sets the sizes:
+`FRAME_ENTITIES` (10,000), `FRAME_SCRIPTS` (10), `FRAME_FRAMES` (36,000),
+`FRAME_WARMUP` (600) and `FRAME_PACE` (1; 0 runs frames back to back), and
+for `snapshot`, `FRAME_SNAPSHOT_FRAMES` (600) and `FRAME_SNAPSHOT_WARMUP` (30).
+]]
+module nupp.internal.framefixture
+
+local latency = require("frame.latency")
+local world = require("frame.world")
+const vm = require("nupp.vm")
+const data = require("nupp.snapshot")
+const clock = require("nupp.vm.clock")
+
+local function setting(name: string, default: integer): integer
+    return math.tointeger(tonumber(os.getenv(name) or "") or default) or default
+end
+
+-- Sizes are read here, at module level, and never inside the supervised game:
+-- a game that calls `os.getenv` from many coroutines is refused a capture.
+const ENTITIES = setting("FRAME_ENTITIES", 10000)
+const SCRIPTS = setting("FRAME_SCRIPTS", 10)
+const FRAMES = setting("FRAME_FRAMES", 36000)
+const WARMUP = setting("FRAME_WARMUP", 600)
+const PACE = setting("FRAME_PACE", 1) ~= 0
+-- A full capture costs about a frame or more, so the snapshot configuration
+-- times as many frames as `bench/snapshot-baseline` does.
+const SNAPSHOT_FRAMES = setting("FRAME_SNAPSHOT_FRAMES", 600)
+const SNAPSHOT_WARMUP = setting("FRAME_SNAPSHOT_WARMUP", 30)
+const FRAME_MS = 1000.0 / 60.0
+const NANOSECONDS_PER_MS = 1000000.0
+const SETTLE_STEPS = 20
+
+local function nanoseconds(milliseconds: number): integer
+    return math.floor(milliseconds * NANOSECONDS_PER_MS) as integer
+end
+
+--- Times `FRAMES` updates after `WARMUP` untimed ones, paced to 60 Hz.
+local function update(times: latency.Latency): integer
+    local game = world.build(ENTITIES, SCRIPTS)
+    local due = os.monotonic()
+    for index = 1, WARMUP + FRAMES do
+        local started = os.monotonic()
+        world.frame(game)
+        local elapsed = os.monotonic() - started
+        if index > WARMUP then
+            times:record(nanoseconds(elapsed))
+        end
+        due = due + FRAME_MS
+        local now = os.monotonic()
+        if PACE and due > now then
+            coroutine.sleep(due - now)
+        elseif not PACE then
+            due = now
+        end
+    end
+
+    return world.checksum(game)
+end
+
+local function game(): integer
+    -- The loop runs in a coroutine of its own, the way a supervised game's
+    -- scheduler suspends a sleeping frame.
+    local loop = coroutine.create(function(): integer
+        local played = world.build(ENTITIES, SCRIPTS)
+        while played.tick >= 0 do
+            world.frame(played)
+            coroutine.sleep(16)
+        end
+
+        return played.tick
+    end)
+    local ok, ticks = coroutine.resume(loop)
+    assert(ok, ticks)
+
+    return ticks as integer
+end
+
+--- @raises string when the game fails or stops answering
+local function awaitFrame(borrows running: any, generation: string, now: number): nil
+    running:step(generation, now)
+    for _ = 1, 100000 do
+        local status, payload = running:poll(generation)
+        if status ~= nil then
+            assert(status == "active", payload and tostring(data.loadData(payload)) or status)
+            return
+        end
+        clock.sleep(0)
+    end
+    error("the game did not finish its frame")
+end
+
+--- Times a full capture after each of `SNAPSHOT_FRAMES` frames, after
+--- `SNAPSHOT_WARMUP`.
+---
+--- @raises string when a capture is refused
+local function snapshot(times: latency.Latency): nil
+    local running = vm.spawn(game)
+    local generation = running:generation()
+    local now: number = 0
+    -- Building the world spans many step slices, and a preempted game polls
+    -- "active" just as a sleeping one does. Step without advancing the clock
+    -- until two captures match: the game is then asleep in its frame loop.
+    -- A capture of the whole world costs far more than a slice, so compare
+    -- only every `SETTLE_STEPS` slices.
+    local built: integer = -1
+    while true do
+        for _ = 1, SETTLE_STEPS do
+            awaitFrame(running, generation, now)
+        end
+        local size = #running:capture()
+        if size == built then
+            break
+        end
+        built = size
+    end
+    for index = 1, SNAPSHOT_WARMUP + SNAPSHOT_FRAMES do
+        now = now + 16
+        awaitFrame(running, generation, now)
+        local started = os.monotonic()
+        local captured, checkpoint = pcall(function(): string
+            return running:capture()
+        end)
+        if not captured then
+            error(("frame %d: %s"):format(index, tostring(checkpoint)))
+        end
+        local elapsed = os.monotonic() - started
+        if index > SNAPSHOT_WARMUP then
+            times:record(nanoseconds(elapsed))
+        end
+    end
+end
+
+local args = io.cli.args
+local configuration = args[1]
+local out = args[2]
+if (configuration ~= "update" and configuration ~= "snapshot") or out == nil then
+    io.stderr:write("usage: frame update|snapshot OUT\n")
+    os.exit(2)
+end
+
+local times = latency.Latency()
+local checksum = "null"
+if configuration == "update" then
+    checksum = tostring(update(times))
+else
+    snapshot(times)
+end
+
+local file = assert(io.open(out as string, "wb"))
+file:write(
+    (
+        '{"configuration": "%s", "frames": %d, "p50": %d, "p99": %d, "p999": %d, "max": %d, "checksum": %s, "rows": %s}\n'
+    ):format(
+        configuration as string,
+        times.total,
+        times:percentile(0.5),
+        times:percentile(0.99),
+        times:percentile(0.999),
+        times.largest,
+        checksum,
+        times:rows()
+    )
+)
+file:close()
+io.stderr:write(
+    (
+        "frame %s: p50 %d ns, p99 %d ns, p999 %d ns, max %d ns, checksum %s\n"
+    ):format(
+        configuration as string,
+        times:percentile(0.5),
+        times:percentile(0.99),
+        times:percentile(0.999),
+        times.largest,
+        checksum
+    )
+)
