@@ -1202,9 +1202,9 @@ for _, subject in ipairs(corelibrary.subjects()) do
     for _, operation in ipairs(subject.calls) do
         if operation.scalar and operation.call then
             coreLibrary[operation.call] = true
-            local family = operation.scalar:match("^([^.]+)%.")
-            if family then
-                scalarNamespaces[family] = true
+            local parts = operation.scalar:split(".", 2)
+            if #parts == 2 then
+                scalarNamespaces[parts[1]] = true
             end
         end
     end
