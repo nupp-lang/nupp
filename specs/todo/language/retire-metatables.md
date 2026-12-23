@@ -5,25 +5,42 @@ category: Language
 # Retire metatables
 
 Nupp no longer runs plain Lua, so nothing a Nupp program does needs a
-metatable. A record's behavior is in its declaration, a weak table is
-weak from creation, and a marker value is a record of its own. This spec
-removes `setmetatable`, `getmetatable` and the `metamethod` declaration
-from the language and gives each use a typed replacement.
+metatable. A type's behavior is in its declaration: a fixed set of
+methods with reserved names says how its values compare, hash, order,
+compute, index, iterate, construct from a literal, close and drop, and
+the checker binds each one from the declaration at compile time. This
+spec removes `setmetatable`, `getmetatable` and the `metamethod`
+declaration from the language and gives each use a typed replacement.
+Collections and other builtins become ordinary library types over the
+same methods, with nothing intrinsic a user type could not do.
 
 ```nupp
+local protocol = require("nupp.protocol")
+
 local record Vec
     x: number
     y: number
+
+    function __eq(self, other: Vec): boolean
+        return self.x == other.x and self.y == other.y
+    end
+
+    function __hash(self): integer
+        return protocol.hash(self.x) ~ protocol.hash(self.y)
+    end
 
     function __add(self, other: Vec): Vec
         return Vec(x = self.x + other.x, y = self.y + other.y)
     end
 end
 
-local seen = table.weak<{any}, boolean>("k")
+local function keyOf<K is protocol.Hash>(key: K): integer
+    return protocol.hash(key)
+end
+
 local sum = Vec(x = 1, y = 2) + Vec(x = 3, y = 4)
-assert(sum.x == 4 and sum.y == 6)
-seen[{}] = true
+assert(sum == Vec(x = 4, y = 6))
+assert(keyOf(sum) == keyOf(Vec(x = 4, y = 6)))
 ```
 
 ## Requirements
@@ -33,14 +50,22 @@ seen[{}] = true
   `rawget`, `rawset` and `rawlen` are refused with a diagnostic that names
   the replacement. Without metatables `rawget` and `rawset` are ordinary
   indexing, so their fix rewrites them to it.
-- The `metamethod` declaration is refused. A record or class gets an
-  operator, a call, a length, a concatenation or a string form by defining
-  the method in its body. Calling or applying an operator to such a value
-  resolves statically when its type is known and through the declaration
-  otherwise. No assignment after the declaration can change it.
-- A weak table is created weak. `table.weak<K, V>(mode)` returns a
-  `{[K]: V}` whose keys (`"k"`), values (`"v"`) or both (`"kv"`) are weak.
-  The mode never changes afterwards.
+- The `metamethod` declaration is refused. A record or class gets each
+  behavior below by defining the method of that name in its body. The
+  checker holds each method to its protocol signature, resolves its use
+  statically when the operand's type is known and through the declaration
+  otherwise, and no assignment after the declaration can change it.
+- Operators resolve as Lua's do: the left operand's method, then the
+  right's, so `2 * v` uses `v`'s `__mul`.
+- A record without `__eq` compares by identity. A struct compares and
+  hashes field by field unless it opts out. Primitives satisfy `Eq`,
+  `Hash` and `Ord` without methods.
+- The standard library publishes the protocol as structural interfaces
+  in `nupp.protocol`. Any type with the methods satisfies one, with no
+  `is` clause.
+- There is no public weak table API. Weak collections will be library
+  types over a collector weak-reference primitive, which another spec
+  adds. Weak tables inside `src/` stay behind the internal module.
 - Every replacement exists before its removal reaches a caller, and each
   diagnostic carries a fix where the rewrite is mechanical.
 - `.lua` files are legacy input under the
@@ -49,24 +74,84 @@ seen[{}] = true
 
 ## Design
 
-### What replaces each use
+### The method protocol
+
+Each method is an ordinary method with a reserved name, written in the
+body of a record or class. `R` and `O` below are any types the method
+names, and `self` is the declaring type.
+
+| Method | Used by | Signature and rules |
+| --- | --- | --- |
+| `__eq` | `==`, `~=` | `(self, other: self): boolean`. `~=` is its negation. |
+| `__hash` | keys of hashed collections | `(self): integer`. Defined together with `__eq`: either alone is an error. |
+| `__cmp` | `<`, `<=`, `>`, `>=`, sorting | `(self, other: self): integer`, negative, zero or positive. All four comparisons derive from it, and it requires `__eq`. |
+| `__add`, `__sub`, `__mul`, `__div`, `__idiv`, `__mod`, `__pow` | arithmetic | `(self, other: R): O` |
+| `__unm` | unary `-` | `(self): O` |
+| `__band`, `__bor`, `__bxor`, `__shl`, `__shr` | bitwise | `(self, other: R): O` |
+| `__bnot` | unary `~` | `(self): O` |
+| `__concat` | `..` | `(self, other: R): O` |
+| `__len` | `#` | `(self): integer` |
+| `__index` | `x[k]` | `(self, key: K): V`. Real indexing, not a fallback lookup. |
+| `__newindex` | `x[k] = v` | `(self, key: K, value: V)`, with `__index`'s `K` and `V` when both are defined. |
+| `__call` | `x(...)` | any signature |
+| `__iter` | `for a, b in x` | `(self): I`, where `I` has `__next` |
+| `__next` | each step of a loop | `(self): (A?, B?)`. The loop ends when the first result is nil, as Lua's generic `for` does. |
+| `__tostring` | `tostring`, `print`, formatting | `(self): string`. Without one a record prints a generated form. |
+| `__literal` | `{...}` where the type is expected | static `(count: integer): self`, which pre-sizes. Then `__push(self, value: T)` takes each positional entry in order and `__newindex` each keyed `[k] = v` entry. |
+| `__close` | the end of the scope that owns the value | `(takes self)`. The value is affine with `__close` as its cleanup. |
+| `__drop` | an affine value released by its owner | `(takes self)`, exactly once. The value is affine with `__drop` as its cleanup. |
+
+`__lt` and `__le` are not protocol methods: they are refused with a fix
+that rewrites them into `__cmp`. `__gc`, `__mode`, `__pairs` and
+truthiness overloading are left out on purpose. Snapshot restore policies
+stay `snapshot.policy` declarations.
+
+A built-in table keys by identity and primitive value. A collection that
+keys by `__eq` and `__hash` is a library type, as the tests' `Map` is.
+
+### Interfaces
+
+`nupp.protocol` declares the protocol as structural interfaces, with
+`self` read as the satisfying type:
+
+| Interface | Methods |
+| --- | --- |
+| `Eq` | `__eq` |
+| `Hash` | `Eq` and `__hash` |
+| `Ord` | `Eq` and `__cmp` |
+| `Add<R, O>`, `Sub<R, O>`, `Mul<R, O>`, `Div<R, O>`, `IDiv<R, O>`, `Mod<R, O>`, `Pow<R, O>` | the matching method |
+| `Neg<O>` | `__unm` |
+| `Numeric` | `Add`, `Sub`, `Mul`, `Div` and `Neg` over `self` |
+| `Bits` | the six bitwise methods over `self` |
+| `Concat<R, O>` | `__concat` |
+| `Len` | `__len` |
+| `Index<K, V>` | `__index` |
+| `IndexMut<K, V>` | `Index<K, V>` and `__newindex` |
+| `Iterator<A, B>` | `__next` |
+| `Iterable<A, B>` | `__iter` |
+| `ToString` | `__tostring` |
+| `FromLiteral<T>` | `__literal` and `__push` |
+| `FromMapLiteral<K, V>` | `__literal` and `__newindex` |
+| `Close` | `__close` |
+| `Drop` | `__drop` |
+
+`protocol.hash(value)` and `protocol.compare(a, b)` answer for any
+`Hash` or `Ord` value, a primitive's included, so a generic collection
+needs no case for primitives.
+
+### What replaces each Lua use
 
 | Lua use | Nupp replacement |
 | --- | --- |
 | `__index` method tables and class patterns | records, classes and interfaces |
-| `__add`, `__eq`, `__lt`, `__le`, `__unm`, `__concat`, `__len`, `__call`, `__tostring` | a method of that name in the record or class body |
-| `__index` and `__newindex` fallbacks and proxies | an interface, or an explicit lookup function |
-| `__mode` | `table.weak` |
-| `__gc` | scoped ownership and `defer`, as the [lifetime tasks](nupp-language-contract.md#introspection-and-lifetime) already say |
-| `__close` | scoped close |
+| Operator, `__call`, `__len`, `__concat`, `__tostring` and `__close` metamethods | the protocol method of that name |
+| `__lt` and `__le` | `__cmp` |
+| `__index` and `__newindex` fallbacks and proxies | `__index` and `__newindex` methods, or an explicit lookup function |
+| `__mode` | nothing public yet; `nupp.internal.metatable.weak` inside `src/` |
+| `__gc` | `__drop`, scoped ownership and `defer`, as the [lifetime tasks](nupp-language-contract.md#introspection-and-lifetime) already say |
 | Marker metatables, such as `json.NULL` and array markers | a record type for the marker |
 | A callable module table | an exported function, or a record with `__call` |
-| `__pairs` | an `iterate` method on the type |
-
-An operator method is an ordinary method with a reserved name. Its
-signature is checked against the operator: `__eq` and `__lt` take two
-values of the type and answer `boolean`, `__add` answers the type, and so
-on. Equality on a record without `__eq` stays identity.
+| `__pairs` | `__iter` |
 
 ### Stage zero
 
@@ -79,40 +164,46 @@ the pin moves past this spec's first phase:
   seed knows, and offers `weak(mode)` for weak tables. Its functions are
   the only callers of `setmetatable` and `getmetatable` left in `src/`.
   The checker allows the module nowhere else.
-- The seed knows neither `table.weak` nor operator methods, so `src/` keeps
-  its `metamethod` declarations and calls the internal module for weak
-  tables until then. Programs outside the standard library get the new
-  surface at once. `table.weak` and operator methods are built over the
-  internal module, and a record's method table is still its metatable
-  inside the runtime.
+- The seed knows none of the protocol, so `src/` keeps its `metamethod`
+  declarations and does not depend on the protocol. `nupp.protocol` and
+  the runtime pieces behind the protocol are written only with features
+  the seed understands. Programs outside the standard library get the
+  protocol at once. A record's method table is still its metatable inside
+  the runtime, and the runtime installs what the protocol derives, such
+  as `__lt` from `__cmp`, on that table.
 - The runtime keeps the globals for the seed and for `.lua` input.
 
 Once the pin moves:
 
-- `src/` moves onto `table.weak` and operator methods.
+- `src/` moves onto the protocol and `nupp.protocol`.
 - A record becomes a fixed shape whose header names its type, and no record
   carries a metatable.
-- A weak table is a flag the collector reads.
-- `nupp.internal.metatable` leaves the standard library. The globals stay
-  only for `.lua` input.
+- `nupp.internal.metatable` keeps only `weak`, and a weak table is a flag
+  the collector reads. The globals stay only for `.lua` input.
 
 The snapshot encoder then reads a record's schema from its header.
 
 ### Diagnostics
 
 The refusals use one new code each for a metatable call, a `raw*` call and
-a `metamethod` declaration. Each has an `explain` entry, a reference
-section and a fix where one exists. A check of the repository after the
-first phase reports none of them outside `nupp.internal.metatable` and
-`.lua` files.
+a `metamethod` declaration. A method that breaks its protocol, such as
+`__hash` without `__eq` or a `__lt`, is reported with the code that holds
+a record's members to their contract. Each has an `explain` entry, a
+reference section and a fix where one exists. A check of the repository
+after the first phase reports none of them outside
+`nupp.internal.metatable` and `.lua` files.
 
 <!-- task-graph -->
 ```mermaid
 graph TD
   subgraph phase_metatables_replace["metatables-replace Replace metatables in Nupp source"]
     metatables_operators["metatables-operators Define operators and calls in the declaration"]
-    metatables_weak["metatables-weak Create weak tables with table.weak"]
     metatables_internal["metatables-internal Route the standard library through one internal module"]
+    metatables_equality["metatables-equality Define equality, hashing and order by method"]
+    metatables_indexing["metatables-indexing Define indexing and iteration by method"]
+    metatables_literals["metatables-literals Construct values from table literals"]
+    metatables_interfaces["metatables-interfaces Publish the protocol interfaces"]
+    metatables_cleanup["metatables-cleanup Close and drop values by method"]
     metatables_refuse["metatables-refuse Refuse metatables in Nupp programs"]
     metatables_docs["metatables-docs Document the replacements"]
   end
@@ -120,11 +211,15 @@ graph TD
     metatables_seed["metatables-seed Publish a seed that carries the replacements"]
     metatables_adopt["metatables-adopt Move the standard library onto the replacements"]
     metatables_shapes["metatables-shapes Give records fixed shapes instead of metatables"]
-    metatables_delete["metatables-delete Delete the internal module"]
+    metatables_delete["metatables-delete Shrink the internal module to weak tables"]
   end
-  metatables_operators --> metatables_weak
-  metatables_weak --> metatables_internal
-  metatables_internal --> metatables_refuse
+  metatables_operators --> metatables_internal
+  metatables_internal --> metatables_equality
+  metatables_equality --> metatables_indexing
+  metatables_indexing --> metatables_literals
+  metatables_literals --> metatables_interfaces
+  metatables_interfaces --> metatables_cleanup
+  metatables_cleanup --> metatables_refuse
   metatables_refuse --> metatables_docs
   metatables_docs --> metatables_seed
   metatables_seed --> metatables_adopt
@@ -136,23 +231,36 @@ graph TD
 ## Tasks
 
 - [ ] `metatables-replace` Replace metatables in Nupp source (**PHASE**)
-  - [x] `metatables-operators` Define operators and calls in the declaration
-    - A record or class method named `__add`, `__sub`, `__mul`, `__div`, `__mod`, `__unm`, `__idiv`, `__pow`, `__band`, `__bor`, `__bxor`, `__shl`, `__shr`, `__bnot`, `__concat`, `__len`, `__eq`, `__lt`, `__le`, `__call` or `__tostring` is checked against its operator and applies to every value of the type. A test applies each operator to a typed value and to the same value through `any`. Assigning to the record's table after its first value fails.
-  - [x] `metatables-weak` Create weak tables with `table.weak`
-    - `table.weak<K, V>(mode)` accepts `"k"`, `"v"` and `"kv"` and refuses any other mode. Tests show a weak key, a weak value and an ephemeron cycle collected, and a strong entry kept.
+  - [ ] `metatables-operators` Define operators and calls in the declaration
+    - A record or class method named `__add`, `__sub`, `__mul`, `__div`, `__mod`, `__unm`, `__idiv`, `__pow`, `__band`, `__bor`, `__bxor`, `__shl`, `__shr`, `__bnot`, `__concat`, `__len`, `__call` or `__tostring` is checked against its protocol signature and applies to every value of the type. A test applies each operator to a typed value and to the same value through `any`. Assigning to the record's table after its first value fails.
+    - An operator whose left operand has no method uses the right operand's, statically and through `any`, so `2 * v` works.
+    - A record without `__tostring` prints a generated form naming its type and fields.
   - [x] `metatables-internal` Route the standard library through one internal module
     - `nupp.internal.metatable` is the only module in `src/` that names `setmetatable` or `getmetatable`. Every other standard library, runtime and compiler use moves onto the internal module, marker records, records or explicit lookups. `./bin/nupp fixpoint` passes from the pinned seed.
+  - [ ] `metatables-equality` Define equality, hashing and order by method
+    - `__eq`, `__hash` and `__cmp` are checked against their signatures. `__hash` without `__eq`, `__eq` without `__hash` and `__cmp` without `__eq` are errors. `__lt` and `__le` are refused with a fix that rewrites them into `__cmp`.
+    - All four comparisons derive from `__cmp`, typed and through `any`, and `table.sort` orders a list of such values. A record without `__eq` compares by identity.
+    - A struct compares and hashes field by field unless it opts out, and a test shows both.
+  - [ ] `metatables-indexing` Define indexing and iteration by method
+    - `x[k]`, `x[k] = v`, `#x` and `for a, b in x` call `__index`, `__newindex`, `__len`, and `__iter` with its iterator's `__next`, typed and through `any`. `__newindex` must agree with `__index` on its key and value types. A method or field of the type is still reached by name.
+  - [ ] `metatables-literals` Construct values from table literals
+    - A `{...}` literal where a type with `__literal` is expected calls `__literal` with its entry count, then `__push` for each positional entry in order and `__newindex` for each keyed entry. A literal whose entries the type cannot take is refused.
+  - [ ] `metatables-interfaces` Publish the protocol interfaces
+    - `nupp.protocol` declares every interface in the design, each satisfied structurally with `self` read as the satisfying type, and primitives satisfy `Eq`, `Hash` and `Ord`. `protocol.hash` and `protocol.compare` answer for primitives and protocol types alike.
+    - A test builds a `Map<K is protocol.Hash, V>` and an `Array<T>` only from the protocol, with indexing, `#`, iteration and literal construction, and uses each typed and through `any`. A record with `__eq` and `__hash` keys the map.
+  - [ ] `metatables-cleanup` Close and drop values by method
+    - A type with `__close` or `__drop` is affine with that method as its cleanup: its owner's scope closes it, or its owner releases it, exactly once. A type that defines both is an error.
   - [ ] `metatables-refuse` Refuse metatables in Nupp programs
     - Door: one-way: `setmetatable`, `getmetatable`, the `raw*` functions and `metamethod` leave the Nupp language.
     - A `.nupp` module outside the standard library that calls `setmetatable`, `getmetatable`, `rawequal`, `rawget`, `rawset` or `rawlen`, or declares a `metamethod`, gets the new diagnostic, with a fix for `raw*` and for a `metamethod` whose installation is in the same module. `.lua` input is unchanged. Every `.nupp` test is migrated, and `nupp check` of the repository reports none of the new codes.
   - [ ] `metatables-docs` Document the replacements
-    - The language contract, the reference, `explain`, the library inventory, `lua-differences.md` and a rewritten metamethods page describe operator methods and `table.weak` and list the retired names with their migrations. No page teaches `setmetatable` for Nupp code.
+    - The language contract, the reference, `explain`, the library inventory, `lua-differences.md` and a rewritten metamethods page describe the method protocol and `nupp.protocol` and list the retired names with their migrations. No page teaches `setmetatable` for Nupp code.
 - [ ] `metatables-remove` Remove metatables from the runtime (**PHASE**)
   - [ ] `metatables-seed` Publish a seed that carries the replacements (**MANUAL**)
     - A person cuts a core seed release from a trunk commit that holds the `metatables-replace` phase, and the `STAGE0_CORE_*` pins move to it.
   - [ ] `metatables-adopt` Move the standard library onto the replacements
-    - `src/` declares no `metamethod` and calls `table.weak` and operator methods instead of the internal module's `weak` and installed metamethods. `./bin/nupp fixpoint` passes from the new seed.
+    - `src/` declares no `metamethod` and uses the method protocol and `nupp.protocol` instead of installed metamethods. `./bin/nupp fixpoint` passes from the new seed.
   - [ ] `metatables-shapes` Give records fixed shapes instead of metatables
-    - A record's header names its type, and its methods and operators resolve from the declaration. No record carries a metatable, and `table.weak` sets a collector flag. The snapshot encoder reads a record's schema from its header. The runtime still loads the previous seed's image format.
-  - [ ] `metatables-delete` Delete the internal module
-    - `nupp.internal.metatable` is gone, and no module in `src/` attaches a metatable. `setmetatable`, `getmetatable` and the `raw*` functions remain only for `.lua` input. `./bin/nupp fixpoint` passes from the new seed.
+    - A record's header names its type, and its methods and protocol methods resolve from the declaration. No record carries a metatable. The snapshot encoder reads a record's schema from its header. The runtime still loads the previous seed's image format.
+  - [ ] `metatables-delete` Shrink the internal module to weak tables
+    - `nupp.internal.metatable` keeps only `weak`, whose tables carry a flag the collector reads, and no module in `src/` attaches a metatable. `setmetatable`, `getmetatable` and the `raw*` functions remain only for `.lua` input. `./bin/nupp fixpoint` passes from the new seed.
