@@ -94,7 +94,8 @@ local COMPILED = {
     "Ret",
     "RetN",
     "GetUpval",
-    "SetCell"
+    "SetCell",
+    "LibCall"
 }
 local BRANCHES = {"Jmp", "JmpIf", "JmpIfNot"}
 -- The runtime modules, and the one function, whose leaf graphs are inlined
@@ -102,7 +103,10 @@ local BRANCHES = {"Jmp", "JmpIf", "JmpIfNot"}
 local INLINED = {
     ["nupp.runtime.core.guestarith"] = true,
     ["nupp.runtime.core.coreintegers"] = true,
-    ["nupp.runtime.core.guestops.cellHeader"] = true
+    ["nupp.runtime.core.guestops.cellHeader"] = true,
+    -- Which library calls run in replay is a question of the call's id,
+    -- which a compiled instruction knows.
+    ["nupp.runtime.core.guesttables.replays"] = true
 }
 
 local function opcode(name)
