@@ -152,7 +152,11 @@ adds these to `nupp.snapshot`.
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
-| `string` | Keep | `byte`, `char`, `find`, `format`, `gmatch`, `gsub`, `len`, `lower`, `match`, `rep`, `reverse`, `sub`, `upper` |  |
+| `string` | Keep | `byte`, `char`, `codes`, `count`, `cutprefix`, `cutsuffix`, `endswith`, `fields`, `format`, `fromcodes`, `has`, `index`, `len`, `lines`, `lower`, `rep`, `replace`, `reverse`, `rindex`, `split`, `startswith`, `sub`, `trim`, `upper` |  |
+| `string` | Retire | `find`, `gmatch`, `gsub`, `match` |  |
+| `regex` | Keep | `compile`, `escape`, `trycompile` | `Error`, `Match`, `Options`, `Regex` |
+| `regex.Regex` | Keep | `each`, `find`, `replace`, `split`, `test` | `groups`, `names`, `source` |
+| `regex.Match` | Keep | `get`, `span` | `start`, `stop`, `text` |
 | `table` | Keep | `capacity`, `clear`, `clone`, `concat`, `contains`, `createset`, `fill`, `freeze`, `insert`, `isfrozen`, `keyset`, `move`, `new`, `newhashset` | `Array`, `Pool`, `Set` |
 | `table` | Keep | `pack`, `remove`, `reserve`, `setintersect`, `setsubtract`, `setunion`, `sort`, `unpack` |  |
 | `table.Array` | Keep | `alloc`, `bytes`, `destroy`, `layoutof`, `newarray`, `read`, `scalar`, `write` | `count`, `FieldLayout`, `fingerprint`, `float`, `InstanceLayout`, `int16`, `int32`, `int64`, `int8`, `Layout`, `number`, `Scalar`, `SegmentLayout`, `storagekind` |

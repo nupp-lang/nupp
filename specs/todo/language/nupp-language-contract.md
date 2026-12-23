@@ -25,7 +25,10 @@ another argument or printing a different error creates no work for Nupp.
 - Keep local functions, closures, multiple returns, method calls and
   coroutines. The [language core](../../design/planning/rewrite-core/language-core.md)
   defines values, collections, errors and the boundary of `any`. Preserve
-  short names such as `string.find`, `io.open` and `require`. Use typed
+  short names such as `string.sub`, `io.open` and `require`. Text matching
+  is the string helpers and `regex`, as
+  [text matching](../standard-library/nupp-text-patterns.md#requirements)
+  says. Use typed
   arguments, results, effects and ownership where the operation calls for
   them.
 - Use one ordinary `.nupp` module for an implementation and its checked
@@ -191,7 +194,7 @@ suspended frames and snapshots. Loading another unit cannot replace an
 existing target. Explicit reload verifies the interface and invalidates
 dependent compiled calls at a safe point.
 See [runtime contracts](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design)
-for image admission and [compiled tiers](../../done/compiler/compiled-tiers.md#design)
+for image admission and [handlers and staging](../../design/planning/rewrite-core/handlers-and-staging.md)
 for execution. Keep binary installation internal. Retire the public Lua
 `load` family and `string.dump` after their callers have replacements.
 

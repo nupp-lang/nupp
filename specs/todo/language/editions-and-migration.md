@@ -81,7 +81,9 @@ Every library function that takes or returns a position gets an edition 2
 binding the checker resolves by the caller's edition: `ipairs`,
 `table.insert`, `table.remove`, `table.move`, `table.concat`, `select`,
 `string.sub`, `string.byte`, `string.find`, `string.index`,
-`string.rindex`, `string.codes`, `utf8.offset` and `utf8.codepoint`. The
+`string.rindex`, `string.codes`, `utf8.offset`, `utf8.codepoint`, and the
+`init` arguments and match spans of `regex`'s `test`, `find`, `each`,
+`replace` and `split`. The
 complete list is held to the
 [library inventory](../../design/standard-library/nupp-library-inventory.md),
 so a function added later declares its edition 2 behavior with it.
@@ -123,6 +125,12 @@ lives in `src/nupp/runtime/core/gueststrings.nupp`, and the
 `utf8-text` branch's helpers document "1-based byte offsets" and "Strings
 are not yet guaranteed to be valid UTF-8"; both change here, offsets
 through the bindings above and validation at construction.
+
+Edition 2 has no Lua patterns. The
+[text matching spec](../standard-library/nupp-text-patterns.md#retiring-lua-patterns)
+refuses their forms in edition 2, gives each a fix onto the string helpers
+or `regex`, and adds the pattern translation the migration tool runs, so
+the flip waits for that phase.
 
 ### Migration tool
 
@@ -206,6 +214,7 @@ graph TD
     edition_manifest_generated["edition-manifest-generated Generate nupp.lua for the pinned seed"]
   end
   subgraph phase_edition_flip["edition-flip Move the repository to edition 2"]
+    edition_text_ready["edition-text-ready Wait for edition 2 text matching"]
     edition_flip_repo["edition-flip-repo Migrate every package in one pull request (R5)"]
   end
   subgraph phase_edition_retire["edition-retire Delete the old edition and the generated manifests"]
@@ -224,7 +233,8 @@ graph TD
   edition_seed_release --> edition_pin_move
   edition_pin_move --> edition_manifest_record
   edition_manifest_record --> edition_manifest_generated
-  edition_manifest_generated --> edition_flip_repo
+  edition_manifest_generated --> edition_text_ready
+  edition_text_ready --> edition_flip_repo
   edition_flip_repo --> edition_old_removed
   edition_old_removed --> edition_manifest_seed
   edition_manifest_seed --> edition_lua_manifest_removed
@@ -308,6 +318,8 @@ graph TD
     - A CI check fails when a generated `nupp.lua` differs from what its
       `nupp.nupp` generates.
 - [ ] `edition-flip` Move the repository to edition 2 (**PHASE**)
+  - [ ] `edition-text-ready` Wait for edition 2 text matching (**MANUAL**)
+    - The `text-edition-two` phase of the [text matching spec](../standard-library/nupp-text-patterns.md#tasks) has landed on `main`, so the migration tool translates Lua patterns.
   - [ ] `edition-flip-repo` Migrate every package in one pull request (R5)
     - The tool's rewrites and the hand fixes for every flagged site land in
       one pull request, and every package manifest says `edition = 2`.

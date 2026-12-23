@@ -31,12 +31,9 @@ Related: [typed bytecode](typed-bytecode.md#design),
 This contract replaces the language rules of the
 [language contract](../../../todo/language/nupp-language-contract.md#requirements),
 whose requirement to keep tables, dynamic values and protected calls no
-longer holds, and the
-[tables and objects design](../../runtime/nupp-native-runtime/core-design-tables-and-objects.md#design).
+longer holds, and the tables and objects design.
 It folds in [byte types](../../runtime/nupp-native-runtime/byte-types.md#design)
-and replaces the reference rules of
-[struct references](../../runtime/nupp-native-runtime/struct-references.md#decision)
-with value semantics. It absorbs the method protocol of the
+and replaces the struct reference rules with value semantics. It absorbs the method protocol of the
 `retire-metatables` spec on the `retire-metatables` branch.
 
 Nupp defines these semantics on its own terms. A difference from Lua is
@@ -159,6 +156,12 @@ end
 `bytes` holds arbitrary binary data, and `Span<uint8>` views either one.
 Binary data never travels as a `string`. Validation is a vector routine on
 every target that has one.
+
+The string library has no pattern syntax. Plain-text search, splitting,
+trimming and replacement are string helpers, and patterns are the `regex`
+module, as
+[text matching](../../../todo/standard-library/nupp-text-patterns.md#requirements)
+says. Every offset either takes or returns is a byte offset from 0.
 
 ### Records, structs and interfaces
 
@@ -479,9 +482,8 @@ unless that spec decides otherwise:
 - **Untyped `{}` tables.** A table that is any collection defeats layout,
   placement and the element handlers.
 - **Struct reference semantics inherited from LuaJIT.** Assignment that
-  sometimes copies and sometimes aliases was the main surprise
-  [struct references](../../runtime/nupp-native-runtime/struct-references.md#decision)
-  worked around.
+  sometimes copies and sometimes aliases was the main surprise the
+  current struct reference rules work around.
 - **Extension methods.** They make satisfaction and dispatch depend on which
   modules are loaded, which breaks per-declaration invalidation and static
   dispatch.
